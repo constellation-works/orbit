@@ -18,7 +18,13 @@ For an ordinary key, a workspace value overrides the global one, and built-in de
 | [Workflow](config/03-workflow.md#path-leases) | `[workflow]`: base branch, crew defaults, locks, throttles, pilot freshness, timeouts, retired path-lease settings |
 | [Workflow tags](config/04-workflow-tags.md) | Task tags that change delivery, review and pilot behaviour |
 | [Workflow validation](config/05-workflow-validation.md) | Required validation, its toolchain, and how failures are held |
-| [Crews](config/06-crews.md) | `[crews.<name>]`, complexity and purpose pools, usage limits |
+| [Crews](config/06-crews.md) | `[crews.<name>]`, which crew runs a task and how to change that |
+| [Crew purposes](config/16-crew-purposes.md) | Pools for Orbit's own work, such as task piloting and recovery |
+| [Crew effort](config/17-crew-effort.md) | How hard a crew reasons, and how to set it |
+| [Human crews](config/18-human-crews.md) | Tracking work a person does |
+| [Crew accounts](config/19-crew-accounts.md) | A crew's own provider account, with `env` |
+| [Provider limits](config/20-provider-limits.md) | Usage limits, usage pressure and budgets |
+| [Crew details](config/21-crew-details.md) | What Orbit does in the odd cases of crews |
 | [Crew recovery](config/07-crew-recovery.md) | Provider failure holds, final recovery and PR auto-fix crews |
 | [Providers and executors](config/08-providers.md) | Provider names, CLI notes, executor probes and inputs |
 | [Sandbox](config/09-sandbox.md) | Sandbox write grants, pseudo-ttys and the host-health auto-task |

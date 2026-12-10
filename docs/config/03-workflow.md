@@ -131,14 +131,14 @@ crew_selection = "static"
 
 Two of the pools also feed Orbit's own work while that work's purpose pool is unset.
 
-- The `low` pool serves the task pilot and PR auto-fix, while their [purpose pools](06-crews.md#purpose-crew-pools) are unset.
+- The `low` pool serves the task pilot and PR auto-fix, while their [purpose pools](16-crew-purposes.md#purpose-crew-pools) are unset.
 - The `medium` pool serves step-failure recovery and PR conflict recovery, while `workflow.purpose_crews.failure_recovery` is unset.
 
 ### Purpose pools
 
 | Key | Default | What it does |
 |---|---|---|
-| `workflow.purpose_crews.<purpose>` | `[]` | Weighted pool for one purpose of work. Unset or `[]` keeps the purpose's earlier route. See [purpose crew pools](06-crews.md#purpose-crew-pools). |
+| `workflow.purpose_crews.<purpose>` | `[]` | Weighted pool for one purpose of work. Unset or `[]` keeps the purpose's earlier route. See [purpose crew pools](16-crew-purposes.md#purpose-crew-pools). |
 | `workflow.final_recovery_wait_hours` | `24` | Hours before an uncleared [final-recovery wait](07-crew-recovery.md#see-and-answer-a-waiting-task) becomes a decision request. |
 
 `<purpose>` is one of these.
@@ -158,16 +158,16 @@ Two of the pools also feed Orbit's own work while that work's purpose pool is un
 
 #### Provider limit overrides
 
-Admission skips a crew whose provider or model usage window is exhausted, or used at or above the threshold. The default threshold is 90%. See [provider usage limits](06-crews.md#provider-usage-limits).
+Admission skips a crew whose provider or model usage window is exhausted, or used at or above the threshold. The default threshold is 90%. See [provider usage limits](20-provider-limits.md#provider-usage-limits).
 
 - Write each entry as `provider:percent`, such as `["claude:80", "grok:100"]`.
 - Write `provider:off`, such as `["codex:off"]`, to record readings without gating admission.
 - Give one entry per provider. The percent runs from `1` to `100`. An alias such as `anthropic` is stored as its provider.
-- An entry may instead name a crew that sets [`env`](06-crews.md#per-crew-credentials-env), such as `opus-credits:off`. That crew has its own account.
+- An entry may instead name a crew that sets [`env`](19-crew-accounts.md#per-crew-credentials-env), such as `opus-credits:off`. That crew has its own account.
 
 #### Provider limit budgets
 
-Write each entry as `provider:<amount><usd|tokens>/<n><h|d>`, such as `["grok:30usd/5h"]`. An entry may name one crew that sets [`env`](06-crews.md#per-crew-credentials-env), such as `opus-credits:200usd/30d`. See [budgets](06-crews.md#budgets-for-providers-that-report-no-usage).
+Write each entry as `provider:<amount><usd|tokens>/<n><h|d>`, such as `["grok:30usd/5h"]`. An entry may name one crew that sets [`env`](19-crew-accounts.md#per-crew-credentials-env), such as `opus-credits:200usd/30d`. See [budgets](20-provider-limits.md#budgets-for-providers-that-report-no-usage).
 
 ### How a draw weighs pool members
 
@@ -176,7 +176,7 @@ Write each entry as `provider:<amount><usd|tokens>/<n><h|d>`, such as `["grok:30
 | `workflow.crew_selection` | `static` | **Advanced.** How task creation, complexity re-rate and admission draws weigh pool members. |
 
 - `static` uses the configured weights.
-- `usage_pressure` scales each weight by its crew's weekly usage pressure. It re-draws a system-chosen crew at admission. See [usage-pressure draws](06-crews.md#usage-pressure-draws).
+- `usage_pressure` scales each weight by its crew's weekly usage pressure. It re-draws a system-chosen crew at admission. See [usage-pressure draws](20-provider-limits.md#usage-pressure-draws).
 
 This is the policy key. The `crew_selection` object in `orbit run show` and in run input is the recorded draw, not the setting.
 
@@ -716,7 +716,7 @@ A workspace override applies only to that workspace's admission.
 - The endpoint covers every active registered local checkout, whatever `?workspace=` says, or with none. It never covers remote hosts.
 - It returns severity, sample time and age, thresholds, verdict and reason.
 - It carries `provider_limits`, the same live readings as readiness's `provider_limits`, for the dashboard's top bar. They are read through the default workspace's effective config for thresholds and crew coverage.
-- It also carries additive `provider_pressures` and `crew_pressures` arrays. See [usage pressure](06-crews.md#usage-pressure-draws).
+- It also carries additive `provider_pressures` and `crew_pressures` arrays. See [usage pressure](20-provider-limits.md#usage-pressure-draws).
 - These fields are `null` when no workspace can be opened or the store cannot be read.
 
 ### See it on the dashboard
@@ -1193,7 +1193,7 @@ A removed key is an ordinary unknown setting. It loads with the unknown-key warn
 
 ### `workflow.system_crew`
 
-It loads with a deprecation warning for one release, and `config get` and `set` refuse it. System work draws from the complexity pools instead. See [old pool keys](06-crews.md#old-pool-keys). Delete the key.
+It loads with a deprecation warning for one release, and `config get` and `set` refuse it. System work draws from the complexity pools instead. See [old pool keys](21-crew-details.md#old-pool-keys). Delete the key.
 
 ### `workflow.crew_performance_types`
 

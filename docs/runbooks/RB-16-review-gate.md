@@ -1145,7 +1145,7 @@ handoff output must show acceptance for the same final candidate. For
 
 - [Review gate design](../design/review-gate/2_design.md) — verdicts, the
   two-commit shape, revalidation, budgets, and coverage.
-- [Review configuration](../config/11-review.md#review-and-operation--automatic-review) and [purpose crew pools](../config/06-crews.md#purpose-crew-pools).
+- [Review configuration](../config/11-review.md#review-and-operation--automatic-review) and [purpose crew pools](../config/16-crew-purposes.md#purpose-crew-pools).
 - [Claimed-review artifacts](./RB-03-claimed-review-artifacts.md) — the follower
   reviewer's coordinator route, its smoke procedure and rollout record.
 - [Recover stuck job runs](./RB-18-stuck-job-runs.md) — runs that never reached the

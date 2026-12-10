@@ -39,7 +39,7 @@ An agent subprocess is the provider CLI that does a crew's work. A crew is a nam
 | `execution.env.pass` | `HOME`, `PATH`, `CODEX_HOME`, `TMPDIR`, `USER` (plus `__CF_USER_TEXT_ENCODING` on macOS) | Environment names passed into every crew's agent subprocesses. A security key. See [what an agent subprocess receives](#see-what-an-agent-subprocess-receives) |
 | `execution.env.login_auth` | `[]` | **Advanced.** Providers (`claude`, `codex`) whose agents sign in through the CLI's own login. See [Mute the warning](#mute-the-warning-for-a-login-based-provider) |
 
-A crew's [`env`](06-crews.md#per-crew-credentials-env) adds names for that crew alone, on top of `pass`.
+A crew's [`env`](19-crew-accounts.md#per-crew-credentials-env) adds names for that crew alone, on top of `pass`.
 
 Two details of `execution.codex.sandbox`:
 
@@ -86,7 +86,7 @@ The global `[crews.<name>] env` entries for the crew the agent runs as are appli
 - Other crews never receive it.
 - An unset source leaves the name out for that crew.
 
-See [per-crew credentials](06-crews.md#per-crew-credentials-env).
+See [per-crew credentials](19-crew-accounts.md#per-crew-credentials-env).
 
 ## Change which names reach agents
 
@@ -96,7 +96,7 @@ pass = ["HOME", "PATH", "CODEX_HOME", "TMPDIR", "USER", "GITHUB_TOKEN"]
 ```
 
 - `pass` replaces the default rather than extending it. Restate the baseline names you want.
-- `pass` is shared by every crew. A crew's [`env`](06-crews.md#per-crew-credentials-env) entry adds a name for that crew alone, and replaces the same name from `pass` for it.
+- `pass` is shared by every crew. A crew's [`env`](19-crew-accounts.md#per-crew-credentials-env) entry adds a name for that crew alone, and replaces the same name from `pass` for it.
 - A listed name that is unset is absent, not empty. Names must be valid identifiers.
 - `pass` is a [security key](README.md#where-config-lives). A workspace file that omits it gets the built-in default, not the global value.
 
@@ -153,11 +153,11 @@ All of them record the names on the run: `Unset env:` in `orbit run show`, `run.
 
 `orbit doctor`'s `env-pass` row counts a `pass` name as held when its own environment or a non-empty `~/.orbit/clock.env` value supplies it. So it can report `ok` where a manual start from that shell still warns.
 
-It checks [crew sources](06-crews.md#per-crew-credentials-env) against the shell it runs in, which `clock.env` does not clear. It also checks them against installed managed services, where the sweep service also counts `clock.env`.
+It checks [crew sources](19-crew-accounts.md#per-crew-credentials-env) against the shell it runs in, which `clock.env` does not clear. It also checks them against installed managed services, where the sweep service also counts `clock.env`.
 
 ### When a missing name refuses work
 
-A missing per-crew source instead excludes that crew and refuses its activities; see [per-crew credentials](06-crews.md#per-crew-credentials-env). The [Claude-on-macOS check](#claude-on-macos) can also refuse an activity without a credential.
+A missing per-crew source instead excludes that crew and refuses its activities; see [per-crew credentials](19-crew-accounts.md#per-crew-credentials-env). The [Claude-on-macOS check](#claude-on-macos) can also refuse an activity without a credential.
 
 <a id="provider-credentials"></a>
 
@@ -188,7 +188,7 @@ env = ["CODEX_API_KEY=CODEX_CREDITS_API_KEY_1"]
 - The right-hand side is a variable name whose value comes from the launching process, not a literal key.
 - Neither name needs adding to `pass`.
 - Other crews do not receive this mapping.
-- To read the credential directly from a file at agent start, use an owner-only [`file:` source](06-crews.md#per-crew-credentials-env).
+- To read the credential directly from a file at agent start, use an owner-only [`file:` source](19-crew-accounts.md#per-crew-credentials-env).
 
 ## Check that a credential reached the worker
 
@@ -220,7 +220,7 @@ launchd (macOS) or a systemd user timer (Linux) starts `orbit clock tick` with n
 For each discovered workspace, the tick gives its runs these as child-environment defaults:
 
 - The names that workspace's effective `pass` admits.
-- The sources its crews' [`env`](06-crews.md#per-crew-credentials-env) entries read.
+- The sources its crews' [`env`](19-crew-accounts.md#per-crew-credentials-env) entries read.
 
 The tick's own process environment is never changed.
 
@@ -235,7 +235,7 @@ The tick's own process environment is never changed.
 
 A Claude activity with neither `CLAUDE_CODE_OAUTH_TOKEN` nor `ANTHROPIC_API_KEY` in its environment is refused before `claude` starts. Orbit does not fall back to the Claude Desktop login, which the Desktop revokes mid-run.
 
-The check reads the crew's composed environment. A crew whose [`env`](06-crews.md#per-crew-credentials-env) maps its own `ANTHROPIC_API_KEY` runs without the shared token.
+The check reads the crew's composed environment. A crew whose [`env`](19-crew-accounts.md#per-crew-credentials-env) maps its own `ANTHROPIC_API_KEY` runs without the shared token.
 
 ### What a drain does on such a host
 

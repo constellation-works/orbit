@@ -77,7 +77,7 @@ The first tier that is set wins.
 | # | Tier | What sets it |
 |---|---|---|
 | 1 | `explicit` | `--crew`, or run-input `crew` |
-| 2 | `task_config` | An explicit `task.crew`, or a pool or [purpose](06-crews.md#give-each-purpose-its-own-pool) assignment still valid for its pool |
+| 2 | `task_config` | An explicit `task.crew`, or a pool or [purpose](16-crew-purposes.md#give-each-purpose-its-own-pool) assignment still valid for its pool |
 | 3 | `workspace_default` | `workflow.default_crew` |
 | 4 | `environment_default` | `CONSTELLATION_DEFAULT_PROVIDER`, a provider ID or alias. See [the environment default](#the-environment-default) |
 | 5 | `system_default` | The `opus` crew |
@@ -106,7 +106,7 @@ A `task_config` crew is normally set when the task is created. Admission redraws
 An activity uses the first of these that applies:
 
 1. A non-empty `crew` in its rendered input.
-2. The pool its `crew_config_key` names: a [purpose](06-crews.md#give-each-purpose-its-own-pool), complexity or final-recovery pool.
+2. The pool its `crew_config_key` names: a [purpose](16-crew-purposes.md#give-each-purpose-its-own-pool), complexity or final-recovery pool.
 3. The run's crew.
 
 Activity and job assets that declare `role` are rejected.
@@ -149,7 +149,7 @@ The shared rules come first, then one section for each provider with notes.
 Credentials reach the agent by one of three routes:
 
 - [`[execution.env].pass`](10-execution.md#executionenv--the-agent-subprocess-environment), which every crew shares.
-- A crew's global [`env`](06-crews.md#give-one-crew-its-own-account) entry, which reaches only that crew's agents.
+- A crew's global [`env`](19-crew-accounts.md#give-one-crew-its-own-account) entry, which reaches only that crew's agents.
 - The provider's own credential store.
 
 ### Pick a workspace for `orbit tool run`
@@ -471,7 +471,7 @@ Without a probe, the exclusion lasts the whole window. Re-login and start a new 
 
 ### What a probe changes
 
-Exclusions and probes are per provider account. A crew that sets [`env`](06-crews.md#give-one-crew-its-own-account) is excluded, probed and re-admitted alone. The provider's default login covers its crews without `env`.
+Exclusions and probes are per provider account. A crew that sets [`env`](19-crew-accounts.md#give-one-crew-its-own-account) is excluded, probed and re-admitted alone. The provider's default login covers its crews without `env`.
 
 A pass durably acknowledges those auth failures and re-admits that account's crews within the window. It never clears a preflight, capacity, crew or host exclusion.
 
@@ -503,7 +503,7 @@ auth_probe:
 
 ### What a probe runs with
 
-- The leaf runner's cleared environment, plus `[execution.env].pass`. A crew account's own [`env`](06-crews.md#give-one-crew-its-own-account) is added, so the probe checks the credential that crew's leaves used.
+- The leaf runner's cleared environment, plus `[execution.env].pass`. A crew account's own [`env`](19-crew-accounts.md#give-one-crew-its-own-account) is added, so the probe checks the credential that crew's leaves used.
 - Provider-required and fixed entries.
 - Sandbox resolution and provider carve-outs, including the macOS login keychain.
 - Bounded process-tree supervision.
@@ -547,7 +547,7 @@ spec:
 
 ### An executor with no inspection surface
 
-- Inspection draws skip its crews. See [Pilots and triage need a crew that can inspect source](06-crews.md#pilots-and-triage-need-a-crew-that-can-inspect-source).
+- Inspection draws skip its crews. See [Pilots and triage need a crew that can inspect source](21-crew-details.md#pilots-and-triage-need-a-crew-that-can-inspect-source).
 - An explicit or run crew that names it fails before launch with the non-retryable `InspectionToolsUnavailable` error. The error names the executor and this field.
 - Declare the arguments once the CLI's native tools are known to work non-interactively under the `reviewer` profile.
 

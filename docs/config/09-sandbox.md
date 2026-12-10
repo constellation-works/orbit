@@ -94,7 +94,7 @@ The same pass also records the following, still read-only:
 
 It does not install, apply migrations, adopt generation authority or remove retired keys.
 
-An available update, a lagging source commit, a pending migration and an authority gap become human-crew chores. A human crew is a crew for work a person does; see [human crews](06-crews.md#human-crews).
+An available update, a lagging source commit, a pending migration and an authority gap become human-crew chores. A human crew is a crew for work a person does; see [human crews](18-human-crews.md#human-crews).
 
 The report's `version` object and `migrations` array hold the owner host's results. A follower on a different build is not one of those chores, because this pass cannot read that host.
 
@@ -132,7 +132,7 @@ A follower is a host that pulls tasks from the owner and runs them. The shipped 
 How a finding is filed depends on its cause:
 
 - **An Orbit code or default defect.** It becomes an agent bug, with file and function evidence quoted at the inspected commit.
-- **Host, credential, service-unit, OS and operator-only work.** It goes to a configured [human crew](06-crews.md#human-crews).
+- **Host, credential, service-unit, OS and operator-only work.** It goes to a configured [human crew](18-human-crews.md#human-crews).
 
 If no human crew can be selected, the pass files a proposed setup chore tagged `needs-operator` and `no-auto-approve`. Such a chore requires human assignment before any promotion. Tags alone do not prevent dispatch, so keep these fallback chores proposed until an operator assigns a human crew.
 

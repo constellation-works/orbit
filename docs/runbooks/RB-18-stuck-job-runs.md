@@ -2098,7 +2098,7 @@ member of that pool. An explicitly
 crewed task waits by default; with
 `workflow.provider_limit_explicit_crews = "pool"` it is drawn from its
 complexity pool instead. See
-[configuration reference](../config/06-crews.md#provider-usage-limits).
+[configuration reference](../config/20-provider-limits.md#provider-usage-limits).
 
 ## A delivery held for the forge
 

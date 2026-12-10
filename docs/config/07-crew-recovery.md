@@ -64,7 +64,7 @@ A refusal is one of these:
 ### Which crews a hold excludes
 
 A provider account is the provider's default login, which every crew without
-[`env`](06-crews.md#per-crew-credentials-env) shares. A crew that sets `env` is an account
+[`env`](19-crew-accounts.md#per-crew-credentials-env) shares. A crew that sets `env` is an account
 of its own.
 
 **Capacity and unavailability.**
@@ -101,7 +101,7 @@ account's.
 ### A hold covers a crew's effort variants
 
 A hold matches each crew it names by family. The family is the crew and every
-[`<crew>@<effort>` reference](06-crews.md#name-the-effort-with-the-crew) to it, which
+[`<crew>@<effort>` reference](17-crew-effort.md#name-the-effort-with-the-crew) to it, which
 share its model and account. The rules above still select which crews a hold names, and
 its note lists them as selected.
 
@@ -190,7 +190,7 @@ stay excluded on every machine.
 
 **A usage-limit hold on a crew you named.** A crew you named has `crew_source` `explicit`,
 or a legacy pin. Its hold follows
-[`workflow.provider_limit_explicit_crews`](06-crews.md#what-waits-and-what-is-drawn-again).
+[`workflow.provider_limit_explicit_crews`](20-provider-limits.md#what-waits-and-what-is-drawn-again).
 Under `wait`, the task waits with `provider_backoff` instead of being redirected. Under
 `pool`, it draws as above.
 
@@ -275,7 +275,7 @@ A pull drain runs on a follower and takes claimed leaves from the owner.
 ### Authentication on a pull drain
 
 The exclusion covers the leaf's crew alone when it sets
-[`env`](06-crews.md#per-crew-credentials-env). Otherwise it covers every crew of the
+[`env`](19-crew-accounts.md#per-crew-credentials-env). Otherwise it covers every crew of the
 provider without `env`. A declared
 [`auth_probe`](08-providers.md#re-admit-a-provider-after-an-authentication-failure) can re-admit them
 in the same window.
@@ -341,7 +341,7 @@ A usage-limit failure records an observation in the global store (`~/.orbit/orbi
 table `provider_limit_observations`). There is one row per provider, model and window,
 with the reset, run, crew and provider text.
 
-- A run of a crew that sets [`env`](06-crews.md#per-crew-credentials-env) records under
+- A run of a crew that sets [`env`](19-crew-accounts.md#per-crew-credentials-env) records under
   that crew account instead, in table `provider_account_limit_observations`. That table
   has one row per provider, account, model and window. Such rows never replace or gate the
   default login's.
@@ -361,7 +361,7 @@ each provider is read is under [How each provider's usage is read](#how-each-pro
 Final recovery runs when a task fails after step-failure recovery is exhausted. Its crew
 evaluates the failure and attempts a final typed decision and fix.
 `workflow.purpose_crews.final_recovery` is the final-recovery
-[purpose pool](06-crews.md#purpose-crew-pools). The `final_recovery` activity draws one
+[purpose pool](16-crew-purposes.md#purpose-crew-pools). The `final_recovery` activity draws one
 crew from that weighted pool, once per run.
 
 ```toml
@@ -383,7 +383,7 @@ final_recovery = ["sol:100", "opus:20"]
 3. When every member is limited or held, it draws from all of them. The draw's source
    names the limit or hold.
 4. With usage pressure enabled, the members it keeps weigh by
-   [usage pressure](06-crews.md#usage-pressure-draws).
+   [usage pressure](20-provider-limits.md#usage-pressure-draws).
 
 ## What a final-recovery resume carries
 
@@ -556,12 +556,12 @@ The crew comes from the existing pool resolution, in this order:
 1. `--allow-crew` restricts which crews the draw may pick, as for every activity in the
    run.
 2. `workflow.purpose_crews.auto_fix` is the pool when it has an enabled member. Else
-   `workflow.low_complexity_crews` is; see [purpose crew pools](06-crews.md#purpose-crew-pools).
+   `workflow.low_complexity_crews` is; see [purpose crew pools](16-crew-purposes.md#purpose-crew-pools).
 3. An empty or wholly disabled low pool falls back to `workflow.default_crew`.
 
 The pool is drawn once per run with its weights, disabled crews skipped and provider
 usage limits honoured, as in
-[how an activity draws from a pool](06-crews.md#how-an-activity-draws-from-a-pool).
+[how an activity draws from a pool](21-crew-details.md#how-an-activity-draws-from-a-pool).
 Conflict repairs under `--auto-fix` use this pool too, rather than the failure-recovery
 or medium pool.
 
@@ -889,7 +889,7 @@ follows no redirects, and has a three-second request timeout.
 These record nothing and never fail the run: missing or ambiguous credentials,
 credential or endpoint environment overrides, unavailable transport, and unrecognized
 responses. Such accounts can still use
-[`provider_limit_budgets`](06-crews.md#budgets-for-providers-that-report-no-usage).
+[`provider_limit_budgets`](20-provider-limits.md#budgets-for-providers-that-report-no-usage).
 
 #### Antigravity
 
@@ -928,7 +928,7 @@ not counted.
 accounting as quota. A five-second deadline and a 64 KiB output bound keep it advisory.
 Unavailable commands, failed reads and unknown shapes record nothing and never fail the
 run. Older versions without structured quota data can use
-[`provider_limit_budgets`](06-crews.md#budgets-for-providers-that-report-no-usage).
+[`provider_limit_budgets`](20-provider-limits.md#budgets-for-providers-that-report-no-usage).
 
 ### Completion and final recovery
 
