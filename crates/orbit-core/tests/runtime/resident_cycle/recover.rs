@@ -545,14 +545,14 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
 
 #[cfg(unix)]
 #[test]
-fn delivery_recovery_refuses_reversible_archive_but_allows_other_options() {
+fn delivery_recovery_refuses_a_recommended_archive_but_allows_an_alternative_one() {
     use orbit_types::task::{
         DecisionAction, DecisionAnswer, DecisionBinding, DecisionGate, DecisionOption,
         DecisionRequest, DecisionRiskTier,
     };
 
     if !crate::dispatch_admission::isolated(
-        "resident_cycle::recover::delivery_recovery_refuses_reversible_archive_but_allows_other_options",
+        "resident_cycle::recover::delivery_recovery_refuses_a_recommended_archive_but_allows_an_alternative_one",
     ) {
         return;
     }
@@ -585,12 +585,10 @@ fn delivery_recovery_refuses_reversible_archive_but_allows_other_options() {
             });
             answer
         };
-        let mut answers = vec![answer("requeue", DecisionAction::Requeue)];
-        if archive {
-            answers.push(answer("archive", DecisionAction::Archive));
-        } else {
-            answers.push(answer("repilot", DecisionAction::RePilot));
-        }
+        let answers = vec![
+            answer("requeue", DecisionAction::Requeue),
+            answer("archive", DecisionAction::Archive),
+        ];
         let request = DecisionRequest::new(
             task.clone(),
             DecisionGate::BlockTriage,
@@ -602,6 +600,10 @@ fn delivery_recovery_refuses_reversible_archive_but_allows_other_options() {
             },
             "final_recovery".into(),
             Utc::now(),
+        )
+        .with_summary(
+            "Recovery decision options".into(),
+            Some(if archive { "archive" } else { "requeue" }.into()),
         );
         assert_eq!(request.risk_tier, DecisionRiskTier::Reversible);
         assert!(
