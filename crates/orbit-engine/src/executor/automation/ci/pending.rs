@@ -19,7 +19,7 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::security::redaction::redact_all;
-use orbit_types::workflow::BoundCiDiagnosticUnit;
+use orbit_types::workflow::{BoundCiDiagnosticUnit, job_is_inconclusive_cancellation};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,6 +64,10 @@ pub(super) struct Held {
     /// Run views fetched for a comparison, keyed by run id, so investigation
     /// does not read them again.
     pub(super) views: BTreeMap<u64, Value>,
+    /// Reproduced failed jobs per `run_id`, keyed by `job_id`, carrying each
+    /// job's `reproduced_on` payload. When present for a run, investigation
+    /// keeps only those reproduced jobs in `current_failures`.
+    pub(super) reproduced_jobs: BTreeMap<u64, BTreeMap<u64, Value>>,
 }
 
 #[derive(Default)]
@@ -72,6 +76,31 @@ struct Budget {
     view_reads: usize,
     log_reads: usize,
     comparisons_skipped: usize,
+}
+
+enum RunReproduction {
+    None,
+    Some {
+        reproduced: BTreeMap<u64, Value>,
+        pending_jobs: Vec<Value>,
+    },
+}
+
+struct ComparisonContext<'a> {
+    run_id: u64,
+    held_view: &'a Value,
+    previous_id: u64,
+    previous: &'a Value,
+    previous_commit: &'a str,
+    previous_view: &'a Value,
+    shared_steps: &'a BTreeSet<(String, String)>,
+    supersession: &'a Supersession<'a>,
+}
+
+#[derive(Default)]
+struct JobComparisonState {
+    previous_signatures: BTreeMap<u64, Option<ErrorSignature>>,
+    log_budget_exhausted: bool,
 }
 
 /// Move each current failure with an in-flight push successor at a descendant
@@ -88,16 +117,18 @@ pub(super) fn hold_for_in_flight_descendants<Q: CiQueries + ?Sized>(
         current: Vec::new(),
         pending: Vec::new(),
         views: BTreeMap::new(),
+        reproduced_jobs: BTreeMap::new(),
     };
     let mut budget = Budget::default();
     let mut unchecked = 0usize;
     let mut reproduced = 0usize;
     let mut expired = 0usize;
     for mut failure in current {
-        let newer = failure
-            .get("run_id")
-            .and_then(Value::as_u64)
-            .and_then(|run_id| supersession.successors.get(&run_id));
+        let Some(run_id) = failure.get("run_id").and_then(Value::as_u64) else {
+            held.current.push(failure);
+            continue;
+        };
+        let newer = supersession.successors.get(&run_id);
         let commit = failure
             .get("event_reported_head_sha")
             .and_then(Value::as_str)
@@ -151,20 +182,36 @@ pub(super) fn hold_for_in_flight_descendants<Q: CiQueries + ?Sized>(
         }
         match reproduction(
             queries,
-            &failure,
+            run_id,
             &commit,
             supersession,
             &mut budget,
             &mut held.views,
             notes,
         ) {
-            Some(mut previous) => {
-                previous["pending_on"] = pending_on(successor);
-                failure["reproduced_on"] = previous;
-                held.current.push(failure);
-                reproduced += 1;
+            RunReproduction::Some {
+                reproduced: mut jobs,
+                pending_jobs,
+            } => {
+                let pending_run = pending_on(successor);
+                for previous in jobs.values_mut() {
+                    previous["pending_on"] = pending_run.clone();
+                }
+                reproduced += jobs.len();
+                held.reproduced_jobs.insert(run_id, jobs);
+                held.current.push(failure.clone());
+                for job in pending_jobs {
+                    held.pending.push(pending_job_entry(
+                        failure.clone(),
+                        &job,
+                        successor,
+                        &commit,
+                        since,
+                        supersession.window_minutes,
+                    ));
+                }
             }
-            None => held.pending.push(pending_entry(
+            RunReproduction::None => held.pending.push(pending_entry(
                 failure,
                 successor,
                 &commit,
@@ -217,43 +264,48 @@ pub(super) fn hold_for_in_flight_descendants<Q: CiQueries + ?Sized>(
     held
 }
 
-/// The previous completed run this red run reproduced on: red itself, at the
-/// same or an ancestor commit, failing a job they share, at a step they share,
-/// with the same concrete normalized error signature.
+/// Evaluate reproduction per failed job against the previous completed run:
+/// red itself, at the same or an ancestor commit, failing the same job, at a
+/// step they share, with the same concrete normalized error signature.
 fn reproduction<Q: CiQueries + ?Sized>(
     queries: &Q,
-    failure: &Value,
+    run_id: u64,
     commit: &str,
     supersession: &Supersession<'_>,
     budget: &mut Budget,
     views: &mut BTreeMap<u64, Value>,
     notes: &mut Vec<String>,
-) -> Option<Value> {
-    let run_id = failure.get("run_id").and_then(Value::as_u64)?;
-    let previous = supersession.previous_completed.get(&run_id)?;
+) -> RunReproduction {
+    let Some(previous) = supersession.previous_completed.get(&run_id) else {
+        return RunReproduction::None;
+    };
     // A cancellation is not a reproduction: it may have been interrupted
     // before reaching the failing step.
     if !run_is_unsuccessful(previous) || run_is_cancelled(previous) {
-        return None;
+        return RunReproduction::None;
     }
-    let previous_id = previous.get("run_id").and_then(Value::as_u64)?;
-    let previous_commit = previous.get("reported_head_sha").and_then(Value::as_str)?;
+    let Some(previous_id) = previous.get("run_id").and_then(Value::as_u64) else {
+        return RunReproduction::None;
+    };
+    let Some(previous_commit) = previous.get("reported_head_sha").and_then(Value::as_str) else {
+        return RunReproduction::None;
+    };
     if previous_commit != commit {
         if budget.ancestry_checks == MAX_ANCESTRY_CHECKS {
             budget.comparisons_skipped += 1;
-            return None;
+            return RunReproduction::None;
         }
         budget.ancestry_checks += 1;
         match queries.is_ancestor(previous_commit, commit) {
             Ok(true) => {}
-            Ok(false) => return None,
+            Ok(false) => return RunReproduction::None,
             Err(error) => {
                 let error = redact_all(&error.to_string());
                 notes.push(format!(
                     "run {run_id} could not be compared with its previous completed run \
                      {previous_id} ({error}); it stays held"
                 ));
-                return None;
+                return RunReproduction::None;
             }
         }
     }
@@ -263,7 +315,7 @@ fn reproduction<Q: CiQueries + ?Sized>(
         .count();
     if budget.view_reads + wanted > MAX_REPRODUCTION_VIEW_READS {
         budget.comparisons_skipped += 1;
-        return None;
+        return RunReproduction::None;
     }
     for id in [run_id, previous_id] {
         if views.contains_key(&id) {
@@ -280,73 +332,141 @@ fn reproduction<Q: CiQueries + ?Sized>(
                     "run view {id} could not be read to compare run {run_id} with its previous \
                      completed run ({error}); it stays held"
                 ));
-                return None;
+                return RunReproduction::None;
             }
         }
     }
-    let held_view = views.get(&run_id)?;
-    let previous_view = views.get(&previous_id)?;
+    let (Some(held_view), Some(previous_view)) = (views.get(&run_id), views.get(&previous_id))
+    else {
+        return RunReproduction::None;
+    };
     let shared_steps = failed_steps(held_view)
         .intersection(&failed_steps(previous_view))
         .cloned()
         .collect::<BTreeSet<_>>();
-    let shared_jobs = shared_steps
+    let mut held_jobs = held_view
+        .get("failed_jobs")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    held_jobs.sort_by_key(|job| job.get("job_id").and_then(Value::as_u64));
+    let ctx = ComparisonContext {
+        run_id,
+        held_view,
+        previous_id,
+        previous,
+        previous_commit,
+        previous_view,
+        shared_steps: &shared_steps,
+        supersession,
+    };
+    let mut reproduced = BTreeMap::new();
+    let mut pending_jobs = Vec::new();
+    let mut state = JobComparisonState::default();
+    for held_job in held_jobs {
+        if job_is_inconclusive_cancellation(&held_job) {
+            continue;
+        }
+        if let Some((job_id, cause)) =
+            job_reproduction(queries, &ctx, &held_job, budget, &mut state, notes)
+        {
+            reproduced.insert(job_id, cause);
+        } else {
+            pending_jobs.push(held_job);
+        }
+    }
+    if reproduced.is_empty() {
+        RunReproduction::None
+    } else {
+        RunReproduction::Some {
+            reproduced,
+            pending_jobs,
+        }
+    }
+}
+
+fn job_reproduction<Q: CiQueries + ?Sized>(
+    queries: &Q,
+    ctx: &ComparisonContext<'_>,
+    held_job: &Value,
+    budget: &mut Budget,
+    state: &mut JobComparisonState,
+    notes: &mut Vec<String>,
+) -> Option<(u64, Value)> {
+    if held_job.get("conclusion").and_then(Value::as_str) == Some("cancelled") {
+        return None;
+    }
+    let job_id = held_job.get("job_id").and_then(Value::as_u64)?;
+    let job_name = held_job.get("name").and_then(Value::as_str)?;
+    let steps = ctx
+        .shared_steps
         .iter()
-        .map(|(job, _)| job.as_str())
-        .collect::<BTreeSet<_>>();
-    for job in shared_jobs {
-        let (Some(held_job), Some(previous_job)) =
-            (failed_job(held_view, job), failed_job(previous_view, job))
-        else {
-            continue;
-        };
-        if budget.log_reads + 2 > MAX_REPRODUCTION_LOG_READS {
+        .filter(|(name, _)| name == job_name)
+        .map(|(_, step)| step.as_str())
+        .collect::<Vec<_>>();
+    if steps.is_empty() {
+        return None;
+    }
+    let previous_job = failed_job(ctx.previous_view, job_name)?;
+    let previous_job_id = previous_job.get("job_id").and_then(Value::as_u64)?;
+    let needed_reads = if state.previous_signatures.contains_key(&previous_job_id) {
+        1
+    } else {
+        2
+    };
+    if state.log_budget_exhausted || budget.log_reads + needed_reads > MAX_REPRODUCTION_LOG_READS {
+        if !state.log_budget_exhausted {
             budget.comparisons_skipped += 1;
-            return None;
+            state.log_budget_exhausted = true;
         }
-        let held = job_signature(
+        return None;
+    }
+    let held = job_signature(
+        queries,
+        ctx.run_id,
+        held_job,
+        ctx.held_view,
+        ctx.supersession,
+        budget,
+        notes,
+    )??;
+    if held.step_fallback {
+        return None;
+    }
+    let before = if let Some(cached) = state.previous_signatures.get(&previous_job_id) {
+        cached.as_ref()?
+    } else {
+        let fetched = job_signature(
             queries,
-            run_id,
-            held_job,
-            held_view,
-            supersession,
-            budget,
-            notes,
-        )?;
-        let before = job_signature(
-            queries,
-            previous_id,
+            ctx.previous_id,
             previous_job,
-            previous_view,
-            supersession,
+            ctx.previous_view,
+            ctx.supersession,
             budget,
             notes,
-        )?;
-        let (Some(held), Some(before)) = (held, before) else {
-            continue;
-        };
-        if held.step_fallback || before.step_fallback || held.text != before.text {
-            continue;
-        }
-        let steps = shared_steps
-            .iter()
-            .filter(|(name, _)| name == job)
-            .map(|(_, step)| step.as_str())
-            .collect::<Vec<_>>();
-        return Some(json!({
-            "run_id": previous_id,
-            "url": previous.get("url"),
-            "created_at": previous.get("created_at"),
-            "conclusion": previous.get("conclusion"),
-            "event_reported_head_sha": previous_commit,
+        )
+        .flatten();
+        state.previous_signatures.insert(previous_job_id, fetched);
+        state.previous_signatures.get(&previous_job_id)?.as_ref()?
+    };
+    if before.step_fallback || held.text != before.text {
+        return None;
+    }
+    Some((
+        job_id,
+        json!({
+            "run_id": ctx.previous_id,
+            "url": ctx.previous.get("url"),
+            "created_at": ctx.previous.get("created_at"),
+            "conclusion": ctx.previous.get("conclusion"),
+            "event_reported_head_sha": ctx.previous_commit,
             "shared_cause": {
-                "job": job,
+                "job": job_name,
                 "steps": steps,
                 "normalized_error_signature": held.text,
             },
-        }));
-    }
-    None
+        }),
+    ))
 }
 
 /// The first non-cancelled failed job with this name and a numeric id.
@@ -451,6 +571,20 @@ fn pending_since(failure: &Value) -> Option<DateTime<Utc>> {
             .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
             .map(|time| time.with_timezone(&Utc))
     })
+}
+
+fn pending_job_entry(
+    failure: Value,
+    job: &Value,
+    successor: &Value,
+    commit: &str,
+    since: Option<DateTime<Utc>>,
+    window_minutes: u64,
+) -> Value {
+    let mut entry = pending_entry(failure, successor, commit, since, window_minutes);
+    entry["job_id"] = job.get("job_id").cloned().unwrap_or(Value::Null);
+    entry["failed_jobs"] = json!([job]);
+    entry
 }
 
 fn pending_entry(

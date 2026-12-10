@@ -33,7 +33,8 @@ use serde_json::{Value, json};
 
 use super::history::{Observed, PERSISTENT_AFTER_SWEEPS, RetryableHistory};
 use super::investigate::{
-    inconclusive_cancellation_findings, investigate, mark_concurrency_cancellations,
+    PrecollectedRun, inconclusive_cancellation_findings, investigate,
+    mark_concurrency_cancellations,
 };
 use super::partition::{
     RunPartition, is_actionable_current_failure, is_landing_failure, partition_runs, run_branch,
@@ -360,6 +361,7 @@ fn collect_observed<Q: CiQueries + ?Sized>(
     );
     let mut current = held.current;
     let pending_supersession = held.pending;
+    let mut reproduced_jobs = held.reproduced_jobs;
 
     for failure in &mut deferred {
         failure["investigated"] = json!(false);
@@ -484,14 +486,16 @@ fn collect_observed<Q: CiQueries + ?Sized>(
             findings.push(failure.clone());
             continue;
         }
-        let cached_view = failure
-            .get("run_id")
-            .and_then(Value::as_u64)
-            .and_then(|run_id| screened_views.remove(&run_id));
+        let run_id = failure.get("run_id").and_then(Value::as_u64);
+        let cached_view = run_id.and_then(|run_id| screened_views.remove(&run_id));
+        let run_reproduced = run_id.and_then(|run_id| reproduced_jobs.remove(&run_id));
         findings.extend(investigate(
             queries,
             failure,
-            cached_view,
+            PrecollectedRun {
+                cached_view,
+                reproduced_jobs: run_reproduced.as_ref(),
+            },
             &bounds,
             &mut checkout_log_reads,
             &mut job_log_reads,

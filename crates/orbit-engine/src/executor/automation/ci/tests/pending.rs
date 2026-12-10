@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use super::support::{FakeQueries, input, run};
 use crate::executor::automation::ci::collect::{collect, collect_at};
 use crate::executor::automation::ci::history::RetryableHistory;
+use crate::executor::automation::ci::query::LogScope;
 
 const FAILING: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -416,4 +417,434 @@ fn red_run_that_failed_a_different_step_stays_held_without_reading_logs() {
     assert!(run_ids(&evidence, "current_failures").is_empty());
     assert_eq!(run_ids(&evidence, "pending_supersession"), [201]);
     assert!(queries.log_reads.lock().expect("log reads").is_empty());
+}
+
+fn job_entry(job_id: u64, name: &str, step: &str) -> Value {
+    json!({
+        "job_id": job_id,
+        "name": name,
+        "status": "completed",
+        "conclusion": "failure",
+        "failed_steps": [{"name": step, "conclusion": "failure"}],
+    })
+}
+
+fn job_step_log(job: &str, step: &str, at: &str, diagnostic: &str, location: &str) -> String {
+    [
+        format!("##[group]Run {step}"),
+        "##[endgroup]".to_string(),
+        diagnostic.to_string(),
+        location.to_string(),
+        "##[error]Process completed with exit code 101.".to_string(),
+    ]
+    .into_iter()
+    .map(|line| format!("{job}\t{step}\t{at} {line}\n"))
+    .collect()
+}
+
+#[test]
+fn multi_job_run_keeps_only_reproduced_job_current_and_holds_unrelated_job() {
+    const CLIPPY_JOB: &str = "macOS Clippy (informational)";
+    const CLIPPY_STEP: &str = "Run clippy";
+    const SANDBOX_JOB: &str = "macOS Sandbox";
+    const SANDBOX_STEP: &str = "Install uv";
+
+    let clippy_older = job_step_log(
+        CLIPPY_JOB,
+        CLIPPY_STEP,
+        "2026-10-07T02:44:00.0000000Z",
+        "error: this `if` has identical blocks",
+        "  --> crates/orbit-engine/src/executor/automation/ci/pending.rs:120:5",
+    );
+    let clippy_newer = job_step_log(
+        CLIPPY_JOB,
+        CLIPPY_STEP,
+        "2026-10-07T02:54:00.0000000Z",
+        "error: this `if` has identical blocks",
+        "  --> crates/orbit-engine/src/executor/automation/ci/pending.rs:125:5",
+    );
+    let sandbox_404 = job_step_log(
+        SANDBOX_JOB,
+        SANDBOX_STEP,
+        "2026-10-07T02:44:00.0000000Z",
+        "error: curl: (22) The requested URL returned error: 404",
+        "  --> scripts/ci/install-uv.sh:12:1",
+    );
+    let sandbox_503 = job_step_log(
+        SANDBOX_JOB,
+        SANDBOX_STEP,
+        "2026-10-07T02:54:00.0000000Z",
+        "error: curl: (503) Service Unavailable",
+        "  --> scripts/ci/install-uv.sh:12:1",
+    );
+
+    for (case, previous_jobs, expect_sandbox_repro_read) in [
+        (
+            "unrelated job did not fail on previous run",
+            json!([job_entry(9200, CLIPPY_JOB, CLIPPY_STEP)]),
+            false,
+        ),
+        (
+            "unrelated job failed same step with different signature on previous run",
+            json!([
+                job_entry(9200, CLIPPY_JOB, CLIPPY_STEP),
+                job_entry(9203, SANDBOX_JOB, SANDBOX_STEP),
+            ]),
+            true,
+        ),
+    ] {
+        let queries = FakeQueries::authenticated()
+            .with_head("topic", LATER)
+            .with_runs(vec![vec![
+                run(
+                    202,
+                    "macOS Platform",
+                    LATER,
+                    "in_progress",
+                    None,
+                    "2026-10-07T02:50:00Z",
+                ),
+                completed_at(
+                    run(
+                        201,
+                        "macOS Platform",
+                        REPAIRED,
+                        "completed",
+                        Some("failure"),
+                        "2026-10-07T02:20:00Z",
+                    ),
+                    "2026-10-07T02:55:00Z",
+                ),
+                completed_at(
+                    run(
+                        200,
+                        "macOS Platform",
+                        FAILING,
+                        "completed",
+                        Some("failure"),
+                        "2026-10-07T02:10:00Z",
+                    ),
+                    RED_COMPLETED_AT,
+                ),
+            ]])
+            .with_ancestor(FAILING, REPAIRED)
+            .with_ancestor(REPAIRED, LATER)
+            .with_ancestor(FAILING, LATER)
+            .with_failed_jobs(200, previous_jobs)
+            .with_failed_jobs(
+                201,
+                json!([
+                    job_entry(9201, CLIPPY_JOB, CLIPPY_STEP),
+                    job_entry(9202, SANDBOX_JOB, SANDBOX_STEP),
+                ]),
+            )
+            .with_log(9200, &clippy_older)
+            .with_log(9201, &clippy_newer)
+            .with_scoped_log(
+                9201,
+                LogScope::All,
+                &format!("HEAD is now at {REPAIRED} workflow checkout\n"),
+            )
+            .with_log(9202, &sandbox_503)
+            .with_log(9203, &sandbox_404);
+
+        let evidence = collect_as_of(&queries, &input(), "2026-10-07T02:56:00Z");
+
+        assert_eq!(
+            evidence["outcome_hint"],
+            json!("current_failures"),
+            "{case}"
+        );
+        let current = evidence["current_failures"]
+            .as_array()
+            .expect("current_failures");
+        assert_eq!(current.len(), 1, "{case}: {evidence:#}");
+        assert_eq!(current[0]["run_id"], json!(201), "{case}");
+        assert_eq!(current[0]["job_id"], json!(9201), "{case}");
+        assert_eq!(
+            current[0]["failed_jobs"][0]["name"],
+            json!(CLIPPY_JOB),
+            "{case}"
+        );
+        assert_eq!(current[0]["reproduced_on"]["run_id"], json!(200), "{case}");
+        assert_eq!(
+            current[0]["reproduced_on"]["shared_cause"],
+            json!({
+                "job": CLIPPY_JOB,
+                "steps": [CLIPPY_STEP],
+                "normalized_error_signature": "error: this `if` has identical blocks",
+            }),
+            "{case}"
+        );
+        assert_eq!(
+            current[0]["reproduced_on"]["pending_on"]["run_id"],
+            json!(202),
+            "{case}"
+        );
+
+        let pending = evidence["pending_supersession"]
+            .as_array()
+            .expect("pending_supersession");
+        assert_eq!(pending.len(), 1, "{case}: {evidence:#}");
+        assert_eq!(pending[0]["run_id"], json!(201), "{case}");
+        assert_eq!(pending[0]["job_id"], json!(9202), "{case}");
+        assert_eq!(
+            pending[0]["failed_jobs"][0]["name"],
+            json!(SANDBOX_JOB),
+            "{case}"
+        );
+        assert_eq!(pending[0]["pending_on"]["run_id"], json!(202), "{case}");
+        assert_eq!(
+            pending[0]["reason"],
+            json!("newer_descendant_run_in_flight"),
+            "{case}"
+        );
+        assert!(pending[0].get("reproduced_on").is_none(), "{case}");
+
+        let reads = queries.log_reads.lock().expect("log reads").clone();
+        if expect_sandbox_repro_read {
+            assert_eq!(
+                reads.iter().filter(|read| read.1 == 9202).count(),
+                1,
+                "{case}: job B should only be read once during reproduction check: {reads:?}"
+            );
+            assert!(
+                reads
+                    .iter()
+                    .all(|read| !(read.1 == 9202 && read.2 == LogScope::All)),
+                "{case}: job B must not be investigated for checkout evidence: {reads:?}"
+            );
+        } else {
+            assert!(
+                reads.iter().all(|read| read.1 != 9202),
+                "{case}: job B must not be investigated or read: {reads:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn multi_job_run_with_two_independently_reproduced_jobs_records_each_shared_cause() {
+    const JOB_A: &str = "macOS Clippy (informational)";
+    const STEP_A: &str = "Run clippy";
+    const JOB_B: &str = "macOS Sandbox";
+    const STEP_B: &str = "Run sandbox tests";
+
+    let older_a = job_step_log(
+        JOB_A,
+        STEP_A,
+        "2026-10-07T02:44:00.0000000Z",
+        "error: this `if` has identical blocks",
+        "  --> crates/orbit-engine/src/executor/automation/ci/pending.rs:120:5",
+    );
+    let newer_a = job_step_log(
+        JOB_A,
+        STEP_A,
+        "2026-10-07T02:54:00.0000000Z",
+        "error: this `if` has identical blocks",
+        "  --> crates/orbit-engine/src/executor/automation/ci/pending.rs:125:5",
+    );
+    let older_b = job_step_log(
+        JOB_B,
+        STEP_B,
+        "2026-10-07T02:44:00.0000000Z",
+        "error: test `sandbox_isolation` failed",
+        "  --> crates/orbit-core/tests/sandbox.rs:42:9",
+    );
+    let newer_b = job_step_log(
+        JOB_B,
+        STEP_B,
+        "2026-10-07T02:54:00.0000000Z",
+        "error: test `sandbox_isolation` failed",
+        "  --> crates/orbit-core/tests/sandbox.rs:48:9",
+    );
+
+    let queries = FakeQueries::authenticated()
+        .with_head("topic", LATER)
+        .with_runs(vec![vec![
+            run(
+                202,
+                "macOS Platform",
+                LATER,
+                "queued",
+                None,
+                "2026-10-07T02:50:00Z",
+            ),
+            completed_at(
+                run(
+                    201,
+                    "macOS Platform",
+                    REPAIRED,
+                    "completed",
+                    Some("failure"),
+                    "2026-10-07T02:20:00Z",
+                ),
+                "2026-10-07T02:55:00Z",
+            ),
+            completed_at(
+                run(
+                    200,
+                    "macOS Platform",
+                    FAILING,
+                    "completed",
+                    Some("failure"),
+                    "2026-10-07T02:10:00Z",
+                ),
+                RED_COMPLETED_AT,
+            ),
+        ]])
+        .with_ancestor(FAILING, REPAIRED)
+        .with_ancestor(REPAIRED, LATER)
+        .with_ancestor(FAILING, LATER)
+        .with_failed_jobs(
+            200,
+            json!([
+                job_entry(9200, JOB_A, STEP_A),
+                job_entry(9201, JOB_B, STEP_B),
+            ]),
+        )
+        .with_failed_jobs(
+            201,
+            json!([
+                job_entry(9202, JOB_A, STEP_A),
+                job_entry(9203, JOB_B, STEP_B),
+            ]),
+        )
+        .with_log(9200, &older_a)
+        .with_log(9201, &older_b)
+        .with_log(9202, &newer_a)
+        .with_log(9203, &newer_b);
+
+    let evidence = collect_as_of(&queries, &input(), "2026-10-07T02:56:00Z");
+
+    assert!(run_ids(&evidence, "pending_supersession").is_empty());
+    let current = evidence["current_failures"]
+        .as_array()
+        .expect("current_failures");
+    assert_eq!(current.len(), 2, "{evidence:#}");
+    let finding_a = current
+        .iter()
+        .find(|entry| entry["job_id"] == json!(9202))
+        .expect("job A finding");
+    let finding_b = current
+        .iter()
+        .find(|entry| entry["job_id"] == json!(9203))
+        .expect("job B finding");
+    assert_eq!(finding_a["reproduced_on"]["run_id"], json!(200));
+    assert_eq!(
+        finding_a["reproduced_on"]["shared_cause"],
+        json!({
+            "job": JOB_A,
+            "steps": [STEP_A],
+            "normalized_error_signature": "error: this `if` has identical blocks",
+        })
+    );
+    assert_eq!(
+        finding_a["reproduced_on"]["pending_on"]["run_id"],
+        json!(202)
+    );
+    assert_eq!(finding_b["reproduced_on"]["run_id"], json!(200));
+    assert_eq!(
+        finding_b["reproduced_on"]["shared_cause"],
+        json!({
+            "job": JOB_B,
+            "steps": [STEP_B],
+            "normalized_error_signature": "error: test `sandbox_isolation` failed",
+        })
+    );
+    assert_eq!(
+        finding_b["reproduced_on"]["pending_on"]["run_id"],
+        json!(202)
+    );
+}
+
+#[test]
+fn multi_job_reproduction_respects_log_read_budget_and_holds_uncompared_jobs() {
+    let mut prev_jobs = Vec::new();
+    let mut held_jobs = Vec::new();
+    let mut queries = FakeQueries::authenticated()
+        .with_head("topic", LATER)
+        .with_runs(vec![vec![
+            run(202, "CI", LATER, "queued", None, "2026-10-07T02:50:00Z"),
+            completed_at(
+                run(
+                    201,
+                    "CI",
+                    REPAIRED,
+                    "completed",
+                    Some("failure"),
+                    "2026-10-07T02:20:00Z",
+                ),
+                "2026-10-07T02:55:00Z",
+            ),
+            completed_at(
+                run(
+                    200,
+                    "CI",
+                    FAILING,
+                    "completed",
+                    Some("failure"),
+                    "2026-10-07T02:10:00Z",
+                ),
+                RED_COMPLETED_AT,
+            ),
+        ]])
+        .with_ancestor(FAILING, REPAIRED)
+        .with_ancestor(REPAIRED, LATER)
+        .with_ancestor(FAILING, LATER);
+
+    for idx in 1..=4u64 {
+        let job_name = format!("job-{idx}");
+        let step_name = format!("step-{idx}");
+        let prev_job_id = 9100 + idx;
+        let held_job_id = 9200 + idx;
+        prev_jobs.push(job_entry(prev_job_id, &job_name, &step_name));
+        held_jobs.push(job_entry(held_job_id, &job_name, &step_name));
+        let log_old = job_step_log(
+            &job_name,
+            &step_name,
+            "2026-10-07T02:44:00.0000000Z",
+            &format!("error: failure in shard {idx}"),
+            &format!("  --> src/lib.rs:{idx}0:1"),
+        );
+        let log_new = job_step_log(
+            &job_name,
+            &step_name,
+            "2026-10-07T02:54:00.0000000Z",
+            &format!("error: failure in shard {idx}"),
+            &format!("  --> src/lib.rs:{idx}5:1"),
+        );
+        queries = queries
+            .with_log(prev_job_id, &log_old)
+            .with_log(held_job_id, &log_new);
+    }
+    queries = queries
+        .with_failed_jobs(200, json!(prev_jobs))
+        .with_failed_jobs(201, json!(held_jobs));
+
+    let evidence = collect_as_of(&queries, &input(), "2026-10-07T02:56:00Z");
+
+    let current_job_ids: Vec<u64> = evidence["current_failures"]
+        .as_array()
+        .expect("current_failures")
+        .iter()
+        .filter_map(|entry| entry["job_id"].as_u64())
+        .collect();
+    assert_eq!(current_job_ids, [9201, 9202, 9203], "{evidence:#}");
+    let pending_job_ids: Vec<u64> = evidence["pending_supersession"]
+        .as_array()
+        .expect("pending_supersession")
+        .iter()
+        .filter_map(|entry| entry["job_id"].as_u64())
+        .collect();
+    assert_eq!(pending_job_ids, [9204], "{evidence:#}");
+    assert!(
+        evidence["truncation"]["notes"]
+            .as_array()
+            .expect("notes")
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|note| note.contains("6 failed-step logs")),
+        "{evidence:#}"
+    );
 }
