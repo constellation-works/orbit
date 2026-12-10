@@ -2,6 +2,8 @@
 id: RB-15-release
 type: runbook
 summary: Cut and verify an Orbit release across agent plugins, Cargo, GitHub artifacts, Homebrew, npm, and the human Cursor marketplace follow-up.
+reader: "a maintainer cutting, verifying, backfilling or rotating keys for an Orbit release"
+question: "how do I cut and verify an Orbit release across plugins, npm, GitHub, Homebrew and desktop?"
 tags: [operations, release, plugins, npm, signing]
 paths: [".github/workflows/release.yml", "plugin/**", "npm/**", "scripts/release/release-check.sh"]
 related_features: [orbit-docs-plugin]
@@ -10,164 +12,69 @@ last_validated: 2026-12-08
 
 # Release Orbit
 
-This runbook keeps the Cargo workspace version, Claude/Codex/Cursor plugin
-manifests, the `@orbit-tools/cli` npm proxy, and the GitHub Release tag in
-lockstep. The npm package downloads the
-native binary for its own version during postinstall, so version drift either
-installs the wrong release or fails the download.
+This runbook cuts and verifies an Orbit release across Cargo, agent plugins, npm, GitHub, Homebrew and desktop. Use it for the exact plugin, npm, signing-key, backfill and MCP Registry procedures; use [RELEASING.md](../../RELEASING.md) for the high-level checklist, branch policy and changelog rules.
 
-See [RELEASING.md](../../RELEASING.md) for the higher-level release checklist,
-branch promotion policy, and CHANGELOG process. For a hotfix, first land the fix
-on `agent-main` with review and CI, then cherry-pick it onto a branch from
-`origin/main` and open a PR noting any conflict resolution. Release the patch
-from `main`, then back-port only release bookkeeping. The main-first exception
-is limited to a red `agent-main` or a fix that cannot wait for its review;
-state the reason in the hotfix PR and back-port the fix and bookkeeping. See
-the [hotfix flow](../../RELEASING.md#hotfix-flow) for the full procedure.
+```bash
+scripts/release/release-breaking-changes.py --range v<prev>..HEAD
+```
 
-## Account setup (one-time)
+**On this page**
 
-The `@orbit-tools` scope has publish-time 2FA enabled, so npm releases are
-published manually from a maintainer's machine and prompt for an OTP. No
-`NPM_TOKEN` secret is needed in this repository.
+- [Cut a release](#cut-a-release)
+- [Backfill desktop bundles for an existing release](#backfill-desktop-bundles-for-an-existing-release)
+- [Submit the Cursor marketplace listing](#submit-the-cursor-marketplace-listing)
+- [Publish the Official MCP Registry record](#publish-the-official-mcp-registry-record)
+- [Verify npm installs continuously](#verify-npm-installs-continuously)
+- [Triage a red npm-install smoke](#triage-a-red-npm-install-smoke)
+- [Set up release accounts and signing keys (one-time)](#set-up-release-accounts-and-signing-keys-one-time)
+- [Rotate or revoke the release signing key](#rotate-or-revoke-the-release-signing-key)
+- [Check what `make release-check` enforces](#check-what-make-release-check-enforces)
+- [Related references](#related-references)
 
-GitHub Releases require `ORBIT_RELEASE_SIGNING_KEY_PEM`, a PEM-encoded private
-key whose public half matches
-[`npm/release-signing.pub`](../../npm/release-signing.pub). The release
-workflow signs `orbit-checksums.txt` as `orbit-checksums.txt.sig`;
-`install.sh`, the npm postinstall, and `orbit update` authenticate
-that signature before trusting release-hosted SHA-256 values. The same key
-signs `orbit-desktop-checksums.txt` for the desktop app, which the app's update
-check verifies before it offers an update
-([desktop/README.md](../../desktop/README.md#auto-update)). The app carries its
-own copy of the Rust trust set, so it is the fourth trust set in the rotation
-below.
+<a id="steps-to-cut-a-release"></a>
 
-The desktop release jobs run on every release tag unless the repository
-variable `ORBIT_DESKTOP_RELEASE` is `false`. The Linux bundles need no other
-secret. The macOS bundle needs six Apple signing and notarization secrets.
-Without all six, the release skips only macOS and warns which secrets are
-missing. The account steps and the secret list are in
-[desktop/README.md](../../desktop/README.md#one-time-setup).
+## Cut a release
 
-All four shipped release-signing trust sets contain only `orbit-release-key-3`,
-valid through `2029-12-31` and not revoked: [`install.sh`](../../install.sh),
-[`npm/scripts/install-binary.js`](../../npm/scripts/install-binary.js),
-[`orbit-common::security::release::TRUSTED_RELEASE_KEYS`](../../crates/orbit-common/src/security/release.rs)
-(used by `orbit update` and bundled Bubblewrap verification), and the desktop
-app's copy in [`desktop/src/update/trust.rs`](../../desktop/src/update/trust.rs).
-[`scripts/release/check-installer-pubkey.sh`](../../scripts/release/check-installer-pubkey.sh)
-fails CI when any of them disagree. No successor is pre-staged. Ship successor
-trust in all four surfaces before signing releases with that key.
+Keep the Cargo workspace version, Claude/Codex/Cursor plugin manifests, `@orbit-tools/cli` npm proxy and GitHub Release tag in lockstep. During postinstall, the npm package downloads the native binary matching its own version. Version drift installs the wrong release or fails the download.
 
-Key IDs are generation labels, not dates. During verification the installers
-try each known public key, then reject a matching key when its `not_after`
-date has passed or its `revoked_at` field is set. The shell and npm installers
-validate every record's non-empty `not_after` and `revoked_at` as exactly
-`YYYY-MM-DD` before accepting any signature. A malformed date aborts installation;
-an empty date remains optional.
+### Decide the version
 
-> **Operator custody requirement.** Keep the successor private key in custody
-> independent from the primary. Storing both private halves together defeats
-> the overlap window's protection.
+Run `scripts/release/release-breaking-changes.py --range v<prev>..HEAD` first, replacing `<prev>` with the last release version ([RELEASING.md step 1](../../RELEASING.md#1-survey-commits-since-the-last-tag)).
 
-## Steps to cut a release
+The script reports **minor** when a landed task carries the `breaking-change` tag or the detector finds a breaking signal. Otherwise it reports **patch**. It also drafts Breaking Changes bullets from each task's `Breaking:` execution-summary note ([RELEASING.md breaking records](../../RELEASING.md#the-breaking-change-tag-and-breaking-notes)).
 
-Before step 1, decide the version. Run
-`scripts/release/release-breaking-changes.py --range v<prev>..HEAD` (RELEASING.md
-[step 1](../../RELEASING.md#1-survey-commits-since-the-last-tag)). It reports
-**minor** when a landed task carries the `breaking-change` tag or the detector
-finds a breaking signal (schema or layout version bump, removed CLI command,
-flag or possible value, non-additive MCP schema change, new field on a
-persisted `deny_unknown_fields` type, new deprecated config key, removed
-seeded asset). Otherwise it reports **patch**. It also drafts the Breaking
-Changes bullets from each task's `Breaking:` note. The human confirms the
-candidates and the bump in
-[step 3](../../RELEASING.md#3-confirm-breaking-changes-with-the-human). Use the
-script's version unless the human overrides it, and tag any confirmed
-*detected, untagged* task `breaking-change`.
+The detector flags these mechanical signals:
 
-The MCP check includes closing an existing object's `additionalProperties`,
-including when the old schema omitted that keyword. Removing a branch's
-`type` inside `oneOf` is also a breaking signal: widening a branch can make
-an input match two alternatives, so the schema rejects it. Reopening a root
-object, removing a root type constraint, and inserting a provably disjoint
-`oneOf` alternative remain additive. Offline CLI fixtures in
-`scripts/release/test-release-breaking-changes.py` check these classifications.
+- a schema or layout version bump;
+- a removed CLI command, flag or possible value;
+- a non-additive MCP (Model Context Protocol) schema change;
+- a new field on a persisted `deny_unknown_fields` type;
+- a new deprecated config key; or
+- a removed seeded asset.
 
-1. **Bump Cargo, npm, and MCP Registry metadata together.**
+The human confirms the candidates and bump in [RELEASING.md step 3](../../RELEASING.md#3-confirm-breaking-changes-with-the-human). Use the script's version unless the human overrides it. Tag any confirmed *detected, untagged* task `breaking-change`.
 
-   - Update `[workspace.package].version` in
-     [`Cargo.toml`](../../Cargo.toml).
-   - Update `.version` in
-     [`npm/package.json`](../../npm/package.json). The npm postinstall in
-     [`npm/scripts/install-binary.js`](../../npm/scripts/install-binary.js)
-     derives the GitHub binary tag from this version.
-   - Update the top-level `.version` and `.packages[0].version` in
-     [`server.json`](../../server.json). The registry metadata must reference
-     the npm package version that contains its matching `mcpName` ownership
-     marker; published npm versions are immutable.
-   - Update `.version` in `plugin/.claude-plugin/plugin.json`,
-     `plugin/.codex-plugin/plugin.json`, and `plugin/plugin.json`.
-   - Pin MCP launch args in `plugin/mcp.json`, `plugin/.mcp.json`, and
-     `plugin/.codex-plugin/plugin.json` to
-     `npx -y @orbit-tools/cli@<version> mcp serve`. Do not use `@latest`.
-   - Run `cargo update --workspace` to refresh `Cargo.lock` without
-     third-party dependency drift.
-   - Update `[package].version` in
-     [`desktop/Cargo.toml`](../../desktop/Cargo.toml) and run
-     `cargo update --workspace --manifest-path desktop/Cargo.toml`. The
-     desktop build fails when this version doesn't match the tag.
+For MCP schemas, two subtle edits count as breaking: closing an existing object's `additionalProperties` (even when previously omitted), and removing a branch's `type` inside `oneOf`. Widening a `oneOf` branch can make an input match two alternatives, so the schema rejects it.
 
-   For a major version bump, first follow
-   [RELEASING.md's CHANGELOG archiving policy](../../RELEASING.md#changelog-archiving).
+Reopening a root object, removing a root type constraint and inserting a provably disjoint `oneOf` alternative stay additive. Offline CLI fixtures in `scripts/release/test-release-breaking-changes.py` check these classifications.
 
-2. **Sync and verify plugin assets.** `crates/orbit-core/assets/skills/orbit/`
-   is canonical. Run `scripts/plugins/sync-plugin-skills.sh` to refresh the committed
-   package mirror. CI runs it with `--check` and rejects drift.
+### Follow the release steps
 
-3. **Run the install smokes.** `scripts/plugins/smoke-plugin-install.sh` installs the
-   repository plugin into scratch Claude Code and Codex config roots and checks
-   their MCP and skill assets; it also builds an invalid candidate and requires
-   both plugin validators to refuse it. Cursor has no supported headless plugin runner,
-   so its leg creates the documented local symlink and validates the Agent
-   Plugins 1.0 root manifests. npm download/signature coverage stays solely in
-   `scripts/release/smoke-npm-install.sh`.
+For a major version bump, first follow [RELEASING.md's CHANGELOG archiving policy](../../RELEASING.md#changelog-archiving).
 
-4. **Run `make release-check`.** Before the new npm package and GitHub Release
-   exist, this normally reports only local-to-remote drift against the previous
-   version. Any Cargo, `npm/package.json`, or `server.json` mismatch is a local
-   error and must be fixed before tagging.
+1. **Bump Cargo, desktop, npm, MCP Registry and plugin metadata together.** Update every file in [Files to bump together](#files-to-bump-together) and refresh both lockfiles without third-party drift.
 
-5. **Keep the npm smoke current.** If this release changes any non-interactive
-   command driven by
-   [`scripts/release/smoke-npm-install.sh`](../../scripts/release/smoke-npm-install.sh)
-   (`orbit init`, `workspace init`, or `mcp serve`), land the script
-   update on the same commit as the tag.
+2. **Sync and verify plugin assets.** `crates/orbit-core/assets/skills/orbit/` is canonical. Run `scripts/plugins/sync-plugin-skills.sh` to refresh the committed package mirror. CI runs it with `--check` and rejects drift.
 
-   Before publishing, run `scripts/release/smoke-npm-install.sh --local-package-check`
-   to pack and inspect the local npm payload without lifecycle scripts, then
-   `scripts/release/smoke-npm-install.sh --local-binary-check target/debug/orbit`
-   against `make build`'s candidate. The functional smoke uses fake source
-   credentials and isolated host/workspace roots to check credential rejection,
-   explicit `ORBIT_ROOT` MCP discovery and fail-closed agent authority. These
-   modes do not fetch the unpublished version or prove its install/signature
-   chain; the default smoke still provides that proof after npm publication.
+3. **Run the plugin install smokes.** Run `scripts/plugins/smoke-plugin-install.sh`. It installs the repository plugin into scratch Claude Code and Codex config roots, checks their MCP and skill assets, and requires both plugin validators to refuse an invalid candidate. See [Pre-publish smoke details](#pre-publish-smoke-details) for Cursor and npm coverage.
 
-6. **Land the release preparation on `agent-main` through a pull request.**
-   Keep the Cargo, npm, and `server.json` version bumps, lockfile refresh, and
-   any smoke update together. Four required PR checks gate that merge:
-   `Check / Clippy / Test`, `Test shard 1/3`, `Test shard 2/3`, and
-   `Test shard 3/3`. The `agent-main` ruleset requires all four before merge
-   and blocks merge commits, so squash or rebase the PR once they pass. Step 7
-   tags the commit that lands.
+4. **Run `make release-check`.** Before the new npm package and GitHub Release exist, this normally reports only local-to-remote drift against the previous version. Any Cargo, `npm/package.json` or `server.json` mismatch is a local error; fix it before tagging.
 
-7. **Tag the release commit on `agent-main`.** A squash or rebase merge writes a
-   new commit, so the PR head and your local `HEAD` are not the release. Read
-   the landed commit from GitHub
-   (`gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid`), put it in
-   `release`, and tag that SHA explicitly. The block stops before tagging or
-   pushing unless the fetched `origin/agent-main` contains it.
+5. **Keep the npm smoke current and run local checks.** If this release changes `orbit init`, `workspace init` or `mcp serve`, land the [`scripts/release/smoke-npm-install.sh`](../../scripts/release/smoke-npm-install.sh) update on the same commit as the tag. Run `--local-package-check` and `--local-binary-check target/debug/orbit` ([Pre-publish smoke details](#pre-publish-smoke-details)).
+
+6. **Land the release preparation PR on `agent-main` (the integration branch).** Keep version bumps, lockfile refreshes and any smoke update together. Wait for all four required PR checks (`Check / Clippy / Test`, `Test shard 1/3`, `Test shard 2/3`, `Test shard 3/3`). The ruleset blocks merge commits, so squash or rebase merge.
+
+7. **Tag the release commit on `agent-main`.** Squash or rebase writes a new commit, not the PR head or local `HEAD`. Read it with `gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid` and set `release`. Never push a wrong tag: it starts the release workflow and needs a patch release.
 
    ```bash
    git fetch origin &&
@@ -177,56 +84,9 @@ object, removing a root type constraint, and inserting a provably disjoint
    git push origin vX.Y.Z
    ```
 
-   A failed `is-ancestor` means the SHA is not on `agent-main`, usually the PR
-   head instead of the landed commit. Fix `release`; a pushed wrong tag starts
-   the release workflow and needs a new patch release.
+8. **Watch [`.github/workflows/release.yml`](../../.github/workflows/release.yml).** Review every job in [Release workflow jobs](#release-workflow-jobs). Verify an open repair task covers any failed job, or file one. Desktop failures never block steps 9, 10 or promotion. Promotion waits for all applicable CLI checks; prereleases skip `bump-homebrew-tap` by design.
 
-   The metadata step accepts only `vMAJOR.MINOR.PATCH`, optionally followed
-   by a prerelease suffix such as `-rc.1`; it rejects other tags before
-   writing release outputs. A prerelease tag creates a GitHub Release marked
-   as a prerelease and skips the Homebrew tap update; stable tags update the
-   tap. Homebrew formula inputs pass through environment
-   variables and are validated before becoming Ruby literals. The tap checkout
-   disables credential persistence, and only the push command receives the
-   token's authorization header. `make ci-fast` checks this job for expressions
-   inside shell scripts and runs offline release-workflow regression fixtures.
-
-8. **Watch [`.github/workflows/release.yml`](../../.github/workflows/release.yml).**
-   Its jobs:
-
-   - build four platform CLI tarballs;
-   - generate and sign the combined checksum manifest, then create the GitHub
-     Release;
-   - build the static bundled Bubblewrap that the release publishes for Linux
-     hosts whose own `bwrap` is missing or lacks `--bind-fd` (see
-     [linux-sandbox.md](RB-11-linux-sandbox.md));
-   - update the Homebrew tap;
-   - smoke the tagged shell installer and search help on macOS and Ubuntu;
-   - smoke the bundled-Bubblewrap fallback on Ubuntu 22.04;
-   - unless `ORBIT_DESKTOP_RELEASE` is `false`, build the Linux `.deb` and
-     `.AppImage` for x86_64 and arm64 and, when all six Apple secrets are
-     present, the signed and notarized universal macOS `.dmg`, then attach
-     exactly the bundles built with `orbit-desktop-version.txt` and their
-     signed `orbit-desktop-checksums.txt`. `desktop-preflight` decides which
-     legs run. A missing secret skips only macOS, with a warning naming it.
-     A failed Linux leg holds back the desktop assets until it's fixed and
-     re-run. These jobs run beside the CLI release and never block it.
-
-   Review the result of every job. These jobs run after the tag exists, so they
-   are not PR checks and cannot gate the release preparation PR; the four
-   required checks in step 6 are the merge gates on `agent-main`. No sweep is
-   guaranteed to queue a failed job: `qa-sweep` validates recent changes by
-   hand, not CI results, and the `ci-failure-sweep` routine that files GitHub
-   Actions failures is seeded disabled and applies its own current-failure
-   rules. For each failed job, verify that an open repair task covers it, or
-   file one. The desktop jobs never block the CLI release, so a desktop failure
-   does not hold steps 9 and 10 or the promotion. Promotion waits for the
-   applicable CLI checks: every bullet except the desktop one. On a prerelease
-   tag the Homebrew tap update is skipped by design, since `bump-homebrew-tap`
-   runs only when `prerelease` is `false`; that skipped result is expected, not
-   a failure.
-
-9. **Publish npm manually** from the merged commit:
+9. **Publish npm manually** from the merged commit, once step 8's `publish-release` job creates the GitHub Release. Tap and installer smokes need not finish first. Keep the gap short: plugin MCP configs pin `@orbit-tools/cli@<version>` and fail before npm publish. Manual publication cannot use GitHub OIDC provenance.
 
    ```bash
    cd npm
@@ -234,199 +94,171 @@ object, removing a root type constraint, and inserting a provably disjoint
    # Enter the OTP from your authenticator when prompted.
    ```
 
-   Publish once the GitHub Release exists: the `publish-release` job of step 8
-   creates it, and the tap and installer smokes do not have to finish first.
-   Manual publication cannot use GitHub OIDC provenance. Keep the interval
-   between the GitHub Release and npm publish short; plugin MCP configs pin
-   `@orbit-tools/cli@<version>`, so a marketplace or plugin install before npm
-   publish cannot fetch that exact package.
+10. **Verify after npm publish.** Run both commands below, then re-run [`.github/workflows/smoke-npm-install.yml`](../../.github/workflows/smoke-npm-install.yml) with the tag in `tag`. The tag-triggered run often starts before npm publish and fails its version assertion; the post-publish run must be green. Then promote to `main` ([Promote or finish a hotfix](#promote-or-finish-a-hotfix)).
 
-10. **Verify after npm publish.**
+    ```bash
+    make release-check
+    ./scripts/release/smoke-npm-install.sh
+    ```
 
-   ```bash
-   make release-check
-   ./scripts/release/smoke-npm-install.sh
-   ```
+11. **Submit the Cursor marketplace listing manually.** See [Submit the Cursor marketplace listing](#submit-the-cursor-marketplace-listing).
 
-   Re-run
-   [`.github/workflows/smoke-npm-install.yml`](../../.github/workflows/smoke-npm-install.yml)
-   with the release tag in its `tag` input. The tag-triggered run often starts
-   before npm publish and is expected to fail its version assertion; the
-   post-publish versioned run must be green.
+### Files to bump together
 
-   For a normal release, once this versioned run is green and the applicable
-   step 8 CLI checks are green too, follow
-   [RELEASING.md §10b](../../RELEASING.md#10b-promote-to-main) to open a
-   promotion PR for the tagged release commit (not the moving `agent-main`
-   tip) into `main`, and
-   [§10c](../../RELEASING.md#10c-confirm-main-and-agent-main-agree) to confirm
-   `main` holds that commit, in the same session. Hotfix releases are already
-   on `main`; follow the hotfix flow and complete its back-port instead.
+| File | Field or action | Rule |
+|---|---|---|
+| [`Cargo.toml`](../../Cargo.toml) | `[workspace.package].version` | Run `cargo update --workspace` to refresh `Cargo.lock` without third-party dependency drift. |
+| [`desktop/Cargo.toml`](../../desktop/Cargo.toml) | `[package].version` | Run `cargo update --workspace --manifest-path desktop/Cargo.toml`. Desktop builds fail on tag mismatch. |
+| [`npm/package.json`](../../npm/package.json) | `.version` | Postinstall in [`npm/scripts/install-binary.js`](../../npm/scripts/install-binary.js) derives the GitHub binary tag from this version. |
+| [`server.json`](../../server.json) | `.version` and `.packages[0].version` | Must match the npm package carrying its `mcpName` ownership marker. Published npm versions are immutable. |
+| `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `plugin/plugin.json` | `.version` | Keep all three plugin manifests in lockstep. |
+| `plugin/mcp.json`, `plugin/.mcp.json`, `plugin/.codex-plugin/plugin.json` | MCP launch args | Pin `npx -y @orbit-tools/cli@<version> mcp serve`. Do not use `@latest`. |
 
-11. **Submit the Cursor marketplace listing manually.** See
-    [Cursor marketplace listing](#cursor-marketplace-listing).
+### Pre-publish smoke details
 
-## Desktop backfill
+Cursor has no supported headless plugin runner. Its leg in `scripts/plugins/smoke-plugin-install.sh` creates the documented local symlink and validates the Agent Plugins 1.0 root manifests (`plugin.json` and `mcp.json`). npm download and signature coverage stays solely in `scripts/release/smoke-npm-install.sh`.
 
-A release whose desktop jobs were skipped or never ran (v0.29.0 shipped
-without desktop bundles) can get them later without a new tag. In Actions,
-open the `release` workflow and choose **Run workflow** on a branch that
-carries the current workflow, with `tag` set to the existing release tag. The
-manual run:
+Before publishing npm, run two local modes against `make build`'s candidate:
 
-- runs only `desktop-preflight`, `build-desktop` and `publish-desktop`, never
-  a CLI build, the Homebrew tap or the installer smokes;
-- refuses a tag that isn't `vMAJOR.MINOR.PATCH` or has no GitHub Release;
-- checks out the tag's source and builds it with the current workflow, so the
-  tag's `desktop/Cargo.toml` version must still match the tag;
-- ignores `ORBIT_DESKTOP_RELEASE`, since the run is itself the request;
-- adds macOS only when all six Apple secrets are present, as a tag push does;
-- attaches missing assets under the same rules as a release: published bytes
-  are never replaced, and a published manifest that doesn't match the
-  available bundles stops it before any upload.
+- `scripts/release/smoke-npm-install.sh --local-package-check` packs and inspects the local npm payload without lifecycle scripts.
+- `scripts/release/smoke-npm-install.sh --local-binary-check target/debug/orbit` uses fake source credentials and isolated host/workspace roots to check credential rejection, explicit `ORBIT_ROOT` MCP discovery and fail-closed agent authority.
 
-A release that already carries a Linux-only manifest can't gain a macOS bundle
-this way. That is a manifest conflict by design: fix forward, and macOS ships
-in the next release.
+Neither local mode fetches the unpublished version or proves its install and signature chain. The default post-publish smoke still provides that proof.
 
-A backfill, a tag-push publish, and a rerun for the same tag attach assets one
-at a time. The publisher already uploading finishes, and the others wait. The
-waiting run then sees the finished manifest, so a full plan that follows a
-Linux-only publish stops before uploading the macOS disk image. A different
-tag publishes on its own. Each waiting attempt stays queued until the active
-publisher finishes.
+### Tag rules and failure checks
 
-Running a backfill against a real release is an operator decision. Check the
-release's assets afterwards with the verification commands in
-[desktop/README.md](../../desktop/README.md#releases).
+Step 7's command block stops before tagging or pushing unless fetched `origin/agent-main` contains `release`. A failed `is-ancestor` means the SHA is not on `agent-main`, usually the PR head instead of the landed commit. Fix `release` before retrying.
 
-## Cursor marketplace listing
+The workflow's metadata step accepts only `vMAJOR.MINOR.PATCH`, optionally followed by a prerelease suffix such as `-rc.1`. It rejects other tags before writing release outputs. A prerelease tag creates a prerelease GitHub Release and skips the Homebrew tap update; stable tags update the tap.
 
-Cursor's curated catalog is human-reviewed. The tag workflow, GitHub Release,
-Homebrew tap, and npm publish do not submit or update the listing.
+Homebrew formula inputs pass through environment variables and are validated before becoming Ruby literals. The tap checkout disables credential persistence, and only the push command receives the token's authorization header. `make ci-fast` checks this job for expressions inside shell scripts and runs offline release-workflow regression fixtures.
 
-Required procedure after the git tag and matching `@orbit-tools/cli`
-version exist:
+### Release workflow jobs
 
-1. Submit or update [https://cursor.com/marketplace/publish](https://cursor.com/marketplace/publish)
-   using [https://github.com/constellation-works/orbit](https://github.com/constellation-works/orbit)
-   and the `plugin/` subdirectory (Agent Plugins 1.0 `plugin.json` and
-   `mcp.json` at the plugin root). Do not add `plugin/.cursor-plugin`.
-2. Identify stale listing **2280865**, which still installs/describes
-   `danieljhkim/orbit` at **0.5.1**. Leave that historical provenance in place;
-   active distribution ownership is `constellation-works`.
-3. Install through Cursor plugin search (not only a local
-   `~/.cursor/plugins/local/orbit` symlink) and verify the listed version plus
-   MCP surface match this release:
-   `npx -y @orbit-tools/cli@<version> mcp serve`.
-4. If review stalls, escalate to `marketplace-publishing@cursor.com`. Do not
-   send that mail from CI or assume a public catalog push API exists.
+| Job | What it does |
+|---|---|
+| `build-release` | Builds four platform CLI tarballs. |
+| `publish-release` | Generates and signs the combined checksum manifest, then creates the GitHub Release. |
+| `build-bundled-bwrap` | Builds static bundled Bubblewrap for Linux hosts missing `bwrap` or `--bind-fd` ([RB-11-linux-sandbox.md](RB-11-linux-sandbox.md)). |
+| `bump-homebrew-tap` | Updates the Homebrew tap on stable tags; skipped by design when `prerelease` is not `false`. |
+| `smoke-install-macos` / `smoke-install-ubuntu` | Smokes the tagged shell installer and `orbit search --help` on macOS and Ubuntu. |
+| `smoke-install-ubuntu-2204-bundled-bwrap` | Smokes the bundled-Bubblewrap fallback on Ubuntu 22.04. |
+| `desktop-preflight`, `build-desktop`, `publish-desktop` | Builds Linux `.deb`/`.AppImage` (x86_64, arm64) and, with all six Apple secrets, signed notarized macOS `.dmg`, attaching built bundles, `orbit-desktop-version.txt` and signed `orbit-desktop-checksums.txt`. |
+
+`desktop-preflight` skips all desktop jobs when `ORBIT_DESKTOP_RELEASE` is `false`. A missing Apple secret skips only macOS and names it in a warning. A failed Linux leg holds back desktop assets until fixed and re-run. Desktop jobs run beside the CLI release and never block it.
+
+These jobs run after the tag exists, so they are not PR checks and cannot gate step 6's preparation PR. Step 6's four required checks gate `agent-main`.
+
+No sweep is guaranteed to queue a failed job. `qa-sweep` (an auto-task, or saved task template) validates recent changes by hand, not CI results. The `ci-failure-sweep` routine (a scheduled job that files GitHub Actions failures) is seeded disabled and applies its own current-failure rules.
+
+### Promote or finish a hotfix
+
+For a normal release, once step 10's versioned npm smoke and all applicable step 8 CLI checks are green, follow [RELEASING.md §10b](../../RELEASING.md#10b-promote-to-main). Open a promotion PR for the tagged release commit—not the moving `agent-main` tip—into `main` (the production branch).
+
+Confirm `main` holds that commit in the same session with [RELEASING.md §10c](../../RELEASING.md#10c-confirm-main-and-agent-main-agree).
+
+For a hotfix, first land the fix on `agent-main` with review and CI. Then cherry-pick it onto a branch from `origin/main` and open a PR noting any conflict resolution. Release the patch from `main`, then back-port only release bookkeeping.
+
+The main-first exception applies only when `agent-main` is red or a fix cannot wait for its review. State the reason in the hotfix PR and back-port both the fix and bookkeeping. See the [hotfix flow](../../RELEASING.md#hotfix-flow) for the full procedure.
+
+<a id="desktop-backfill"></a>
+
+## Backfill desktop bundles for an existing release
+
+A release whose desktop jobs were skipped or never ran—such as `v0.29.0`—can gain its desktop bundles later without a new tag. Running a backfill against a real release is an operator decision.
+
+In GitHub Actions, open the `release` workflow and choose **Run workflow** on a branch carrying the current workflow. Set `tag` to the existing release tag.
+
+The manual run:
+
+- runs only `desktop-preflight`, `build-desktop` and `publish-desktop`, never a CLI build, the Homebrew tap or installer smokes;
+- refuses a tag that is not `vMAJOR.MINOR.PATCH` (with an optional prerelease suffix) or has no GitHub Release;
+- checks out the tag's source and builds it with the current workflow, so the tag's `desktop/Cargo.toml` version must still match the tag;
+- ignores `ORBIT_DESKTOP_RELEASE`, because the run is itself the request;
+- adds macOS only when all six Apple secrets are present, as a tag push does; and
+- attaches missing assets under release rules: published bytes are never replaced, and a conflicting published manifest stops the run before any upload.
+
+A release that already carries a Linux-only manifest cannot gain a macOS bundle this way. That manifest conflict is by design: fix forward, and ship macOS in the next release.
+
+A backfill, a tag-push publish and a rerun for the same tag attach assets one at a time. The active publisher finishes while later attempts stay queued. A waiting run then sees the finished manifest, so a full plan after a Linux-only publish stops before uploading the macOS disk image.
+
+A different tag publishes on its own. Check the release's assets afterwards with the verification commands in [desktop/README.md](../../desktop/README.md#releases).
+
+<a id="cursor-marketplace-listing"></a>
+
+## Submit the Cursor marketplace listing
+
+Cursor's curated catalog is human-reviewed. The tag workflow, GitHub Release, Homebrew tap and npm publish do not submit or update the listing. Run this after the git tag and matching `@orbit-tools/cli` version exist.
+
+1. Submit or update [https://cursor.com/marketplace/publish](https://cursor.com/marketplace/publish) using [https://github.com/constellation-works/orbit](https://github.com/constellation-works/orbit) and the `plugin/` subdirectory (Agent Plugins 1.0 `plugin.json` and `mcp.json` at the plugin root). Do not add `plugin/.cursor-plugin`.
+2. Identify stale listing **2280865**, which still installs and describes `danieljhkim/orbit` at **0.5.1**. Leave that historical provenance in place; active distribution ownership is `constellation-works`.
+3. Install through Cursor plugin search, not only a local `~/.cursor/plugins/local/orbit` symlink. Verify the listed version and MCP surface match this release: `npx -y @orbit-tools/cli@<version> mcp serve`.
+4. If review stalls, escalate to `marketplace-publishing@cursor.com`. Do not send that mail from CI or assume a public catalog push API exists.
 
 ## Publish the Official MCP Registry record
 
-After the GitHub Release and its matching `@orbit-tools/cli` version are
-public, a repository maintainer may manually dispatch the
-`publish-mcp-registry` workflow. It never runs from a push or tag event.
+After the GitHub Release and its matching `@orbit-tools/cli` version are public, a repository maintainer may manually dispatch the `publish-mcp-registry` workflow. It never runs from a push or tag event.
 
-1. Confirm the release tag is published and non-draft, and that its
-   `server.json`, `npm/package.json`, and public npm metadata all identify
-   `io.github.constellation-works/orbit`, `@orbit-tools/cli`, and the tag
-   version. The registry command remains exactly `mcp serve`; it must not
-   include `--operator`.
-2. In GitHub Actions, select **publish-mcp-registry**, choose a trusted
-   repository ref containing the workflow, and supply the explicit release tag
-   (for example, `v0.19.0`). The workflow resolves that tag to a commit after
-   checking its published, non-draft GitHub Release, then checks out that
-   commit. It does not check out or publish an arbitrary input ref.
-3. Review the public readback step. It verifies the registry name, version,
-   npm package, and fixed `mcp serve` package arguments after publishing.
+1. Confirm the release tag is published and non-draft. Confirm its `server.json`, `npm/package.json` and public npm metadata all identify `io.github.constellation-works/orbit`, `@orbit-tools/cli` and the tag version. The registry command stays `mcp serve`; it must not include `--operator`.
+2. In GitHub Actions, select **publish-mcp-registry**, choose a trusted repository ref containing the workflow, and enter the explicit release tag (for example, `v0.19.0`). The workflow verifies the published, non-draft GitHub Release, resolves the tag to a commit, and checks out that commit rather than an arbitrary input ref.
+3. Review the public readback step. It verifies the registry name, version, npm package and fixed `mcp serve` package arguments after publishing.
 
-The workflow uses four credential instances across three kinds:
+### Credentials the workflow uses
 
-- `MCP_REGISTRY_PAT_TOKEN` is the manually provisioned repository Actions
-  secret. Keep it dedicated to this purpose: it is used only for the GitHub
-  membership preflight and the Registry GitHub token exchange. Do not
-  substitute a personal `gh` credential or the Homebrew TAP token, and never
-  paste the PAT into workflow inputs or logs.
-- `GITHUB_TOKEN` is the read-only token GitHub Actions issues separately to
-  each job. The `verify-release` job uses its token for the GitHub Release and
-  tag lookups. The `publish` job uses its own token when the pinned
-  `actions/checkout` action checks out the verified commit; its `token` input
-  defaults to `github.token`.
-- The short-lived Registry token, issued by the exchange, is the publish
-  credential. The publish step uses it and nothing else.
+The workflow uses four credential instances across three kinds.
 
-Only those two steps receive the PAT, as a step environment variable. Each
-script unexports it so no child inherits it. Curl reads the membership
-Authorization header and the Registry exchange JSON body from stdin; the PAT
-never appears in a child environment or process argument. The exchange returns
-a short-lived Registry token, which the workflow saves in the pinned
-publisher's private token-file format. The publish step runs with no PAT in its
-environment, uses that token, and deletes the file afterwards.
-`scripts/release/test-mcp-registry-publish-workflow.sh` checks this handoff offline with
-synthetic credentials; run it after any edit to the workflow.
+| Credential | Scope and rules |
+|---|---|
+| `MCP_REGISTRY_PAT_TOKEN` (1 instance) | Manually provisioned Actions secret for membership preflight and Registry token exchange only. Never substitute a personal `gh` credential or `TAP_GITHUB_TOKEN`, or paste it into inputs or logs. |
+| `GITHUB_TOKEN` (2 instances, one per job) | Read-only Actions token. `verify-release` uses its token for Release and tag lookups; `publish` uses its token for pinned `actions/checkout` (whose `token` input defaults to `github.token`). |
+| Short-lived Registry token (1 instance) | Issued by the GitHub token exchange. The publish step uses this token and nothing else. |
 
-The preflight calls GitHub's active organization-memberships endpoint and
-requires the selected `constellation-works` membership to be `active` with
-role `admin` (GitHub's API value for an organization administrator). Configure
-the PAT with read-only GitHub access sufficient to
-read that organization membership: for a fine-grained PAT, select the
-`constellation-works` organization and grant **Organization permissions →
-Members: Read-only**. It needs no write, repository-content, or TAP access;
-the workflow uses its read-only `GITHUB_TOKEN` to inspect the public release.
-Do not broaden the PAT automatically if the preflight fails. A `missing` or
-non-admin result means an organization administrator must correct the dedicated
-token's grant before another manual dispatch. The workflow prints only the
-selected membership state and role, never tokens, authorization headers, raw
-JWTs, or raw authentication responses.
+Only the preflight and authentication steps receive the PAT, as a step environment variable. Each script unexports it so no child inherits it. `curl` reads the membership `Authorization` header and the Registry exchange JSON body from stdin, so the PAT never appears in a child environment or process argument.
 
-The workflow downloads `mcp-publisher` v1.8.1 for Linux amd64 and verifies its
-SHA-256 before validating metadata, authenticating, and publishing. An HTTP
-lookup failure, invalid membership JSON, or selected membership missing its
-state or role prints the fixed `GitHub membership lookup failed` diagnostic;
-parser output and the response body are not logged. Login and publish failures
-also print fixed messages instead of the tool's output. It is safe to rerun only
-after resolving a failed preflight or public-readback error; npm versions and
-release tags are immutable.
+The exchange saves the short-lived Registry token in the pinned publisher's private token-file format. The publish step runs with no PAT in its environment, uses that token, and deletes the file afterwards. Run `scripts/release/test-mcp-registry-publish-workflow.sh` after any workflow edit; it checks this handoff offline with synthetic credentials.
 
-## Continuous npm-install verification
+### PAT scope, diagnostics and reruns
 
-The `smoke-npm-install.yml` workflow runs on macOS and Ubuntu weekly, on every
-`v*` tag, and by manual dispatch. It resolves the package and exact version from
-the checked-out `server.json`, then executes that version through `npx`, thereby
-exercising the npm postinstall binary download and checksum/signature
-verification. It then initializes an isolated Orbit home and workspace and
-drives the metadata-declared `mcp serve` command through JSON-RPC `initialize`
-and `tools/list`.
+The preflight calls GitHub's active organization-memberships endpoint. It requires `constellation-works` membership with state `active` and role `admin` (GitHub's API value for an organization administrator).
 
-The smoke runs against published artifacts, not the local package. Its pass
-criterion is that the installed version matches the requested tag when one is
-present and that the MCP response advertises Orbit tools. Windows is not
-covered; the npm proxy publishes only macOS and Linux packages.
+Configure a fine-grained PAT on `constellation-works` with **Organization permissions → Members: Read-only**. It needs no write, repository-content or TAP access; `GITHUB_TOKEN` inspects the public release.
 
-The tag assertion can be tested without network access:
+Do not broaden the PAT automatically if preflight fails. A `missing` or non-admin result means an organization administrator must correct the dedicated token's grant before another manual dispatch.
+
+The workflow prints only the selected membership state and role. It never logs tokens, authorization headers, raw JWTs or raw authentication responses.
+
+The workflow downloads `mcp-publisher` v1.8.1 for Linux amd64 and verifies its SHA-256 before validating metadata, authenticating and publishing. An HTTP lookup failure, invalid membership JSON or a selected membership missing its state or role prints the fixed `GitHub membership lookup failed` diagnostic.
+
+Parser output and the response body are not logged. Login and publish failures also print fixed messages instead of the tool's output. Rerun only after fixing a failed preflight or public-readback error; npm versions and release tags are immutable.
+
+<a id="continuous-npm-install-verification"></a>
+
+## Verify npm installs continuously
+
+The `smoke-npm-install.yml` workflow runs on macOS and Ubuntu weekly, on every `v*` tag and by manual dispatch. It resolves the package and exact version from the checked-out `server.json`, then runs that version through `npx`.
+
+That exercises the npm postinstall binary download and checksum/signature verification. Next, it initializes an isolated Orbit home and workspace, and drives the metadata-declared `mcp serve` command through JSON-RPC `initialize` and `tools/list`.
+
+The smoke runs against published artifacts, not the local package. It passes when the installed version matches any requested tag and the MCP response advertises Orbit tools. Windows is not covered; the npm proxy publishes only macOS and Linux packages.
+
+Test the tag assertion without network access:
 
 ```bash
 ./scripts/release/smoke-npm-install.sh --dry-run-version-assertion
 ```
 
-## Npm-install smoke: two artifacts
+<a id="npm-install-smoke-two-artifacts"></a>
 
-The workflow has two refs, and they can differ:
+## Triage a red npm-install smoke
 
-- **Workflow definition**: the ref that runs `smoke-npm-install.yml`. For a tag push it is
-  the tag, for the weekly cron the default branch, and for a manual dispatch the `--ref`
-  (`gh workflow run --ref` names the branch or tag that holds the workflow file).
-- **Checkout**: `inputs.tag` when set, otherwise `github.ref`. The workflow checks out that
-  ref, and the smoke script, `server.json` and `npm/package.json` all come from that tree.
-  The checkout also decides the layout: `scripts/release/smoke-npm-install.sh`, or, on a
-  checkout that predates the `scripts/` subject folders, the flat copy directly under
-  `scripts/`. So a `tag` run of an older release uses that release's own script.
+The `smoke-npm-install.yml` workflow uses two refs that can differ:
 
-The npm version installed is `packages[0].version` in the checkout's `server.json`; the
-smoke also requires that file's top-level `version` and `npm/package.json` to agree with
-it. The workflow ref does not choose the version. When a tag is supplied, the smoke also asserts that the installed CLI
-matches it.
+- **Workflow definition**: the ref running `smoke-npm-install.yml`—the tag on a tag push, the default branch on weekly cron, or the `--ref` on manual dispatch (`gh workflow run --ref` names the branch or tag holding the workflow file).
+- **Checkout**: `inputs.tag` when set, otherwise `github.ref`. The smoke script, `server.json` and `npm/package.json` all come from this tree.
+
+The checkout also decides the script layout: `scripts/release/smoke-npm-install.sh`, or the flat copy directly under `scripts/` on checkouts predating the `scripts/` subject folders. A `tag` run of an older release therefore uses that release's own script.
+
+The npm version installed comes from `packages[0].version` in the checkout's `server.json`. The smoke also requires that file's top-level `version` and `npm/package.json` to match it. The workflow ref never chooses the version. When a tag is supplied, the smoke asserts the installed CLI matches it.
 
 | Trigger | Workflow definition from | Checkout (script, `server.json`) from | npm version comes from |
 |---|---|---|---|
@@ -435,120 +267,131 @@ matches it.
 | `workflow_dispatch`, `tag=vX.Y.Z` | the `--ref` | `vX.Y.Z` | `vX.Y.Z`'s `server.json` |
 | weekly cron | the default branch | the default branch | that branch's `server.json` |
 
-A green versioned smoke needs the metadata-declared npm version to be published and a
-checkout whose script speaks the CLI's current non-interactive contract.
+A green versioned smoke needs the metadata-declared npm version to be published and a checkout whose script speaks the CLI's current non-interactive contract.
 
-If the post-publish smoke is red:
+### Diagnose the failure
 
 1. Confirm `npm view @orbit-tools/cli version` equals the tag without `v`.
-2. Read the failing step and the captured stdout/stderr.
+2. Read the failing step and the captured stdout and stderr.
 3. Classify the failure:
-   - A script-only contract issue is fixed on `agent-main`. Check the fix with the
-     branch-side run in step 4, which needs the branch's `server.json` to name a published
-     version. Do not retag or publish a second npm version.
-   - A bad published binary, package, or release asset requires the next patch
-     release. Tags and npm versions are immutable.
-4. A maintainer with Actions write permission picks the form by what the run must prove:
+   - Fix a script-only contract issue on `agent-main`. Verify it with the branch-side run below, which needs `agent-main`'s `server.json` to name a published version. Do not retag or publish a second npm version.
+   - Fix a bad published binary, package or release asset in the next patch release. Tags and npm versions are immutable.
+4. Pick a manual dispatch form below based on what the run must prove. Manual dispatch requires Actions write permission.
 
-   - **Branch-side script check** (a script fix on `agent-main`, no tag):
+### Choose the right dispatch command
 
-     ```bash
-     gh workflow run smoke-npm-install.yml --ref agent-main
-     ```
+Every `tag=` dispatch checks out that tag's script, so none of them runs a script fix made on `agent-main`. Do not use a `tag=` dispatch after a script-only fix.
 
-     The definition, checkout, script and `server.json` all come from `agent-main`, so the
-     run tests the branch's script against the npm version that branch declares. It can go
-     green only when that version is already published. If `agent-main` names a version that
-     is not yet published (for example, an integration tip whose `server.json` names 0.60.0
-     before that release), the run fails at install, before the MCP checks, so it does not
-     test the script's contract; use another form.
+**Branch-side script check** (a script fix on `agent-main`, no tag):
 
-   - **Current workflow against a published tag** (the post-publish run, or a fix to
-     `smoke-npm-install.yml` such as its checkout or layout steps):
+```bash
+gh workflow run smoke-npm-install.yml --ref agent-main
+```
 
-     ```bash
-     gh workflow run smoke-npm-install.yml --ref agent-main -f tag=vX.Y.Z
-     ```
+The definition, checkout, script and `server.json` all come from `agent-main`. This tests the branch's script against its declared npm version, and goes green only when that version is already published. If `agent-main` names an unpublished version (such as `0.60.0` before release), it fails at install before MCP checks; use another form.
 
-     The definition comes from `agent-main`, where workflow changes land first; the
-     checkout, script, `server.json` and npm version come from `vX.Y.Z`. The tag's own
-     script runs, so a script fix on `agent-main` is not exercised by this form.
+**Current workflow against a published tag** (post-publish run, or a `smoke-npm-install.yml` checkout or layout fix):
 
-   - **Rerun a tag's original run** (reproduce it as released):
+```bash
+gh workflow run smoke-npm-install.yml --ref agent-main -f tag=vX.Y.Z
+```
 
-     ```bash
-     gh workflow run smoke-npm-install.yml --ref vX.Y.Z -f tag=vX.Y.Z
-     ```
+The definition comes from `agent-main`, where workflow changes land first. The checkout, script, `server.json` and npm version come from `vX.Y.Z`. Because the tag's own script runs, this form does not exercise a script fix on `agent-main`.
 
-     The definition and checkout both come from the tag, so this loads that tag's historical
-     workflow file and never receives a workflow fix.
+**Rerun a tag's original run** (reproduce it as released):
 
-Every `tag=` dispatch checks out that tag's script, so none of them runs a script fix made
-on `agent-main`. Do not use one after a script-only fix.
+```bash
+gh workflow run smoke-npm-install.yml --ref vX.Y.Z -f tag=vX.Y.Z
+```
 
-## Release signing key rotation and revocation
+The definition and checkout both come from the tag. This loads that tag's historical workflow file and never receives a workflow fix.
+
+<a id="account-setup-one-time"></a>
+
+## Set up release accounts and signing keys (one-time)
+
+The `@orbit-tools` npm scope requires publish-time 2FA. Maintainers publish npm manually from their own machine and enter an OTP when prompted. No `NPM_TOKEN` secret is needed in this repository.
+
+GitHub Releases require Actions secret `ORBIT_RELEASE_SIGNING_KEY_PEM`, a PEM-encoded private key whose public half matches [`npm/release-signing.pub`](../../npm/release-signing.pub). The release workflow signs `orbit-checksums.txt` as `orbit-checksums.txt.sig`. `install.sh`, the npm postinstall and `orbit update` verify that signature before trusting release-hosted SHA-256 values.
+
+The same key signs `orbit-desktop-checksums.txt` for the desktop app (Orbit's Tauri dashboard shell). The app verifies that signature before offering an update ([desktop/README.md](../../desktop/README.md#auto-update)).
+
+Desktop release jobs run on every release tag unless repository variable `ORBIT_DESKTOP_RELEASE` is `false`. Linux bundles need no extra secret. The macOS bundle needs six Apple signing and notarization secrets ([desktop/README.md](../../desktop/README.md#one-time-setup)); without all six, the release skips only macOS and warns which secrets are missing.
+
+### Shipped release-signing trust sets
+
+All four shipped trust sets currently contain only `orbit-release-key-3`, valid through `2029-12-31` and not revoked. No successor is pre-staged.
+
+| Surface | Location |
+|---|---|
+| Shell installer | [`install.sh`](../../install.sh) |
+| npm installer | [`npm/scripts/install-binary.js`](../../npm/scripts/install-binary.js) |
+| CLI updater and bundled Bubblewrap | [`orbit-common::security::release::TRUSTED_RELEASE_KEYS`](../../crates/orbit-common/src/security/release.rs) |
+| Desktop app updater | [`desktop/src/update/trust.rs`](../../desktop/src/update/trust.rs) |
+
+[`scripts/release/check-installer-pubkey.sh`](../../scripts/release/check-installer-pubkey.sh) fails CI if any of these four disagree. Ship successor trust in all four surfaces before signing releases with that key.
+
+Key IDs are generation labels, not dates. Installers try each known public key, then reject a matching key whose `not_after` date has passed or whose `revoked_at` field is set.
+
+The shell and npm installers validate every record's non-empty `not_after` and `revoked_at` as exact `YYYY-MM-DD` before accepting any signature. A malformed date aborts installation; an empty date stays optional.
+
+<a id="release-signing-key-rotation-and-revocation"></a>
+
+## Rotate or revoke the release signing key
+
+> **Operator custody requirement.** Keep the successor private key in custody independent from the primary. Storing both private halves together defeats the overlap window's protection.
 
 Normal rotation uses an overlap window:
 
-1. Generate the successor keypair offline, with independent private-key
-   custody. Add the public half to **every** trust set in `install.sh`,
-   [`npm/scripts/install-binary.js`](../../npm/scripts/install-binary.js),
-   [`orbit-common::security::release::TRUSTED_RELEASE_KEYS`](../../crates/orbit-common/src/security/release.rs)
-   and [`desktop/src/update/trust.rs`](../../desktop/src/update/trust.rs)
-   with the same new key ID and expiry (`not_after` / npm `notAfter`).
-2. Publish a release and npm package still signed by the old key that ship
-   both old and successor trust in the shell installer, npm installer,
-   native binary and desktop app, with the desktop jobs on (and the Apple
-   secrets present, for macOS) so the desktop app updates to the new trust. Verify all four trust sets before
-   switching the signer. A desktop app older than this release reports the
-   first successor-signed update as rejected, and must be updated by hand.
-3. Update `ORBIT_RELEASE_SIGNING_KEY_PEM` and
-   [`npm/release-signing.pub`](../../npm/release-signing.pub), then cut the
-   first release signed by the successor.
-4. After the overlap window, remove the old key or mark its revocation date
-   (`revoked_at` / npm `revokedAt`) in all four trust sets.
+1. Generate the successor keypair offline with independent private-key custody. Add the public half to all four trust sets—`install.sh`, [`npm/scripts/install-binary.js`](../../npm/scripts/install-binary.js), [`orbit-common::security::release::TRUSTED_RELEASE_KEYS`](../../crates/orbit-common/src/security/release.rs) and [`desktop/src/update/trust.rs`](../../desktop/src/update/trust.rs)—using the same new key ID and expiry (`not_after` / npm `notAfter`).
+2. Publish a release and npm package still signed by the old key, shipping both keys across all four surfaces. Keep desktop jobs on and Apple secrets present so macOS desktop updates too. Verify all four trust sets before switching signers.
+3. Update `ORBIT_RELEASE_SIGNING_KEY_PEM` and [`npm/release-signing.pub`](../../npm/release-signing.pub), then cut the first release signed by the successor.
+4. After the overlap window, remove the old key or set its revocation date (`revoked_at` / npm `revokedAt`) in all four trust sets.
 
-Emergency revocation only protects users who upgrade: already-published npm
-packages retain their embedded trust sets. Publish a patch signed by a
-non-revoked key, deprecate affected npm versions, and announce the required
-upgrade.
+A desktop app older than step 2's release rejects the first successor-signed update and must be updated by hand.
 
-Installer trust overrides are explicit trust-boundary changes.
-`ORBIT_RELEASE_TRUSTED_KEYS_FILE` replaces the full key set and requires
-`ORBIT_RELEASE_TRUSTED_KEYS_FILE_ACKNOWLEDGE_TRUST_CHANGE=1`.
-`ORBIT_RELEASE_PUBLIC_KEY_FILE` is a deprecated single-key override and
-requires its matching acknowledgement variable. The two overrides cannot be
-used together. `orbit update` honors `ORBIT_RELEASE_TRUSTED_KEYS_FILE` with the
-same acknowledgement and record format, and does not honor
-`ORBIT_RELEASE_PUBLIC_KEY_FILE` on its own. Setting both is an error there too.
+### Emergency revocation
 
-## What `make release-check` enforces
+Emergency revocation protects only users who upgrade, because already-published npm packages retain their embedded trust sets. Publish a patch signed by a non-revoked key, deprecate affected npm versions and announce the required upgrade.
 
-[`scripts/release/release-check.sh`](../../scripts/release/release-check.sh) compares:
+### Override installer trust in tests or operations
+
+Installer trust overrides are explicit trust-boundary changes. Never set both override variables together; every consumer rejects that combination as an error.
+
+| Variable | Effect and acknowledgement | Consumers |
+|---|---|---|
+| `ORBIT_RELEASE_TRUSTED_KEYS_FILE` | Replaces the full key set. Requires `ORBIT_RELEASE_TRUSTED_KEYS_FILE_ACKNOWLEDGE_TRUST_CHANGE=1`. | `install.sh`, npm installer and `orbit update` (same record format). |
+| `ORBIT_RELEASE_PUBLIC_KEY_FILE` | Deprecated single-key override. Requires its matching acknowledgement variable (`ORBIT_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE=1`). | `install.sh` and npm installer only; `orbit update` ignores it on its own. |
+
+<a id="what-make-release-check-enforces"></a>
+
+## Check what `make release-check` enforces
+
+[`scripts/release/release-check.sh`](../../scripts/release/release-check.sh) runs both plugin validators, checks the canonical-skill mirror for drift, and compares these sources:
 
 - `[workspace.package].version` in `Cargo.toml`;
 - `[package].version` in `desktop/Cargo.toml`;
 - `.version` in `npm/package.json`;
-- `.version` in the Claude, Codex, and Agent Plugins 1.0 manifests;
-- the server name, package identity, launch arguments, and both version fields
-  in `server.json`;
-- Cursor/Claude/Codex MCP launch pins
-  (`npx -y @orbit-tools/cli@<version> mcp serve`, never `@latest`);
-- active distribution ownership (`constellation-works` /
-  `https://github.com/constellation-works`) on plugin authors, Codex
-  `developerName`, and `.claude-plugin/marketplace.json`;
-- `npm view @orbit-tools/cli version`, when npm is available;
-- the latest `gh release list -L 1` tag, when GitHub CLI access is available.
+- `.version` in the Claude, Codex and Agent Plugins 1.0 manifests;
+- the server name, package identity, launch arguments and both version fields in `server.json`;
+- Cursor, Claude and Codex MCP launch pins (`npx -y @orbit-tools/cli@<version> mcp serve`, never `@latest`);
+- active distribution ownership (`constellation-works` / `https://github.com/constellation-works`) on plugin authors, Codex `developerName` and `.claude-plugin/marketplace.json`;
+- `npm view @orbit-tools/cli version`, when `npm` is available; and
+- the latest `gh release list -L 1` tag, when `gh` is available.
 
-It also runs both plugin validators and the canonical-skill mirror drift check.
-Missing `npm` or `gh` skips that remote source with a stderr note. Local
-Cargo/npm/plugin/registry-metadata drift always fails. Cursor marketplace
-submission remains a manual post-publish step.
+Missing `npm` or `gh` skips that remote check with a stderr note. Local Cargo, npm, plugin or registry-metadata drift always fails. Cursor marketplace submission remains a manual post-publish step.
 
-Claude Code installs through `/plugin marketplace add constellation-works/orbit` and
-`/plugin install orbit`; Codex installs through its Git marketplace commands.
-Cursor uses `~/.cursor/plugins/local/orbit` pointing at `plugin/`, whose root
-`plugin.json` and `mcp.json` are the Agent Plugins 1.0 contract. Public Cursor
-Marketplace publication remains a human follow-up as documented above.
+### Plugin install channels
 
-<!-- ORB-10995 -->
+| Client | Install path |
+|---|---|
+| Claude Code | `/plugin marketplace add constellation-works/orbit`, then `/plugin install orbit`. |
+| Codex | Codex's Git marketplace commands. |
+| Cursor | `~/.cursor/plugins/local/orbit` pointing at `plugin/` (`plugin.json` and `mcp.json`, Agent Plugins 1.0); public Cursor Marketplace is a manual follow-up. |
+
+## Related references
+
+- [RELEASING.md](../../RELEASING.md) — high-level release checklist, branch promotion policy and changelog rules
+- [RB-14-qa-full-sweep.md](./RB-14-qa-full-sweep.md) — full pre-release QA sweep
+- [RB-11-linux-sandbox.md](./RB-11-linux-sandbox.md) — Linux sandbox and bundled Bubblewrap fallback
+- [desktop/README.md](../../desktop/README.md) — desktop app releases, Apple signing setup and auto-update
