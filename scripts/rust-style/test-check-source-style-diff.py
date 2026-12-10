@@ -62,7 +62,8 @@ MOD_ITEMS = "pub mod items;\n\n"
 OUTER = "pub fn outer() -> u32 {\n    7\n}\n"
 GROUP = "pub fn group() -> u32 {\n    8\n}\n"
 
-# R12 (STD-12@10): consecutive `mod x;` lines form one block with no blank line inside it.
+# R12 (STD-12@11): consecutive `mod x;` lines form one block with no blank line inside it, but
+# for R20's test modules after the block.
 G1 = "use std::fmt;\n"
 G2 = "use crate::alpha;\n"
 G3 = "pub use crate::beta;\n"
@@ -78,6 +79,10 @@ PASSING = {
     "src/mod_tight.rs": "//! Doc.\n\nmod alpha;\nmod beta;\n\nuse std::fmt;\n" + TAIL,
     # An inline module is an item: blank lines around it are required.
     "src/mod_inline_item.rs": "mod alpha;\n\nmod inner {\n    pub fn f() {}\n}\n\nmod beta;\n" + TAIL,
+    # R20's test module may follow the block after one blank line; it is then not part of the block.
+    "src/mod_test_section.rs": "pub mod workspace_auto;\n\n#[cfg(test)]\nmod tests;\n",
+    "src/mod_test_section_items.rs": "mod alpha;\n\n#[cfg(test)]\nmod tests;\n" + TAIL,
+    "src/mod_test_section_tight.rs": "mod alpha;\n#[cfg(test)]\nmod a_tests;\n#[cfg(test)]\nmod tests;\n",
     "src/mod_attached.rs": "/// Alpha.\nmod alpha;\n#[cfg(test)]\nmod tests;\n/// Gamma.\n#[cfg(unix)]\nmod gamma;\n"
     + TAIL,
     "src/use_all.rs": "mod alpha;\n\n" + "\n".join(GROUPS.values()) + TAIL,
@@ -138,9 +143,21 @@ FAILING.update({
         3,
         "R12: blank line between `mod x;` declarations",
     ),
+    # A blank line between two test-only modules, or between a test-only module and a module
+    # after it, still splits a block: only one trailing test section is outside it.
     "src/mod_loose_attached.rs": (
-        "mod alpha;\n\n#[cfg(test)]\nmod tests;\n" + TAIL,
-        3,
+        "mod alpha;\n\n#[cfg(test)]\nmod a_tests;\n\n#[cfg(test)]\nmod tests;\n" + TAIL,
+        6,
+        "R12: blank line between `mod x;` declarations",
+    ),
+    "src/mod_loose_test_then_plain.rs": (
+        "mod alpha;\n\n#[cfg(test)]\nmod tests;\n\nmod zeta;\n" + TAIL,
+        6,
+        "R12: blank line between `mod x;` declarations",
+    ),
+    "src/mod_loose_test_only.rs": (
+        "#[cfg(test)]\nmod a_tests;\n\n#[cfg(test)]\nmod tests;\n" + TAIL,
+        4,
         "R12: blank line between `mod x;` declarations",
     ),
     "src/mod_loose_in_inline_mod.rs": (
@@ -541,6 +558,48 @@ impl Somewhere {
         self.assertEqual(check(root), [])
         self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
 
+    def test_mod_only_file_keeps_its_test_module_apart_for_r12_r20_and_rustfmt(self):
+        # `tests` sorts before `workspace_auto`: tight, rustfmt and R20 cannot both pass.
+        spec = importlib.util.spec_from_file_location(
+            "module_order_checker", SCRIPTS / "check-rust-module-order.py")
+        order = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(order)
+        parted = "pub mod workspace_auto;\n\n#[cfg(test)]\nmod tests;\n"
+        files = {
+            "src/parted.rs": parted,
+            "src/tight_last.rs": "pub mod workspace_auto;\n#[cfg(test)]\nmod tests;\n",
+            "src/tight_sorted.rs": "#[cfg(test)]\nmod tests;\npub mod workspace_auto;\n",
+        }
+        root = scratch_repo(self, files)
+        self.assertEqual(check(root), [])
+        rustfmt_check(self, root, "src/parted.rs")
+        self.assertEqual(list(order.module_findings(parted)), [])
+        # The blank line is the only layout that satisfies all three gates.
+        self.assertTrue(list(order.module_findings(files["src/tight_sorted.rs"])))
+        self.assertRaises(AssertionError, rustfmt_check, self, root, "src/tight_last.rs")
+        fix(root, "--mod-block", *files)
+        read = lambda path: (root / path).read_text(encoding="utf-8")
+        self.assertEqual(read("src/parted.rs"), parted)
+        self.assertEqual(read("src/tight_last.rs"), parted)
+        self.assertEqual(read("src/tight_sorted.rs"), parted)
+        self.assertEqual(check(root), [])
+        self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
+
+    def test_fix_keeps_one_blank_line_before_consecutive_test_mods_in_a_mod_only_file(self):
+        files = {
+            "src/two.rs": "mod zeta;\n\n#[cfg(test)]\nmod rendezvous;\n\n#[cfg(test)]\nmod tests;\n",
+        }
+        root = scratch_repo(self, files)
+        self.assertEqual(len([line for line in check(root) if "blank line between" in line]), 1)
+        fix(root, "--mod-block", *files)
+        self.assertEqual(
+            (root / "src/two.rs").read_text(encoding="utf-8"),
+            "mod zeta;\n\n#[cfg(test)]\nmod rendezvous;\n#[cfg(test)]\nmod tests;\n",
+        )
+        self.assertEqual(check(root), [])
+        rustfmt_check(self, root, "src/two.rs")
+        self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
+
     def test_fix_sorts_raw_import_identifiers_as_rustfmt_does(self):
         files = {"src/raw_identifiers.rs": RAW_IDENTIFIER_IMPORTS}
         root = scratch_repo(self, files)
@@ -631,9 +690,10 @@ impl Somewhere {
             read("src/two.rs"),
             "mod zeta;\n" + TAIL + "\n#[cfg(test)]\nmod rendezvous;\n#[cfg(test)]\nmod tests;\n",
         )
+        # rustfmt sorts a tight run, so a module that sorts before `zeta` follows it apart.
         self.assertEqual(read("src/after_mod.rs"),
-                         "mod zeta;\n#[cfg(test)]\nmod alpha;\n#[cfg(test)]\nmod tests;\n")
-        self.assertEqual(read("src/blank_end.rs"), "mod zeta;\n#[cfg(test)]\nmod alpha;\n")
+                         "mod zeta;\n\n#[cfg(test)]\nmod alpha;\n#[cfg(test)]\nmod tests;\n")
+        self.assertEqual(read("src/blank_end.rs"), "mod zeta;\n\n#[cfg(test)]\nmod alpha;\n")
         self.assertEqual(check(root), [])
         self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
 
@@ -652,7 +712,7 @@ impl Somewhere {
         )
         self.assertEqual(
             read("src/trailing_plain.rs"),
-            "mod zeta;\n\nfn main() {}\n\nmod omega;\n#[cfg(test)]\nmod alpha;\n",
+            "mod zeta;\n\nfn main() {}\n\nmod omega;\n\n#[cfg(test)]\nmod alpha;\n",
         )
         self.assertEqual(check(root), [])
         self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
