@@ -27,6 +27,8 @@ const MACOS: &str = "ci (macos-latest)";
 
 const UBUNTU: &str = "ci (ubuntu-latest)";
 
+const WINDOWS: &str = "ci (windows-latest)";
+
 /// Where a required check stands on the pull request's head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Check {
@@ -41,6 +43,8 @@ struct QueuedCheckForge {
     pull: ForgePullRequest,
     head: String,
     macos: Mutex<Check>,
+    /// A second required hosted job, when the forge reports one.
+    windows: Option<Check>,
     merged: AtomicBool,
 }
 
@@ -74,6 +78,12 @@ impl TaskPrForge for QueuedCheckForge {
             unreported_required_checks: Vec::new(),
             requires_status_checks: Some(true),
         };
+        match self.windows {
+            Some(Check::Pending) => blockers.pending_required_checks.push(WINDOWS.into()),
+            Some(Check::Passed) => blockers.passed_required_checks.push(WINDOWS.into()),
+            Some(Check::Failed) => blockers.failed_required_checks.push(WINDOWS.into()),
+            None => {}
+        }
         match *self.macos.lock().unwrap() {
             Check::Pending => blockers.pending_required_checks.push(MACOS.into()),
             Check::Passed => blockers.passed_required_checks.push(MACOS.into()),
@@ -123,6 +133,17 @@ impl TaskPrForge for QueuedCheckForge {
 /// passed everything it could run and named the queued macOS job, with the
 /// forge reporting that job `at_settle`.
 fn reviewed_with_queued_macos(at_settle: Check, named: &str) -> (Fixture, Arc<QueuedCheckForge>) {
+    reviewed_with_hosted_jobs(at_settle, None, &[named])
+}
+
+/// As [`reviewed_with_queued_macos`], with the reviewer naming every job in
+/// `named`, each one running `make ci` and left `not_run`, and the forge
+/// reporting a second required job `windows` when given.
+fn reviewed_with_hosted_jobs(
+    at_settle: Check,
+    windows: Option<Check>,
+    named: &[&str],
+) -> (Fixture, Arc<QueuedCheckForge>) {
     let mut fixture = Fixture::before_landing();
     published(&fixture);
     fixture.input["before_landing"] = json!(true);
@@ -137,30 +158,43 @@ fn reviewed_with_queued_macos(at_settle: Check, named: &str) -> (Fixture, Arc<Qu
         },
         head: head.clone(),
         macos: Mutex::new(at_settle),
+        windows,
         merged: AtomicBool::new(false),
     });
     fixture.runtime =
         orbit_core::runtime::with_task_pr_forge(fixture.runtime.clone(), forge.clone());
+    let external_evidence = named
+        .iter()
+        .map(|job| {
+            json!({
+                "kind": "hosted_ci",
+                "name": format!("GitHub Actions {job} for candidate {head}"),
+                "command": "make ci",
+                "artifact": "validation/macos-make-ci.json",
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut validation = vec![
+        json!({"id": "V1", "command": "fixture check", "outcome": "passed", "role": "required"}),
+        json!({"id": "V2", "command": "make ci", "outcome": "passed", "role": "required",
+               "note": "Linux"}),
+    ];
+    for (index, job) in named.iter().enumerate() {
+        validation.push(json!({
+            "id": format!("V{}", index + 3), "command": "make ci", "outcome": "not_run",
+            "role": "required",
+            "note": format!("This Linux host cannot run {job}; the job is queued."),
+        }));
+    }
     fixture.put_report(&json!({
         "schema_version": REVIEW_CONTRACT_VERSION,
         "attempt_id": fixture.input["admission"]["attempt_id"],
         "verdict": "incomplete",
-        "summary": "No defects; Linux checks passed. Native macOS CI is still queued.",
-        "external_evidence": [{
-            "kind": "hosted_ci",
-            "name": format!("GitHub Actions {named} for candidate {head}"),
-            "command": "make ci",
-            "artifact": "validation/macos-make-ci.json",
-        }],
+        "summary": "No defects; Linux checks passed. Native hosted CI is still queued.",
+        "external_evidence": external_evidence,
         "findings": [],
-        "validation": [
-            {"id": "V1", "command": "fixture check", "outcome": "passed", "role": "required"},
-            {"id": "V2", "command": "make ci", "outcome": "passed", "role": "required",
-             "note": "Linux"},
-            {"id": "V3", "command": "make ci", "outcome": "not_run", "role": "required",
-             "note": "This Linux host cannot run native macOS CI; the job is queued."},
-        ],
-        "escalation": format!("Await the native macOS make ci result for {head}."),
+        "validation": validation,
+        "escalation": format!("Await the hosted make ci results for {head}."),
     }));
     (fixture, forge)
 }
@@ -319,4 +353,53 @@ fn status(fixture: &Fixture) -> TaskStatus {
     task::get_task(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .status
+}
+
+pub(super) fn two_required_hosted_checks_running_one_command_are_both_deferred() {
+    let (fixture, forge) =
+        reviewed_with_hosted_jobs(Check::Pending, Some(Check::Pending), &[MACOS, WINDOWS]);
+    let head = forge.head.clone();
+    let settled = fixture.settle().unwrap();
+    assert_eq!(settled["gate"], "passed", "{settled}");
+    let certificate = certificate(&fixture);
+    assert_eq!(certificate.owner_owed_evidence.len(), 2);
+    let checks = certificate
+        .owner_owed_evidence
+        .iter()
+        .map(|owed| owed.hosted_check.as_deref().unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        checks.contains(&MACOS) && checks.contains(&WINDOWS),
+        "{checks:?}"
+    );
+    for (id, check) in [("V3", MACOS), ("V4", WINDOWS)] {
+        let record = certificate
+            .validation
+            .iter()
+            .find(|record| record.id.as_deref() == Some(id))
+            .unwrap();
+        assert_eq!(record.role, ValidationRole::Excluded, "{record:?}");
+        assert!(
+            record.note.as_deref().unwrap().contains(check),
+            "{record:?}"
+        );
+    }
+    assert_eq!(settled["reviewed_head_sha"], head);
+}
+
+pub(super) fn a_second_hosted_check_that_is_unmatched_or_failed_still_stops_the_review() {
+    // The reviewer names two jobs; the forge answers only one, or fails one.
+    for (windows, named) in [
+        (None, [MACOS, WINDOWS]),
+        (Some(Check::Failed), [MACOS, WINDOWS]),
+    ] {
+        let (fixture, forge) = reviewed_with_hosted_jobs(Check::Pending, windows, &named);
+        let refused = fixture
+            .settle()
+            .expect_err("the review stays incomplete")
+            .to_string();
+        assert!(refused.contains("review_gate_blocked"), "{refused}");
+        assert!(certificate(&fixture).owner_owed_evidence.is_empty());
+        assert!(!forge.merged.load(Ordering::Relaxed));
+    }
 }
