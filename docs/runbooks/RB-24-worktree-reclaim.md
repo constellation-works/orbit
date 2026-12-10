@@ -2,12 +2,61 @@
 id: RB-24-worktree-reclaim
 type: runbook
 summary: Reclaim declared rebuildable outputs from kept terminal run worktrees and their host validation output.
+reader: "an operator reclaiming disk space from kept terminal run worktrees and host validation output"
+question: "how do I safely reclaim output from kept worktrees, and what does worktree GC delete or keep?"
 tags: [disk, worktree, gc]
 paths: ["crates/orbit-engine/src/executor/automation/vcs/worktree/", "crates/orbit-core/src/app/gc/"]
 last_validated: 2026-10-19
 ---
 
 # Reclaim kept worktree output
+
+Preview and delete declared rebuildable build output from kept terminal run worktrees and host validation directories with `orbit gc worktrees --reclaim`, starting with a dry run. Use this runbook when `orbit doctor` warns of more than 10 GiB of reclaimable output, or to check what worktree garbage collection deletes or keeps.
+
+```bash
+orbit gc worktrees --reclaim
+```
+
+**On this page**
+
+- [Preview and reclaim kept worktree output](#preview-and-reclaim-kept-worktree-output)
+- [Configure reclaimable paths and disk thresholds](#configure-reclaimable-paths-and-disk-thresholds)
+- [How scheduled and admission reclamation work](#how-scheduled-and-admission-reclamation-work)
+- [Safety gates before any deletion](#safety-gates-before-any-deletion)
+- [Host validation output](#host-validation-output)
+- [Dirty worktrees of settled tasks](#dirty-worktrees-of-settled-tasks)
+- [Worktrees of parked tasks](#worktrees-of-parked-tasks)
+- [Relocated removal leftovers](#relocated-removal-leftovers)
+
+## Preview and reclaim kept worktree output
+
+A **worktree** is a linked Git checkout Orbit creates for a job run. A **terminal run** is a finished run (succeeded, failed, cancelled or blocked) with no live worker.
+
+1. Preview without deleting (`--reclaim` without `--confirm`, or with `--dry-run`). It reports paths, matching patterns and file-size bytes.
+
+   ```bash
+   orbit gc worktrees --reclaim
+   ```
+
+2. Narrow a manual pass with `--run <id>` or `--older-than-hours <hours>` if needed. `--target-only` remains an alias for `--reclaim`.
+
+   Overlapping patterns count each removed path once, against the first matching pattern. `orbit doctor` warns when kept worktrees and [host validation output](#host-validation-output) hold more than 10 GiB of reclaimable output and names this command.
+
+3. Review the dry-run paths carefully before deleting.
+
+   **Warning:** `--confirm` permanently deletes every matched path in kept terminal run worktrees and eligible host validation targets. Any evidence under `.orbit/tmp` that matches a `worktree.reclaim` pattern is deleted too.
+
+4. Apply reclamation with `--confirm`. It is governed and requires the `operator` or `runner` capability; from a shell with no terminal, prefix `ORBIT_OPERATOR=1` as `orbit doctor` prints.
+
+   ```bash
+   orbit gc worktrees --reclaim --confirm
+   ```
+
+   Run branches, candidate commits, tracked files and unmatched evidence under `.orbit/tmp` stay. Resume rebuilds removed output.
+
+## Configure reclaimable paths and disk thresholds
+
+**Warning:** Only declare caches and build output in `worktree.reclaim`. Any evidence matching a declaration is reclaimable and will be deleted by manual, scheduled or admission reclamation.
 
 Declare rebuildable output in the owner's workspace `.orbit/config.toml`:
 
@@ -18,273 +67,203 @@ reclaim = ["target", "node_modules", "website/node_modules", ".orbit/tmp/*target
 reclaim_below_free_mib = 30720
 ```
 
-The default list is `["target", ".orbit/tmp/*-target", ".orbit/tmp/base-wt"]`:
-Cargo output, plus the build directories and base checkouts that agents leave
-under run scratch. An explicit list replaces the earlier layer's
-list; `[]` disables reclamation. The free-space threshold is unset by default.
-Globs are relative to the worktree root: `*` matches within one component and
-`**` as a whole component matches zero or more components, including hidden
-directories. Other admitted characters are literal; backslashes, colons and
-NUL bytes are refused. Absolute paths, parent components,
-empty or dot components, and patterns matching the worktree root fail config
-load. Use forward slashes on every platform.
+The default `reclaim` list is `["target", ".orbit/tmp/*-target", ".orbit/tmp/base-wt"]` — Cargo output plus build directories and base checkouts agents leave under run scratch.
 
-Inspect and apply the same declared policy:
+An explicit list replaces the earlier layer's list; `[]` disables reclamation. `reclaim_below_free_mib` is unset by default.
 
-```bash
-orbit gc worktrees --reclaim
-orbit gc worktrees --reclaim --confirm
-```
+### Glob rules for `worktree.reclaim`
 
-`--confirm` is governed: it needs the operator or runner capability. From a
-shell with no terminal, prefix `ORBIT_OPERATOR=1`, as doctor's printed action
-does.
+- Globs are relative to the worktree root; use forward slashes on every platform.
+- `*` matches within one path component.
+- `**` as a whole component matches zero or more components, including hidden directories.
+- Other admitted characters are literal.
+- Config load refuses backslashes, colons, NUL bytes, absolute paths, parent components, empty or dot components, and patterns matching the worktree root.
 
-The default and `--dry-run` report paths, matching patterns and file-size bytes
-without deletion. Overlapping matches count each removed path once, against the
-first matching pattern. `--run` and `--older-than-hours` can narrow the manual
-pass. `--target-only` remains an alias for `--reclaim`. Doctor warns when kept
-worktrees and [host validation output](#host-validation-output) hold more than
-10 GiB of reclaimable output and names this command.
+## How scheduled and admission reclamation work
 
-The scheduled `worktree_gc_pipeline` reclaims every retained terminal worktree
-on each sweep, including failed, blocked and review candidates. Its age floor
-applies to whole-worktree removal; retained terminal output can be reclaimed
-immediately. When configured, actual admission checks free space beneath the
-state directory and visits oldest terminal worktrees with declared output first,
-stopping once the threshold is met. Runs without matching output are skipped
-before collection and Git queries, even if free space remains low across
-admissions. The next admission checks for newly created output again.
-Reclamation is best effort; a failure is reported and later
-passes can retry. Active runs, including another active run sharing a checkout,
-are protected.
+The scheduled `worktree_gc_pipeline` reclaims every retained terminal worktree on each sweep, including failed, blocked and review candidates. Its age floor applies only to whole-worktree removal; retained terminal output can be reclaimed immediately.
 
-A deletion requires a terminal run, a Git-registered real worktree, and no live
-or undecidable recorded worker. Each matched path must resolve strictly inside
-the worktree, with no symlink at the path or any ancestor beneath the worktree.
-Git must report ignored or untracked content, and no tracked file may lie at or
-beneath the match. Git metadata is protected. Symlinks inside a matched directory
-are unlinked during recursive removal rather than followed. Run branches,
-candidate commits, tracked files and unmatched evidence under `.orbit/tmp` stay.
-Resume applies the preserved candidate and rebuilds the removed output. Only
-declare caches and build output: evidence matching a declaration is reclaimable.
+When `reclaim_below_free_mib` is set, actual admission checks free space beneath the state directory and visits oldest terminal worktrees with declared output first, stopping once the threshold is met.
+
+Runs without matching output are skipped before collection and Git queries, even if free space remains low across admissions. The next admission checks for newly created output again.
+
+Reclamation is best effort: a failure is reported and later passes can retry. Active runs, including another active run sharing a checkout, are protected.
+
+## Safety gates before any deletion
+
+Every deletion must pass all of these gates:
+
+- The run is terminal, the checkout is a Git-registered real worktree, and no recorded worker is live or undecidable.
+- Each matched path resolves strictly inside the worktree, with no symlink at the path or any ancestor beneath the worktree.
+- Git reports ignored or untracked content, and no tracked file lies at or beneath the match.
+- Git metadata is protected.
+- Symlinks inside a matched directory are unlinked during recursive removal rather than followed.
+
+Run branches, candidate commits, tracked files and unmatched evidence under `.orbit/tmp` stay. Resume applies the preserved candidate and rebuilds removed output.
+
+### Why GC never runs checkout cleanup commands
+
+Collection runs with host authority over agent-written checkouts and never runs a cleanup command. `cargo clean` can honor a checkout's `build.target-dir` pointing outside the checkout, and `make clean` or npm scripts can execute agent-written code.
+
+Declared paths let Orbit check confinement and Git content before deletion without giving the checkout a host command execution path.
 
 ## Host validation output
 
-Workspaces opt into managed host output through
-`workflow.validation_env.build_output_env` ([contract](../config/05-workflow-validation.md#workspace-build-output)).
-Required validation and host evidence then build into
-`<primary-repository>/.orbit/state/host-validation-targets/<sha256(canonical-checkout)>`,
-outside the checkout ([host build isolation](RB-05-compiler-cache.md#host-validation-builds-apart)).
-The descriptor-bound collector below runs on native Linux and macOS. The layout
-and canonical source keys remain compatible with historical implicit Cargo output;
-disabling bindings does not orphan or erase old output, leases or cache locks.
-Other platforms use the same isolation layout but retain output for operator
-maintenance; their collector is unsupported.
-Removing a run's worktree does not remove that directory. Each sweep
-re-derives every recorded run's worktree path with the runner's own rule
-(the managed worktree root resolved, the worktree name appended) and hashes
-it. A target is attributed only to the runs whose path produces its name, even
-when the worktree is already gone. The name alone never attributes it.
+Workspaces opt into managed host output through `workflow.validation_env.build_output_env` ([contract](../config/05-workflow-validation.md#workspace-build-output)). Required validation and host evidence then build into `<primary-repository>/.orbit/state/host-validation-targets/<sha256(canonical-checkout)>`, outside the checkout ([host build isolation](RB-05-compiler-cache.md#host-validation-builds-apart)).
 
-An attributed target is reclaimed (`would_reclaim`, then `reclaimed` with
-`--confirm`) when every run mapping its checkout is terminal with no live or
-undecidable recorded worker, and either:
+The descriptor-bound collector runs on native Linux and macOS. The layout and canonical source keys stay compatible with historical implicit Cargo output; disabling bindings does not orphan or erase old output, leases or cache locks. Other platforms use the same isolation layout but retain output for operator maintenance, because the collector is unsupported there.
+
+### Attribution and primary-checkout scope
+
+Removing a run's worktree does not remove its host validation target. Each sweep re-derives every recorded run's worktree path using the runner's own rule (resolved managed worktree root plus worktree name) and hashes it.
+
+A target is attributed only to the runs whose path produces its name, even when the worktree is already gone. The directory name alone never attributes it.
+
+GC inventories the targets directory its runs build into: the primary checkout owning the workspace's Git common directory. For a workspace that is itself a linked worktree (such as a replica checkout from `git worktree add`), this is the primary clone's directory, not the workspace's own.
+
+An unscoped sweep reports a row for every target there; any target this workspace's records do not derive (including another workspace's) stays `skipped:unattributed_host_target`. A `--run` sweep reports only that run's targets.
+
+### When a run-attributed target is reclaimed
+
+An attributed target is reclaimed (`would_reclaim`, then `reclaimed` with `--confirm`) when every run mapping its checkout is terminal with no live or undecidable recorded worker, and either:
 
 - its checkout is gone, or this sweep removes or would remove it; or
-- its checkout is kept, and the sweep reclaims kept output (`--reclaim`,
-  the scheduled pipeline, or admission) with a non-empty `worktree.reclaim`.
+- its checkout is kept, and the sweep reclaims kept output (`--reclaim`, the scheduled pipeline, or admission) with a non-empty `worktree.reclaim`.
 
-A plain sweep keeps a kept checkout's output as `skipped:source_retained`.
-Any mapped active run reports `skipped:run_not_terminal` and a live worker
-reports `skipped:worker_alive`; neither is measured. `--older-than-hours`
-applies as for worktrees, except when the sweep reclaims kept output. A
-target that is not a real directory (a symlink, a file) is
-`skipped:not_a_real_directory` and is never followed. GC opens the targets
-directory from `/` one component at a time without following symlinks, and
-classifies, measures and removes each target through that open handle, never
-by path again. Before deletion it checks that the targets directory is still
-the one at its path and that the target is the same directory (device and
-inode) it measured. Owner access is restored and entries are unlinked through
-each directory's own handle, so a component replaced after the check cannot
-redirect a permission change or a delete outside the target: a substituted
-target fails as `failed:` and is left untouched. Symlinks inside are unlinked,
-not followed. Linux holds directories with `O_PATH` and restores access through
-its held `/proc/self/fd` inode. macOS opens readable directories with
-`O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and restores owner access
-with `fchmod` on that descriptor. It never uses a checked path or `/dev/fd`
-for permission changes. Unreadable or unsearchable directories, ACL refusals,
-identity changes and measurement failures refuse reclamation (`failed:` with
-zero reclaimed bytes); GC does not relax permissions to make measurement pass.
-The byte count is the measured logical entry size, including directory entries,
-not a claim about physical disk space or APFS headroom. A failure after partial
-removal reports zero rather than claiming a completed reclamation.
+`--older-than-hours` applies as for worktrees, except when the sweep reclaims kept output. Admission's prefilter also selects terminal runs with an attributed host target, reclaiming them oldest first. Sources, branches, refs, task artifacts, logs and other caches are never touched, and `detail` names the checkout each attributed target was built for.
 
-Base reruns, host-evidence and recovery checkouts are detached scratch
-checkouts that no run record names, removed after use. Their targets are
-attributed only through a durable record of what built them, and reclaimed
-only while GC holds the lock every user holds while it builds there:
+### Detached scratch targets (base reruns, host evidence and recovery)
 
-- a base rerun (`base-rerun`) runs under its base-result cache lock,
-  `<git-common-dir>/orbit-baseline/<key>.lock`. That file outlives the run and
-  names the scratch checkout `orbit-baseline-<key>`, whose path GC hashes;
-- host-evidence (`host-evidence`) and review-reconciliation (`recovery`)
-  runs hold a lease, `.orbit/state/host-validation-leases/<target>.lock`,
-  beside a lineage record `<target>.json` naming the kind and canonical source
-  checkout. The record is written before the target exists, and GC accepts it
-  only when that source hashes to the target's name.
+Base reruns, host-evidence and recovery checkouts are detached scratch checkouts that no run record names, removed after use. Their targets are attributed only through a durable record of what built them, and reclaimed only while GC holds the lock users hold while building there:
 
-A dry run takes no lock and reports `skipped:host_target_in_use` when the
-lock records a holder. Otherwise it reports `would_reclaim` with
-`bytes_reclaimed`. A deleting sweep takes the lock without waiting. If a user
-holds it, the target stays `skipped:host_target_in_use`. If GC gets it, it
-keeps it until the target is removed with the same no-follow checks as above,
-so no user can start meanwhile. A reclaimed lease's record is retired; lock
-files are kept. `--older-than-hours` compares with the lock file's last change,
-which every acquisition and release updates. `detail` names the type and source
-checkout. A target that no run record, cache lock or lease derives, including a
-scratch target built before its record existed, is retained as
-`skipped:unattributed_host_target`; `--estimate-bytes` reports its
-`retained_bytes`. GC inventories the targets directory its runs build into:
-that of the primary checkout owning the workspace's Git common directory. For
-a workspace that is itself a linked worktree, such as a replica checkout added
-with `git worktree add`, this is the primary clone's directory, not the
-workspace's own. An unscoped sweep reports a row for every target there; one
-this workspace's records do not derive, including another workspace's, stays
-`skipped:unattributed_host_target`. A `--run` sweep reports only that run's
-targets. Admission's prefilter also selects terminal runs with an attributed
-host target, so admission reclaims them oldest first. Sources, branches, refs,
-task artifacts, logs and other caches are never touched.
-`detail` names the checkout each attributed target was built for.
+- `base-rerun`: runs under its base-result cache lock, `<git-common-dir>/orbit-baseline/<key>.lock`, which outlives the run and names the scratch checkout `orbit-baseline-<key>` whose path GC hashes.
+- `host-evidence` and `recovery` (review-reconciliation): hold a lease at `.orbit/state/host-validation-leases/<target>.lock` beside a lineage record `<target>.json` naming the kind and canonical source checkout. The record is written before the target exists, and GC accepts it only when that source hashes to the target's name.
 
-The existing `worktree_gc_pipeline` and worktree-GC routine use this collector;
-no additional cleanup routine is needed. Native fixture coverage exercises dry-run,
-explicit confirmation, routine dispatch and a repeated routine pass, retaining
-active, kept-source, unattributed and leased output. Support does not authorize
-production cleanup or change a paused routine, retention floor or schedule.
-Use action-time operator approval for production maintenance. Validate and review
-native platform evidence before rollout; fixture results establish behavior, not
-reclaimed production capacity.
+A dry run takes no lock and reports `skipped:host_target_in_use` when the lock records a holder, or `would_reclaim` with `bytes_reclaimed` otherwise.
+
+A deleting sweep takes the lock without waiting. If a user holds it, the target stays `skipped:host_target_in_use`. If GC acquires it, GC holds it until removal finishes with the same no-follow checks, so no user can start meanwhile.
+
+A reclaimed lease's record is retired; lock files are kept. `--older-than-hours` compares against the lock file's last change, updated on every acquire and release, and `detail` names the type and source checkout.
+
+### Host target statuses
+
+| Reported action | Meaning |
+|---|---|
+| `would_reclaim` / `reclaimed` | Eligible attributed target reported by dry-run or deleted with `--confirm`. |
+| `skipped:source_retained` | Plain sweep kept output whose checkout is still retained. |
+| `skipped:run_not_terminal` | Mapped run is still active; target is not measured. |
+| `skipped:worker_alive` | Mapped run has a live or undecidable worker; target is not measured. |
+| `skipped:host_target_in_use` | Scratch target lock is currently held by a builder. |
+| `skipped:unattributed_host_target` | No run record, cache lock or lease derives it (including pre-record scratch targets). `--estimate-bytes` reports `retained_bytes`. |
+| `skipped:not_a_real_directory` | Target is a symlink or file, never followed. |
+| `failed:` | Substitution, permission/ACL refusal, unreadable directory or measurement failure; reports zero reclaimed bytes. |
+
+### Descriptor-bound deletion safety and byte counts
+
+GC opens the targets directory from `/` one component at a time without following symlinks, and classifies, measures and removes each target through that open handle, never by path again.
+
+Before deletion, GC checks that the targets directory is still at its path and the target is the same directory (device and inode) it measured. Owner access is restored and entries are unlinked through each directory's handle, so a substituted component cannot redirect a permission change or delete outside the target. A substituted target fails as `failed:` and stays untouched. Symlinks inside are unlinked, not followed.
+
+- **Linux:** holds directories with `O_PATH` and restores access through its held `/proc/self/fd` inode.
+- **macOS:** opens readable directories with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and restores owner access with `fchmod` on that descriptor, never via a checked path or `/dev/fd`.
+
+Unreadable or unsearchable directories, ACL refusals, identity changes and measurement failures refuse reclamation (`failed:` with zero reclaimed bytes); GC never relaxes permissions to make measurement pass.
+
+The byte count is measured logical entry size, including directory entries, not physical disk space or APFS headroom. A failure after partial removal reports zero rather than claiming a completed reclamation.
+
+### Operational boundaries
+
+The existing `worktree_gc_pipeline` and worktree-GC routine use this collector; no additional cleanup routine is needed. Native fixture coverage exercises dry-run, explicit confirmation, routine dispatch and a repeated routine pass, retaining active, kept-source, unattributed and leased output.
+
+Support does not authorize production cleanup or change a paused routine, retention floor or schedule. Use action-time operator approval for production maintenance. Validate and review native platform evidence before rollout; fixture results establish behavior, not reclaimed production capacity.
 
 ## Dirty worktrees of settled tasks
 
-A failed claimed leaf keeps its uncommitted candidate in its worktree. The
-scheduled `worktree_gc_pipeline` removes such a worktree once the run is
-terminal, older than the age floor, has no live or undecidable worker, and
-every task it serves is `done`, `rejected` or `archived` (or its claim is
-settled), and only when the candidate is recoverable elsewhere. The candidate is
-every tracked change and every untracked path Git does not ignore, snapshotted
-as one tree through a scratch index. The worktree's own index and files are not
-changed. If a staged path differs from this working candidate, GC retains the
-checkout with a refusal reason: one tree cannot preserve both versions. This
-check applies even when a published ref holds the working candidate. Staged
-paths matching the candidate remain rescuable alongside ordinary unstaged
-edits. GC checks these recovery sources in order:
+A failed claimed leaf (a follower's claimed task run) keeps its uncommitted candidate in its worktree.
 
-1. `carry_ref`: the run's durable carry ref on `origin`
-   (`refs/orbit/candidates/<task>/<run>`), when its tree equals the snapshot.
-2. `published_branch`: the run's branch on `origin`, when its tree equals the
-   snapshot.
-3. `rescue_patch`: a patch against the worktree's `HEAD`, written to
-   `.orbit/state/rescue/worktree-gc/<run>-<tree>.patch` under the owning
-   checkout. GC checks that the patch rebuilds the exact snapshot tree, then
-   points `refs/orbit/rescue/worktree-gc/<run>-<tree>` at that HEAD in the
-   owning repository, and only then removes the worktree and run branch. The
-   ref is what keeps an unpublished HEAD — and files that commit added but the
-   patch does not repeat — reachable after the branch is gone and Git expires
-   reflogs. The patch header names the ref. Check it out and run
-   `git apply` on the patch. A patch is at most 16 MiB, and the store holds
-   at most 256 MiB. GC never deletes patch files. Apply or delete old patches
-   there; while the store is full, dirty worktrees are kept. A deleting sweep
-   drops a base ref whose patch file is gone, after which ordinary Git expiry
-   can remove those objects. A store path with a symlinked or non-directory
-   component is refused, and GC keeps any existing base refs rather than
-   deciding from a redirected directory.
+**Warning:** Manual `orbit gc worktrees --confirm` and delivery cleanup keep every dirty worktree. Only the scheduled `worktree_gc_pipeline` removes one, and only after verifying that the candidate is recoverable elsewhere.
 
-The report's `recovery` names the `source`, its `location` (the ref or patch
-file), and the `commit` (the ref's commit, or the commit the patch applies to).
-For a patch, check out the `Base-Ref` named in the file — it points at the
-recorded commit — and run `git apply` on the patch. GC reclaims declared output, then takes
-the snapshot again. If anything changed, it keeps the worktree. Otherwise it
-removes the worktree with `git worktree remove --force`. Ignored files go with
-it, as with a clean removal. A candidate GC cannot capture exactly (a nested
-repository, submodule changes, distinct staged and working versions) or whose patch exceeds a limit stays
-`skipped:dirty_rescue_candidate`, and `detail` gives the reason. Manual
-`orbit gc worktrees --confirm` and delivery cleanup keep every dirty worktree.
+### Gates and candidate snapshot
 
-Each sweep reports kept terminal worktrees with `retained_bytes`, the size they
-still occupy, and `orbit run show <gc-run>` lists them (`Kept worktree:`) with
-the reason, alongside each rescued removal (`Rescued worktree:`). A live run's
-worktree is never measured.
+The scheduled pipeline removes a dirty worktree only when all of these hold:
 
-Collection runs with host authority over agent-written checkouts. It never
-runs a cleanup command. `cargo clean` can honor a checkout's `build.target-dir`
-pointing outside the checkout; `make clean` and npm scripts can execute
-agent-written code. Declared paths let Orbit check confinement and Git content
-before deletion, without giving the checkout a host command execution path.
+- the run is terminal, older than the age floor, and has no live or undecidable worker;
+- every task it serves is `done`, `rejected` or `archived` (or its claim is settled); and
+- the candidate is recoverable elsewhere.
+
+The candidate is every tracked change and every untracked path Git does not ignore, snapshotted as one tree through a scratch index without modifying the worktree's own index or files.
+
+If a staged path differs from the working candidate, GC keeps the checkout with a refusal reason because one tree cannot preserve both versions. This check applies even when a published ref holds the working candidate. Staged paths matching the candidate stay rescuable alongside ordinary unstaged edits.
+
+### Recovery sources checked in order
+
+GC checks three recovery sources in order:
+
+1. `carry_ref`: the run's durable carry ref on `origin` (`refs/orbit/candidates/<task>/<run>`), when its tree equals the snapshot.
+2. `published_branch`: the run's branch on `origin`, when its tree equals the snapshot.
+3. `rescue_patch`: a patch against the worktree's `HEAD`, written to `.orbit/state/rescue/worktree-gc/<run>-<tree>.patch` under the owning checkout.
+
+For `rescue_patch`, GC verifies that the patch rebuilds the exact snapshot tree. It then points `refs/orbit/rescue/worktree-gc/<run>-<tree>` at that `HEAD` in the owning repository before removing the worktree and run branch. That ref keeps an unpublished `HEAD` — and files that commit added that the patch does not repeat — reachable after the branch is gone and Git expires reflogs.
+
+### Restore from a rescue patch and manage patch storage
+
+- **Restore:** check out the `Base-Ref` named in the patch header (it points at the recorded commit) and run `git apply` on the patch.
+- **Limits:** one patch is at most 16 MiB, and the rescue store holds at most 256 MiB.
+- **Retention:** GC never deletes patch files. Apply or delete old patches there; while the store is full, dirty worktrees are kept.
+- **Base-ref cleanup:** a deleting sweep drops a base ref whose patch file is gone, after which ordinary Git expiry can remove those objects.
+- **Confinement:** a store path with a symlinked or non-directory component is refused, and GC keeps existing base refs rather than deciding from a redirected directory.
+
+### Re-check, removal and sweep reports
+
+The report's `recovery` names the `source`, its `location` (ref or patch file) and the `commit` (the ref's commit, or the commit the patch applies to).
+
+Before removal, GC reclaims declared output and takes the snapshot again. If anything changed, it keeps the worktree. Otherwise it removes the worktree with `git worktree remove --force`; ignored files go with it, as with a clean removal.
+
+A candidate GC cannot capture exactly (a nested repository, submodule changes, or distinct staged and working versions) or whose patch exceeds a limit stays `skipped:dirty_rescue_candidate`, with `detail` giving the reason.
+
+Each sweep reports kept terminal worktrees with `retained_bytes` (the size they still occupy). `orbit run show <gc-run>` lists them (`Kept worktree:`) with the reason alongside each rescued removal (`Rescued worktree:`). A live run's worktree is never measured.
 
 ## Worktrees of parked tasks
 
-A run's worktree normally stays until every task it serves is `done`,
-`rejected` or `archived`. A task parked in `someday` no longer holds it once
-it has stayed there for a fixed 336 hours (two weeks). The age runs from the task's move
-into `someday`, read from the task history (or its last update when the
-history cannot be read), not from when the run finished, so a long-finished
-run whose task was parked just now keeps its worktree as
-`skipped:parked_too_recent`. A replica reads that history from the task's
-holder. `rejected` and `archived` tasks keep their immediate eligibility. The
-336-hour age is fixed; no configuration key changes it.
+A run's worktree normally stays until every task it serves is `done`, `rejected` or `archived`. A task parked in `someday` stops holding it after a fixed 336 hours (two weeks), with no config key to change that age.
 
-Both `orbit gc worktrees` and the scheduled `worktree_gc_pipeline` apply the
-rule, with every gate a settled worktree passes plus these, each reported in
-the dry-run JSON:
+The age runs from the task's move into `someday`, read from task history (or its last update when history cannot be read), not from when the run finished. A long-finished run whose task was parked recently keeps its worktree as `skipped:parked_too_recent`. A replica reads that history from the task's holder. `rejected` and `archived` tasks keep immediate eligibility.
 
-- `skipped:worker_alive`: the run's recorded worker is alive or undecidable.
-- `skipped:claim_live`: the run is a claimed leaf whose claim is not settled
-  with its owner, so the follower may still owe the owner its delivery.
-  `detail` names the claim's phase.
-- `skipped:worktree_locked`: Git holds the worktree locked
-  (`git worktree lock --reason <why>`); `detail` repeats the reason. This
-  applies to every removal, not only parked ones. Orbit takes no lease on a run
-  worktree; a Git lock is how an operator or tool holds one. Git itself
-  refuses to remove a locked worktree, so a lock taken after GC checks still
-  keeps it.
-- `skipped:unpublished_commits`: a clean worktree whose run branch holds
-  commits that no other ref reaches and that `origin` does not hold. Those
-  commits may be the only copy of a run that committed before publication
-  failed, so the worktree and its branch both stay. `detail` counts them.
-  Push the branch (or move its commits elsewhere) and the next sweep
-  reclaims it.
-- `skipped:parked_age_unknown`: the task store could not say when the task
-  was parked.
+### Skip reasons for parked and settled worktrees
 
-A clean parked worktree goes only when its branch's commits survive the
-branch: when each is reachable from a ref that is not a run branch (the base
-or another local branch, a remote-tracking branch, a tag, a carry ref under
-`refs/orbit/candidates/` or a rescue base ref), or when the run's carry ref or
-branch on `origin` contains the branch tip. Other run branches (`orbit/*`)
-never vouch for each other. In the `origin` case the report's `recovery`
-names the ref and commit. GC then removes the worktree without `--force` and
-deletes the run branch only while it still points at the tip GC checked, so a
-commit made in the meantime keeps it (`removed:branch_retained`). A dirty parked worktree follows
-[Dirty worktrees of settled tasks](#dirty-worktrees-of-settled-tasks): only
-the scheduled pipeline removes it, after a carry ref or published branch holds
-its candidate or a verified rescue patch pins its `HEAD`, so its commits stay
-reachable when its branch is deleted.
+Both `orbit gc worktrees` and the scheduled `worktree_gc_pipeline` apply every settled-worktree gate plus these dry-run JSON statuses:
+
+| Dry-run status | Meaning and operator action |
+|---|---|
+| `skipped:worker_alive` | Recorded worker is alive or undecidable. |
+| `skipped:claim_live` | Claimed leaf's claim is not settled with its owner; `detail` names the claim phase. |
+| `skipped:worktree_locked` | Git holds the worktree locked (`git worktree lock --reason <why>`); `detail` repeats the reason. Applies to every removal, not only parked ones. |
+| `skipped:unpublished_commits` | Clean worktree whose run branch holds commits unreachable from other refs and absent on `origin`; `detail` counts them. Push the branch or move commits elsewhere. |
+| `skipped:parked_too_recent` | Task entered `someday` fewer than 336 hours ago. |
+| `skipped:parked_age_unknown` | Task store could not determine when the task was parked. |
+
+Orbit takes no lease on a run worktree; a Git lock is how an operator or tool holds one. Git itself refuses to remove a locked worktree, so a lock taken after GC checks still keeps it.
+
+Unpublished commits on a clean worktree may be the only copy of a run that committed before publication failed. Both the worktree and its branch stay until you push the branch or move its commits elsewhere.
+
+### Clean versus dirty parked worktrees
+
+A clean parked worktree is removed only when its branch's commits survive the branch:
+
+- every commit is reachable from a non-run ref: the base or another local branch, a remote-tracking branch, a tag, a carry ref under `refs/orbit/candidates/` or a rescue base ref; or
+- the run's carry ref or branch on `origin` contains the branch tip (then `recovery` names the ref and commit).
+
+Other run branches (`orbit/*`) never vouch for each other. GC removes the worktree without `--force` and deletes the run branch only while it still points at the checked tip, so a commit made meanwhile keeps the branch (`removed:branch_retained`).
+
+A dirty parked worktree follows [Dirty worktrees of settled tasks](#dirty-worktrees-of-settled-tasks). Only the scheduled pipeline removes it, after a carry ref or published branch holds its candidate or a verified rescue patch pins its `HEAD`. That keeps its commits reachable when its branch is deleted.
 
 ## Relocated removal leftovers
 
-A full sweep also inventories trash directories left by timed-out removal.
-Their `.trash-<name>-<pid>-<timestamp>` name identifies an attempt, but does
-not by itself authorize removal. A registered trash checkout is retained as
-`skipped:registered_worktree`, regardless of its age or the deleter's liveness.
-An unregistered directory whose `.git` link still resolves (including to a
-different repository), or whose link cannot be verified, is retained as
-`skipped:not_registered_worktree`. Inspect it and use `git worktree repair`
-for a moved checkout. Relative gitdir links are resolved from that directory.
+A full sweep also inventories `.trash-<name>-<pid>-<timestamp>` directories left by timed-out removal. That name identifies an attempt, not deletion authority. Dry-run applies the same safety checks before reporting `would_remove`.
 
-Only an unregistered directory with no `.git` link or a well-formed link to
-an absent administrative directory is eligible for raw leftover removal.
-It is reclaimed once the deleter is dead or the removal timeout has expired;
-a live deleter within the timeout retains it as `skipped:deleter_alive`.
-Dry-run applies the same safety checks before reporting `would_remove`.
+| Leftover state | Reported status | Handling |
+|---|---|---|
+| Registered trash checkout | `skipped:registered_worktree` | Kept regardless of age or deleter liveness. |
+| Unregistered, `.git` link resolves (even to another repo) or cannot be verified | `skipped:not_registered_worktree` | Kept; inspect and run `git worktree repair` for a moved checkout. Relative gitdir links resolve from that directory. |
+| Unregistered, no `.git` link or link to absent admin dir; deleter alive within timeout | `skipped:deleter_alive` | Kept until deleter exits or removal timeout expires. |
+| Same eligible directory; deleter dead or removal timeout expired | `would_remove` / removed | Eligible for raw leftover removal. |
