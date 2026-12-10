@@ -124,6 +124,13 @@ measurements settles in `review` until an operator records each criterion
 met). For execution mechanics, see
 [Distributed drain](../../orbit/references/setup/distributed-drain-setup.md).
 
+The owner also reads the newest unmet-criteria report when it lands a claimed
+leaf. A report that names an unmet or partly met criterion, or cannot be read,
+does not stop the merge: the owner lands the candidate and the task stays in
+`review` with an `unmet_criteria_held` entry. An operator's approval of the
+handoff is exempt from that hold, but outstanding post-deploy measurements still
+hold completion.
+
 Verify the readback and the effective layer:
 
 ```bash
