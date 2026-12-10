@@ -8,7 +8,7 @@ status: Draft
 feature: operator-act
 doc_role: decisions
 type: design
-summary: "Proposed standing rules for acts: an approval supplies the caller and never a second path, the approver reads Orbit's rendering before the raiser's, act approval has its own table, and a machine approval is never a person's and never runs code unconfined."
+summary: "Proposed standing rules for acts: an approval supplies the caller and never a second path, the approver reads Orbit's rendering before the raiser's, act approval has its own table, a machine approval is never a person's, and code runs unconfined only on the operator's consent and never from a glob through a shell."
 tags: [operator-act, human-decision-channel]
 related_features: [human-decision-channel, resident-consensus, script-steps]
 related_artifacts: [ORB-34865, ORB-33806, ORB-22824]
@@ -115,29 +115,49 @@ narrowing to the routing entry.
 With machine approval on, a council releases a call that only the operator could make. Either
 the call runs as the operator, and the record then says a person did what a model approved, or
 it runs as an automation actor with a delegated capability, and some guards refuse it.
-Separately, a council-approved command line that runs unconfined can edit the approval table or
-the store, which makes every other limit depend on no model ever misreading one line.
 
 ### Decision
 
 An act a machine approved is written by an automation actor, with a capability whose provenance
 names the request and the table revision that delegated it. It satisfies no guard that asks for
-a human. Code a machine approved, a script or a command line, runs inside the script sandbox:
-a script under its grant, a line at a ceiling the operator sets. The profile's fixed denies of
-credentials, the global root and the workspace's own state are not grantable. Running code with
-no profile exists only as one run the operator pressed, and no standing grant carries it. No
-configuration changes these rules. This holds for
+a human. No configuration changes this. This holds for
 any future approver that is not a person.
 
 ### Consequences
 
 - The audit reads in two steps: the council approved, then core ran the call under that
   approval.
-- No approver can approve its way to wider approval.
-- Script steps keep their rule that no grant is unconfined. The unconfined run is an act's, for
-  one press.
-- Cost: some acts the operator meant to delegate come back `failed`, and with the default
-  ceiling a council-approved line cannot change a checkout at all.
+- Through `orbit` acts, no approver can approve its way to wider approval. A command line run
+  unconfined is outside this rule, and the next entry covers it.
+- Cost: some acts the operator meant to delegate come back `failed`.
+
+## Unconfined code runs on the operator's consent, and a pre-approved line never meets a shell
+
+**Recorded:** 2026-12-10 · [ORB-34865]
+**Principles:** CP-9 over CP-1: the operator may hand out his own authority ahead of time, and the design says what that puts beyond the other rules' reach.
+
+### Context
+
+A command line that runs with no sandbox can change anything its OS user can, the approval
+table and the store included. The first draft allowed that only on the operator's own press.
+The operator wants it available without a press: for lines he lists ahead of time, and for
+council-approved lines as a mode he may turn on.
+
+### Decision
+
+Code runs outside the script sandbox only when the operator consented, in one of three ways:
+his press on that act, an entry he wrote in the pre-approved list, or a setting that lets a
+council's approval run unconfined. The first is per act and the other two are standing, in the
+host's global configuration, off by default. One part is not configurable: a line matched
+against a pre-approved pattern is read into words and run directly, never given to a shell.
+
+### Consequences
+
+- A script grant stays confined. The unconfined standing consent is a list entry, not a grant.
+- With either standing consent in use, the floor on `orbit` acts no longer bounds what a
+  command line can do. The operator chooses that knowingly; the default leaves it off.
+- Cost: a compound command cannot be pre-approved as written. It becomes a script or a
+  Makefile target, or it waits for an approval.
 
 ## Task References
 

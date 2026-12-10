@@ -35,7 +35,7 @@ approval.
 
 | Place | Size | Code | Becomes |
 |---|---|---|---|
-| Attention `next` that already names a tool and its input | About 26 of about 40 templates | `AttentionNext.tool` and `.input`, `crates/orbit-types/src/tool/attention.rs`; built in `crates/orbit-core/src/app/attention/` | An `orbit` act as it stands. The item's button runs it (§9, stage 5) |
+| Attention `next` that already names a tool and its input | About 26 of about 40 templates | `AttentionNext.tool` and `.input`, `crates/orbit-types/src/tool/attention.rs`; built in `crates/orbit-core/src/app/attention/` | An `orbit` act as it stands. The item's button runs it (§9, stage 6) |
 | Attention `next` with a command and no tool | About 14 templates: `decision answer`, `task update --approve`, `run ship`, `run cancel`, `routine breaker reset`, `run auto --for 24h` and reads such as `run logs` and `doctor` | The same builders, `tool: None` | Each write gets its tool id and becomes an `orbit` act. `decision answer` is the card's own button. Reads stay commands |
 | Attention commands that call `gh` or `git` | 3 templates, all reads | `source/stalled_review.rs`, `stale_base_source.rs` | Stay as they are |
 | A blocked task's resume and requeue commands | 2 fields, 3 spellings | `BlockedNextStep`, `crates/orbit-core/src/app/task/blocked_recovery/next_step.rs` | `orbit` acts |
@@ -99,7 +99,8 @@ no seat does.
 | No directory or host on `free_form` | `cwd` is required. The host is the one the request is raised on (§7) | A command line means nothing without the place it runs |
 | Any kind may need no approval at all | An act always has an approver. The table's least is one council member (§5) | An act nobody approves is a right, and Orbit already has rights for that. The reading taken of "none" is no machine approval, which is the default |
 | Per kind, one of the existing consensus modes | The three thresholds are kept. The voters are a council's members, not seats (§6) | A panel needs three seats and the owner host has had none live. One source of voters is simpler than two |
-| A `free_form` act a council approved runs like any other | It runs inside the script sandbox, at a ceiling the operator sets (§5) | Otherwise one approved line could rewrite the approval table itself |
+| A `free_form` act a council approved runs like any other | By default it runs inside the script sandbox, at a ceiling the operator sets. `council_runs = "host"` turns that off (§5) | The protective default. Running such a line unconfined is the operator's opt-in |
+| A list of pre-approved command lines, added to the brief after the pick | A list under `free_form`, matched as words and run with no shell (§5.1) | A text glob over a line a shell will read matches far more than it shows |
 | A third kind, `script`, added to the brief later | As asked, and `free_form` is run as an unsaved script by the same step (§4) | One way to run code. The two differ in what was approved beforehand, not in how they run |
 
 ## 3. `orbit` acts
@@ -249,8 +250,9 @@ the operator pastes today are a push, an install and a merge, and each needs one
 
 | Approved by | Runs with |
 |---|---|
-| The operator | A `host` capability: no profile, as `orbit.command.exec` runs today and as a pasted command ran. It exists only on the one-run grant of an act the operator pressed. No standing script grant carries it, and no council can give it |
-| A council | The script profile, at `[acts.council_ceiling]` (§5) |
+| The operator's press | A `host` capability: no profile, as `orbit.command.exec` runs today and as a pasted command ran. It is on the one-run grant of that act. No standing script grant carries it |
+| A pre-approved entry (§5.1) | The same, and no shell |
+| A council | The script profile, at `[acts.council_ceiling]`. With `council_runs = "host"`, the same as the operator's press (§5) |
 
 | Question | Answer |
 |---|---|
@@ -311,13 +313,16 @@ orbit            = "single"     # single | quorum | all, read while machine_appr
 script           = "single"
 free_form        = "all"
 council          = []           # crews, for example ["crew-a", "crew-b", "crew-c"]
+council_runs     = "sandbox"    # sandbox | host: what a council-approved free_form act runs with
 env_pass         = []           # names a free_form act may ask for
 host_workspace   = ""           # a workspace this machine owns, for acts about the machine (§7)
 
-[acts.council_ceiling]          # what a council-approved free_form act may have
+[acts.council_ceiling]          # what a council-approved free_form act may have in the sandbox
 write_roots = []
 network     = "none"
 env_pass    = []
+
+# [[acts.allow]] entries: command lines approved ahead of time (§5.1). None by default.
 ```
 
 | Approval | Releases the act |
@@ -327,12 +332,13 @@ env_pass    = []
 | `quorum` | A majority of the council approves |
 | `all` | Every member approves |
 
-**Defaults.** `machine_approval = "off"`: every act waits for the operator. The table can be
+**Defaults.** `machine_approval = "off"` and no `[[acts.allow]]` entry: every act waits for the
+operator. The table can be
 filled in ahead and one key turned when the operator leaves. `shadow` runs the council and
 records its ballots while the operator still decides (§9). With an empty `council`, any value
 but `off` fails the load.
 
-**What no configuration lowers.** These are code, as the consensus floor is
+**What no configuration lowers.** Rules 1 to 4 are code, as the consensus floor is
 (`crates/orbit-common/src/governance/consensus_policy/floor.rs`), for its reason: without them
 approvers could approve each other into anything.
 
@@ -344,19 +350,134 @@ approvers could approve each other into anything.
    asks for a human resolution refuses it, so the act fails with that guard's own refusal.
 3. **Nobody approves their own act** (§6).
 4. **An act with `needs` is the operator's.** Only a person types the missing input.
-5. **Only the operator's press runs code outside the script sandbox.** A council-approved
-   `script` act runs under its grant, as any script step does. A council-approved `free_form`
-   act runs in the same profile. The profile denies
-   credential paths, the global root and the workspace's `.orbit/`, and no grant lifts those
-   ([script-steps §3](../script-steps/2_design.md#3-sandbox-and-capabilities)). What it may
-   write and reach beyond that is `[acts.council_ceiling]`, empty by default. A host that cannot
-   apply the profile sends the act to the operator.
+5. **Code runs outside the script sandbox only on the operator's consent.** He gives it in one
+   of three ways: his own press, an `[[acts.allow]]` entry he wrote (§5.1), or
+   `council_runs = "host"`. Without one of them a council-approved `free_form` act runs in the
+   script profile at `[acts.council_ceiling]`, and a host that cannot apply the profile sends
+   the act to him. A `script` act always runs under its grant
+   ([script-steps §3](../script-steps/2_design.md#3-sandbox-and-capabilities)).
 
-Rule 5 is narrower than what was asked. Without it, a council could approve a line that edits
-the configuration file or the store, and every other rule here would hold only until a model
-misread one command. With the default ceiling a council-approved line can read and compute and
-cannot change a checkout. Widening the ceiling is the operator's choice, made once, in one
-place.
+**`council_runs = "host"` is the bypass mode.** It is off by default and the operator is free
+to turn it on. With it, a line a council approved can edit this table, the store and the
+grants. Rules 1 to 3 then hold only as far as the council reads each line correctly. The same
+is true of an `[[acts.allow]]` entry loose enough to match such a line.
+
+**The one thing no setting changes** is that a pre-approved line is never given to a shell. A
+shell would make every glob entry a prefix for any command. A compound command that should run
+without a press belongs in a script or a Makefile target.
+
+### 5.1 Pre-approved lines
+
+The operator lists command lines he approves ahead of time. A `free_form` act whose line
+matches an entry needs no press. This is what lets a resident install a build or prepare a
+release while he is away.
+
+**It is a list under `free_form`, not a fourth kind.** A kind says what runs. The list says who
+approved it. The raiser raises an ordinary `free_form` act and core does the matching, so the
+raiser does not need to know the list, and one line cannot be raised two ways with different
+scrutiny.
+
+```toml
+[[acts.allow]]
+line     = "make install"
+cwd      = "/srv/checkouts/orbit"   # required, and matched exactly
+branch   = "agent-main"             # optional: the checkout is on this branch and clean
+by       = "resident"               # resident (default) | any
+approval = "none"                   # none (default) | single | quorum | all
+timeout_seconds = 1800
+```
+
+| Question | Answer |
+|---|---|
+| Where it lives | The host's global configuration, beside `[acts]`. Refused in a workspace file |
+| Who may edit it | The operator. `acts.*` is on the floor (rule 1), so no act, no resident right and no council adds an entry |
+| When an entry is live | While it is in the file. It does not depend on `machine_approval`, which governs the council |
+| Who may use it | `by = "resident"`: a caller whose envelope names a resident mandate in the checkout's workspace. `by = "any"`: any caller that may raise an act there |
+| Who approves each use | Nobody, with `approval = "none"`. The entry is the operator's standing consent. An entry may ask for a council reading instead |
+| What a matched line runs with | What his own press gives: no sandbox, the host's OS user, the environment of §4.2 |
+| Does a resident need a right | No. It raises the act and the act settles. The entry already says which workspace and which callers, and a right would say it a second time |
+
+**What is matched is words, not the line.** Core reads the act's `command` into words by the
+shell's quoting rules and nothing more: spaces separate words, quotes group them, a backslash
+escapes. A line is *plain* when, outside quotes, it has none of
+``; & | < > ( ) { } $ ` * ? [ ] ~ # !``, no `$` or backtick inside double quotes, and its first
+word is not an assignment. Only a plain line can match. Any other line is an ordinary
+`free_form` act and waits for its approval.
+
+**A matched line never meets a shell.** Core runs its words directly. So `git tag v1 && rm -rf
+x` is not plain and cannot match, and if a raiser quotes the `&&`, it reaches `git` as an
+argument. No setting changes this (rule 5).
+
+**A pattern** is written as a line and read into words the same way. It matches a line with the
+same number of words, word by word.
+
+| In a pattern word | Matches |
+|---|---|
+| `*` | Any run of letters, digits, `.`, `_`, `-` and `/` |
+| `?` | One such character |
+| A word that is exactly `**` | One word of any content, for a message |
+| Anything else | Itself |
+
+A word matched by `*` or `?` cannot begin with `-` and cannot contain `..`. So an option, a
+`src:dst` refspec, a `NAME=value` and a path that climbs out never match a wildcard; a pattern
+that wants one writes it out. A pattern's first word has no wildcard. An entry that breaks
+these rules fails the configuration load.
+
+The three lines the operator gave, as entries:
+
+| As asked | As an entry | Matches | Does not match |
+|---|---|---|---|
+| `make install` | `make install` | That line | `make install PREFIX=/x`, `make install -f other.mk` |
+| `git tag*` | `git tag -a v* * -m **` | An annotated tag on one commit, with a message | `git tag -d v0.53.0`, `git tag -f …` |
+| `git tag push*` | `git push origin refs/tags/v*` | Pushing one tag | `--force`, `refs/tags/v1:refs/heads/main`, a branch |
+
+Matching `git tag*` against the line as text would also match `git tag -d v0.53.0`, and
+through a shell it would match `git tag x && <anything>`.
+
+`orbit act check '<line>' --cwd <dir>` reads the list and prints the entry a line would match
+and the words it would run, or why it matches none. It changes nothing.
+
+**How a use is recorded.** As an act request that is opened and settled in one call. Its
+answer names `act:allow`, the entry and the matched words. The run is a recorded run like any
+other act's (§4.3): host, directory, branch, head commit, exit code and log. A failed run is an
+attention item. The request appears with the other settled decisions, so the operator reads
+what ran in his absence in one list.
+
+### 5.2 Two worked cases
+
+**A resident updates the Orbit binary on the owner host.** The entry is the one above.
+
+1. The resident raises a `free_form` act: `make install`, in the host's Orbit checkout.
+2. Core finds the entry. It checks the directory, that the checkout is on `agent-main` and
+   clean, and that the caller is a resident of that workspace.
+3. The request is recorded as settled by `act:allow`, and the act's job runs `make install`.
+4. The run records the head commit the binary was built from.
+
+`make install` builds and writes `~/.orbit/bin/orbit` and does nothing else (`Makefile`,
+`install`). It does not apply migrations or repoint the scheduler unit; `orbit update` does
+both for a published release (`crates/orbit-cli/src/command/update.rs`). Whether the running
+host needs a restart to use the new binary was not checked. The entry trusts whatever the
+Makefile on that branch says at that commit.
+
+**Release preparation.** `RELEASING.md` gives the person two steps, confirming the breaking
+changes (step 3) and approving the release task (step 7), and says the npm package is
+published by hand.
+
+| Step in `RELEASING.md` | Today | With the list |
+|---|---|---|
+| 1, 2, 4, 5: survey, changelog, version bumps, verification | Task work | Unchanged. `make release-check` can be an entry where a task's sandbox cannot run it |
+| 3 and 7: confirm breaking changes, approve the release task | The operator | The operator |
+| 8, 9: the release pull request and its merge | Task work and landing | Unchanged |
+| 10: tag the merged commit and push the tag | Typed by hand | The two `git` entries above |
+| 10, npm publish | The operator, with a one-time code | The operator. Only he has the code |
+| 10b: promote to `main` | A pull request | The operator's merge |
+
+Pushing the tag starts the release workflow, which creates the public release. So with both
+`git` entries, "partially" ends after the GitHub Release exists and before npm and `main`.
+With the tag entry alone it ends at a local tag, and the push is one press on a card. The
+design takes his examples to mean the first. A pattern cannot check that the tagged commit is
+the release pull request's merge commit. The resident's procedure checks it, and the record
+shows the commit.
 
 ## 6. Machine approval
 
@@ -493,7 +614,7 @@ apply state when it next looks. Nothing wakes an interactive session.
 |---|---|
 | `block_triage` and `proposed_approval` options with a `DecisionAction` | Unchanged. Core raises them, the list is closed, they are one press already, and an option there is a rewrite, an action and a status move under one comment, which one tool call does not express. They are not acts and the table does not govern them. Their cards take §3.1's order |
 | `land` on an option an agent proposes | Still refused |
-| Landing stop requests | Their answer applies nothing today, because an applying answer "would be a second path through each of those guards" ([landing stops §7](../human-decision-channel/specs/landing-stop.md#7-what-an-answer-does)). An act calls the guarded entry point itself, so that reason no longer holds. Two options gain acts: the repair (`orbit.task.recover` or `orbit.run` resume) and the discard with a requeue. "Finish it by hand" and "Leave it" stay without one. This is stage 7, after acts have applied cleanly elsewhere |
+| Landing stop requests | Their answer applies nothing today, because an applying answer "would be a second path through each of those guards" ([landing stops §7](../human-decision-channel/specs/landing-stop.md#7-what-an-answer-does)). An act calls the guarded entry point itself, so that reason no longer holds. Two options gain acts: the repair (`orbit.task.recover` or `orbit.run` resume) and the discard with a requeue. "Finish it by hand" and "Leave it" stay without one. This is stage 8, after acts have applied cleanly elsewhere |
 | `plugin_request` and its apply | Unchanged. It is the pattern this design copies |
 | `script_grant` | Unchanged. It grants; an act runs. A `script` act on a script with no current grant carries the same diff and writes the grant through the same function (§4.1) |
 | `consensus_call` | Unchanged. It holds a resident's own call, inside its rights |
@@ -501,7 +622,7 @@ apply state when it next looks. Nothing wakes an interactive session.
 
 ## 9. Delivery
 
-Seven stages, smallest useful first. Each is one or two build tasks, filed after approval and
+Eight stages, smallest useful first. Each is one or two build tasks, filed after approval and
 tagged `operator-act`.
 
 | # | Stage | Shows |
@@ -510,9 +631,10 @@ tagged `operator-act`.
 | 2 | **Raise without a task.** The auto-filed holder, `host` and `acts.host_workspace`, an `act_open` attention item, and the skill and refusal text that name the raise | An interactive session raises one and the operator presses |
 | 3 | **A `script` act, the operator's press.** The act job and its step over the script step's executor, the card with the grant's state, "Grant and run" | A granted script runs with new input on one press, with no new confinement to build |
 | 4 | **A `free_form` act, the operator's press.** The unsaved script, the `host` capability on a one-run grant, `acts.env_pass`, the card. The human-task copy panel goes | A command that was pasted is pressed |
-| 5 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one | `orbit attention` stops being a list of things to type |
-| 6 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, a ballot report | Shadow first: what the council would have approved beside what the operator did |
-| 7 | **Landing stops and doctor remediations** gain acts | Two more surfaces stop handing over commands |
+| 5 | **Pre-approved lines.** `[[acts.allow]]`, the word reader and matcher, the run with no shell, `orbit act check`, the settled record | A resident installs a build and tags a release with no press |
+| 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one | `orbit attention` stops being a list of things to type |
+| 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report | Shadow first: what the council would have approved beside what the operator did |
+| 8 | **Landing stops and doctor remediations** gain acts | Two more surfaces stop handing over commands |
 
 **Verification**, through the public runtime interface:
 
@@ -530,6 +652,10 @@ tagged `operator-act`.
 - an approved line runs once in its directory with only the named environment, and a killed
   worker leaves the request `unknown` with no second run;
 - no standing script grant can carry the `host` capability;
+- a line matching an entry settles at the raise and runs once, with the entry named on the
+  request; the same line with `&&` appended, an option in place of a wildcard word, or another
+  directory waits for approval instead;
+- an entry with a wildcard in its first word, or with a shell operator, fails the load;
 - with `machine_approval = "off"` no council run starts;
 - under `all`, one `decline` sends the request to the operator with the tally;
 - a ballot from a run that is not the request's council run is refused;
@@ -555,7 +681,12 @@ operator sets `machine_approval` to `on`.
 | A council as a plugin | A plugin's effect never carries human or core authority, and plugin-raised requests are human-only. The ballot gate would still be core's |
 | Only saved scripts, with no unsaved line | A script's bytes must be in the workspace's catalogue before they can be granted, which for a tracked repository means a merged change. That is too slow for a command needed once, and the operator kept `free_form` |
 | A separate executor for a command line | Two ways to run code, with two logs and two audits |
-| Let a council-approved line run unconfined, by a setting | The setting would be the one thing between a misread command and the approval table (§5) |
+| No way for a council-approved line to run unconfined, as this design first had it | The operator wants that available, as a bypass mode he may choose. It is `council_runs = "host"`, off by default |
+| Pre-approved lines as a fourth kind | The raiser would have to know the list, and one line could be raised under two kinds with different scrutiny |
+| Match a pattern against the line as text | `git tag*` then matches `git tag -d …`, and through a shell `git tag x && <anything>` |
+| A resident right for pre-approved lines | The entry already names the workspace and the callers. A right would be a second place to say it |
+| A standing script grant that runs unconfined, in place of the list | Stricter, since a grant binds bytes. But each command would need a script merged first, and script steps decided against an unconfined grant |
+| The other draft of this design: a command for another machine delivered by an outbound execution service with a durable outbox, every `free_form` act sandboxed behind a scoped publisher and a recent sign-in, and resident consensus ahead of a council | The operator judged each heavier than the need. Here an act runs where it is raised, his press runs unconfined, and a council job alone approves in his absence |
 | Describe a tool's effect from its documentation or by asking a model | The card would then carry text nobody verified, above the raiser's. Orbit shows the call and what the registry declares |
 | Migrate the typed triage actions to acts | A persisted format and a closed list that works, for no measured gain |
 | One transaction across the acts of an option | Tasks lock one at a time. A cross-record transaction is a new storage primitive for a case seen once |
@@ -574,8 +705,14 @@ operator sets `machine_approval` to `on`.
   install` approved today runs whatever the Makefile says when it runs. A script grant binds
   bytes. An act does not.
 - **The `host` capability reopens what script steps closed.** That design has no unconfined
-  grant, on purpose. Here one exists, for one run, on the operator's own press only. It is the
-  pasted command with a record, and it is still code running as the operator.
+  grant, on purpose. Here code runs unconfined on the operator's press, on an entry he listed,
+  and on a council's approval once he sets `council_runs = "host"`. Each is code running as
+  the operator's OS user.
+- **A pattern knows words, not what a program does with them.** The wildcard rules keep out
+  options, refspecs and assignments. They cannot know that some program treats an ordinary
+  word as a command. Each entry needs its writer to know the program.
+- **A pre-approved `make install` runs whatever the Makefile says** on that branch at that
+  commit. The entry is trust in what lands there.
 - **A council reads; it does not know.** Its comprehension becomes the boundary for whatever the
   table gives it. Records a member opens may hold text the raiser wrote. Shadow measures
   agreement and cannot measure what a determined raiser could get past it.
@@ -583,7 +720,8 @@ operator sets `machine_approval` to `on`.
   not listed here. Some of what the operator wants done in their absence will come back
   `failed` for that reason, by design.
 - **With the default ceiling a council-approved line is nearly useless.** It can run a check and
-  cannot change a checkout. That is the protective default, and widening it is real risk.
+  cannot change a checkout. That is the protective default. Widening the ceiling, or setting
+  `council_runs = "host"`, is real risk and the operator's to take.
 - **An approved line can fail for a missing program.** The child gets the Orbit process's
   `PATH`, not the operator's interactive one.
 - **One more open task when an act fails.** The holder stays open until someone closes it.
@@ -594,6 +732,13 @@ operator sets `machine_approval` to `on`.
 
 **Not checked.**
 
+- Whether a resident's caller envelope names its mandate and workspace in a form `by =
+  "resident"` can test. §5.1 assumes it does, as the rights checks do.
+- What capability the Orbit command line gives a child that an act started with a cleared
+  environment. If it is the operator's, an entry or an approved line beginning `orbit` runs
+  that command as the operator.
+- Whether the host process's `PATH` finds `cargo` and `git` credentials for the worked cases
+  of §5.2, and whether a running host needs a restart after `make install`.
 - The two waits of 18 and 19 hours are taken from the brief, not re-measured.
 - Which tools refuse an automation writer. Rule 2 of §5 rests on those guards existing where
   they should.

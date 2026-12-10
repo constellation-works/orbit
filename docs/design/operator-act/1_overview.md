@@ -74,6 +74,7 @@ operator as something to press. This design adds that, as one more use of the sa
 | **Approval** | What releases an act: `operator` (one press), or by the table `single`, `quorum` or `all` of a council |
 | **Council** | A job that starts when an act request stands open, runs one reviewer on each crew the operator listed, and casts sealed ballots on the request |
 | **Card** | What the approver reads: the call in Orbit's words first, the raiser's words below it |
+| **Pre-approved line** | A command line the operator listed ahead of time, as a pattern of words. A `free_form` act that matches it needs no press |
 | **Apply state** | `pending`, `running`, `applied`, `failed` or `unknown`, recorded on the request after approval |
 
 ## 3. At a Glance
@@ -84,6 +85,7 @@ operator as something to press. This design adds that, as one more use of the sa
 | The act record and where it departs from the operator's sketch | [2_design.md §2](./2_design.md#2-the-act) | [ORB-34865] |
 | `orbit` acts: the card, the binding, the apply | [2_design.md §3](./2_design.md#3-orbit-acts) | [ORB-34865] |
 | `script` and `free_form` acts: the grant, host, user, directory, environment, run | [2_design.md §4](./2_design.md#4-script-and-free_form-acts) | [ORB-34865] |
+| Pre-approved lines: the list, matching, two worked cases | [2_design.md §5.1](./2_design.md#51-pre-approved-lines) | [ORB-34865] |
 | The approval table and the floor under it | [2_design.md §5](./2_design.md#5-the-approval-table) | [ORB-34865] |
 | The council, and seat consensus beside it | [2_design.md §6](./2_design.md#6-machine-approval) | [ORB-34865] |
 | Who may raise, and from an interactive session | [2_design.md §7](./2_design.md#7-raising-an-act) | [ORB-34865] |
