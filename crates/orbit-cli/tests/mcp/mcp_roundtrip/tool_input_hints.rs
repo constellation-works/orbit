@@ -182,6 +182,20 @@ fn mcp_input_misses_return_actionable_suggestions() {
             }
         }
     }
+    // `all` is refused by name with the routes that list every status; the
+    // refusal has no `did_you_mean`, so it sits outside the shared table. MCP
+    // names tools by their advertised form, so the search route reads `orbit_search`.
+    let refusal = client.call_tool_err("orbit_task_list", json!({"all": true}));
+    let message = refusal["message"].as_str().expect("message");
+    assert!(message.contains("unknown field 'all'"), "{message}");
+    assert!(
+        message.contains("omit `status` to list every status"),
+        "{message}"
+    );
+    assert!(
+        message.contains("`orbit_search` with `all: true`"),
+        "{message}"
+    );
 }
 
 #[test]
