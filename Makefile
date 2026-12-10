@@ -14,6 +14,9 @@ INSTALL_PROFILE ?= release
 # Same location as install.sh (ORBIT_INSTALL_DIR) so a source build and a
 # release install never shadow each other on PATH.
 INSTALL_BIN_DIR ?= $(HOME)/.orbit/bin
+# `make cleanup-branches CONFIRM=1` passes `--confirm` to remove selected
+# worktrees and branches; default is a dry run.
+CONFIRM ?=
 
 # Detect profile
 PROFILE ?= debug
@@ -65,7 +68,7 @@ help:
 	@echo "  make install      Install CLI locally (INSTALL_PROFILE=debug optional)"
 	@echo "  make uninstall    Remove installed binary"
 	@echo "  make clean        Clean build artifacts"
-	@echo "  make cleanup-branches  Force-remove every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches (DESTRUCTIVE)"
+	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 force-removes them; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
 	@echo "  make build-budget-test   Test cross-worktree build admission and bench workdir ownership without compiling"
 	@echo "  make build-budget-bench  Compare current and budgeted concurrent Cargo checks"
 	@echo "  make compiler-cache-status  Show whether the opt-in rustc cache would enable"
@@ -256,10 +259,13 @@ uninstall:
 clean:
 	$(CARGO) clean
 
-# Force-remove every linked worktree and local branch except main/agent-main.
-# Destructive: discards in-progress task branches and uncommitted work in worktrees.
+# Destructive with CONFIRM=1: discards in-progress task branches and worktrees (uncommitted work is saved as patches first).
 cleanup-branches:
+ifeq ($(CONFIRM),1)
+	./scripts/dev/cleanup-branches.sh --confirm
+else
 	./scripts/dev/cleanup-branches.sh
+endif
 
 # Cooperative host-wide build admission. See docs/runbooks/RB-02-build-budget.md.
 build-budget-test:
