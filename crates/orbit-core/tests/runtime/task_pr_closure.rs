@@ -372,7 +372,7 @@ fn rejecting_closes_the_tasks_orbit_prs_with_the_state_and_reason() {
     fx.move_to_review(&task_id);
 
     task::reject_task(
-        &fx.runtime,
+        fx.runtime.host(),
         &task_id,
         "superseded by a redesign".to_string(),
         None,
@@ -506,8 +506,13 @@ fn forge_errors_are_warnings_and_never_fail_the_transition() {
 
     fx.forge.state().fail_list = false;
     fx.forge.state().fail_close = vec![11];
-    task::reject_task(&fx.runtime, &closing, "no longer needed".to_string(), None)
-        .expect("a failed close does not fail the rejection");
+    task::reject_task(
+        fx.runtime.host(),
+        &closing,
+        "no longer needed".to_string(),
+        None,
+    )
+    .expect("a failed close does not fail the rejection");
     assert_eq!(
         task::get_task(fx.runtime.stored(), &closing)
             .unwrap()
@@ -1040,7 +1045,7 @@ fn a_template_body_without_a_task_placeholder_still_closes_on_terminal() {
     fx.move_to_review(&task_id);
 
     task::reject_task(
-        &fx.runtime,
+        fx.runtime.host(),
         &task_id,
         "superseded by a redesign".to_string(),
         None,

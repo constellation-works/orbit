@@ -115,7 +115,7 @@ fn a_disabled_auto_task_job_loads_explains_and_is_not_submitted() {
     let tasks_before = task::list_tasks(runtime.stored()).unwrap().len();
 
     let entry =
-        orbit_core::app::run::show_job_catalog_entry(&runtime, "release-readiness").unwrap();
+        orbit_core::app::run::show_job_catalog_entry(runtime.host(), "release-readiness").unwrap();
     assert_eq!(entry.spec.auto_task_steps().len(), 2);
     assert_eq!(
         orbit_core::app::run::job_catalog_to_json_with_last_run(&entry, None)["schema_version"],
@@ -187,7 +187,7 @@ fn ill_typed_auto_task_jobs_do_not_load() {
     ] {
         assert!(
             orbit_core::app::run::show_job_catalog_entry(
-                &runtime_with_job("release-readiness", &yaml),
+                runtime_with_job("release-readiness", &yaml).host(),
                 "release-readiness"
             )
             .is_ok(),
@@ -234,10 +234,10 @@ fn ill_typed_auto_task_jobs_do_not_load() {
         ),
     ] {
         let runtime = runtime_with_job("release-readiness", &yaml);
-        orbit_core::app::run::show_job_catalog_entry(&runtime, "release-readiness")
+        orbit_core::app::run::show_job_catalog_entry(runtime.host(), "release-readiness")
             .expect_err(case);
         let listed = orbit_core::app::run::list_job_catalog_with_last_run(
-            &runtime,
+            runtime.host(),
             true,
             orbit_core::app::run::JobCatalogFilter::All,
         )
@@ -270,8 +270,9 @@ fn a_schema_version_3_job_keeps_its_version_without_its_fields() {
         ),
     ] {
         let runtime = runtime_with_job("release-readiness", &yaml);
-        let entry = orbit_core::app::run::show_job_catalog_entry(&runtime, "release-readiness")
-            .unwrap_or_else(|error| panic!("{case}: {error}"));
+        let entry =
+            orbit_core::app::run::show_job_catalog_entry(runtime.host(), "release-readiness")
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
         assert_eq!(
             orbit_core::app::run::job_catalog_to_json_with_last_run(&entry, None)["schema_version"],
             3,
@@ -284,7 +285,7 @@ fn a_schema_version_3_job_keeps_its_version_without_its_fields() {
         &ORDINARY_V3.replace("schemaVersion: 3", "schemaVersion: 2"),
     );
     let entry =
-        orbit_core::app::run::show_job_catalog_entry(&runtime, "release-readiness").unwrap();
+        orbit_core::app::run::show_job_catalog_entry(runtime.host(), "release-readiness").unwrap();
     assert!(!entry.spec.is_auto_task_job(), "the downgrade is ordinary");
     assert_eq!(
         orbit_core::app::run::job_catalog_to_json_with_last_run(&entry, None)["schema_version"],

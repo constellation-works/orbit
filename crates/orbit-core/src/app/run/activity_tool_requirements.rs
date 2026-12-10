@@ -16,7 +16,7 @@ use orbit_types::workflow::activity_job::{ActivityToolDenyPolicy, ActivityV2Spec
 #[cfg(test)]
 use std::cell::RefCell;
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 /// The activity whose tool contract `required_tools` and `granted_tools` name.
 pub(crate) const IMPLEMENTING_ACTIVITY: &str = "agent_implement";
@@ -176,7 +176,7 @@ pub(crate) fn unliftable_required_tool_error(
 /// A catalog that fails to load is an error, so a corrupt catalog cannot
 /// skip the check.
 pub(crate) fn implementing_activity_disallow_list(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
 ) -> Result<Option<Vec<String>>, OrbitError> {
     let catalog = runtime
         .v2_activity_catalog()
@@ -202,7 +202,7 @@ pub(crate) fn drops_disallowed_requirements(activity: &str) -> bool {
 /// `None` when it can be. Task requirements, grants and experiment arm additions
 /// share this availability rule; task grants also check governed capability.
 pub(crate) fn granted_tool_refusal(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     tool_name: &str,
 ) -> Result<Option<String>, OrbitError> {
     // A family action (`orbit.run:show`) is available when its family is.
@@ -228,6 +228,7 @@ pub(crate) fn granted_tool_refusal(
     } else if !runtime.tool_registry().is_active(tool_name) {
         "tool is not agent-facing"
     } else if runtime
+        .stored()
         .stores()
         .host_store()
         .read()

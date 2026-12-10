@@ -230,8 +230,8 @@ pub fn change_experiment(
             }
             let settings = rt.experiment_settings();
             let overlays = validate_startable(&record, &settings.config_keys)?;
-            super::overlay::validate_experiment_overlays(rt, &current.name, &overlays)?;
-            super::run_policy::validate_experiment_crews(rt, &current.name, &overlays)?;
+            super::overlay::validate_experiment_overlays(rt.host(), &current.name, &overlays)?;
+            super::run_policy::validate_experiment_crews(rt.host(), &current.name, &overlays)?;
             running_limit = Some(super::EXPERIMENTS_MAX_RUNNING);
             experiment.status = RUNNING.into();
             experiment.segment = 1;

@@ -162,7 +162,7 @@ pub(crate) fn apply_classified_final_recovery(
             },
             &task,
         );
-        task::close_task_prs_after_transition(rt, previous_status, &task, Some(&note));
+        task::close_task_prs_after_transition(rt.host(), previous_status, &task, Some(&note));
     }
     Ok(outcome)
 }

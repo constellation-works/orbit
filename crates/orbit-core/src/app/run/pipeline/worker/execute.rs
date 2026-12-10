@@ -88,7 +88,7 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
             }
         }
 
-        let (yaml_path, spec) = crate::app::run::resolve_run_definition(rt, &run)?;
+        let (yaml_path, spec) = crate::app::run::resolve_run_definition(rt.host(), &run)?;
         if spec.state != JobScheduleState::Enabled {
             log_best_effort(
                 "cancel disabled job run",
@@ -318,7 +318,7 @@ fn resume_parked_pipeline_run(
         return Ok(());
     }
     let run = crate::app::run::show_job_run(rt, run_id)?;
-    let enabled = crate::app::run::load_v2_job_asset_by_name(rt, &run.job_id)
+    let enabled = crate::app::run::load_v2_job_asset_by_name(rt.host(), &run.job_id)
         .is_ok_and(|(_, spec)| spec.state == JobScheduleState::Enabled);
     if !enabled {
         log_best_effort(
@@ -331,7 +331,7 @@ fn resume_parked_pipeline_run(
             run.job_id
         )));
     }
-    let (yaml_path, _) = crate::app::run::resolve_run_definition(rt, &run)?;
+    let (yaml_path, _) = crate::app::run::resolve_run_definition(rt.host(), &run)?;
     let started_at = run.started_at.unwrap_or(run.scheduled_at);
     execute_started_pipeline_run(rt, &run, &yaml_path, started_at, false)
 }

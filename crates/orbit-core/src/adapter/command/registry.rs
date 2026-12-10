@@ -8,8 +8,8 @@ use orbit_types::record::OrbitEvent;
 use orbit_types::tool::{McpToolDefinition, StoredTool, ToolParam};
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Host;
 
 #[derive(Debug, Clone)]
 pub struct ToolInfo {
@@ -41,8 +41,9 @@ pub struct DoctorResult {
 }
 
 /// Return runtime-enabled MCP definitions with their workspace scope.
-pub fn list_mcp_tool_definitions(rt: &OrbitRuntime) -> Result<Vec<McpToolDefinition>, OrbitError> {
+pub fn list_mcp_tool_definitions(rt: &Host) -> Result<Vec<McpToolDefinition>, OrbitError> {
     let stored_tools = rt
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -60,16 +61,16 @@ pub fn list_mcp_tool_definitions(rt: &OrbitRuntime) -> Result<Vec<McpToolDefinit
     Ok(definitions)
 }
 
-pub fn list_tools(rt: &OrbitRuntime) -> Result<Vec<ToolInfo>, OrbitError> {
+pub fn list_tools(rt: &Host) -> Result<Vec<ToolInfo>, OrbitError> {
     list_tools_with_inactive(rt, false)
 }
 
-pub fn list_all_tools(rt: &OrbitRuntime) -> Result<Vec<ToolInfo>, OrbitError> {
+pub fn list_all_tools(rt: &Host) -> Result<Vec<ToolInfo>, OrbitError> {
     list_tools_with_inactive(rt, true)
 }
 
 pub fn add_tool(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
     path: &str,
     description: &str,
@@ -99,8 +100,11 @@ pub fn add_tool(
         parameters,
     };
 
-    rt.with_mutation(|| {
-        rt.stores().host_store().write(|tx| tx.tool().put(&tool))?;
+    rt.base().with_mutation(|| {
+        rt.stored()
+            .stores()
+            .host_store()
+            .write(|tx| tx.tool().put(&tool))?;
         Ok((
             (),
             OrbitEvent::ToolAdded {
@@ -110,7 +114,7 @@ pub fn add_tool(
     })
 }
 
-pub fn remove_tool(rt: &OrbitRuntime, name: &str) -> Result<(), OrbitError> {
+pub fn remove_tool(rt: &Host, name: &str) -> Result<(), OrbitError> {
     if let Some(schema) = rt.tool_registry().get_schema(name)
         && schema.builtin
     {
@@ -119,8 +123,9 @@ pub fn remove_tool(rt: &OrbitRuntime, name: &str) -> Result<(), OrbitError> {
         )));
     }
 
-    rt.with_mutation(|| {
+    rt.base().with_mutation(|| {
         let deleted = rt
+            .stored()
             .stores()
             .host_store()
             .write(|tx| tx.tool().delete(name))?;
@@ -136,7 +141,7 @@ pub fn remove_tool(rt: &OrbitRuntime, name: &str) -> Result<(), OrbitError> {
     })
 }
 
-pub fn doctor(rt: &OrbitRuntime) -> Result<Vec<DoctorResult>, OrbitError> {
+pub fn doctor(rt: &Host) -> Result<Vec<DoctorResult>, OrbitError> {
     let tools = list_tools(rt)?;
     let mut results = Vec::new();
 
@@ -161,6 +166,7 @@ pub fn doctor(rt: &OrbitRuntime) -> Result<Vec<DoctorResult>, OrbitError> {
 
         if !tool.builtin
             && let Some(stored) = rt
+                .stored()
                 .stores()
                 .host_store()
                 .read()
@@ -188,15 +194,15 @@ pub fn doctor(rt: &OrbitRuntime) -> Result<Vec<DoctorResult>, OrbitError> {
     Ok(results)
 }
 
-pub fn enable_tool(rt: &OrbitRuntime, name: &str) -> Result<(), OrbitError> {
+pub fn enable_tool(rt: &Host, name: &str) -> Result<(), OrbitError> {
     set_tool_enabled_state(rt, name, true)
 }
 
-pub fn disable_tool(rt: &OrbitRuntime, name: &str) -> Result<(), OrbitError> {
+pub fn disable_tool(rt: &Host, name: &str) -> Result<(), OrbitError> {
     set_tool_enabled_state(rt, name, false)
 }
 
-pub(crate) fn show_tool(rt: &OrbitRuntime, name: &str) -> Result<ToolInfo, OrbitError> {
+pub(crate) fn show_tool(rt: &Host, name: &str) -> Result<ToolInfo, OrbitError> {
     rt.tool_registry().refuse_family_operation_name(name)?;
     let schema = rt
         .tool_registry()
@@ -207,6 +213,7 @@ pub(crate) fn show_tool(rt: &OrbitRuntime, name: &str) -> Result<ToolInfo, Orbit
         // registry. Their persisted catalog entry remains inspectable, using
         // the same active/enabled distinction as list_all_tools.
         if let Some(stored) = rt
+            .stored()
             .stores()
             .host_store()
             .read()
@@ -221,6 +228,7 @@ pub(crate) fn show_tool(rt: &OrbitRuntime, name: &str) -> Result<ToolInfo, Orbit
     };
 
     let stored = rt
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -242,12 +250,12 @@ pub(crate) fn show_tool(rt: &OrbitRuntime, name: &str) -> Result<ToolInfo, Orbit
     })
 }
 
-pub(crate) fn ensure_tool_agent_facing(rt: &OrbitRuntime, name: &str) -> Result<(), OrbitError> {
+pub(crate) fn ensure_tool_agent_facing(rt: &Host, name: &str) -> Result<(), OrbitError> {
     ensure_tool_agent_facing_with_context(rt, name, &ToolContext::default())
 }
 
 pub(crate) fn ensure_tool_agent_facing_with_context(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
     context: &ToolContext,
 ) -> Result<(), OrbitError> {
@@ -284,7 +292,7 @@ pub(crate) fn ensure_tool_agent_facing_with_context(
 /// Refuse an `orbit <ns>` verb, before dispatch, when this workspace has
 /// switched the plugin off.
 pub(crate) fn ensure_plugin_enabled_in_workspace(
-    rt: &OrbitRuntime,
+    rt: &Host,
     namespace: &str,
 ) -> Result<(), OrbitError> {
     if rt.plugin_load().is_disabled_in_workspace(namespace) {
@@ -294,7 +302,7 @@ pub(crate) fn ensure_plugin_enabled_in_workspace(
 }
 
 fn list_tools_with_inactive(
-    rt: &OrbitRuntime,
+    rt: &Host,
     include_inactive: bool,
 ) -> Result<Vec<ToolInfo>, OrbitError> {
     let registry_schemas = if include_inactive {
@@ -303,6 +311,7 @@ fn list_tools_with_inactive(
         rt.tool_registry().schemas()
     };
     let stored_tools = rt
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -350,9 +359,10 @@ fn plugin_disabled_in_workspace(rt: &Base, plugin: &str) -> OrbitError {
     }
 }
 
-fn set_tool_enabled_state(rt: &OrbitRuntime, name: &str, enabled: bool) -> Result<(), OrbitError> {
+fn set_tool_enabled_state(rt: &Host, name: &str, enabled: bool) -> Result<(), OrbitError> {
     rt.tool_registry().refuse_family_operation_name(name)?;
     let existing = rt
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -394,8 +404,11 @@ fn set_tool_enabled_state(rt: &OrbitRuntime, name: &str, enabled: bool) -> Resul
             builtin: schema.builtin,
             parameters: schema.parameters.clone(),
         };
-        return rt.with_mutation(|| {
-            rt.stores().host_store().write(|tx| tx.tool().put(&tool))?;
+        return rt.base().with_mutation(|| {
+            rt.stored()
+                .stores()
+                .host_store()
+                .write(|tx| tx.tool().put(&tool))?;
             let event = if enabled {
                 OrbitEvent::ToolEnabled {
                     name: name.to_string(),
@@ -409,8 +422,9 @@ fn set_tool_enabled_state(rt: &OrbitRuntime, name: &str, enabled: bool) -> Resul
         });
     }
 
-    rt.with_mutation(|| {
-        rt.stores()
+    rt.base().with_mutation(|| {
+        rt.stored()
+            .stores()
             .host_store()
             .write(|tx| tx.tool().set_enabled(name, enabled))?;
         let event = if enabled {

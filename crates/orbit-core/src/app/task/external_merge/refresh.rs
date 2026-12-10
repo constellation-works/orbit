@@ -20,9 +20,9 @@ use std::collections::HashMap;
 use super::candidate::refresh_candidate;
 use super::land::open_delivery_pull_request;
 use super::land::{OpenDelivery, TASK_LANDING_REFUSED, ensure_delivery_target_branch};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
@@ -168,11 +168,11 @@ pub(crate) fn audited_delivery_refreshes(
 /// conflicting paths, or forge refusal) is an [`OrbitError::PolicyDenied`]
 /// starting with `TASK_REFRESH_REFUSED` and leaves the branch unchanged.
 pub fn refresh_task_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Host,
     id: &str,
     actor: Option<&str>,
 ) -> Result<TaskPullRequestRefresh, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let task = task::get_task(rt.stored(), id)?;
     if !matches!(task.status, TaskStatus::Review | TaskStatus::Blocked) {
         return Err(refresh_refused(
@@ -208,7 +208,7 @@ pub fn refresh_task_pull_request(
         }
     };
 
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.task_pr_forge();
     let Some(blockers) = forge.pull_request_required_checks(&repo_root, number)? else {
         return Err(refresh_refused(
@@ -292,11 +292,11 @@ pub fn refresh_task_pull_request(
 /// write itself is [`refresh_open_delivery_head`], the operation
 /// behind `orbit.workflow` action `refresh`.
 pub(crate) fn refresh_run_delivery_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Host,
     request: &DeliveryRefreshRequest,
 ) -> Result<PullRequestRefreshOutcome, OrbitError> {
     let refused = |reason: String| Ok(PullRequestRefreshOutcome::Refused { reason });
-    if rt.role().is_worker() {
+    if rt.base().role().is_worker() {
         return refused(
             "a claimed worker cannot refresh a delivery pull request; the owning host does"
                 .to_string(),
@@ -310,7 +310,7 @@ pub(crate) fn refresh_run_delivery_pull_request(
         return refused(format!("task '{primary}' is '{}'", task.status));
     }
     let number = request.pr_number;
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.task_pr_forge();
     let Some(blockers) = forge.pull_request_required_checks(&repo_root, number)? else {
         return refused(format!("pull request #{number} is not open"));
@@ -356,7 +356,7 @@ pub(crate) fn refresh_run_delivery_pull_request(
 /// recording `pr_refresh` audit rows before and after. Callers own the
 /// authority gate.
 pub(crate) fn refresh_open_delivery_head(
-    rt: &OrbitRuntime,
+    rt: &Host,
     id: &str,
     head: OpenDeliveryHead<'_>,
     actor: Option<&str>,
@@ -368,7 +368,7 @@ pub(crate) fn refresh_open_delivery_head(
         base_branch,
         previous_head,
     } = head;
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.task_pr_forge();
     let pull_request = number.to_string();
     let request_detail = json!({

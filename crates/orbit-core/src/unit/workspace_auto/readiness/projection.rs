@@ -10,6 +10,7 @@ use super::hosts::{self, FollowerEvidence, FollowerEvidenceStatus};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ProviderLimitWaits;
+use crate::runtime::Host;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::HOST_SHUTDOWN_SCHEDULED;
@@ -156,7 +157,7 @@ pub(super) fn project_readiness_tasks(
                         crate::runtime::host_os(runtime.base()).map_or("unknown", |os| os.as_str())
                     )));
                     object.insert("executor_evidence".to_string(), json!(follower_evidence.task_follower_evidence(task)));
-                    if let Some(fleet) = task::task_host_fleet_note(runtime, task) {
+                    if let Some(fleet) = task::task_host_fleet_note(runtime.host(), task) {
                         object.insert("host_fleet".to_string(), json!(fleet));
                     }
                 }
@@ -299,7 +300,7 @@ pub(super) fn project_readiness_tasks(
                         let fleet = snapshot
                             .task_lookup
                             .get(&excluded.id)
-                            .and_then(|task| task::task_host_fleet_note(runtime, task));
+                            .and_then(|task| task::task_host_fleet_note(runtime.host(), task));
                         if let Some(fleet) = fleet {
                             object.insert("host_fleet".to_string(), json!(fleet));
                         }
@@ -486,7 +487,7 @@ pub(super) fn annotate_readiness_task_forecasts(
 }
 
 pub(super) fn project_readiness_forecasts(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     snapshot: &BacklogSnapshot,
     status_state: &Option<PipelineState>,
     status_run_id: Option<&str>,

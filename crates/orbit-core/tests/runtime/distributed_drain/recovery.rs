@@ -204,8 +204,8 @@ model = "fixture-b"
         )
         .unwrap(),
     };
-    let job =
-        orbit_core::app::run::show_job_catalog_entry(&owner, BLOCKED_TASK_RECOVERY_JOB).unwrap();
+    let job = orbit_core::app::run::show_job_catalog_entry(owner.host(), BLOCKED_TASK_RECOVERY_JOB)
+        .unwrap();
     let recovery =
         orbit_core::app::run::run_job_v2_from_yaml(&owner, &job.path, input.to_json()).unwrap();
     assert!(recovery.success, "{recovery:#?}");
@@ -1328,7 +1328,7 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
                 }),
             );
             task::mutate_execution_claim(
-                owner,
+                owner.host(),
                 Some(&context),
                 &format!("pull-fail:{}", claim.claim_id),
                 &ClaimMutation::Fail(evidence.clone()),
@@ -1688,7 +1688,7 @@ fn a_moved_failure_revision_is_refused_without_a_fetch() {
         }),
     );
     task::mutate_execution_claim(
-        owner,
+        owner.host(),
         Some(&context),
         &format!("pull-fail:{}", claim.claim_id),
         &ClaimMutation::Fail(evidence.clone()),

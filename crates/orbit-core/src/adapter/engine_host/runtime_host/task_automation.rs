@@ -75,7 +75,12 @@ pub(super) fn apply_locked_task_automation_update(
         )
     })?;
     task::record_resolves_side_effects(runtime, previous_status, &task);
-    task::close_task_prs_after_transition(runtime, previous_status, &task, landing_note.as_deref());
+    task::close_task_prs_after_transition(
+        runtime.host(),
+        previous_status,
+        &task,
+        landing_note.as_deref(),
+    );
     Ok(())
 }
 

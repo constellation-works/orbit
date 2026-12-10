@@ -20,6 +20,7 @@ use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::AutomationBoardPort;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// The board-independent inputs: the definition's own minted tasks, which
@@ -54,7 +55,7 @@ pub(crate) struct HistoryFacts {
 /// `last_succeeded_at` absent; unreadable history is recorded apart, so a read
 /// of the field is unknown rather than "never succeeded".
 pub(crate) fn with_accepted_history(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     definition: Option<&AutoTaskDefinition>,
     mut facts: SelfFacts,
 ) -> SelfFacts {
@@ -90,7 +91,7 @@ pub(crate) fn unreadable_history_note(facts: &SelfFacts) -> Option<String> {
 /// are unavailable, never "never succeeded"; a readable history with no
 /// accepted result leaves `last_succeeded_at` absent.
 pub(crate) fn named_accepted_history(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     names: &BTreeSet<String>,
 ) -> BTreeMap<String, AcceptedHistoryFacts> {
     names
@@ -99,7 +100,7 @@ pub(crate) fn named_accepted_history(
         .collect()
 }
 
-fn accepted_history_of(runtime: &OrbitRuntime, name: &str) -> AcceptedHistoryFacts {
+fn accepted_history_of(runtime: &Host, name: &str) -> AcceptedHistoryFacts {
     let unavailable = |why: String| AcceptedHistoryFacts {
         last_succeeded_at: None,
         unavailable: Some(why),
@@ -150,7 +151,7 @@ pub(crate) fn gather(
         .collect::<BTreeMap<_, _>>();
     let mut unavailable = Vec::new();
     let board = board_facts(runtime, reads, &tasks, &inputs.own_tasks, &mut unavailable);
-    let auto_tasks = named_accepted_history(runtime, &reads.auto_task_histories);
+    let auto_tasks = named_accepted_history(runtime.host(), &reads.auto_task_histories);
     unavailable.extend(unavailable_history_notes(&auto_tasks));
     let mut cross_reads = BTreeMap::new();
     for id in &reads.task_ids {

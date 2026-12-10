@@ -12,6 +12,7 @@ use super::{
     newest_single_task_delivery_run, read_run_state, run_display_steps,
 };
 use crate::app::task::TaskRow;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::{JobRun, JobRunState, OrbitError, OrbitRuntime, Task, TaskStatus};
 
@@ -35,7 +36,7 @@ pub(super) fn attach_why_stuck(
             "escalation_note": escalation_note(detail),
             "landing_review": landing,
             "root_cause": root_cause(runtime, run.as_ref(), &landing),
-            "pull_request": pull_request(runtime, &row.task),
+            "pull_request": pull_request(runtime.host(), &row.task),
         }),
     );
     Ok(())
@@ -128,7 +129,7 @@ fn root_cause(runtime: &OrbitRuntime, run: Option<&JobRun>, landing: &Value) -> 
     }
 }
 
-fn pull_request(runtime: &OrbitRuntime, task: &Task) -> Value {
+fn pull_request(runtime: &Host, task: &Task) -> Value {
     let Some(number) = task
         .github_pr_number()
         .and_then(|raw| raw.parse::<u64>().ok())
@@ -137,7 +138,7 @@ fn pull_request(runtime: &OrbitRuntime, task: &Task) -> Value {
     };
     match runtime
         .task_pr_forge()
-        .pull_request_blockers(&runtime.paths().repo_root, number)
+        .pull_request_blockers(&runtime.base().paths().repo_root, number)
     {
         Ok(Some(blockers)) => {
             let mut checks = Vec::new();

@@ -11,8 +11,8 @@ use orbit_types::task::{ExecutorOsLimit, TagLabelRequirements, Task};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Read once per readiness response. Historical claims and host reachability
@@ -71,17 +71,19 @@ pub(super) struct FollowerExecutorEvidence {
 }
 
 impl FollowerEvidence {
-    pub(super) fn read(runtime: &OrbitRuntime) -> Self {
+    pub(super) fn read(runtime: &Host) -> Self {
         let now = Utc::now();
         Self {
             rows: runtime
+                .stored()
                 .stores()
                 .tasks()
                 .recorded_executor_census()
                 .map(|rows| {
                     rows.into_iter()
                         .filter(|row| {
-                            Some(row.machine_id.as_str()) != runtime.automation_machine_identity()
+                            Some(row.machine_id.as_str())
+                                != runtime.stored().automation_machine_identity()
                         })
                         .map(|row| {
                             let state = follower_report_state(runtime.stored(), &row, now);
@@ -90,7 +92,7 @@ impl FollowerEvidence {
                         .collect()
                 }),
             limits: runtime.executor_host_os_limits(),
-            tag_label_requirements: runtime.tag_label_requirements().clone(),
+            tag_label_requirements: runtime.base().tag_label_requirements().clone(),
         }
     }
 

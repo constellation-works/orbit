@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use super::template::sync_retires_routine;
 use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 pub use orbit_automation::routines::loader::{
     LoadedRoutine, RetiredRoutine, RoutineCatalogLookup, RoutineCollection, RoutineLoadError,
@@ -497,8 +498,8 @@ fn collect_from_sources(
 /// nothing to the catalog; one equal to the global jobs directory still
 /// matters, because it switches off the shipped-default exclusion, so it
 /// stays in the key either way.
-fn membership_share_key(runtime: &OrbitRuntime) -> (PathBuf, Option<PathBuf>, Vec<PathBuf>) {
-    let paths = runtime.paths();
+fn membership_share_key(runtime: &Host) -> (PathBuf, Option<PathBuf>, Vec<PathBuf>) {
+    let paths = runtime.base().paths();
     let global_dir = paths.global_dir.clone();
     let jobs_dir = paths.jobs_dir.clone();
     let workspace_jobs_dir =
@@ -521,9 +522,11 @@ fn preload_job_execution_names(
     > = BTreeMap::new();
     for (_, runtime) in workspaces {
         let membership = shared
-            .entry(membership_share_key(runtime))
+            .entry(membership_share_key(runtime.host()))
             .or_insert_with(|| {
-                std::rc::Rc::new(crate::app::run::load_v2_job_execution_membership(runtime))
+                std::rc::Rc::new(crate::app::run::load_v2_job_execution_membership(
+                    runtime.host(),
+                ))
             })
             .clone();
         job_names_by_root

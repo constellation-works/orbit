@@ -11,11 +11,12 @@ use serde_json::{Value, json};
 
 use crate::app::exec::{Operation, require};
 use crate::app::run::Command;
+use crate::runtime::Host;
 use crate::runtime::host_resource::accuracy::{AccuracySelection, ForecastAccuracy};
 use crate::unit::backlog_forecast::BacklogForecastHistory;
 use crate::unit::crew_pool;
 use crate::unit::workspace_auto::FleetReadinessFacts;
-use crate::{DrainEntryPoint, OrbitError, OrbitRuntime};
+use crate::{DrainEntryPoint, OrbitError};
 
 /// Define dashboard read commands: each is a function building the run
 /// command whose result it names, running `$body` over the bound runtime.
@@ -38,10 +39,10 @@ macro_rules! dashboard_reads {
 dashboard_reads! {
     /// The keys whose change means an executor's readiness changed.
     executor_readiness_keys() -> Vec<String> = "executor-readiness-keys",
-        |rt| crate::unit::workspace_auto::executor_readiness_change_keys(rt);
+        |rt| crate::unit::workspace_auto::executor_readiness_change_keys(rt.host());
     /// The phase of the workspace's drain.
     drain_phase() -> &'static str = "drain-phase",
-        |rt| crate::unit::workspace_auto::workspace_drain_phase(rt);
+        |rt| crate::unit::workspace_auto::workspace_drain_phase(rt.host());
     /// The backlog forecast.
     backlog_forecast(
         history: BacklogForecastHistory,
@@ -101,7 +102,7 @@ pub fn dashboard_readiness<'a>(
                 limit,
                 crews,
             )?;
-            payload["start_options"] = drain_start_options(runtime, hosts)?;
+            payload["start_options"] = drain_start_options(runtime.host(), hosts)?;
             // Whether the caller holds every start control; a read, so
             // nothing is refused.
             let controls_authorized = [
@@ -134,13 +135,14 @@ pub fn dashboard_readiness<'a>(
 /// it: `{"timing", "source"}`) [ORB-20510]. A pool configuration the
 /// runtime cannot read leaves `complexity_pools` null; submission reports why.
 fn drain_start_options(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     hosts: Option<&orbit_registry::hosts::HostRegistry>,
 ) -> Result<Value, crate::OrbitError> {
     let workspace_id = runtime
+        .base()
         .workspace_runtime_binding()
         .map(|binding| binding.logical_workspace_id.clone());
-    let owner = runtime.replica_owner_machine().map(str::to_string);
+    let owner = runtime.base().replica_owner_machine().map(str::to_string);
     let owner_host = owner.as_deref().and_then(|machine_id| {
         hosts?
             .hosts()
@@ -161,6 +163,7 @@ fn drain_start_options(
         None => None,
     };
     let crews = runtime
+        .base()
         .configured_crew_registry_projection()
         .crews
         .into_iter()
@@ -174,7 +177,7 @@ fn drain_start_options(
             );
             Value::Null
         });
-    let policy = runtime.operation_policy();
+    let policy = runtime.base().operation_policy();
     let review = if policy.review_before_pr.value {
         json!({"timing": "before-pr", "source": policy.review_before_pr.source.label()})
     } else if policy.review_before_landing.value {

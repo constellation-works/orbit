@@ -56,7 +56,7 @@ fn stop_handoff_for_repair(leaf: &ReviewedLeaf, delivered_candidate: &HandoffCan
             },
         ),
     ] {
-        task::mutate_execution_claim(owner, Some(&landing), id, &mutation)
+        task::mutate_execution_claim(owner.host(), Some(&landing), id, &mutation)
             .expect("landing transition");
     }
     ReviewGate::record_handoff_landing(

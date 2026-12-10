@@ -63,6 +63,8 @@ use crate::app::resident::{
     sync_default_rights_holder_after_commit,
 };
 use crate::runtime::Base;
+use crate::runtime::Host;
+#[cfg(feature = "test-support")]
 use crate::runtime::OrbitRuntime;
 use crate::{ActorIdentity, Core};
 
@@ -388,7 +390,7 @@ fn write_scalar_key_for_caller(
                 sync_default_rights_holder_after_commit(core, commit);
             }
             write_outcome(
-                runtime,
+                runtime.host(),
                 scope,
                 store.path().to_path_buf(),
                 old_value,
@@ -400,7 +402,7 @@ fn write_scalar_key_for_caller(
         ConditionalWrite::Aborted((old_value, plan)) => {
             let (request, deduplicated) = raise_default_rights_grant_request(core, caller, plan)?;
             write_outcome(
-                runtime,
+                runtime.host(),
                 scope,
                 scope_config_path(&roots, scope),
                 old_value,
@@ -558,7 +560,7 @@ pub fn unset_key_preserving_effective(
                 sync_default_rights_holder_after_commit(core, commit);
             }
             Ok(GuardedConfigUnset::Unset(write_outcome(
-                runtime,
+                runtime.host(),
                 scope,
                 store.path().to_path_buf(),
                 old_value,
@@ -574,7 +576,7 @@ pub fn unset_key_preserving_effective(
 /// Create or edit one crew table. Only the supplied fields are written; a
 /// field whose value is JSON null is cleared.
 pub fn set_crew(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     name: &str,
     fields: &Map<String, JsonValue>,
     scope: ConfigScope,
@@ -607,10 +609,10 @@ pub fn set_crew(
         for key in &keys {
             match scope {
                 ConfigScope::Global => {
-                    store.validate_global_for_set(key, &runtime.shared_root())?;
+                    store.validate_global_for_set(key, &runtime.base().shared_root())?;
                 }
                 ConfigScope::Workspace => {
-                    let global_root = runtime.global_root();
+                    let global_root = runtime.base().global_root();
                     store.validate_workspace_for_set(key, &global_root)?;
                 }
             }
@@ -630,7 +632,7 @@ pub fn set_crew(
 
 /// Delete one crew table, refusing while a `workflow.*` key still names it.
 pub fn delete_crew(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     name: &str,
     scope: ConfigScope,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
@@ -640,7 +642,7 @@ pub fn delete_crew(
         ConfigWriteInit::RequireExisting,
         |store| {
             let effective = load_effective_config(
-                runtime.execution_env_policy().process_env(),
+                runtime.base().execution_env_policy().process_env(),
                 &config_roots(runtime.base()),
             )?;
             let referenced_by = CREW_REFERENCE_KEYS
@@ -808,7 +810,7 @@ fn write_store_conditional<T, R>(
 }
 
 fn write_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     scope: ConfigScope,
     path: PathBuf,
     old_value: JsonValue,
@@ -817,7 +819,7 @@ fn write_outcome(
     deduplicated: bool,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
     let effective = load_effective_config(
-        runtime.execution_env_policy().process_env(),
+        runtime.base().execution_env_policy().process_env(),
         &config_roots(runtime.base()),
     )?;
     let values = effective.values();

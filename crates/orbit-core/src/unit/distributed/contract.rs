@@ -13,10 +13,10 @@ use orbit_types::workflow::REVIEW_CONTRACT_VERSION;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use crate::OrbitRuntime;
 use crate::app::review::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 use crate::app::review::crew::pre_landing_review_crew_unset;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::unit::crew_pool::random_crew_ticket;
 
@@ -50,10 +50,7 @@ pub(crate) fn local_review_before_pr(rt: &Base) -> bool {
 /// [ORB-13908]. A claimed leaf reviews with exactly the captured crew, so
 /// a follower that cannot resolve it refuses before it claims anything
 /// rather than claiming a task its gate would escalate.
-pub(crate) fn claimed_review_refusal(
-    rt: &OrbitRuntime,
-    ship: &AdmissionShipContract,
-) -> Option<String> {
+pub(crate) fn claimed_review_refusal(rt: &Host, ship: &AdmissionShipContract) -> Option<String> {
     let review = ship.review.as_ref()?;
     if !ship.before_pr && !ship.before_landing {
         return None;
@@ -133,7 +130,7 @@ pub(crate) fn owner_validation_gates(rt: &Base) -> orbit_types::workflow::Valida
 }
 
 /// Ship configuration as the owner resolves it for its own deliveries.
-pub(crate) fn owner_ship_contract(rt: &OrbitRuntime) -> AdmissionShipContract {
+pub(crate) fn owner_ship_contract(rt: &Host) -> AdmissionShipContract {
     owner_ship_contract_for(rt, None)
 }
 
@@ -148,16 +145,14 @@ pub(crate) fn owner_ship_contract(rt: &OrbitRuntime) -> AdmissionShipContract {
 /// caller-chosen machine id, so the list is policy, not a security
 /// boundary. It carries no capture time, so a follower that echoes
 /// the probed contract still matches the owner's current resolution.
-pub(super) fn owner_ship_contract_for(
-    rt: &OrbitRuntime,
-    executor: Option<&str>,
-) -> AdmissionShipContract {
-    let base_branch = rt.workspace_base_branch().to_string();
-    let policy = rt.operation_policy();
+pub(super) fn owner_ship_contract_for(rt: &Host, executor: Option<&str>) -> AdmissionShipContract {
+    let base_branch = rt.base().workspace_base_branch().to_string();
+    let policy = rt.base().operation_policy();
     let before_pr = local_review_before_pr(rt.base());
     let before_landing = policy.reviews_before_landing_for(executor);
     AdmissionShipContract {
         mode: match rt
+            .base()
             .workspace_runtime_binding()
             .map(|binding| binding.ship_mode)
         {
@@ -168,13 +163,15 @@ pub(super) fn owner_ship_contract_for(
         base_branch,
         before_pr,
         before_landing,
-        completion: rt.workflow_distributed_completion().to_string(),
+        completion: rt.base().workflow_distributed_completion().to_string(),
         authorization_reference: owner_completion_authority(rt.base()),
         review: (before_pr || before_landing).then(|| AdmissionReviewContract {
             contract_version: REVIEW_CONTRACT_VERSION,
             crew: claim_review_crew(rt),
             budget: policy.review_budget(),
-            required_validation_commands: Some(rt.workflow_required_validation_commands().to_vec()),
+            required_validation_commands: Some(
+                rt.base().workflow_required_validation_commands().to_vec(),
+            ),
             baseline_commands: crate::runtime::review_baseline_commands(rt.base()).to_vec(),
             host_evidence: policy.review_host_evidence.value.clone(),
             selective_before_landing: None,
@@ -191,7 +188,7 @@ pub(super) fn owner_ship_contract_for(
 /// follower implements the claim, so the draw has no implementer to
 /// avoid. Each probe draws afresh; [`adopt_requested_review_crew`]
 /// lets the pull that echoes it be admitted.
-fn claim_review_crew(rt: &OrbitRuntime) -> Option<String> {
+fn claim_review_crew(rt: &Host) -> Option<String> {
     let pool = crate::app::review::pre_landing_review_crew_pool_members(rt.base()).ok()?;
     let first = pool.first().map(|member| member.name.clone());
     if pool.len() < 2 {
@@ -219,7 +216,7 @@ fn claim_review_crew(rt: &OrbitRuntime) -> Option<String> {
 /// draws per probe, so only the crew may differ from the owner's own
 /// draw; everything else is still compared exactly.
 pub(super) fn adopt_requested_review_crew(
-    rt: &OrbitRuntime,
+    rt: &Host,
     owner: &mut AdmissionShipContract,
     requested: &AdmissionShipContract,
 ) {

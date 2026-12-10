@@ -357,7 +357,7 @@ fn admit_step_fenced(
     // The stale-contract refusal is the same error a manual mint returns.
     // Hold the step with that text so the job parks and creates no task;
     // failing the step would run recovery instead of holding the mint.
-    let mut params = match scheduler::mint_params(runtime, &definition) {
+    let mut params = match scheduler::mint_params(runtime.host(), &definition) {
         Ok(params) => params,
         Err(error) => return Ok(AutoTaskAdmission::Held(error.to_string())),
     };

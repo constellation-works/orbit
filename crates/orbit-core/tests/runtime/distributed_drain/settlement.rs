@@ -49,7 +49,7 @@ fn another_session_machine_cannot_bind_or_settle_a_followers_claim() {
         );
     }
     let error = orbit_core::unit::distributed::serve_claim_bind(
-        &pair.wire.owner,
+        pair.wire.owner.host(),
         &wrong_session,
         &claim.claim_id,
         &leaf,
@@ -1168,7 +1168,7 @@ fn backfill_recovers_a_settled_claimed_leafs_crew_from_its_settlement() {
         }),
     );
     task::mutate_execution_claim(
-        &pair.wire.owner,
+        pair.wire.owner.host(),
         Some(&context),
         "backfill-fixture-fail",
         &ClaimMutation::Fail(ClaimEvidence {
@@ -1210,7 +1210,7 @@ fn backfill_ignores_a_settlement_older_than_a_newer_run_without_a_crew_selection
         }),
     );
     task::mutate_execution_claim(
-        &pair.wire.owner,
+        pair.wire.owner.host(),
         Some(&context),
         "backfill-fixture-fail",
         &ClaimMutation::Fail(ClaimEvidence {

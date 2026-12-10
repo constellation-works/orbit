@@ -128,7 +128,7 @@ fn three_failures_in_an_hour_stay_open_after_the_hour_passes() {
         "breaker must stay open past the hour: {items:?}"
     );
     assert_eq!(items[0]["detail"]["failed_in_last_hour"], 3, "{items:?}");
-    let view = orbit_core::app::run::standing_drain_keeper_view(&fixture.runtime).unwrap();
+    let view = orbit_core::app::run::standing_drain_keeper_view(fixture.runtime.host()).unwrap();
     assert!(
         view.breaker.unwrap().open(),
         "readiness reads the same latch"
@@ -148,7 +148,7 @@ fn a_hand_start_closes_the_latched_breaker() {
     fixture.intent_on(Utc::now() + Duration::seconds(1));
     assert!(fixture.breaker_items().is_empty());
     assert!(
-        !orbit_core::app::run::standing_drain_keeper_view(&fixture.runtime)
+        !orbit_core::app::run::standing_drain_keeper_view(fixture.runtime.host())
             .unwrap()
             .breaker
             .unwrap()
@@ -168,7 +168,7 @@ fn a_pause_after_a_hand_start_does_not_reopen_the_closed_breaker() {
     // intent record: the failures before the start must stay closed.
     fixture.intent_on(Utc::now() + Duration::seconds(1));
     fixture.intent_paused(Utc::now() + Duration::seconds(2));
-    let view = orbit_core::app::run::standing_drain_keeper_view(&fixture.runtime).unwrap();
+    let view = orbit_core::app::run::standing_drain_keeper_view(fixture.runtime.host()).unwrap();
     let breaker = view.breaker.unwrap();
     assert!(
         !breaker.open(),

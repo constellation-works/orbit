@@ -30,7 +30,9 @@ use crate::runtime::Stored;
 
 /// The checks after the workspace ones, in report order.
 const REPORT_PROBES: &[DoctorProbe] = &[
-    DoctorProbe::many("build-budget", |probe| build_budget_rows(probe.runtime)),
+    DoctorProbe::many("build-budget", |probe| {
+        build_budget_rows(probe.runtime.host())
+    }),
     DoctorProbe::one("state-directory-permissions", |probe| {
         state_directory_permissions_row(probe.runtime)
     })
@@ -58,7 +60,7 @@ const REPORT_PROBES: &[DoctorProbe] = &[
     })
     .slow(),
     DoctorProbe::many("provider-limits", |probe| {
-        provider_limit_rows(probe.runtime)
+        provider_limit_rows(probe.runtime.host())
     }),
     DoctorProbe::one("mcp-registration", |probe| {
         mcp_registration_row(
@@ -78,7 +80,10 @@ const REPORT_PROBES: &[DoctorProbe] = &[
         DoctorWorkspaceConvergence(probe.runtime.base()).host_workspace_convergence_row()
     }),
     DoctorProbe::one("host-labels", |probe| host_labels_row(probe.runtime.base())),
-    DoctorProbe::one("standing-drain", |probe| standing_drain_row(probe.runtime)).slow(),
+    DoctorProbe::one("standing-drain", |probe| {
+        standing_drain_row(probe.runtime.host())
+    })
+    .slow(),
     DoctorProbe::one("plugin-enablement", |probe| {
         plugin_enablement_row(probe.runtime.base())
     }),
@@ -170,7 +175,7 @@ fn host_labels_row(runtime: &Base) -> WorkspaceDoctorResult {
     }
 }
 
-fn build_budget_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
+fn build_budget_rows(runtime: &crate::runtime::Host) -> Vec<WorkspaceDoctorResult> {
     match crate::app::run::build_budget_capacity_warnings(runtime) {
         Ok(warnings) if warnings.is_empty() => vec![WorkspaceDoctorResult {
             check_name: "build-budget".into(),
@@ -486,7 +491,7 @@ fn provider_auth_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
 }
 
 /// The `provider-limits` rows of `orbit doctor`.
-fn provider_limit_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
+fn provider_limit_rows(runtime: &crate::runtime::Host) -> Vec<WorkspaceDoctorResult> {
     provider_limit_findings(runtime)
         .into_iter()
         .map(|(_, row)| row)
@@ -504,7 +509,7 @@ fn provider_limit_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
 /// whose crew's provider is gated gets its own warning. Each row comes with
 /// the provider it concerns; `None` for a row about every provider.
 pub(super) fn provider_limit_findings(
-    runtime: &OrbitRuntime,
+    runtime: &crate::runtime::Host,
 ) -> Vec<(Option<String>, WorkspaceDoctorResult)> {
     let view = task::provider_limits_view(runtime, chrono::Utc::now());
     let now = view.as_of;

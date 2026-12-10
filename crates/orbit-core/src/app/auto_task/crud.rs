@@ -214,7 +214,11 @@ pub(crate) fn write_new_auto_task(
             updated_at: now,
         };
         validate_auto_task(rt, &definition)?;
-        task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, &definition.granted_tools)?;
+        task::refuse_run_bound_tool_names(
+            rt.host(),
+            GRANTED_TOOLS_FIELD,
+            &definition.granted_tools,
+        )?;
         task::validate_granted_tools(rt, &definition.granted_tools)?;
 
         let collection = validated_auto_tasks(rt.base(), &definition.name)?;
@@ -400,7 +404,7 @@ pub fn auto_task_update(
     // that later became unavailable must not block the kill-switch. Mint
     // checks the stored grant again.
     if let Some(granted_tools) = &params.granted_tools {
-        task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, granted_tools)?;
+        task::refuse_run_bound_tool_names(rt.host(), GRANTED_TOOLS_FIELD, granted_tools)?;
         task::validate_granted_tools(rt, granted_tools)?;
     }
 

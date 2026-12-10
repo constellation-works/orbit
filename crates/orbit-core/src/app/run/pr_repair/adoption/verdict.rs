@@ -13,7 +13,6 @@ use std::time::Instant;
 
 use super::pass_types::{BlockerRead, CLEAN_RECHECK, Repair};
 use super::{PassReads, RepairAuthority, RepairObservation, Verdict};
-use crate::OrbitRuntime;
 use crate::app::run::pr_repair::held::{
     HELD_HANDBACK_CEILING, auto_fix_stopped, handed_back_hold, held_backoff, held_backoff_until,
     held_handbacks, held_refusal, stale_check_answer_hold, unrepaired_check_repair,
@@ -24,6 +23,7 @@ use crate::app::run::shelving_run_id;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::PullRequestBlockers;
 
@@ -100,7 +100,7 @@ pub(in crate::app::run::pr_repair) fn skip_detail_with_budget(
 /// and if not, why. A repair still has to be planned
 /// ([`super::plan_repair`]) before it starts.
 pub(in crate::app::run::pr_repair) fn repair_verdict(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     task_id: &str,
     authority: &RepairAuthority<'_>,
@@ -411,7 +411,7 @@ fn read_held_leaf(
 /// run's checkpoints, the recent-check cache, the forge and the delivery
 /// identity are read in that order.
 fn observe_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     task_id: &str,
     leaf: &LocalLeaf,
@@ -477,7 +477,7 @@ fn observe_pull_request(
             format!("the run recorded pull request '{number}'"),
         ));
     };
-    let branch_template = &rt.settings().pr_settings().conventions.branch_name;
+    let branch_template = &rt.base().settings().pr_settings().conventions.branch_name;
     if !branch_template.branch_names_task(&head, DEFAULT_BRANCH_PREFIX, task_id) {
         return Err(skip(
             "not_orbit_pull_request",
@@ -529,7 +529,7 @@ fn observe_pull_request(
         ));
     }
     let authors = reads.authors.get_or_insert_with(|| {
-        let repo_root = rt.paths().repo_root.clone();
+        let repo_root = rt.base().paths().repo_root.clone();
         task::delivery_authors(rt.base(), rt.task_pr_forge(), &repo_root)
             .map_err(|error| error.to_string())
     });
@@ -565,7 +565,7 @@ fn observe_pull_request(
 /// through the attempt ledger, a held hand-back for completion, or
 /// `no_blocker`. Emits the repair marker for a repair.
 fn repair_or_hand_back(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     task_id: &str,
     authority: &RepairAuthority<'_>,
@@ -824,17 +824,13 @@ fn resolve_held_published_sha(
 /// The forge's answer for `number`, or why it was not read. A genuine
 /// forge failure is latched for the pass; unknown mergeability is local
 /// to one pull request.
-fn read_blockers(
-    rt: &OrbitRuntime,
-    number: u64,
-    reads: &mut PassReads,
-) -> Result<BlockerRead, String> {
+fn read_blockers(rt: &Host, number: u64, reads: &mut PassReads) -> Result<BlockerRead, String> {
     if let Some(error) = &reads.forge_error {
         return Err(format!(
             "not read after this pass's earlier forge failure: {error}"
         ));
     }
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let _span = tracing::debug_span!("pr_repair_forge").entered();
     match rt.task_pr_forge().pull_request_blockers(&repo_root, number) {
         Ok(blockers) => Ok(BlockerRead::Complete(blockers.map(Box::new))),

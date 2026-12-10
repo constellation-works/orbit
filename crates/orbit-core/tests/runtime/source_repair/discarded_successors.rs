@@ -523,7 +523,7 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
         "the hold does not requeue"
     );
     let runs = orbit_core::app::run::list_job_runs_observed(
-        &f.runtime,
+        f.runtime.host(),
         JobRunListParams {
             job_id: Some("task_pr_pipeline".into()),
             ..Default::default()

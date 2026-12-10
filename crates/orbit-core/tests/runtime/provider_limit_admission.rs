@@ -436,7 +436,7 @@ fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
         .unwrap();
     };
     let seven_day = || {
-        task::provider_limits_view(&fx.runtime(), same_day)
+        task::provider_limits_view(fx.runtime().host(), same_day)
             .readings
             .into_iter()
             .find(|reading| reading.window.as_deref() == Some("seven_day"))
@@ -1499,7 +1499,7 @@ fn muse_windows_gate_admission_and_remain_visible_with_gating_off() {
     );
     let entry = fx.readiness(&task);
     assert_eq!(entry["reason"], "provider_limit", "{entry}");
-    let view = task::provider_limits_view(&fx.runtime(), Utc::now());
+    let view = task::provider_limits_view(fx.runtime().host(), Utc::now());
     let muse = view
         .providers
         .iter()
@@ -1527,7 +1527,7 @@ fn muse_windows_gate_admission_and_remain_visible_with_gating_off() {
         assert_eq!(reading["gated"], false);
         assert_eq!(reading["source"], "event");
     }
-    let view = task::provider_limits_view(&fx.runtime(), Utc::now());
+    let view = task::provider_limits_view(fx.runtime().host(), Utc::now());
     assert!(!view.crew("wonder").unwrap().gated);
     assert!(
         view.providers

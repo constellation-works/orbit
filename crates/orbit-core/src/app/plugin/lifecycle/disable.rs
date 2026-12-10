@@ -4,10 +4,10 @@ use orbit_common::OrbitError;
 
 use super::super::inspect::PluginSummary;
 use super::record::{installed_plugin, set_enabled, verified_install_path};
-use crate::OrbitRuntime;
 use crate::app::plugin::install;
 use crate::app::plugin::skill::unlink_plugin_skills;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::plugin::paths::plugin_namespace_dir;
 
 /// Take the plugin off the surface: its tools stop registering, its seeded
@@ -17,8 +17,8 @@ use crate::runtime::plugin::paths::plugin_namespace_dir;
 /// The seeded files themselves stay: they are workspace content that may
 /// carry an operator's edits, and a re-enable must not have to recreate them
 /// (§3).
-pub fn disable_plugin(runtime: &OrbitRuntime, name: &str) -> Result<PluginSummary, OrbitError> {
-    let _namespace_lock = install::lock_plugin_namespace(&runtime.global_root(), name)?;
+pub fn disable_plugin(runtime: &Host, name: &str) -> Result<PluginSummary, OrbitError> {
+    let _namespace_lock = install::lock_plugin_namespace(&runtime.base().global_root(), name)?;
     verified_install_path(runtime.base(), &installed_plugin(runtime.stored(), name)?)?;
     let summary = set_enabled(runtime, name, false, None, None, None)?;
     unlink_namespace_skills(runtime.base(), name)?;

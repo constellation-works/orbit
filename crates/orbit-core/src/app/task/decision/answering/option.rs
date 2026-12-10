@@ -18,6 +18,7 @@ use crate::app::task::{
     OwnerQuestionEvidence, TaskDispatchPort, TaskPublicationPort, TaskRecords, TaskReviewPort,
 };
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Apply a one-click option as the human: its rewrite, then its action,
@@ -97,7 +98,7 @@ pub(super) fn apply_option_answer(
                 | Some(DecisionAction::Split { .. })
         );
     if approves {
-        ensure_proposal_admissible(rt, task_id)?;
+        ensure_proposal_admissible(rt.host(), task_id)?;
     }
 
     // A rewrite that changes the specification a published or kept
@@ -278,7 +279,7 @@ pub(super) fn apply_option_answer(
                     ..Default::default()
                 });
             }
-            task::reject_task(rt, task_id, reason, Some(comment))?;
+            task::reject_task(rt.host(), task_id, reason, Some(comment))?;
             return Ok(DecisionAnswerEffects::default());
         }
         Some(DecisionAction::Land) => {
@@ -335,7 +336,7 @@ pub(super) fn request_pilot_after_decision_rewrite(
         if pilot_assessable_status(task.status)
             && !rt.is_human_crew(task.crew.as_deref())
             && matches!(
-                crate::app::task::pilot::pilot_admission_hold(rt, task_id)?,
+                crate::app::task::pilot::pilot_admission_hold(rt.host(), task_id)?,
                 Some(PilotAdmissionHold::StaleAssessment(_))
             )
         {
@@ -387,10 +388,7 @@ pub(super) fn request_pilot_after_decision_rewrite(
 /// The task stays proposed and the request stays open, so a later
 /// answer can still land once the pilot prepares the task or a
 /// verdict resolves the hold.
-pub(super) fn ensure_proposal_admissible(
-    rt: &OrbitRuntime,
-    task_id: &str,
-) -> Result<(), OrbitError> {
+pub(super) fn ensure_proposal_admissible(rt: &Host, task_id: &str) -> Result<(), OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
     if task.status != TaskStatus::Proposed {
         // The approval path itself reports the wrong status.

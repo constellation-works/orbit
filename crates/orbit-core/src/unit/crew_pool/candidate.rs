@@ -31,11 +31,12 @@ use super::task_type::{task_type_pool_route, type_assignment_candidates, type_po
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{CrewCandidate, INSPECTION_CREW_UNAVAILABLE, InspectionPool};
+use crate::runtime::Host;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
 
 pub(super) fn capture_auto_crew_pools(
-    rt: &OrbitRuntime,
+    rt: &Host,
     input: &Value,
 ) -> Result<CapturedCrewPools, OrbitError> {
     let crew_settings = rt.admission_crew_settings();
@@ -90,7 +91,7 @@ pub(super) fn capture_auto_crew_pools(
 /// capture, keyed by tier: each tier's weighted members and the
 /// `workflow.<tier>_complexity_crews` key they come from. The dashboard's
 /// window composer shows them as each tier's workspace choice.
-pub fn workspace_complexity_crew_pools(rt: &OrbitRuntime) -> Result<Value, OrbitError> {
+pub fn workspace_complexity_crew_pools(rt: &Host) -> Result<Value, OrbitError> {
     serde_json::to_value(capture_auto_crew_pools(
         rt,
         &Value::Object(Default::default()),
@@ -105,9 +106,7 @@ pub fn workspace_complexity_crew_pools(rt: &OrbitRuntime) -> Result<Value, Orbit
 /// requester's reported pressure over these members. Best effort: a
 /// pool that cannot be read is omitted, which scores its candidates
 /// neutral rather than refusing an admission over an ordering hint.
-pub(crate) fn dispatch_crew_pools(
-    rt: &OrbitRuntime,
-) -> std::collections::BTreeMap<String, Vec<String>> {
+pub(crate) fn dispatch_crew_pools(rt: &Host) -> std::collections::BTreeMap<String, Vec<String>> {
     let mut pools = std::collections::BTreeMap::new();
     if let Ok(captured) = capture_auto_crew_pools(rt, &Value::Null) {
         for (tier, pool) in captured {
@@ -154,10 +153,7 @@ pub(crate) fn dispatch_crew_pools(
 /// (`run_input.<tier>_complexity_crews`) stays as launched, and so does
 /// everything when no pools were captured or the configuration cannot be
 /// read (logged). A change from the frozen pool is logged per tier.
-pub(super) fn refresh_auto_crew_pools(
-    rt: &OrbitRuntime,
-    frozen: CapturedCrewPools,
-) -> CapturedCrewPools {
+pub(super) fn refresh_auto_crew_pools(rt: &Host, frozen: CapturedCrewPools) -> CapturedCrewPools {
     if frozen.is_empty() {
         return frozen;
     }
@@ -206,14 +202,14 @@ pub(super) fn refresh_auto_crew_pools(
 /// with config-sourced pools read again ([`refresh_auto_crew_pools`]).
 /// A read-only call without a run uses the current configuration.
 pub(crate) fn auto_crew_pools_for_input(
-    rt: &OrbitRuntime,
+    rt: &Host,
     input: &Value,
 ) -> Result<CapturedCrewPools, OrbitError> {
     if let Some(run_id) = input
         .get("run_id")
         .and_then(Value::as_str)
         .and_then(non_empty)
-        && let Some(run) = rt.stores().jobs().get_job_run(run_id)?
+        && let Some(run) = rt.stored().stores().jobs().get_job_run(run_id)?
     {
         return Ok(refresh_auto_crew_pools(
             rt,
@@ -314,7 +310,8 @@ pub(super) fn auto_task_crew_candidates_before_model_access(
 ) -> Result<(Vec<CrewCandidate>, String, Option<RedrawReason>), OrbitError> {
     let (candidates, source, reason) =
         auto_task_crew_candidates_unresolved(rt, task, pools, explicit, allowlist)?;
-    let candidates = reresolve_auto_candidates(rt, candidates, &task_auto_effort_subject(task))?;
+    let candidates =
+        reresolve_auto_candidates(rt.host(), candidates, &task_auto_effort_subject(task))?;
     Ok((candidates, source, reason))
 }
 
@@ -334,7 +331,7 @@ fn auto_task_crew_candidates_unresolved(
             Some(RedrawReason::RunCrew),
         ));
     }
-    let result = match usage_pressure_redraw_view(rt, task)? {
+    let result = match usage_pressure_redraw_view(rt.host(), task)? {
         Some(redraw) => task::admissible_crew_candidates(rt, &redraw, pools)?,
         None => task::admissible_crew_candidates(rt, task, pools)?,
     };
@@ -357,13 +354,13 @@ fn auto_task_crew_candidates_unresolved(
         let crew_settings = rt.admission_crew_settings();
         let pool =
             canonical_crew_pool(&policy.review_crew.value, &crew_settings.crews, &source_key)?;
-        pool_member_candidates(rt, &pool.entries, &source_key, PoolHost::Executing)?
+        pool_member_candidates(rt.host(), &pool.entries, &source_key, PoolHost::Executing)?
     } else if matches!(source, CrewSource::Purpose(_)) {
-        purpose_assignment_candidates(rt, task)?
+        purpose_assignment_candidates(rt.host(), task)?
     } else if matches!(source, CrewSource::Type { .. }) {
-        type_assignment_candidates(rt, task)?
+        type_assignment_candidates(rt.host(), task)?
     } else if let Some(tier) = source.pool_tier() {
-        complexity_pool_candidates(rt, Some(tier), pools, PoolHost::Executing)?
+        complexity_pool_candidates(rt.host(), Some(tier), pools, PoolHost::Executing)?
     } else {
         None
     };
@@ -371,9 +368,9 @@ fn auto_task_crew_candidates_unresolved(
         return Ok(result);
     };
     let mut candidates =
-        reresolve_auto_candidates(rt, candidates, &task_auto_effort_subject(task))?;
+        reresolve_auto_candidates(rt.host(), candidates, &task_auto_effort_subject(task))?;
     let hold = task::admission_provider_hold(rt.stored(), task);
-    let gate = task::provider_limit_gate(rt, chrono::Utc::now());
+    let gate = task::provider_limit_gate(rt.host(), chrono::Utc::now());
     candidates.retain(|candidate| {
         hold.as_ref()
             .is_none_or(|hold| !hold.excludes(&candidate.crew.name))
@@ -401,7 +398,7 @@ fn auto_task_crew_candidates_unresolved(
 /// apply, the task has no crew, or its crew is an explicit choice or a
 /// legacy pin, which are never re-drawn.
 pub(crate) fn usage_pressure_redraw_view(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
 ) -> Result<Option<Task>, OrbitError> {
     if !rt.provider_limit_policy().usage_pressure.applies()
@@ -571,21 +568,22 @@ fn claimed_leaf_redraw(
     let (crews, draw_source) = if type_source {
         // The source names the pool's type and tier. The follower does
         // not need the owner's tags or context files to open that pool.
-        type_assignment_candidates(rt, &view)?.unwrap_or_else(|| (Vec::new(), source.to_string()))
+        type_assignment_candidates(rt.host(), &view)?
+            .unwrap_or_else(|| (Vec::new(), source.to_string()))
     } else {
         let pools = if input.get(POOLS_KEY).is_some() {
-            refresh_auto_crew_pools(rt, pools_from_input(input)?)
+            refresh_auto_crew_pools(rt.host(), pools_from_input(input)?)
         } else {
-            capture_auto_crew_pools(rt, input)?
+            capture_auto_crew_pools(rt.host(), input)?
         };
         let (crews, draw_source, _) =
             task::admissible_claimed_leaf_crew_candidates(rt, &view, &pools)?;
         (crews, draw_source)
     };
-    let mut crews = reresolve_auto_candidates(rt, crews, &task_auto_effort_subject(&view))?;
+    let mut crews = reresolve_auto_candidates(rt.host(), crews, &task_auto_effort_subject(&view))?;
     if type_source {
         let hold = task::admission_provider_hold(rt.stored(), &view);
-        let gate = task::provider_limit_gate(rt, now);
+        let gate = task::provider_limit_gate(rt.host(), now);
         crews.retain(|candidate| {
             hold.as_ref().is_none_or(|hold| {
                 !hold.excluded_crews.is_empty() && !hold.excludes(&candidate.crew.name)
@@ -620,7 +618,7 @@ fn claimed_leaf_redraw(
         &mut crews,
         allowlist.as_ref(),
         &rt.provider_limit_policy().usage_pressure,
-        || task::usage_pressure_read(rt, chrono::Utc::now()),
+        || task::usage_pressure_read(rt.host(), chrono::Utc::now()),
     );
     if weighting.is_none() && excluded.is_empty() {
         return Ok(None);
@@ -686,7 +684,7 @@ fn unheld_task_crew_candidates_for(
     let resolved = |found: Option<(Vec<CrewCandidate>, String)>| {
         found
             .map(|(candidates, source)| {
-                reresolve_auto_candidates(rt, candidates, &subject)
+                reresolve_auto_candidates(rt.host(), candidates, &subject)
                     .map(|candidates| (candidates, source))
             })
             .transpose()
@@ -696,7 +694,7 @@ fn unheld_task_crew_candidates_for(
             crate::app::port::JobExperiment(rt).job_experiment_crew_pool(&task.id)?
     {
         return resolved(pool_member_candidates(
-            rt,
+            rt.host(),
             &pool.entries,
             &pool.source,
             host,
@@ -733,7 +731,7 @@ fn unheld_task_crew_candidates_for(
     if (unassigned || automatic)
         && let Some(purpose) = task_crew_purpose(&task.tags)
         && let Some((candidates, pool_source)) =
-            resolved(purpose_pool_candidates_on(rt, purpose, false, host)?)?
+            resolved(purpose_pool_candidates_on(rt.host(), purpose, false, host)?)?
     {
         if purpose_source == Some(purpose.as_str())
             && let Some(candidate) = candidates.iter().find(|candidate| {
@@ -755,8 +753,9 @@ fn unheld_task_crew_candidates_for(
     // tier and the member can run; a reclassified task draws its new pool.
     if (unassigned || automatic)
         && let Some(route) =
-            task_type_pool_route(rt, task.complexity, &task.tags, &task.context_files)
-        && let Some((candidates, pool_source)) = resolved(type_pool_candidates(rt, &route, host)?)?
+            task_type_pool_route(rt.host(), task.complexity, &task.tags, &task.context_files)
+        && let Some((candidates, pool_source)) =
+            resolved(type_pool_candidates(rt.host(), &route, host)?)?
     {
         if type_source == Some(&route.crew_source())
             && let Some(candidate) = candidates.iter().find(|candidate| {
@@ -774,7 +773,7 @@ fn unheld_task_crew_candidates_for(
     // default one.
     if automatic {
         if let Some((candidates, pool_source)) = resolved(complexity_pool_candidates(
-            rt,
+            rt.host(),
             task.complexity,
             pools,
             host,
@@ -811,7 +810,7 @@ fn unheld_task_crew_candidates_for(
         ));
     }
     if let Some(drawn) = resolved(complexity_pool_candidates(
-        rt,
+        rt.host(),
         task.complexity,
         pools,
         host,
@@ -841,7 +840,7 @@ fn unheld_task_crew_candidates_for(
 /// follower-only crew can draw it and let the task wait for that
 /// follower), or a pulling executor's OS for the owner's claim redraw.
 pub(crate) fn complexity_pool_candidates(
-    rt: &OrbitRuntime,
+    rt: &Host,
     complexity: Option<TaskComplexity>,
     pools: &CapturedCrewPools,
     host: PoolHost<'_>,
@@ -861,7 +860,7 @@ pub(crate) fn complexity_pool_candidates(
 /// hosts can run, or `None` when none remain: this host, any serving host
 /// (the creation filter) or a pulling executor's OS (the claim redraw).
 pub(super) fn pool_member_candidates(
-    rt: &OrbitRuntime,
+    rt: &Host,
     entries: &[CrewPoolEntry],
     source: &str,
     host: PoolHost<'_>,
@@ -888,7 +887,7 @@ pub(super) fn pool_member_candidates(
     let declared = rt.declared_executor_host_os()?;
     // Resolve the serving set once: it reads this workspace's claim
     // records, which no candidate's answer can change.
-    let serving = matches!(host, PoolHost::Serving(_)).then(|| rt.serving_host_oses());
+    let serving = matches!(host, PoolHost::Serving(_)).then(|| rt.stored().serving_host_oses());
     let crews = enabled
         .into_iter()
         .filter(|candidate| match host {
@@ -923,7 +922,7 @@ pub(super) fn pool_member_candidates(
 /// current configuration declares them, or `None` when that pool is
 /// unset, empty or wholly disabled.
 pub(crate) fn configured_complexity_pool(
-    rt: &OrbitRuntime,
+    rt: &Host,
     tier: TaskComplexity,
 ) -> Result<Option<Vec<CrewCandidate>>, OrbitError> {
     let pools = capture_auto_crew_pools(rt, &Value::Null)?;
@@ -940,7 +939,7 @@ pub(crate) fn configured_complexity_pool(
 /// from `tier` upward has an inspection-capable member, which sends the
 /// caller to [`inspection_capable_default_crew`].
 pub(crate) fn inspection_capable_pool(
-    rt: &OrbitRuntime,
+    rt: &Host,
     tier: TaskComplexity,
 ) -> Result<Option<InspectionPool>, OrbitError> {
     let mut skipped = Vec::new();
@@ -970,7 +969,7 @@ pub(crate) fn inspection_capable_pool(
 /// with [`INSPECTION_CREW_UNAVAILABLE`] before dispatch when it cannot
 /// inspect either [ORB-15792].
 pub(crate) fn inspection_capable_default_crew(
-    rt: &OrbitRuntime,
+    rt: &Host,
     tier: TaskComplexity,
 ) -> Result<Crew, OrbitError> {
     let crew = rt.resolve_crew_for_task(None, None)?;
@@ -990,7 +989,7 @@ pub(crate) fn inspection_capable_default_crew(
 
 /// Positive-weight complexity and type pool members, before host filters.
 pub(crate) fn pool_health_crew_names(
-    rt: &OrbitRuntime,
+    rt: &Host,
     input: &serde_json::Value,
 ) -> Result<std::collections::BTreeSet<String>, orbit_common::OrbitError> {
     let mut pools = auto_crew_pools_for_input(rt, input)?;

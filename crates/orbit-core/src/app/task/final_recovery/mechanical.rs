@@ -41,6 +41,7 @@ use crate::app::task::TaskDispatchPort;
 use crate::app::task::blocked_recovery::{
     BLOCKED_TASK_TRIAGE_RESUMED_EVENT, BlockSource, blocking_run_of,
 };
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::stored::friction::FrictionReach;
 
@@ -310,7 +311,7 @@ pub(super) fn plan_rerun_ci(
 /// `friction_reported`: link or file the friction, then block the task
 /// for the exact human action.
 pub(super) fn plan_friction_reported(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
     request: &FinalRecoveryRequest,
     header: &str,
@@ -327,6 +328,7 @@ pub(super) fn plan_friction_reported(
                 // The task's own workspace only: a report elsewhere answers
                 // like a missing one, so a canonical ID reveals nothing.
                 let resolved = rt
+                    .stored()
                     .resolve_friction_reference(reference, FrictionReach::Workspace)
                     .map_err(|error| format!("{STEP} refused: {error}"))?;
                 (

@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Host;
 
 /// Linked `.yaml`/`.yml` file below a catalog root.
 const LINKED_FILE: &str = "symbolic link below the catalog root; activity health reads only regular files inside the catalog, so it was not inspected";
@@ -62,7 +62,7 @@ enum CatalogEntry {
 /// validation and per-root duplicate-name rules catalog construction uses.
 /// Missing directories and retired definitions are skipped.
 pub(crate) fn collect_activity_catalog_faults(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
 ) -> (usize, Vec<ActivityCatalogFault>) {
     let registered_tools = runtime.allowlist_known_tool_names();
     let registered: Vec<&str> = registered_tools.iter().map(String::as_str).collect();

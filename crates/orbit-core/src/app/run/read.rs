@@ -50,7 +50,7 @@ impl RunRead {
                 crate::app::port::JobPullSettlement(runtime).settle_orphaned_admissions();
                 Ok(runs)
             }
-            Self::Observe => crate::app::run::list_job_runs_observed(runtime, params),
+            Self::Observe => crate::app::run::list_job_runs_observed(runtime.host(), params),
         }
     }
 }

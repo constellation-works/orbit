@@ -35,9 +35,9 @@ use super::state_write::terminal_run_error;
 use super::worker_limit::{
     DrainWorkerLimitChange, DrainWorkerLimitOutcome, validate_drain_worker_ceiling,
 };
-use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::{MAX_DRAIN_WINDOW_SECONDS, validate_drain_window};
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 const EXTEND_REQUEST_AUDIT: &str = "pipeline.run.window_extend.requested";
@@ -119,10 +119,11 @@ pub struct DrainWindowExtensionChange {
 /// rather than recording one nothing will read. Every outcome is audited
 /// against the run with the old and new deadline.
 pub fn extend_drain_window(
-    rt: &OrbitRuntime,
+    rt: &Host,
     request: DrainWindowExtensionRequest<'_>,
 ) -> Result<DrainWindowExtensionChange, OrbitError> {
-    rt.require_workspace_claim(EXTEND_OPERATION, request.claim_token)?;
+    rt.stored()
+        .require_workspace_claim(EXTEND_OPERATION, request.claim_token)?;
     let request_id = audit_execution_id("window_extend");
     let requested_at = Utc::now();
     let outcome = apply_drain_window_extension(rt, request, &request_id, requested_at);
@@ -168,7 +169,7 @@ pub fn extend_drain_window(
 }
 
 fn apply_drain_window_extension(
-    rt: &OrbitRuntime,
+    rt: &Host,
     request: DrainWindowExtensionRequest<'_>,
     request_id: &str,
     requested_at: DateTime<Utc>,
@@ -209,7 +210,7 @@ fn apply_drain_window_extension(
     let pull_drain = run.job_id == PULL_DRAIN_JOB;
     let mut decided: Option<(bool, DateTime<Utc>, DateTime<Utc>, u32)> = None;
     let mut worker_applied: Option<(u32, u32, u32, bool)> = None;
-    let update = rt.stores().jobs().update_run_state(
+    let update = rt.stored().stores().jobs().update_run_state(
             run_id,
             &mut |run_state: JobRunState, state: &mut PipelineState| {
                 if run_state.is_terminal() {

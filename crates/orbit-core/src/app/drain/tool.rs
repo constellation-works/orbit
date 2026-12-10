@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::OrbitRuntime;
 use crate::app::exec::Operation;
 use crate::app::run::Command;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::unit::distributed::DeclaredCallerContract;
 
@@ -46,7 +47,7 @@ fn dispatch(
         DrainVerb::Probe => probe(runtime, session, &input),
         DrainVerb::ReceiptLookup => receipt_lookup(runtime.stored(), session, &input),
         DrainVerb::Pull => pull(runtime, session, &input),
-        DrainVerb::ClaimBind => claim_bind(runtime, session, &input),
+        DrainVerb::ClaimBind => claim_bind(runtime.host(), session, &input),
         DrainVerb::ClaimSettle => claim_settle(runtime, session, &input),
         DrainVerb::Claims => claims(runtime.stored()),
         DrainVerb::ClaimEffort => claim_effort(runtime.stored(), session, &input),
@@ -147,7 +148,7 @@ fn pull(
 
 /// `orbit.drain.claim.bind`.
 fn claim_bind(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {

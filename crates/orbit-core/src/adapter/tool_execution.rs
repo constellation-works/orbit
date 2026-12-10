@@ -168,7 +168,11 @@ pub(crate) fn run_tool_with_context_and_capability(
 ) -> Result<Value, OrbitError> {
     rt.bind_worker_session(&mut tool_context.session_context)?;
     if !rt.tool_registry().has(name) {
-        crate::adapter::command::ensure_tool_agent_facing_with_context(rt, name, &tool_context)?;
+        crate::adapter::command::ensure_tool_agent_facing_with_context(
+            rt.host(),
+            name,
+            &tool_context,
+        )?;
     }
     if tool_context.orbit_host.is_none() {
         let task_id = resolve_task_id_from_context(rt.base(), &tool_context)?;

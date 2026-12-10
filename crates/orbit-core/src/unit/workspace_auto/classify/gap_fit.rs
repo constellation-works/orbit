@@ -4,7 +4,7 @@ use orbit_types::workflow::{DrainAdmissionForecast, GapFitHead};
 use serde_json::Value;
 
 use super::super::drains::drain_run_id;
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::host_resource::forecast::{ForecastDecision, ForecastPoints};
 use crate::unit::admission::{AdmissionSelection, GapFit, GapFitMode, HeadWait, PassError};
@@ -107,7 +107,7 @@ fn release_reservations(
 /// and the pass releases every reservation it wrote
 /// ([`release_unadmitted_reservations`]).
 pub(super) fn gap_fit_selection(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     action: &str,
     input: &Value,
     mode: GapFitMode,
@@ -117,7 +117,7 @@ pub(super) fn gap_fit_selection(
 ) -> Result<GapFitPass, PassError> {
     let settings = runtime.auto_concurrency_settings();
     let previous = previous_head(runtime.stored(), input);
-    let (max_wait_minutes, stuck_passes) = runtime.auto_concurrency_head_guard();
+    let (max_wait_minutes, stuck_passes) = runtime.base().auto_concurrency_head_guard();
     let head_wait = HeadWait {
         previous: previous.as_ref(),
         max_wait: Duration::minutes(i64::from(max_wait_minutes)),
@@ -133,6 +133,7 @@ pub(super) fn gap_fit_selection(
         });
     }
     let workspace_id = runtime
+        .base()
         .workspace_id()
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let decided = runtime.admit_against_forecast(|forecast| {

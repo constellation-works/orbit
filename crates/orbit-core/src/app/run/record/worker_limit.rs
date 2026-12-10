@@ -28,7 +28,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::state_write::terminal_run_error;
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 const WORKER_LIMIT_REQUEST_AUDIT: &str = "pipeline.run.workers.requested";
@@ -137,10 +137,11 @@ impl DrainWorkerLimitChange {
 /// control that nothing will ever read. Every outcome — accepted, refused,
 /// or lost to a concurrent update — is audited against the run.
 pub fn set_drain_worker_limit(
-    rt: &OrbitRuntime,
+    rt: &Host,
     request: DrainWorkerLimitRequest<'_>,
 ) -> Result<DrainWorkerLimitChange, OrbitError> {
-    rt.require_workspace_claim(WORKER_LIMIT_OPERATION, request.claim_token)?;
+    rt.stored()
+        .require_workspace_claim(WORKER_LIMIT_OPERATION, request.claim_token)?;
     let request_id = audit_execution_id("workers");
     let outcome = apply_drain_worker_limit(rt, request, &request_id);
     match &outcome {
@@ -229,7 +230,7 @@ pub(super) fn record_combined_drain_worker_limit_audit(
 }
 
 fn apply_drain_worker_limit(
-    rt: &OrbitRuntime,
+    rt: &Host,
     request: DrainWorkerLimitRequest<'_>,
     request_id: &str,
 ) -> Result<DrainWorkerLimitChange, OrbitError> {
@@ -253,7 +254,7 @@ fn apply_drain_worker_limit(
     let mut applied: Option<DrainWorkerLimit> = None;
     let mut effective_before_request = submitted;
     let mut unchanged = false;
-    let update = rt.stores().jobs().update_run_state(
+    let update = rt.stored().stores().jobs().update_run_state(
         run_id,
         &mut |run_state: JobRunState, state: &mut PipelineState| {
             // Re-checked inside the write transaction: the run's own worker
@@ -352,10 +353,7 @@ pub fn active_drain_run_id(rt: &Stored) -> Result<String, OrbitError> {
 
 /// The ceiling this run was submitted with: its own input when it carries
 /// one, otherwise its drain job's declared default.
-pub(super) fn submitted_max_active_leaf_runs(
-    rt: &OrbitRuntime,
-    run: &JobRun,
-) -> Result<u32, OrbitError> {
+pub(super) fn submitted_max_active_leaf_runs(rt: &Host, run: &JobRun) -> Result<u32, OrbitError> {
     if let Some(submitted) = run
         .input
         .as_ref()

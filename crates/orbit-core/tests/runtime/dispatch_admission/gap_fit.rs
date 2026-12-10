@@ -665,10 +665,12 @@ fn per_run_mode_overrides_the_host_and_survives_reopen() {
             assert_eq!(recorded(&reopened, &drain, &pass).mode, mode);
         }
         let drain_mode =
-            orbit_core::unit::workspace_auto::run_auto_concurrency(&reopened, &drain).unwrap();
+            orbit_core::unit::workspace_auto::run_auto_concurrency(reopened.host(), &drain)
+                .unwrap();
         assert_eq!(drain_mode["mode"], mode);
         let other_mode =
-            orbit_core::unit::workspace_auto::run_auto_concurrency(&reopened, &other).unwrap();
+            orbit_core::unit::workspace_auto::run_auto_concurrency(reopened.host(), &other)
+                .unwrap();
         assert_eq!(other_mode["mode"], "shadow");
         assert_eq!(
             std::fs::read(fixture.global.join("config.toml")).unwrap(),

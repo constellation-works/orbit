@@ -19,6 +19,7 @@ use crate::OrbitRuntime;
 use crate::app::review::crew::{configured_pool_members, pool_source};
 use crate::app::task;
 use crate::app::task::HandoffPullRequest;
+use crate::runtime::Host;
 use crate::unit::crew_pool::seeded_crew_ticket;
 
 /// A merged foreign delivery whose head differs from its handed-off candidate.
@@ -193,7 +194,7 @@ fn merge_base(repo: &std::path::Path, head: &str, landed_on: &str) -> Result<Str
 /// current configuration as its own contract and labels it so, rather than
 /// claiming the delivery was ever held to it.
 pub(super) fn contract(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     accepted: &AcceptedHandoff,
 ) -> Result<ReconciliationContract, String> {
     let trimmed = |commands: &[String]| -> Vec<String> {
@@ -206,7 +207,7 @@ pub(super) fn contract(
     let historical = trimmed(&accepted.required_commands);
     let (required_commands, commands_source) = if historical.is_empty() {
         (
-            trimmed(runtime.workflow_required_validation_commands()),
+            trimmed(runtime.base().workflow_required_validation_commands()),
             ReconciliationCommandSource::OwnerConfigurationAtSubmission,
         )
     } else {
@@ -220,7 +221,7 @@ pub(super) fn contract(
                 .into(),
         );
     }
-    let crew = &runtime.operation_policy().review_crew;
+    let crew = &runtime.base().operation_policy().review_crew;
     let pool = configured_pool_members(runtime.base(), &crew.value, orbit_config::REVIEW_CREW_KEY)
         .map_err(|error| error.to_string())?;
     let (review_crew, review_crew_source) = match pool.as_slice() {

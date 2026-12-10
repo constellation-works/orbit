@@ -38,7 +38,8 @@ pub fn explain_automation(
             "definition must name a job after job:".into(),
         ));
     }
-    explain_job_auto_task_steps(rt, job).map(|report| AutomationExplain::Job(Box::new(report)))
+    explain_job_auto_task_steps(rt.host(), job)
+        .map(|report| AutomationExplain::Job(Box::new(report)))
 }
 
 /// Explain one condition definition over live state. `definition` is a
@@ -49,7 +50,7 @@ fn explain_automation_condition(
     definition: &str,
     subject: Option<&str>,
 ) -> Result<ConditionExplain, OrbitError> {
-    let found = condition_definition_for(rt, definition)?;
+    let found = condition_definition_for(rt.host(), definition)?;
     let condition = found.condition_definition()?;
     let checked = orbit_automation::condition::check_condition(condition.condition, found.carrier)
         .map_err(|error| {
@@ -75,7 +76,7 @@ fn explain_automation_condition(
     };
     let (own, gathered) = host.prepare_facts(state.as_ref(), now)?;
     let evaluator = ConditionEvaluator::new(&gathered.facts);
-    let tracking = condition_status(rt, &condition, now)?;
+    let tracking = condition_status(rt.host(), &condition, now)?;
     let subject_state = SubjectState {
         state: state.as_ref(),
         hold: Duration::minutes(i64::try_from(condition.condition.for_minutes).unwrap_or(0)),

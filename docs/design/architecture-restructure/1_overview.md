@@ -6,7 +6,7 @@ updated_date: 2026-12-09
 last_validated: 2026-11-25
 status: Accepted
 stage: building
-next: "Finish pass B narrowing: ORB-28453 to ORB-28454 (backlog)"
+next: "Finish pass B narrowing: ORB-28454 (backlog)"
 feature: architecture-restructure
 doc_role: overview
 type: design
@@ -19,7 +19,7 @@ related_artifacts: [ORB-28318, ORB-28362, ORB-28364, ORB-27886, ORB-17906, ORB-1
 
 # Architecture Restructure — Overview
 
-Daniel approved this design on 2026-11-25, and the work is nearly complete: the ratchet check, the environment capture, the store restructure, the runtime layers, the surface boundary (including the friction, task, run, plugin and workspace apps; [ORB-28400] through [ORB-28407] are done), the engine host split ([ORB-28408] done) and the inside-of-core moves ([ORB-28418]–[ORB-28450] done) have landed, [ORB-28451] narrowed the flows that reach only `Base`, and [ORB-28452] those that stop at the stores; [ORB-28453]–[ORB-28454] remain in backlog. It describes the shape Orbit's code is moved to, a step at a time, so that five things become true: a surface (the CLI, the dashboard, the MCP server) never holds the runtime; every subject a user can name is one unit in `orbit-core` with one entry point; the runtime is four layers, and each operation names the lowest one it needs; `orbit-store` has one repository per record behind one write path; and the process environment is read in one place. It changes no behaviour, no persisted format and no crate list. It is the restructure that [the recorded STD-02 deviations](../orbit-core/4_decisions.md#standing-against-std-025-r2-r6-r18-r39r44) defer to, and it gives the handlers of [operations as data](../operations-as-data/1_overview.md) a home.
+Daniel approved this design on 2026-11-25, and the work is nearly complete: the ratchet check, the environment capture, the store restructure, the runtime layers, the surface boundary (including the friction, task, run, plugin and workspace apps; [ORB-28400] through [ORB-28407] are done), the engine host split ([ORB-28408] done) and the inside-of-core moves ([ORB-28418]–[ORB-28450] done) have landed, [ORB-28451] narrowed the flows that reach only `Base`, [ORB-28452] those that stop at the stores, and [ORB-28453] those that stop at `Host`; [ORB-28454] remains in backlog. It describes the shape Orbit's code is moved to, a step at a time, so that five things become true: a surface (the CLI, the dashboard, the MCP server) never holds the runtime; every subject a user can name is one unit in `orbit-core` with one entry point; the runtime is four layers, and each operation names the lowest one it needs; `orbit-store` has one repository per record behind one write path; and the process environment is read in one place. It changes no behaviour, no persisted format and no crate list. It is the restructure that [the recorded STD-02 deviations](../orbit-core/4_decisions.md#standing-against-std-025-r2-r6-r18-r39r44) defer to, and it gives the handlers of [operations as data](../operations-as-data/1_overview.md) a home.
 
 Daniel set the direction on 2026-11-25: "I want to slowly start fixing up orbit", naming the runtime god trait, `orbit-store` on the store design the Rust CLI template now uses, and one place for environment variables; and "runtime can stay in orbit-runtime crate. and runtime is used in orbit-core, not orbit-cli". On the first draft he added: "I think we need layers of runtime. the lowest level runtime will encompass all operations. […] each layer can be thought of as bestowing certain capabilities to operations", and asked for a crate structure "clear enough to suggest this layers of runtime" [ORB-28318].
 
@@ -86,7 +86,7 @@ The File column is where each concern lives after the restructure. The Task colu
 | Concern | File | Task |
 |---|---|---|
 | What a surface may name | `crates/orbit-core/src/lib.rs` (exports `app`, `Core`, `Error` only) | [ORB-28417] closed the exports (done) |
-| One unit per subject | `crates/orbit-core/src/app/<subject>/` | [ORB-28397], [ORB-28398] and [ORB-28399] built the task, run and plugin apps; [ORB-28418]–[ORB-28450] moved the rest (done), [ORB-28451] narrowed the flows that reach only `Base` to `&Base` (done), [ORB-28452] those that stop at the stores to `&Stored` (done), [ORB-28453]–[ORB-28454] remain (backlog) |
+| One unit per subject | `crates/orbit-core/src/app/<subject>/` | [ORB-28397], [ORB-28398] and [ORB-28399] built the task, run and plugin apps; [ORB-28418]–[ORB-28450] moved the rest (done), [ORB-28451] narrowed the flows that reach only `Base` to `&Base` (done), [ORB-28452] those that stop at the stores to `&Stored` (done), [ORB-28453] those that stop at `Host` to `&Host` (done), [ORB-28454] remains (backlog) |
 | The entry point, authorization and audit | crates/orbit-core/src/app/exec/ | [ORB-28396] added it with `Core` and the friction app (done) |
 | What every operation has | `crates/orbit-runtime/src/base/` | [ORB-28388] laid it out (done) |
 | The opened workspace and the store | `crates/orbit-runtime/src/stored/` | [ORB-28388] laid it out (done) |
@@ -138,7 +138,7 @@ The File column is where each concern lives after the restructure. The Task colu
 - [ORB-28408] — split `RuntimeHost` into five traits (done).
 - [ORB-28416] — reduced `orbit-cmd` to opening a `Core` (done).
 - [ORB-28417] — closed `orbit-core`'s exports to `app`, `Core` and `Error` (done).
-- [ORB-28418] — moved agent operations into `app::agent`, the first of the first-wave moves (done; [ORB-28419]–[ORB-28452] done, [ORB-28453]–[ORB-28454] backlog).
+- [ORB-28418] — moved agent operations into `app::agent`, the first of the first-wave moves (done; [ORB-28419]–[ORB-28453] done, [ORB-28454] backlog).
 - [ORB-28454] — will end pass B by narrowing the remaining flows to `&Run`.
 - [ORB-27886] — recorded Orbit's standing against STD-02@5 and the deviations deferred until a restructure.
 - [ORB-17906] — moved the runtime kernel into `orbit-runtime`.

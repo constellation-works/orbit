@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use super::super::inspect::{PluginSummary, summary_for_installed};
 use super::enable::{PluginEnableResult, apply_enabled_contributions};
 use super::record::{installed_plugin, verified_install_path};
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::plugin::host::projected_status;
 
@@ -23,7 +23,7 @@ use crate::runtime::plugin::host::projected_status;
 /// plugin the host has disabled is refused with a typed error naming the
 /// host enable, and nothing is written.
 pub fn enable_plugin_in_workspace(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     name: &str,
     force: bool,
 ) -> Result<PluginEnableResult, OrbitError> {
@@ -39,20 +39,25 @@ pub fn enable_plugin_in_workspace(
     // with the toggle untouched.
     let plugin = load_plugin_dir(&install_path)?;
     let contributions = apply_enabled_contributions(runtime, &install_path, force)?;
-    write_workspace_toggle(&workspace_config, &runtime.global_root(), name, true)?;
+    write_workspace_toggle(&workspace_config, &runtime.base().global_root(), name, true)?;
     let config = orbit_config::ResolvedConfig::load(
-        runtime.execution_env_policy().process_env(),
-        &orbit_config::ConfigRoots::global_only(runtime.global_root()),
+        runtime.base().execution_env_policy().process_env(),
+        &orbit_config::ConfigRoots::global_only(runtime.base().global_root()),
     )?;
-    let projection = projected_status(&installed, &plugin, &runtime.global_root(), &config.plugins);
+    let projection = projected_status(
+        &installed,
+        &plugin,
+        &runtime.base().global_root(),
+        &config.plugins,
+    );
     let mut summary = summary_for_installed(
         &installed,
         Some(&plugin),
         projection.status,
-        &runtime.global_root(),
-        runtime.execution_env_policy().process_env(),
-        &runtime.paths().repo_root,
-        &runtime.shared_root(),
+        &runtime.base().global_root(),
+        runtime.base().execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        &runtime.base().shared_root(),
     );
     summary.diagnostic = projection.diagnostic;
     summary.workspace_toggle = Some(true);

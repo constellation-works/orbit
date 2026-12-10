@@ -41,7 +41,7 @@ impl Recovery for EngineHost<'_> {
         task_ids: &[String],
         baseline_tools: &[String],
     ) -> Result<ResolvedActivityTools, DispatchError> {
-        activity_tools::resolve_activity_tools(self.runtime, task_ids, baseline_tools)
+        activity_tools::resolve_activity_tools(self.runtime.host(), task_ids, baseline_tools)
     }
 
     fn resolve_activity_tool_denials(
@@ -216,7 +216,12 @@ impl Recovery for EngineHost<'_> {
         step_id: &str,
         hold: &orbit_common::GithubCoreQuotaHold,
     ) -> Result<bool, OrbitError> {
-        crate::app::run::record_completion_core_quota_hold(self.runtime, run_id, step_id, hold)
+        crate::app::run::record_completion_core_quota_hold(
+            self.runtime.host(),
+            run_id,
+            step_id,
+            hold,
+        )
     }
 
     fn apply_final_recovery(

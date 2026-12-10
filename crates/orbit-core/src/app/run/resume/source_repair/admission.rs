@@ -37,6 +37,7 @@ use crate::app::run::resume::resume_lineage_run_ids;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::{ConflictSourceRepairRoute, EngineHostPort};
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
@@ -581,7 +582,7 @@ pub(crate) fn submit_delivery_recovery(
                     ));
                 }
                 if task.status == TaskStatus::Review {
-                    require_resident_review_conflict(rt, &binding)?;
+                    require_resident_review_conflict(rt.host(), &binding)?;
                 }
                 (
                     action_key.to_string(),
@@ -663,10 +664,10 @@ pub(crate) fn pipeline_conflict_source_repair_route(
     let Some(state) = crate::app::run::read_run_state(rt.stored(), source_id)? else {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state });
     };
-    if !repairable_published_source(rt, &source, &task.id)? {
+    if !repairable_published_source(rt.host(), &source, &task.id)? {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state });
     }
-    if let Some(resumed) = resumed_recovery(rt, &source, &task.id)?
+    if let Some(resumed) = resumed_recovery(rt.host(), &source, &task.id)?
         && resumed.owner.run_id != source_id
     {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state });
@@ -714,7 +715,7 @@ fn source_rework_policy(
     provenance: &str,
 ) -> Result<String, OrbitError> {
     let mut definition =
-        crate::app::run::load_v2_job_asset_by_name(rt, workflow::TASK_PR_PIPELINE_JOB)?.1;
+        crate::app::run::load_v2_job_asset_by_name(rt.host(), workflow::TASK_PR_PIPELINE_JOB)?.1;
     orbit_engine::resolve_job_catalog_refs_for_execution(
         &mut definition,
         &rt.v2_activity_catalog()
@@ -770,7 +771,7 @@ pub(crate) fn validate_source_repair_admission(
         .ok_or_else(|| refuse("source disappeared"))?;
     let state = crate::app::run::read_run_state(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("source checkpoints disappeared"))?;
-    let definition = source_repair_definition(rt, &source)?;
+    let definition = source_repair_definition(rt.host(), &source)?;
     if super::inline_publication::requires_fresh_rework_authority(&source, &state)
         && (record
             .unmet_acceptance
@@ -794,7 +795,7 @@ pub(crate) fn validate_source_repair_admission(
             SourceRepairAuthorityRefusal::InlineLineageMissing,
         ));
     }
-    retained_patch_unchanged(rt, binding)?;
+    retained_patch_unchanged(rt.host(), binding)?;
     super::base_only_merge::verify_bound_base_only_merge(&rt.paths().repo_root, binding)?;
     if !source_successor_unchanged(rt, binding, run_id)? {
         return Err(refuse_authority(
@@ -802,7 +803,7 @@ pub(crate) fn validate_source_repair_admission(
         ));
     }
     refuse_active_task_deliveries(rt.stores().jobs(), &task.id, Some(run_id))?;
-    if !source_owner_unchanged(rt, &source, binding)? {
+    if !source_owner_unchanged(rt.host(), &source, binding)? {
         return Err(refuse_authority(
             SourceRepairAuthorityRefusal::CheckpointOwnerChanged,
         ));
@@ -839,7 +840,7 @@ pub(crate) fn validate_source_repair_admission(
         || task.job_run_id.as_deref() != Some(run_id)
         || task.status != TaskStatus::InProgress
         || rt.automation_machine_identity() != Some(binding.machine_id.as_str())
-        || !repairable_published_source(rt, &source, &task.id)?
+        || !repairable_published_source(rt.host(), &source, &task.id)?
         || run_owner_liveness(&source) != RunOwnerLiveness::Stopped
         || rt.stores().jobs().local_pull_for_run(run_id)?.is_some()
         || !task::resolve_task_execution_claims(rt.stored(), &task.id)?.is_empty()
@@ -883,7 +884,7 @@ pub(crate) fn source_repair_request(
             let (source, _, binding) =
                 observe_source_repair(rt, &source_id, &request.task_id, false, adopt, true)?;
             let retained = if adopt {
-                retained_patch_unchanged(rt, &binding)?
+                retained_patch_unchanged(rt.host(), &binding)?
             } else {
                 None
             };
@@ -1071,10 +1072,7 @@ fn source_repair_event(
     )
 }
 
-pub(super) fn source_repair_definition(
-    rt: &OrbitRuntime,
-    source: &JobRun,
-) -> Result<JobV2, OrbitError> {
+pub(super) fn source_repair_definition(rt: &Host, source: &JobRun) -> Result<JobV2, OrbitError> {
     let mut job = match crate::app::run::read_run_definition_snapshot(rt.base(), &source.run_id)? {
         Some((job, _)) => job,
         None => crate::app::run::load_v2_job_asset_by_name(rt, &source.job_id)?.1,
@@ -1105,7 +1103,7 @@ fn observe_source_repair(
     let local = rt
         .automation_machine_identity()
         .ok_or_else(|| refuse("local machine identity unavailable"))?;
-    if !repairable_published_source(rt, &source, task_id)?
+    if !repairable_published_source(rt.host(), &source, task_id)?
         || source.finished_at.is_none()
         || source.job_id != workflow::TASK_PR_PIPELINE_JOB
         || run_owner_liveness(&source) != RunOwnerLiveness::Stopped
@@ -1190,7 +1188,8 @@ fn observe_source_repair(
     // A generic resume leaves the task bound to the checkpoint owner, so a
     // resumed source is that owner's continuation. Any other binding,
     // including one naming the resumed run itself, grants it nothing.
-    let resumed_owner = resumed_recovery(rt, &source, task_id)?.map(|resumed| resumed.owner.run_id);
+    let resumed_owner =
+        resumed_recovery(rt.host(), &source, task_id)?.map(|resumed| resumed.owner.run_id);
     if resumed_owner.is_some() && task.job_run_id != resumed_owner {
         return Err(refuse(
             "a resumed source's task must remain bound to its original checkpoint owner",
@@ -1259,7 +1258,7 @@ fn observe_source_repair(
     }
     binding.superseded = superseded;
     if adopt_retained {
-        binding.retained_patch = Some(observe_retained_patch(rt, &source, &binding)?.0);
+        binding.retained_patch = Some(observe_retained_patch(rt.host(), &source, &binding)?.0);
     }
     Ok((source, task, binding))
 }

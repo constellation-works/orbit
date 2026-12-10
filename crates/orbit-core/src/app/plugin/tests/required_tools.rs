@@ -23,13 +23,17 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
     );
     std::fs::write(manifest_path, manifest).expect("write manifest");
     install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().expect("path"),
         &PluginAddOptions::default(),
     )
     .expect("install");
-    enable_plugin(&fixture.runtime, "demo", &PluginEnableOptions::default())
-        .expect("enable without consent");
+    enable_plugin(
+        fixture.runtime.host(),
+        "demo",
+        &PluginEnableOptions::default(),
+    )
+    .expect("enable without consent");
     let unconsented =
         crate::composition::from_roots(&fixture.global_root, &fixture.repo_root.join(".orbit"))
             .expect("reload registry");
@@ -45,7 +49,7 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
         .is_err()
     );
     enable_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         "demo",
         &PluginEnableOptions {
             grants: vec!["agent_tools".into()],

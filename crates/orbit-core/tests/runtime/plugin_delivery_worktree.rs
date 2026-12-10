@@ -838,7 +838,7 @@ spec:
     .unwrap();
 
     install_plugin(
-        runtime,
+        runtime.host(),
         source.to_str().expect("plugin source path"),
         &PluginAddOptions {
             enable: true,

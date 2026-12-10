@@ -5,7 +5,7 @@ use orbit_common::process::build_budget::BuildBudgetCapacity;
 use orbit_store::contract::JobRunQuery;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 /// The admission wrapper a checkout ships to wait for host build slots. A
 /// checkout without it never waits, so a slot limit governs none of its builds.
@@ -14,7 +14,7 @@ const ADMISSION_WRAPPER: &str = "scripts/build-budget.py";
 /// Compare each running drain's effective worker ceiling with host build
 /// slots, for a checkout that ships the admission wrapper. This observation
 /// never reconciles, resizes, or reserves work.
-pub fn build_budget_capacity_warnings(rt: &OrbitRuntime) -> Result<Vec<Value>, OrbitError> {
+pub fn build_budget_capacity_warnings(rt: &Host) -> Result<Vec<Value>, OrbitError> {
     // Read settings before the participation check, so an invalid setting
     // is still reported as an advisory error in every checkout.
     let budget = BuildBudgetCapacity::read(&orbit_common::Env::capture())?;
@@ -26,8 +26,8 @@ pub fn build_budget_capacity_warnings(rt: &OrbitRuntime) -> Result<Vec<Value>, O
     // does, as `orbit_common::fs::file_lock::validated_lock_holder_parent`
     // shows. `is_file` runs on the canonical path.
     let (Ok(repo_root), Ok(wrapper)) = (
-        std::fs::canonicalize(&rt.paths().repo_root),
-        std::fs::canonicalize(rt.paths().repo_root.join(ADMISSION_WRAPPER)),
+        std::fs::canonicalize(&rt.base().paths().repo_root),
+        std::fs::canonicalize(rt.base().paths().repo_root.join(ADMISSION_WRAPPER)),
     ) else {
         return Ok(Vec::new());
     };
@@ -36,12 +36,17 @@ pub fn build_budget_capacity_warnings(rt: &OrbitRuntime) -> Result<Vec<Value>, O
     }
     let mut warnings = Vec::new();
     for job_id in orbit_types::workflow::DRAIN_JOBS.iter().copied() {
-        for run in rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-            job_id: Some(job_id.into()),
-            active_only: true,
-            include_steps: false,
-            ..Default::default()
-        })? {
+        for run in rt
+            .stored()
+            .stores()
+            .jobs()
+            .list_job_runs_filtered(&JobRunQuery {
+                job_id: Some(job_id.into()),
+                active_only: true,
+                include_steps: false,
+                ..Default::default()
+            })?
+        {
             if run.state == orbit_types::workflow::JobRunState::Pending {
                 continue;
             }

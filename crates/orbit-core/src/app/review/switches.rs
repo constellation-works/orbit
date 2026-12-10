@@ -28,6 +28,7 @@ use super::{
 use crate::OrbitRuntime;
 use crate::app::automation::{AfterLandingHealth, after_landing_health, after_landing_switch};
 use crate::app::task;
+use crate::runtime::Host;
 
 /// Every automatic-review switch as this workspace resolves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -287,7 +288,7 @@ fn review_switches_under(
             policy.review_before_landing.source.label(),
         ));
     }
-    let crew_problems = crew_problems(runtime, policy);
+    let crew_problems = crew_problems(runtime.host(), policy);
     if before_pr_on {
         before_pr_problems.extend(crew_problems.iter().cloned());
     }
@@ -307,7 +308,7 @@ fn review_switches_under(
         // The listed hosts' claims are what reviews here, admitted under the
         // owner's claim ship mode; a follower resolves the crew itself, but
         // an unset one refuses every claim.
-        if crate::app::port::ReviewDistributed(runtime)
+        if crate::app::port::ReviewDistributed(runtime.host())
             .owner_delivery_ship()
             .mode
             == "local"
@@ -325,7 +326,7 @@ fn review_switches_under(
             ));
         }
     }
-    if let Some(owner) = crate::app::port::ReviewDistributed(runtime).drain_owner_machine()
+    if let Some(owner) = crate::app::port::ReviewDistributed(runtime.host()).drain_owner_machine()
         && hosts.value.contains(&owner)
     {
         before_landing_warnings.push(format!(
@@ -335,7 +336,7 @@ fn review_switches_under(
             hosts.source.label(),
         ));
     }
-    let (enabled, source) = after_landing_switch(runtime)?;
+    let (enabled, source) = after_landing_switch(runtime.host())?;
     let health = after_landing_health(runtime, now)?;
     let crew = policy.pre_landing_review_pool();
     Ok(ReviewSwitches {
@@ -375,7 +376,7 @@ fn review_switches_under(
 
 /// Why the pre-landing reviewer crew cannot run a gated review here. A pool
 /// can while any member resolves [ORB-15195].
-fn crew_problems(runtime: &OrbitRuntime, policy: &OperationPolicy) -> Vec<String> {
+fn crew_problems(runtime: &Host, policy: &OperationPolicy) -> Vec<String> {
     let pool = policy.pre_landing_review_pool();
     let members = match configured_pool_members(runtime.base(), pool.entries, pool.key) {
         Ok(members) => members,

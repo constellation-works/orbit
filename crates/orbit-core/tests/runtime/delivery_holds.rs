@@ -515,7 +515,7 @@ fn completion_outcome(
         .any(|row| row.run_id == run.run_id)
     );
     let metrics = orbit_core::app::run::pipeline_reliability(
-        &fx.runtime,
+        fx.runtime.host(),
         &ReliabilityWindow::ending_at(
             "fixture",
             Utc::now() + Duration::seconds(1),

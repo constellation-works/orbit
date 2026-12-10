@@ -522,7 +522,7 @@ fn apply_decision_answer(
             // Refuse before the comment: a successful apply is what
             // appends `decision_answered`, and these verdicts record no
             // resolution for the hold.
-            if let Some(hold) = crate::app::task::pilot::pilot_admission_hold(rt, task_id)?
+            if let Some(hold) = crate::app::task::pilot::pilot_admission_hold(rt.host(), task_id)?
                 && !hold.accepts_decision_answer(verdict)
             {
                 let message = if matches!(hold, PilotAdmissionHold::StaleAssessment(_)) {
@@ -597,7 +597,7 @@ fn apply_decision_answer(
             match answer_id {
                 "approve" => {
                     if request.gate == DecisionGate::ProposedApproval {
-                        super::option::ensure_proposal_admissible(rt, task_id)?;
+                        super::option::ensure_proposal_admissible(rt.host(), task_id)?;
                     }
                     let (_, effects) = task::approve_task_guarded_deferring_effects(
                         rt,
@@ -614,7 +614,7 @@ fn apply_decision_answer(
                     let reason = note
                         .map(str::to_string)
                         .unwrap_or_else(|| format!("rejected via decision request {}", request.id));
-                    task::reject_task(rt, task_id, reason, Some(comment))?;
+                    task::reject_task(rt.host(), task_id, reason, Some(comment))?;
                     Ok(DecisionAnswerEffects::default())
                 }
                 other => Err(OrbitError::decision_refused(

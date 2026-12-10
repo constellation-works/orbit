@@ -24,6 +24,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::unsettled_claim_reason;
 use crate::app::task::{TaskPublicationPort, TaskReviewPort};
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest};
 
@@ -524,7 +525,7 @@ fn released_claim_pull_requests_with_claims(
 /// The delivery identities, or none when they cannot be read: only
 /// recorded claim and accepted handoff pull requests then prove
 /// themselves Orbit's.
-pub(super) fn settlement_authors(rt: &OrbitRuntime, repo_root: &std::path::Path) -> Vec<String> {
+pub(super) fn settlement_authors(rt: &Host, repo_root: &std::path::Path) -> Vec<String> {
     task::delivery_authors(rt.base(), rt.task_pr_forge(), repo_root).unwrap_or_else(|error| {
         tracing::warn!(
             target: "orbit.core.external_merge",
@@ -698,7 +699,7 @@ pub(super) fn delivery_merge(
             let authors: &[String] = if candidate.follower_prs.contains_key(&merged.pull.number) {
                 &[]
             } else {
-                authors.get_or_init(|| settlement_authors(rt, &rt.paths().repo_root))
+                authors.get_or_init(|| settlement_authors(rt.host(), &rt.paths().repo_root))
             };
             delivers_candidate(
                 rt.stored(),

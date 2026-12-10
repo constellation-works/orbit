@@ -326,7 +326,7 @@ fn goldens_supply_fixture_secrets_and_the_host_store_is_never_read() -> Outcome 
          fixture: false, host: false }\n",
     );
     install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         root.to_str().expect("utf8 source"),
         &PluginAddOptions::default(),
     )

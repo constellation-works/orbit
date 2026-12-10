@@ -160,7 +160,7 @@ fn task_record_json_with_pilot(
             ),
         );
     }
-    TaskOsReadout::new(rt)?.insert_into(task, &mut object);
+    TaskOsReadout::new(rt.host())?.insert_into(task, &mut object);
     // Read projections must tolerate corrupt pilot receipts: the CLI contract
     // keeps malformed task-pilot comments as ordinary text (see orbit-cli
     // `pilot_comment_rendering`). A strict decode failure therefore means "no
@@ -169,7 +169,7 @@ fn task_record_json_with_pilot(
         false
     } else {
         match crate::app::task::pilot::pilot_admission_hold_with_audit(
-            rt,
+            rt.host(),
             task,
             &row.comments,
             &|| Ok(row.history.clone()),
@@ -404,8 +404,8 @@ pub(crate) fn task_show_field_json_with_row(
             )
             .unwrap_or(Value::Null))
         }
-        "os_requirement" => Ok(TaskOsReadout::new(runtime)?.requirement(task)),
-        "placement_wait" => Ok(TaskOsReadout::new(runtime)?
+        "os_requirement" => Ok(TaskOsReadout::new(runtime.host())?.requirement(task)),
+        "placement_wait" => Ok(TaskOsReadout::new(runtime.host())?
             .placement_wait(task)
             .map_or(Value::Null, Value::String)),
         // Not hydrated: the store read is what surfaces a bundle whose

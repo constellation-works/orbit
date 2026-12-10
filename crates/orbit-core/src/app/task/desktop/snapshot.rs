@@ -223,8 +223,8 @@ pub(crate) fn desktop_task_snapshot_page(
         task: task.clone(),
         actions: DesktopTaskActions {
             status: status_actions,
-            ship: Some(action(desktop_ship_allowed(rt, &task, session).and_then(
-                |()| {
+            ship: Some(action(
+                desktop_ship_allowed(rt.host(), &task, session).and_then(|()| {
                     if let Some(reason) = &reason {
                         Err(invalid(reason))
                     } else if !editable {
@@ -232,8 +232,8 @@ pub(crate) fn desktop_task_snapshot_page(
                     } else {
                         Ok(())
                     }
-                },
-            ))),
+                }),
+            )),
             view_run: Some(view_run),
             edit: DesktopAction {
                 enabled: editable && reason.is_none(),

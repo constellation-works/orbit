@@ -17,6 +17,7 @@ use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// An enabled delivery definition this host owns whose configured branch does
@@ -140,11 +141,11 @@ struct Inspection<'a> {
 /// too: a branch deleted after baseline stops it just as surely. One whose
 /// seeding plugin is off here never ticks, so it is not reported.
 pub fn unresolvable_delivery_branches(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
 ) -> Result<Vec<UnresolvableBranch>, OrbitError> {
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().execution_env_policy().process_env(),
     );
     let mut unresolvable = Vec::new();
     for definition in
@@ -210,7 +211,7 @@ pub(crate) fn delivery_ownership_refusal(
 /// reports each one on its own row. One whose seeding plugin is off here is
 /// already parked for that reason and is not reported twice.
 pub fn unadmittable_delivery_definitions(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
 ) -> Result<Vec<UnadmittableDefinition>, OrbitError> {
     Ok(crate::app::port::AutomationAutoTask(runtime)
         .listed_auto_task_definitions()?
@@ -231,7 +232,7 @@ pub fn wedged_delivery_consumers(
     let store = runtime.sqlite_store()?;
     let mut wedged = Vec::new();
     for definition in
-        crate::app::port::AutomationAutoTask(runtime).listed_auto_task_definitions()?
+        crate::app::port::AutomationAutoTask(runtime.host()).listed_auto_task_definitions()?
     {
         if !matches!(definition.schedule, AutoTaskSchedule::Deliveries { .. }) {
             continue;
@@ -289,7 +290,7 @@ pub(crate) fn inspect_auto_task(
     now: DateTime<Utc>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
     inspect_auto_task_inner(runtime, definition, now, || {
-        super::auto_task_admission_deferral(runtime, definition).map(|value| value.is_some())
+        super::auto_task_admission_deferral(runtime.host(), definition).map(|value| value.is_some())
     })
 }
 

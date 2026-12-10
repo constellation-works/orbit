@@ -98,7 +98,7 @@ fn reviewer_refusal(
     run_id: &str,
     ship: &AdmissionShipContract,
 ) -> Result<Option<String>, OrbitError> {
-    if let Some(refusal) = crate::unit::distributed::claimed_review_refusal(runtime, ship) {
+    if let Some(refusal) = crate::unit::distributed::claimed_review_refusal(runtime.host(), ship) {
         return Ok(Some(refusal));
     }
     let Some(crew) = ship

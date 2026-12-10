@@ -914,7 +914,7 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         expected.to_string()
     );
     let reliability = orbit_core::app::run::pipeline_reliability(
-        &fx.runtime,
+        fx.runtime.host(),
         &ReliabilityWindow::ending_at(
             "fixture",
             Utc::now() + Duration::seconds(1),

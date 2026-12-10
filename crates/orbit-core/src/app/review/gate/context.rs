@@ -17,6 +17,7 @@ use crate::app::automation::source::Source;
 use crate::app::review::{MAX_RESUME_CHAIN, automation_error, lineage_key, resumes_owner};
 use crate::app::review::{apply_security_state_review, run_review_admission};
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Shared inputs of both gate steps.
@@ -164,7 +165,7 @@ impl GateContext {
         // lineage, held in this executor's review store.
         let lineage_root = match &claim_id {
             Some(claim_id) => claim_id.clone(),
-            None => lineage_root(runtime, &run_id)?,
+            None => lineage_root(runtime.host(), &run_id)?,
         };
         let repository = Source::new(
             &runtime.paths().repo_root,
@@ -333,7 +334,7 @@ fn claimed_leaf_claim(
 
 /// The first run of the resume chain `run_id` belongs to. A missing source
 /// run ends the chain at the last run found.
-fn lineage_root(runtime: &OrbitRuntime, run_id: &str) -> Result<String, OrbitError> {
+fn lineage_root(runtime: &Host, run_id: &str) -> Result<String, OrbitError> {
     let mut root = run_id.to_string();
     for _ in 0..MAX_RESUME_CHAIN {
         // A fresh admission carrying a published owner candidate spends the

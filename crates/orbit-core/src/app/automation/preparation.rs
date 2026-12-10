@@ -25,6 +25,7 @@ use crate::app::automation::source::{
 use crate::app::task;
 use crate::app::task::PilotFingerprints;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Repository instructions captured from one immutable source revision.
@@ -221,7 +222,7 @@ pub(crate) fn claim_policy(
 }
 
 pub(crate) fn fingerprint(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: &str,
     policy: &PreparationPolicy,
@@ -239,7 +240,7 @@ pub(crate) fn fingerprint(
 /// Keep its no-target freshness check on the same material contract while
 /// recording explicitly that no immutable source or instructions were pinned.
 pub(crate) fn pilot_fingerprint(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: Option<&str>,
     policy: &PreparationPolicy,
@@ -400,7 +401,7 @@ fn instructions_with_git(
 /// Reads instructions through `instructions` — so a caller can share one
 /// snapshot per revision — and only when the policy makes them material.
 pub(crate) fn fingerprint_with_instructions(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: &str,
     instructions: &dyn Fn(&str) -> Result<InstructionSnapshot, AutomationError>,
@@ -411,7 +412,7 @@ pub(crate) fn fingerprint_with_instructions(
 }
 
 pub(crate) fn fingerprints(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: &str,
     policy: &PreparationPolicy,
@@ -427,7 +428,7 @@ pub(crate) fn fingerprints(
 /// Re-read the freshness components at refusal time. Apply uses this only
 /// when the status-neutral retry cannot absorb a material drift.
 pub(crate) fn component_digests(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: &str,
     policy: &PreparationPolicy,
@@ -437,7 +438,7 @@ pub(crate) fn component_digests(
 }
 
 fn read_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: &str,
     policy: &PreparationPolicy,
@@ -454,7 +455,7 @@ fn read_evidence(
 /// Read only the evidence `policy` makes material: an unread input can
 /// neither invalidate an assessment nor cost a git or registry lookup.
 fn evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task: &Task,
     revision: Option<&str>,
     instructions: &dyn Fn(&str) -> Result<InstructionSnapshot, AutomationError>,
@@ -719,7 +720,7 @@ fn dependency_evidence(runtime: &Stored, task: &Task) -> Result<Vec<Value>, Auto
 /// The crew a task would actually run under. Looked up, not dispatch-checked:
 /// enabling or disabling the crew does not change what the task would be
 /// prepared against, and dispatch refuses a disabled crew on its own.
-fn assignment_evidence(runtime: &OrbitRuntime, task: &Task) -> Result<Value, AutomationError> {
+fn assignment_evidence(runtime: &Host, task: &Task) -> Result<Value, AutomationError> {
     let assignment = runtime.lookup_crew_for_task(None, task.crew.as_deref())?;
     Ok(json!({"effective_assignment": {"crew": assignment.name,
         "model": assignment.assignment.model, "provider": assignment.assignment.provider}}))

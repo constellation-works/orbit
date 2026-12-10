@@ -186,7 +186,7 @@ impl Pass<'_, '_> {
         };
         // Forecast afresh for every request, after the claim
         // before it was reserved.
-        let fit = crate::unit::distributed::pull_work_fit(self.runtime, request_id)?;
+        let fit = crate::unit::distributed::pull_work_fit(self.runtime.host(), request_id)?;
         let admissible = fit.as_ref().and_then(PullWorkFit::admissible);
         let requests = fit.as_ref().is_none_or(PullWorkFit::requests);
         if let Some(fit) = fit.as_ref() {

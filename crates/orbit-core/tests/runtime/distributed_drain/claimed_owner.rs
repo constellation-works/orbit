@@ -218,7 +218,7 @@ fn a_claimed_worker_files_follow_up_work_only_from_its_active_claim() {
 
     let (_, worker) = leaf.claim();
     task::mutate_execution_claim(
-        &leaf.pair.wire.owner,
+        leaf.pair.wire.owner.host(),
         Some(&worker),
         "release",
         &ClaimMutation::Release(ClaimEvidence {
@@ -293,7 +293,7 @@ fn a_claimed_workers_model_free_friction_uses_claim_attribution() {
 
     let (_, worker) = leaf.claim();
     task::mutate_execution_claim(
-        owner,
+        owner.host(),
         Some(&worker),
         "model-free-friction-release",
         &ClaimMutation::Release(ClaimEvidence {
@@ -888,8 +888,13 @@ fn claim_evidence_is_searchable_without_reindex() {
         },
         ..Default::default()
     });
-    task::mutate_execution_claim(&owner, Some(&worker), "search-evidence-update", &update)
-        .expect("the bound worker's update commits");
+    task::mutate_execution_claim(
+        owner.host(),
+        Some(&worker),
+        "search-evidence-update",
+        &update,
+    )
+    .expect("the bound worker's update commits");
     assert!(
         search("quasarclaimcomment"),
         "the committed claim comment is searchable without a reindex"
@@ -901,8 +906,13 @@ fn claim_evidence_is_searchable_without_reindex() {
 
     // Replay: the receipt returns the original result, commits nothing,
     // and the evidence stays singly recorded and searchable.
-    task::mutate_execution_claim(&owner, Some(&worker), "search-evidence-update", &update)
-        .expect("the same mutation replays its receipt");
+    task::mutate_execution_claim(
+        owner.host(),
+        Some(&worker),
+        "search-evidence-update",
+        &update,
+    )
+    .expect("the same mutation replays its receipt");
     assert_eq!(
         task::get_task_comments(owner.stored(), &task)
             .unwrap()
@@ -915,7 +925,7 @@ fn claim_evidence_is_searchable_without_reindex() {
     assert!(search("quasarclaimcomment"));
 
     task::mutate_execution_claim(
-        &owner,
+        owner.host(),
         Some(&worker),
         "search-evidence-release",
         &ClaimMutation::Release(ClaimEvidence {

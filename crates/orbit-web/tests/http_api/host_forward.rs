@@ -2441,13 +2441,13 @@ fn install_many_style_page(fixture: &Fixture, namespace: &str) {
     )
     .unwrap();
     plugin::add_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().unwrap(),
         &PluginAddOptions::default(),
     )
     .unwrap();
     plugin::enable_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         namespace,
         &PluginEnableOptions {
             grants: vec!["unsandboxed".into()],

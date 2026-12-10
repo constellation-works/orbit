@@ -112,7 +112,7 @@ dashboard_reads! {
     /// pressures as of `now`, or why they cannot be read.
     provider_limits(now: DateTime<Utc>) -> Result<Value, String> = "provider-limits",
         |rt| {
-            let view = task::provider_limits_view(rt, now);
+            let view = task::provider_limits_view(rt.host(), now);
             Ok(match view.error {
                 Some(error) => Err(error),
                 None => Ok(serde_json::json!({

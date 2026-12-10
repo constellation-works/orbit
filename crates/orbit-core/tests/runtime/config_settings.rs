@@ -150,7 +150,7 @@ fn settings_and_crew_writes_survive_a_fully_malformed_auto_task_listing() {
     std::fs::create_dir_all(&definitions).unwrap();
     std::fs::write(definitions.join("broken.yaml"), "name: [\n").unwrap();
     assert!(
-        orbit_core::app::auto_task::auto_task_listing(&runtime, false).is_err(),
+        orbit_core::app::auto_task::auto_task_listing(runtime.host(), false).is_err(),
         "the fixture must trip the fail-closed auto-task listing"
     );
 
@@ -171,7 +171,7 @@ fn settings_and_crew_writes_survive_a_fully_malformed_auto_task_listing() {
 
     let fields = fields(json!({"provider": "codex", "model": "sol-model-2"}));
     let outcome = config::set_crew(
-        &runtime,
+        runtime.host(),
         "sol",
         &fields,
         ConfigScope::Workspace,
@@ -180,7 +180,7 @@ fn settings_and_crew_writes_survive_a_fully_malformed_auto_task_listing() {
     .expect("a multi-field crew write commits and returns its outcome");
     assert_eq!(outcome.new_value["model"], json!("sol-model-2"));
 
-    config::delete_crew(&runtime, "sol", ConfigScope::Workspace)
+    config::delete_crew(runtime.host(), "sol", ConfigScope::Workspace)
         .expect("an unreferenced crew deletes");
     let view = config::effective_view(&runtime).expect("the Settings view still renders");
     assert!(
@@ -242,13 +242,13 @@ fn global_writes_that_break_the_workspace_layered_load_are_refused_unchanged() {
     unchanged();
 
     // Removing or breaking a crew the workspace pool names.
-    let delete_error = config::delete_crew(&runtime, "terra", ConfigScope::Global)
+    let delete_error = config::delete_crew(runtime.host(), "terra", ConfigScope::Global)
         .expect_err("a global crew the workspace pool names cannot be deleted")
         .to_string();
     assert!(delete_error.contains("terra"), "{delete_error}");
     unchanged();
     let clear_error = config::set_crew(
-        &runtime,
+        runtime.host(),
         "terra",
         &fields(json!({"provider": null})),
         ConfigScope::Global,

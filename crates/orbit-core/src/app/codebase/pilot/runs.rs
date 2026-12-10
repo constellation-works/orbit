@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::inputs::pilot_steps;
 use super::wire::PilotRunStateView;
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// The most invocation records one run's identity read accepts; at the
@@ -193,8 +193,9 @@ pub(crate) struct PilotRuns {
 }
 
 impl PilotRuns {
-    pub(crate) fn load(runtime: &OrbitRuntime) -> Self {
+    pub(crate) fn load(runtime: &Host) -> Self {
         let runs = runtime
+            .stored()
             .stores()
             .jobs()
             .list_job_runs_filtered(&JobRunQuery {
@@ -212,7 +213,7 @@ impl PilotRuns {
     /// Detail reads with linked receipts need only their recorded runs. A
     /// legacy receipt without a run id still needs the overlapping-run scan.
     pub(crate) fn load_for_receipts<'a>(
-        runtime: &OrbitRuntime,
+        runtime: &Host,
         run_ids: impl Iterator<Item = Option<&'a str>>,
     ) -> Self {
         let Some(ids) = run_ids.collect::<Option<BTreeSet<_>>>() else {
@@ -234,7 +235,7 @@ impl PilotRuns {
         Self::from_runs(runtime, runs)
     }
 
-    fn from_runs(runtime: &OrbitRuntime, runs: Vec<JobRun>) -> Self {
+    fn from_runs(runtime: &Host, runs: Vec<JobRun>) -> Self {
         // Worker ids, rather than activity catalog names, name invocations.
         let steps = pilot_steps(runtime);
         let runs: Vec<RunRecord> = runs

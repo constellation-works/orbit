@@ -6,6 +6,7 @@ use super::*;
 use crate::app::task;
 use crate::app::task::FinalRecoveryOutcome;
 use crate::app::task::RetainedCandidate;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// The newest runs carrying the task read to find every binding between the
@@ -16,7 +17,7 @@ pub(super) const SUCCESSOR_CHAIN_WINDOW: usize = 64;
 pub(super) const PUBLICATION_KEYS: [&str; 4] = ["commit", "push", "pr_open", "landing_push"];
 
 pub(super) fn repairable_published_source(
-    rt: &OrbitRuntime,
+    rt: &Host,
     source: &JobRun,
     task: &str,
 ) -> Result<bool, OrbitError> {
@@ -281,7 +282,7 @@ pub(super) fn observe_successor_member(
             "newer execution has candidate/publication evidence; reconcile it explicitly",
         ));
     }
-    let definition = source_repair_definition(rt, successor)?;
+    let definition = source_repair_definition(rt.host(), successor)?;
     let protected = definition
         .steps
         .iter()

@@ -19,7 +19,7 @@ fn rejected_named_step_holds_and_done_named_step_does_not() {
     let rejected = predecessor(&workspace, TaskStatus::Proposed, "Rejected step");
     let rejection_note = "the design must record that the refusal was dropped";
     task::reject_task(
-        &workspace.runtime,
+        workspace.runtime.host(),
         &rejected.id,
         rejection_note.to_string(),
         None,

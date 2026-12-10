@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// How a claimed worker's call crosses the owner boundary. One exhaustive
@@ -228,7 +229,7 @@ fn worker_friction_add(
 ) -> Result<Option<Value>, OrbitError> {
     binding.validate_arguments(input)?;
     let parsed = FrictionVerb::Add.spec().parse_input(input.clone())?;
-    let model = claimed_friction_model(runtime, binding);
+    let model = claimed_friction_model(runtime.host(), binding);
     let (mut params, substitutions) = crate::app::friction::add_params(&parsed, Some(model))?;
     params.actor = task::record_actor::write_provenance(runtime.actor_label()).actor;
     params.during_task = Some(binding.task_id.clone());
@@ -260,13 +261,13 @@ fn worker_friction_add(
 /// a follower claim must not win an unrelated owner-local run that happens
 /// to share the ID [ORB-25701, ORB-14635]. An unknown local identity cannot
 /// establish the match, mirroring `task_run_is_local`.
-fn claimed_friction_model(runtime: &OrbitRuntime, binding: &WorkerInvocation) -> String {
+fn claimed_friction_model(runtime: &Host, binding: &WorkerInvocation) -> String {
     let trimmed = |value: &str| {
         let value = value.trim();
         (!value.is_empty()).then(|| value.to_string())
     };
-    let bound_run_is_local =
-        runtime.automation_machine_identity() == Some(binding.execution.machine_id.as_str());
+    let bound_run_is_local = runtime.stored().automation_machine_identity()
+        == Some(binding.execution.machine_id.as_str());
     if bound_run_is_local
         && let Ok(Some(run)) =
             crate::app::run::get_job_run_backend(runtime.stored(), &binding.bound_run_id)
@@ -280,7 +281,7 @@ fn claimed_friction_model(runtime: &OrbitRuntime, binding: &WorkerInvocation) ->
     {
         return model;
     }
-    runtime.actor().label.clone()
+    runtime.base().actor().label.clone()
 }
 
 /// A claimed worker's follow-up filing: validated here, created by ordinary
@@ -640,7 +641,8 @@ fn apply(
             .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
         blake3::hash(&bytes).to_hex().to_string()
     };
-    let result = task::mutate_execution_claim(runtime, Some(&auth), &mutation_id, &mutation)?;
+    let result =
+        task::mutate_execution_claim(runtime.host(), Some(&auth), &mutation_id, &mutation)?;
     if let Some(record) = result.friction {
         let store = crate::runtime::stored::friction::store_for(runtime.stored())?;
         let stored = store.show(&record.id)?.ok_or_else(|| {

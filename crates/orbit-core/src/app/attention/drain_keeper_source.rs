@@ -15,7 +15,7 @@ use orbit_types::tool::{
 use serde_json::{Value, json};
 
 use super::source::attention_reason;
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 /// How long a pause must last, with work waiting, before it is reported.
 const PAUSED_ATTENTION_AFTER: TimeDelta = TimeDelta::hours(12);
@@ -30,7 +30,7 @@ struct KeeperItem {
 }
 
 pub(super) fn drain_keeper_items(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     workspace: &AttentionWorkspace,
     host: &AttentionHost,
     kinds: (bool, bool),
@@ -38,7 +38,7 @@ pub(super) fn drain_keeper_items(
 ) -> Result<Vec<AttentionItem>, OrbitError> {
     let (want_paused, want_breaker) = kinds;
     let settings = runtime.current_standing_drain();
-    if !settings.enabled || runtime.role().is_replica() {
+    if !settings.enabled || runtime.base().role().is_replica() {
         return Ok(Vec::new());
     }
     let Some(intent) = crate::app::run::workspace_drain_intent(runtime.stored())? else {

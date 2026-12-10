@@ -861,7 +861,7 @@ pub(super) fn classify_reuse(
     if promotion_policy == PromotionPolicy::ResidentHeld
         && matches!(
             crate::app::task::pilot::pilot_admission_hold_with_audit(
-                runtime,
+                runtime.host(),
                 task,
                 &comments,
                 &history,

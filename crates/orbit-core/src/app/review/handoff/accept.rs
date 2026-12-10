@@ -13,6 +13,7 @@ use crate::app::port::ReviewLandingDispatch;
 use crate::app::review::ReviewLandingDispatchPort;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 pub fn accepted_task_handoff(
@@ -65,7 +66,7 @@ pub(crate) fn accept_task_handoff_outcome(
     )?;
     let context = context.clone().with_handoff_observation(observation);
     let outcome = task::mutate_execution_claim_outcome(
-        rt,
+        rt.host(),
         Some(&context),
         request_id,
         &ClaimMutation::AcceptHandoff(handoff),
@@ -88,7 +89,11 @@ pub(crate) fn accept_task_handoff_outcome(
                 OrbitError::Execution(format!("decode accepted validation: {error}"))
             })?;
         if let Some(flaky) = &log.flaky {
-            crate::app::review::flaky::record_frictions(rt, &accepted.handoff.task_id, flaky)?;
+            crate::app::review::flaky::record_frictions(
+                rt.host(),
+                &accepted.handoff.task_id,
+                flaky,
+            )?;
         }
     }
     ReviewLandingDispatch(rt).dispatch_recorded_landing_authority();
@@ -120,7 +125,7 @@ pub(crate) fn approve_task_handoff(
 ) -> Result<ClaimMutationResult, OrbitError> {
     let context = context.clone().with_handoff_observation(observation);
     let result = task::mutate_execution_claim_guarded(
-        rt,
+        rt.host(),
         Some(&context),
         request_id,
         &ClaimMutation::ApproveHandoff {
@@ -135,7 +140,7 @@ pub(crate) fn approve_task_handoff(
 }
 
 pub(crate) fn revoke_task_handoff(
-    rt: &OrbitRuntime,
+    rt: &Host,
     context: &ClaimInvocation,
     request_id: &str,
     handoff_id: String,

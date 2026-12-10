@@ -53,7 +53,7 @@ impl TaskPluginApplyPort for TaskPort<'_> {
         };
         crate::adapter::command::with_decision_apply_attribution(decision, || {
             crate::adapter::command::execute_in_process_tool_dispatch(
-                runtime,
+                runtime.host(),
                 tool,
                 input,
                 crate::adapter::command::ToolEntryPoint::Cli,

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 /// Layer label for the definitions this binary ships.
 pub const SHIPPED_LAYER: &str = "shipped";
@@ -70,7 +70,7 @@ struct PluginCatalogNames {
 /// rather than an error: this is a reporting surface for a run that has
 /// already happened, and "the job is gone" is the answer to print.
 pub fn catalog_reference_layers(
-    rt: &OrbitRuntime,
+    rt: &Host,
     job_id: &str,
 ) -> Result<Vec<CatalogReferenceLayer>, OrbitError> {
     let plugin_names = plugin_catalog_names(rt);
@@ -116,13 +116,13 @@ pub fn catalog_reference_layers(
 }
 
 /// The layer a resolved catalog file belongs to.
-fn catalog_layer_of(rt: &OrbitRuntime, path: &Path) -> String {
+fn catalog_layer_of(rt: &Host, path: &Path) -> String {
     for plugin in rt.plugin_load().active() {
         if path.starts_with(&plugin.root) {
             return format!("plugin:{}", plugin.namespace());
         }
     }
-    let paths = rt.paths();
+    let paths = rt.base().paths();
     if path.starts_with(&paths.activities_dir) || path.starts_with(&paths.jobs_dir) {
         return WORKSPACE_LAYER.to_string();
     }
@@ -134,7 +134,7 @@ fn catalog_layer_of(rt: &OrbitRuntime, path: &Path) -> String {
 
 /// Names each active plugin contributes, so a shadowed layer can be named
 /// even though its definition never entered the catalog.
-fn plugin_catalog_names(rt: &OrbitRuntime) -> PluginCatalogNames {
+fn plugin_catalog_names(rt: &Host) -> PluginCatalogNames {
     let mut names = PluginCatalogNames::default();
     for plugin in rt.plugin_load().active() {
         let layer = format!("plugin:{}", plugin.namespace());

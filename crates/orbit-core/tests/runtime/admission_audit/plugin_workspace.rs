@@ -29,13 +29,17 @@ fn failed_workspace_enable_keeps_the_previous_disabled_toggle() {
     let fixture = PluginFixture::new();
     let source = DefinitionPlugin::new("graph").write(&fixture);
     install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().expect("plugin source path"),
         &PluginAddOptions::default(),
     )
     .expect("install plugin");
-    enable_plugin(&fixture.runtime, "graph", &PluginEnableOptions::default())
-        .expect("enable plugin on host");
+    enable_plugin(
+        fixture.runtime.host(),
+        "graph",
+        &PluginEnableOptions::default(),
+    )
+    .expect("enable plugin on host");
     disable_plugin_in_workspace(fixture.runtime.stored(), "graph").expect("disable in workspace");
 
     let routines = fixture.workspace_root.join("routines");
@@ -50,7 +54,7 @@ fn failed_workspace_enable_keeps_the_previous_disabled_toggle() {
         Some(&false),
         "the test starts with the workspace plugin disabled"
     );
-    let error = enable_plugin_in_workspace(&fixture.runtime, "graph", false)
+    let error = enable_plugin_in_workspace(fixture.runtime.host(), "graph", false)
         .expect_err("routine seeding must fail when its destination is a file");
     assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
     assert_eq!(
@@ -63,7 +67,7 @@ fn failed_workspace_enable_keeps_the_previous_disabled_toggle() {
 
     std::fs::remove_file(&routines).expect("remove routine seeding obstacle");
 
-    let enabled = enable_plugin_in_workspace(&fixture.runtime, "graph", false)
+    let enabled = enable_plugin_in_workspace(fixture.runtime.host(), "graph", false)
         .expect("enable plugin in workspace");
     assert_eq!(enabled.summary.workspace_toggle, Some(true));
     assert_eq!(enabled.seeded.len(), 2, "routine and auto-task are seeded");

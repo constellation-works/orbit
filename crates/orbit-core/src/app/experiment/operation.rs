@@ -61,7 +61,7 @@ pub(super) fn dispatch(
             retire: input.optional_string_list("retire")?.unwrap_or_default(),
         }),
         ExperimentVerb::Assign => Ok(
-            json!({"experiments": super::force_experiment_assignment(runtime,
+            json!({"experiments": super::force_experiment_assignment(runtime.host(),
             &input.required_string("id")?,
             &input.required_string("task_id")?,
             &input.required_string("arm")?,

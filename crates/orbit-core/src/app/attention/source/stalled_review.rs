@@ -47,7 +47,7 @@ pub(super) fn read_stalled_reviews(
         ProviderRead::CacheOnly => crate::app::run::ReviewDeliverySource::Cached,
         ProviderRead::Live => crate::app::run::ReviewDeliverySource::Live,
     };
-    let deliveries = crate::app::run::stalled_review_deliveries(runtime, &rows, now, source);
+    let deliveries = crate::app::run::stalled_review_deliveries(runtime.host(), &rows, now, source);
     match deliveries {
         Ok(mut read) => {
             for (task, error) in read.errors {

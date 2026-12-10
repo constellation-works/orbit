@@ -28,9 +28,9 @@ use std::process::Command;
 use std::time::Duration;
 
 use super::filing::field;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::unit::sweep_filing::{digest, display};
 
@@ -310,7 +310,7 @@ pub(super) fn prerequisite_task_params(
 /// Raise the drift once per host, installed and hosted version, as an open
 /// friction record that operator attention lists. Answers its id.
 pub(super) fn report_bundle_drift(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     hold: &BundleHold,
     prerequisite_id: &str,
     rules: &BTreeSet<String>,

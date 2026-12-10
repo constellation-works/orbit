@@ -387,7 +387,7 @@ fn a_recovered_claim_with_an_unrecorded_rescued_pr_can_settle() {
         light_delivery: vec![],
     };
     let refusal = task::mutate_execution_claim(
-        &fx.runtime,
+        fx.runtime.host(),
         Some(&worker.with_handoff_observation(observation)),
         "refused-handoff",
         &ClaimMutation::AcceptHandoff(handoff),
@@ -736,7 +736,7 @@ fn the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neithe
             "operator".into(),
         );
         task::mutate_execution_claim(
-            &fx.runtime,
+            fx.runtime.host(),
             Some(&operator),
             mutation_id,
             &ClaimMutation::SettleExternalMerge {

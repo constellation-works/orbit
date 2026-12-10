@@ -16,8 +16,8 @@ use orbit_types::workflow::{
 use serde::Serialize;
 
 use super::ExplainedDefinition;
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::runtime::Host;
 
 /// The `orbit.automation.explain` payload for `job:<name>`.
 #[derive(Debug, Serialize)]
@@ -154,7 +154,7 @@ pub struct ExplainedJobRuntime {
 /// Explain job `name`'s auto-task steps. Read-only: it resolves each
 /// named auto-task but mints, admits and writes nothing.
 pub(super) fn explain_job_auto_task_steps(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
 ) -> Result<JobStepsExplain, OrbitError> {
     let entry = crate::app::run::show_job_catalog_entry(rt, name)?;
@@ -218,10 +218,7 @@ pub(super) fn explain_job_auto_task_steps(
     })
 }
 
-fn explained_auto_task_step(
-    rt: &OrbitRuntime,
-    step: &CheckedAutoTaskStep,
-) -> ExplainedAutoTaskStep {
+fn explained_auto_task_step(rt: &Host, step: &CheckedAutoTaskStep) -> ExplainedAutoTaskStep {
     let source = |expression: &Option<CheckedExpression>| {
         expression.as_ref().map(|checked| checked.source.clone())
     };
@@ -243,7 +240,7 @@ fn explained_auto_task_step(
 /// Resolve and freeze one named auto-task for inspection. A missing or
 /// unreadable definition is reported, not an error: at run time it would
 /// hold admission.
-fn explained_auto_task_target(rt: &OrbitRuntime, name: &str) -> ExplainedAutoTaskTarget {
+fn explained_auto_task_target(rt: &Host, name: &str) -> ExplainedAutoTaskTarget {
     let mut target = ExplainedAutoTaskTarget {
         auto_task: name.to_owned(),
         resolution: "missing",
@@ -277,7 +274,7 @@ fn explained_auto_task_target(rt: &OrbitRuntime, name: &str) -> ExplainedAutoTas
         };
     target.resolution = "resolved";
     target.completion = definition.completion.clone().map(|contract| {
-        let adapter_grant = match rt.script_status(&contract.adapter) {
+        let adapter_grant = match rt.stored().script_status(&contract.adapter) {
             Ok(Some(status)) => status.state.as_str().to_string(),
             Ok(None) => "missing".to_string(),
             Err(_) => "unreadable".to_string(),

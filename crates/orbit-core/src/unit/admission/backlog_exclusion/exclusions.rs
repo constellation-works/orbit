@@ -13,6 +13,7 @@ use crate::app::task;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::schedule_hold_in;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::unit::crew_pool::{self, CapturedCrewPools};
 
@@ -143,10 +144,7 @@ pub(crate) fn no_drain_exclusion(
 /// or ship admits. Shared by automatic selection and the explicit ship
 /// override, like [`scheduled_exclusion`], and read by the `held_ready`
 /// attention kind.
-pub(crate) fn human_crew_exclusion(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Option<BacklogTaskExclusion> {
+pub(crate) fn human_crew_exclusion(runtime: &Host, task: &Task) -> Option<BacklogTaskExclusion> {
     let human = runtime.human_crew(task.crew.as_deref())?;
     Some(BacklogTaskExclusion {
         id: task.id.clone(),
@@ -279,7 +277,7 @@ pub(super) fn clears_complexity_gate(task: &Task, pilot: TaskPilotState) -> bool
 }
 
 pub(super) fn pilot_finding_exclusion(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     action: &str,
     task: &Task,
 ) -> Result<Option<BacklogTaskExclusion>, PassError> {

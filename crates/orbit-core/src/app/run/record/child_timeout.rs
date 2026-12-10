@@ -123,7 +123,7 @@ fn try_keep_timed_out_candidate(
     if state.pipeline.get("worktree").is_none_or(Value::is_null) {
         return Ok(None);
     }
-    let (_, job) = super::definition::resolve_run_definition(rt, run)?;
+    let (_, job) = super::definition::resolve_run_definition(rt.host(), run)?;
     if job.failure_activity.as_deref() != Some(FAILURE_HANDOFF) {
         return Ok(None);
     }

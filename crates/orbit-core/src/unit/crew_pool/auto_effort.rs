@@ -17,14 +17,14 @@ use orbit_types::task::Task;
 use std::collections::BTreeSet;
 
 use super::draw::seeded_crew_ticket;
-use crate::OrbitRuntime;
 use crate::app::task::{Anchor, AutoEffortSubject, CrewCandidate};
+use crate::runtime::Host;
 
 /// The draw candidate one pool entry `name` contributes, or `None` when
 /// it names no enabled crew. A `<crew>@auto` entry resolves against
 /// `subject` here, before any filter or weight sees it.
 pub(crate) fn pool_entry_candidate(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
     weight: u32,
     subject: Option<&AutoEffortSubject>,
@@ -55,7 +55,7 @@ pub(crate) fn pool_entry_candidate(
 /// How `crew` (the `[crews.<name>]` entry of a `<crew>@auto` member)
 /// resolves for `subject`.
 pub(crate) fn resolve_auto_effort(
-    rt: &OrbitRuntime,
+    rt: &Host,
     crew: &Crew,
     subject: Option<&AutoEffortSubject>,
 ) -> AutoEffortChoice {
@@ -79,7 +79,7 @@ pub(crate) fn resolve_auto_effort(
 /// Re-resolve `candidates` whose `@auto` member resolved without a
 /// subject (a pool read with no task in hand) against `subject`.
 pub(crate) fn reresolve_auto_candidates(
-    rt: &OrbitRuntime,
+    rt: &Host,
     candidates: Vec<CrewCandidate>,
     subject: &AutoEffortSubject,
 ) -> Result<Vec<CrewCandidate>, OrbitError> {

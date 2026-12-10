@@ -1608,7 +1608,7 @@ fn a_cross_os_known_red_report_from_off_the_owners_branch_is_refused() {
         }),
     );
     task::mutate_execution_claim(
-        &pair.wire.owner,
+        pair.wire.owner.host(),
         Some(&context),
         "foreign-base-log",
         &ClaimMutation::Evidence(ClaimEvidence {

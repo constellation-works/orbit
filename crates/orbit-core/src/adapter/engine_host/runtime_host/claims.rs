@@ -6,6 +6,7 @@ use orbit_types::task::{ContextWideningStep, Task, TaskStatus};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 pub(super) fn admit_task_for_workflow(
@@ -147,7 +148,7 @@ pub(super) fn widen_task_context_files(
 }
 
 pub(super) fn insert_job_run(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     job_id: &str,
     attempt: u32,
     scheduled_at: chrono::DateTime<chrono::Utc>,
@@ -157,6 +158,7 @@ pub(super) fn insert_job_run(
     let mut trigger = orbit_types::workflow::JobRunTrigger::cli();
     crate::app::run::stamp_run_starter(&mut trigger, || runtime.local_record_actor());
     runtime
+        .stored()
         .stores()
         .jobs()
         .with_submission_trigger(trigger)

@@ -131,7 +131,7 @@ fn an_update_after_the_inspection_keeps_the_claim_and_a_replay_still_recovers() 
         }),
     );
     task::mutate_execution_claim(
-        owner,
+        owner.host(),
         Some(&worker),
         "post-inspection-update",
         &ClaimMutation::Update(ClaimWorkerUpdate {

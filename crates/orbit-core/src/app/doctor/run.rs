@@ -120,7 +120,7 @@ pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
         .then(orbit_exec::probe_bwrap_fresh);
     // [ORB-14698] The same provider-limit rows `orbit doctor` reports, under
     // the executor of the provider each concerns.
-    let limit_findings = provider_limit_findings(runtime);
+    let limit_findings = provider_limit_findings(runtime.host());
     let executors = defs
         .into_iter()
         .map(|def| {

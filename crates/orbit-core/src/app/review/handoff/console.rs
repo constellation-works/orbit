@@ -20,6 +20,7 @@ use crate::app::review::operator_input;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 // ---------------------------------------------------------------------------
@@ -336,7 +337,7 @@ pub fn approve_handoff_as_operator(
 /// `review`: revocation cancels the pending landing request, it does not
 /// decide what happens to the work.
 pub fn revoke_handoff_as_operator(
-    rt: &OrbitRuntime,
+    rt: &Host,
     handoff_id: &str,
     expected: &ExpectedCandidate,
     actor: &str,
@@ -445,7 +446,7 @@ pub fn recover_claim_as_operator<'a>(
         actor.to_string(),
     );
     let result = task::mutate_execution_claim(
-        rt,
+        rt.host(),
         Some(&context),
         &request_id,
         &ClaimMutation::Recover {

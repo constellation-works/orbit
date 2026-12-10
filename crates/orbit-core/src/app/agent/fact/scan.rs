@@ -65,14 +65,14 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
     // it lists.
     let (tasks, telemetry, loaded_pilot_runs) = std::thread::scope(|scope| {
         let telemetry = scope.spawn(|| horizon_telemetry(runtime.stored(), horizon, computed_at));
-        let pilot_load = scope.spawn(|| PilotRuns::load(runtime));
+        let pilot_load = scope.spawn(|| PilotRuns::load(runtime.host()));
         let tasks = task::list_task_metadata(runtime.stored());
         let telemetry = telemetry
             .join()
             .unwrap_or_else(|_| horizon_telemetry(runtime.stored(), horizon, computed_at));
         let pilot_runs = pilot_load
             .join()
-            .unwrap_or_else(|_| PilotRuns::load(runtime));
+            .unwrap_or_else(|_| PilotRuns::load(runtime.host()));
         (tasks, telemetry, pilot_runs)
     });
     let tasks = tasks?;
@@ -178,7 +178,7 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
     let mut pilots = grade_all(evidence);
     for task in &mut facts {
         for assessment in &mut task.warnings.assessments {
-            let runs = pilot_runs.get_or_insert_with(|| PilotRuns::load(runtime));
+            let runs = pilot_runs.get_or_insert_with(|| PilotRuns::load(runtime.host()));
             runs.prefetch_attribution_inputs(runtime.stored());
             assessment.run = runs.attribute(
                 runtime.stored(),
@@ -257,7 +257,7 @@ pub(super) fn pilot_scan(
     stamps: std::collections::BTreeMap<String, String>,
 ) -> PilotEvidence {
     match codebase_scan_with_tasks(runtime, tasks, stamps) {
-        Ok(codebase) => pilot_evidence(runtime, &codebase, runs),
+        Ok(codebase) => pilot_evidence(runtime.host(), &codebase, runs),
         Err(error) => {
             tracing::warn!(%error, "agent scorecards: codebase scan failed; pilots unscored");
             PilotEvidence::default()

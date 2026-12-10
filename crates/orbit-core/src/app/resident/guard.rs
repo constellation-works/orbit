@@ -39,6 +39,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::pilot::auto_approval_opted_out;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
@@ -608,7 +609,7 @@ fn check_resident_cycle_grant_for(
         ResidentCallClass::Gated(right) => {
             require_right(&grant, tool, right)?;
             if right == ResidentRight::Jobs {
-                crate::app::run::validate_resident_job_call(target, tool, input)?;
+                crate::app::run::validate_resident_job_call(target.host(), tool, input)?;
             }
             if right == ResidentRight::Config {
                 super::ResidentConfigCalls(target.base()).validate(input)?;
@@ -634,7 +635,7 @@ fn check_resident_cycle_grant_for(
         }
         ResidentCallClass::CompleteTask => {
             require_right(&grant, tool, ResidentRight::Merge)?;
-            refuse_done_with_open_pull_request(rt, input)?;
+            refuse_done_with_open_pull_request(rt.host(), input)?;
         }
         ResidentCallClass::Refused => {
             return Err(refused(
@@ -650,7 +651,7 @@ fn check_resident_cycle_grant_for(
     if tool == DecisionVerb::Answer.tool_name()
         && let Some(note) = input.get("note").and_then(Value::as_str)
     {
-        super::BlindSeats(rt).check_text([("note", note)])?;
+        super::BlindSeats(rt.host()).check_text([("note", note)])?;
     }
     if reader_answer {
         derived.push((
@@ -755,7 +756,7 @@ pub(super) fn resident_task_update_audit(
 /// A task whose delivery has not landed is not done: refuse the move while
 /// a pull request recorded for it is open. A forge that cannot answer
 /// refuses too. An unknown task is the update's own error to report.
-fn refuse_done_with_open_pull_request(rt: &OrbitRuntime, input: &Value) -> Result<(), OrbitError> {
+fn refuse_done_with_open_pull_request(rt: &Host, input: &Value) -> Result<(), OrbitError> {
     let Some(id) = subject_of(input) else {
         return Ok(());
     };

@@ -57,7 +57,8 @@ impl DeliveryHost for Host<'_> {
             return Ok(Some(held));
         }
         if let Action::Task(definition) = self.action {
-            return auto_task_admission_deferral(self.runtime, definition).map_err(Into::into);
+            return auto_task_admission_deferral(self.runtime.host(), definition)
+                .map_err(Into::into);
         }
 
         Ok(None)
@@ -110,7 +111,7 @@ impl DeliveryHost for Host<'_> {
         &self,
         report: &delivery::stall::StallReport<'_>,
     ) -> Result<Option<String>, AutomationError> {
-        stall::report(self.runtime, report).map_err(Into::into)
+        stall::report(self.runtime.host(), report).map_err(Into::into)
     }
 
     fn adopts_settings(&self) -> bool {
@@ -122,7 +123,7 @@ impl DeliveryHost for Host<'_> {
         &self,
         report: &delivery::adopt::AdoptionReport<'_>,
     ) -> Result<Option<String>, AutomationError> {
-        stall::report_adoption(self.runtime, report).map_err(Into::into)
+        stall::report_adoption(self.runtime.host(), report).map_err(Into::into)
     }
 
     fn head(&self, branch: &str) -> Result<(String, SourceRevision), AutomationError> {
@@ -377,7 +378,7 @@ pub(super) fn auto_task_action_liveness(
 }
 
 pub(super) fn auto_task_admission_deferral(
-    runtime: &OrbitRuntime,
+    runtime: &crate::runtime::Host,
     definition: &AutoTaskDefinition,
 ) -> Result<Option<String>, OrbitError> {
     // Before skip_if_open, and before the evaluator claims the batch. A

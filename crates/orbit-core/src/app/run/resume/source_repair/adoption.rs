@@ -5,9 +5,10 @@ use orbit_common::SourceRepairAuthorityRefusal;
 use super::admission::refuse_authority;
 use super::*;
 use crate::app::task;
+use crate::runtime::Host;
 
 pub(super) fn source_repair_adopted_binding_with(
-    rt: &OrbitRuntime,
+    rt: &Host,
     source: &JobRun,
     task: &Task,
     worktree: &Value,
@@ -57,9 +58,9 @@ pub(super) fn source_repair_adopted_binding_with(
         || linked[0].0 != "system"
         || linked[0].1.run_id != source.run_id
         || binding.schema_version != 1
-        || binding.workspace_id != rt.workspace_id()?
+        || binding.workspace_id != rt.base().workspace_id()?
         || binding.task_id != task.id
-        || rt.automation_machine_identity() != Some(binding.machine_id.as_str())
+        || rt.stored().automation_machine_identity() != Some(binding.machine_id.as_str())
         || source.retry_source_run_id.as_deref() != Some(binding.source_run_id.as_str())
         || binding.source_run_id == source.run_id
         || input["completion"] != "review"

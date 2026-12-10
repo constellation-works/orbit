@@ -66,6 +66,7 @@ use orbit_types::workflow::{
 use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::base::managed_env::non_empty;
+use crate::host::Host;
 use crate::stored::Stored;
 
 const BACKOFF_MEMORY: Duration = Duration::hours(24);
@@ -206,6 +207,30 @@ impl RuntimeKernel {
         Ok(hold)
     }
 
+    pub fn claimed_provider_failure_hold(
+        &self,
+        task: &Task,
+        run_id: &str,
+        run_crew: Option<&str>,
+        class: ProviderFailureClass,
+        error_message: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<ProviderFailureHold, OrbitError> {
+        self.host()
+            .claimed_provider_failure_hold(task, run_id, run_crew, class, error_message, now)
+    }
+
+    fn failure_hold(
+        &self,
+        task: &Task,
+        failure: ProviderFailure<'_>,
+        now: DateTime<Utc>,
+    ) -> Result<(ProviderFailureHold, ProviderFailureHold), OrbitError> {
+        self.host().failure_hold(task, failure, now)
+    }
+}
+
+impl Host {
     /// `Self::provider_failure_hold` for a run this host does not hold: a
     /// claimed leaf, named by its `run_id` and the crew it ran as. The hold
     /// names no machine.

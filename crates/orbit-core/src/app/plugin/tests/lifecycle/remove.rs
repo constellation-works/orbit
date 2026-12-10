@@ -32,12 +32,17 @@ fn a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it() {
         let fixture = PluginFixture::new();
         let source = fixture.write_plugin(PluginSpecFixture::new("demo", "demo"));
         install_plugin(
-            &fixture.runtime,
+            fixture.runtime.host(),
             source.to_str().expect("utf8 path"),
             &PluginAddOptions::default(),
         )
         .expect("install");
-        enable_plugin(&fixture.runtime, "demo", &PluginEnableOptions::default()).expect("enable");
+        enable_plugin(
+            fixture.runtime.host(),
+            "demo",
+            &PluginEnableOptions::default(),
+        )
+        .expect("enable");
         attach_build(&fixture, &build_record(Vec::new()));
 
         let namespace = plugin_namespace_dir(&fixture.global_root, "demo");
@@ -54,8 +59,12 @@ fn a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it() {
         };
         FAIL_TREE_DELETE.with(|armed| *armed.borrow_mut() = Some(doomed));
 
-        let error = remove_plugin(&fixture.runtime, "demo", &PluginRemoveOptions::default())
-            .expect_err("the injected tree delete must fail the removal");
+        let error = remove_plugin(
+            fixture.runtime.host(),
+            "demo",
+            &PluginRemoveOptions::default(),
+        )
+        .expect_err("the injected tree delete must fail the removal");
         assert!(matches!(error, OrbitError::Io(_)), "{error}");
         assert!(
             fixture
@@ -77,8 +86,12 @@ fn a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it() {
             "the build witness must outlive a failed tree delete"
         );
 
-        remove_plugin(&fixture.runtime, "demo", &PluginRemoveOptions::default())
-            .expect("a retry must finish the removal");
+        remove_plugin(
+            fixture.runtime.host(),
+            "demo",
+            &PluginRemoveOptions::default(),
+        )
+        .expect("a retry must finish the removal");
         assert!(
             !namespace.exists(),
             "the retry must delete the install tree"

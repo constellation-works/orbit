@@ -12,6 +12,7 @@ use super::{
 use crate::app::run::resume::source_repair::admission::hold_operator_source_repair_refusal;
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
+use crate::runtime::Host;
 
 pub(crate) fn owner_published_candidate(
     rt: &OrbitRuntime,
@@ -24,14 +25,14 @@ pub(crate) fn owner_published_candidate(
 
 /// Publication authority is the successful host adoption, never a caller's input.
 pub(crate) fn owner_publication_binding(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run_id: &str,
 ) -> Result<Option<SourceRepairBinding>, OrbitError> {
     read_owner_publication_binding(rt, run_id, true)
 }
 
 pub(crate) fn read_owner_publication_binding(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run_id: &str,
     active: bool,
 ) -> Result<Option<SourceRepairBinding>, OrbitError> {
@@ -39,7 +40,7 @@ pub(crate) fn read_owner_publication_binding(
 }
 
 pub(crate) fn read_owner_publication_binding_with(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run_id: &str,
     active: bool,
     observational: bool,
@@ -129,7 +130,7 @@ pub(crate) fn read_owner_publication_binding_with(
     let source_state = crate::app::run::read_run_state(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("source checkpoints disappeared"))?;
     let definition = source_repair_definition(rt, &source)?;
-    if binding.workspace_id != rt.workspace_id()?
+    if binding.workspace_id != rt.base().workspace_id()?
         || run_evidence_digest(&source, &source_state, &definition)? != binding.source_digest
     {
         return Err(refuse("immutable published source changed"));
@@ -193,7 +194,7 @@ fn resolve_owner_published_candidate(
             let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), &run.run_id)? else {
                 return Err(refuse("published predecessor is missing"));
             };
-            if let Some(source) = footprint_held_adopted_source(rt, &run)? {
+            if let Some(source) = footprint_held_adopted_source(rt.host(), &run)? {
                 adopted.push(source);
                 continue;
             }
@@ -215,7 +216,7 @@ fn resolve_owner_published_candidate(
         // adopted this publication [ORB-24993], or the bound publisher whose
         // held review-decision completion retry was preserved on requeue.
         Some(id) => {
-            recovered_source = published_source_through_footprint_hold(rt, id)?;
+            recovered_source = published_source_through_footprint_hold(rt.host(), id)?;
             if let Ok(pred_id) = predecessor()
                 && pred_id != recovered_source
                 && records.iter().any(|(_, r)| r.source_run_id == pred_id)
@@ -357,7 +358,7 @@ fn resolve_owner_published_candidate(
         if state.failure_activity_checkpoint.is_none() {
             return Err(refuse("preserved failure-handoff receipt disappeared"));
         }
-        let definition = source_repair_definition(rt, &source)?;
+        let definition = source_repair_definition(rt.host(), &source)?;
         return observe_handoff_publication(rt, source, task, state, definition)
             .map(|(_, _, binding)| Some(binding));
     }
@@ -511,7 +512,7 @@ fn unpublished_fresh_attempt(
         crate::app::task::RetainedCandidate::Absent { .. } => {}
         crate::app::task::RetainedCandidate::Present { .. } => return Ok(None),
     }
-    let definition = source_repair_definition(rt, member)?;
+    let definition = source_repair_definition(rt.host(), member)?;
     let checkpoint = |id, action| {
         crate::app::run::resume::source_repair::observation::authenticated_checkpoint(
             &definition,

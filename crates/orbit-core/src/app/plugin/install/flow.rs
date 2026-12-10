@@ -16,10 +16,10 @@ use super::staging::{
     StagedInstall, copy_tree, lock_plugin_namespace, prune_namespace, refuse_in_repository_source,
 };
 use super::{PluginAddOptions, PluginInstallOutcome, PluginUpgradeOptions, PluginUpgradeResult};
-use crate::OrbitRuntime;
 use crate::app::plugin::inspect::{PluginSummary, summary_for_installed};
 use crate::app::plugin::lifecycle::{resolve_consented_programs, unrequested_grant_warnings};
 use crate::app::plugin::secret::{prune_undeclared_secrets, unset_secret_warnings};
+use crate::runtime::Host;
 use crate::runtime::plugin::build_witness::record_build_witness;
 use crate::runtime::plugin::grants::{
     PageActionConsent, record_authorization, record_authorized_grants, verify_install_path,
@@ -43,7 +43,7 @@ struct ExpectedPluginIdentity<'a> {
 /// reference, a local archive, or a digest-pinned `https://` archive.
 #[cfg(feature = "test-support")]
 pub fn install_plugin(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     source: &str,
     options: &PluginAddOptions,
 ) -> Result<PluginSummary, OrbitError> {
@@ -56,7 +56,7 @@ pub fn install_plugin(
 /// the adapter boundary can render `add --enable` the same way `orbit plugin
 /// enable` does instead of collapsing it into the install summary.
 pub(crate) fn install_plugin_reporting_enable(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     source: &str,
     options: &PluginAddOptions,
 ) -> Result<PluginInstallOutcome, OrbitError> {
@@ -67,7 +67,7 @@ pub(crate) fn install_plugin_reporting_enable(
 /// manifest. The checks happen before the install tree or host row is written,
 /// so a mismatching pin is refused the same way on every sync attempt.
 pub(in crate::app::plugin) fn install_pinned_plugin(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     expected_name: &str,
     expected_version: Option<&str>,
     source: &str,
@@ -93,13 +93,13 @@ pub(in crate::app::plugin) fn install_pinned_plugin(
 /// An explicit grant list is re-consent for the new manifest and enables it;
 /// otherwise the same widening rules as plain `add` apply.
 pub fn upgrade_plugin(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     name: &str,
     source: Option<&str>,
     options: &PluginUpgradeOptions,
 ) -> Result<PluginUpgradeResult, OrbitError> {
     runtime
-        .stores().host_store().read().and_then(|snapshot| snapshot.plugin().get(name))?
+        .stored().stores().host_store().read().and_then(|snapshot| snapshot.plugin().get(name))?
         .ok_or_else(|| {
             OrbitError::InvalidInput(format!(
                 "plugin '{name}' is not installed on this host; run `orbit plugin add <source>` first"
@@ -140,7 +140,7 @@ pub fn upgrade_plugin(
 }
 
 fn install_plugin_inner(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     source: &str,
     options: &PluginAddOptions,
     expected_identity: Option<ExpectedPluginIdentity<'_>>,
@@ -153,7 +153,7 @@ fn install_plugin_inner(
         ));
     }
     let resolved = resolve_plugin_source(
-        runtime.env(),
+        runtime.base().env(),
         &PluginSourceRequest {
             source,
             expected_digest: options.digest.as_deref(),
@@ -200,7 +200,7 @@ fn install_plugin_inner(
             }
         }
     }
-    let global_root = runtime.global_root();
+    let global_root = runtime.base().global_root();
     if plugin.manifest.spec.build.is_some()
         && !options.force
         && plugin_install_path(&global_root, &name, &version).exists()
@@ -225,6 +225,7 @@ fn install_plugin_inner(
     // `Drop` also runs under the lock.
     let _namespace_lock = lock_plugin_namespace(&global_root, &name)?;
     let existing = runtime
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -360,8 +361,9 @@ fn install_plugin_inner(
     // Likewise the build witness: written first, so a failed row write leaves
     // the old row disagreeing with it and refused at load.
     record_build_witness(&global_root, &name, record.build.as_ref())?;
-    runtime.with_mutation(|| {
+    runtime.base().with_mutation(|| {
         runtime
+            .stored()
             .stores()
             .host_store()
             .write(|tx| tx.plugin().put(&record))?;
@@ -395,7 +397,7 @@ fn install_plugin_inner(
         let (programs, warnings) = resolve_consented_programs(
             &global_root,
             &plugin,
-            runtime.execution_env_policy().process_env(),
+            runtime.base().execution_env_policy().process_env(),
             &[],
             None,
         )?;
@@ -452,6 +454,7 @@ fn install_plugin_inner(
     // Report the status the next runtime will register it with, so `add
     // --enable` on an incompatible host says so now rather than at first use.
     let stored = runtime
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -459,7 +462,7 @@ fn install_plugin_inner(
         .unwrap_or(record);
     let projection = if enabled {
         let config = orbit_config::ResolvedConfig::load(
-            runtime.execution_env_policy().process_env(),
+            runtime.base().execution_env_policy().process_env(),
             &orbit_config::ConfigRoots::global_only(&global_root),
         )?;
         Some(projected_status(
@@ -481,10 +484,10 @@ fn install_plugin_inner(
         &stored,
         Some(&plugin),
         status,
-        &runtime.global_root(),
-        runtime.execution_env_policy().process_env(),
-        &runtime.paths().repo_root,
-        &runtime.shared_root(),
+        &runtime.base().global_root(),
+        runtime.base().execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        &runtime.base().shared_root(),
     );
     summary.diagnostic = if grants_reset {
         Some(permission_widening_message(

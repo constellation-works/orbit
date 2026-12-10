@@ -338,13 +338,18 @@ impl<'a> App for PluginApp<'a> {
         let runtime = core.runtime();
         let outcome = match command {
             Command::Add { source, options } => {
-                Outcome::Added(add_plugin(runtime, &source, &options)?)
+                Outcome::Added(add_plugin(runtime.host(), &source, &options)?)
             }
             Command::Upgrade {
                 name,
                 source,
                 options,
-            } => Outcome::Upgraded(upgrade_plugin(runtime, &name, source.as_deref(), &options)?),
+            } => Outcome::Upgraded(upgrade_plugin(
+                runtime.host(),
+                &name,
+                source.as_deref(),
+                &options,
+            )?),
             Command::Enable {
                 name,
                 options,
@@ -361,14 +366,14 @@ impl<'a> App for PluginApp<'a> {
                         "--follow requires host scope. Use `orbit plugin enable {name} --follow <program>`."
                     )));
                 }
-                enable_plugin_in_workspace(runtime, &name, options.force)?
+                enable_plugin_in_workspace(runtime.host(), &name, options.force)?
             } else {
-                enable_plugin(runtime, &name, &options)?
+                enable_plugin(runtime.host(), &name, &options)?
             }),
             Command::Disable { name, workspace } => Outcome::Disabled(if workspace {
                 disable_plugin_in_workspace(runtime.stored(), &name)?
             } else {
-                disable_plugin(runtime, &name)?
+                disable_plugin(runtime.host(), &name)?
             }),
             Command::Remove {
                 name,
@@ -381,16 +386,16 @@ impl<'a> App for PluginApp<'a> {
                     )));
                 }
                 let state_dir = runtime.global_root().join("state/plugins").join(&name);
-                remove_plugin(runtime, &name, &options)?;
+                remove_plugin(runtime.host(), &name, &options)?;
                 Outcome::Removed(state_dir)
             }
-            Command::List => Outcome::Listed(list_plugins(runtime)?),
+            Command::List => Outcome::Listed(list_plugins(runtime.host())?),
             Command::Show(name) => Outcome::Shown {
-                plugin: show_plugin(runtime, &name)?,
+                plugin: show_plugin(runtime.host(), &name)?,
                 state_visible: ensure_plugin_state_visible(runtime.base()).is_ok(),
             },
             Command::Doctor => {
-                let results = plugin_doctor(runtime)?;
+                let results = plugin_doctor(runtime.host())?;
                 let stale_callbacks = stale_plugin_callback_session_count(runtime.base())?;
                 let issues = results
                     .iter()
@@ -462,7 +467,7 @@ impl<'a> App for PluginApp<'a> {
                 force,
             } => Outcome::Scaffolded(scaffold::scaffold(&namespace, dir, force)?),
             Command::Sync { dry_run, grants } => {
-                Outcome::Synced(sync_plugins(runtime, dry_run, &grants)?)
+                Outcome::Synced(sync_plugins(runtime.host(), dry_run, &grants)?)
             }
             Command::Migrate(request) => {
                 let (yaml, path) = migrate_plugin_sidecars(&request)?;
@@ -505,11 +510,14 @@ impl<'a> App for PluginApp<'a> {
                 )?)
             }
             Command::WorkspaceEnabled(namespace) => Outcome::WorkspaceEnabled(
-                crate::adapter::command::ensure_plugin_enabled_in_workspace(runtime, &namespace)
-                    .is_ok(),
+                crate::adapter::command::ensure_plugin_enabled_in_workspace(
+                    runtime.host(),
+                    &namespace,
+                )
+                .is_ok(),
             ),
             Command::InstalledChanged => {
-                Outcome::InstalledChanged(runtime::plugin_installed_changed(runtime)?)
+                Outcome::InstalledChanged(runtime::plugin_installed_changed(runtime.host())?)
             }
             Command::DashboardToggle(toggle) => {
                 Outcome::DashboardToggled(dashboard::toggle(core, toggle)?)

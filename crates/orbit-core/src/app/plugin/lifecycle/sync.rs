@@ -16,8 +16,8 @@ use super::workspace::{
     disable_plugin_in_workspace, enable_plugin_in_workspace, workspace_plugin_toggles,
     write_workspace_toggle,
 };
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::plugin::build_witness::verify_build_record;
 use crate::runtime::plugin::cache::load_installed_plugin;
 use crate::runtime::plugin::grants::{verify_install_path, verify_recorded_grants};
@@ -94,14 +94,14 @@ pub(crate) fn build_pin_drift(pin: &PluginPin, installed: &InstalledPlugin) -> O
 /// a grant-requesting plugin is enabled only when this invocation supplies
 /// explicit grant consent.
 pub fn sync_plugins(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     dry_run: bool,
     grants: &[String],
 ) -> Result<Vec<PluginSyncOutcome>, OrbitError> {
     // Kept as the parsed set, not a name list: a `--grant fs=<root>` consent
     // has to carry its roots through to the row each pin records.
     let grants = parse_grants(grants)?;
-    let Some(pins) = read_pin_file(&runtime.shared_root())? else {
+    let Some(pins) = read_pin_file(&runtime.base().shared_root())? else {
         return Ok(Vec::new());
     };
     // Pins act on this workspace's toggles; read them once, as they are on
@@ -113,6 +113,7 @@ pub fn sync_plugins(
     let mut unsatisfied = std::collections::HashSet::new();
     for pin in &pins.plugins {
         let installed = runtime
+            .stored()
             .stores()
             .host_store()
             .read()
@@ -340,6 +341,7 @@ pub fn sync_plugins(
                         // §3.7: the fresh install is held to the same build
                         // check as an existing one before anything enables it.
                         let drift = runtime
+                            .stored()
                             .stores()
                             .host_store()
                             .read()
@@ -449,6 +451,7 @@ pub fn sync_plugins(
     // rather than the success of seeding or a pre-toggle enable summary.
     for outcome in &mut outcomes {
         let Some(installed) = runtime
+            .stored()
             .stores()
             .host_store()
             .read()
@@ -550,7 +553,7 @@ fn reopen_workspace_toggle(
 }
 
 fn enable_for_sync(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     name: &str,
     grants: &PluginGrantSet,
 ) -> Result<SyncEnable, OrbitError> {

@@ -9,11 +9,11 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 use super::pool::{COMPLEXITIES, CapturedCrewPools, POOLS_KEY};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::UsagePressure;
 use crate::app::task::UsagePressureRead;
 use crate::app::task::{CrewCandidate, CrewPoolDraw};
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
 use crate::runtime::run_input::singular_task_id_from_input;
@@ -67,7 +67,7 @@ impl DrawWeighting {
 /// weighting seam as task draws, with usage pressure only. Static mode consumes the same tickets
 /// over the same weights; explicit choices pass a singleton pool.
 pub(crate) fn draw_crew_pool(
-    rt: &OrbitRuntime,
+    rt: &Host,
     mut candidates: Vec<CrewCandidate>,
     source: &str,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,

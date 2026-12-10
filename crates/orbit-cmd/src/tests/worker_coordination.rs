@@ -327,7 +327,7 @@ fn seed_stopped_follower_repair_pending(
     assert_eq!(claim.task_id, task_id);
 
     orbit_core::unit::distributed::serve_claim_bind(
-        owner,
+        owner.host(),
         &follower_session,
         &claim.claim_id,
         "jrun-follower-leaf",
@@ -422,7 +422,7 @@ fn seed_stopped_follower_repair_pending(
             },
         ),
     ] {
-        task::mutate_execution_claim(owner, Some(&landing), id, &mutation)
+        task::mutate_execution_claim(owner.host(), Some(&landing), id, &mutation)
             .expect("advance landing");
     }
     claim.claim_id

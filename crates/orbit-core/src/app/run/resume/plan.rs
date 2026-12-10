@@ -379,7 +379,7 @@ fn plan_resume(
             .map(|(spec, yaml)| PinnedRunDefinition { spec, yaml });
     let mut definition = match &pinned_definition {
         Some(pinned) => pinned.spec.clone(),
-        None => crate::app::run::load_v2_job_asset_by_name(rt, &source.job_id)?.1,
+        None => crate::app::run::load_v2_job_asset_by_name(rt.host(), &source.job_id)?.1,
     };
     orbit_engine::resolve_job_catalog_refs_for_execution(
         &mut definition,

@@ -5,10 +5,10 @@ use orbit_store::contract::AdmissionShipContract;
 use orbit_types::task::Task;
 use orbit_types::workflow::CapturedExperiments;
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 use crate::unit::distributed::DistributedExperimentPort;
 
-pub(crate) struct DistributedPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct DistributedPort<'a>(pub(crate) &'a Host);
 
 impl DistributedExperimentPort for DistributedPort<'_> {
     fn capture_pull_experiments(

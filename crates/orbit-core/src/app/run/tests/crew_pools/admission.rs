@@ -313,8 +313,8 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
     .expect("add task");
     write("medium_complexity_crews = [\"sol\", \"sonnet\"]");
     let launch = crate::composition::from_roots(&global, &workspace).expect("build runtime");
-    let frozen =
-        crew_pool::workspace_complexity_crew_pools(&launch).expect("capture the launch pools");
+    let frozen = crew_pool::workspace_complexity_crew_pools(launch.host())
+        .expect("capture the launch pools");
     let drain = |pools: serde_json::Value| {
         launch
             .stores()
@@ -330,8 +330,8 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
             .run_id
     };
     let launched = drain(frozen);
-    let mut overridden =
-        crew_pool::workspace_complexity_crew_pools(&launch).expect("capture the launch pools");
+    let mut overridden = crew_pool::workspace_complexity_crew_pools(launch.host())
+        .expect("capture the launch pools");
     overridden["medium"] =
         json!({"crews": ["sonnet"], "source": "run_input.medium_complexity_crews"});
     let overriding = drain(overridden);

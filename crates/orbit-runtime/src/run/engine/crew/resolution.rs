@@ -4,12 +4,82 @@ use orbit_types::task::Task;
 use orbit_types::workflow::activity_job::ProviderSource;
 
 use crate::RuntimeKernel;
+use crate::host::Host;
 
 impl RuntimeKernel {
     pub fn validate_crew_name(&self, crew: Option<&str>) -> Result<(), OrbitError> {
         self.canonical_crew_name(crew).map(|_| ())
     }
 
+    pub fn human_crew(&self, crew: Option<&str>) -> Option<HumanCrew> {
+        self.host().human_crew(crew)
+    }
+
+    pub fn is_human_crew(&self, crew: Option<&str>) -> bool {
+        self.host().is_human_crew(crew)
+    }
+
+    pub fn canonical_task_crew_name(
+        &self,
+        crew: Option<&str>,
+    ) -> Result<Option<String>, OrbitError> {
+        self.host().canonical_task_crew_name(crew)
+    }
+
+    /// The crew a backlog task would actually dispatch as, or the reason it
+    /// cannot be determined on this host. Used by auto-drain admission so an
+    /// excluded task is reported against its *effective* crew rather than the
+    /// raw string on the task.
+    pub fn effective_task_crew(&self, task: &Task) -> Result<Crew, OrbitError> {
+        self.resolve_crew_for_task(None, task.crew.as_deref())
+    }
+
+    pub fn canonical_crew_name(&self, crew: Option<&str>) -> Result<Option<String>, OrbitError> {
+        self.host().canonical_crew_name(crew)
+    }
+
+    pub fn canonical_crew(&self, crew: Option<&str>) -> Result<Option<Crew>, OrbitError> {
+        self.host().canonical_crew(crew)
+    }
+
+    pub fn resolve_crew_for_task(
+        &self,
+        cli_override: Option<&str>,
+        task_crew: Option<&str>,
+    ) -> Result<Crew, OrbitError> {
+        self.host().resolve_crew_for_task(cli_override, task_crew)
+    }
+
+    pub fn lookup_crew_for_task(
+        &self,
+        cli_override: Option<&str>,
+        task_crew: Option<&str>,
+    ) -> Result<Crew, OrbitError> {
+        self.host().lookup_crew_for_task(cli_override, task_crew)
+    }
+
+    pub fn crew_unless_retired<'a>(&self, crew: Option<&'a str>) -> Option<&'a str> {
+        self.host().crew_unless_retired(crew)
+    }
+
+    pub fn resolve_and_log_crew_for_task_start(
+        &self,
+        task_id: &str,
+        crew_override: Option<&str>,
+        task_crew: Option<&str>,
+    ) -> Result<Crew, OrbitError> {
+        let crew = self.resolve_crew_for_task(crew_override, task_crew)?;
+        tracing::info!(
+            task_id,
+            resolved_crew = %crew.name,
+            crew_model = %crew.assignment.model,
+            "crew resolved for task start",
+        );
+        Ok(crew)
+    }
+}
+
+impl Host {
     /// The human crew `crew` names, if it names one, read from the current
     /// admission registry so a long-lived runtime follows a crew whose kind
     /// changed after it opened.
@@ -35,14 +105,6 @@ impl RuntimeKernel {
             Some(human) => Ok(Some(human.name.clone())),
             None => self.canonical_crew_name(crew),
         }
-    }
-
-    /// The crew a backlog task would actually dispatch as, or the reason it
-    /// cannot be determined on this host. Used by auto-drain admission so an
-    /// excluded task is reported against its *effective* crew rather than the
-    /// raw string on the task.
-    pub fn effective_task_crew(&self, task: &Task) -> Result<Crew, OrbitError> {
-        self.resolve_crew_for_task(None, task.crew.as_deref())
     }
 
     /// Resolve a user-supplied crew name to the exact alias stored in the
@@ -86,7 +148,7 @@ impl RuntimeKernel {
                 let requirement =
                     orbit_types::task::TaskOsRequirement::for_crew(&[], Some(&crew.name), &limits)
                         .map_err(OrbitError::InvalidInput)?;
-                if let Some(wait) = requirement.unsatisfied_reason(self.host_os()) {
+                if let Some(wait) = requirement.unsatisfied_reason(self.base().host_os()) {
                     return Err(OrbitError::PolicyDenied(format!(
                         "workflow.default_crew `{}` {wait}; configure a default or pool with an \
                          executor that supports this host, or run on a supported host",
@@ -178,22 +240,6 @@ impl RuntimeKernel {
         }
         let crew = resolve_crew(selected, &crew_settings.crews)?;
         Ok((crew, source))
-    }
-
-    pub fn resolve_and_log_crew_for_task_start(
-        &self,
-        task_id: &str,
-        crew_override: Option<&str>,
-        task_crew: Option<&str>,
-    ) -> Result<Crew, OrbitError> {
-        let crew = self.resolve_crew_for_task(crew_override, task_crew)?;
-        tracing::info!(
-            task_id,
-            resolved_crew = %crew.name,
-            crew_model = %crew.assignment.model,
-            "crew resolved for task start",
-        );
-        Ok(crew)
     }
 }
 

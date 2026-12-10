@@ -9,9 +9,9 @@ use orbit_types::task::{
 };
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Resolve an audit sealed by a pilot comment. Older receipts contain the
@@ -163,7 +163,7 @@ pub(crate) fn pilot_notes_readout(
 /// pointing at evidence that has not been persisted. Replays use the same
 /// operation path and skip this write once their receipt exists.
 pub(super) fn persist_pilot_audit(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task_id: &str,
     operation_id: &str,
     summary: &str,
@@ -180,22 +180,25 @@ pub(super) fn persist_pilot_audit(
         created_by: None,
     };
     artifact.validate_inline_size(task_id)?;
-    rt.ensure_registered_record_workspace()?;
+    rt.base().ensure_registered_record_workspace()?;
     let mut provenance = crate::app::task::current_task_write_provenance().unwrap_or_default();
     if provenance.actor.is_none() {
         provenance.actor = Some(Box::new(rt.automated_record_actor(None)));
     }
-    rt.stores().task_artifacts().upsert_task_artifacts(
-        task_id,
-        TaskArtifactUpdateParams {
-            write_provenance: Some(provenance),
-            origin: None,
-            actor: super::PILOT_ACTOR.into(),
-            owner_run_id: None,
-            writer: Some(ArtifactWriter::System),
-            upsert_artifacts: vec![artifact],
-        },
-    )?;
+    rt.stored()
+        .stores()
+        .task_artifacts()
+        .upsert_task_artifacts(
+            task_id,
+            TaskArtifactUpdateParams {
+                write_provenance: Some(provenance),
+                origin: None,
+                actor: super::PILOT_ACTOR.into(),
+                owner_run_id: None,
+                writer: Some(ArtifactWriter::System),
+                upsert_artifacts: vec![artifact],
+            },
+        )?;
     Ok(json!({
         "summary": redact_all(summary),
         "assessment_artifact": path,

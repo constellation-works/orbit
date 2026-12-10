@@ -188,7 +188,7 @@ fn a_building_source_is_refused_without_consent() {
     let fixture = PluginFixture::new();
 
     let error = install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         &commit_source(),
         &PluginAddOptions::default(),
     )
@@ -225,7 +225,7 @@ fn consent_is_refused_inside_a_managed_run() {
     let fixture = PluginFixture::new();
 
     let error = install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         &commit_source(),
         &PluginAddOptions {
             allow_build: true,
@@ -262,7 +262,7 @@ fn reinstall_and_upgrade_require_fresh_build_consent() {
     let fixture = PluginFixture::new();
     let source = write_build_source(&fixture, true);
     install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().expect("source"),
         &PluginAddOptions::default(),
     )
@@ -270,7 +270,7 @@ fn reinstall_and_upgrade_require_fresh_build_consent() {
     let record = build_record(Vec::new());
     attach_build(&fixture, &record);
     let reinstall = install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         &commit_source(),
         &PluginAddOptions {
             force: true,
@@ -279,7 +279,7 @@ fn reinstall_and_upgrade_require_fresh_build_consent() {
     )
     .expect_err("reinstall needs new consent");
     let upgrade = upgrade_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         "demo",
         Some(&commit_source()),
         &PluginUpgradeOptions::default(),
@@ -324,7 +324,7 @@ fn a_fetch_phase_is_refused_on_macos() {
     let fixture = PluginFixture::new();
 
     let error = install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         &commit_source(),
         &PluginAddOptions {
             allow_build: true,
@@ -361,7 +361,7 @@ fn a_pin_never_starts_a_build() {
         &format!("  - name: demo\n    source: \"{}\"\n", commit_source()),
     );
 
-    let outcomes = sync_plugins(&fixture.runtime, false, &[]).expect("sync");
+    let outcomes = sync_plugins(fixture.runtime.host(), false, &[]).expect("sync");
 
     assert_eq!(outcomes.len(), 1);
     assert_eq!(outcomes[0].status, PluginStatus::Missing);
@@ -389,7 +389,7 @@ fn a_non_commit_source_needs_its_outputs_prebuilt() {
     let source = write_build_source(&fixture, false);
 
     let error = install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().expect("utf8 path"),
         &PluginAddOptions {
             allow_build: true,
@@ -405,7 +405,7 @@ fn a_non_commit_source_needs_its_outputs_prebuilt() {
 
     write_prebuilt_backend(&source);
     let summary = install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().expect("utf8 path"),
         &PluginAddOptions::default(),
     )
@@ -458,7 +458,7 @@ fn a_consented_build_installs_its_output_with_a_record() {
     let fixture = PluginFixture::new();
 
     let summary = install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         &commit_source(),
         &PluginAddOptions {
             allow_build: true,
@@ -495,7 +495,9 @@ fn a_consented_build_installs_its_output_with_a_record() {
         "the recorded digest is the installed output's"
     );
     assert_eq!(
-        show_plugin(&fixture.reopen(), "demo").expect("show").status,
+        show_plugin(fixture.reopen().host(), "demo")
+            .expect("show")
+            .status,
         PluginStatus::Active,
         "the row and its witness agree"
     );
@@ -541,7 +543,7 @@ fn a_consented_build_with_a_different_pinned_digest_is_not_installed() {
         ),
     );
     let error = install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         &commit_source(),
         &PluginAddOptions {
             allow_build: true,
@@ -757,7 +759,7 @@ fn an_installed_build_record_is_checked_at_load_and_by_doctor() {
     let fixture = PluginFixture::new();
     let source = write_build_source(&fixture, true);
     install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().expect("utf8 path"),
         &PluginAddOptions {
             enable: true,
@@ -772,10 +774,10 @@ fn an_installed_build_record_is_checked_at_load_and_by_doctor() {
     attach_build(&fixture, &record);
     let runtime = fixture.reopen();
     assert_eq!(
-        show_plugin(&runtime, "demo").expect("show").status,
+        show_plugin(runtime.host(), "demo").expect("show").status,
         PluginStatus::Active
     );
-    let rows = plugin_doctor(&runtime).expect("doctor");
+    let rows = plugin_doctor(runtime.host()).expect("doctor");
     assert!(
         rows.iter()
             .any(|row| row.plugin == "demo" && row.intentional),
@@ -815,7 +817,7 @@ fn an_installed_build_record_is_checked_at_load_and_by_doctor() {
     );
     let runtime = fixture.reopen();
     assert_eq!(build_findings(&runtime), 1, "the pin drift is reported");
-    let outcomes = sync_plugins(&runtime, false, &[]).expect("sync");
+    let outcomes = sync_plugins(runtime.host(), false, &[]).expect("sync");
     assert_eq!(outcomes.len(), 1);
     assert_eq!(
         stored_build(&fixture),
@@ -827,11 +829,11 @@ fn an_installed_build_record_is_checked_at_load_and_by_doctor() {
     forget_build_witness(&fixture.global_root, "demo");
     let runtime = fixture.reopen();
     assert_eq!(
-        show_plugin(&runtime, "demo").expect("show").status,
+        show_plugin(runtime.host(), "demo").expect("show").status,
         PluginStatus::Inactive
     );
     assert!(
-        plugin_build_doctor(&runtime)
+        plugin_build_doctor(runtime.host())
             .expect("main doctor's build section")
             .iter()
             .any(|row| row.plugin == "demo" && !row.intentional),
@@ -857,7 +859,7 @@ fn a_drifted_pin_still_applies_enabled_false() {
     let fixture = PluginFixture::new();
     let source = write_build_source(&fixture, true);
     install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().expect("utf8 path"),
         &PluginAddOptions {
             enable: true,
@@ -877,7 +879,7 @@ fn a_drifted_pin_still_applies_enabled_false() {
     // `enabled: true` on a drifted build stays unsatisfied, and the final
     // status says so rather than reporting the host-enabled row as active.
     write_pins(&fixture, &pin(true));
-    let outcomes = sync_plugins(&fixture.reopen(), false, &[]).expect("sync");
+    let outcomes = sync_plugins(fixture.reopen().host(), false, &[]).expect("sync");
     assert_eq!(outcomes.len(), 1);
     assert_eq!(outcomes[0].status, PluginStatus::Inactive, "{outcomes:?}");
     assert!(
@@ -894,7 +896,7 @@ fn a_drifted_pin_still_applies_enabled_false() {
     );
 
     write_pins(&fixture, &pin(false));
-    let dry = sync_plugins(&fixture.reopen(), true, &[]).expect("dry-run sync");
+    let dry = sync_plugins(fixture.reopen().host(), true, &[]).expect("dry-run sync");
     assert!(
         dry[0]
             .message
@@ -908,7 +910,7 @@ fn a_drifted_pin_still_applies_enabled_false() {
         "a dry run writes nothing"
     );
 
-    let outcomes = sync_plugins(&fixture.reopen(), false, &[]).expect("sync");
+    let outcomes = sync_plugins(fixture.reopen().host(), false, &[]).expect("sync");
     assert_eq!(outcomes[0].status, PluginStatus::Disabled, "{outcomes:?}");
     assert!(
         outcomes[0]
@@ -932,7 +934,7 @@ fn a_drifted_pin_still_applies_enabled_false() {
         .expect("still installed");
     assert!(installed.enabled, "the host row is never touched by a pin");
 
-    let again = sync_plugins(&fixture.reopen(), false, &[]).expect("repeat sync");
+    let again = sync_plugins(fixture.reopen().host(), false, &[]).expect("repeat sync");
     assert_eq!(again[0].status, PluginStatus::Disabled, "{again:?}");
 }
 
@@ -966,7 +968,7 @@ fn a_fresh_install_that_does_not_satisfy_its_pin_is_not_enabled() {
         ),
     );
 
-    let outcomes = sync_plugins(&fixture.runtime, false, &[]).expect("sync");
+    let outcomes = sync_plugins(fixture.runtime.host(), false, &[]).expect("sync");
 
     assert_eq!(outcomes.len(), 1);
     assert_eq!(outcomes[0].status, PluginStatus::Inactive, "{outcomes:?}");
@@ -994,12 +996,12 @@ fn a_fresh_install_that_does_not_satisfy_its_pin_is_not_enabled() {
         "an unsatisfied pin leaves no workspace entry"
     );
 
-    let again = sync_plugins(&fixture.reopen(), false, &[]).expect("repeat sync");
+    let again = sync_plugins(fixture.reopen().host(), false, &[]).expect("repeat sync");
     assert_eq!(again[0].status, PluginStatus::Inactive, "{again:?}");
 }
 
 fn build_findings(runtime: &orbit_core::runtime::OrbitRuntime) -> usize {
-    plugin_doctor(runtime)
+    plugin_doctor(runtime.host())
         .expect("doctor")
         .iter()
         .filter(|row| row.plugin == "demo" && !row.intentional && !row.message.is_empty())

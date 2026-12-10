@@ -14,6 +14,7 @@ use super::scheduler::open_auto_task_instances_from_tasks;
 use super::{AutoTaskListingRow, AutoTaskSkip, ListedAutoTask};
 use crate::app::auto_task::ScheduleDisplayState;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 use crate::{OrbitRuntime, Task};
@@ -75,14 +76,16 @@ pub fn project_auto_task_listing_row(
                 row.effective_enabled,
                 row.skipped_reason.as_deref(),
             )?;
-            value["last_fire"] = last_fire_json(rt, &row.listed.definition, row.cursor.as_ref())?;
+            value["last_fire"] =
+                last_fire_json(rt.host(), &row.listed.definition, row.cursor.as_ref())?;
             if let Some(stale) =
                 super::setting::stale_auto_task_contract(rt.base(), &row.listed.definition)
             {
                 value["stale_contract"] = serde_json::to_value(&stale)
                     .map_err(|error| OrbitError::Io(format!("encode stale contract: {error}")))?;
             }
-            if let Some(condition) = auto_task_condition_document(rt, &row.listed.definition) {
+            if let Some(condition) = auto_task_condition_document(rt.host(), &row.listed.definition)
+            {
                 value["condition"] = condition;
             }
             value
@@ -136,7 +139,7 @@ fn bounded_listing_text(value: &str) -> String {
 /// A condition definition's listing: ownership, counts, any stall, and the
 /// last fire and skip. A host that cannot read it lists the reason instead.
 pub(crate) fn auto_task_condition_document(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     definition: &AutoTaskDefinition,
 ) -> Option<Value> {
     match crate::app::automation::auto_task_condition_listing(runtime, definition) {
@@ -147,7 +150,7 @@ pub(crate) fn auto_task_condition_document(
 
 /// Project only the latest scheduler fire or recorded precondition skip.
 fn last_fire_json(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     definition: &AutoTaskDefinition,
     cursor: Option<&AutoTaskCursor>,
 ) -> Result<Value, OrbitError> {
@@ -403,7 +406,7 @@ fn http_listing_json(
         // A condition definition's ownership, arm counts, stall and last
         // fire and skip.
         "condition": match crate::app::automation::auto_task_condition_listing(
-            runtime,
+            runtime.host(),
             definition,
         ) {
             Ok(listing) => json!(listing),

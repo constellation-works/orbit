@@ -26,6 +26,7 @@ use crate::OrbitRuntime;
 use crate::app::run::granted_tool_refusal;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::run_input::singular_task_id_from_input;
 use crate::unit::tag_instruction::{LazyRevision, TagInstructionFailure, read_blob_at};
 
@@ -225,7 +226,7 @@ fn claimed_experiment_overlays(
 /// cannot be admitted is captured as a refusal, so the leaf refuses the
 /// role it applies to rather than running without it.
 pub(super) fn capture_claimed_task_experiments(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
     ship: &AdmissionShipContract,
 ) -> Result<CapturedExperiments, OrbitError> {
@@ -275,7 +276,7 @@ pub(super) fn capture_claimed_task_experiments(
 /// tool a task requirement could not name, or a removed tool that is
 /// unknown or that the agent activity contract requires.
 pub(crate) fn validate_experiment_overlays(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
     arms: &[(String, ExperimentOverlay)],
 ) -> Result<(), OrbitError> {

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 // Bound workspace churn; eviction affects only parsing cost.
 const MAX_JOB_ROLES_MEMO_WORKSPACES: usize = 128;
@@ -136,10 +136,10 @@ impl<T: Clone> ReadOnce<T> {
 /// jobs. Definition bytes come from `reads`, which one request shares, so
 /// edits remain visible on the next request.
 pub(crate) fn job_activity_roles(
-    rt: &OrbitRuntime,
+    rt: &Host,
     reads: &JobDefinitionReads,
 ) -> Result<JobActivityRoles, OrbitError> {
-    let key = rt.paths().jobs_dir.clone();
+    let key = rt.base().paths().jobs_dir.clone();
     let before = job_definition_sources(rt, reads);
     let cached = before.as_ref().and_then(|sources| {
         let memo = JOB_ACTIVITY_ROLES_MEMO.lock().ok()?;
@@ -182,16 +182,13 @@ pub(crate) fn job_activity_roles(
     // The original listing read and decoded latest runs even though this
     // projection only uses roles. Preserve its store/decode errors on hits
     // as well as misses, rather than making a corrupt run disappear.
-    rt.stores().jobs().latest_job_runs(&job_ids)?;
+    rt.stored().stores().jobs().latest_job_runs(&job_ids)?;
     Ok(roles)
 }
 
 /// Snapshot the loader's inputs in precedence order, without sorting across
 /// layers: swapping two directories must invalidate a first-wins catalog.
-fn job_definition_sources(
-    rt: &OrbitRuntime,
-    reads: &JobDefinitionReads,
-) -> Option<JobDefinitionSources> {
+fn job_definition_sources(rt: &Host, reads: &JobDefinitionReads) -> Option<JobDefinitionSources> {
     let mut paths = Vec::new();
     for dir in super::loading::v2_job_asset_dirs(rt.base()) {
         match reads.listing(dir.path()) {

@@ -31,7 +31,7 @@ impl TaskDispatchPort for TaskPort<'_> {
         &self,
         tool_name: &str,
     ) -> Result<Option<String>, OrbitError> {
-        super::granted_tool_refusal(self.0, tool_name)
+        super::granted_tool_refusal(self.0.host(), tool_name)
     }
 
     fn implementer_activity_name(&self) -> &'static str {
@@ -39,7 +39,7 @@ impl TaskDispatchPort for TaskPort<'_> {
     }
 
     fn required_tool_implementer_disallow_list(&self) -> Result<Option<Vec<String>>, OrbitError> {
-        super::implementing_activity_disallow_list(self.0)
+        super::implementing_activity_disallow_list(self.0.host())
     }
 
     fn unliftable_implementer_requirement(

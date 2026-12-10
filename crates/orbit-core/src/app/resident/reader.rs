@@ -247,7 +247,7 @@ impl ConsensusReader<'_> {
             .map(str::trim)
             .filter(|note| !note.is_empty());
         if let Some(note) = note {
-            super::BlindSeats(rt).check_text([("note", note)])?;
+            super::BlindSeats(rt.host()).check_text([("note", note)])?;
         }
         let target = ConsensusReader(&owner);
         let write = || {
@@ -330,7 +330,7 @@ impl ConsensusReader<'_> {
                     ));
                 }
                 let checked = checked(input)?;
-                super::BlindSeats(rt).check_text(checked.iter().flat_map(|entry| {
+                super::BlindSeats(rt.host()).check_text(checked.iter().flat_map(|entry| {
                     [
                         ("checked.id", entry.id.as_str()),
                         ("checked.confirmed", entry.confirmed.as_str()),

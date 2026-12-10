@@ -231,13 +231,13 @@ pub(super) fn backlog_snapshot_in_mode(
     // [ORB-17304] Within a band, work only the owner can run among the live
     // executors leads; without a census row of its own the order is
     // canonical.
-    let dispatch_order = owner_dispatch_order(runtime, &executor_host_os);
+    let dispatch_order = owner_dispatch_order(runtime.host(), &executor_host_os);
     sort_tasks_for_automatic_dispatch(&mut backlog, &expiring_batches, &dispatch_order);
     let mut excluded = Vec::new();
     // Operator work is never admitted, whatever else holds it, so a human
     // crew is the first reason a task reports.
     backlog.retain(|task| {
-        let Some(exclusion) = human_crew_exclusion(runtime, task) else {
+        let Some(exclusion) = human_crew_exclusion(runtime.host(), task) else {
             return true;
         };
         excluded.push(exclusion);
@@ -312,11 +312,11 @@ pub(super) fn backlog_snapshot_in_mode(
     let mut kept = Vec::with_capacity(backlog.len());
     for task in backlog {
         let exclusion = if let Some(row) = pass_rows.get(&task.id).and_then(Option::as_ref) {
-            let hold = crate::app::task::pilot::pilot_admission_hold_from_row(runtime, row)
+            let hold = crate::app::task::pilot::pilot_admission_hold_from_row(runtime.host(), row)
                 .map_err(|error| PassError::store(action, "read pilot findings", error))?;
             pilot_hold_exclusion(runtime.stored(), task, hold)
         } else {
-            pilot_finding_exclusion(runtime, action, task)?
+            pilot_finding_exclusion(runtime.host(), action, task)?
         };
         if let Some(exclusion) = exclusion {
             excluded.push(exclusion);
@@ -347,7 +347,7 @@ pub(super) fn backlog_snapshot_in_mode(
     let mut routed_locally = std::collections::BTreeSet::new();
     backlog.retain(|task| {
         let (reason, error) = match crate::app::run::resolve_admitted_delivery_route(
-            runtime,
+            runtime.host(),
             std::slice::from_ref(*task),
             mode,
             &forge,
@@ -488,7 +488,8 @@ pub(super) fn backlog_snapshot_in_mode(
     // unlimited crew left is admitted and drawn onto it.
     // The readings are host-wide, so one read serves the whole pass, and a pass
     // with no backlog reads none.
-    let provider_limit_gate = LazyCell::new(|| task::provider_limit_gate(runtime, Utc::now()));
+    let provider_limit_gate =
+        LazyCell::new(|| task::provider_limit_gate(runtime.host(), Utc::now()));
     backlog.retain(|task| {
         match task::provider_limit_deferral(runtime, task, pools, &provider_limit_gate) {
             Ok(None) => true,

@@ -56,7 +56,7 @@ pub(crate) fn run_tool_dry_run_with_session_context(
         take_callback_plugin_provenance();
         callback?;
         crate::adapter::command::ensure_tool_agent_facing_with_context(
-            rt,
+            rt.host(),
             call_name,
             &super::execute::tool_suggestion_context(
                 rt.execution_env_policy().process_env(),

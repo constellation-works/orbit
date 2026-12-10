@@ -208,7 +208,7 @@ impl ConsensusHold<'_> {
             let parsed = parse_consensus_request_input(consensus_input)?;
             let reason = ("consensus.reason", parsed.reason.as_str());
             let undo = ("consensus.undo", parsed.undo.as_str());
-            super::BlindSeats(rt).check_text([reason, undo])?;
+            super::BlindSeats(rt.host()).check_text([reason, undo])?;
             let authority = ResidentAuthority::from_history(&history).map_err(|error| {
                 OrbitError::Execution(format!(
                     "mandate {task_id} authority record is unreadable: {error}"

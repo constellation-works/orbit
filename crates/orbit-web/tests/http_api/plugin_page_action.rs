@@ -86,7 +86,7 @@ fn write_source(fixture: &Fixture, actions: &str) -> (PathBuf, PathBuf) {
 
 fn add(fixture: &Fixture, source: &Path, force: bool) {
     plugin::add_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().unwrap(),
         &PluginAddOptions {
             force,
@@ -98,7 +98,7 @@ fn add(fixture: &Fixture, source: &Path, force: bool) {
 
 fn enable(fixture: &Fixture) {
     plugin::enable_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         NS,
         &PluginEnableOptions {
             grants: vec!["unsandboxed".into()],

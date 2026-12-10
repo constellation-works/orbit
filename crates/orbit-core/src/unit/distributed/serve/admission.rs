@@ -18,6 +18,7 @@ use crate::app::task;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::standing_baseline_hold_from_history;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
@@ -49,7 +50,7 @@ pub(crate) fn admit_pull_request(
     // Do this before the admission section: reconciliation writes task
     // declarations, which that section deliberately fences.
     crate::app::port::DistributedAdmission(rt).reconcile_pull_recovery_context()?;
-    let live_runs = live_local_delivery_runs(rt)?;
+    let live_runs = live_local_delivery_runs(rt.host())?;
     let owner_local_carriers = live_runs.keys().cloned().collect::<BTreeSet<_>>();
     let mut admission_holds = live_runs
         .into_iter()
@@ -96,7 +97,7 @@ pub(crate) fn admit_pull_request(
             continue;
         }
         // Operator work: no follower claims a human crew's task.
-        if let Some(hold) = human_crew_pull_hold(rt, task) {
+        if let Some(hold) = human_crew_pull_hold(rt.host(), task) {
             admission_holds.insert(task.id.clone(), hold);
             continue;
         }
@@ -134,17 +135,25 @@ pub(crate) fn admit_pull_request(
             continue;
         }
         let comments = task::get_task_comments(rt.stored(), &task.id)?;
-        match crate::app::task::pilot::pilot_admission_hold_in(rt, task, &comments, &load_history)?
-        {
+        match crate::app::task::pilot::pilot_admission_hold_in(
+            rt.host(),
+            task,
+            &comments,
+            &load_history,
+        )? {
             Some(PilotAdmissionHold::StaleAssessment(detail)) => {
                 admission_holds.insert(task.id.clone(), detail);
             }
             Some(PilotAdmissionHold::HostOperational(hold)) => {
-                crate::app::task::pilot::record_host_operational_hold(rt, &task.id, &hold)?;
+                crate::app::task::pilot::record_host_operational_hold(rt.host(), &task.id, &hold)?;
                 admission_holds.insert(task.id.clone(), hold.detail());
             }
             Some(PilotAdmissionHold::OperatorValidation(hold)) => {
-                crate::app::task::pilot::record_operator_validation_hold(rt, &task.id, &hold)?;
+                crate::app::task::pilot::record_operator_validation_hold(
+                    rt.host(),
+                    &task.id,
+                    &hold,
+                )?;
                 admission_holds.insert(task.id.clone(), hold.detail());
             }
             Some(PilotAdmissionHold::FootprintUnresolved(detail)) => {
@@ -266,7 +275,7 @@ pub(crate) fn admit_pull_request(
             executor_host_os: rt.executor_host_os_limits()?,
             tag_label_requirements: rt.tag_label_requirements().clone(),
             repairs_only,
-            crew_pools: crew_pool::dispatch_crew_pools(rt),
+            crew_pools: crew_pool::dispatch_crew_pools(rt.host()),
             honor_owner_local_perf_lane: requester_honors_owner_local_perf_lane(
                 rt.stored(),
                 identity,
@@ -291,7 +300,7 @@ pub(crate) fn admit_pull_request(
             }
             // Re-read under the section: the crew may have been changed
             // to a human crew since the backlog read.
-            if let Some(hold) = human_crew_pull_hold(rt, task) {
+            if let Some(hold) = human_crew_pull_hold(rt.host(), task) {
                 return Ok(Some(hold));
             }
             if let Some(wait) = task::recovery_wait_in(rt, task, history, chrono::Utc::now())? {
@@ -318,19 +327,21 @@ pub(crate) fn admit_pull_request(
             {
                 return Ok(Some(why));
             }
-            let hold =
-                match crate::app::task::pilot::pilot_admission_hold_in(rt, task, comments, &|| {
-                    Ok(history.to_vec())
-                })? {
-                    Some(PilotAdmissionHold::StaleAssessment(detail)) => Some(detail),
-                    Some(PilotAdmissionHold::HostOperational(hold)) => Some(hold.detail()),
-                    Some(PilotAdmissionHold::OperatorValidation(hold)) => Some(hold.detail()),
-                    Some(PilotAdmissionHold::FootprintUnresolved(detail)) => Some(detail),
-                    Some(PilotAdmissionHold::NativeOs(hold)) => {
-                        hold.wait_on(task, request.os, machine_id)
-                    }
-                    _ => None,
-                };
+            let hold = match crate::app::task::pilot::pilot_admission_hold_in(
+                rt.host(),
+                task,
+                comments,
+                &|| Ok(history.to_vec()),
+            )? {
+                Some(PilotAdmissionHold::StaleAssessment(detail)) => Some(detail),
+                Some(PilotAdmissionHold::HostOperational(hold)) => Some(hold.detail()),
+                Some(PilotAdmissionHold::OperatorValidation(hold)) => Some(hold.detail()),
+                Some(PilotAdmissionHold::FootprintUnresolved(detail)) => Some(detail),
+                Some(PilotAdmissionHold::NativeOs(hold)) => {
+                    hold.wait_on(task, request.os, machine_id)
+                }
+                _ => None,
+            };
             if hold.is_some() || !identity.is_remote() {
                 return Ok(hold);
             }
@@ -351,7 +362,7 @@ pub(crate) fn admit_pull_request(
         effective_task: Some(&|task: &Task| crew_pool::fresh_claim_crew_task(rt, task, request)),
         guidance_capture: Some(&|task: &Task| {
             Ok(AdmissionTaskGuidance {
-                experiments: crate::app::port::DistributedExperiment(rt)
+                experiments: crate::app::port::DistributedExperiment(rt.host())
                     .capture_pull_experiments(task, &request.ship)?,
                 artifacts: Vec::new(),
             })
@@ -451,9 +462,9 @@ fn baseline_held_tasks(
 /// record of the admission, so pull admission reads them — the same
 /// `spec.task_delivery` holders `orbit run ship` refuses a duplicate
 /// against — rather than handing the task to a follower as well.
-fn live_local_delivery_runs(rt: &OrbitRuntime) -> Result<BTreeMap<String, String>, OrbitError> {
+fn live_local_delivery_runs(rt: &Host) -> Result<BTreeMap<String, String>, OrbitError> {
     let delivery_jobs = crate::app::run::task_delivery_job_ids(rt)?;
-    let jobs = rt.stores().jobs();
+    let jobs = rt.stored().stores().jobs();
     let mut runs = jobs.list_job_runs_filtered(&JobRunQuery {
         active_only: true,
         include_steps: false,
@@ -523,7 +534,7 @@ fn no_drain_pull_hold(task: &Task) -> Option<String> {
     })
 }
 
-fn human_crew_pull_hold(runtime: &crate::OrbitRuntime, task: &Task) -> Option<String> {
+fn human_crew_pull_hold(runtime: &Host, task: &Task) -> Option<String> {
     let human = runtime.human_crew(task.crew.as_deref())?;
     Some(format!(
         "human_crew: assigned to human crew `{}`; operator work no drain claims",

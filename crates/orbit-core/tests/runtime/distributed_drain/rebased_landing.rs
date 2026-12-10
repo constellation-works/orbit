@@ -177,7 +177,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         "owner-landing".into(),
     );
     task::mutate_execution_claim(
-        owner,
+        owner.host(),
         Some(&landing),
         "dispatch-ci-history",
         &ClaimMutation::DispatchLanding {
@@ -283,7 +283,8 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         "owner-landing".into(),
     );
     assert!(
-        task::mutate_execution_claim(owner, Some(&other_claim), "wrong-claim", &mutation).is_err(),
+        task::mutate_execution_claim(owner.host(), Some(&other_claim), "wrong-claim", &mutation)
+            .is_err(),
         "a scoped mutation for another claim is refused"
     );
     let wrong_run = ClaimInvocation::trusted_worker(
@@ -296,7 +297,8 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         }),
     );
     assert!(
-        task::mutate_execution_claim(owner, Some(&wrong_run), "wrong-run", &mutation).is_err(),
+        task::mutate_execution_claim(owner.host(), Some(&wrong_run), "wrong-run", &mutation)
+            .is_err(),
         "a scoped mutation for another run is refused"
     );
     assert!(
@@ -316,8 +318,13 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         decision: None,
     };
     assert!(
-        task::mutate_execution_claim(owner, Some(&landing), "wrong-handoff", &wrong_handoff)
-            .is_err(),
+        task::mutate_execution_claim(
+            owner.host(),
+            Some(&landing),
+            "wrong-handoff",
+            &wrong_handoff
+        )
+        .is_err(),
         "the scoped mutation rejects a different handoff identity"
     );
     let final_history = task::get_task_history(owner.stored(), &accepted.handoff.task_id).unwrap();
@@ -1032,7 +1039,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         "owner-ci-retry".into(),
     );
     task::mutate_execution_claim(
-        owner,
+        owner.host(),
         Some(&landing),
         "dispatch-ci-retry",
         &ClaimMutation::DispatchLanding {
@@ -1185,7 +1192,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         2
     );
     orbit_core::app::review::revoke_handoff_as_operator(
-        owner,
+        owner.host(),
         &accepted.handoff_id,
         &expected,
         "operator",
@@ -1404,7 +1411,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
         run_id: "leaf".into(),
     };
     task::mutate_execution_claim(
-        &owner,
+        owner.host(),
         Some(&ClaimInvocation::trusted_worker(
             task_id.clone(),
             claim.claim_id.clone(),
@@ -1582,7 +1589,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
     std::fs::write(&envelope, original).unwrap();
 
     orbit_core::app::review::revoke_handoff_as_operator(
-        &owner,
+        owner.host(),
         &accepted.handoff_id,
         &expected,
         "operator",

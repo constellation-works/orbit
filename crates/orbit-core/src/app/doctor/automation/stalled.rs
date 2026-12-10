@@ -101,7 +101,8 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
             );
         }
     };
-    let unresolvable = match crate::app::automation::unresolvable_delivery_branches(runtime) {
+    let unresolvable = match crate::app::automation::unresolvable_delivery_branches(runtime.host())
+    {
         Ok(unresolvable) => unresolvable,
         Err(error) => {
             return check(
@@ -112,16 +113,17 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
         }
     };
 
-    let unadmittable = match crate::app::automation::unadmittable_delivery_definitions(runtime) {
-        Ok(unadmittable) => unadmittable,
-        Err(error) => {
-            return check(
-                "automation-consumers",
-                WorkspaceDoctorStatus::Warning,
-                format!("cannot resolve delivery automation ownership: {error}"),
-            );
-        }
-    };
+    let unadmittable =
+        match crate::app::automation::unadmittable_delivery_definitions(runtime.host()) {
+            Ok(unadmittable) => unadmittable,
+            Err(error) => {
+                return check(
+                    "automation-consumers",
+                    WorkspaceDoctorStatus::Warning,
+                    format!("cannot resolve delivery automation ownership: {error}"),
+                );
+            }
+        };
 
     let now = chrono::Utc::now();
     let wedged = match crate::app::automation::wedged_delivery_consumers(runtime, now) {

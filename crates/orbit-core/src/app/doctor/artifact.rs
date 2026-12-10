@@ -59,7 +59,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::artifact_diagnostic;
-use crate::OrbitRuntime;
 use crate::app::auto_task::auto_tasks_dir;
 use crate::app::auto_task::{
     DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, render_default_auto_task,
@@ -71,6 +70,7 @@ use crate::app::skill::{
     skill_link_remediation, skill_link_roots,
 };
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetLayout,
@@ -321,7 +321,7 @@ impl ManagedCatalog {
 /// Diagnose every definition-artifact kind. Probe failures degrade into
 /// findings rather than aborting the pass, mirroring `orbit doctor`'s
 /// contract that one broken subsystem never hides the rest.
-pub fn inspect_definition_artifacts(rt: &OrbitRuntime) -> Result<Vec<ArtifactHealth>, OrbitError> {
+pub fn inspect_definition_artifacts(rt: &Host) -> Result<Vec<ArtifactHealth>, OrbitError> {
     let mut report = Vec::new();
     for mut catalog in managed_catalogs(rt.base()) {
         let mut health = artifact_diagnostic::diagnose_catalog(rt, &catalog);
@@ -331,17 +331,19 @@ pub fn inspect_definition_artifacts(rt: &OrbitRuntime) -> Result<Vec<ArtifactHea
                 rt.base(),
                 catalog.kind,
             ));
-        if catalog.kind == ArtifactKind::AutoTask && rt.local_root() != rt.shared_root() {
+        if catalog.kind == ArtifactKind::AutoTask
+            && rt.base().local_root() != rt.base().shared_root()
+        {
             // Both catalogs can supply an inspected definition. Diagnose
             // each with its own settings and manifest, retaining local
             // candidate faults as well as faults in the shared catalog.
-            catalog.dir = auto_tasks_dir(&rt.shared_root());
+            catalog.dir = auto_tasks_dir(&rt.base().shared_root());
             let shared = artifact_diagnostic::diagnose_catalog(rt, &catalog);
             health.scanned += shared.scanned;
             health.findings.extend(shared.findings);
         }
         if catalog.kind == ArtifactKind::Skill
-            && let Some(base) = rt.global_root().parent()
+            && let Some(base) = rt.base().global_root().parent()
         {
             let roots = skill_link_roots(base);
             let links = match dangling_client_skill_links(&roots) {

@@ -5,6 +5,7 @@ use super::{Command, Operation, Outcome};
 use crate::app::run::V2JobRunResult;
 use crate::app::run::run_error_step;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::{
     JobRunState, OrbitError, OrbitRuntime, PipelineInvokeResult, PipelineWaitEntry,
     PipelineWaitStatus, find_workflow,
@@ -28,7 +29,7 @@ impl PilotRequest {
     /// The total cap on an explicit selection: `--max-tasks` when given, else
     /// the `max_tasks` default of the job the run executes, so a custom
     /// definition's default applies here as it does at preparation.
-    fn effective_max_tasks(&self, runtime: &OrbitRuntime) -> Result<u64, OrbitError> {
+    fn effective_max_tasks(&self, runtime: &Host) -> Result<u64, OrbitError> {
         if let Some(max_tasks) = self.max_tasks {
             return Ok(u64::from(max_tasks));
         }
@@ -93,7 +94,7 @@ impl PilotRequest {
             )));
         }
         if !self.task_ids.is_empty() {
-            let max_tasks = self.effective_max_tasks(runtime)?;
+            let max_tasks = self.effective_max_tasks(runtime.host())?;
             if self.task_ids.len() as u64 > max_tasks {
                 return Err(OrbitError::InvalidInput(format!(
                     "explicit task-pilot selection contains {} tasks, exceeding max_tasks {max_tasks}",

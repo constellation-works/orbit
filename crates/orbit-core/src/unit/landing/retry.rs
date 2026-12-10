@@ -42,6 +42,7 @@ use super::{LANDING_JOB, LandingDispatch};
 use crate::OrbitRuntime;
 use crate::app::review::operator_input;
 use crate::app::task;
+use crate::runtime::Host;
 
 /// Retry a stopped, terminal-job dispatched, or uncertain landing under
 /// trusted operator authority. The store proves exact terminal owner-job
@@ -90,7 +91,7 @@ pub(super) fn reserve_landing_retry(
                 .ok_or_else(|| super::attempt::missing_attempt(&request.handoff_id))?;
             if attempt.job_run_id.is_none()
                 && attempt.state == LandingAttemptState::Dispatched
-                && let Err(error) = attach_retry_job(rt, request, &run_id)
+                && let Err(error) = attach_retry_job(rt.host(), request, &run_id)
             {
                 tracing::warn!(
                     %error, %run_id,
@@ -135,7 +136,7 @@ pub(super) fn reserve_landing_retry(
     )
     .with_handoff_observation(observation);
     if let Err(error) = task::mutate_execution_claim(
-        rt,
+        rt.host(),
         Some(&context),
         &format!("landing-retry:{}", request.request_key),
         &ClaimMutation::RetryLanding(request.clone()),
@@ -172,7 +173,7 @@ pub(super) fn reserve_landing_retry(
         &format!("landing:{}:{}", request.handoff_id, receipt.attempt),
         orbit_types::workflow::JobRunTrigger::cli(),
     )?;
-    attach_retry_job(rt, request, &result.run_id)?;
+    attach_retry_job(rt.host(), request, &result.run_id)?;
     Ok(LandingDispatch {
         handoff_id: request.handoff_id.clone(),
         task_id: claim.claim.task_id,
@@ -183,7 +184,7 @@ pub(super) fn reserve_landing_retry(
 }
 
 fn attach_retry_job(
-    rt: &OrbitRuntime,
+    rt: &Host,
     request: &LandingRetryRequest,
     run_id: &str,
 ) -> Result<(), OrbitError> {

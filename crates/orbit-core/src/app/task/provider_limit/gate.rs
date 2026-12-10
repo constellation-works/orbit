@@ -57,6 +57,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{CrewCandidate, PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
 use crate::app::task::{CrewPools, TaskCrewPoolPort, TaskExperimentPort};
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::provider_hold::{base_backoff, same_provider};
 use crate::runtime::run_input::non_empty;
@@ -230,7 +231,7 @@ pub(crate) enum LimitedDraw {
 /// The host's live provider limits at `now`. An unreadable store is
 /// logged and gates nothing: the limits are advisory, and the provider
 /// still refuses a run past its real limit.
-pub(crate) fn provider_limit_gate(rt: &OrbitRuntime, now: DateTime<Utc>) -> ProviderLimitGate {
+pub(crate) fn provider_limit_gate(rt: &Host, now: DateTime<Utc>) -> ProviderLimitGate {
     match provider_limit_observations(rt, now) {
         Ok(observations) => ProviderLimitGate::new(&observations, &rt.provider_limit_policy(), now),
         Err(error) => {
@@ -270,7 +271,7 @@ pub(crate) fn provider_limit_waits(
     Ok(super::ProviderLimitWaits {
         runtime: rt,
         census,
-        gate: provider_limit_gate(rt, now),
+        gate: provider_limit_gate(rt.host(), now),
         pools: crate::app::port::TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?,
         os_limits: rt.executor_host_os_limits()?,
         tag_label_requirements: rt.tag_label_requirements().clone(),
@@ -570,7 +571,7 @@ fn admissible_crew_candidates_for(
     } else {
         task::held_crew_candidates(rt, task, pools)?
     };
-    let gate = provider_limit_gate(rt, Utc::now());
+    let gate = provider_limit_gate(rt.host(), Utc::now());
     Ok(
         match provider_limited_candidates(
             rt,

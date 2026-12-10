@@ -394,7 +394,7 @@ pub fn submit_workspace_pull_run(
     // run exists; canonical names are what every pass reads back.
     let allowed_crews = crate::app::run::drain_crews_runnable_here(
         rt,
-        crate::app::run::canonical_allowed_crews(rt, request.allowed_crews)?,
+        crate::app::run::canonical_allowed_crews(rt.host(), request.allowed_crews)?,
     )?;
     // A host that would refuse every leaf claims nothing: no run exists yet.
     super::entry::preflight_git_protection(rt.stored())?;
@@ -574,7 +574,7 @@ pub(crate) fn resolve_pull_destination(
         .get("ship")
         .cloned()
         .and_then(|ship| serde_json::from_value(ship).ok())
-        && let Some(refusal) = super::contract::claimed_review_refusal(rt, &ship)
+        && let Some(refusal) = super::contract::claimed_review_refusal(rt.host(), &ship)
     {
         return Err(OrbitError::CapabilityRefused(format!(
             "this executor cannot run the owner's before-PR review: {refusal}"

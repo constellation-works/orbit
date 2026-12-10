@@ -240,7 +240,7 @@ pub(super) fn routine_statuses_from_store(
                     .map_or_else(
                         || serde_json::json!({"reason": "source_unavailable"}),
                         |(_, runtime)| match crate::app::automation::routine_condition_listing(
-                            runtime,
+                            runtime.host(),
                             &routine.definition,
                         ) {
                             Ok(listing) => serde_json::json!({

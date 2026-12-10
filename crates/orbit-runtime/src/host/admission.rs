@@ -14,6 +14,7 @@ use std::time::SystemTime;
 
 use crate::RuntimeKernel;
 use crate::base::config::{CONFIG_TOML_FILE, validated_existing_config_root};
+use crate::host::Host;
 
 /// Last-known-good crew registry, routing pools and auto-effort policy for
 /// admission and crew resolution.
@@ -91,7 +92,85 @@ impl RuntimeKernel {
     }
 
     fn current_admission_policy(&self) -> Arc<AdmissionPolicy> {
-        if let Some(policy) = &self.host().admission_policy_snapshot {
+        self.host().current_admission_policy()
+    }
+
+    fn refresh_workflow_policy(&self) -> Arc<AdmissionPolicy> {
+        self.host().refresh_workflow_policy()
+    }
+
+    pub fn mid_run_steering(&self) -> MidRunSteeringSettings {
+        self.host().mid_run_steering()
+    }
+
+    pub fn current_experiments_enabled(&self) -> bool {
+        self.host().current_experiments_enabled()
+    }
+
+    pub fn current_standing_drain(&self) -> StandingDrainSettings {
+        self.host().current_standing_drain()
+    }
+
+    /// Pin both policies for this pass so all decisions use one config version.
+    pub fn admission_policy_snapshot(&self) -> Self {
+        let mut runtime = self.clone();
+        runtime.host_mut().admission_policy_snapshot = Some(self.current_admission_policy());
+        runtime.host_mut().executor_host_os_snapshot = Some(Arc::new(std::sync::OnceLock::new()));
+        runtime
+    }
+
+    pub fn provider_limit_policy(&self) -> ProviderLimitPolicy {
+        self.host().provider_limit_policy()
+    }
+
+    pub fn auto_concurrency_settings(&self) -> AutoConcurrencySettings {
+        self.host().auto_concurrency_settings()
+    }
+
+    pub fn admission_crew_settings(&self) -> Arc<AdmissionCrewSettings> {
+        self.host().admission_crew_settings()
+    }
+}
+
+impl Host {
+    /// The current last-known-good `[workflow.mid_run_steering]` settings,
+    /// refreshed at prompt and gate checkpoints. Steering defaults off.
+    pub fn mid_run_steering(&self) -> MidRunSteeringSettings {
+        self.current_mid_run_steering()
+    }
+
+    /// Whether experiments may enroll new tasks, from the current config rather
+    /// than this runtime's open-time snapshot. Not pinned to a drain pass: an
+    /// operator's disable stops new assignments at the next admission, and a
+    /// long-lived runtime picks up a later enable.
+    pub fn current_experiments_enabled(&self) -> bool {
+        self.refresh_workflow_policy().experiments_enabled
+    }
+
+    /// `workflow.standing_drain.*` from the current config, like
+    /// [`Self::current_experiments_enabled`]: an operator's disable stops the
+    /// keeper at its next tick. Off until a config load succeeds.
+    pub fn current_standing_drain(&self) -> StandingDrainSettings {
+        self.refresh_workflow_policy().standing_drain
+    }
+
+    pub fn provider_limit_policy(&self) -> ProviderLimitPolicy {
+        self.current_admission_policy().provider_limit.clone()
+    }
+
+    /// Current last-known-good host settings, or this admission pass's snapshot.
+    pub fn auto_concurrency_settings(&self) -> AutoConcurrencySettings {
+        self.current_admission_policy().auto_concurrency.clone()
+    }
+
+    /// Current last-known-good crew registry, pools and auto-effort policy, or
+    /// this admission pass's snapshot.
+    pub fn admission_crew_settings(&self) -> Arc<AdmissionCrewSettings> {
+        self.current_admission_policy().crew_settings.clone()
+    }
+
+    fn current_admission_policy(&self) -> Arc<AdmissionPolicy> {
+        if let Some(policy) = &self.admission_policy_snapshot {
             return policy.clone();
         }
         self.refresh_workflow_policy()
@@ -123,16 +202,15 @@ impl RuntimeKernel {
             })
         };
         let mut cache = self
-            .host()
             .admission_policy
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let previous = cache
             .as_ref()
             .map_or_else(initial, |cached| cached.policy.clone());
-        let stamps = match stamp(&self.global_root())
-            .and_then(|global| stamp(&self.shared_root()).map(|workspace| [global, workspace]))
-        {
+        let stamps = match stamp(&self.base().global_root()).and_then(|global| {
+            stamp(&self.base().shared_root()).map(|workspace| [global, workspace])
+        }) {
             Ok(stamps) => stamps,
             Err(error) => {
                 tracing::warn!(%error, "could not inspect admission configuration; keeping previous policy");
@@ -157,54 +235,10 @@ impl RuntimeKernel {
         policy
     }
 
-    /// The current last-known-good `[workflow.mid_run_steering]` settings,
-    /// refreshed at prompt and gate checkpoints. Steering defaults off.
-    pub fn mid_run_steering(&self) -> MidRunSteeringSettings {
-        self.current_mid_run_steering()
-    }
-
     fn current_mid_run_steering(&self) -> MidRunSteeringSettings {
         // Unlike admission decisions, enablement applies to runs already in
         // flight. Do not pin it to a drain pass's admission snapshot.
         self.refresh_workflow_policy().mid_run_steering
-    }
-
-    /// Whether experiments may enroll new tasks, from the current config rather
-    /// than this runtime's open-time snapshot. Not pinned to a drain pass: an
-    /// operator's disable stops new assignments at the next admission, and a
-    /// long-lived runtime picks up a later enable.
-    pub fn current_experiments_enabled(&self) -> bool {
-        self.refresh_workflow_policy().experiments_enabled
-    }
-
-    /// `workflow.standing_drain.*` from the current config, like
-    /// [`Self::current_experiments_enabled`]: an operator's disable stops the
-    /// keeper at its next tick. Off until a config load succeeds.
-    pub fn current_standing_drain(&self) -> StandingDrainSettings {
-        self.refresh_workflow_policy().standing_drain
-    }
-
-    /// Pin both policies for this pass so all decisions use one config version.
-    pub fn admission_policy_snapshot(&self) -> Self {
-        let mut runtime = self.clone();
-        runtime.host_mut().admission_policy_snapshot = Some(self.current_admission_policy());
-        runtime.host_mut().executor_host_os_snapshot = Some(Arc::new(std::sync::OnceLock::new()));
-        runtime
-    }
-
-    pub fn provider_limit_policy(&self) -> ProviderLimitPolicy {
-        self.current_admission_policy().provider_limit.clone()
-    }
-
-    /// Current last-known-good host settings, or this admission pass's snapshot.
-    pub fn auto_concurrency_settings(&self) -> AutoConcurrencySettings {
-        self.current_admission_policy().auto_concurrency.clone()
-    }
-
-    /// Current last-known-good crew registry, pools and auto-effort policy, or
-    /// this admission pass's snapshot.
-    pub fn admission_crew_settings(&self) -> Arc<AdmissionCrewSettings> {
-        self.current_admission_policy().crew_settings.clone()
     }
 }
 

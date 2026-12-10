@@ -70,7 +70,7 @@ fn each_submission_kind_carries_its_notices() {
             ..Seed::default()
         },
     );
-    let hold = orbit_core::unit::distributed::admission_resource_throttle(&runtime)
+    let hold = orbit_core::unit::distributed::admission_resource_throttle(runtime.host())
         .throttle
         .expect("sustained memory pressure throttles")
         .hold_reason();
@@ -412,7 +412,8 @@ fn tool_receipt_keeps_run_id_when_catalog_unreadable_after_admission() {
     // Break the catalog only after admission committed the run.
     std::fs::write(&catalog_path, "::: not yaml :::\n\t: : :\n").unwrap();
     assert!(
-        orbit_core::app::run::show_job_catalog_entry(&runtime, "workspace_auto_pipeline").is_err(),
+        orbit_core::app::run::show_job_catalog_entry(runtime.host(), "workspace_auto_pipeline")
+            .is_err(),
         "catalog must be unreadable for the receipt rebuild"
     );
 
@@ -466,7 +467,8 @@ fn tool_receipt_reports_notice_only_limit_failure_and_still_succeeds() {
 
     std::fs::write(&catalog_path, "::: not yaml :::\n\t: : :\n").unwrap();
     assert!(
-        orbit_core::app::run::show_job_catalog_entry(&runtime, "workspace_auto_pipeline").is_err(),
+        orbit_core::app::run::show_job_catalog_entry(runtime.host(), "workspace_auto_pipeline")
+            .is_err(),
         "catalog must be unreadable for the receipt rebuild"
     );
 
@@ -520,7 +522,8 @@ fn cli_receipt_reports_recorded_slot_failure_and_still_succeeds() {
 
     std::fs::write(&catalog_path, "::: not yaml :::\n\t: : :\n").unwrap();
     assert!(
-        orbit_core::app::run::show_job_catalog_entry(&runtime, "workspace_auto_pipeline").is_err(),
+        orbit_core::app::run::show_job_catalog_entry(runtime.host(), "workspace_auto_pipeline")
+            .is_err(),
         "catalog must be unreadable for the receipt rebuild"
     );
 

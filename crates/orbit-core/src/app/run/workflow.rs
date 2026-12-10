@@ -103,7 +103,8 @@ fn dispatch(
                 "task_id",
             )?;
             let actor = actor(runtime.base(), agent.as_deref(), model.as_deref());
-            let refresh = crate::app::task::refresh_task_pull_request(runtime, &id, Some(&actor))?;
+            let refresh =
+                crate::app::task::refresh_task_pull_request(runtime.host(), &id, Some(&actor))?;
             serde_json::to_value(refresh).map_err(serialize_error("serialize refresh"))
         }
     }

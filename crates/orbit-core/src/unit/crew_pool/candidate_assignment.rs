@@ -15,9 +15,9 @@ use super::pool::PoolHost;
 use super::purpose::purpose_pool_candidates;
 use super::purpose::task_crew_purpose;
 use super::task_type::{task_type_pool_route, type_pool_candidates};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{CreationCrewAssignment, CrewCandidate};
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::run_input::non_empty;
 
@@ -52,7 +52,7 @@ pub(crate) fn task_crew_source(rt: &Stored, task: &Task) -> Result<Option<CrewSo
 /// deliveries keep their admitted crew and source; a later fresh admission
 /// evaluates the edited classification independently.
 pub(crate) fn rerate_task_crew(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &mut Task,
     complexity: Option<TaskComplexity>,
 ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
@@ -157,7 +157,7 @@ pub(crate) fn rerate_task_crew(
 /// to retry, without falling through to another pool or the default.
 /// `None` also means this workspace can name no crew at all.
 pub(crate) fn creation_crew_assignment(
-    rt: &OrbitRuntime,
+    rt: &Host,
     complexity: Option<TaskComplexity>,
     explicit: Option<&str>,
     tags: &[String],
@@ -290,7 +290,7 @@ fn label_narrowed_os(
 /// providers, or `None` when none remain. Admission re-applies the
 /// filter; the task keeps its pool source.
 fn creation_pool_filtered(
-    rt: &OrbitRuntime,
+    rt: &Host,
     mut candidates: Vec<CrewCandidate>,
 ) -> Option<Vec<CrewCandidate>> {
     let gate = task::provider_limit_gate(rt, chrono::Utc::now());
@@ -301,7 +301,7 @@ fn creation_pool_filtered(
 
 /// A creation-seam pool draw's members, weighed by usage pressure
 /// [ORB-17770] when it applies.
-fn creation_weighted(rt: &OrbitRuntime, mut candidates: Vec<CrewCandidate>) -> Vec<CrewCandidate> {
+fn creation_weighted(rt: &Host, mut candidates: Vec<CrewCandidate>) -> Vec<CrewCandidate> {
     weighted_candidates(
         &mut candidates,
         None,

@@ -31,6 +31,7 @@ use orbit_types::workflow::{DeliveryRefusal, FailureActivityCheckpoint, FailureH
 
 use super::*;
 use crate::app::task;
+use crate::runtime::Host;
 
 impl crate::app::run::TaskPort<'_> {
     /// Whether `task`'s newest `task_pr_pipeline` run is a conclusively stopped
@@ -314,8 +315,8 @@ pub(crate) fn escalated_publication_requeue_record_with(
         history,
         observational,
     )?;
-    require_green_required_checks(rt, &binding)?;
-    let entry = published_owner_requeue_record_with(rt, task, &source_id, observational)?
+    require_green_required_checks(rt.host(), &binding)?;
+    let entry = published_owner_requeue_record_with(rt.host(), task, &source_id, observational)?
         .ok_or_else(|| refuse("the run's publication cannot be preserved"))?;
     Ok((entry, binding))
 }
@@ -356,7 +357,7 @@ fn with_held_source_repair_route(
 /// proves nothing, and a configured check the head never reported is not
 /// green just because the reported ones are.
 fn require_green_required_checks(
-    rt: &OrbitRuntime,
+    rt: &Host,
     binding: &SourceRepairBinding,
 ) -> Result<(), OrbitError> {
     let number = binding
@@ -365,7 +366,7 @@ fn require_green_required_checks(
         .map_err(|_| refuse("published pull request number is not exact"))?;
     let blockers = rt
         .task_pr_forge()
-        .pull_request_blockers(&rt.paths().repo_root, number)
+        .pull_request_blockers(&rt.base().paths().repo_root, number)
         .map_err(|error| refuse(format!("required checks unreadable: {error}")))?
         .ok_or_else(|| {
             refuse(format!(

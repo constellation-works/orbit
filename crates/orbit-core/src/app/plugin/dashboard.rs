@@ -60,7 +60,7 @@ pub struct PanelRead {
 impl PanelRead {
     pub(super) fn new(core: &Core, namespace: String, panel: String) -> Result<Self, OrbitError> {
         let runtime = core.runtime();
-        let refresh_ms = plugin_panel_refresh_ms(runtime, &namespace, &panel)?;
+        let refresh_ms = plugin_panel_refresh_ms(runtime.host(), &namespace, &panel)?;
         Ok(Self {
             runtime: runtime.clone(),
             namespace,
@@ -93,18 +93,20 @@ pub(super) fn toggle(
         ..
     } = toggle;
     let scope = scope?;
-    if !list_plugins(runtime)?
+    if !list_plugins(runtime.host())?
         .iter()
         .any(|plugin| plugin.name == namespace)
     {
         return Ok(None);
     }
     let summary = match (enable, scope) {
-        (true, DashboardScope::Host) => enable_plugin_from_dashboard(runtime, &namespace)?.summary,
-        (true, DashboardScope::Workspace) => {
-            enable_plugin_in_workspace(runtime, &namespace, false)?.summary
+        (true, DashboardScope::Host) => {
+            enable_plugin_from_dashboard(runtime.host(), &namespace)?.summary
         }
-        (false, DashboardScope::Host) => disable_plugin(runtime, &namespace)?,
+        (true, DashboardScope::Workspace) => {
+            enable_plugin_in_workspace(runtime.host(), &namespace, false)?.summary
+        }
+        (false, DashboardScope::Host) => disable_plugin(runtime.host(), &namespace)?,
         (false, DashboardScope::Workspace) => {
             disable_plugin_in_workspace(runtime.stored(), &namespace)?
         }

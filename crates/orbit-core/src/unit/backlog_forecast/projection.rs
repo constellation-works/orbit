@@ -15,11 +15,11 @@ use super::persistence::STORE_INTERVAL_MINUTES;
 use super::review_modes::ReviewMode;
 use super::usage::GAP_BRIDGE_HOURS;
 use super::{assembly, correction, model, outcomes, schedule, simulation};
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 use crate::runtime::host_resource::profile::ProfileSource;
 
 pub(super) struct ForecastProjection<'a> {
-    pub(super) runtime: &'a OrbitRuntime,
+    pub(super) runtime: &'a Host,
     pub(super) options: &'a Options,
     pub(super) loaded: &'a LoadedForecastHistory,
     pub(super) cohorts: &'a ForecastCohorts,

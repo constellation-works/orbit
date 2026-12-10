@@ -91,7 +91,7 @@ impl<'a> Host<'a> {
         revision: &str,
     ) -> Result<String, AutomationError> {
         preparation::fingerprint_with_instructions(
-            self.runtime,
+            self.runtime.host(),
             task,
             revision,
             &|revision| self.instructions(revision),

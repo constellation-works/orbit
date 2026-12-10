@@ -1072,7 +1072,7 @@ fn populate_requires_status_checks(
 
 /// Run lease lifetime maintenance with this runtime's forge.
 pub fn sweep_lease_lifetimes(
-    runtime: &crate::RuntimeKernel,
+    runtime: &crate::Host,
     deadline: std::time::Instant,
 ) -> Result<(), OrbitError> {
     crate::stored::locks::lease::sweep_lease_lifetimes(

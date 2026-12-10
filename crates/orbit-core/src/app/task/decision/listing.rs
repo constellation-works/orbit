@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// The page size of a listing that includes a closed state when the caller
@@ -442,7 +443,7 @@ fn decision_request_not_found(request_id: &str) -> OrbitError {
 /// native platform must not reuse a pilot
 /// request's closed state from another runtime. Bump the version when
 /// changing decision folding semantics across binary versions.
-pub(crate) fn decision_projection_key(rt: &OrbitRuntime) -> String {
+pub(crate) fn decision_projection_key(rt: &Host) -> String {
     let mut tools = rt.allowlist_known_tool_names();
     tools.sort();
     orbit_common::security::release::sha256_hex(
@@ -539,7 +540,7 @@ fn scan_decision_projections(
         Default::default()
     };
     let projection_key = if use_cache {
-        decision_projection_key(rt)
+        decision_projection_key(rt.host())
     } else {
         String::new()
     };

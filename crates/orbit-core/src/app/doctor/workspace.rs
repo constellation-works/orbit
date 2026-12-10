@@ -5,6 +5,7 @@ use super::system::human_bytes;
 use super::*;
 use crate::app::gc;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Store file size above which `orbit doctor` warns without store GC: 1 GiB.
@@ -44,7 +45,7 @@ pub(super) fn doctor_check_worktree_reclaim(runtime: &OrbitRuntime) -> Workspace
 /// The plugin section's source-built rows: each plugin this host built from
 /// source at install time, with its command, consent, profile and artifact
 /// digest, and any drift `orbit plugin doctor` finds in those builds.
-pub(super) fn doctor_check_plugin_builds(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_plugin_builds(runtime: &Host) -> WorkspaceDoctorResult {
     let rows = match crate::app::plugin::plugin_build_doctor(runtime) {
         Ok(rows) => rows,
         Err(error) => {
@@ -181,7 +182,7 @@ pub(super) fn doctor_check_tracked_orbit_files(runtime: &Base) -> WorkspaceDocto
 /// The resolved `workflow.mid_run_steering.*` settings, reported whatever
 /// their value so an operator can see whether runs record steering
 /// watermarks here.
-pub(super) fn doctor_check_mid_run_steering(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_mid_run_steering(runtime: &Host) -> WorkspaceDoctorResult {
     let steering = runtime.mid_run_steering();
     check(
         "mid-run-steering",

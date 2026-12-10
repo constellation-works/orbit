@@ -126,7 +126,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
             },
         ),
     ] {
-        task::mutate_execution_claim(&owner, Some(&landing), id, &mutation).unwrap();
+        task::mutate_execution_claim(owner.host(), Some(&landing), id, &mutation).unwrap();
     }
     ReviewGate::record_handoff_landing(
         &orbit_core::test_support::EngineHost::new(&owner),
@@ -574,7 +574,7 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
             },
         ),
     ] {
-        task::mutate_execution_claim(&broken_owner, Some(&landing), id, &mutation).unwrap();
+        task::mutate_execution_claim(broken_owner.host(), Some(&landing), id, &mutation).unwrap();
     }
     ReviewGate::record_handoff_landing(
         &orbit_core::test_support::EngineHost::new(&broken_owner),

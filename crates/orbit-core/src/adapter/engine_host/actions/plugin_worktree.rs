@@ -25,9 +25,9 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Maximum retry-parent hops followed when a resumed delivery run reuses an
@@ -58,7 +58,7 @@ struct AuthenticatedWorktreeCheckpoint {
 /// Fail-closed (STD-02 §R31, STD-05 §R1/§R6/§R7): every integrity, ownership,
 /// and containment check runs before the plugin backend is invoked.
 pub(super) fn resolve_plugin_delivery_worktree(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     action: &str,
     config: &Value,
     input: &Value,
@@ -458,14 +458,14 @@ fn parse_singleton_task_ids_array(
 }
 
 fn resolve_job_activities(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     action: &str,
     job_spec: &mut JobV2,
 ) -> Result<(), DispatchError> {
     let catalog = runtime.v2_activity_catalog().map_err(|error| {
         DispatchError::action_failed(action, format!("load activity catalog: {error}"))
     })?;
-    let scripts = runtime.v2_script_catalog().map_err(|error| {
+    let scripts = runtime.base().v2_script_catalog().map_err(|error| {
         DispatchError::action_failed(action, format!("load script catalog: {error}"))
     })?;
     orbit_engine::resolve_job_catalog_refs_with_scripts_for_execution(job_spec, &catalog, &scripts)

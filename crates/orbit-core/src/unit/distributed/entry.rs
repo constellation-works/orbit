@@ -4,9 +4,9 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::workflow::{JobRunState, ResourceThrottle};
 
-use crate::OrbitRuntime;
 use crate::app::run::{DrainEntryPoint, PULL_DRAIN_JOB};
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::ScheduledShutdown;
@@ -122,18 +122,18 @@ impl DrainEntryAdmission {
 /// with a warning. None may bypass the claim ledger or serve owner
 /// coordination from a replica.
 pub fn drain_entry_admission(
-    rt: &OrbitRuntime,
+    rt: &Host,
     entry_point: DrainEntryPoint,
     task_ids: &[String],
 ) -> Result<DrainEntryAdmission, OrbitError> {
     // Preserve the store error boundary before deciding any admission refusal.
-    let _ = rt.stores().jobs().drain_leaf_occupancy()?;
+    let _ = rt.stored().stores().jobs().drain_leaf_occupancy()?;
     let mut decision = DrainEntryAdmission {
         host_shutdown: rt.scheduled_host_shutdown(),
         resource_throttle: None,
         refusal: None,
     };
-    if let Some(owner_machine_id) = rt.role().replica_owner() {
+    if let Some(owner_machine_id) = rt.base().role().replica_owner() {
         decision.refusal = Some(DrainEntryRefusal::Replica {
             owner_machine_id: owner_machine_id.to_string(),
         });
@@ -157,11 +157,9 @@ pub fn drain_entry_admission(
             return Ok(decision);
         }
     }
-    if let Some(shutdown) = decision
-        .host_shutdown
-        .as_ref()
-        .filter(|shutdown| shutdown.holds_admission(Utc::now(), rt.host_shutdown_hold_minutes()))
-    {
+    if let Some(shutdown) = decision.host_shutdown.as_ref().filter(|shutdown| {
+        shutdown.holds_admission(Utc::now(), rt.base().host_shutdown_hold_minutes())
+    }) {
         tracing::warn!(
             target: "orbit.core.host_signal",
             entry_point = entry_point.label(),
@@ -218,9 +216,9 @@ pub fn preflight_git_protection(rt: &Stored) -> Result<(), OrbitError> {
 /// Host pressure as admission sees it: a fresh sample evaluated against
 /// recent host-wide history, or the throttle a live auto or pull drain
 /// recorded on its latest pass. Disabled settings report nothing.
-pub fn admission_resource_throttle(rt: &OrbitRuntime) -> ResourceAdmission {
+pub fn admission_resource_throttle(rt: &Host) -> ResourceAdmission {
     let mut admission = rt.resource_admission();
-    if admission.throttle.is_none() && rt.settings().resource_throttle().enabled {
+    if admission.throttle.is_none() && rt.base().settings().resource_throttle().enabled {
         admission.throttle = live_drain_resource_throttle(rt.stored());
     }
     admission

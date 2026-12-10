@@ -193,7 +193,7 @@ pub(super) fn execute(
     let (mut input, mut redaction_report) =
         super::artifact_redaction::sanitize_tool_input(action, input)?;
     let resident_response = super::artifact_redaction::ResidentResponse::for_call(
-        resident::BlindSeats(runtime),
+        resident::BlindSeats(runtime.host()),
         task_scope.run_id.as_deref(),
         brokered_resident,
         action,

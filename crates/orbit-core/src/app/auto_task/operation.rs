@@ -141,7 +141,7 @@ fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
         .optional_bool("include_inactive_plugins")?
         .unwrap_or(false);
     let array = super::listing::auto_task_listing_state(
-        runtime,
+        runtime.host(),
         include_inactive_plugins,
         chrono::Utc::now(),
     )?
@@ -161,7 +161,7 @@ fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
     let name = input.required_string("name")?;
     let definition = existing_definition(runtime.base(), &name)?;
     // A definition listings hide still resolves here, marked inactive.
-    let listed = super::scheduler::listed_auto_task(runtime, definition);
+    let listed = super::scheduler::listed_auto_task(runtime.host(), definition);
     let mut value = projection::auto_task_definition_document(
         &listed,
         crate::app::automation::auto_task_enabled(runtime.base(), &listed.definition),
@@ -200,7 +200,7 @@ fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
     {
         value["crew_overridden"] = json!(note);
     }
-    if let Some(condition) = projection::auto_task_condition_document(runtime, &definition) {
+    if let Some(condition) = projection::auto_task_condition_document(runtime.host(), &definition) {
         value["condition"] = condition;
     }
     if matches!(definition.schedule, AutoTaskSchedule::Deliveries { .. }) {

@@ -272,12 +272,12 @@ pub(crate) fn run_deferred_approval_effects(rt: &OrbitRuntime, effects: Deferred
     match task.status {
         TaskStatus::Done => {
             task::record_resolves_side_effects(rt, previous, &task);
-            task::close_task_prs_after_transition(rt, previous, &task, note.as_deref());
+            task::close_task_prs_after_transition(rt.host(), previous, &task, note.as_deref());
         }
         TaskStatus::Rejected => {
             crate::app::port::TaskNotice(rt.stored())
                 .close_resident_status_line_for_ended_mandate(task.id.as_str());
-            task::close_task_prs_after_transition(rt, previous, &task, note.as_deref());
+            task::close_task_prs_after_transition(rt.host(), previous, &task, note.as_deref());
         }
         _ => {}
     }

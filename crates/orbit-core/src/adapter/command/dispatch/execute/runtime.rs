@@ -29,6 +29,7 @@ use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::is_notice_mutation;
 #[cfg(unix)]
 use crate::app::resident;
+use crate::runtime::Host;
 use crate::runtime::tool_exec::{CapabilityEnforcement, populate_filesystem_policy_context};
 
 /// One tool command as its caller makes it: the tool, its input, the
@@ -186,7 +187,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
             }
             Err(error) => {
                 return execute_tool_dispatch_with(
-                    rt,
+                    rt.host(),
                     env,
                     name,
                     input,
@@ -225,7 +226,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
             orbit_tools::plugin::HostRouteOutcome::Unanswered(error) => error,
         };
         return execute_tool_dispatch_with(
-            rt,
+            rt.host(),
             env,
             name,
             input,
@@ -325,7 +326,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
             }
             Err(crate::runtime::plugin::broker::ForwardCallError::CallerAudit(error)) => {
                 return execute_tool_dispatch_with(
-                    rt,
+                    rt.host(),
                     env,
                     name,
                     input,
@@ -380,7 +381,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
     }
     let audit_session_context = session_context.clone();
     execute_tool_dispatch_with(
-        rt,
+        rt.host(),
         env,
         name,
         input,
@@ -398,7 +399,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                 crate::runtime::plugin::broker::refuse_unbrokered_call(&rt.global_root(), name)?;
             }
             crate::adapter::command::ensure_tool_agent_facing_with_context(
-                rt,
+                rt.host(),
                 name,
                 &tool_suggestion_context(env, entry_point, session_context.clone()),
             )?;
@@ -519,7 +520,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
 /// lives outside the runtime registry. Policy checks belong inside
 /// `dispatch` so a rejection is captured by the resulting audit row.
 pub fn execute_in_process_tool_dispatch<F>(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
     input: Value,
     entry_point: ToolEntryPoint,
@@ -529,7 +530,7 @@ pub fn execute_in_process_tool_dispatch<F>(
 where
     F: FnOnce(Value) -> Result<Value, OrbitError>,
 {
-    let env = rt.execution_env_policy().process_env();
+    let env = rt.base().execution_env_policy().process_env();
     execute_tool_dispatch_with(
         rt,
         env,
@@ -551,7 +552,7 @@ where
 /// recording it under `brokered` instead of this process's context.
 /// Policy checks belong inside `dispatch` so a refusal lands on the row.
 pub(in crate::adapter::command::dispatch) fn execute_brokered_dispatch<F>(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
     input: Value,
     entry_point: ToolEntryPoint,
@@ -562,7 +563,7 @@ pub(in crate::adapter::command::dispatch) fn execute_brokered_dispatch<F>(
 where
     F: FnOnce(Value) -> Result<Value, OrbitError>,
 {
-    let env = rt.execution_env_policy().process_env();
+    let env = rt.base().execution_env_policy().process_env();
     execute_tool_dispatch_with(
         rt,
         env,
@@ -581,7 +582,7 @@ where
 }
 
 fn execute_tool_dispatch_with<F>(
-    rt: &OrbitRuntime,
+    rt: &Host,
     env: &Env,
     name: &str,
     input: Value,
@@ -608,7 +609,7 @@ where
             .session_context
             .as_ref()
             .and_then(|session| session.orchestrator.as_deref())
-            .and_then(|name| orbit_types::identity::find_crew(name, rt.settings().crews()))
+            .and_then(|name| orbit_types::identity::find_crew(name, rt.base().settings().crews()))
             .map(|crew| crew.assignment.model)
             .filter(|model| !model.trim().is_empty());
     }
@@ -621,13 +622,16 @@ where
             plugin,
         },
         audit,
-        |params, invocation| rt.record_audit_event_with_invocation(params, invocation),
+        |params, invocation| {
+            rt.stored()
+                .record_audit_event_with_invocation(params, invocation)
+        },
         |input| {
             let result = (|| {
                 enforce_plugin_callback_allowlist(
                     env,
-                    &rt.global_root(),
-                    rt.stores().host_store(),
+                    &rt.base().global_root(),
+                    rt.stored().stores().host_store(),
                     name,
                 )?;
                 dispatch(input)

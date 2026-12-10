@@ -187,7 +187,7 @@ fn install_with_files(
     )
     .unwrap();
     plugin::add_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().unwrap(),
         &PluginAddOptions {
             force,
@@ -196,7 +196,7 @@ fn install_with_files(
     )
     .unwrap();
     plugin::enable_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         namespace,
         &PluginEnableOptions {
             grants: vec!["unsandboxed".into()],
@@ -275,7 +275,7 @@ fn served_page(server: &Server, path: &str) -> ServedPage {
 /// `index.html` and `plain.js` as installed. A kit-only reinstall must leave
 /// both bytes alone, so the bundle digest stays put.
 fn installed_plain_files(fixture: &Fixture, namespace: &str) -> (Vec<u8>, Vec<u8>) {
-    let installed = plugin::show_plugin(&fixture.runtime, namespace).unwrap();
+    let installed = plugin::show_plugin(fixture.runtime.host(), namespace).unwrap();
     let root = Path::new(&installed.install_path).join("web/plain");
     (
         fs::read(root.join("index.html")).unwrap(),
@@ -547,7 +547,7 @@ fn a_page_is_one_document_under_its_frame_policy_and_only_while_active() {
             drop(server);
 
             // A page file edited after install fails its digest check.
-            let installed = plugin::show_plugin(&fixture.runtime, "pages").unwrap();
+            let installed = plugin::show_plugin(fixture.runtime.host(), "pages").unwrap();
             fs::write(
                 Path::new(&installed.install_path).join("web/overview/app.js"),
                 "window.tampered = 1;",
@@ -1036,7 +1036,7 @@ fn the_parts_route_returns_an_active_pages_parts_in_manifest_order() {
             drop(server);
 
             // Inactive: a page file edited after install fails its digest.
-            let installed = plugin::show_plugin(&fixture.runtime, "pages").unwrap();
+            let installed = plugin::show_plugin(fixture.runtime.host(), "pages").unwrap();
             let app = Path::new(&installed.install_path).join("web/overview/app.js");
             fs::write(&app, "window.tampered = 1;").unwrap();
             let server = fixture.server(false);

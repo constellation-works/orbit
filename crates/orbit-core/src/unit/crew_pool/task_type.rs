@@ -15,8 +15,8 @@ use orbit_types::task::{CrewSource, Task, TaskComplexity};
 use super::candidate::pool_member_candidates;
 use super::candidate_assignment::task_crew_source;
 use super::pool::PoolHost;
-use crate::OrbitRuntime;
 use crate::app::task::CrewCandidate;
+use crate::runtime::Host;
 
 /// The type pool a task routes to: its classified type and its tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +39,7 @@ impl TypePoolRoute {
 /// draws from, or `None` when it is unassessed, classifies as `other`, or
 /// its type has no pool for that tier.
 pub(crate) fn task_type_pool_route(
-    rt: &OrbitRuntime,
+    rt: &Host,
     complexity: Option<TaskComplexity>,
     tags: &[String],
     context_files: &[String],
@@ -67,7 +67,7 @@ pub(crate) fn task_type_pool_route(
 /// `host` selects the filter, as for the complexity pools.
 /// `None` when the pool is unset, or wholly disabled or excluded.
 pub(crate) fn type_pool_candidates(
-    rt: &OrbitRuntime,
+    rt: &Host,
     route: &TypePoolRoute,
     host: PoolHost<'_>,
 ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
@@ -87,7 +87,7 @@ pub(crate) fn type_pool_candidates(
 /// `type:<type>/<tier>` and that pool still has drawable members. A hold
 /// or a usage limit retries this pool before the complexity pool.
 pub(crate) fn type_assignment_candidates(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
 ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
     let Some(source) = task_crew_source(rt.stored(), task)? else {

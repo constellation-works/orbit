@@ -74,7 +74,7 @@ fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
         sha256: sha256_hex(&artifact.content),
     }];
     task::mutate_execution_claim(
-        owner,
+        owner.host(),
         Some(&context),
         "flaky-log",
         &ClaimMutation::Evidence(ClaimEvidence {

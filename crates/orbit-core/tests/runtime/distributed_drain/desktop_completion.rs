@@ -604,7 +604,7 @@ impl Delivery {
             base_commit: "c".repeat(40),
         };
         orbit_core::app::review::revoke_handoff_as_operator(
-            &self.owner,
+            self.owner.host(),
             &self.handoff_id,
             &expected,
             "operator",

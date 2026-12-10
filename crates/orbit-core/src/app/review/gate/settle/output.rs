@@ -16,6 +16,7 @@ use crate::app::review::gate::context::GateContext;
 use crate::app::review::gate::judgement::review_fixes_section;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// The settlement of a gate that did not apply, for `reason`.
@@ -41,7 +42,7 @@ pub(super) fn not_required(reason: Option<String>) -> Value {
 /// for no decision, so its refusal omits the pending-decision marker that
 /// would hold the run for one.
 pub(super) fn candidate_standing(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     context: &GateContext,
     admitted: &ReviewGateAdmitted,
 ) -> String {

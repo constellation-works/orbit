@@ -204,7 +204,7 @@ fn a_claimed_leaf_records_steering_on_its_owner_and_settlement_keeps_it() {
     // whose host went away. The watermark survives, and the leaf, whose
     // claim the owner no longer runs, certifies nothing.
     task::mutate_execution_claim(
-        &owner,
+        owner.host(),
         Some(&second.worker),
         "release",
         &ClaimMutation::Release(ClaimEvidence {

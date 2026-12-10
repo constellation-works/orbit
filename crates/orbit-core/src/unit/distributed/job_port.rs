@@ -23,7 +23,7 @@ impl JobDrainPort for JobPort<'_> {
         entry_point: DrainEntryPoint,
         task_ids: &[String],
     ) -> Result<(), OrbitError> {
-        super::entry::drain_entry_admission(self.0, entry_point, task_ids)?
+        super::entry::drain_entry_admission(self.0.host(), entry_point, task_ids)?
             .into_result()
             .map(|_| ())
     }
@@ -33,7 +33,7 @@ impl JobDrainPort for JobPort<'_> {
     }
 
     fn admission_throttle(&self) -> Option<ResourceThrottle> {
-        super::entry::admission_resource_throttle(self.0).throttle
+        super::entry::admission_resource_throttle(self.0.host()).throttle
     }
 
     fn drain_claimed_leaves(

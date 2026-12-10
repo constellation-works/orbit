@@ -96,7 +96,7 @@ fn an_ungranted_plugin_call_is_audited_as_denied_with_plugin_provenance() {
     let fixture = PluginFixture::new();
     let source = fixture.write_plugin(PluginSpecFixture::new("demo", "demo").requesting_fs_write());
     install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().expect("utf8 path"),
         &PluginAddOptions {
             digest: None,
@@ -153,7 +153,7 @@ fn add_from_a_git_source_excludes_the_clone_metadata() {
     let fixture = PluginFixture::new();
 
     let summary = install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         "git+https://example.test/demo.git",
         &PluginAddOptions::default(),
     )
@@ -275,7 +275,7 @@ fn install_enabled(fixture: &PluginFixture, name: &str, version: &str, dir: &str
     spec.permissions = Some(&block);
     let source = fixture.write_plugin(spec);
     install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         source.to_str().expect("utf8 path"),
         &PluginAddOptions {
             enable: true,
@@ -300,7 +300,7 @@ fn upgrade_enabled(
     spec.permissions = Some(&block);
     let source = fixture.write_plugin(spec);
     upgrade_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         name,
         Some(source.to_str().expect("utf8 path")),
         &PluginUpgradeOptions::default(),
@@ -340,7 +340,7 @@ fn exact_file_upgrade_requires_reconsent_for_a_new_destination_and_binds_the_dig
     };
     let v1 = source("1.0.0", "exact-v1", &first);
     let initial = install_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         v1.to_str().unwrap(),
         &PluginAddOptions {
             enable: true,
@@ -352,7 +352,7 @@ fn exact_file_upgrade_requires_reconsent_for_a_new_destination_and_binds_the_dig
     assert_eq!(initial.status, PluginStatus::Active);
     let v2 = source("1.0.1", "exact-v2", &first);
     let same = upgrade_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         "exact",
         Some(v2.to_str().unwrap()),
         &PluginUpgradeOptions::default(),
@@ -366,7 +366,7 @@ fn exact_file_upgrade_requires_reconsent_for_a_new_destination_and_binds_the_dig
     assert_ne!(initial.manifest_digest, same.summary.manifest_digest);
     let v3 = source("1.0.2", "exact-v3", &second);
     let changed = upgrade_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         "exact",
         Some(v3.to_str().unwrap()),
         &PluginUpgradeOptions::default(),
@@ -392,7 +392,7 @@ fn exact_file_upgrade_requires_reconsent_for_a_new_destination_and_binds_the_dig
     );
 
     orbit_core::app::plugin::enable_plugin(
-        &fixture.runtime,
+        fixture.runtime.host(),
         "exact",
         &orbit_core::app::plugin::PluginEnableOptions {
             grants: vec!["fs".into()],
@@ -407,7 +407,7 @@ fn exact_file_upgrade_requires_reconsent_for_a_new_destination_and_binds_the_dig
     let body = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(&manifest, body.replace("write_files:", "read:")).unwrap();
     let runtime = fixture.reopen();
-    let shown = orbit_core::app::plugin::show_plugin(&runtime, "exact").unwrap();
+    let shown = orbit_core::app::plugin::show_plugin(runtime.host(), "exact").unwrap();
     assert_eq!(shown.status, PluginStatus::Inactive);
     assert!(
         shown

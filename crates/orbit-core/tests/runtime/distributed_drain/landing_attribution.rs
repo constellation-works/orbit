@@ -54,7 +54,7 @@ fn complete_landing(pair: &Pair) -> String {
         light_delivery: Vec::new(),
     });
     task::mutate_execution_claim(
-        owner,
+        owner.host(),
         Some(&context),
         "approve-landing",
         &ClaimMutation::ApproveHandoff {
@@ -64,7 +64,7 @@ fn complete_landing(pair: &Pair) -> String {
     )
     .unwrap();
     task::mutate_execution_claim(
-        owner,
+        owner.host(),
         Some(&context),
         "dispatch-landing",
         &ClaimMutation::DispatchLanding {

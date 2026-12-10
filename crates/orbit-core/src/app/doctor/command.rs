@@ -44,9 +44,11 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         doctor_check_pull_settlements(probe.runtime.stored())
     }),
     DoctorProbe::one("pull-protocol", |probe| {
-        doctor_check_pull_protocol(probe.runtime)
+        doctor_check_pull_protocol(probe.runtime.host())
     }),
-    DoctorProbe::one("pull-gates", |probe| doctor_check_pull_gates(probe.runtime)),
+    DoctorProbe::one("pull-gates", |probe| {
+        doctor_check_pull_gates(probe.runtime.host())
+    }),
     DoctorProbe::one("task-reservations", |probe| {
         doctor_check_task_reservations(probe.runtime.stored())
     }),
@@ -72,7 +74,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         doctor_check_forge_remote(probe.runtime.base())
     }),
     DoctorProbe::one("host-shutdown", |probe| {
-        doctor_check_host_shutdown(probe.runtime)
+        doctor_check_host_shutdown(probe.runtime.host())
     }),
     DoctorProbe::one("env-pass", |probe| {
         doctor_check_env_pass(probe.runtime, probe.env, probe.host)
@@ -84,7 +86,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         doctor_check_validation_env(probe.runtime.base())
     }),
     DoctorProbe::one("mid-run-steering", |probe| {
-        doctor_check_mid_run_steering(probe.runtime)
+        doctor_check_mid_run_steering(probe.runtime.host())
     }),
     DoctorProbe::one("pilot-notes", |probe| {
         const CHECK: &str = "pilot-notes";
@@ -161,7 +163,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         doctor_check_tracked_orbit_files(probe.runtime.base())
     }),
     DoctorProbe::one("plugin-builds", |probe| {
-        doctor_check_plugin_builds(probe.runtime)
+        doctor_check_plugin_builds(probe.runtime.host())
     }),
     DoctorProbe::one("store-retention", |probe| {
         doctor_check_store_retention(probe.runtime.stored())
@@ -176,7 +178,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     })
     .slow(),
     DoctorProbe::many("artifacts", |probe| {
-        doctor_check_definition_artifacts(probe.runtime)
+        doctor_check_definition_artifacts(probe.runtime.host())
     }),
     DoctorProbe::many("seeding-policy", |probe| {
         super::seeding::doctor_check_seeding_policy(probe.runtime.base())

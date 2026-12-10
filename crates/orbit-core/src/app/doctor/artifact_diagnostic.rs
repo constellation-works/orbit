@@ -17,7 +17,6 @@ use super::artifact::{
     ArtifactCondition, ArtifactFinding, ArtifactHealth, ArtifactKind, ArtifactProvenance,
     ManagedCatalog, catalog_auto_task_base_branch, init_command, provenance, read_artifact,
 };
-use crate::OrbitRuntime;
 use crate::app::auto_task::collect_auto_tasks;
 use crate::app::auto_task::{
     StaleAutoTaskContract, bundled_run_failure_definition, classify_bundled_file,
@@ -26,6 +25,7 @@ use crate::app::auto_task::{
 use crate::app::routine::RETIRED_ROUTINE_FILES;
 use crate::app::routine::{ShippedShape, shipped_shape_of};
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetOutcome, ManagedAssetReconcileMode,
     load_managed_asset_manifest, reconcile_managed_assets_in_mode, resolve_confined_asset_path,
@@ -212,7 +212,7 @@ pub(super) fn diagnose_workspace_catalog_copies(
     }
 }
 
-pub(super) fn diagnose_catalog(runtime: &OrbitRuntime, catalog: &ManagedCatalog) -> ArtifactHealth {
+pub(super) fn diagnose_catalog(runtime: &Host, catalog: &ManagedCatalog) -> ArtifactHealth {
     let kind = catalog.kind;
     let mut findings = Vec::new();
 
@@ -705,7 +705,7 @@ fn is_primary_shipped_asset(kind: ArtifactKind, name: &str) -> bool {
 }
 
 fn finish_catalog_health(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     catalog: &ManagedCatalog,
     mut findings: Vec<ArtifactFinding>,
     tracked: &BTreeMap<String, String>,
@@ -779,7 +779,7 @@ fn finish_catalog_health(
 /// Load every artifact of one kind through its real loader, returning
 /// `(inspected count, failures)`. Using the production loader is the point:
 /// doctor must report exactly what dispatch would find, not a parallel parse.
-fn collect_faults(runtime: &OrbitRuntime, catalog: &ManagedCatalog) -> (usize, Vec<LoadFault>) {
+fn collect_faults(runtime: &Host, catalog: &ManagedCatalog) -> (usize, Vec<LoadFault>) {
     if catalog.kind == ArtifactKind::Activity {
         let (scanned, faults) = collect_activity_catalog_faults(runtime);
         return (scanned, faults.into_iter().map(LoadFault::from).collect());
@@ -828,7 +828,10 @@ fn collect_faults(runtime: &OrbitRuntime, catalog: &ManagedCatalog) -> (usize, V
     if catalog.kind == ArtifactKind::AutoTask {
         // The auto-task loader owns rules beyond parsing (the file stem must
         // equal the definition name), so reuse it wholesale.
-        let root = catalog.dir.parent().unwrap_or(&runtime.paths().local_dir);
+        let root = catalog
+            .dir
+            .parent()
+            .unwrap_or(&runtime.base().paths().local_dir);
         let collection = collect_auto_tasks(root);
         let scanned = collection.definitions.len() + collection.errors.len();
         for error in collection.errors {

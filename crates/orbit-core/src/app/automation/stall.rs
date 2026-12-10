@@ -32,7 +32,7 @@ use std::fmt::Write as _;
 use std::ops::ControlFlow;
 
 use super::consumer_states;
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Tag every automation stall record carries.
@@ -62,7 +62,7 @@ impl StalledConsumer {
 /// already filed for the same divergence. Answers with the record's id so the
 /// eventual recovery or reset can link it.
 pub(super) fn report(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     report: &StallReport<'_>,
 ) -> Result<Option<String>, OrbitError> {
     let key = dedupe_key(report)?;
@@ -92,7 +92,7 @@ pub(super) fn report(
 /// Nothing is stalled and no operator is asked for anything: the record
 /// exists so an edit that changed the consumer's identity is not invisible.
 pub(super) fn report_adoption(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     report: &AdoptionReport<'_>,
 ) -> Result<Option<String>, OrbitError> {
     let key = FrictionDedupeKey::new(format!(
@@ -142,7 +142,7 @@ pub(super) fn report_adoption(
 
 /// Find the friction matching `key`, or insert one with that key.
 fn file(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     key: &FrictionDedupeKey,
     title: String,
     body: String,

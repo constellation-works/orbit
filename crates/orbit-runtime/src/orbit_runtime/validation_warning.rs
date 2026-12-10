@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use super::RuntimeKernel;
+use crate::base::Base;
 
 #[derive(Deserialize, Serialize)]
 struct CachedWarning {
@@ -15,6 +16,12 @@ struct CachedWarning {
 }
 
 impl RuntimeKernel {
+    pub fn readiness_validation_env_warning(&self) -> Option<String> {
+        self.base().readiness_validation_env_warning()
+    }
+}
+
+impl Base {
     /// Readiness polls and fresh CLI processes share only the warning, never
     /// an environment used to execute validation. A missing, expired or
     /// unwritable cache simply uses the regular resolver.

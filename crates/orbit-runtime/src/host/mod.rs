@@ -156,16 +156,4 @@ impl Host {
     pub(crate) fn stored_mut(&mut self) -> &mut Stored {
         &mut self.stored
     }
-
-    pub(crate) fn registry(&self) -> &ToolRegistry {
-        self.execution.registry.as_ref()
-    }
-
-    pub(crate) fn skill_catalog(&self) -> &FileStore<SkillDirs> {
-        &self.execution.skill_catalog
-    }
-
-    pub(crate) fn plugin_load(&self) -> &PluginHostLoad {
-        &self.execution.plugins
-    }
 }

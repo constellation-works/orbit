@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
 use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Host;
 
 /// One declared panel, as the API reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,7 +114,7 @@ pub fn read_plugin_panel(
     namespace: &str,
     panel_id: &str,
 ) -> Result<Value, OrbitError> {
-    let (plugin, panel) = plugin_panel(runtime, namespace, panel_id)?;
+    let (plugin, panel) = plugin_panel(runtime.host(), namespace, panel_id)?;
     let verb = panel.source_verb().ok_or_else(|| {
         OrbitError::InvalidInput(format!(
             "panel '{panel_id}' of plugin '{namespace}' has no `tool:<verb>` source"
@@ -158,7 +159,7 @@ pub fn read_plugin_panel(
 
 /// Effective cache window for one declared panel.
 pub fn plugin_panel_refresh_ms(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     namespace: &str,
     panel_id: &str,
 ) -> Result<u64, OrbitError> {
@@ -167,7 +168,7 @@ pub fn plugin_panel_refresh_ms(
 }
 
 fn plugin_panel<'a>(
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Host,
     namespace: &str,
     panel_id: &str,
 ) -> Result<(&'a LoadedPlugin, &'a PluginWebPanel), OrbitError> {

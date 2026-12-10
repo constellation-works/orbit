@@ -28,6 +28,7 @@ use crate::app::task::pilot::{
     PilotRequestMode, TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmitError,
     pilot_assessable_status,
 };
+use crate::runtime::Host;
 
 /// Bound on the live pilot runs scanned for one task; non-terminal runs are
 /// always among the newest rows.
@@ -364,7 +365,7 @@ fn check_task_pilot_request(
             TaskPilotRefusal::DeliveryRunning { task_id, run_id },
         ));
     }
-    crate::app::run::show_job_catalog_entry(rt, TASK_PILOT_PIPELINE_JOB)?;
+    crate::app::run::show_job_catalog_entry(rt.host(), TASK_PILOT_PIPELINE_JOB)?;
     Ok(())
 }
 
@@ -410,7 +411,7 @@ fn live_pilot_run_for_task(rt: &OrbitRuntime, task_id: &str) -> Result<Option<St
 /// to execution, which still refuses invalid string `task_ids` if that
 /// guard becomes true.
 pub(crate) fn validate_pilot_string_task_ids_input(
-    rt: &OrbitRuntime,
+    rt: &Host,
     job_name: &str,
     spec: &JobV2,
     input: &Value,
@@ -435,7 +436,7 @@ pub(crate) fn validate_pilot_string_task_ids_input(
 }
 
 fn first_step_forwarding_task_ids_to_pilot(
-    rt: &OrbitRuntime,
+    rt: &Host,
     spec: &JobV2,
     steps: &[JobV2Step],
     input: &Value,

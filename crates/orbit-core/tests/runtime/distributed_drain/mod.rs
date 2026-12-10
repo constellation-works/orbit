@@ -303,7 +303,7 @@ impl Wire {
                 })
                 .collect();
             task::mutate_execution_claim(
-                &self.owner,
+                self.owner.host(),
                 Some(&context),
                 "validation-logs",
                 &ClaimMutation::Evidence(ClaimEvidence {

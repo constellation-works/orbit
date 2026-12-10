@@ -380,10 +380,8 @@ impl RuntimeKernel {
         self.stored().record_provider_usage_reading(observations)
     }
 
-    /// [ORB-14695] The latest provider usage limit per provider account,
-    /// scope and window this host observed, newest first.
     pub fn provider_limits(&self) -> Result<Vec<ProviderLimitObservation>, OrbitError> {
-        self.stored().stores().host.read()?.provider_limit().list()
+        self.stored().provider_limits()
     }
 
     /// [ORB-16379] Records a crew this host's provider was unavailable for,
@@ -406,10 +404,6 @@ impl RuntimeKernel {
         self.stored().provider_crew_outages(now)
     }
 
-    /// [ORB-14699] The provider account's invocations since `since`, oldest
-    /// first, across this host; `provider_names` are the names the provider
-    /// goes by, and `account` the crew account, `None` for the default login
-    /// [ORB-17288].
     pub fn provider_ledger_entries(
         &self,
         provider_names: &[String],
@@ -417,11 +411,7 @@ impl RuntimeKernel {
         since: DateTime<Utc>,
     ) -> Result<Vec<ProviderLedgerEntry>, OrbitError> {
         self.stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .list_provider_ledger_entries(provider_names, account, since)
+            .provider_ledger_entries(provider_names, account, since)
     }
 
     pub fn task_token_totals(
@@ -649,6 +639,29 @@ impl Stored {
                 duration_ms: fact.duration_ms,
             })
             .collect())
+    }
+
+    /// [ORB-14695] The latest provider usage limit per provider account,
+    /// scope and window this host observed, newest first.
+    pub fn provider_limits(&self) -> Result<Vec<ProviderLimitObservation>, OrbitError> {
+        self.stores().host.read()?.provider_limit().list()
+    }
+
+    /// [ORB-14699] The provider account's invocations since `since`, oldest
+    /// first, across this host; `provider_names` are the names the provider
+    /// goes by, and `account` the crew account, `None` for the default login
+    /// [ORB-17288].
+    pub fn provider_ledger_entries(
+        &self,
+        provider_names: &[String],
+        account: Option<&str>,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<ProviderLedgerEntry>, OrbitError> {
+        self.stores()
+            .host
+            .read()?
+            .invocation()
+            .list_provider_ledger_entries(provider_names, account, since)
     }
 }
 

@@ -294,7 +294,7 @@ impl AdmittedHandoffLanding<'_> {
         });
         if let (Ok(()), Some((previous, updated))) = (&written, &completed) {
             task::record_resolves_side_effects(rt, *previous, updated);
-            task::close_task_prs_after_transition(rt, *previous, updated, Some(&note));
+            task::close_task_prs_after_transition(rt.host(), *previous, updated, Some(&note));
             return Ok(());
         }
         // The merge happened; a concurrent change refused the answer's own

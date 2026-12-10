@@ -176,7 +176,7 @@ pub(crate) fn install_auto_crew_admission(
             // Config-sourced pools are read again at each admission, so
             // this run's input records the pools its admission used.
             input[POOLS_KEY] = json!(refresh_auto_crew_pools(
-                &snapshot,
+                snapshot.host(),
                 pools_from_input(&parent)?
             ));
             // Keep separately explicit constraints authoritative through every child.
@@ -209,7 +209,7 @@ pub(crate) fn install_auto_crew_admission(
         // admission, so siblings stay independent.
         None => {
             crate::app::port::JobExperiment(&snapshot).install_job_experiment_capture(input)?;
-            input[POOLS_KEY] = json!(capture_auto_crew_pools(&snapshot, input)?);
+            input[POOLS_KEY] = json!(capture_auto_crew_pools(snapshot.host(), input)?);
             let Some(task_id) = auto_task_id(input).map(ToOwned::to_owned) else {
                 return Ok(None);
             };
@@ -261,7 +261,7 @@ pub(crate) fn enforce_admitted_crew_allowlist(
     origin: &str,
 ) -> Result<(), OrbitError> {
     let snapshot = crate::runtime::admission_policy_snapshot(rt);
-    let pools = auto_crew_pools_for_input(&snapshot, input)?;
+    let pools = auto_crew_pools_for_input(snapshot.host(), input)?;
     let explicit = input
         .get("crew")
         .and_then(Value::as_str)
@@ -300,7 +300,7 @@ pub(crate) fn capture_task_crew_selection(
     task: &Task,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
 ) -> Result<AdmissionTaskWrites, OrbitError> {
-    let pools = refresh_auto_crew_pools(rt, pools_from_input(input)?);
+    let pools = refresh_auto_crew_pools(rt.host(), pools_from_input(input)?);
     if !pools.is_empty() {
         input[POOLS_KEY] = json!(pools);
     }
@@ -326,16 +326,17 @@ pub(crate) fn capture_task_crew_selection(
         && let Some(pool) = &experiment_pool
     {
         let (members, _) =
-            pool_member_candidates(rt, &pool.entries, &pool.source, PoolHost::Executing)?
+            pool_member_candidates(rt.host(), &pool.entries, &pool.source, PoolHost::Executing)?
                 .ok_or_else(|| {
                     OrbitError::PolicyDenied(format!("{} has no runnable crew", pool.source))
                 })?;
-        let mut members = reresolve_auto_candidates(rt, members, &task_auto_effort_subject(task))?;
+        let mut members =
+            reresolve_auto_candidates(rt.host(), members, &task_auto_effort_subject(task))?;
         weighted_candidates(
             &mut members,
             allowlist.as_ref(),
             &rt.provider_limit_policy().usage_pressure,
-            || task::usage_pressure_read(rt, chrono::Utc::now()),
+            || task::usage_pressure_read(rt.host(), chrono::Utc::now()),
         );
         let members = permitted_candidates(members, &pool.source, allowlist.as_ref())?;
         Some(
@@ -363,7 +364,7 @@ pub(crate) fn capture_task_crew_selection(
             &mut crews,
             allowlist.as_ref(),
             &rt.provider_limit_policy().usage_pressure,
-            || task::usage_pressure_read(rt, chrono::Utc::now()),
+            || task::usage_pressure_read(rt.host(), chrono::Utc::now()),
         )
     } else {
         None
@@ -388,7 +389,7 @@ pub(crate) fn capture_task_crew_selection(
         && let Some(weighting) = weighting.as_ref().filter(|weighting| weighting.pressured())
         && let Some(original) = task.crew.as_deref()
         && original != selected.crew.name
-        && let Some(redraw) = usage_pressure_redraw_view(rt, task)?
+        && let Some(redraw) = usage_pressure_redraw_view(rt.host(), task)?
         && let Some(automatic) = redraw.crew_source
     {
         let note = usage_pressure_redraw_note(original, &automatic, &selected.crew.name, weighting);
@@ -426,7 +427,7 @@ pub(crate) fn capture_task_crew_selection(
     // [ORB-14697] An explicit run crew is not gated; the selection
     // records the provider limit it runs against.
     let provider_limit = explicit.and_then(|_| {
-        task::provider_limit_gate(rt, chrono::Utc::now())
+        task::provider_limit_gate(rt.host(), chrono::Utc::now())
             .limit_for(&selected.crew)
             .map(ProviderLimit::describe)
     });
@@ -540,7 +541,7 @@ fn provider_limit_reassignment_plan(
             return None;
         }
     };
-    let gate = task::provider_limit_gate(rt, chrono::Utc::now());
+    let gate = task::provider_limit_gate(rt.host(), chrono::Utc::now());
     let limit = gate.limit_for(&crew)?.describe();
     match task::provider_limit_reassignment_overridden(rt.stored(), task) {
         Ok(true) => return None,
@@ -577,12 +578,12 @@ fn persist_provider_limit_reassignment(
     // The replacement must be a drawable, non-gated member of the
     // task's complexity pool, not a purpose or default fallback.
     let Some((pool, _)) =
-        complexity_pool_candidates(rt, Some(plan.complexity), pools, PoolHost::Executing)?
+        complexity_pool_candidates(rt.host(), Some(plan.complexity), pools, PoolHost::Executing)?
     else {
         return Ok(false);
     };
     let pool = reresolve_auto_candidates(
-        rt,
+        rt.host(),
         pool,
         &task_auto_effort_subject(&task::get_task(rt.stored(), task_id)?),
     )?;
@@ -592,7 +593,7 @@ fn persist_provider_limit_reassignment(
     else {
         return Ok(false);
     };
-    let gate = task::provider_limit_gate(rt, chrono::Utc::now());
+    let gate = task::provider_limit_gate(rt.host(), chrono::Utc::now());
     if gate.limit_for(&replacement_candidate.crew).is_some() {
         return Ok(false);
     }

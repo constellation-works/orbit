@@ -366,7 +366,7 @@ fn release_claim(rt: &OrbitRuntime, owner: &str, cid: &str, mach: &str, key: &st
         summary: Some(sum.into()),
         ..Default::default()
     };
-    task::mutate_execution_claim(rt, Some(&inv), key, &ClaimMutation::Release(ev)).unwrap();
+    task::mutate_execution_claim(rt.host(), Some(&inv), key, &ClaimMutation::Release(ev)).unwrap();
 }
 
 fn release(rt: &OrbitRuntime, claim: &ExecutionClaim, key: &str) {

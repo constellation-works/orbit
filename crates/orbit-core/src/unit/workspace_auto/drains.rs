@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::crew_allowlist_names_from_input;
 use crate::unit::admission::PassError;
@@ -89,9 +90,7 @@ pub(crate) struct LiveLeafRun {
 /// source, as readiness reports it without `--concurrency`: `run_control`
 /// or `run_input` for the live local drain, `pull_run_control` or
 /// `pull_run_input` for a live pull drain, else `default`.
-pub(crate) fn drain_concurrency_ceiling(
-    rt: &OrbitRuntime,
-) -> Result<(u64, &'static str), OrbitError> {
+pub(crate) fn drain_concurrency_ceiling(rt: &Host) -> Result<(u64, &'static str), OrbitError> {
     let (active, _) = workspace_drains(rt)?;
     let pull = live_pull_drain(rt.stored())?;
     Ok(drain_ceiling(active.as_ref(), pull.as_ref()))
@@ -101,7 +100,7 @@ pub(crate) fn drain_concurrency_ceiling(
 /// override, else the host's configured mode) and `live_drain`; with no
 /// live local drain, the configured mode and `configured`.
 pub(crate) fn drain_auto_concurrency_mode(
-    rt: &OrbitRuntime,
+    rt: &Host,
 ) -> Result<(AutoConcurrencyMode, &'static str), OrbitError> {
     let (active, _) = workspace_drains(rt)?;
     Ok(match active {
@@ -176,9 +175,10 @@ pub(super) fn drain_ceiling(
 /// oldest first. The job's active-run limit permits one running drain and
 /// pending successors.
 pub(super) fn workspace_drains(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
 ) -> Result<(Option<ActiveDrain>, Vec<Value>), OrbitError> {
     let mut runs = runtime
+        .stored()
         .stores()
         .jobs()
         .list_pending_or_running_job_runs(DRAIN_JOB_NAME)?;
@@ -186,6 +186,7 @@ pub(super) fn workspace_drains(
     let scheduler_rows = runs.clone();
     runs.extend(
         runtime
+            .stored()
             .stores()
             .jobs()
             .list_job_runs_filtered(&JobRunQuery {
@@ -218,6 +219,7 @@ pub(super) fn workspace_drains(
             .and_then(json_u32)
             .unwrap_or(DEFAULT_MAX_ACTIVE_LEAF_RUNS as u32);
         let state = runtime
+            .stored()
             .stores()
             .jobs()
             .read_run_state(&run.run_id)
@@ -288,7 +290,7 @@ fn queued_wait(
 /// was submitted with, the `execution.env.pass` names its submission did not
 /// hold (names only), and the Claude crews in its window that will start
 /// without a worker credential.
-fn queued_drain(runtime: &OrbitRuntime, run: &JobRun, scheduler_rows: &[JobRun]) -> Value {
+fn queued_drain(runtime: &Host, run: &JobRun, scheduler_rows: &[JobRun]) -> Value {
     let max_active_runs = crate::app::run::resolve_run_definition(runtime, run)
         .ok()
         .map(|(_, spec)| spec.max_active_runs);
@@ -305,6 +307,7 @@ fn queued_drain(runtime: &OrbitRuntime, run: &JobRun, scheduler_rows: &[JobRun])
         .and_then(|input| crew_allowlist_names_from_input(input).ok())
         .unwrap_or_default();
     let env_pass_unset = runtime
+        .stored()
         .stores()
         .jobs()
         .read_run_state(&run.run_id)

@@ -32,11 +32,11 @@ pub fn serve_task_pull(
         AdmissionLookup::NotFound
     ) {
         let mut owner = crate::unit::distributed::contract::owner_ship_contract_for(
-            rt,
+            rt.host(),
             Some(&identity.location().machine_id),
         );
         crate::unit::distributed::contract::adopt_requested_review_crew(
-            rt,
+            rt.host(),
             &mut owner,
             &request.ship,
         );

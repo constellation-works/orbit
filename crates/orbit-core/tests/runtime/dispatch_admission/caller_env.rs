@@ -69,7 +69,7 @@ fn install_exec_plugin(
     let runtime =
         orbit_core::composition::from_roots(global_root, workspace_root).expect("runtime");
     install_plugin(
-        &runtime,
+        runtime.host(),
         root.to_str().expect("utf8 source"),
         &PluginAddOptions::default(),
     )
@@ -82,7 +82,7 @@ fn install_exec_plugin(
     } else {
         PluginEnableOptions::default()
     };
-    enable_plugin(&runtime, name, &enable_options).expect("enable plugin");
+    enable_plugin(runtime.host(), name, &enable_options).expect("enable plugin");
 }
 
 #[test]

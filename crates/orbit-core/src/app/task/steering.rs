@@ -46,6 +46,7 @@ use super::helpers::is_automation_actor;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::is_requeue_record;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::run::transport::ClaimOwner;
 use crate::runtime::run_input::carried_task_ids;
@@ -170,7 +171,7 @@ pub(crate) fn steer_task_prompt(
 /// resolve, is an error, so the gate fails closed. A comment written
 /// after this read is the next gate's or run's steering.
 pub(crate) fn steering_gate_reading(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run_id: &str,
     task_id: &str,
     candidate_source: Option<&str>,
@@ -413,7 +414,7 @@ fn record_steering_delivery(
 /// `workflow.mid_run_steering.max_rounds`, or when its last round was
 /// admitted for exactly `outstanding` and so delivered none of it.
 pub(crate) fn admit_steering_round(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run_id: &str,
     task_id: &str,
     outstanding: &[CommentLogMark],

@@ -66,7 +66,7 @@ pub(crate) fn fresh_claim_crew_task(
         )?
         .unwrap_or_else(|| task.clone()));
     }
-    let pools = auto_crew_pools_for_input(rt, &Value::Null)?;
+    let pools = auto_crew_pools_for_input(rt.host(), &Value::Null)?;
     // The claim's executor owns its provider context.
     let (candidates, source, _) =
         auto_task_crew_candidates_before_model_access(rt, task, &pools, None, None)?;
@@ -139,7 +139,7 @@ pub(crate) fn redraw_unrunnable_pool_crew(
     if crews.unrunnable_reason(Some(drawn)).is_none() {
         return Ok(None);
     }
-    let pools = auto_crew_pools_for_input(rt, &Value::Null)?;
+    let pools = auto_crew_pools_for_input(rt.host(), &Value::Null)?;
     let automatic = task_crew_source(rt.stored(), task)?.filter(CrewSource::is_automatic);
     // Members are filtered by the executor's OS, not this host's: an
     // owner on another OS still offers a member only the executor runs.
@@ -153,16 +153,18 @@ pub(crate) fn redraw_unrunnable_pool_crew(
             // left unchanged, never replaced by another pool.
             let recorded = match source {
                 CrewSource::Pool(tier) => {
-                    complexity_pool_candidates(rt, Some(*tier), &pools, host)?
+                    complexity_pool_candidates(rt.host(), Some(*tier), &pools, host)?
                 }
                 CrewSource::Purpose(purpose) => {
                     match orbit_types::workflow::CrewPurpose::parse(purpose) {
-                        Some(purpose) => purpose_pool_candidates_on(rt, purpose, false, host)?,
+                        Some(purpose) => {
+                            purpose_pool_candidates_on(rt.host(), purpose, false, host)?
+                        }
                         None => None,
                     }
                 }
                 CrewSource::Type { task_type, tier } => type_pool_candidates(
-                    rt,
+                    rt.host(),
                     &super::task_type::TypePoolRoute {
                         task_type: task_type.clone(),
                         tier: *tier,
@@ -174,7 +176,7 @@ pub(crate) fn redraw_unrunnable_pool_crew(
             match recorded {
                 Some((candidates, draw_source)) => (
                     reresolve_auto_candidates(
-                        rt,
+                        rt.host(),
                         candidates,
                         &super::auto_effort::task_auto_effort_subject(task),
                     )?,
@@ -207,7 +209,7 @@ pub(crate) fn redraw_unrunnable_pool_crew(
                     && exclusion.source != CrewExclusionSource::ProviderLimit
             }) =>
         {
-            match complexity_pool_candidates(rt, task.complexity, &pools, host)? {
+            match complexity_pool_candidates(rt.host(), task.complexity, &pools, host)? {
                 Some(pool) => pool,
                 None => return Ok(None),
             }

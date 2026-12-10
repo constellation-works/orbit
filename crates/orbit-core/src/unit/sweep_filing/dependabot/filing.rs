@@ -557,8 +557,12 @@ where
                 true,
             ),
         };
-        let friction_id =
-            report_bundle_drift(runtime, &planned.hold, &task_id.to_string(), &planned.rules)?;
+        let friction_id = report_bundle_drift(
+            runtime.host(),
+            &planned.hold,
+            &task_id.to_string(),
+            &planned.rules,
+        )?;
         codeql_bundle_prerequisites.push(json!({
             "task_id": task_id, "created": created,
             "host": planned.hold.host,

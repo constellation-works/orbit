@@ -6,7 +6,7 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 /// One deterministic step of the definition a run executed: its id and its
 /// global step index, the key of its checkpoint.
@@ -32,7 +32,7 @@ pub(super) struct PilotSteps {
 
 impl PilotSteps {
     pub(super) fn of(
-        runtime: &OrbitRuntime,
+        runtime: &Host,
         run: &JobRun,
         kind: StateTriggerKind,
     ) -> Result<Self, AutomationError> {

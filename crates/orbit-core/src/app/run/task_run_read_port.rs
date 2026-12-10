@@ -143,7 +143,7 @@ impl TaskRunReadPort for TaskPort<'_> {
 
     fn task_page_run_reads(&self, rows: &[TaskRow]) -> Result<TaskPageRunReads, OrbitError> {
         Ok(TaskPageRunReads {
-            delivery_attention: super::delivery_attention_map(self.0, rows.iter())?,
+            delivery_attention: super::delivery_attention_map(self.0.host(), rows.iter())?,
             run_branches: super::local_run_branches(self.0.stored(), rows.iter()),
         })
     }
@@ -176,6 +176,6 @@ impl TaskRunReadPort for TaskPort<'_> {
     }
 
     fn task_row_delivery_attention(&self, row: &TaskRow) -> Result<Option<Value>, OrbitError> {
-        crate::app::run::delivery_attention(self.0, row)
+        crate::app::run::delivery_attention(self.0.host(), row)
     }
 }

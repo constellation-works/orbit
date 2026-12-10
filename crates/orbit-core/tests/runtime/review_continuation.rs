@@ -691,7 +691,7 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
         );
         assert!(run.finished_at.is_some());
         let terminal_runs = orbit_core::app::run::list_job_runs_observed(
-            &fixture.runtime,
+            fixture.runtime.host(),
             orbit_core::app::run::JobRunListParams {
                 terminal_only: true,
                 ..Default::default()
@@ -718,7 +718,7 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
         );
         assert!(wait.results[0].error.is_none());
         let reliability = orbit_core::app::run::pipeline_reliability(
-            &fixture.runtime,
+            fixture.runtime.host(),
             &orbit_core::app::run::ReliabilityWindow::ending_at(
                 "fixture",
                 Utc::now() + chrono::Duration::seconds(1),

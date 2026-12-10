@@ -7,6 +7,7 @@ use super::evaluate::{ConditionDefinition, condition_consumer, condition_refusal
 use super::status::condition_definition_for;
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::runtime::Host;
 
 /// The enable dry run of a condition auto-task (§9): what enabling it now
 /// would baseline or fire, and whether `max_matches` refuses it. Writes
@@ -15,7 +16,7 @@ pub(crate) fn auto_task_enable_preview(
     rt: &OrbitRuntime,
     name: &str,
 ) -> Result<ConditionEnablePreview, OrbitError> {
-    let definition = crate::app::port::AutomationAutoTask(rt)
+    let definition = crate::app::port::AutomationAutoTask(rt.host())
         .validated_auto_task_definition(name)?
         .ok_or_else(|| OrbitError::InvalidInput(format!("no such auto-task '{name}'")))?;
     let condition = ConditionDefinition::of_auto_task(&definition).ok_or_else(|| {
@@ -32,11 +33,11 @@ pub(crate) fn auto_task_enable_preview(
 /// refused off the owner. The next pass evaluates normally; a cause that
 /// persists stalls it again.
 pub(crate) fn clear_condition_stall(
-    rt: &OrbitRuntime,
+    rt: &Host,
     selector: &str,
     reason: &str,
 ) -> Result<ConditionStallCleared, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     if let Some(refusal) = condition_refusal(rt.stored()) {
         return Err(OrbitError::InvalidInput(format!(
             "clear-stall runs on the workspace owner; this checkout is {refusal}"
@@ -50,7 +51,7 @@ pub(crate) fn clear_condition_stall(
     }
     let found = condition_definition_for(rt, selector)?;
     let consumer = condition_consumer(rt.stored(), found.carrier, &found.name)?;
-    let store = rt.sqlite_store()?;
+    let store = rt.stored().sqlite_store()?;
     let state = store
         .read()
         .and_then(|snapshot| snapshot.condition().state(&consumer))?
@@ -71,7 +72,7 @@ pub(crate) fn clear_condition_stall(
     let audit = ConditionAudit {
         consumer: consumer.clone(),
         action: "clear_stall".into(),
-        actor: rt.actor().resolve_write_label(None, None)?,
+        actor: rt.base().actor().resolve_write_label(None, None)?,
         at: Utc::now(),
         reason: reason.to_string(),
         stall: Some(stall.clone()),
