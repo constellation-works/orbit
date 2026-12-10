@@ -178,7 +178,7 @@ const LAND: OperationSpec<WorkflowVerb> = OperationSpec {
     ))]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -198,7 +198,7 @@ const REFRESH: OperationSpec<WorkflowVerb> = OperationSpec {
     ))]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -240,7 +240,7 @@ const RUN_LIST: OperationSpec<WorkflowVerb> = OperationSpec {
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -264,7 +264,7 @@ const RUN_RESUME: OperationSpec<WorkflowVerb> = OperationSpec {
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a run id is host-local: a run executes where it was admitted",
@@ -282,7 +282,7 @@ const RUN_OBSERVE: OperationSpec<WorkflowVerb> = OperationSpec {
     params: &[&[RUN_ID_PARAM]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a run id is host-local: a run executes where it was admitted",
@@ -309,7 +309,7 @@ const RUN_SHOW: OperationSpec<WorkflowVerb> = OperationSpec {
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a run id is host-local: a run executes where it was admitted",
@@ -350,7 +350,7 @@ const SHIP: OperationSpec<WorkflowVerb> = OperationSpec {
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };

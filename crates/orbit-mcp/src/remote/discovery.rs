@@ -1,6 +1,8 @@
 //! MCP machine-local discovery definitions and execution.
 
-use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
+use orbit_common::protocol::tool_input::{
+    optional_csv_or_string_list_alias, reject_unknown_tool_fields,
+};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_registry::workspace_registry::WorkspaceListRow;
 use orbit_types::tool::{
@@ -115,9 +117,11 @@ pub fn workspace_list_include_param() -> ToolParam {
     }
 }
 
-/// Whether a workspace-list call asked for crews. An unknown `include` value
-/// is refused rather than ignored, so a typo does not read as "no crews".
+/// Whether a workspace-list call asked for crews. Unknown fields and unknown
+/// `include` values are refused rather than ignored, so a typo does not read
+/// as an unfiltered listing or "no crews".
 pub fn workspace_list_includes_crews(input: &Value) -> Result<bool, OrbitError> {
+    reject_unknown_tool_fields(input, &["include"])?;
     let include = optional_csv_or_string_list_alias(input, &["include"])?.unwrap_or_default();
     let mut crews = false;
     for value in include {

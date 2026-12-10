@@ -93,13 +93,20 @@ fn unknown_tool_field_message(
     }
 }
 
-fn suggest_tool_field<'a>(unknown: &str, allowed: &[&'a str]) -> Option<&'a str> {
+pub(crate) fn suggest_tool_field<'a>(unknown: &str, allowed: &[&'a str]) -> Option<&'a str> {
     let normalized = normalize_tool_field_name(unknown);
     if let Some(name) = allowed.iter().find(|name| **name == normalized) {
         return Some(*name);
     }
-    if let Some(canonical) = synonym_tool_field(unknown).or_else(|| synonym_tool_field(&normalized))
-        && allowed.contains(&canonical)
+    let synonyms = synonym_tool_fields(unknown);
+    let synonyms = if synonyms.is_empty() {
+        synonym_tool_fields(&normalized)
+    } else {
+        synonyms
+    };
+    if let Some(canonical) = synonyms
+        .iter()
+        .find_map(|candidate| allowed.iter().find(|name| *name == candidate).copied())
     {
         return Some(canonical);
     }
@@ -118,21 +125,26 @@ fn suggest_tool_field<'a>(unknown: &str, allowed: &[&'a str]) -> Option<&'a str>
     })
 }
 
-fn synonym_tool_field(unknown: &str) -> Option<&'static str> {
+fn synonym_tool_fields(unknown: &str) -> &'static [&'static str] {
     match unknown {
-        "task_id" => Some("id"),
-        "q" => Some("query"),
-        "run_id" => Some("run"),
-        "task_type" => Some("type"),
-        "note" | "notes" | "message" | "msg" => Some("comment"),
-        "deps" | "depends_on" | "depends-on" => Some("dependencies"),
-        "acceptancecriteria" => Some("acceptance_criteria"),
-        "contextfiles" => Some("context_files"),
-        "requiredtools" => Some("required_tools"),
-        "content" | "file" | "file_path" | "src" => Some("source_path"),
-        "name" => Some("path"),
-        _ => None,
+        "task" => &["task_id", "task_ids", "id"],
+        "task_id" => &["id", "task", "linked_task"],
+        "q" => &["query"],
+        "run_id" => &["run", "id"],
+        "task_type" => &["type"],
+        "note" | "notes" | "message" | "msg" => &["comment"],
+        "deps" | "depends_on" | "depends-on" => &["dependencies"],
+        "acceptancecriteria" => &["acceptance_criteria"],
+        "contextfiles" => &["context_files"],
+        "requiredtools" => &["required_tools"],
+        "content" | "file" | "file_path" | "src" => &["source_path"],
+        "name" => &["path"],
+        _ => &[],
     }
+}
+
+fn primary_synonym_tool_field(unknown: &str) -> Option<&'static str> {
+    synonym_tool_fields(unknown).first().copied()
 }
 
 fn normalize_tool_field_name(raw: &str) -> String {
@@ -199,7 +211,8 @@ pub fn missing_tool_field(input: &Value, canonical: &str) -> OrbitError {
     // unknown arguments. Preserve the field hint on that early error path.
     if let Some(object) = input.as_object()
         && let Some(unknown) = object.keys().find(|key| {
-            synonym_tool_field(key).or_else(|| synonym_tool_field(&normalize_tool_field_name(key)))
+            primary_synonym_tool_field(key)
+                .or_else(|| primary_synonym_tool_field(&normalize_tool_field_name(key)))
                 == Some(canonical)
         })
     {
