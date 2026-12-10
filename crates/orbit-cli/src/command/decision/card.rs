@@ -4,7 +4,10 @@
 //! declares about its tool, the targets as they read now, a preview and
 //! whether the call would be admitted. The raiser's label, consequence and
 //! reason come last and are marked as the raiser's, so a label cannot stand
-//! in for what the calls do.
+//! in for what the calls do. A `script` act shows the script, its grant's
+//! state, the input and the rendered arguments, and, when approving it would
+//! grant the script first ("Grant and run"), the diff and the requested
+//! against the granted capabilities.
 
 use serde_json::Value;
 use std::fmt::Write as _;
@@ -94,6 +97,12 @@ pub(super) fn rows_section(out: &mut String, request: &Value) {
         if let Some(message) = row["message"].as_str() {
             let _ = write!(out, " — {message}");
         }
+        if let Some(run_id) = row["run_id"].as_str() {
+            let _ = write!(out, "\n  run: {run_id}");
+        }
+        if !row["output"].is_null() {
+            let _ = write!(out, "\n  output: {}", row["output"]);
+        }
     }
 }
 
@@ -109,19 +118,20 @@ fn acts(answer: &Value) -> &[Value] {
 /// carries `card`; any other shows the call alone.
 fn call_lines(out: &mut String, act: &Value) {
     let card = &act["card"];
+    if act["kind"].as_str() == Some("script") {
+        let _ = write!(out, "\n    script: {}", text(&act["script"]));
+        input_lines(out, act);
+        let _ = write!(out, "\n    digest: {}", text(&act["digest"]));
+        if card.is_object() {
+            script_card_lines(out, card);
+        }
+        return;
+    }
     let _ = write!(out, "\n    tool: {}", text(&act["tool"]));
     if let Some(command) = card["command"].as_str() {
         let _ = write!(out, "\n    command: {command}");
     }
-    out.push_str("\n    input:");
-    match act["input"].as_object().filter(|input| !input.is_empty()) {
-        Some(input) => {
-            for (field, value) in input {
-                let _ = write!(out, "\n      {field}: {value}");
-            }
-        }
-        None => out.push_str(" (no fields)"),
-    }
+    input_lines(out, act);
     let _ = write!(out, "\n    digest: {}", text(&act["digest"]));
     if !card.is_object() {
         return;
@@ -180,4 +190,116 @@ fn call_lines(out: &mut String, act: &Value) {
             let _ = write!(out, " — missing input: {}", missing.join(", "));
         }
     }
+}
+
+/// The act's input, field by field.
+fn input_lines(out: &mut String, act: &Value) {
+    out.push_str("\n    input:");
+    match act["input"].as_object().filter(|input| !input.is_empty()) {
+        Some(input) => {
+            for (field, value) in input {
+                let _ = write!(out, "\n      {field}: {value}");
+            }
+        }
+        None => out.push_str(" (no fields)"),
+    }
+}
+
+/// What Orbit reads now about a `script` act's script and its grant.
+fn script_card_lines(out: &mut String, card: &Value) {
+    if let Some(unavailable) = card["unavailable"].as_object() {
+        let _ = write!(
+            out,
+            "\n    script unavailable: {} — {}",
+            text(&unavailable["code"]),
+            text(&unavailable["message"])
+        );
+        return;
+    }
+    if let Some(description) = card["description"].as_str() {
+        let _ = write!(out, "\n    description: {description}");
+    }
+    let _ = write!(out, "\n    entry: {}", text(&card["entry"]));
+    match card["args"].as_array() {
+        Some(args) if args.is_empty() => out.push_str("\n    arguments: none"),
+        Some(args) => {
+            let args: Vec<String> = args.iter().map(text).collect();
+            let _ = write!(out, "\n    arguments: {}", args.join(" "));
+        }
+        None => {
+            let _ = write!(out, "\n    arguments: {}", text(&card["args"]["error"]));
+        }
+    }
+    let grant = &card["grant"];
+    let _ = write!(
+        out,
+        "\n    grant: {} — {}",
+        text(&grant["state"]),
+        text(&grant["detail"])
+    );
+    if let Some(grantor) = grant["grantor"].as_str() {
+        let _ = write!(
+            out,
+            "\n    granted by {grantor} at {} ({})",
+            text(&grant["granted_at"]),
+            text(&grant["provenance"])
+        );
+    }
+    if card["bytes_changed"].as_bool() == Some(true) {
+        let _ = write!(
+            out,
+            "\n    the script changed since the act was raised; approving it fails as grant_stale and runs nothing"
+        );
+    }
+    if card["grant_and_run"].as_bool() != Some(true) {
+        let _ = write!(
+            out,
+            "\n    capabilities: {}",
+            capabilities(&card["granted"])
+        );
+        return;
+    }
+    out.push_str(concat!(
+        "\n    approving it grants the script first, with you as grantor, ",
+        "then runs it once (grant and run)"
+    ));
+    let _ = write!(out, "\n    requested: {}", capabilities(&card["requested"]));
+    let _ = write!(out, "\n    granted:   {}", capabilities(&card["granted"]));
+    if let Some(diff) = card["diff"].as_str().filter(|diff| !diff.is_empty()) {
+        out.push_str("\n    diff against the granted bytes:");
+        for line in diff.lines() {
+            let _ = write!(out, "\n      {line}");
+        }
+        if card["diff_truncated"].as_bool() == Some(true) {
+            out.push_str("\n      (truncated)");
+        }
+    }
+}
+
+/// One capability set on one line.
+fn capabilities(set: &Value) -> String {
+    let Some(set) = set.as_object() else {
+        return "none".to_string();
+    };
+    let list = |name: &str| {
+        set.get(name)
+            .and_then(Value::as_array)
+            .filter(|items| !items.is_empty())
+            .map(|items| items.iter().map(text).collect::<Vec<_>>().join(", "))
+    };
+    let mut parts = vec![format!("network {}", text(&set["network"]))];
+    if let Some(roots) = list("read_roots") {
+        parts.push(format!("read {roots}"));
+    }
+    if let Some(roots) = list("write_roots") {
+        parts.push(format!("write {roots}"));
+    }
+    if let Some(names) = list("env_pass") {
+        parts.push(format!("env {names}"));
+    }
+    if let Some(seconds) = set["timeout_seconds"].as_u64() {
+        parts.push(format!("timeout {seconds}s"));
+    }
+    parts.push(format!("host role {}", text(&set["host_role"])));
+    parts.join(" · ")
 }

@@ -1,10 +1,13 @@
 //! Acts on a decision option: what the raise checks and binds, what an
 //! approval reads again, and what the approver's card says about each call.
 //!
-//! An act is one registered tool call the operator approves with the option
-//! that carries it. The raise refuses an act that cannot run as written, and
-//! stores a digest of the call and what its targets looked like. The approval
-//! (`answering::act`) reads the targets again and makes the calls.
+//! An act is one registered tool call, or one run of a granted script, that
+//! the operator approves with the option that carries it. The raise refuses
+//! an act that cannot run as written, and stores a digest of the call and
+//! what its targets looked like. The approval (`answering::act`) reads the
+//! targets again and makes the calls. What a `script` act checks, shows and
+//! starts is the script step's own (`app::run`), reached through
+//! [`TaskDispatchPort`].
 
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::governed_tool;
@@ -18,12 +21,13 @@ use orbit_tools::ToolExecutionKind;
 use orbit_types::task::{
     AgentDecisionOptionInput, DecisionAct, DecisionActBinding, DecisionActInput, DecisionActState,
     DecisionAnswer, DecisionRequest, DecisionRequestState, MAX_DECISION_ACTS, ORBIT_ACT_KIND,
-    OrbitAct, decision_answer_line,
+    OrbitAct, SCRIPT_ACT_KIND, ScriptAct, decision_answer_line,
 };
 use orbit_types::tool::{McpCapability, McpIdRoute, ToolSessionContext};
 use serde_json::{Value, json};
 
 use crate::app::task;
+use crate::app::task::TaskDispatchPort;
 use crate::app::tool_call::ToolAdmission;
 use crate::runtime::{Base, Host, Stored};
 
@@ -51,6 +55,7 @@ pub(in crate::app::task) fn operator_session(rt: &Base) -> ToolSessionContext {
 /// Any act that cannot run as written refuses the whole raise, naming it.
 pub(super) fn bind_option_acts(
     rt: &Host,
+    jobs: &impl TaskDispatchPort,
     options: &[&AgentDecisionOptionInput],
 ) -> Result<Vec<Vec<DecisionAct>>, OrbitError> {
     options
@@ -63,6 +68,20 @@ pub(super) fn bind_option_acts(
                     option.acts.len()
                 )));
             }
+            // A script act's run outlasts the press, and nothing waits for it
+            // to start the acts after it.
+            let is_script = |act: &Value| {
+                act.get("kind").and_then(Value::as_str).map(str::trim) == Some(SCRIPT_ACT_KIND)
+            };
+            if let Some(script) = option.acts.iter().position(is_script)
+                && script + 1 < option.acts.len()
+            {
+                return Err(OrbitError::InvalidInput(format!(
+                    "act {} of option \"{label}\" is refused: act {} is a `{SCRIPT_ACT_KIND}` act, which runs as its own run after the press, so it must be the option's last act. Nothing was raised",
+                    script + 2,
+                    script + 1
+                )));
+            }
             let mut bound: Vec<DecisionAct> = Vec::with_capacity(option.acts.len());
             for (index, proposed) in option.acts.iter().enumerate() {
                 let refused = |reason: String| {
@@ -71,7 +90,7 @@ pub(super) fn bind_option_acts(
                         index + 1
                     ))
                 };
-                let act = bind_act(rt, proposed).map_err(refused)?;
+                let act = bind_act(rt, jobs, proposed).map_err(refused)?;
                 if let Some(earlier) = bound
                     .iter()
                     .position(|other| other.digest() == act.digest())
@@ -79,7 +98,7 @@ pub(super) fn bind_option_acts(
                     return Err(refused(format!(
                         "it repeats act {}: the same call of `{}` with the same input",
                         earlier + 1,
-                        act.tool()
+                        act.target()
                     )));
                 }
                 bound.push(act);
@@ -90,27 +109,33 @@ pub(super) fn bind_option_acts(
 }
 
 /// One proposed act, checked and bound, or why it cannot run as written.
-fn bind_act(rt: &Host, proposed: &Value) -> Result<DecisionAct, String> {
-    match proposed.get("kind").and_then(Value::as_str).map(str::trim) {
-        Some(ORBIT_ACT_KIND) => {}
-        Some(kind @ ("script" | "free_form")) => {
+fn bind_act(
+    rt: &Host,
+    jobs: &impl TaskDispatchPort,
+    proposed: &Value,
+) -> Result<DecisionAct, String> {
+    let kinds = format!("the kind is `{ORBIT_ACT_KIND}` or `{SCRIPT_ACT_KIND}`");
+    let script = match proposed.get("kind").and_then(Value::as_str).map(str::trim) {
+        Some(ORBIT_ACT_KIND) => false,
+        Some(SCRIPT_ACT_KIND) => true,
+        Some(kind @ "free_form") => {
             return Err(format!(
-                "kind `{kind}` cannot be raised yet; only `{ORBIT_ACT_KIND}` acts can"
+                "kind `{kind}` cannot be raised yet; only `{ORBIT_ACT_KIND}` and `{SCRIPT_ACT_KIND}` acts can"
             ));
         }
-        Some(kind) => {
-            return Err(format!(
-                "unknown kind `{kind}`; the kind is `{ORBIT_ACT_KIND}`"
-            ));
-        }
-        None => {
-            return Err(format!(
-                "it names no `kind`; the kind is `{ORBIT_ACT_KIND}`"
-            ));
-        }
-    }
+        Some(kind) => return Err(format!("unknown kind `{kind}`; {kinds}")),
+        None => return Err(format!("it names no `kind`; {kinds}")),
+    };
     let proposed: DecisionActInput =
         serde_json::from_value(proposed.clone()).map_err(|error| error.to_string())?;
+    if script {
+        return bind_script_act(jobs, proposed).map(DecisionAct::Script);
+    }
+    if proposed.script.is_some() {
+        return Err(format!(
+            "an `{ORBIT_ACT_KIND}` act names a `tool`, not a `script`"
+        ));
+    }
     let tool = proposed
         .tool
         .as_deref()
@@ -209,6 +234,64 @@ fn bind_act(rt: &Host, proposed: &Value) -> Result<DecisionAct, String> {
     }))
 }
 
+/// One proposed `script` act, checked against the script step's own rules
+/// and bound to the script's bytes as they are now: the script is in the
+/// workspace's catalogue and its input passes the manifest's input schema
+/// and renders its arguments. The raise is refused, with the step's own
+/// code, when the script's granted interpreter changed or this host has no
+/// sandbox to run it. A missing, stale or short grant does not refuse it:
+/// the card offers "Grant and run".
+fn bind_script_act(
+    jobs: &impl TaskDispatchPort,
+    proposed: DecisionActInput,
+) -> Result<ScriptAct, String> {
+    if proposed.tool.is_some() {
+        return Err(format!(
+            "a `{SCRIPT_ACT_KIND}` act names a `script`, not a `tool`"
+        ));
+    }
+    let script = proposed
+        .script
+        .as_deref()
+        .map(str::trim)
+        .filter(|script| !script.is_empty())
+        .ok_or("it names no `script`")?
+        .to_string();
+    let reason = decision_answer_line(proposed.reason.as_deref().unwrap_or_default(), "`reason`")
+        .map_err(|error| error.to_string())?;
+    let input = match proposed.input {
+        Some(input @ Value::Object(_)) => input,
+        Some(_) => {
+            return Err(format!(
+                "`input` must be the JSON object script `{script}` takes"
+            ));
+        }
+        None => {
+            return Err(format!(
+                "it carries no `input` object for script `{script}`"
+            ));
+        }
+    };
+    let script_digest = jobs.check_script_act(&script, &input)?;
+    Ok(ScriptAct {
+        digest: script_act_digest(&script, &script_digest, &input),
+        script,
+        input,
+        reason,
+        script_digest,
+    })
+}
+
+/// `sha256:v2:` digest of a `script` act: over its target, the script's
+/// content digest and the canonical input, as a call's is over its tool and
+/// input.
+pub(crate) fn script_act_digest(script: &str, script_digest: &str, input: &Value) -> String {
+    canonical_call_digest(
+        &format!("script:{script}"),
+        &json!({ "digest": script_digest, "input": input }),
+    )
+}
+
 /// Why a check refused, without the error kind's own prefix: the raise's
 /// refusal already says the input is invalid.
 fn plain_reason(error: OrbitError) -> String {
@@ -259,22 +342,33 @@ pub(super) fn act_digests(answers: &[DecisionAnswer]) -> Vec<Vec<String>> {
 /// Read as `unknown` every act row still `pending` whose writing process is
 /// gone: it recorded no outcome and never will, so it cannot say whether its
 /// call landed. `current` is this process, whose own rows are still running.
-pub(super) fn mark_abandoned_act_rows(requests: &mut [DecisionRequest], current: u32) {
+pub(super) fn mark_abandoned_act_rows(
+    requests: &mut [DecisionRequest],
+    current: u32,
+    run_ended: &dyn Fn(&str) -> bool,
+) {
     for acts in requests
         .iter_mut()
         .filter_map(|request| request.resolution.as_mut())
         .filter_map(|resolution| resolution.act_apply.as_mut())
         .filter(|acts| acts.is_pending())
     {
-        if acts
+        let writer_gone = acts
             .writer_pid
-            .is_some_and(|pid| pid != current && !process_is_alive(pid))
+            .is_some_and(|pid| pid != current && !process_is_alive(pid));
+        for row in acts
+            .rows
+            .iter_mut()
+            .filter(|row| row.state == DecisionActState::Pending)
         {
-            for row in acts
-                .rows
-                .iter_mut()
-                .filter(|row| row.state == DecisionActState::Pending)
-            {
+            // A started script act is its run's to settle, not the
+            // pressing process's: it is lost only once the run ended
+            // without recording it.
+            let abandoned = match row.run_id.as_deref() {
+                Some(run_id) => run_ended(run_id),
+                None => writer_gone,
+            };
+            if abandoned {
                 row.state = DecisionActState::Unknown;
             }
         }
@@ -285,9 +379,7 @@ pub(super) fn mark_abandoned_act_rows(requests: &mut [DecisionRequest], current:
 /// each binding that moved. Empty while every binding still holds.
 pub(super) fn moved_bindings(rt: &Stored, acts: &[DecisionAct]) -> Result<Vec<String>, OrbitError> {
     let mut moved = Vec::new();
-    for binding in acts.iter().flat_map(|act| match act {
-        DecisionAct::Orbit(act) => act.bindings.iter(),
-    }) {
+    for binding in acts.iter().flat_map(DecisionAct::bindings) {
         match binding {
             DecisionActBinding::TaskRevision {
                 task_id,
@@ -335,6 +427,7 @@ pub(super) fn moved_bindings(rt: &Stored, acts: &[DecisionAct]) -> Result<Vec<St
 /// without running it.
 pub(super) fn attach_act_cards(
     rt: &Host,
+    jobs: &impl TaskDispatchPort,
     request: &DecisionRequest,
     value: &mut Value,
     dry_run: &dyn Fn(&OrbitAct) -> Result<ToolAdmission, OrbitError>,
@@ -344,15 +437,17 @@ pub(super) fn attach_act_cards(
     }
     for (index, answer) in request.answers.iter().enumerate() {
         for (position, act) in answer.acts.iter().enumerate() {
-            let DecisionAct::Orbit(act) = act;
+            let card = match act {
+                DecisionAct::Orbit(act) => {
+                    call_card(rt, &act.tool, &act.input, dry_run(act))
+                }
+                DecisionAct::Script(act) => jobs.script_act_card(act),
+            };
             if let Some(shown) = value
                 .pointer_mut(&format!("/answers/{index}/acts/{position}"))
                 .and_then(Value::as_object_mut)
             {
-                shown.insert(
-                    "card".to_string(),
-                    call_card(rt, &act.tool, &act.input, dry_run(act)),
-                );
+                shown.insert("card".to_string(), card);
             }
         }
     }

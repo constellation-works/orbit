@@ -2126,7 +2126,7 @@ input.field-editor-input {
 .act-row { min-width: 0; color: var(--fg-soft); }
 .act-row-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-8); min-width: 0; }
 .act-row-call { color: var(--fg-strong); overflow-wrap: anywhere; }
-.act-row-state { color: var(--fg-dim); }
+.act-row-state, .act-row-run { color: var(--fg-dim); }
 .act-row-failed, .act-row-unknown { color: var(--warn-fg); }
 .act-row-message { flex-basis: 100%; color: var(--fg-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .act-outcomes { display: grid; gap: var(--space-12); }

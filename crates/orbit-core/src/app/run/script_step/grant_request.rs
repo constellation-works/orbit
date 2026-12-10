@@ -374,7 +374,33 @@ pub(crate) fn apply_script_grant_answer(
             "script `{script}`'s requested capabilities changed"
         )));
     }
-    let requested = &payload.requested;
+    write_requested_grant(rt, script, digest, &payload.requested, actor_label, via).map_err(
+        |error| match error {
+            OrbitError::InvalidInput(message) => not_applicable(message),
+            other => other,
+        },
+    )
+}
+
+/// Write the grant a human's `grant` answer writes: exactly `requested` at
+/// `digest`, with `grantor` as grantor and the answer surface `via` as
+/// provenance. Refused, writing nothing, when the script's bytes are no
+/// longer `digest`. The `script_grant` answer and a `script` act's "Grant
+/// and run" both grant through this one function.
+pub(super) fn write_requested_grant(
+    rt: &Stored,
+    script: &str,
+    digest: &str,
+    requested: &ScriptGrantCapabilities,
+    grantor: &str,
+    via: &str,
+) -> Result<(), OrbitError> {
+    if is_automation_actor(grantor) {
+        return Err(OrbitError::decision_refused(
+            DecisionRefusalCode::CallerNotAllowed,
+            format!("a script grant is the human's; `{grantor}` is automation"),
+        ));
+    }
     rt.grant_script(
         script,
         &ScriptGrantOptions {
@@ -383,16 +409,12 @@ pub(crate) fn apply_script_grant_answer(
             timeout_seconds: requested.timeout_seconds,
             output_max_files: requested.output_max_files,
             output_max_file_bytes: requested.output_max_file_bytes,
-            grantor: Some(actor_label.to_string()),
+            grantor: Some(grantor.to_string()),
             provenance: Some(grant_provenance(via)),
-            expected_digest: Some(digest.clone()),
+            expected_digest: Some(digest.to_string()),
             ..Default::default()
         },
-    )
-    .map_err(|error| match error {
-        OrbitError::InvalidInput(message) => not_applicable(message),
-        other => other,
-    })?;
+    )?;
     Ok(())
 }
 
@@ -602,6 +624,6 @@ fn grant_provenance(via: &str) -> String {
     }
 }
 
-fn short(digest: &str) -> &str {
+pub(super) fn short(digest: &str) -> &str {
     digest.get(..12).unwrap_or(digest)
 }

@@ -204,6 +204,7 @@ pub fn raise_agent_decision_request(
     // written: an act that cannot run as written refuses the raise.
     let bound = super::act::bind_option_acts(
         rt.host(),
+        &crate::app::port::TaskJob(rt),
         &agent_decision_options_in_answer_order(&params.options),
     )?;
     for (answer, acts) in answers.iter_mut().zip(bound) {
@@ -508,7 +509,12 @@ pub(super) fn refresh_plugin_decision_states(
             apply.state = DecisionApplyState::Unknown;
         }
     }
-    super::act::mark_abandoned_act_rows(requests, current);
+    let jobs = rt.stores().jobs();
+    super::act::mark_abandoned_act_rows(requests, current, &|run_id| {
+        // An unreadable run is not proof of loss.
+        jobs.get_job_run_state(run_id)
+            .is_ok_and(|state| state.is_none_or(|state| state.is_terminal()))
+    });
     Ok(())
 }
 

@@ -42,7 +42,8 @@ pub use runtime_host::{
 };
 pub use scratch_gc::{ScratchGcEntry, ScratchGcReport};
 pub use script_step::{
-    ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun,
+    ScriptActEnd, ScriptActLoaded, ScriptActRefusal, ScriptStepEnd, ScriptStepOutputs,
+    ScriptStepRan, ScriptStepRequest, ScriptStepRun,
 };
 pub use steering::{SteeringGateReading, SteeringRoundAdmission};
 pub use task_update::{ResolvedActivityTools, TaskActivityUpdate, TaskAutomationUpdate};

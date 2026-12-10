@@ -72,8 +72,9 @@ pub use request::{
     MODEL_ANSWER_VETO, ModelAnswerCitation, ModelAnswerConfirmation, ModelAnswerEnablement,
     ModelCitedPrecedent, ORBIT_ACT_KIND, OrbitAct, PRECEDENT_ACTOR, PRECEDENT_BOOKKEEPING_NOTE,
     PluginApply, PrecedentCitation, PrecedentSource, RESIDENT_AUTHORITY_GRANT,
-    RESIDENT_AUTHORITY_REJECT, SCRIPT_GRANT_GRANT, SCRIPT_GRANT_REJECT, current_candidate_identity,
-    decision_option_answers, decision_requests_from_history, is_precedent_bookkeeping,
+    RESIDENT_AUTHORITY_REJECT, SCRIPT_ACT_KIND, SCRIPT_GRANT_GRANT, SCRIPT_GRANT_REJECT, ScriptAct,
+    current_candidate_identity, decision_option_answers, decision_requests_from_history,
+    is_precedent_bookkeeping,
 };
 pub use review_settlement::{
     REVIEW_SETTLED_EVENT, RecordedReviewFinding, RecordedReviewSettlement, ReviewSettlementGate,

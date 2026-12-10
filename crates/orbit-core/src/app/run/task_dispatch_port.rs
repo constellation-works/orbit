@@ -80,6 +80,35 @@ impl TaskDispatchPort for TaskPort<'_> {
             .map(|(result, _)| result.run_id)
     }
 
+    fn check_script_act(&self, script: &str, input: &Value) -> Result<String, String> {
+        crate::app::run::check_script_act(self.0.stored(), script, input)
+    }
+
+    fn script_act_card(&self, act: &orbit_types::task::ScriptAct) -> Value {
+        crate::app::run::script_act_card(self.0.stored(), act)
+    }
+
+    fn start_script_act(
+        &self,
+        request_id: &str,
+        act: &orbit_types::task::ScriptAct,
+        approver: &str,
+        via: &str,
+    ) -> Result<String, crate::app::task::ActFailure> {
+        let start =
+            crate::app::run::prepare_script_act(self.0.stored(), request_id, act, approver, via)?;
+        crate::app::run::pipeline::submit_shipped_keyed_run(
+            self.0,
+            start.job,
+            start.input,
+            &start.key,
+            approver,
+            start.trigger,
+        )
+        .map(|submitted| submitted.run_id)
+        .map_err(crate::app::task::ActFailure::of_error)
+    }
+
     fn answer_script_grant_decision(
         &self,
         request: &DecisionRequest,

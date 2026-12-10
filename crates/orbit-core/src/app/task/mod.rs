@@ -220,6 +220,7 @@ pub(crate) use decision::{
     open_decision_summaries_json, open_decisions_compact_json, raise_plugin_decision,
     search_decision_history, task_decision_requests_in,
 };
+pub(crate) use decision::{complete_when_every_act_applied, record_act_row, script_act_digest};
 pub(crate) use decision_channel::ApplyToolAllowlist;
 pub use decision_channel::{DecisionApplyTool, DecisionApplyToolState, DecisionChannelInfo};
 #[cfg(not(feature = "test-support"))]
@@ -299,7 +300,7 @@ pub(crate) use helpers::{
 pub(crate) use human_format::human_task_format_warnings;
 pub(crate) use input::parse_artifacts;
 pub(crate) use job_crew_port::{CrewPools, TaskCrewPoolPort};
-pub(crate) use job_dispatch_port::TaskDispatchPort;
+pub(crate) use job_dispatch_port::{ActFailure, TaskDispatchPort};
 pub use job_name::{ESCALATION_TRIAGE_JOB, FINDING_VERIFICATION_JOB};
 pub(crate) use job_publication_port::{NativePublicationIdentity, TaskPublicationPort};
 pub(crate) use job_run_read_port::{DeliveryCompletion, TaskPageRunReads, TaskRunReadPort};

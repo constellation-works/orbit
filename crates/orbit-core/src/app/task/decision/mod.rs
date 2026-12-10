@@ -36,13 +36,14 @@ mod rendering;
 pub(crate) mod rules;
 
 pub(in crate::app::task) use act::{call_card, operator_session};
+pub(crate) use act::script_act_digest;
 pub use answering::answer_decision_request_as_human;
-pub(crate) use answering::as_dashboard_press;
 pub(crate) use answering::option_returns_blocked_task_to_backlog;
 pub(crate) use answering::resident_triage_refusal;
 pub(crate) use answering::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
 };
+pub(crate) use answering::{as_dashboard_press, complete_when_every_act_applied, record_act_row};
 pub(crate) use listing::DecisionHistoryMatches;
 pub use listing::{DecisionListProfile, DecisionListQuery};
 pub(crate) use listing::{DecisionWakeReads, decision_request_json, find_decision_request};

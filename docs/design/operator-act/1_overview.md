@@ -6,14 +6,14 @@ updated_date: 2026-12-10
 last_validated: 2026-12-10
 status: Accepted
 stage: building
-next: "Stage 1 built (ORB-34921 core and command line, ORB-34926 dashboard), stage 6 why-stuck buttons built (ORB-34939); file stage 2."
+next: "Stages 1 (ORB-34921 core and command line, ORB-34926 dashboard), 3 (ORB-34929 script acts), and 6 (ORB-34939 why-stuck buttons) built; file stage 2."
 feature: operator-act
 doc_role: overview
 type: design
 summary: "A decision option carries an act, a typed Orbit call, a granted script or a free-form command, that one press by the operator executes on the host that owns the request; which approval each kind needs is one table, with machine approval by a council off by default."
 tags: [operator-act, human-decision-channel, operator-attention]
 related_features: [human-decision-channel, operator-attention, resident-consensus, script-steps, operations-as-data, operator-command-form]
-related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789, ORB-34921, ORB-34926, ORB-34939]
+related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789, ORB-34921, ORB-34926, ORB-34929, ORB-34939]
 ---
 
 # Operator Acts — Overview
@@ -26,7 +26,7 @@ request. Nothing is copied into a terminal. Which approval each kind of act need
 table. It ships with every kind set to the operator's own press, and the operator may hand
 approval to a council of models for the hours nobody is there.
 
-Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built: `orbit` acts in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]). [2_design.md §9](./2_design.md#9-delivery) says what stands.
+Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built: `orbit` acts in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]). Stage 3 is built: `script` acts and "Grant and run" ([ORB-34929]). [2_design.md §9](./2_design.md#9-delivery) says what stands.
 
 [Design](./2_design.md) · [Decisions](./4_decisions.md)
 

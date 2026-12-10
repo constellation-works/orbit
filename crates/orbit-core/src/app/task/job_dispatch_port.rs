@@ -12,13 +12,33 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;
 use orbit_tools::ReservationOwnerContext;
-use orbit_types::task::DecisionRequest;
+use orbit_types::task::{DecisionRequest, ScriptAct};
 use orbit_types::workflow::{HostValidationGates, JobRunTrigger, ShipMode};
 use serde_json::Value;
 
 use super::ToolCaller;
 use super::pilot::{PilotRequestMode, TaskPilotSubmission, TaskPilotSubmitError};
 use crate::app::task::RetryKey;
+
+/// Why an approved act did not apply: the refusing code and its message,
+/// as the act's row records them.
+#[derive(Debug, Clone)]
+pub(crate) struct ActFailure {
+    pub(crate) code: String,
+    pub(crate) message: String,
+}
+
+impl ActFailure {
+    /// The failure an error ends an act with, its message redacted.
+    pub(crate) fn of_error(error: orbit_common::OrbitError) -> Self {
+        Self {
+            code: error.wire_code().to_string(),
+            message: orbit_common::security::redaction::redact_sensitive_env_text(
+                &error.to_string(),
+            ),
+        }
+    }
+}
 
 /// The dispatch operations task code calls, implemented by `job`.
 pub(crate) trait TaskDispatchPort {
@@ -82,6 +102,31 @@ pub(crate) trait TaskDispatchPort {
         actor_label: &str,
         via: &str,
     ) -> Result<(), OrbitError>;
+
+    /// Check a proposed `script` act as the script step would admit it:
+    /// the script is in the workspace's catalogue, `input` passes its input
+    /// schema and renders its arguments, its granted interpreter is
+    /// unchanged and this host has the script profile. Returns the
+    /// script's content digest, or `<code>: <why>` with the step's code.
+    fn check_script_act(&self, script: &str, input: &Value) -> Result<String, String>;
+
+    /// The card an open request shows for a `script` act: the script, its
+    /// grant's state, the input and rendered arguments, and for a missing,
+    /// stale or short grant the diff and the requested against the granted
+    /// capabilities.
+    fn script_act_card(&self, act: &ScriptAct) -> Value;
+
+    /// Start the approved `script` act of `request_id` as one run of the
+    /// shipped act job, writing the grant first when it is missing, stale
+    /// or short ("Grant and run", `approver` as grantor). Returns the run
+    /// ID, or the code that stopped it with nothing run.
+    fn start_script_act(
+        &self,
+        request_id: &str,
+        act: &ScriptAct,
+        approver: &str,
+        via: &str,
+    ) -> Result<String, ActFailure>;
 
     /// Reserve the task locks requested by the task tool after stale-owner reconciliation.
     fn reserve_task_locks(

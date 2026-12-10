@@ -1,8 +1,15 @@
 # Tools: acts on a decision option
 
-An act is one Orbit tool call that an option of a decision request carries. The
-operator approves the option once and Orbit makes its calls. Use one when the
-answer you need is itself a write you may not make, such as rejecting tasks.
+Contents:
+
+- [Raising](#raising)
+- [What the operator reads](#what-the-operator-reads)
+- [Approval and what it records](#approval-and-what-it-records)
+
+An act is one Orbit tool call, or one run of a workspace script, that an option
+of a decision request carries. The operator approves the option once and Orbit
+makes its calls. Use one when the answer you need is itself a write you may not
+make, such as rejecting tasks, or a script only the operator may let run.
 
 ## Raising
 
@@ -22,6 +29,18 @@ task, a question, two to four options), and add `acts` to an option:
   takes, and `reason` one line in your own words.
 - Omit `workspace` from `input`: an act runs in the workspace it is raised in.
 
+A `script` act names a script in the workspace's catalogue instead of a tool:
+
+```json
+{"kind": "script", "script": "<name>", "input": {"<field>": "<value>"},
+ "reason": "Rotate the stale report."}
+```
+
+- `input` is the JSON object the script's manifest takes, checked against its
+  input schema at the raise.
+- A script act must be the option's last act: it runs once, as its own run,
+  after the press.
+
 The request gets gate `act_request`. An option with acts is tiered `authority`
 whatever tier you declare, so no precedent rule and no resident answers it. It
 counts toward the same caps as any agent-raised request. The same acts raised
@@ -33,7 +52,12 @@ The raise is refused, naming the act, when:
 - the input fails the tool's own validation, or carries a field it does not take;
 - a task the input names is not in this workspace's store;
 - the act repeats another act of the same option;
-- the kind is not `orbit`, or the act carries a field this page does not list.
+- a `script` act's script is not in the catalogue, its input fails the
+  manifest's input schema, its granted interpreter changed
+  (`interpreter_changed`), this host has no script sandbox
+  (`script_sandbox_unavailable`), or another act follows it;
+- the kind is not `orbit` or `script`, or the act carries a field this page
+  does not list.
 
 ## What the operator reads
 
@@ -43,6 +67,14 @@ declares about the tool, each target task as it reads now, a one-sentence
 preview where the tool has one, and whether a dry run would admit the call.
 Your label, consequence and reason come last, marked as the raiser's. Write
 them to match the calls, because the operator sees both.
+
+For a `script` act the card shows the script, its description, the input field
+by field, the rendered arguments and the grant's state: grantor, when, and the
+capabilities it holds. When the grant is missing, stale or short, it also shows
+the diff against the granted bytes and the requested against the granted
+capabilities, and the press reads "Grant and run": approving writes the grant,
+with the operator as grantor, then runs the script once. An act never widens a
+grant without that press.
 
 ## Approval and what it records
 
@@ -66,7 +98,13 @@ as the operator, and stops at the first call a tool refuses. The request's
 | `applied` | The tool accepted the call |
 | `failed` | The tool refused it; `code` and `message` are the tool's own |
 | `not_run` | An earlier act did not apply |
+| `pending` with `run_id` | A `script` act's run started and has not ended |
 | `unknown` | The process making the calls ended first. Read the target before raising again |
+
+A `script` act's row gains the run's `run_id` at the press. When the run ends,
+the row reads `applied` with the script's JSON `output`, or `failed` with the
+script step's code, such as `grant_stale` when the script's bytes changed after
+the raise, in which case nothing ran.
 
 The task holding the request completes only when every act applied. Nothing
 retries an act. Read the rows with `orbit.decision` action `show`.

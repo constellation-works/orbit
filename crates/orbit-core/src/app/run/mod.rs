@@ -309,8 +309,9 @@ pub(crate) use run_worktree::{job_run_worktree, local_run_branches, recorded_run
 pub use script::DashboardScriptGrant;
 pub use script_step::ScriptGrantOverview;
 pub(crate) use script_step::{
-    apply_script_grant_answer, attach_script_files, raise_script_grant_request, run_script_step,
-    script_sandbox_report, verify_script_output_set,
+    apply_script_grant_answer, attach_script_files, check_script_act, load_script_act,
+    prepare_script_act, raise_script_grant_request, record_script_act, run_script_step,
+    script_act_card, script_sandbox_report, verify_script_output_set,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use script_step::{grant_script_from_dashboard, script_grant_overview};

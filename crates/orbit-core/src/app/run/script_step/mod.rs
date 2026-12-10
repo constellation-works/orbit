@@ -1,5 +1,6 @@
 //! Script step admission, execution, grants and file transfer.
 
+mod act;
 mod attach;
 mod execution;
 mod grant_request;
@@ -7,6 +8,9 @@ mod input;
 mod output;
 mod step;
 
+pub(crate) use act::{
+    check_script_act, load_script_act, prepare_script_act, record_script_act, script_act_card,
+};
 pub(crate) use attach::attach_script_files;
 #[cfg(test)]
 pub(super) use execution::{script_env, script_launcher_env_from};

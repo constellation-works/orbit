@@ -663,6 +663,23 @@ short of the text above:
 
 A row whose writing process is gone reads `unknown`; a row has no deadline of its own.
 
+Stage 3 ([ORB-34929]): a `script` act names a workspace script and its input. The raise checks
+the input against the manifest's input schema and renders its arguments, and is refused with the
+script step's own code when the granted interpreter changed or the host has no script sandbox.
+The approval starts one run of the shipped `decision_act_pipeline`, bound to the act by a durable
+action key over the request and the act's digest, so a run submitted by hand matches no act and
+runs nothing. Its one step loads the act, checks its digest and the script's bytes, and runs the
+script through the script step's executor unchanged. The press returns with the row `pending` and
+carrying the run's id; the run settles the row with the script's output, or the step's code such
+as `grant_stale`, and completes the holder when every act applied. The card shows the script, its
+description, the input field by field, the rendered arguments and the grant's state; a missing,
+stale or short grant adds the diff and the requested against the granted capabilities, and the
+press reads "Grant and run", writing the grant through the function the `script_grant` answer
+uses, with the operator as grantor. One point stands short of the text above:
+
+- **A `script` act is the option's last act.** Its run outlasts the press, and nothing waits for
+  it to start the acts after it, so a raise with an act after a `script` act is refused.
+
 Stage 6 data ([ORB-34935]): every attention `next` write that has a registered tool (`review_waiting` approval and completion hold via `orbit.task.update`, `held_ready` ship via `orbit.workflow`, `run_stuck` cancel via `orbit.pipeline.cancel`, `drain_paused` / `drain_breaker_open` via `orbit.workflow`) and both `BlockedNextStep` steps (`resume` via `orbit.run`, `requeue` via `orbit.task.update`, `orbit.pipeline.cancel` or `orbit.task.recover`) now carry their tool and input, with existing commands unchanged. `routine_tripped`'s `routine breaker reset` and `routine breaker bypass` stay without a tool because no registered tool performs routine breaker writes yet. The dashboard buttons are [ORB-34939] and [ORB-34941].
 
 Stage 6 on the "why stuck" panel ([ORB-34939]): the panel lists the blocked task's next steps,

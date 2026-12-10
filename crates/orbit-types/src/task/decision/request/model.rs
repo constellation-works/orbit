@@ -425,6 +425,96 @@ pub struct DecisionApplied {
     pub acts: Vec<super::act::DecisionActRow>,
 }
 
+impl DecisionApplied {
+    /// The outcome of an act request's approval with `rows`: `failed` with
+    /// the first failed act's code when one failed, `applied` when every act
+    /// applied, otherwise `unknown` (a script act's run has not recorded its
+    /// outcome yet, or an act cannot say whether it ran).
+    pub fn of_act_rows(
+        request_id: String,
+        finished_at: chrono::DateTime<chrono::Utc>,
+        acts: Vec<super::act::DecisionActRow>,
+    ) -> Self {
+        let mut applied = Self {
+            request_id,
+            outcome: DecisionApplyOutcome::Unknown,
+            code: None,
+            summary: None,
+            finished_at,
+            acts,
+        };
+        applied.derive_act_outcome();
+        applied
+    }
+
+    /// Fold a later outcome of the same request into this one: each act row
+    /// still `pending` here takes the later row written for the same act,
+    /// and the outcome is derived again from the rows. A settled row never
+    /// changes, so an act runs, and is recorded, once. A plugin request's
+    /// outcome has no act rows and is never changed.
+    pub fn settle_pending_acts(&mut self, later: DecisionApplied) {
+        let mut settled = false;
+        for (row, recorded) in self.acts.iter_mut().zip(later.acts) {
+            if row.state == super::act::DecisionActState::Pending
+                && row.digest == recorded.digest
+                && recorded.state != super::act::DecisionActState::Pending
+            {
+                *row = recorded;
+                settled = true;
+            }
+        }
+        if settled {
+            self.finished_at = self.finished_at.max(later.finished_at);
+            self.derive_act_outcome();
+        }
+    }
+
+    fn derive_act_outcome(&mut self) {
+        use super::act::DecisionActState;
+        let total = self.acts.len();
+        let applied = self
+            .acts
+            .iter()
+            .filter(|row| row.state == DecisionActState::Applied)
+            .count();
+        let failed = self
+            .acts
+            .iter()
+            .position(|row| row.state == DecisionActState::Failed);
+        let running = self
+            .acts
+            .iter()
+            .position(|row| row.state == DecisionActState::Pending && row.run_id.is_some());
+        let mut summary = format!("{applied} of {total} acts applied");
+        if let Some(index) = failed {
+            let row = &self.acts[index];
+            self.outcome = DecisionApplyOutcome::Failed;
+            self.code = row.code.clone();
+            summary.push_str(&format!(
+                "; act {} (`{}`) failed and the acts after it were not run",
+                index + 1,
+                row.tool
+            ));
+        } else if applied == total {
+            self.outcome = DecisionApplyOutcome::Applied;
+            self.code = None;
+        } else {
+            self.outcome = DecisionApplyOutcome::Unknown;
+            self.code = None;
+            if let Some(index) = running {
+                let row = &self.acts[index];
+                summary.push_str(&format!(
+                    "; act {} (`{}`) runs as run {}",
+                    index + 1,
+                    row.tool,
+                    row.run_id.as_deref().unwrap_or_default()
+                ));
+            }
+        }
+        self.summary = Some(summary);
+    }
+}
+
 /// Immutable apply metadata recorded when a plugin raises a decision.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PluginApply {

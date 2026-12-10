@@ -115,8 +115,9 @@ fn insert_activity(set: &mut BTreeSet<String>, raw: Option<&str>) {
         return;
     };
     // A script step dispatches no activity, so its `script:<name>` target
-    // never enters the activity role set (the step id already does).
-    if raw.starts_with(SCRIPT_REF_PREFIX) {
+    // never enters the activity role set (the step id already does), and
+    // neither does a `decision-act:` step, which runs a script too.
+    if raw.starts_with(SCRIPT_REF_PREFIX) || raw.starts_with(super::DECISION_ACT_REF_PREFIX) {
         return;
     }
     let name = raw.strip_prefix(ACTIVITY_REF_PREFIX).unwrap_or(raw).trim();
