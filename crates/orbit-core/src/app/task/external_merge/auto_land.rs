@@ -65,6 +65,7 @@ use super::entry::settle_externally_merged_task_as;
 use super::land::{DeliveryMergeOutcome, OpenDelivery};
 use super::land::{merge_delivery_pull_request, open_delivery_pull_request};
 use super::landing_stop::{StoppedDelivery, ask_when_stood, close_ended_holders};
+use super::model::LandedPullRequest;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
@@ -390,17 +391,21 @@ fn auto_land_one(
         },
     )? {
         DeliveryMergeOutcome::Merged {
+            head_sha,
             merge_commit,
             required_checks,
         } => {
+            let landed = LandedPullRequest {
+                pr_number: number,
+                head_sha,
+                merge_commit: merge_commit.clone(),
+                pre_merge: required_checks.into_iter().collect(),
+            };
             // The work has landed; a settlement that fails here is read
             // again from the merge by the next settlement pass.
-            if let Err(error) = settle_externally_merged_task_as(
-                rt,
-                &id,
-                Some(AUTO_LAND_ACTOR),
-                required_checks.as_slice(),
-            ) {
+            if let Err(error) =
+                settle_externally_merged_task_as(rt, &id, Some(AUTO_LAND_ACTOR), Some(&landed))
+            {
                 tracing::warn!(
                     target: "orbit.core.external_merge",
                     task_id = %id,

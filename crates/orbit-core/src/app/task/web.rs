@@ -170,7 +170,7 @@ fn apply(
             task::archive_task_as_operator(runtime, &id, force).map(|()| outcome(Outcome::Done))
         }
         DashboardAction::SettleMerged { id, actor } => {
-            super::settle_externally_merged_task_as(runtime, &id, Some(actor), &[])
+            super::settle_externally_merged_task_as(runtime, &id, Some(actor), None)
                 .map(|settlement| outcome(Outcome::Settled(vec![settlement])))
         }
         DashboardAction::PilotAdmission { id, record, actor } => {

@@ -11,6 +11,12 @@ use orbit_types::workflow::UNMET_CRITERIA_MET_BY_PIPELINE_EVENT;
 
 use super::*;
 
+const HIGHER_PR: u64 = LAND_PR + 1;
+
+const OTHER_HEAD: &str = "1111111111111111111111111111111111111111";
+
+const OTHER_MERGE_COMMIT: &str = "2222222222222222222222222222222222222222";
+
 crate::scenario_table!(
     owed_evidence,
     land_merges_a_task_whose_only_partial_is_owed_to_required_checks,
@@ -18,7 +24,9 @@ crate::scenario_table!(
     auto_landing_merges_and_settles_a_partial_owed_to_required_checks,
     an_external_merge_meets_a_partial_owed_to_the_merge_but_not_to_required_checks,
     a_verified_merge_records_its_criterion_beside_a_manual_one_once,
-    an_unverified_merge_records_no_criterion_beside_a_manual_one
+    an_unverified_merge_records_no_criterion_beside_a_manual_one,
+    land_binds_settlement_and_check_evidence_to_the_merged_pr_head,
+    land_holds_when_merged_pr_identity_disagrees_with_checked_head
 );
 
 fn report_owed(fx: &Fixture, task: &str, owed_to: Option<&str>) {
@@ -221,4 +229,174 @@ fn an_unverified_merge_records_no_criterion_beside_a_manual_one() {
     fx.settle_err(&task, "unverified author");
     assert!(fx.settle_all().is_empty());
     assert!(met_entries(&fx, &task).is_empty(), "unverified");
+}
+
+/// A task with two qualifying recorded delivery PRs on different heads:
+/// `LAND_PR` is still open at `LAND_HEAD` with green required checks, while
+/// `HIGHER_PR` is already merged at `OTHER_HEAD` / `OTHER_MERGE_COMMIT` with
+/// unobserved checks.
+fn two_pr_fixture() -> (Fixture, FakeForge, String) {
+    let fx = Fixture::new();
+    let task = fx.add_task(
+        "Two recorded delivery PRs",
+        TaskStatus::Review,
+        &[LAND_PR, HIGHER_PR],
+    );
+    let base = fx.base.clone();
+    fx.forge
+        .script_land(&task, &base, &[], MergeabilityAnswer::Mergeable);
+    let mut higher = FakeForge::merged(
+        HIGHER_PR,
+        format!("orbit/{task}-99999999"),
+        format!("Delivers {task}.\n\nOrbit run jrun-2"),
+        BOT,
+        &base,
+    );
+    higher.head_sha = OTHER_HEAD.into();
+    higher.merge_commit = OTHER_MERGE_COMMIT.into();
+    fx.forge.0.lock().unwrap().recent.push(higher);
+    let forge = fx.forge.clone();
+    (fx, forge, task)
+}
+
+fn land_binds_settlement_and_check_evidence_to_the_merged_pr_head() {
+    for auto_land in [false, true] {
+        let case = if auto_land {
+            "auto landing"
+        } else {
+            "workflow land"
+        };
+        let (fx, forge, task) = two_pr_fixture();
+        if auto_land {
+            auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+            auto_landing::observe_passed(&fx, &task);
+        } else {
+            auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+        }
+        fx.report_unmet_criteria(
+            &task,
+            &json!({"run_id": "jrun-impl", "criteria": [
+                {
+                    "criterion": 1,
+                    "status": "partial",
+                    "reason": "after merge",
+                    "owed_to": "merged",
+                },
+                {
+                    "criterion": 3,
+                    "status": "partial",
+                    "reason": "CI required",
+                    "owed_to": "required_checks",
+                },
+            ]})
+            .to_string(),
+        );
+
+        if auto_land {
+            let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+            assert_eq!(landed.len(), 1, "{case}: {landed:?}");
+            assert_eq!(landed[0].pull_request, LAND_PR, "{case}");
+            assert_eq!(landed[0].merge_commit, MERGE_COMMIT, "{case}");
+        } else {
+            let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                .expect("workflow land settles the PR it merged");
+            assert_eq!(landed.status, TaskStatus::Done, "{case}: {landed:?}");
+            assert!(landed.settlement_pending.is_none(), "{case}: {landed:?}");
+            assert_eq!(landed.pull_request, LAND_PR, "{case}");
+            assert_eq!(landed.merge_commit, MERGE_COMMIT, "{case}");
+        }
+
+        assert_eq!(
+            forge.merges(),
+            vec![(LAND_PR, LAND_HEAD.to_string())],
+            "{case}: only the open PR merges"
+        );
+        fx.assert_done(&task, case);
+
+        let entry = fx.settled_entry(&task);
+        assert_eq!(
+            entry.decision,
+            Some(TaskDecision::ExternalMergeSettled(
+                ExternalMergeSettlementEvidence {
+                    pr_number: LAND_PR,
+                    base_branch: fx.base.clone(),
+                    merge_commit: MERGE_COMMIT.into(),
+                }
+            )),
+            "{case}: settlement decision names the merged PR and commit"
+        );
+        let note = entry.note.unwrap_or_default();
+        assert!(
+            note.contains(&format!("#{LAND_PR}"))
+                && note.contains(MERGE_COMMIT)
+                && !note.contains(&format!("#{HIGHER_PR}"))
+                && !note.contains(OTHER_MERGE_COMMIT),
+            "{case}: settlement note disagrees with merged PR: {note}"
+        );
+
+        let met = met_entries(&fx, &task);
+        assert_eq!(met.len(), 1, "{case}: {met:?}");
+        let record: Value = serde_json::from_str(met[0].note.as_deref().unwrap()).unwrap();
+        let criteria = record["criteria"].as_array().unwrap();
+        assert_eq!(criteria.len(), 2, "{case}: {record}");
+
+        let merged_detail = criteria[0]["evidence"].as_str().unwrap();
+        assert_eq!(criteria[0]["owed_to"], "merged", "{case}");
+        assert!(
+            merged_detail.contains(&format!("#{LAND_PR}"))
+                && merged_detail.contains(LAND_HEAD)
+                && merged_detail.contains(MERGE_COMMIT)
+                && !merged_detail.contains(&format!("#{HIGHER_PR}"))
+                && !merged_detail.contains(OTHER_HEAD)
+                && !merged_detail.contains(OTHER_MERGE_COMMIT),
+            "{case}: merged evidence disagrees: {merged_detail}"
+        );
+
+        let checks_detail = criteria[1]["evidence"].as_str().unwrap();
+        assert_eq!(criteria[1]["owed_to"], "required_checks", "{case}");
+        assert!(
+            checks_detail.contains(&format!("#{LAND_PR}"))
+                && checks_detail.contains(LAND_HEAD)
+                && checks_detail.contains("Test")
+                && !checks_detail.contains(&format!("#{HIGHER_PR}"))
+                && !checks_detail.contains(OTHER_HEAD),
+            "{case}: check evidence disagrees: {checks_detail}"
+        );
+    }
+}
+
+fn land_holds_when_merged_pr_identity_disagrees_with_checked_head() {
+    for mismatch in ["head", "merge_commit"] {
+        let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+        report_owed(&fx, &task, Some("required_checks"));
+        let mut altered = FakeForge::merged(
+            LAND_PR,
+            format!("orbit/{task}-47642870"),
+            format!("Delivers {task}.\n\nOrbit run jrun-1"),
+            BOT,
+            &fx.base.clone(),
+        );
+        if mismatch == "head" {
+            altered.head_sha = OTHER_HEAD.into();
+        } else {
+            altered.merge_commit = OTHER_MERGE_COMMIT.into();
+        }
+        fx.forge.0.lock().unwrap().older.insert(LAND_PR, altered);
+
+        let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            .expect("the forge merge itself succeeded");
+        assert_eq!(landed.status, TaskStatus::Review, "{mismatch}: {landed:?}");
+        assert!(
+            landed.settlement_pending.is_some(),
+            "{mismatch}: settlement holds when merged identity disagrees"
+        );
+        assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
+        fx.assert_status(&task, TaskStatus::Review, mismatch);
+        fx.assert_no_settled(&task, mismatch);
+        assert!(
+            met_entries(&fx, &task).is_empty(),
+            "{mismatch}: check evidence from another {mismatch} must not discharge the criterion"
+        );
+    }
 }

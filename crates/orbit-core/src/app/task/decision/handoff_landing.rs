@@ -309,7 +309,7 @@ impl AdmittedHandoffLanding<'_> {
         );
         let actor = compose().0.answered_by;
         Err(
-            match task::settle_externally_merged_task_as(rt, &task.id, Some(&actor), &[]) {
+            match task::settle_externally_merged_task_as(rt, &task.id, Some(&actor), None) {
                 Ok(settled) => OrbitError::Execution(format!(
                     "{merged}; task {} settled from that merge as an external merge and decision request `{}` was not answered",
                     settled.task_id, request.id

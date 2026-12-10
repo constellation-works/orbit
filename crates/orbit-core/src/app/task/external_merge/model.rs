@@ -1,4 +1,5 @@
 use orbit_types::task::TaskStatus;
+use orbit_types::workflow::ObservedEvidence;
 use serde_json::{Value, json};
 
 use crate::app::task::NativePublicationIdentity;
@@ -11,6 +12,64 @@ pub(super) const SETTLEABLE_STATUSES: [TaskStatus; 4] = [
     TaskStatus::InProgress,
     TaskStatus::Review,
 ];
+
+/// Post-handoff evidence observed on a specific pull request head before it
+/// merged. Settlement admits it only for a merge of that same pull request,
+/// head and (when known) merge commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct HeadObservedEvidence {
+    pr_number: u64,
+    head_sha: String,
+    merge_commit: Option<String>,
+    evidence: ObservedEvidence,
+}
+
+impl HeadObservedEvidence {
+    pub(super) fn new(
+        pr_number: u64,
+        head_sha: impl Into<String>,
+        merge_commit: Option<String>,
+        evidence: ObservedEvidence,
+    ) -> Self {
+        Self {
+            pr_number,
+            head_sha: head_sha.into(),
+            merge_commit,
+            evidence,
+        }
+    }
+
+    pub(super) fn matches_landing(&self, landing: &MergedPullRequest) -> bool {
+        self.pr_number == landing.pull.number
+            && self.head_sha.eq_ignore_ascii_case(&landing.head_sha)
+            && self
+                .merge_commit
+                .as_deref()
+                .is_none_or(|commit| commit.eq_ignore_ascii_case(&landing.merge_commit))
+    }
+
+    pub(super) fn evidence(&self) -> &ObservedEvidence {
+        &self.evidence
+    }
+}
+
+/// The pull request a landing call just merged, together with any pre-merge
+/// evidence observed on that head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LandedPullRequest {
+    pub(super) pr_number: u64,
+    pub(super) head_sha: String,
+    pub(super) merge_commit: String,
+    pub(super) pre_merge: Vec<HeadObservedEvidence>,
+}
+
+impl LandedPullRequest {
+    pub(super) fn matches_merged(&self, merged: &MergedPullRequest) -> bool {
+        self.pr_number == merged.pull.number
+            && self.head_sha.eq_ignore_ascii_case(&merged.head_sha)
+            && self.merge_commit.eq_ignore_ascii_case(&merged.merge_commit)
+    }
+}
 
 /// The single PR a requeue preserved for a backlog task.
 #[derive(Clone, Copy, PartialEq, Eq)]

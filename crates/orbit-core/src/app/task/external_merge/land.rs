@@ -19,6 +19,7 @@ use super::candidate::{
     settlement_candidate,
 };
 use super::entry::settle_externally_merged_task_as;
+use super::model::{HeadObservedEvidence, LandedPullRequest};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskReviewPort, TaskWorkspaceAutoPort};
@@ -82,8 +83,9 @@ pub(super) enum DeliveryMergeOutcome {
     /// that every required check passed on the merged head, when the head
     /// reported at least one and none was missing.
     Merged {
+        head_sha: String,
         merge_commit: String,
-        required_checks: Option<ObservedEvidence>,
+        required_checks: Option<HeadObservedEvidence>,
     },
     /// Mergeability could not be read (`None` or `PullRequestMergeabilityUnknown`).
     BlockersUnavailable { reason: String },
@@ -107,16 +109,18 @@ pub(super) enum DeliveryMergeOutcome {
 }
 
 impl DeliveryMergeOutcome {
-    fn into_merge(
-        self,
-        id: &str,
-        number: u64,
-    ) -> Result<(String, Option<ObservedEvidence>), OrbitError> {
+    fn into_merge(self, id: &str, number: u64) -> Result<LandedPullRequest, OrbitError> {
         match self {
             Self::Merged {
+                head_sha,
                 merge_commit,
                 required_checks,
-            } => Ok((merge_commit, required_checks)),
+            } => Ok(LandedPullRequest {
+                pr_number: number,
+                head_sha,
+                merge_commit,
+                pre_merge: required_checks.into_iter().collect(),
+            }),
             Self::BlockersUnavailable { reason } | Self::TargetBranchChanged { reason } => {
                 Err(landing_refused(id, reason))
             }
@@ -211,7 +215,7 @@ pub fn land_task_pull_request(
         OpenDelivery::None => {
             // Nothing is open: a merge this call lost the reply of, or one made
             // outside Orbit, settles here; otherwise this names why not.
-            let settled = settle_externally_merged_task_as(rt, id, actor, &[]).map_err(
+            let settled = settle_externally_merged_task_as(rt, id, actor, None).map_err(
                 |error| match error {
                     OrbitError::InvalidInput(reason) => landing_refused(id, reason),
                     error => error,
@@ -226,7 +230,7 @@ pub fn land_task_pull_request(
             });
         }
     };
-    let (merge_commit, required_checks) = merge_delivery_pull_request(
+    let landed = merge_delivery_pull_request(
         rt,
         id,
         number,
@@ -242,14 +246,13 @@ pub fn land_task_pull_request(
     .into_merge(id, number)?;
     // The work has landed, so a settlement that fails now is not a failed
     // landing: the owner's settlement pass reads the same merge.
-    let settlement_pending =
-        settle_externally_merged_task_as(rt, id, actor, required_checks.as_slice())
-            .err()
-            .map(|error| error.to_string());
+    let settlement_pending = settle_externally_merged_task_as(rt, id, actor, Some(&landed))
+        .err()
+        .map(|error| error.to_string());
     Ok(TaskPullRequestLanding {
         task_id: id.to_string(),
-        pull_request: number,
-        merge_commit,
+        pull_request: landed.pr_number,
+        merge_commit: landed.merge_commit,
         status: if settlement_pending.is_none() {
             TaskStatus::Done
         } else {
@@ -459,10 +462,14 @@ pub(super) fn merge_delivery_pull_request(
         &message,
         attribution,
     )? {
-        PullRequestMergeOutcome::Merged { merge_commit } => Ok(DeliveryMergeOutcome::Merged {
-            merge_commit,
-            required_checks: required_checks_evidence(number, &blockers),
-        }),
+        PullRequestMergeOutcome::Merged { merge_commit } => {
+            let required_checks = required_checks_evidence(number, &blockers, &merge_commit);
+            Ok(DeliveryMergeOutcome::Merged {
+                head_sha: blockers.head_sha,
+                merge_commit,
+                required_checks,
+            })
+        }
         PullRequestMergeOutcome::Refused { reason } => {
             Ok(DeliveryMergeOutcome::ForgeRefused { reason })
         }
@@ -495,18 +502,24 @@ fn unproven_owed_checks(owed: &[String], blockers: &PullRequestBlockers) -> Vec<
 fn required_checks_evidence(
     number: u64,
     blockers: &PullRequestBlockers,
-) -> Option<ObservedEvidence> {
+    merge_commit: &str,
+) -> Option<HeadObservedEvidence> {
     (blockers.failed_required_checks.is_empty()
         && blockers.pending_required_checks.is_empty()
         && blockers.unreported_required_checks.is_empty()
         && !blockers.passed_required_checks.is_empty())
     .then(|| {
-        ObservedEvidence::new(
-            PostHandoffEvidence::RequiredChecks,
-            format!(
-                "pull request #{number} required checks passed on head {}: {}",
-                blockers.head_sha,
-                blockers.passed_required_checks.join(", ")
+        HeadObservedEvidence::new(
+            number,
+            blockers.head_sha.clone(),
+            Some(merge_commit.to_string()),
+            ObservedEvidence::new(
+                PostHandoffEvidence::RequiredChecks,
+                format!(
+                    "pull request #{number} required checks passed on head {}: {}",
+                    blockers.head_sha,
+                    blockers.passed_required_checks.join(", ")
+                ),
             ),
         )
     })
