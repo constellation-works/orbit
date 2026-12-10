@@ -164,6 +164,11 @@ fn audit_warning_survives_cli_field_and_artifact_put_projections() {
     let put: Value = serde_json::from_slice(&put_output).expect("artifact put JSON");
     assert_eq!(put["id"], task_id, "{put}");
     assert_eq!(
+        put["stored_artifacts"],
+        json!([{"path": "audit-warning.txt", "size": 18, "media_type": "text/plain"}]),
+        "the default put result must name the stored artifact: {put}"
+    );
+    assert_eq!(
         put["audit_warning"]["code"], "audit_row_unpersisted",
         "{put}"
     );

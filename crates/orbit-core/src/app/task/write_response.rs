@@ -61,6 +61,10 @@ const STATUS_ORDER: [TaskStatus; 9] = [
     TaskStatus::Archived,
 ];
 
+/// The `artifact.put` result key naming the artifacts the write stored: each
+/// entry carries `path`, `size` and `media_type`.
+pub(crate) const STORED_ARTIFACTS_KEY: &str = "stored_artifacts";
+
 /// Which existing write profile a surface serves. See the module docs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskWriteResponsePolicy {
@@ -128,6 +132,8 @@ pub struct TaskWriteMetadata {
     pub context_files_unverified: Vec<String>,
     /// The `redactions` value to carry with `redactions_applied`.
     pub redactions: Option<Value>,
+    /// The artifacts an `artifact.put` stored, as `stored_artifacts`.
+    pub stored_artifacts: Option<Value>,
 }
 
 impl TaskWriteMetadata {
@@ -137,6 +143,7 @@ impl TaskWriteMetadata {
             warnings: written.warnings.clone(),
             context_files_unverified: written.context_files_unverified.clone(),
             redactions: None,
+            stored_artifacts: None,
         }
     }
 
@@ -161,6 +168,7 @@ impl TaskWriteMetadata {
             context_files_unverified: strings("context_files_unverified"),
             redactions: (answer.get("redactions_applied") == Some(&Value::Bool(true)))
                 .then(|| answer.get("redactions").cloned().unwrap_or(Value::Null)),
+            stored_artifacts: answer.get(STORED_ARTIFACTS_KEY).cloned(),
         }
     }
 
@@ -183,6 +191,9 @@ impl TaskWriteMetadata {
         if let Some(redactions) = &self.redactions {
             object.insert("redactions_applied".to_string(), Value::Bool(true));
             object.insert("redactions".to_string(), redactions.clone());
+        }
+        if let Some(stored) = &self.stored_artifacts {
+            object.insert(STORED_ARTIFACTS_KEY.to_string(), stored.clone());
         }
     }
 }

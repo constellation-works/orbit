@@ -331,12 +331,26 @@ fn reserved_review_prefix_is_refused_before_attachment_and_nonreserved_evidence_
         "a refused reserved upload must not attach any artifact"
     );
 
-    orbit_core::adapter::tool_execution::run_tool(&fixture
-        .runtime,
-            "orbit.task.artifact.put",
-            json!({"id": fixture.task_id, "model": "codex", "path": "examination-checks.json", "source_path": source}),
-        )
-        .expect("ordinary evidence under a nonreserved name must be accepted");
+    let put = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.artifact.put",
+        json!({
+            "id": fixture.task_id,
+            "model": "codex",
+            "path": "./examination-checks.json",
+            "source_path": source,
+        }),
+    )
+    .expect("ordinary evidence under a nonreserved name must be accepted");
+    assert_eq!(
+        put["stored_artifacts"],
+        json!([{
+            "path": "examination-checks.json",
+            "size": br#"{"checks":[]}"#.len(),
+            "media_type": "application/json",
+        }]),
+        "one put must name the artifact as stored: canonical path, size and media type"
+    );
     let stored = task::get_task_artifact(
         fixture.runtime.stored(),
         &fixture.task_id,
