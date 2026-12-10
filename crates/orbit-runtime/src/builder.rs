@@ -349,6 +349,9 @@ pub(crate) fn build_context_from_roots(
                 decision_channel_notice_after: runtime_config
                     .snapshot
                     .decision_channel_notice_after,
+                resident_shortfall_deferral_warn_cycles: runtime_config
+                    .snapshot
+                    .resident_shortfall_deferral_warn_cycles,
                 experiments: runtime_config.snapshot.experiments(),
             },
             PathPolicySettings {

@@ -52,7 +52,11 @@ authority and hands you:
 - `open_warns`: every warn this mandate posted that is still open, with its
   key, title and evidence; a `task` evidence also carries that task's
   current `task_status` (see [Re-check each open
-  warn](resident-cycle-checkpoint.md#re-check-each-open-warn)), and
+  warn](resident-cycle-checkpoint.md#re-check-each-open-warn)),
+- `shortfall_holds`: when this cycle holds `accept_shortfall`, every landed
+  `review` task in scope held on partial criteria (`unmet_criteria_held`) that
+  it could settle, with its consecutive deferral count, threshold and whether a
+  warn is open, and
 - — for a recovery cycle — the
   dead cycle's ledger rows.
 

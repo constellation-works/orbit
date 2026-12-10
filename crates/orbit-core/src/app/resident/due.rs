@@ -739,16 +739,29 @@ pub(crate) fn resumable_conversation(
     Ok(reference.to_string())
 }
 
-/// The mandate's checkpoints, oldest first.
-pub(crate) fn checkpoints(task_id: &str, comments: &[TaskComment]) -> Vec<ResidentCheckpoint> {
+/// The mandate's checkpoints with their comment timestamps, oldest first.
+pub(crate) fn checkpoints_with_times(
+    task_id: &str,
+    comments: &[TaskComment],
+) -> Vec<(DateTime<Utc>, ResidentCheckpoint)> {
     comments
         .iter()
         .filter_map(
             |comment| match ResidentComment::parse(&comment.message).ok()? {
-                ResidentComment::Checkpoint(record) if record.mandate == task_id => Some(*record),
+                ResidentComment::Checkpoint(record) if record.mandate == task_id => {
+                    Some((comment.at, *record))
+                }
                 _ => None,
             },
         )
+        .collect()
+}
+
+/// The mandate's checkpoints, oldest first.
+pub(crate) fn checkpoints(task_id: &str, comments: &[TaskComment]) -> Vec<ResidentCheckpoint> {
+    checkpoints_with_times(task_id, comments)
+        .into_iter()
+        .map(|(_, checkpoint)| checkpoint)
         .collect()
 }
 

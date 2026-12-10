@@ -124,11 +124,28 @@ pub(crate) fn append_resident_checkpoint_for_run(
     model: Option<String>,
     caller_run_id: Option<&str>,
 ) -> Result<Value, OrbitError> {
-    let initial_message = serde_json::to_string(&record)
-        .map_err(|error| invalid(format!("serialize checkpoint: {error}")))?;
-    let attempt = task::with_task_write_locked(rt.stored(), task_id, || {
-        try_append_resident_checkpoint(rt, task_id, &mut record, &initial_message, agent, model)
-    });
+    let mut cycle_for_warn: Option<(String, String)> = None;
+    let attempt = serde_json::to_string(&record)
+        .map_err(|error| invalid(format!("serialize checkpoint: {error}")))
+        .and_then(|initial_message| {
+            let parsed = ResidentComment::parse_for_write(&initial_message)
+                .map_err(|error| invalid(error.to_string()))?;
+            let ResidentComment::Checkpoint(checkpoint) = parsed else {
+                return Err(invalid("checkpoint requires a resident.checkpoint record"));
+            };
+            super::shortfall::ShortfallHolds(rt).validate_deferrals(task_id, &checkpoint)?;
+            cycle_for_warn = Some((checkpoint.cycle, checkpoint.run_id));
+            task::with_task_write_locked(rt.stored(), task_id, || {
+                try_append_resident_checkpoint(
+                    rt,
+                    task_id,
+                    &mut record,
+                    &initial_message,
+                    agent,
+                    model,
+                )
+            })
+        });
     match &attempt {
         Ok(_) => {
             clear_resident_checkpoint_refusal_on_accept(
@@ -137,6 +154,19 @@ pub(crate) fn append_resident_checkpoint_for_run(
                 caller_run_id,
                 Some(&record),
             );
+            if let Some((cycle, checkpoint_run_id)) = cycle_for_warn {
+                let run_id = caller_run_id.unwrap_or(checkpoint_run_id.as_str());
+                if let Err(error) =
+                    super::shortfall::ShortfallHolds(rt).maybe_post_warns(task_id, &cycle, run_id)
+                {
+                    tracing::warn!(
+                        task_id,
+                        %cycle,
+                        %error,
+                        "failed to evaluate shortfall deferral warns"
+                    );
+                }
+            }
         }
         Err(error) => {
             record_resident_checkpoint_refusal_if_live(

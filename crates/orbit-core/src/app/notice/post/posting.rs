@@ -11,7 +11,8 @@ use super::transaction::{self, NoticePostPlan, NoticePostSnapshot};
 use crate::OrbitRuntime;
 use crate::app::notice::NoticeResidentPort;
 use crate::app::notice::authority::{
-    NoticeCaller, NoticePoster, resident_control_line_poster, resolve_notice_poster,
+    MandateNoticePoster, NoticeCaller, NoticePoster, resident_control_line_poster,
+    resolve_notice_poster,
 };
 use crate::app::notice::{NoticeAudit, limit as limits, parse_notice_row, read, refuse};
 
@@ -25,6 +26,79 @@ pub struct NoticePostResult {
     /// reports it; tool and CLI output omit it.
     #[serde(skip)]
     pub narrowed: bool,
+}
+
+/// Mandate-scoped notice writer bound to an [`OrbitRuntime`].
+pub(crate) struct ResidentNoticeClient<'a>(pub(crate) &'a OrbitRuntime);
+
+impl ResidentNoticeClient<'_> {
+    /// Post one warn notice on behalf of a resident mandate after repeated
+    /// deferrals of an eligible partial-criteria hold (`unmet_criteria_held`).
+    pub(crate) fn post_shortfall_warn(
+        &self,
+        mandate_id: &str,
+        run_id: &str,
+        held_task_id: &str,
+        dedupe_key: &str,
+        consecutive_deferrals: usize,
+        reason: &str,
+    ) -> Result<NoticePostResult, OrbitError> {
+        let title = format!(
+            "Review {held_task_id}: partial shortfall deferred {consecutive_deferrals} cycles"
+        );
+        let body = format!(
+            "Mandate {mandate_id} holds `accept_shortfall` and deferred settling landed \
+             partial-criteria hold {held_task_id} for {consecutive_deferrals} consecutive \
+             cycles. Latest deferral reason: {reason}"
+        );
+        let request = NoticePostRequest {
+            kind: NoticeKind::Warn,
+            title: single_line(&title, limits::MAX_TITLE_CHARS as usize),
+            body: Some(single_line(&body, 1000)),
+            scope: None,
+            dedupe_key: Some(dedupe_key.to_string()),
+            linked_task: Some(held_task_id.to_string()),
+            close_on_linked_done: Some(true),
+            evidence: vec![orbit_types::record::NoticeEvidence {
+                kind: "task".into(),
+                value: held_task_id.to_string(),
+            }],
+            hosts: Vec::new(),
+            expires_in_hours: None,
+            expires_at: None,
+        };
+        let detail = serde_json::json!({
+            "kind": request.kind.as_str(),
+            "dedupe_key": request.dedupe_key,
+            "linked_task": request.linked_task,
+            "cause": "resident_shortfall_deferral",
+        });
+        self.post_with(request, detail, || {
+            MandateNoticePoster(self.0).shortfall_warn_poster(mandate_id, run_id)
+        })
+    }
+
+    fn post_with(
+        &self,
+        request: NoticePostRequest,
+        audit_detail: serde_json::Value,
+        poster: impl FnOnce() -> Result<NoticePoster, OrbitError>,
+    ) -> Result<NoticePostResult, OrbitError> {
+        let mut audit = NoticeAudit::new("post", None);
+        audit.detail = audit_detail;
+        let result = self
+            .0
+            .ensure_coordination_task_write_permitted()
+            .and_then(|()| poster())
+            .and_then(|poster| post_notice_as(self.0, &poster, request, &mut audit));
+        if !result.as_ref().is_ok_and(|(_, repeated)| *repeated) {
+            audit.record(
+                self.0.stored(),
+                &result.as_ref().map(|(posted, _)| posted.notice.id.clone()),
+            );
+        }
+        result.map(|(posted, _)| posted)
+    }
 }
 
 /// Post a notice for `caller`, recording an audit row for the write or
@@ -84,6 +158,16 @@ fn post_notice_unaudited(
     post_notice_as(rt, &poster, request, audit)
 }
 
+fn single_line(text: &str, max_chars: usize) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(max_chars)
+        .collect()
+}
+
 /// Replace a resident mandate's status line with the line a control
 /// action leaves (`paused`, `stopped`, ...), so the notice says the
 /// mandate no longer cycles instead of keeping its last cycle's words.
@@ -96,15 +180,6 @@ pub(crate) fn post_resident_control_line(
     body: &str,
     lasting: bool,
 ) -> Result<NoticePostResult, OrbitError> {
-    let single_line = |text: &str, max_chars: usize| -> String {
-        text.split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(max_chars)
-            .collect()
-    };
     let request = NoticePostRequest {
         kind: NoticeKind::Info,
         title: single_line(title, limits::MAX_TITLE_CHARS as usize),
@@ -118,23 +193,14 @@ pub(crate) fn post_resident_control_line(
         expires_in_hours: None,
         expires_at: None,
     };
-    let mut audit = NoticeAudit::new("post", None);
-    audit.detail = serde_json::json!({
+    let detail = serde_json::json!({
         "kind": request.kind.as_str(),
         "dedupe_key": request.dedupe_key,
         "cause": "resident_control",
     });
-    let result = rt
-        .ensure_coordination_task_write_permitted()
-        .and_then(|()| resident_control_line_poster(rt, task_id, lasting))
-        .and_then(|poster| post_notice_as(rt, &poster, request, &mut audit));
-    if !result.as_ref().is_ok_and(|(_, repeated)| *repeated) {
-        audit.record(
-            rt.stored(),
-            &result.as_ref().map(|(posted, _)| posted.notice.id.clone()),
-        );
-    }
-    result.map(|(posted, _)| posted)
+    ResidentNoticeClient(rt).post_with(request, detail, || {
+        resident_control_line_poster(rt, task_id, lasting)
+    })
 }
 
 fn post_notice_as(

@@ -385,6 +385,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "resident.shortfall_deferral_warn_cycles": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "retention.audit_days": {
       "scope": "built-in",
       "state": "default",

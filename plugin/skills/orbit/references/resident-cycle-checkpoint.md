@@ -61,6 +61,14 @@ for an act that needs a right this cycle lacks:
   dedupe key, `ref` its title), and each blocked reason you carry as kind
   `blocked` (`subject` the task id, `ref` the reason). Carry the unchanged ask
   every cycle: skipping the entry between daily re-posts hides the repeat.
+- When holding `accept_shortfall`, every unaccepted landed partial hold in
+  `brief.shortfall_holds` needs a `shortfall-deferral` entry in `actions[]`
+  (`subject` task id, `ref` non-empty reason). Mandates without
+  `accept_shortfall` are unaffected.
+- After `resident.shortfall_deferral_warn_cycles` consecutive deferrals (default
+  3) with no settlement, Core posts one warn on the task
+  (`resident:<mandate, lowercase>:warn:shortfall-<task, lowercase>`) once;
+  `open_warns` and standing-warn escalation then cover it.
 - Core counts the consecutive observed checkpoints that repeat the entry with
   the same wording and lists it in `standing_warns`; three with no change
   escalate it once, per [A warn that
