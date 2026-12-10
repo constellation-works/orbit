@@ -11,6 +11,7 @@ use orbit_core::app::resident;
 use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::JobRunStepParams;
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::workflow::{
     DeliveryRefusal, JobRun, JobTargetType, PipelineState, source_repair_reservations,
 };
@@ -421,6 +422,86 @@ fn blocked_handoff_publication_refusal_names_the_requeue_route() {
 
     let requeued = super::handoff_requeue::requeue(&f, false).unwrap();
     assert_eq!(requeued["resumes"]["source"], "failure_handoff");
+}
+
+/// The task's bundle lock, which `orbit-store` holds exclusively while it
+/// writes the task.
+fn task_bundle_lock_file(f: &Fixture) -> PathBuf {
+    let registry = TaskRegistryStore::open(&task_registry_path(&f.runtime.global_root())).unwrap();
+    let bundle = registry
+        .canonical_task_bundle_path(&f.runtime.workspace_id().unwrap(), &f.task)
+        .unwrap();
+    let target = orbit_store::test_support::bundle_lock_target(&bundle);
+    let name = target.file_name().unwrap().to_str().unwrap();
+    target.with_file_name(format!(".{name}.lock"))
+}
+
+/// A refused `resume_delivery` asks the remote (`git ls-remote`) and the forge
+/// (`gh`) whether the blocked task has an adoptable `[BLOCKED]` handoff. Those
+/// asks must run after the task write lock is released. Each one first tries
+/// the task's bundle lock from its own process, with `flock(2)` as a writer
+/// takes it: a lock the refusal still holds makes the attempt log `held`.
+fn refused_resume_delivery_checks_remote_and_forge_without_the_task_lock() {
+    let f = unsettled_handoff_fixture();
+    let lock = task_bundle_lock_file(&f).display().to_string();
+    let log = f._root.path().join("lock-probes.log");
+    let log_path = log.display().to_string();
+    let bin = f._root.path().join("bin");
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_file() && !path.starts_with(&bin))
+        .unwrap();
+    let probe = format!(
+        concat!(
+            "perl -MFcntl=:flock -e 'open(my $f, \">>\", $ARGV[0]) or exit 2; ",
+            "exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)' '{}'"
+        ),
+        lock
+    );
+    // Wrap the fake `gh` and the real `git`: each probes the lock, then runs
+    // the program it stands for.
+    let gh_handoff = bin.join("gh-handoff");
+    std::fs::rename(bin.join("gh"), &gh_handoff).unwrap();
+    let gh = format!(
+        concat!(
+            "#!/bin/sh\n",
+            "if {probe}; then echo 'gh free' >> '{log}'; else echo 'gh held' >> '{log}'; fi\n",
+            "exec '{gh}' \"$@\"\n",
+        ),
+        probe = probe,
+        log = log_path,
+        gh = gh_handoff.display(),
+    );
+    let git = format!(
+        concat!(
+            "#!/bin/sh\n",
+            "if [ \"$1\" = ls-remote ]; then ",
+            "if {probe}; then echo 'git ls-remote free' >> '{log}'; ",
+            "else echo 'git ls-remote held' >> '{log}'; fi; fi\n",
+            "exec '{git}' \"$@\"\n",
+        ),
+        probe = probe,
+        log = log_path,
+        git = real_git.display(),
+    );
+    use std::os::unix::fs::PermissionsExt;
+    for (name, body) in [("gh", gh), ("git", git)] {
+        let script = bin.join(name);
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let message = operator_resume_delivery_refusal(&f);
+    assert!(message.contains(REQUEUE_ROUTE), "{message}");
+    let probes = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        probes.contains("gh ") && probes.contains("git ls-remote "),
+        "the refusal did not reach the forge and remote checks:\n{probes}"
+    );
+    assert!(
+        !probes.contains("held"),
+        "the task write lock was held during a forge or remote check:\n{probes}"
+    );
 }
 
 /// When `requeue` cannot adopt a published candidate (no binding handoff
@@ -1861,6 +1942,7 @@ crate::scenario_table!(
     unpublished_held_run_cannot_authorize_repair,
     blocked_unpushed_run_refusal_names_the_requeue_route,
     blocked_handoff_publication_refusal_names_the_requeue_route,
+    refused_resume_delivery_checks_remote_and_forge_without_the_task_lock,
     unbound_handoff_publication_refusal_does_not_name_the_requeue_route,
     unrelated_source_repair_refusal_does_not_name_the_requeue_route,
     settled_claim_history_keeps_the_requeue_route,

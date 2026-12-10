@@ -52,6 +52,9 @@ impl RefusedRecovery<'_> {
     /// When the run published through its pipeline or recorded an unadoptable
     /// publication without a binding handoff receipt, or for any other refusal
     /// or failed read, `refusal` stays as it was: the admission is unchanged.
+    ///
+    /// Adoptability asks git and the forge, so call this with no task write
+    /// lock held.
     pub(super) fn name_requeue_route(&self, refusal: OrbitError) -> OrbitError {
         let OrbitError::JobValidation(message) = &refusal else {
             return refusal;
