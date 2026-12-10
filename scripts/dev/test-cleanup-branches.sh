@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Regression fixture for scripts/dev/cleanup-branches.sh: it must finish when
-# `git worktree list --porcelain` keeps writing after the primary record.
+# Regression fixture for scripts/dev/cleanup-branches.sh. A run without
+# `--confirm` lists the targets and changes nothing; `--confirm` removes them
+# and first saves a dirty worktree's uncommitted changes as a patch. The script
+# must also finish when `git worktree list --porcelain` keeps writing after the
+# primary record, and must fail closed when an inventory fails.
 #
 # The fixture is a throwaway repository. A `git` shim on PATH pads the porcelain
 # listing past any pipe buffer with lines the script ignores; everything else
@@ -26,6 +29,9 @@ mkdir -p "$TMP/home"
 export HOME="$TMP/home"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_CEILING_DIRECTORIES="$TMP"
+# Patch directories land under this TMPDIR, inside the fixture.
+mkdir -p "$TMP/tmpdir"
+export TMPDIR="$TMP/tmpdir"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 
@@ -65,12 +71,17 @@ REPO="$TMP/primary"
 "$REAL_GIT" init -q -b main "$REPO"
 (
   cd "$REPO"
-  "$REAL_GIT" commit -q --allow-empty -m init
+  printf 'base\n' >tracked.txt
+  "$REAL_GIT" add tracked.txt
+  "$REAL_GIT" commit -q -m init
   "$REAL_GIT" branch agent-main
   "$REAL_GIT" branch stale
   "$REAL_GIT" branch other
   "$REAL_GIT" worktree add -q -b invoking "$TMP/invoking"
   "$REAL_GIT" worktree add -q -b doomed "$TMP/doomed"
+  "$REAL_GIT" worktree add -q -b dirty "$TMP/dirty"
+  printf 'dirty change\n' >"$TMP/dirty/tracked.txt"
+  printf 'brand new file\n' >"$TMP/dirty/untracked.txt"
   # Detached, then moved aside: an unlocked record that prune removes.
   "$REAL_GIT" worktree add -q --detach "$TMP/prunable" HEAD
   mv "$TMP/prunable" "$TMP/prunable.aside"
@@ -84,24 +95,69 @@ registered() {
   [[ "$newline$listing$newline" == *"${newline}worktree $1${newline}"* ]]
 }
 
-# Failed inventories, including partial ones, must never reach removals or prune.
+# Failed inventories, including partial ones, must never reach removals or prune,
+# with or without --confirm.
 for inventory in worktree branch; do
   for partial in 0 1; do
-    status=0
-    out="$(cd "$TMP/invoking" && FAIL_INVENTORY="$inventory" PARTIAL="$partial" PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
-    [[ "$status" -ne 0 ]] || fail "$inventory enumeration failure was accepted"
-    [[ "$out" == *"failed to enumerate"* ]] || fail "missing enumeration diagnostic: $out"
-    [[ -d "$TMP/doomed" ]] || fail "worktree removed after failed $inventory inventory"
-    "$REAL_GIT" -C "$REPO" show-ref --verify --quiet refs/heads/stale || fail "branch removed after failed inventory"
-    registered "$TMP/prunable" || fail "prune ran after failed $inventory inventory"
+    for flag in dry-run --confirm; do
+      args=()
+      [[ "$flag" == --confirm ]] && args=(--confirm)
+      status=0
+      out="$(cd "$TMP/invoking" && FAIL_INVENTORY="$inventory" PARTIAL="$partial" PATH="$TMP/bin:$PATH" "$SCRIPT" ${args[@]+"${args[@]}"} 2>&1)" || status=$?
+      [[ "$status" -ne 0 ]] || fail "$inventory enumeration failure was accepted ($flag)"
+      [[ "$out" == *"failed to enumerate"* ]] || fail "missing enumeration diagnostic: $out"
+      [[ -d "$TMP/doomed" ]] || fail "worktree removed after failed $inventory inventory ($flag)"
+      "$REAL_GIT" -C "$REPO" show-ref --verify --quiet refs/heads/stale || fail "branch removed after failed inventory ($flag)"
+      registered "$TMP/prunable" || fail "prune ran after failed $inventory inventory ($flag)"
+    done
   done
 done
 
-# Invoke from the linked tree; the primary is neither the invoking tree nor main-named by accident.
+# An unknown argument is refused before anything runs.
+status=0
+out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" "$SCRIPT" --bogus 2>&1)" || status=$?
+[[ "$status" -eq 2 ]] || fail "unknown argument exited $status: $out"
+[[ -d "$TMP/doomed" ]] || fail "worktree removed after an unknown argument"
+
+# Dry run (no flag), invoked from the linked tree, also over a long worktree
+# listing: it names every target, marks the dirty one, and removes nothing.
 status=0
 out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+[[ "$status" -eq 0 ]] || fail "dry run exited $status on a long worktree listing: $out"
+[[ "$out" == "Dry run"* ]] || fail "dry run did not announce itself: $out"
+[[ "$out" != *"Cleanup complete."* ]] || fail "dry run reported a cleanup: $out"
+[[ "$out" == *"$TMP/doomed "* ]] || fail "dry run did not list the doomed worktree: $out"
+[[ "$out" == *"$TMP/dirty "*"DIRTY"* ]] || fail "dry run did not mark the dirty worktree: $out"
+[[ "$out" == *"  stale "* && "$out" == *"  other "* ]] || fail "dry run did not list the branches: $out"
+[[ "$out" != *"$TMP/invoking "* ]] || fail "dry run listed the invoking checkout: $out"
+for kept in "$TMP/doomed" "$TMP/dirty" "$TMP/invoking"; do
+  [[ -d "$kept" ]] || fail "dry run removed $kept"
+done
+for branch in stale other doomed dirty; do
+  "$REAL_GIT" -C "$REPO" show-ref --verify --quiet "refs/heads/$branch" || fail "dry run deleted branch $branch"
+done
+registered "$TMP/prunable" || fail "dry run pruned a registration"
+[[ "$(cat "$TMP/dirty/tracked.txt")" == "dirty change" ]] || fail "dry run touched the dirty worktree"
+[[ -z "$(ls -A "$TMP/tmpdir")" ]] || fail "dry run left files under TMPDIR: $(ls -A "$TMP/tmpdir")"
+
+# --confirm removes the targets, saving the dirty worktree's changes first.
+status=0
+out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" "$SCRIPT" --confirm 2>&1)" || status=$?
 [[ "$status" -eq 0 ]] || fail "script exited $status on a long worktree listing: $out"
 [[ "$out" == *"Cleanup complete."* ]] || fail "script did not reach completion: $out"
+patch_line="$(printf '%s\n' "$out" | grep '^Saved dirty worktree patch: ' || true)"
+[[ -n "$patch_line" ]] || fail "no dirty worktree patch was reported: $out"
+patch="${patch_line#Saved dirty worktree patch: }"
+patch="${patch%% (worktree: *}"
+[[ -s "$patch" ]] || fail "reported patch is missing or empty: $patch"
+[[ "$patch" == "$TMP/tmpdir/"* ]] || fail "patch saved outside TMPDIR: $patch"
+[[ ! -e "$TMP/dirty" ]] || fail "dirty worktree was not removed"
+# The patch must restore the uncommitted changes: tracked edit and untracked file.
+"$REAL_GIT" -C "$REPO" worktree add -q --detach "$TMP/applycheck" HEAD
+"$REAL_GIT" -C "$TMP/applycheck" apply "$patch" || fail "saved patch does not apply"
+[[ "$(cat "$TMP/applycheck/tracked.txt")" == "dirty change" ]] || fail "patch lost the tracked edit"
+[[ "$(cat "$TMP/applycheck/untracked.txt")" == "brand new file" ]] || fail "patch lost the untracked file"
+"$REAL_GIT" -C "$REPO" worktree remove --force "$TMP/applycheck"
 
 [[ -d "$REPO/.git" ]] || fail "primary checkout was removed"
 [[ -d "$TMP/invoking" ]] || fail "invoking checkout was removed"
@@ -114,7 +170,7 @@ branches="$("$REAL_GIT" -C "$REPO" for-each-ref --format '%(refname:short)' refs
 # A listing that fails after prune must stop before any removal or branch deletion.
 "$REAL_GIT" -C "$REPO" worktree add -q -b doomed2 "$TMP/doomed2"
 status=0
-out="$(cd "$TMP/invoking" && FAIL_RELIST_AFTER_PRUNE=1 PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+out="$(cd "$TMP/invoking" && FAIL_RELIST_AFTER_PRUNE=1 PATH="$TMP/bin:$PATH" "$SCRIPT" --confirm 2>&1)" || status=$?
 [[ "$status" -ne 0 ]] || fail "post-prune listing failure was accepted: $out"
 [[ "$out" == *"failed to enumerate worktrees after prune"* ]] || fail "missing post-prune diagnostic: $out"
 [[ -d "$TMP/doomed2" ]] || fail "worktree removed after failed post-prune listing"
@@ -126,7 +182,7 @@ out="$(cd "$TMP/invoking" && FAIL_RELIST_AFTER_PRUNE=1 PATH="$TMP/bin:$PATH" "$S
 "$REAL_GIT" -C "$TMP/invoking" checkout -q --detach
 "$REAL_GIT" -C "$REPO" branch disposable
 status=0
-out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" /bin/bash "$SCRIPT" 2>&1)" || status=$?
+out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" /bin/bash "$SCRIPT" --confirm 2>&1)" || status=$?
 [[ "$status" -eq 0 ]] || fail "detached kept trees: script exited $status: $out"
 [[ "$out" == *"Cleanup complete."* ]] || fail "detached cleanup did not finish: $out"
 "$REAL_GIT" -C "$REPO" show-ref --verify --quiet refs/heads/disposable && fail "detached cleanup kept disposable branch"
@@ -141,7 +197,7 @@ mv "$TMP/locked" "$TMP/locked.aside"
 mv "$TMP/pruned" "$TMP/pruned.aside"
 
 status=0
-out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" "$SCRIPT" --confirm 2>&1)" || status=$?
 [[ "$status" -ne 0 ]] || fail "missing locked detached worktree was accepted: $out"
 [[ "$out" == *"$TMP/locked"* ]] || fail "diagnostic does not name the locked worktree: $out"
 [[ "$out" != *"Cleanup complete."* ]] || fail "missing locked worktree reported as complete: $out"
@@ -164,7 +220,7 @@ TABREPO="$TMP/tabrepo"
   "$REAL_GIT" worktree add -q -b tabbed "$TMP/invoking${tab}tab"
 )
 status=0
-out="$(cd "$TMP/invoking${tab}tab" && PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+out="$(cd "$TMP/invoking${tab}tab" && PATH="$TMP/bin:$PATH" "$SCRIPT" --confirm 2>&1)" || status=$?
 [[ "$status" -eq 0 ]] || fail "tab-named worktrees: script exited $status: $out"
 [[ "$out" == *"Cleanup complete."* ]] || fail "tab-named worktrees: cleanup did not finish: $out"
 [[ ! -e "$TMP/doomed${tab}tab" ]] || fail "detached tab-named worktree was not removed"
@@ -203,7 +259,7 @@ registered_nl() {
   return 1
 }
 status=0
-out="$(cd "$NLCALL" && PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+out="$(cd "$NLCALL" && PATH="$TMP/bin:$PATH" "$SCRIPT" --confirm 2>&1)" || status=$?
 [[ "$status" -ne 0 ]] || fail "missing newline-named locked checkout was accepted"
 [[ "$out" == *"$NLLOCK"* ]] || fail "newline-named locked checkout not reported: $out"
 [[ "$out" != *"$NLPRUNE"* ]] || fail "pruned newline-named checkout reported: $out"
@@ -219,7 +275,7 @@ registered_nl "$NLPRUNE" && fail "newline-named pruned checkout remains register
 "$REAL_GIT" -C "$NLREPO" worktree unlock "$NLLOCK"
 "$REAL_GIT" -C "$NLREPO" worktree add -q --detach "$NLDOOM" HEAD
 status=0
-out="$(cd "$NLREPO" && PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+out="$(cd "$NLREPO" && PATH="$TMP/bin:$PATH" "$SCRIPT" --confirm 2>&1)" || status=$?
 [[ "$status" -eq 0 ]] || fail "newline-named primary invocation failed: $out"
 [[ -d "$NLREPO/.git" ]] || fail "newline-named primary removed on invocation"
 [[ ! -e "$NLDOOM" ]] || fail "primary invocation left newline-named checkout"
