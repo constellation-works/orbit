@@ -44,6 +44,7 @@ use crate::OrbitRuntime;
 use crate::app::run::JobRunListParams;
 use crate::app::run::PublishedDelivery;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::stored::locks::{
     EmptyTaskSurfacePolicy, ReservationOutcome, TaskLockIndex, parse_task_ids,
     prepare_reserve_with_index, reserve_deferred_footprint, runs_holding_file_reservations,
@@ -167,7 +168,7 @@ pub(crate) fn acquire_deferred_footprint(
     let started = Instant::now();
     loop {
         let index = TaskLockIndex::load(rt.stored(), &task_ids)?
-            .without_status_holders(&unacquired_deferred_waiters(rt, run_id)?, &task_ids);
+            .without_status_holders(&unacquired_deferred_waiters(rt.host(), run_id)?, &task_ids);
         let output = crate::app::run::grant_after_stale_owner_reconcile(
             rt,
             prepare_reserve_with_index(
@@ -213,10 +214,7 @@ pub(crate) fn acquire_deferred_footprint(
 
 /// The tasks of the other running runs that deferred their footprint and
 /// have taken no file of it yet.
-fn unacquired_deferred_waiters(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<BTreeSet<String>, OrbitError> {
+fn unacquired_deferred_waiters(rt: &Host, run_id: &str) -> Result<BTreeSet<String>, OrbitError> {
     let acquired = runs_holding_file_reservations(rt.stored())?;
     let running = crate::app::run::list_job_runs_observed(
         rt,

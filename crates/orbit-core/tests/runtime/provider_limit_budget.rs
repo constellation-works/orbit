@@ -114,7 +114,7 @@ impl Fixture {
 
     /// The live readings of `provider` in the shared view.
     fn readings(&self, provider: &str) -> Vec<orbit_core::app::task::ProviderLimitReading> {
-        task::provider_limits_view(&self.runtime, Utc::now())
+        task::provider_limits_view(self.runtime.host(), Utc::now())
             .provider_readings(provider, None)
             .cloned()
             .collect()
@@ -268,7 +268,7 @@ fn a_monthly_ledger_gate_uses_its_spend_expiry_across_snapshots() {
         "readiness must expose the spend expiry {reset}: {entry}"
     );
 
-    let view = task::provider_limits_view(&fx.runtime, intermediate);
+    let view = task::provider_limits_view(fx.runtime.host(), intermediate);
     let [reading] = view
         .provider_readings("grok", None)
         .collect::<Vec<_>>()
@@ -295,7 +295,7 @@ fn stored_readings_keep_the_refresh_cap_and_exhausted_lifetime() {
         observed_at,
     );
     let now = Utc::now();
-    let view = task::provider_limits_view(&stored.runtime, now);
+    let view = task::provider_limits_view(stored.runtime.host(), now);
     let [reading] = view
         .provider_readings("grok", None)
         .collect::<Vec<_>>()
@@ -304,7 +304,7 @@ fn stored_readings_keep_the_refresh_cap_and_exhausted_lifetime() {
     assert!(reading.gated, "{reading:?}");
     assert_eq!(reading.until, reading.observed_at + Duration::hours(6));
 
-    let later = task::provider_limits_view(&stored.runtime, intermediate);
+    let later = task::provider_limits_view(stored.runtime.host(), intermediate);
     let [reading] = later
         .provider_readings("grok", None)
         .collect::<Vec<_>>()
@@ -326,7 +326,7 @@ fn stored_readings_keep_the_refresh_cap_and_exhausted_lifetime() {
         exhausted_observed_at,
     );
     let later = task::provider_limits_view(
-        &exhausted.runtime,
+        exhausted.runtime.host(),
         exhausted_observed_at + Duration::hours(7),
     );
     let [reading] = later

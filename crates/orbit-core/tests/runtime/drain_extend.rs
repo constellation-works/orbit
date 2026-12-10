@@ -87,7 +87,7 @@ impl Drains {
         concurrency: Option<u32>,
     ) -> Result<orbit_core::app::run::DrainWindowExtensionChange, OrbitError> {
         orbit_core::app::run::extend_drain_window(
-            &self.runtime,
+            self.runtime.host(),
             DrainWindowExtensionRequest {
                 run_id,
                 for_seconds: window.num_seconds() as u64,
@@ -575,7 +575,7 @@ fn combined_extension_resize_audit_links_to_the_extension_request() {
     // Standalone resize pairing remains intact.
     let standalone = drains.running(PULL, 3600, Utc::now() + Duration::minutes(10), |_| {});
     orbit_core::app::run::set_drain_worker_limit(
-        &drains.runtime,
+        drains.runtime.host(),
         DrainWorkerLimitRequest {
             run_id: &standalone,
             max_active_leaf_runs: 4,

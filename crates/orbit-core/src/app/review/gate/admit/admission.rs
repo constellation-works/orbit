@@ -68,7 +68,7 @@ pub(super) fn admit(
     let reviewer = match &received {
         Some((_, certificate)) => reviewer::held_reviewer(&certificate.reviewer),
         None => reviewer::resolve_reviewer_crew(
-            runtime,
+            runtime.host(),
             admission,
             context,
             &candidate.base.commit,

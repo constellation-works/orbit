@@ -10,9 +10,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::RuntimeKernel;
+use crate::host::Host;
 use crate::host::{CachedExecutorHostOs, DeclaredExecutorHostOs};
 
 impl RuntimeKernel {
+    pub fn declared_executor_host_os(
+        &self,
+    ) -> Result<BTreeMap<String, BTreeSet<HostOs>>, OrbitError> {
+        self.host().declared_executor_host_os()
+    }
+
+    pub fn executor_host_os_limits(&self) -> Result<BTreeMap<String, ExecutorOsLimit>, OrbitError> {
+        self.host().executor_host_os_limits()
+    }
+}
+
+impl Host {
     /// Executors that declare `host_os`, keyed by executor name.
     pub fn declared_executor_host_os(
         &self,
@@ -38,41 +51,47 @@ impl RuntimeKernel {
     }
 
     fn load_declared_executor_host_os(&self) -> Result<DeclaredExecutorHostOs, OrbitError> {
-        if let Some(pinned) = &self.host().executor_host_os_snapshot
+        if let Some(pinned) = &self.executor_host_os_snapshot
             && let Some(declared) = pinned.get()
         {
             return Ok(Arc::clone(declared));
         }
         // Sample the directory stamp BEFORE reading the YAML files so a
         // concurrent write never labels older contents with a newer stamp.
-        let stamp = self.stores().executors().read().executor_def().stamp()?;
+        let stamp = self
+            .stored()
+            .stores()
+            .executors()
+            .read()
+            .executor_def()
+            .stamp()?;
         if let Some(stamp) = &stamp
-            && let Ok(cache) = self.host().executor_host_os.lock()
+            && let Ok(cache) = self.executor_host_os.lock()
             && let Some(cached) = cache.as_ref()
             && cached.stamp == *stamp
         {
             let declared = Arc::clone(&cached.declared);
-            if let Some(pinned) = &self.host().executor_host_os_snapshot {
+            if let Some(pinned) = &self.executor_host_os_snapshot {
                 let _ = pinned.set(Arc::clone(&declared));
             }
             return Ok(declared);
         }
         let mut declared = BTreeMap::new();
-        for def in self.list_executor_defs()? {
+        for def in self.stored().list_executor_defs()? {
             if let Some(hosts) = def.host_os {
                 declared.insert(def.name, hosts);
             }
         }
         let declared = Arc::new(declared);
         if let Some(stamp) = stamp
-            && let Ok(mut cache) = self.host().executor_host_os.lock()
+            && let Ok(mut cache) = self.executor_host_os.lock()
         {
             *cache = Some(CachedExecutorHostOs {
                 stamp,
                 declared: Arc::clone(&declared),
             });
         }
-        if let Some(pinned) = &self.host().executor_host_os_snapshot {
+        if let Some(pinned) = &self.executor_host_os_snapshot {
             let _ = pinned.set(Arc::clone(&declared));
         }
         Ok(declared)

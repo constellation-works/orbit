@@ -117,7 +117,7 @@ fn install_local_delivery_plugin(runtime: &OrbitRuntime) -> OrbitRuntime {
     )
     .unwrap();
     install_plugin(
-        runtime,
+        runtime.host(),
         source.to_str().expect("fixture plugin source path"),
         &PluginAddOptions {
             enable: true,

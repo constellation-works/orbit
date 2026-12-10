@@ -181,7 +181,7 @@ impl Prep<'_> {
             // task alone; the rest of the pass still runs.
             let stale_repilot = if matches!(reason, None | Some("context_files_not_empty")) {
                 match repilot::stale_repilot_candidate(
-                    runtime,
+                    runtime.host(),
                     action,
                     &envelope.id,
                     &claimed_tasks,

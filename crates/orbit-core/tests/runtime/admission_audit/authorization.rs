@@ -113,7 +113,7 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
         disallow_list: vec!["orbit.auto_task:update".into()],
     });
     let error = orbit_core::adapter::command::execute_in_process_tool_dispatch(
-        &runtime,
+        runtime.host(),
         "orbit.auto_task.update",
         json!({"name": "never-applied"}),
         orbit_core::adapter::command::ToolEntryPoint::Cli,
@@ -186,7 +186,7 @@ fn plugin_raise_denial_correlates_even_after_refusal_remapping() {
     let context = context_with([McpCapability::Agent]);
     let name = "orbit.decision.plugin_raise";
     let error = orbit_core::adapter::command::execute_in_process_tool_dispatch(
-        &runtime,
+        runtime.host(),
         name,
         json!({}),
         orbit_core::adapter::command::ToolEntryPoint::Cli,
@@ -230,7 +230,7 @@ fn plugin_raise_denial_correlates_even_after_refusal_remapping() {
 
     // A refusal produced by the tool itself has no authorization row.
     orbit_core::adapter::command::execute_in_process_tool_dispatch(
-        &runtime,
+        runtime.host(),
         name,
         json!({}),
         orbit_core::adapter::command::ToolEntryPoint::Cli,

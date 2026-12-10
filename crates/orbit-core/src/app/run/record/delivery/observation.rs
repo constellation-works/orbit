@@ -18,6 +18,7 @@ use crate::OrbitRuntime;
 use crate::app::run::JobAutomationPort;
 use crate::app::run::V2JobNameCache;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 pub(super) const COMMIT_ACTIVITY: &str = "git_commit";
@@ -141,7 +142,7 @@ pub(crate) fn observe_run_delivery_for_task(
         )));
     }
     project_stored_delivery(
-        rt,
+        rt.host(),
         &run,
         &task.id,
         || delivery_repository(rt),
@@ -169,7 +170,7 @@ pub(crate) fn observe_claimed_leaf_delivery(
         )));
     }
     project_stored_delivery(
-        rt,
+        rt.host(),
         &run,
         task_id,
         || delivery_repository(rt),
@@ -180,7 +181,7 @@ pub(crate) fn observe_claimed_leaf_delivery(
 /// The observation of `run` for `task_id`, whose ownership the caller
 /// has already established.
 pub(super) fn project_stored_delivery(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     task_id: &str,
     repository: impl FnOnce() -> Result<String, String>,
@@ -222,7 +223,7 @@ pub(super) fn project_stored_delivery(
     let delivery_status = summarize(run.state, &commit, &landing);
     Ok(RunDeliveryObservation {
         schema_version: RUN_DELIVERY_SCHEMA_VERSION,
-        workspace_id: rt.workspace_id()?,
+        workspace_id: rt.base().workspace_id()?,
         repository,
         repository_unavailable,
         task_id: task_id.to_string(),
@@ -240,7 +241,7 @@ pub(super) fn project_stored_delivery(
 /// definition where one exists. An unresolved or non-host action never
 /// authenticates a checkpoint.
 pub(super) fn delivery_shape(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     definitions: &DeliveryDefinitions,
 ) -> Result<Option<DeliveryJobShape>, OrbitError> {
@@ -271,7 +272,7 @@ pub(super) fn delivery_shape(
 /// definition, and a task whose only delivery is that run would then
 /// look like a task with no recorded delivery.
 pub(super) fn run_definition(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run_id: &str,
     job_id: &str,
     definitions: &DeliveryDefinitions,
@@ -287,7 +288,7 @@ pub(super) fn run_definition(
 }
 
 pub(super) fn observe_stored_commit(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     state: Option<&PipelineState>,
     shape: Option<&DeliveryJobShape>,
@@ -324,7 +325,7 @@ pub(super) fn observe_stored_commit(
 /// behind a matching checkpoint. Only the copied prefix through the
 /// producer must contain identical checkpoint bytes.
 pub(super) fn inherited_commit(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     current_state: &PipelineState,
     step: &DeliveryStep,
@@ -431,7 +432,7 @@ fn find_task_delivery_with_task_id(
         },
     )?;
     let run_id = latest_delivery_run_id(
-        rt,
+        rt.host(),
         runs.iter()
             .filter(|run| run_task_ids(run).contains(&task.id.as_str()))
             .map(|run| (run.run_id.as_str(), run.job_id.as_str())),
@@ -464,7 +465,7 @@ pub(crate) fn observe_codebase_task_delivery(
         .as_ref()
         .map_err(|error| OrbitError::Store(error.clone()))?;
     let run_id = latest_delivery_run_id(
-        rt,
+        rt.host(),
         runs.get(task_id)
             .into_iter()
             .flatten()
@@ -479,7 +480,7 @@ pub(crate) fn observe_codebase_task_delivery(
         )));
     }
     project_stored_delivery(
-        rt,
+        rt.host(),
         &run,
         task_id,
         || {
@@ -556,7 +557,7 @@ fn one_line_unavailable_reason(text: &str) -> String {
 /// Skipping that run would report no delivery, which is the answer for
 /// a task that was never submitted by one.
 pub(super) fn latest_delivery_run_id<'a>(
-    rt: &OrbitRuntime,
+    rt: &Host,
     runs: impl Iterator<Item = (&'a str, &'a str)>,
     definitions: &DeliveryDefinitions,
 ) -> Result<Option<String>, OrbitError> {

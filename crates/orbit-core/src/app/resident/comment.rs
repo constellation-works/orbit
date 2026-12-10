@@ -175,7 +175,7 @@ fn try_append_resident_checkpoint(
             orbit_types::workflow::ResidentContinuity::Prefer => {
                 let resumable = super::due::resumable_conversation(
                     &mandate,
-                    super::step::crew_supports_continuity(rt, &mandate.crew),
+                    super::step::crew_supports_continuity(rt.host(), &mandate.crew),
                     &history,
                     &prior,
                     &checkpoint.cycle,

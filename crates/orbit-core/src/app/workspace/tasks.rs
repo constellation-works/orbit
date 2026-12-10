@@ -249,7 +249,7 @@ fn section_keys(
     let runtime = core.runtime();
     if pilot_warnings {
         let page = task::query_task_rows(
-            runtime,
+            runtime.host(),
             &TaskListQuery {
                 filter: filter.clone(),
                 pilot_warnings: true,

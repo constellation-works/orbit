@@ -285,8 +285,7 @@ impl BrokerDispatch for RunDispatch {
             EntryPoint::Mcp => ToolEntryPoint::Mcp,
         };
         crate::app::resident::clear_failed_resident_action_key();
-        let result = super::execute::execute_brokered_dispatch(&self
-            .runtime,
+        let result = super::execute::execute_brokered_dispatch(self.runtime.host(),
                 &tool,
                 input,
                 entry_point,
@@ -301,7 +300,10 @@ impl BrokerDispatch for RunDispatch {
                     if is_claimed_owner_tool(&tool)
                         && (!notice_write || self.runtime.run().claim_owner().is_some())
                     {
-                        crate::adapter::command::ensure_tool_agent_facing(&self.runtime, &tool)?;
+                        crate::adapter::command::ensure_tool_agent_facing(
+                            self.runtime.host(),
+                            &tool,
+                        )?;
                         self.refuse_outside_activity_policy(&tool)?;
                         if let Some(policy) = &run.tool_deny_policy
                             && policy.denies(&tool)
@@ -329,7 +331,7 @@ impl BrokerDispatch for RunDispatch {
                         // cycle reaches it only here, under its guard.
                         if tool != BROKERED_RESIDENT_ANSWER_TOOL {
                             crate::adapter::command::ensure_tool_agent_facing(
-                                &self.runtime,
+                                self.runtime.host(),
                                 &tool,
                             )?;
                         }
@@ -372,7 +374,10 @@ impl BrokerDispatch for RunDispatch {
                         );
                     }
                     if is_resident_drain_observation_call(&tool, &input) {
-                        crate::adapter::command::ensure_tool_agent_facing(&self.runtime, &tool)?;
+                        crate::adapter::command::ensure_tool_agent_facing(
+                            self.runtime.host(),
+                            &tool,
+                        )?;
                         self.refuse_outside_activity_policy(&tool)?;
                         let run_id = self.resident_run_id(&tool)?;
                         // The broker serves the launch's workspace. The nested
@@ -420,7 +425,10 @@ impl BrokerDispatch for RunDispatch {
                              only; '{tool}' is none of these"
                         )));
                     }
-                    crate::adapter::command::ensure_tool_agent_facing(&self.runtime, &tool)?;
+                    crate::adapter::command::ensure_tool_agent_facing(
+                        self.runtime.host(),
+                        &tool,
+                    )?;
                     self.refuse_outside_activity_policy(&tool)?;
                     crate::adapter::tool_execution::run_tool_with_context_and_capability(
                         &self.runtime,

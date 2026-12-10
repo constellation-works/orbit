@@ -68,7 +68,9 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     let drain = running_run(
         &runtime,
         "workspace_auto_pipeline",
-        json!({"auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap()}),
+        json!({
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(runtime.host()).unwrap()
+        }),
     );
     classify(&runtime, &drain);
     let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
@@ -164,7 +166,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         "workspace_auto_pipeline",
         json!({
             "allowed_crews": ["sol"],
-            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap(),
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(runtime.host()).unwrap(),
         }),
     );
     classify(&runtime, &restricted);
@@ -676,7 +678,9 @@ model = "fixture-beta"
     let drain = running_run(
         &runtime,
         "workspace_auto_pipeline",
-        json!({"auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap()}),
+        json!({
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(runtime.host()).unwrap()
+        }),
     );
     classify(&runtime, &drain);
     // Backdate the first observation so both streaks are sustained, without sleeping.
@@ -765,7 +769,7 @@ model = "fixture-beta"
         "workspace_auto_pipeline",
         json!({
             "allowed_crews": ["sol"],
-            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap(),
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(runtime.host()).unwrap(),
         }),
     );
     classify(&runtime, &drain);
@@ -871,7 +875,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         "workspace_auto_pipeline",
         json!({
             "allowed_crews": ["credits"],
-            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap(),
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(runtime.host()).unwrap(),
         }),
     );
     classify(&runtime, &drain);

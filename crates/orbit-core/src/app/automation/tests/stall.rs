@@ -69,7 +69,7 @@ fn report(
         obligations: vec!["delivery d1 (evidence)".to_string()],
     };
     stall::report(
-        runtime,
+        runtime.host(),
         &StallReport {
             consumer,
             repository: "repo",

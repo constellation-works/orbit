@@ -214,7 +214,7 @@ impl TaskReviewPort for TaskPort<'_> {
         let reason = input.required_string("reason")?;
         let request_key = input.required_string("request_key")?;
         let response = revoke_handoff_as_operator(
-            runtime,
+            runtime.host(),
             &handoff_id,
             &expected,
             &actor,

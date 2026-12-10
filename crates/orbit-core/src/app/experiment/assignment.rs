@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use super::definition::{ExperimentOverlay, PopulationFilter};
 use super::record::{AssignmentMode, assign_experiments};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
@@ -26,7 +26,7 @@ pub(crate) const EXPLICIT_CREW_EXCLUSION: &str = "explicit_crew";
 
 /// Assign eligible running experiments once, before any delivery crew draw.
 pub(crate) fn admit_task_experiments(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
 ) -> Result<Vec<ExperimentAssignment>, OrbitError> {
     let mode = if rt.current_experiments_enabled() {
@@ -41,8 +41,8 @@ pub(crate) fn admit_task_experiments(
         .as_deref()
         .is_some_and(|crew| !crew.trim().is_empty())
         && crew_pool::task_crew_source(rt.stored(), task)? == Some(CrewSource::Explicit);
-    let workspace = rt.workspace_id()?;
-    rt.sqlite_store()?.write(|tx| {
+    let workspace = rt.base().workspace_id()?;
+    rt.stored().sqlite_store()?.write(|tx| {
         assign_experiments(
             tx,
             &workspace,
@@ -142,7 +142,7 @@ pub(crate) fn admit_task_experiments(
 /// older task pin; a later audited task pin or explicit run choice wins.
 /// Already admitted runs retain their captured treatment.
 pub fn force_experiment_assignment(
-    rt: &OrbitRuntime,
+    rt: &Host,
     id: &str,
     task_id: &str,
     arm: &str,
@@ -158,8 +158,8 @@ pub fn force_experiment_assignment(
             "experiments.enabled is false".into(),
         ));
     }
-    let workspace = rt.workspace_id()?;
-    rt.sqlite_store()?.write(|tx| {
+    let workspace = rt.base().workspace_id()?;
+    rt.stored().sqlite_store()?.write(|tx| {
         assign_experiments(
             tx,
             &workspace,

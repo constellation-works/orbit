@@ -35,6 +35,7 @@ use std::sync::Arc;
 
 use crate::OrbitRuntime;
 use crate::app::run::WorkerLaunchError;
+use crate::runtime::Host;
 use crate::unit::pull_drain::{
     PullLauncher, PullPeer, PullTransportPort, leaf_attribution, recorded_base_no_longer_red,
 };
@@ -45,7 +46,7 @@ impl PullTransportPort for OrbitRuntime {
         transport: Arc<dyn DrainOwnerTransport>,
     ) -> Box<dyn PullPeer + '_> {
         Box::new(RoutedPullPeer {
-            runtime: self,
+            runtime: self.host(),
             transport,
         })
     }
@@ -63,7 +64,7 @@ impl PullTransportPort for OrbitRuntime {
 /// attempt is being carried forward, and the owner's claim journal refuses any
 /// attempt that is not this machine's current one.
 struct RoutedPullPeer<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Host,
     transport: Arc<dyn DrainOwnerTransport>,
 }
 
@@ -159,7 +160,14 @@ impl PullPeer for RoutedPullPeer<'_> {
         let leaf = admission
             .leaf_run_id
             .as_deref()
-            .and_then(|run_id| self.runtime.stores().jobs().get_job_run(run_id).ok())
+            .and_then(|run_id| {
+                self.runtime
+                    .stored()
+                    .stores()
+                    .jobs()
+                    .get_job_run(run_id)
+                    .ok()
+            })
             .flatten();
         if let (Some(leaf), Some(object)) = (leaf, input.as_object_mut()) {
             let attribution = leaf_attribution(&leaf);

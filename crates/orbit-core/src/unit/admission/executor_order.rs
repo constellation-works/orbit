@@ -16,6 +16,7 @@ use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
@@ -75,10 +76,10 @@ pub(crate) fn executor_census(
 /// by its own live census row. Without one, as when no local drain is
 /// running, the order is canonical.
 pub(crate) fn owner_dispatch_order(
-    rt: &OrbitRuntime,
+    rt: &Host,
     limits: &BTreeMap<String, ExecutorOsLimit>,
 ) -> DispatchOrder {
-    let census = rt.automation_machine_identity().and_then(|owner| {
+    let census = rt.stored().automation_machine_identity().and_then(|owner| {
         let live = live_census(rt.stored())?;
         let own = live
             .iter()
@@ -87,7 +88,7 @@ pub(crate) fn owner_dispatch_order(
             .clone();
         Some(
             ExecutorCensus::new(owner, own, live)
-                .with_tag_label_requirements(rt.tag_label_requirements().clone()),
+                .with_tag_label_requirements(rt.base().tag_label_requirements().clone()),
         )
     });
     DispatchOrder {

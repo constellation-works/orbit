@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 use crate::unit::host_label::{FleetLabelHost, label_placement_wait};
 
 #[derive(Serialize)]
@@ -99,8 +99,8 @@ pub struct TaskOsReadout {
 
 impl TaskOsReadout {
     /// Capture the current host's crew registry and executor OS declarations.
-    pub fn new(runtime: &OrbitRuntime) -> Result<Self, OrbitError> {
-        let registry = runtime.configured_crew_registry_projection();
+    pub fn new(runtime: &Host) -> Result<Self, OrbitError> {
+        let registry = runtime.base().configured_crew_registry_projection();
         let human_crews = registry
             .human_crews
             .iter()
@@ -122,7 +122,7 @@ impl TaskOsReadout {
             human_crews,
             limits: runtime.executor_host_os_limits()?,
             fleet: crate::unit::host_label::fleet_label_hosts(runtime.stored()),
-            tag_label_requirements: runtime.tag_label_requirements().clone(),
+            tag_label_requirements: runtime.base().tag_label_requirements().clone(),
         })
     }
 

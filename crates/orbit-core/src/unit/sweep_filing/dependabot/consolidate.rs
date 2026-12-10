@@ -292,7 +292,7 @@ fn apply_one(
     let mut not_retired = Vec::new();
     for source_id in &consolidation.source_ids {
         let outcome = task::reject_task(
-            runtime,
+            runtime.host(),
             source_id,
             format!("Consolidated into covering task {}", replacement.id),
             Some(format!(

@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 
 use super::{ConditionDefinition, condition_consumer, condition_refusal, facts};
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Most fires and subjects one status lists.
@@ -284,7 +284,7 @@ struct LoadedCarrier {
 /// The list projection of a routine's condition, `None` for any other
 /// trigger.
 pub(crate) fn routine_condition_listing(
-    rt: &OrbitRuntime,
+    rt: &Host,
     definition: &RoutineDefinition,
 ) -> Result<Option<ConditionListing>, OrbitError> {
     ConditionDefinition::of_routine(definition)
@@ -295,7 +295,7 @@ pub(crate) fn routine_condition_listing(
 /// The list projection of an auto-task's condition, `None` for any
 /// other schedule.
 pub(crate) fn auto_task_condition_listing(
-    rt: &OrbitRuntime,
+    rt: &Host,
     definition: &AutoTaskDefinition,
 ) -> Result<Option<ConditionListing>, OrbitError> {
     ConditionDefinition::of_auto_task(definition)
@@ -307,7 +307,7 @@ pub(crate) fn auto_task_condition_listing(
 /// auto-tasks and require that it carries a condition. `selector` is a
 /// name, or `routine:<name>` / `auto-task:<name>`.
 pub(crate) fn condition_definition_for(
-    rt: &OrbitRuntime,
+    rt: &Host,
     selector: &str,
 ) -> Result<FoundCondition, OrbitError> {
     let selector = selector.trim();
@@ -364,14 +364,14 @@ pub(crate) fn condition_definition_for(
 }
 
 fn load_condition_carrier(
-    rt: &OrbitRuntime,
+    rt: &Host,
     carrier: ConditionCarrier,
     name: &str,
 ) -> Result<Option<LoadedCarrier>, OrbitError> {
     match carrier {
         ConditionCarrier::Routine => {
             let Some((path, loaded)) = orbit_automation::routines::loader::find_routine_definition(
-                &rt.shared_root(),
+                &rt.base().shared_root(),
                 name,
             ) else {
                 return Ok(None);
@@ -418,12 +418,13 @@ fn load_condition_carrier(
 
 /// The status of one condition definition, read-only.
 pub(crate) fn condition_status(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     definition: &ConditionDefinition<'_>,
     now: DateTime<Utc>,
 ) -> Result<ConditionStatus, OrbitError> {
     let consumer = condition_consumer(runtime.stored(), definition.carrier, definition.name)?;
     let state = runtime
+        .stored()
         .sqlite_store()?
         .read()
         .and_then(|snapshot| snapshot.condition().state(&consumer))?;
@@ -534,7 +535,7 @@ fn count(
 }
 
 fn self_view(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     definition: &ConditionDefinition<'_>,
     state: Option<&ConditionState>,
     now: DateTime<Utc>,
@@ -561,7 +562,7 @@ fn self_view(
 /// The `auto_tasks['<name>']` histories the condition reads, from the same
 /// read the pass and explain use. A condition that does not load reads none.
 fn named_history_view(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     definition: &ConditionDefinition<'_>,
 ) -> BTreeMap<String, ConditionAcceptedHistoryView> {
     let Ok(checked) =

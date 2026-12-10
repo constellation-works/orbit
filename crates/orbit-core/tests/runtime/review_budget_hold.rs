@@ -166,7 +166,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
             status
         );
         let metrics = orbit_core::app::run::pipeline_reliability(
-            runtime,
+            runtime.host(),
             &ReliabilityWindow::ending_at(
                 "fixture",
                 Utc::now() + Duration::seconds(1),

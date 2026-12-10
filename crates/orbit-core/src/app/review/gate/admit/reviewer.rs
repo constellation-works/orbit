@@ -10,11 +10,11 @@ use orbit_types::workflow::{
 use serde_json::Value;
 
 use super::super::context::GateContext;
-use crate::OrbitRuntime;
 use crate::app::review::ReviewCandidateSizePort;
 use crate::app::review::crew::{pool_source, pre_landing_review_crew_unset};
 use crate::app::task::AutoEffortSubject;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::enforce_crew_allowlist;
 use crate::unit::crew_pool::{self, seeded_crew_ticket};
@@ -28,7 +28,7 @@ use crate::unit::crew_pool::{self, seeded_crew_ticket};
 /// and candidate head, so a resumed admission chooses the same reviewer.
 /// Returns the crew with the provenance its reviewer record carries.
 pub(super) fn resolve_reviewer_crew(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     admission: &ReviewAdmission,
     context: &GateContext,
     base: &str,

@@ -1,6 +1,7 @@
 //! Fresh provider and Git identity shared by the two publication provenance paths.
 
 use super::*;
+use crate::runtime::Host;
 
 pub(super) struct PublicationIdentity<'a> {
     pub(super) branch: &'a str,
@@ -63,7 +64,7 @@ pub(super) fn bind_source_publication_with(
         .filter(|tip| *tip != head)
         .filter(|tip| same_tree(repo, tip, head))
         .is_some_and(|tip| {
-            held_commit_explains_tip_with(rt, &task.id, &source.run_id, tip, observational)
+            held_commit_explains_tip_with(rt.host(), &task.id, &source.run_id, tip, observational)
                 .unwrap_or(false)
         });
     let read_remote_head = || -> Result<Option<String>, OrbitError> {
@@ -272,22 +273,21 @@ pub(super) fn bind_source_publication_with(
 /// content. Anything else (an empty or divergent manual commit, another
 /// run's work) answers `false` and keeps the ordinary refusal.
 fn held_commit_explains_tip_with(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task_id: &str,
     source_id: &str,
     tip: &str,
     observational: bool,
 ) -> Result<bool, OrbitError> {
-    let runs = rt
-        .stores()
-        .jobs()
-        .list_job_runs_filtered(&orbit_store::contract::JobRunQuery {
+    let runs = rt.stored().stores().jobs().list_job_runs_filtered(
+        &orbit_store::contract::JobRunQuery {
             job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
             task_id: Some(task_id.into()),
             limit: Some(super::successor::SUCCESSOR_CHAIN_WINDOW),
             include_steps: false,
             ..Default::default()
-        })?;
+        },
+    )?;
     for listed in runs {
         // The filtered list omits steps; `footprint_held` judges them, so
         // reload the full run exactly as `predecessor()` does.

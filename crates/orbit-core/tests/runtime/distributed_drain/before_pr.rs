@@ -249,7 +249,7 @@ impl ReviewedHandoff {
             run_id: "leaf".into(),
         };
         task::mutate_execution_claim(
-            &owner,
+            owner.host(),
             Some(&ClaimInvocation::trusted_worker(
                 task_id.clone(),
                 claim.claim_id.clone(),
@@ -349,7 +349,7 @@ impl ReviewedHandoff {
             sha256: lower_hex(Sha256::digest(&content)),
         };
         task::mutate_execution_claim(
-            &owner,
+            owner.host(),
             Some(&worker),
             "review-certificate",
             &ClaimMutation::Evidence(ClaimEvidence {
@@ -442,7 +442,7 @@ impl ReviewedHandoff {
                     sha256: lower_hex(Sha256::digest(&content)),
                 };
                 task::mutate_execution_claim(
-                    &owner,
+                    owner.host(),
                     Some(&worker),
                     &format!("native-gate-{index}"),
                     &ClaimMutation::Evidence(ClaimEvidence {

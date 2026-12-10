@@ -881,9 +881,11 @@ fn inactive_tool_calls_are_denied_by_registry_and_audit_classifier() {
                 "inactive tool is a policy refusal: {error}"
             );
             // The second registry refusal site is the already-set inactive toggle.
-            let error =
-                orbit_core::adapter::command::enable_tool(&fixture.runtime, "orbit.friction.list")
-                    .unwrap_err();
+            let error = orbit_core::adapter::command::enable_tool(
+                fixture.runtime.host(),
+                "orbit.friction.list",
+            )
+            .unwrap_err();
             assert!(
                 matches!(error, OrbitError::PolicyDenied(_)),
                 "inactive no-op toggle is a policy refusal: {error}"

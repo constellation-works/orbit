@@ -7,8 +7,8 @@ use orbit_types::workflow::{
 use std::collections::BTreeMap;
 
 use super::definition::{ExperimentOverlay, OverlayRole, SkillsOverlay};
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::unit::tag_instruction::LazyRevision;
 
 pub(super) fn resolve_experiment_skills(
@@ -67,7 +67,7 @@ pub(super) fn resolve_experiment_skills(
 /// pool: every enabled crew is a possible explicit or purpose selection.
 /// Dispatch checks again because crews can change after experiment start.
 pub(super) fn validate_experiment_skill_providers(
-    rt: &OrbitRuntime,
+    rt: &Host,
     overlay: &ExperimentOverlay,
 ) -> Result<(), OrbitError> {
     let Some(skills) = &overlay.skills else {
@@ -84,6 +84,7 @@ pub(super) fn validate_experiment_skill_providers(
             .map(|member| rt.resolve_crew_for_task(Some(&member.crew), None))
             .collect::<Result<Vec<_>, _>>()?,
         None => rt
+            .base()
             .settings()
             .crews()
             .values()

@@ -3,6 +3,7 @@ use orbit_types::task::TaskHistoryEntry;
 use super::*;
 use crate::app::task;
 use crate::app::task::TaskNoticePort;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// The inputs `reject_task_recording` writes: the operator's note and optional
@@ -18,7 +19,7 @@ struct RejectionRecord {
 }
 
 pub fn reject_task(
-    rt: &OrbitRuntime,
+    rt: &Host,
     id: &str,
     note: String,
     comment: Option<String>,
@@ -65,7 +66,7 @@ pub(crate) fn reject_blocked_task_for_triage_decision(
 }
 
 pub(crate) fn reject_task_with_identity(
-    rt: &OrbitRuntime,
+    rt: &Host,
     id: &str,
     note: String,
     comment: Option<String>,
@@ -76,7 +77,7 @@ pub(crate) fn reject_task_with_identity(
 }
 
 fn reject_task_in_status(
-    rt: &OrbitRuntime,
+    rt: &Host,
     id: &str,
     note: String,
     comment: Option<String>,

@@ -230,8 +230,15 @@ fn task_pr_auto_fix(
         completion_done,
     };
     let mut reads = PassReads::fresh();
-    let verdict = match repair_verdict(rt, &run, task_id, &authority, &mut reads, observation, None)
-    {
+    let verdict = match repair_verdict(
+        rt.host(),
+        &run,
+        task_id,
+        &authority,
+        &mut reads,
+        observation,
+        None,
+    ) {
         Verdict::Repair(repair) => plan_repair(rt, &run, *repair, &mut reads),
         verdict => verdict,
     };

@@ -196,7 +196,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         let granted = normalize_required_tools(granted);
         task::validate_granted_tools(rt, &granted)?;
         if granted != task.granted_tools {
-            task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, &granted)?;
+            task::refuse_run_bound_tool_names(rt.host(), GRANTED_TOOLS_FIELD, &granted)?;
             let state =
                 super::grant_window::admit_granted_tools_change(rt.stored(), task, params.status)?;
             granted_tools_change = Some((task.granted_tools.clone(), state));
@@ -315,7 +315,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         if let Some(crew) = crew.as_deref()
             && !rt.is_human_crew(Some(crew))
         {
-            task::refuse_unsatisfiable_os_crew(rt, tags, crew)?;
+            task::refuse_unsatisfiable_os_crew(rt.host(), tags, crew)?;
         }
     }
     if params.status == Some(TaskStatus::Done) && task.status != TaskStatus::Done {

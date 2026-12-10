@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::profile::permission_rows;
-use crate::OrbitRuntime;
 use crate::app::plugin::panel::{PluginLinkSummary, PluginPanelSummary, web_summaries};
+use crate::runtime::Host;
 use crate::runtime::plugin::backend::plugin_backend;
 use crate::runtime::plugin::cache::load_installed_plugin;
 use crate::runtime::plugin::grants;
@@ -288,15 +288,16 @@ pub fn plugin_summary_json(
     value
 }
 
-pub fn list_plugins(runtime: &OrbitRuntime) -> Result<Vec<PluginSummary>, OrbitError> {
-    list_plugins_with_pins(runtime, pinned_names(&runtime.shared_root())?)
+pub fn list_plugins(runtime: &Host) -> Result<Vec<PluginSummary>, OrbitError> {
+    list_plugins_with_pins(runtime, pinned_names(&runtime.base().shared_root())?)
 }
 
 pub(super) fn list_plugins_with_pins(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     pinned: Vec<String>,
 ) -> Result<Vec<PluginSummary>, OrbitError> {
     let mut summaries: Vec<PluginSummary> = runtime
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -345,7 +346,7 @@ pub(super) fn list_plugins_with_pins(
     Ok(summaries)
 }
 
-pub fn show_plugin(runtime: &OrbitRuntime, name: &str) -> Result<PluginSummary, OrbitError> {
+pub fn show_plugin(runtime: &Host, name: &str) -> Result<PluginSummary, OrbitError> {
     list_plugins(runtime)?
         .into_iter()
         .find(|summary| summary.name == name)
@@ -358,7 +359,7 @@ pub fn show_plugin(runtime: &OrbitRuntime, name: &str) -> Result<PluginSummary, 
 
 /// Summary of an installed plugin using this runtime's own load outcome, so
 /// the report and the live tool surface cannot disagree.
-fn summary_from_runtime(runtime: &OrbitRuntime, installed: &InstalledPlugin) -> PluginSummary {
+fn summary_from_runtime(runtime: &Host, installed: &InstalledPlugin) -> PluginSummary {
     let registered = runtime
         .plugin_load()
         .registered
@@ -389,10 +390,10 @@ fn summary_from_runtime(runtime: &OrbitRuntime, installed: &InstalledPlugin) -> 
         installed,
         loaded,
         status,
-        &runtime.global_root(),
-        runtime.execution_env_policy().process_env(),
-        &runtime.paths().repo_root,
-        &runtime.shared_root(),
+        &runtime.base().global_root(),
+        runtime.base().execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        &runtime.base().shared_root(),
     );
     summary.workspace_toggle = runtime
         .plugin_load()
@@ -434,7 +435,7 @@ fn summary_from_runtime(runtime: &OrbitRuntime, installed: &InstalledPlugin) -> 
     summary
 }
 
-fn runtime_diagnostic(runtime: &OrbitRuntime, name: &str) -> Option<String> {
+fn runtime_diagnostic(runtime: &Host, name: &str) -> Option<String> {
     runtime
         .plugin_load()
         .diagnostics

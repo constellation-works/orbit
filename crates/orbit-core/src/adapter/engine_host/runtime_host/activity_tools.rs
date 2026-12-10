@@ -16,6 +16,7 @@ use crate::app::run::{
     drops_disallowed_requirements, granted_tool_refusal,
 };
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Activities whose tool baseline carries the fleet-notice write tools, so
@@ -61,7 +62,7 @@ fn apply_notice_agent_posting_baseline(
 }
 
 pub(super) fn resolve_activity_tools(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task_ids: &[String],
     baseline_tools: &[String],
 ) -> Result<ResolvedActivityTools, DispatchError> {
@@ -122,7 +123,7 @@ pub(super) fn resolve_activity_tool_denials(
 ) -> Result<ResolvedActivityTools, DispatchError> {
     let tasks = load_tasks(runtime.stored(), task_ids)?;
     let mut grants = if activity == IMPLEMENTING_ACTIVITY {
-        resolve_granted_deny_lifts(runtime, &tasks, activity, disallow_list)?
+        resolve_granted_deny_lifts(runtime.host(), &tasks, activity, disallow_list)?
     } else {
         GrantedDenyLifts::default()
     };
@@ -140,8 +141,9 @@ pub(super) fn resolve_activity_tool_denials(
             .cloned()
             .collect(),
     };
+    let host = runtime.host();
     let (requested_tools, omitted_requirement_notes) =
-        admit_required_tools(runtime, &tasks, Some(&deny_policy)).map_err(|error| match error {
+        admit_required_tools(host, &tasks, Some(&deny_policy)).map_err(|error| match error {
             DispatchError::RequiredToolAdmission {
                 task_id,
                 tool_name,
@@ -211,7 +213,7 @@ fn load_tasks(runtime: &Stored, task_ids: &[String]) -> Result<Vec<Task>, Dispat
 /// that is unavailable, now always operator-only, or still covered by a
 /// wildcard entry refuses admission rather than starting a run without it.
 fn resolve_granted_deny_lifts(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     tasks: &[Task],
     activity: &str,
     disallow_list: &[String],
@@ -277,7 +279,7 @@ fn resolve_granted_deny_lifts(
 /// for each omission. Returns the admitted names sorted and deduped, plus
 /// those notes in task order.
 fn admit_required_tools(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     tasks: &[Task],
     deny_policy: Option<&ActivityToolDenyPolicy>,
 ) -> Result<(Vec<String>, Vec<String>), DispatchError> {

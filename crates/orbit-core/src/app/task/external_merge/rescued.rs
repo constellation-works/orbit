@@ -80,7 +80,7 @@ pub fn settle_recovered_claim_merge(
         published_head: published_head.to_ascii_lowercase(),
     };
     check_recovered_merge(rt.stored(), &task, &rescue, &landing)?;
-    let authors = settlement_authors(rt, &rt.paths().repo_root);
+    let authors = settlement_authors(rt.host(), &rt.paths().repo_root);
     if !authors.contains(&landing.pull.author.to_ascii_lowercase()) {
         return Err(refused(
             id,

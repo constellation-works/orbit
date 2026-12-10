@@ -789,7 +789,7 @@ fn unknown_task_tools_preserve_audit_classification_and_suppress_disabled_hints(
             assert!(row.error_message.as_deref().unwrap().contains(name));
         }
     }
-    orbit_core::adapter::command::disable_tool(&fixture.runtime, "orbit.task.show").unwrap();
+    orbit_core::adapter::command::disable_tool(fixture.runtime.host(), "orbit.task.show").unwrap();
     let error = orbit_core::adapter::command::execute_tool_command(
         &fixture.runtime,
         "orbit.task.get",

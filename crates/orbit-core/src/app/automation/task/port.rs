@@ -82,7 +82,7 @@ impl TaskAutomationPort for TaskPort<'_> {
         revision: &str,
         policy: &PreparationPolicy,
     ) -> Result<String, AutomationError> {
-        preparation::fingerprint(self.0, task, revision, policy)
+        preparation::fingerprint(self.0.host(), task, revision, policy)
     }
 
     fn task_pilot_fingerprint(
@@ -91,7 +91,7 @@ impl TaskAutomationPort for TaskPort<'_> {
         revision: Option<&str>,
         policy: &PreparationPolicy,
     ) -> Result<String, AutomationError> {
-        preparation::pilot_fingerprint(self.0, task, revision, policy)
+        preparation::pilot_fingerprint(self.0.host(), task, revision, policy)
     }
 
     fn task_pilot_fingerprints(
@@ -100,7 +100,7 @@ impl TaskAutomationPort for TaskPort<'_> {
         revision: &str,
         policy: &PreparationPolicy,
     ) -> Result<PilotFingerprints, AutomationError> {
-        preparation::fingerprints(self.0, task, revision, policy)
+        preparation::fingerprints(self.0.host(), task, revision, policy)
     }
 
     fn task_freshness_digests(
@@ -109,7 +109,7 @@ impl TaskAutomationPort for TaskPort<'_> {
         revision: &str,
         policy: &PreparationPolicy,
     ) -> Result<BTreeMap<String, String>, AutomationError> {
-        preparation::component_digests(self.0, task, revision, policy)
+        preparation::component_digests(self.0.host(), task, revision, policy)
     }
 
     fn pilot_preparation_holders(&self) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {

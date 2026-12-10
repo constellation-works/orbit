@@ -72,7 +72,7 @@ pub(super) fn calculate_backlog_forecast(
     }
     let stored = std::mem::take(&mut loaded.stored);
     let context = projection::ForecastProjection {
-        runtime,
+        runtime: runtime.host(),
         options,
         loaded: &loaded,
         cohorts: &cohorts,

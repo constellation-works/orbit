@@ -1187,7 +1187,7 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
     let release: Settle = |leaf| {
         let (_, worker) = leaf.claim();
         task::mutate_execution_claim(
-            &leaf.pair.wire.owner,
+            leaf.pair.wire.owner.host(),
             Some(&worker),
             "release",
             &ClaimMutation::Release(ClaimEvidence {
@@ -1200,7 +1200,7 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
     let fail: Settle = |leaf| {
         let (_, worker) = leaf.claim();
         task::mutate_execution_claim(
-            &leaf.pair.wire.owner,
+            leaf.pair.wire.owner.host(),
             Some(&worker),
             "fail",
             &ClaimMutation::Fail(ClaimEvidence {

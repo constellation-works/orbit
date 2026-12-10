@@ -636,7 +636,7 @@ impl Fixture {
             None,
         );
         task::mutate_execution_claim(
-            &self.runtime,
+            self.runtime.host(),
             Some(&worker),
             "bind",
             &ClaimMutation::Bind {
@@ -697,7 +697,8 @@ impl Fixture {
         } else {
             ClaimMutation::Fail(evidence)
         };
-        task::mutate_execution_claim(&self.runtime, Some(&worker), "release", &mutation).unwrap();
+        task::mutate_execution_claim(self.runtime.host(), Some(&worker), "release", &mutation)
+            .unwrap();
         assert!(
             task::get_task(self.runtime.stored(), &task)
                 .unwrap()
@@ -812,7 +813,7 @@ impl Fixture {
             light_delivery: vec![],
         };
         task::mutate_execution_claim(
-            &self.runtime,
+            self.runtime.host(),
             Some(&worker.with_handoff_observation(observation)),
             "handoff",
             &ClaimMutation::AcceptHandoff(handoff),
@@ -827,8 +828,13 @@ impl Fixture {
         let operator =
             ClaimInvocation::trusted_operator(task.clone(), claim_id.clone(), "operator".into());
         let landing = |mutation_id: &str, mutation: ClaimMutation| {
-            task::mutate_execution_claim(&self.runtime, Some(&operator), mutation_id, &mutation)
-                .unwrap_or_else(|error| panic!("{mutation_id}: {error}"));
+            task::mutate_execution_claim(
+                self.runtime.host(),
+                Some(&operator),
+                mutation_id,
+                &mutation,
+            )
+            .unwrap_or_else(|error| panic!("{mutation_id}: {error}"));
         };
         if matches!(
             authority,
@@ -863,7 +869,7 @@ impl Fixture {
             Authority::Revoked | Authority::RevokedWhileDispatched
         ) {
             orbit_core::app::review::revoke_handoff_as_operator(
-                &self.runtime,
+                self.runtime.host(),
                 &handoff_id,
                 &ExpectedCandidate {
                     candidate_commit: "a".repeat(40),

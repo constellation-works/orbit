@@ -52,7 +52,7 @@ impl ConsensusReader<'_> {
             .map(normalize_agent_decision_topic)
             .transpose()
             .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-        BlindSeats(rt).check_text(
+        BlindSeats(rt.host()).check_text(
             std::iter::once(("question", question))
                 .chain(topic.as_deref().map(|topic| ("topic", topic)))
                 .chain(answers.iter().flat_map(|answer| {

@@ -9,14 +9,14 @@ use orbit_types::workflow::{Provider, RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, R
 use serde_json::{Map, Value, json};
 
 use super::guard::resident_cycle_home_target;
-use crate::OrbitRuntime;
 use crate::app::{notice, task};
+use crate::runtime::Host;
 
 const HIDDEN: &str = "hidden";
 
 /// Identity policy for the resident consensus surfaces of this workspace.
 #[derive(Clone, Copy)]
-pub(crate) struct BlindSeats<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct BlindSeats<'a>(pub(crate) &'a Host);
 
 impl<'a> BlindSeats<'a> {
     /// Use the host's run binding, including for stale cycles that can still read.

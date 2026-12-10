@@ -22,9 +22,9 @@ use orbit_types::workspace::{git_remote_network_host, redact_git_remote};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::run::{DEFAULT_JOB_FILES, is_default_job_name, shipped_job_spec};
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::stored::locks::parse_task_ids;
 
 const MAX_CACHED_FORGE_REMOTES: usize = 16;
@@ -164,7 +164,7 @@ pub fn pr_forge_refusal(rt: &Base) -> Option<OrbitError> {
 /// Resolve the route for `tasks` and refuse a PR route `forge` finds no
 /// forge remote for.
 pub(crate) fn resolve_admitted_delivery_route(
-    rt: &OrbitRuntime,
+    rt: &Host,
     tasks: &[Task],
     mode: ShipMode,
     forge: &PrForgeCheck,
@@ -365,7 +365,7 @@ fn remember_forge_remote(
 /// name-based execution runs (L-0060) even where the workspace catalog was
 /// never seeded; every other name from the active catalog, plugin layer
 /// included.
-pub(crate) fn task_delivery_job_ids(rt: &OrbitRuntime) -> Result<BTreeSet<String>, OrbitError> {
+pub(crate) fn task_delivery_job_ids(rt: &Host) -> Result<BTreeSet<String>, OrbitError> {
     let mut ids = BTreeSet::new();
     for (name, _) in DEFAULT_JOB_FILES {
         if shipped_job_spec(name)?.holds_task_delivery() {
@@ -388,7 +388,7 @@ pub(crate) fn task_delivery_job_ids(rt: &OrbitRuntime) -> Result<BTreeSet<String
 /// `task_delivery.modes` does not include `mode` — except
 /// `task_local_pipeline` selected in a PR ship, which delivers locally.
 pub(crate) fn resolve_delivery_route(
-    rt: &OrbitRuntime,
+    rt: &Host,
     tasks: &[Task],
     mode: ShipMode,
 ) -> Result<DeliveryRoute, OrbitError> {
@@ -446,10 +446,7 @@ pub(crate) fn resolve_delivery_route(
 
 /// The spec a selected job name executes under, and the active plugin
 /// contributing it, if any.
-fn selected_delivery_spec(
-    rt: &OrbitRuntime,
-    job: &str,
-) -> Result<(JobV2, Option<String>), OrbitError> {
+fn selected_delivery_spec(rt: &Host, job: &str) -> Result<(JobV2, Option<String>), OrbitError> {
     if is_default_job_name(job) {
         return Ok((crate::app::run::resolved_job_spec(rt, job)?, None));
     }

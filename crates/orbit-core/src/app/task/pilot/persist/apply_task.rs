@@ -390,7 +390,7 @@ pub(in super::super) fn apply_task(
             // leaves every stored field and approval untouched.
             if let Some(crew) = assessed.crew.as_deref()
                 && let Err(error) =
-                    task::refuse_unsatisfiable_os_crew(runtime, &assessed.tags, crew)
+                    task::refuse_unsatisfiable_os_crew(runtime.host(), &assessed.tags, crew)
             {
                 let detail = match error {
                     OrbitError::InvalidInput(detail) => detail,
@@ -496,7 +496,7 @@ pub(in super::super) fn apply_task(
                 history_summary,
             );
             let audit_note = crate::app::task::pilot::persist_pilot_audit(
-                runtime,
+                runtime.host(),
                 &task.task_id,
                 &task.operation_id,
                 &summary,

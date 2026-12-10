@@ -89,7 +89,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
         && !pilot_warnings_filter
         && input.as_value().get("view").is_none_or(Value::is_null);
     let page = task::query_task_rows_status_aware(
-        runtime,
+        runtime.host(),
         &TaskListQuery {
             filter: TaskListFilter {
                 statuses,
@@ -136,7 +136,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
     let os_readout = if compact {
         None
     } else {
-        Some(TaskOsReadout::new(runtime)?)
+        Some(TaskOsReadout::new(runtime.host())?)
     };
     let mut warnings = Vec::new();
     let mut tasks = Vec::with_capacity(page.items.len());

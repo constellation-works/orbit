@@ -40,7 +40,7 @@ impl TaskPublicationPort for TaskPort<'_> {
         task: &Task,
         run_id: &str,
     ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
-        crate::app::run::published_owner_requeue_record(self.0, task, run_id)
+        crate::app::run::published_owner_requeue_record(self.0.host(), task, run_id)
     }
 
     fn published_requeue_identity_refusal(
@@ -48,7 +48,7 @@ impl TaskPublicationPort for TaskPort<'_> {
         task: &Task,
         run_id: &str,
     ) -> Result<Option<OwnerSourceIdentityRefusal>, OrbitError> {
-        crate::app::run::published_owner_requeue_refusal(self.0, task, run_id)
+        crate::app::run::published_owner_requeue_refusal(self.0.host(), task, run_id)
     }
 
     fn pipeline_wait_publication(

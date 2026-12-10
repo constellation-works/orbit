@@ -136,9 +136,9 @@ fn apply(
         DashboardAction::Approve { id, note, comment } => screened(
             task::approve_task_dashboard_screened(runtime, &id, note, comment, None, None),
         ),
-        DashboardAction::Reject { id, note, comment } => {
-            screened(task::reject_task(runtime, &id, note, comment).map(ScreenedTaskWrite::from))
-        }
+        DashboardAction::Reject { id, note, comment } => screened(
+            task::reject_task(runtime.host(), &id, note, comment).map(ScreenedTaskWrite::from),
+        ),
         DashboardAction::Requeue {
             id,
             reason,
@@ -273,7 +273,7 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
                 delivery_attention,
                 run_branches,
             } = crate::app::port::TaskJob(runtime).task_page_run_reads(&rows)?;
-            let projection = TaskListProjection::new(runtime)
+            let projection = TaskListProjection::new(runtime.host())
                 .with_delivery_attention(delivery_attention)
                 .with_run_branches(run_branches)
                 .with_riskiness(riskiness);
@@ -298,9 +298,9 @@ fn pages(
     // Display pages answer from the settled snapshot, outside the
     // task-commit boundary (see `observe_task_rows`).
     let pages = match selection {
-        PageSelection::One(query) => vec![task::observe_task_rows(runtime, &query)?],
+        PageSelection::One(query) => vec![task::observe_task_rows(runtime.host(), &query)?],
         PageSelection::Sections { query, sections } => {
-            task::observe_task_row_pages(runtime, &query, &sections)?
+            task::observe_task_row_pages(runtime.host(), &query, &sections)?
         }
     };
     pages
@@ -315,7 +315,7 @@ fn pages(
                 .and_then(|id| page.items.iter().find(|row| row.task.id == id));
             let detail_statuses = detail_row
                 .map(|row| task::observe_dependency_status_index(runtime.stored(), [&row.task]));
-            let projection = TaskListProjection::new(runtime)
+            let projection = TaskListProjection::new(runtime.host())
                 .with_delivery_attention(delivery_attention)
                 .with_run_branches(run_branches)
                 .with_riskiness(render.riskiness.clone());

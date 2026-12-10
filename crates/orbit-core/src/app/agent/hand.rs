@@ -35,12 +35,12 @@ use super::crew_name::CrewNames;
 use super::fact::{self, FindingState};
 use super::record::is_operator_requeue;
 use super::role::pilot_warnings;
-use crate::OrbitRuntime;
 use crate::Task;
 use crate::app::codebase::{PilotRuns, actor_kind};
 use crate::app::task::BLOCKED_TASK_TRIAGED_EVENT;
 use crate::app::task::{self, LegacyBlockedTriageOutcome, LegacyBlockedTriageRecord};
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// A hand's verb on the task.
@@ -134,7 +134,7 @@ impl Hand {
 /// the task detail's `handled_by` list. A record whose run cannot be
 /// read still yields its hand, without the crew or model that run would
 /// have named.
-pub fn task_handled_by(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Value> {
+pub fn task_handled_by(rt: &Host, row: &TaskRow) -> Vec<Value> {
     let mut hands = piloted_hands(rt, row);
     hands.extend(reviewed_hands(rt.stored(), row));
     hands.extend(recovered_hands(rt.stored(), row));
@@ -186,7 +186,7 @@ pub(crate) fn task_recorded_crews(rt: &Base, task: &Task) -> Map<String, Value> 
     crews
 }
 
-fn piloted_hands(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Hand> {
+fn piloted_hands(rt: &Host, row: &TaskRow) -> Vec<Hand> {
     let comments = match crate::app::task::pilot::observe_task_pilot_comments(
         rt.stored(),
         &row.task.id,

@@ -20,6 +20,7 @@ use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskAddParams, TaskResidentPort, TaskUpdateParams, effective_actor_label,
     pending_resolves_history,
 };
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Task history event recording that the PR closure of a desktop request's
@@ -376,7 +377,7 @@ pub(in crate::app::task) fn desktop_write_result(
         let task = desktop_side_effect_task(rt.stored(), id)?;
         rt.stores().task_records().index_task(&task);
         if let Some(request_id) = request_id {
-            desktop_close_transition_prs(rt, request_id, &task);
+            desktop_close_transition_prs(rt.host(), request_id, &task);
         }
         // A completion committed its targets as pending with its
         // receipt; any other write only retries earlier failures.
@@ -405,7 +406,7 @@ fn desktop_side_effect_task(rt: &Stored, id: &str) -> Result<Task, OrbitError> {
 /// Close the PRs of the terminal transition `request_id` committed,
 /// unless a [`DESKTOP_PR_CLOSURE_EVENT`] records that the pass already
 /// ran. A later status decision wins over the request's transition.
-fn desktop_close_transition_prs(rt: &OrbitRuntime, request_id: &str, task: &Task) {
+fn desktop_close_transition_prs(rt: &Host, request_id: &str, task: &Task) {
     let history = match task::get_task_history(rt.stored(), &task.id) {
         Ok(history) => history,
         Err(error) => {

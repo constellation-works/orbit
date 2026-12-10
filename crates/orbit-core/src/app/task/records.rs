@@ -12,6 +12,7 @@ use orbit_store::{
 use orbit_types::task::Task;
 
 use super::params::TaskRecordUpdateParams;
+use crate::runtime::Host;
 use crate::runtime::context::OrbitStores;
 
 /// Coordinated task-record writes over [`OrbitStores`], which the runtime
@@ -384,7 +385,7 @@ thread_local! {
 /// Internal trusted invocation seam. Transport adapters must supply managed context,
 /// never construct it from tool arguments or advisory environment labels.
 pub fn mutate_execution_claim(
-    rt: &crate::OrbitRuntime,
+    rt: &Host,
     context: Option<&orbit_store::contract::ClaimInvocation>,
     mutation_id: &str,
     mutation: &orbit_store::contract::ClaimMutation,
@@ -396,7 +397,7 @@ pub fn mutate_execution_claim(
 /// committed the mutation rather than replaying its receipt: the only
 /// authority for a side effect that must follow the commit exactly once.
 pub(crate) fn mutate_execution_claim_outcome(
-    rt: &crate::OrbitRuntime,
+    rt: &Host,
     context: Option<&orbit_store::contract::ClaimInvocation>,
     mutation_id: &str,
     mutation: &orbit_store::contract::ClaimMutation,
@@ -405,7 +406,7 @@ pub(crate) fn mutate_execution_claim_outcome(
 }
 
 pub(crate) fn mutate_execution_claim_guarded(
-    rt: &crate::OrbitRuntime,
+    rt: &Host,
     context: Option<&orbit_store::contract::ClaimInvocation>,
     mutation_id: &str,
     mutation: &orbit_store::contract::ClaimMutation,
@@ -506,7 +507,7 @@ pub(crate) fn record_deferred_branch_observation(
 }
 
 fn mutate_execution_claim_inner(
-    rt: &crate::OrbitRuntime,
+    rt: &Host,
     context: Option<&orbit_store::contract::ClaimInvocation>,
     mutation_id: &str,
     mutation: &orbit_store::contract::ClaimMutation,
@@ -550,7 +551,7 @@ fn mutate_execution_claim_inner(
         && let Some(task_id) = context.map(|invocation| invocation.task_id())
         && let Ok(Some(task)) = tasks.get_task(task_id)
     {
-        rt.stores().task_records().index_task(&task);
+        rt.stored().stores().task_records().index_task(&task);
     }
     Ok(outcome)
 }

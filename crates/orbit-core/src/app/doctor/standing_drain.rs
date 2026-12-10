@@ -8,12 +8,13 @@
 //! Read-only and informational: it reports, and nothing acts on it.
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
-use crate::{IDLE_WITH_WORK_DAYS, IdleWithWork, OrbitRuntime};
+use crate::runtime::Host;
+use crate::{IDLE_WITH_WORK_DAYS, IdleWithWork};
 
 const CHECK: &str = "standing-drain";
 
-pub(super) fn standing_drain_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
-    if let Some(owner) = runtime.role().replica_owner() {
+pub(super) fn standing_drain_row(runtime: &Host) -> WorkspaceDoctorResult {
+    if let Some(owner) = runtime.base().role().replica_owner() {
         return row(
             WorkspaceDoctorStatus::Skipped,
             format!(
@@ -66,7 +67,7 @@ pub(super) fn standing_drain_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResul
 
 /// The keeper's state and effective flags, with a leading space; empty while
 /// the keeper is off, so the off row reads as before.
-fn keeper_sentence(runtime: &OrbitRuntime) -> String {
+fn keeper_sentence(runtime: &Host) -> String {
     let view = match crate::app::run::standing_drain_keeper_view(runtime) {
         Ok(view) => view,
         Err(error) => return format!(" Standing-drain keeper: unreadable ({error})."),

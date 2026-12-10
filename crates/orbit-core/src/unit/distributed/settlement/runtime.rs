@@ -422,7 +422,7 @@ pub(crate) fn crew_window_from(
         .and_then(|run| run.input)
         .unwrap_or(serde_json::Value::Null);
     let allowlist = rt.crew_allowlist_from_input(&input)?;
-    let gate = task::provider_limit_gate(rt, now);
+    let gate = task::provider_limit_gate(rt.host(), now);
     for crew in rt.settings().crews().values() {
         if excluded.iter().any(|exclusion| exclusion.crew == crew.name) {
             continue;
@@ -498,7 +498,7 @@ pub(crate) fn crew_window_from(
     // `static` nothing is reported, so admission and offer order are
     // unchanged.
     let usage_pressure = if rt.provider_limit_policy().usage_pressure.applies() {
-        let read = task::usage_pressure_read(rt, now);
+        let read = task::usage_pressure_read(rt.host(), now);
         let mut crews: Vec<_> = rt
             .settings()
             .crews()

@@ -246,7 +246,7 @@ fn later_operator_crew_wins_over_running_enrollment_and_force() {
     assert!(fresh["crew_selection"]["experiment_suppressions"].is_array());
     let f = Fixture::new();
     f.pin();
-    experiment::force_experiment_assignment(&f.runtime, &f.experiment, &f.task, "treatment")
+    experiment::force_experiment_assignment(f.runtime.host(), &f.experiment, &f.task, "treatment")
         .unwrap();
     assert_eq!(
         f.admit(None).input.unwrap()["crew_selection"]["crew"],

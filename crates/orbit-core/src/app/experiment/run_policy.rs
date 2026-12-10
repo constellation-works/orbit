@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::definition::ExperimentOverlay;
 use crate::OrbitRuntime;
+use crate::runtime::Host;
 use crate::unit::crew_pool;
 use crate::unit::crew_pool::ExperimentCrewPool;
 
@@ -67,7 +68,7 @@ pub(crate) fn install_claimed_experiment_crew(
         not_before: None,
     };
     input["auto_crew_pools"] =
-        serde_json::to_value(crew_pool::auto_crew_pools_for_input(rt, input)?)
+        serde_json::to_value(crew_pool::auto_crew_pools_for_input(rt.host(), input)?)
             .map_err(|error| OrbitError::Execution(format!("serialize crew pools: {error}")))?;
     // The owner writes the leaf's crew back to its task when it settles.
     let writes = crew_pool::capture_task_crew_selection(
@@ -120,7 +121,7 @@ pub(crate) fn experiment_crew_pool(
 /// registry member may run all population tiers. Host filters still apply
 /// at admission, where the executing host is known.
 pub(crate) fn validate_experiment_crews(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
     arms: &[(String, ExperimentOverlay)],
 ) -> Result<(), OrbitError> {
@@ -145,7 +146,7 @@ pub(crate) fn validate_experiment_crews(
                     orbit_types::identity::human_crew_refusal(&source, &human.name),
                 ));
             }
-            canonical_crew_pool_entries(&entries, rt.settings().crews(), &source)?;
+            canonical_crew_pool_entries(&entries, rt.base().settings().crews(), &source)?;
             for member in &entries {
                 rt.resolve_crew_for_task(Some(&member.name), None)?;
             }

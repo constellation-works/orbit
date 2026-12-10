@@ -141,12 +141,13 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
             limit: Some(1),
             ..params
         };
-        let runs = orbit_core::app::run::list_job_runs_observed(&runtime, params.clone()).unwrap();
+        let runs =
+            orbit_core::app::run::list_job_runs_observed(runtime.host(), params.clone()).unwrap();
         assert_eq!(runs.len(), 1, "{params:?}");
         assert_eq!(runs[0].job_id, expected, "{params:?}");
     }
     let combined = orbit_core::app::run::list_job_runs_observed(
-        &runtime,
+        runtime.host(),
         JobRunListParams {
             task_id: Some(task_id.clone()),
             states: vec![JobRunState::Failed, JobRunState::Held],
@@ -166,7 +167,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     // Array and singular bindings both match, each run once; empty,
     // malformed and unbound runs stay out.
     let bound = orbit_core::app::run::list_job_runs_observed(
-        &runtime,
+        runtime.host(),
         JobRunListParams {
             task_id: Some(task_id.clone()),
             since: Some(since),
@@ -185,7 +186,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     );
     assert!(
         orbit_core::app::run::list_job_runs_observed(
-            &runtime,
+            runtime.host(),
             JobRunListParams {
                 since: Some(now + Duration::seconds(1)),
                 limit: Some(1),
@@ -196,7 +197,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         .is_empty()
     );
     let held = orbit_core::app::run::list_job_runs_observed(
-        &runtime,
+        runtime.host(),
         JobRunListParams {
             states: vec![JobRunState::Held],
             limit: Some(1),
@@ -212,7 +213,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         [&partition],
     ).unwrap();
     let matched = orbit_core::app::run::list_job_runs_observed(
-        &runtime,
+        runtime.host(),
         JobRunListParams {
             task_id: Some(task_id.clone()),
             states: vec![JobRunState::Failed, JobRunState::Held],
@@ -243,7 +244,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     for limit in [1, 200] {
         let before = std::fs::read_to_string(&log).unwrap().lines().count();
         let runs = orbit_core::app::run::list_job_runs_observed(
-            &runtime,
+            runtime.host(),
             JobRunListParams {
                 limit: Some(limit),
                 ..Default::default()

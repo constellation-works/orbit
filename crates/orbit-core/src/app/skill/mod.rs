@@ -78,12 +78,12 @@ impl App for SkillApp {
     fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
-            Command::List => Outcome::Listed(doctor::list_file_skills(runtime)?),
+            Command::List => Outcome::Listed(doctor::list_file_skills(runtime.host())?),
             Command::Show(name) => {
-                Outcome::Shown(Box::new(doctor::show_file_skill(runtime, &name)?))
+                Outcome::Shown(Box::new(doctor::show_file_skill(runtime.host(), &name)?))
             }
             Command::Doctor { name } => {
-                let rows = doctor::doctor_file_skills(runtime)?;
+                let rows = doctor::doctor_file_skills(runtime.host())?;
                 if let Some(name) = name {
                     let selected = rows
                         .into_iter()

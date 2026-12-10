@@ -19,6 +19,7 @@ use crate::app::plugin::InactivePlugin;
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskListFilter};
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 pub use orbit_automation::auto_tasks::scheduler::{
@@ -97,7 +98,7 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
     }
 
     fn skip_reason(&self, definition: &AutoTaskDefinition) -> Option<InactivePluginSkip> {
-        auto_task_inactive_plugin(self.runtime, definition).map(|inactive| {
+        auto_task_inactive_plugin(self.runtime.host(), definition).map(|inactive| {
             let reason = inactive.reason(
                 &auto_task_definition_path(self.runtime.base(), definition),
                 None,
@@ -173,7 +174,7 @@ pub fn auto_task_accepted_history(rt: &Base, name: &str) -> AutoTaskAcceptedHist
 /// mint chores nothing on this host can carry out (design §4.5). The file
 /// is left exactly where it is, edits and all.
 pub fn auto_task_inactive_plugin(
-    rt: &OrbitRuntime,
+    rt: &Host,
     definition: &AutoTaskDefinition,
 ) -> Option<InactivePlugin> {
     crate::app::plugin::inactive_plugin(
@@ -189,7 +190,7 @@ pub fn auto_task_inactive_plugin(
 /// host, is omitted unless `include_inactive_plugins` asks for it; then
 /// it is listed with the plugin that parks it.
 pub fn auto_task_listing(
-    rt: &OrbitRuntime,
+    rt: &Host,
     include_inactive_plugins: bool,
 ) -> Result<Vec<ListedAutoTask>, OrbitError> {
     Ok(super::crud::auto_task_list(rt.base())?
@@ -205,7 +206,7 @@ pub fn auto_task_listing(
 }
 
 /// Pair one definition with the plugin that makes it inactive, if any.
-pub fn listed_auto_task(rt: &OrbitRuntime, definition: AutoTaskDefinition) -> ListedAutoTask {
+pub fn listed_auto_task(rt: &Host, definition: AutoTaskDefinition) -> ListedAutoTask {
     let inactive_plugin = auto_task_inactive_plugin(rt, &definition);
     let skipped_reason = inactive_plugin
         .as_ref()
@@ -337,7 +338,7 @@ pub(super) fn mint_task(
     runtime: &OrbitRuntime,
     definition: &AutoTaskDefinition,
 ) -> Result<Task, OrbitError> {
-    let mut params = mint_params(runtime, definition)?;
+    let mut params = mint_params(runtime.host(), definition)?;
     // A manual mint of a condition auto-task has no subject: its
     // `{{subject.*}}` placeholders render `(none)`.
     if matches!(
@@ -353,15 +354,15 @@ pub(super) fn mint_task(
 
 /// The template's task parameters plus the seeding plugin's provenance tag.
 pub(crate) fn mint_params(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     definition: &AutoTaskDefinition,
 ) -> Result<TaskAddParams, OrbitError> {
     let mut params = template_params(runtime, definition)?;
     // A task minted from a plugin's seeded definition carries `plugin:<ns>`
     // beside `auto-task:<name>`, so its provenance survives in task history
     // even after the plugin is removed (design §4.4).
-    let definitions_dir = super::auto_tasks_dir(&runtime.paths().local_dir);
-    let path = super::definition_path(&runtime.paths().local_dir, &definition.name);
+    let definitions_dir = super::auto_tasks_dir(&runtime.base().paths().local_dir);
+    let path = super::definition_path(&runtime.base().paths().local_dir, &definition.name);
     if let Some((namespace, _)) =
         crate::app::plugin::read_definition_provenance(&definitions_dir, &path)
     {
@@ -380,7 +381,7 @@ pub(crate) fn mint_params(
 /// this mapping, so each of them holds instead of minting a scan that omits
 /// the contract.
 pub(crate) fn template_params(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     definition: &AutoTaskDefinition,
 ) -> Result<TaskAddParams, OrbitError> {
     super::setting::refuse_stale_auto_task_contract(runtime.base(), definition)?;

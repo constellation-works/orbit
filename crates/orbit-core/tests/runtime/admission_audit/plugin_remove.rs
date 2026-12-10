@@ -31,7 +31,7 @@ fn purge_refuses_a_symlinked_state_prefix_before_changing_the_install() {
         let fixture = PluginFixture::new();
         let source = fixture.write_plugin(PluginSpecFixture::new("demo", "demo"));
         let summary = install_plugin(
-            &fixture.runtime,
+            fixture.runtime.host(),
             source.to_str().expect("utf8 path"),
             &PluginAddOptions::default(),
         )
@@ -46,7 +46,7 @@ fn purge_refuses_a_symlinked_state_prefix_before_changing_the_install() {
         symlink(&outside, &link).expect("link state prefix outside");
 
         let error = remove_plugin(
-            &fixture.runtime,
+            fixture.runtime.host(),
             "demo",
             &PluginRemoveOptions {
                 purge_state: true,
@@ -61,6 +61,6 @@ fn purge_refuses_a_symlinked_state_prefix_before_changing_the_install() {
         );
         assert_eq!(std::fs::read_to_string(&keep).expect("sentinel"), "keep");
         assert!(Path::new(&summary.install_path).is_dir());
-        assert_eq!(list_plugins(&fixture.runtime).expect("list").len(), 1);
+        assert_eq!(list_plugins(fixture.runtime.host()).expect("list").len(), 1);
     }
 }

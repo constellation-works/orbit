@@ -2,6 +2,7 @@
 //! drifted from the owner's, and follower settlements not yet delivered.
 
 use crate::app::doctor::*;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::unit::distributed::PendingPullSettlements;
 
@@ -30,9 +31,7 @@ fn pull_job_not_installed(check_name: &str, error: &OrbitError) -> Option<Worksp
 
 /// The latest pull window remains actionable after it ends on wire skew.
 /// A newer healthy window supersedes that diagnosis, avoiding stale warnings.
-pub(in crate::app::doctor) fn doctor_check_pull_protocol(
-    runtime: &OrbitRuntime,
-) -> WorkspaceDoctorResult {
+pub(in crate::app::doctor) fn doctor_check_pull_protocol(runtime: &Host) -> WorkspaceDoctorResult {
     const CHECK: &str = "pull-protocol";
     let inspect = || -> Result<Option<String>, OrbitError> {
         // [ORB-25811] Observed, not reconciled: a reconciling list finalizes a
@@ -85,9 +84,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_protocol(
 /// drain recorded the owner's from its probe at submission. Claimed leaves
 /// validate against the owner's gates each claim captures, but a leaf of an
 /// older owner falls back to this copy, and untracked config drifts silently.
-pub(in crate::app::doctor) fn doctor_check_pull_gates(
-    runtime: &OrbitRuntime,
-) -> WorkspaceDoctorResult {
+pub(in crate::app::doctor) fn doctor_check_pull_gates(runtime: &Host) -> WorkspaceDoctorResult {
     const CHECK: &str = "pull-gates";
     let inspect = || -> Result<Option<Option<String>>, OrbitError> {
         // [ORB-25811] Observed, not reconciled; see `doctor_check_pull_protocol`.

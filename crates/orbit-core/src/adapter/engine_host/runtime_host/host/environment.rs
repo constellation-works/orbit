@@ -60,14 +60,14 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn record_validated_tree(&self, tree: &orbit_engine::ValidatedTree) -> Result<(), OrbitError> {
-        validation::record_validated_tree(self.runtime, tree)
+        validation::record_validated_tree(self.runtime.host(), tree)
     }
 
     fn validated_tree(
         &self,
         run_id: &str,
     ) -> Result<Option<orbit_engine::ValidatedTree>, OrbitError> {
-        validation::validated_tree(self.runtime, run_id)
+        validation::validated_tree(self.runtime.host(), run_id)
     }
 
     fn agent_provider_config(&self) -> std::collections::HashMap<String, String> {

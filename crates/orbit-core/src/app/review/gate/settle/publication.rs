@@ -29,7 +29,8 @@ pub(super) fn publish_certificate(
         // the store holds when it is written, not the before-PR template.
         let delivery = if landing {
             let current = crate::app::task::get_task(runtime.stored(), &task.id)?;
-            let merged = super::external_merge::merged_outside_orbit(runtime, context, &current);
+            let merged =
+                super::external_merge::merged_outside_orbit(runtime.host(), context, &current);
             Delivery::before_landing(&current, merged)
         } else {
             Delivery::BeforePr

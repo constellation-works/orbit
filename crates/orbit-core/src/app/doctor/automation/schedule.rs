@@ -122,7 +122,7 @@ fn stale_routine_message(
 /// is wrong, and work continues until the horizon. Nothing is
 /// wrong with the workspace either way.
 pub(in crate::app::doctor) fn doctor_check_host_shutdown(
-    runtime: &OrbitRuntime,
+    runtime: &crate::runtime::Host,
 ) -> WorkspaceDoctorResult {
     let Some(shutdown) = runtime.scheduled_host_shutdown() else {
         return check(

@@ -224,7 +224,7 @@ fn auto_land_one(
     {
         return Ok(None);
     }
-    let (number, expected_base) = match open_delivery_pull_request(rt, &candidate)? {
+    let (number, expected_base) = match open_delivery_pull_request(rt.host(), &candidate)? {
         OpenDelivery::One {
             number,
             target_branch,

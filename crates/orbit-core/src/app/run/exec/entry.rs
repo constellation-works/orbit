@@ -96,7 +96,7 @@ pub fn replay_job_run_with_claim(
         false,
         &mut crew_pool::random_crew_ticket,
     )?;
-    let (job_path, _) = crate::app::run::load_v2_job_asset_by_name(rt, &source.job_id)?;
+    let (job_path, _) = crate::app::run::load_v2_job_asset_by_name(rt.host(), &source.job_id)?;
     run_job_v2_from_yaml_with_retry_source(
         rt,
         &job_path,
@@ -192,9 +192,9 @@ fn run_job_v2_from_yaml_with_retry_source(
         ));
     }
     let mut input = input;
-    crate::app::run::validate_pilot_string_task_ids_input(rt, &job_name, &spec, &input)?;
+    crate::app::run::validate_pilot_string_task_ids_input(rt.host(), &job_name, &spec, &input)?;
     delivery::normalize_delivery_input(&spec, &mut input)?;
-    crate::app::port::JobAutoConcurrency(rt).install_auto_concurrency(
+    crate::app::port::JobAutoConcurrency(rt.host()).install_auto_concurrency(
         &job_name,
         &mut input,
         resume.is_some() || retry_source_run_id.is_some(),
@@ -223,7 +223,7 @@ fn run_job_v2_from_yaml_with_retry_source(
     // failure must terminalize it: no worker exists to ever pick it up, and
     // a stranded pending run would hold its concurrency slot and retry key.
     let started_at = chrono::Utc::now();
-    let start = crate::app::run::seed_v2_pipeline_run(rt, &run, &input, resume, trigger)
+    let start = crate::app::run::seed_v2_pipeline_run(rt.host(), &run, &input, resume, trigger)
         .and_then(|()| {
             rt.stores()
                 .jobs()

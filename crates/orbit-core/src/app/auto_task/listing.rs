@@ -12,10 +12,10 @@ use super::loader::{AutoTaskCollection, AutoTaskLoadError};
 use super::schedule::next_scheduled_slot;
 use super::scheduler::ListedAutoTask;
 use super::state::{AutoTaskCursor, cursor_state_path, cursor_store};
-use crate::OrbitRuntime;
 use crate::app::auto_task::ScheduleDisplayState;
 use crate::app::automation::delivery_ownership_refusal;
 use crate::app::plugin::is_listed;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Why a listed definition never fires on this host. The file stays exactly
@@ -85,7 +85,7 @@ pub struct AutoTaskListing {
 /// asks for it. A discovery pass in which nothing loaded but a file failed
 /// is an error, as for [`auto_task_list`](super::crud::auto_task_list).
 pub fn auto_task_listing_state(
-    rt: &OrbitRuntime,
+    rt: &Host,
     include_inactive_plugins: bool,
     now: DateTime<Utc>,
 ) -> Result<AutoTaskListing, OrbitError> {
@@ -97,7 +97,7 @@ pub fn auto_task_listing_state(
 /// The same listing for a surface that shows load errors itself (the
 /// dashboard panel): nothing that failed to load fails the listing.
 pub fn auto_task_listing_state_lenient(
-    rt: &OrbitRuntime,
+    rt: &Host,
     include_inactive_plugins: bool,
     now: DateTime<Utc>,
 ) -> AutoTaskListing {
@@ -106,12 +106,12 @@ pub fn auto_task_listing_state_lenient(
 }
 
 fn listing_from(
-    rt: &OrbitRuntime,
+    rt: &Host,
     collection: AutoTaskCollection,
     include_inactive_plugins: bool,
     now: DateTime<Utc>,
 ) -> AutoTaskListing {
-    let cursors = cursor_store(&cursor_state_path(&rt.paths().state_dir))
+    let cursors = cursor_store(&cursor_state_path(&rt.base().paths().state_dir))
         .read()
         .auto_task()
         .get();

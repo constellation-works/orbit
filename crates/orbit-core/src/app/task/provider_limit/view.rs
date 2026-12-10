@@ -32,7 +32,7 @@ use super::gate::{gate_lifetime, reading_at_limit, reading_covers, reading_lifet
 use super::ledger::PARTIAL_NOTE;
 use super::ledger::provider_limit_observations;
 use super::pressure::{CrewUsagePressure, UsagePressure};
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 /// One live reading of a provider usage window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -270,11 +270,11 @@ pub struct ProviderLimitsView {
 impl ProviderLimitsView {
     /// The view of `observations` under `runtime`'s configuration at `now`.
     fn build(
-        runtime: &OrbitRuntime,
+        runtime: &Host,
         observations: &[ProviderLimitObservation],
         now: DateTime<Utc>,
     ) -> Self {
-        let settings = runtime.settings();
+        let settings = runtime.base().settings();
         let policy = runtime.provider_limit_policy();
         let crews = settings.crews().values().collect::<Vec<_>>();
         let mut readings = observations
@@ -422,7 +422,7 @@ impl ProviderLimitsView {
         // A review pool skips its limited members, so it is held only when
         // every member is [ORB-15195]. The pre-landing pool is a lane of its
         // own only while it is set; unset, the review pool is that lane too.
-        let policy = runtime.operation_policy();
+        let policy = runtime.base().operation_policy();
         let mut review_pools = vec![(
             orbit_config::REVIEW_CREW_KEY,
             policy.review_crew.value.as_slice(),
@@ -486,7 +486,7 @@ impl ProviderLimitsView {
 /// in `ProviderLimitsView::error` rather than failing the caller, as
 /// admission treats it.
 #[must_use]
-pub fn provider_limits_view(rt: &OrbitRuntime, now: DateTime<Utc>) -> ProviderLimitsView {
+pub fn provider_limits_view(rt: &Host, now: DateTime<Utc>) -> ProviderLimitsView {
     match provider_limit_observations(rt, now) {
         Ok(observations) => ProviderLimitsView::build(rt, &observations, now),
         Err(error) => ProviderLimitsView {

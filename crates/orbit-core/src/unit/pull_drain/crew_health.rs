@@ -21,7 +21,7 @@ pub(crate) fn record_pool_crew_health(
     exclusions: &[CrewExclusion],
 ) {
     let result = (|| {
-        let members = crew_pool::pool_health_crew_names(runtime, input)?;
+        let members = crew_pool::pool_health_crew_names(runtime.host(), input)?;
         let recorded = crate::app::run::read_run_state(runtime.stored(), run_id)?;
         if members.is_empty()
             && recorded

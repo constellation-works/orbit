@@ -14,6 +14,7 @@ use crate::app::port::JobGc;
 use crate::app::run::JobGcPort;
 use crate::app::run::ResumePlan;
 use crate::app::run::log_best_effort;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::audit::run::AuditStepOutcome;
 
@@ -46,7 +47,7 @@ impl V2RunFinalizationOptions {
 /// executes it. A resume re-keys checkpoints and reconciles the failed
 /// lineage's task ownership before admission evaluates the first step.
 pub(crate) fn seed_v2_pipeline_run(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run: &JobRun,
     input: &Value,
     resume: Option<&ResumePlan>,
@@ -84,7 +85,8 @@ pub(crate) fn seed_v2_pipeline_run(
             initial_state.trigger = existing.trigger;
         }
     }
-    rt.stores()
+    rt.stored()
+        .stores()
         .jobs()
         .write_run_state(&run.run_id, &initial_state)?;
     if let Some(plan) = resume

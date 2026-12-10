@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::definition::{ExperimentOverlay, overlay_digest};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
@@ -17,7 +18,7 @@ const CAPTURE_LIMIT: usize = 256 * 1024;
 pub(crate) const EXPERIMENT_CAPTURE_KEY: &str = "experiment_capture";
 
 pub(crate) fn capture_task_experiments(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
 ) -> Result<CapturedExperiments, OrbitError> {
     let rows = super::assignment::admit_task_experiments(rt, task)?;
@@ -136,7 +137,7 @@ pub(crate) fn install_experiment_capture(
                 OrbitError::PolicyDenied("claimed leaf experiment capture is missing".into())
             })?
     } else {
-        capture_task_experiments(rt, &task::get_task(rt.stored(), &task_id)?)?
+        capture_task_experiments(rt.host(), &task::get_task(rt.stored(), &task_id)?)?
     };
     // An explicit run crew supersedes a crew-bearing treatment as a
     // whole: never deliver only part of an arm and count it as treated.

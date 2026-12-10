@@ -11,6 +11,7 @@ use super::attempt;
 use super::attempt::missing_attempt;
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// The owner state one landing attempt runs against.
@@ -175,7 +176,7 @@ pub(crate) fn record_handoff_landing(
     {
         context = context.with_handoff_observation(landing_observation(rt, update, &accepted)?);
     }
-    task::mutate_execution_claim(rt, Some(&context), &mutation_id, &mutation)?;
+    task::mutate_execution_claim(rt.host(), Some(&context), &mutation_id, &mutation)?;
     if let Some(previous_task) = previous_task {
         let task = task::get_task(rt.stored(), &previous_task.id)?;
         task::record_resolves_side_effects(rt, previous_task.status, &task);
@@ -186,11 +187,11 @@ pub(crate) fn record_handoff_landing(
 /// Record that the live attempt of `handoff_id` waits for its base, as
 /// a claim-scoped history event. The same reason replays its receipt.
 pub(crate) fn record_handoff_landing_wait(
-    rt: &OrbitRuntime,
+    rt: &Host,
     handoff_id: &str,
     reason: &str,
 ) -> Result<(), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
     let context = attempt::landing_invocation(rt.base(), &claim);
     let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
@@ -212,12 +213,12 @@ pub(crate) fn record_handoff_landing_wait(
 /// Append a narrowly permitted CI observation through the current landing
 /// claim. The store validates both the event and the live attempt.
 pub(crate) fn record_handoff_landing_history(
-    rt: &OrbitRuntime,
+    rt: &Host,
     handoff_id: &str,
     event: &str,
     note: &str,
 ) -> Result<(), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
     let context = attempt::landing_invocation(rt.base(), &claim);
     let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
@@ -243,12 +244,12 @@ pub(crate) fn record_handoff_landing_history(
 /// The store admits it only while the claim is handed off to that attempt,
 /// so the owner's landing never sends an unscoped task write.
 pub(crate) fn record_handoff_landing_completion_hold(
-    rt: &OrbitRuntime,
+    rt: &Host,
     handoff_id: &str,
     history: &orbit_types::task::TaskHistoryEntry,
     comment: &str,
 ) -> Result<(), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
     let context = attempt::landing_invocation(rt.base(), &claim);
     let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?

@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 use super::super::persist;
 use super::exclusion;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// Upper bound on `recheck_max_age_hours`: one year.
@@ -136,7 +136,7 @@ pub(super) fn left_automatic_selection(
 /// operator action, matching the drain's unresolved hold.
 /// `None` when the task's pilot assessment cannot be resolved.
 pub(super) fn stale_repilot_candidate(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     action: &str,
     task_id: &str,
     claimed_tasks: &BTreeSet<String>,

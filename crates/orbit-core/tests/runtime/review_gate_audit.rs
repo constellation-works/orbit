@@ -755,7 +755,7 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
     )
     .unwrap();
     let typed_hands = orbit_core::app::agent::task_handled_by(
-        &fixture.runtime,
+        fixture.runtime.host(),
         &task::get_task_row(fixture.runtime.stored(), &fixture.task_id).unwrap(),
     );
     assert_eq!(
@@ -793,7 +793,7 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
     );
     assert_eq!(
         orbit_core::app::agent::task_handled_by(
-            &fixture.runtime,
+            fixture.runtime.host(),
             &task::get_task_row(fixture.runtime.stored(), &fixture.task_id).unwrap(),
         ),
         typed_hands

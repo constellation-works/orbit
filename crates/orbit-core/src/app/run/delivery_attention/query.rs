@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 
 use super::stalled_review::{ReviewDeliveryRead, live_check_repair, stalled_review};
 use super::{history, value};
-use crate::OrbitRuntime;
 use crate::app::run::{run_display_steps, run_error_step};
 use crate::app::task;
 use crate::app::task::TaskRow;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 use crate::runtime::task_pr_forge::ReviewDelivery;
@@ -30,7 +30,7 @@ pub(crate) enum ReviewDeliverySource {
 }
 
 /// Attention for one task row, using the same lookup and projection as lists.
-pub fn delivery_attention(rt: &OrbitRuntime, row: &TaskRow) -> Result<Option<Value>, OrbitError> {
+pub fn delivery_attention(rt: &Host, row: &TaskRow) -> Result<Option<Value>, OrbitError> {
     Ok(delivery_attention_map(rt, [row])?.remove(&row.task.id))
 }
 
@@ -39,7 +39,7 @@ pub fn delivery_attention(rt: &OrbitRuntime, row: &TaskRow) -> Result<Option<Val
 /// reads. Active review deliveries are excluded before the bounded forge
 /// read. Audit reads are only for rows with a failed run.
 pub fn delivery_attention_map<'a>(
-    rt: &OrbitRuntime,
+    rt: &Host,
     rows: impl IntoIterator<Item = &'a TaskRow>,
 ) -> Result<BTreeMap<String, Value>, OrbitError> {
     let rows: Vec<&TaskRow> = rows
@@ -71,10 +71,11 @@ pub fn delivery_attention_map<'a>(
             "Review delivery coverage is incomplete"
         );
     }
-    let runs =
-        rt.stores()
-            .jobs()
-            .recent_job_runs_for_tasks(workflow::TASK_PR_PIPELINE_JOB, &ids, 8)?;
+    let runs = rt.stored().stores().jobs().recent_job_runs_for_tasks(
+        workflow::TASK_PR_PIPELINE_JOB,
+        &ids,
+        8,
+    )?;
     let mut map = BTreeMap::new();
     for row in rows {
         if let Some(stalled) = review.stalled.remove(&row.task.id) {
@@ -160,7 +161,7 @@ pub fn newest_single_task_delivery_run(
 /// [`ReviewDeliverySource::Cached`] reads only the forge's last observation
 /// and never calls it.
 pub(crate) fn stalled_review_deliveries<'a>(
-    rt: &OrbitRuntime,
+    rt: &Host,
     rows: impl IntoIterator<Item = &'a TaskRow>,
     now: DateTime<Utc>,
     source: ReviewDeliverySource,
@@ -174,7 +175,7 @@ pub(crate) fn stalled_review_deliveries<'a>(
         .filter(|row| row.task.status == TaskStatus::Review)
         .filter_map(|row| Some((row, row.task.github_pr_number()?.parse::<u64>().ok()?)))
         .collect::<Vec<_>>();
-    let repo = &rt.paths().repo_root;
+    let repo = &rt.base().paths().repo_root;
     if candidates.is_empty() || !has_forge_remote(repo) {
         return Ok(read);
     }

@@ -391,7 +391,7 @@ fn requeue_task_by(
         if !orbit_types::workflow::PR_CLOSE_ON_TERMINAL {
             "disabled"
         } else if task::close_task_prs_after_requeue(
-            rt,
+            rt.host(),
             previous_status,
             &task,
             Some(&reason),

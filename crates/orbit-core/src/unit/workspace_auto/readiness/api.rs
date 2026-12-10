@@ -7,6 +7,7 @@ use super::snapshot::{self, MAX_READINESS_LIMIT, ReadinessDepth, ReadinessDetail
 use super::{drain_progress, hosts};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::unit::workspace_auto::drains::workspace_drains;
 
@@ -51,7 +52,7 @@ pub(crate) fn workspace_auto_readiness_with_statuses(
         allowed_crews,
         ReadinessDepth::Full,
     )?;
-    attach_readiness_runtime_fields(rt, &mut payload);
+    attach_readiness_runtime_fields(rt.host(), &mut payload);
     Ok((payload, statuses))
 }
 
@@ -83,7 +84,7 @@ pub(crate) fn workspace_auto_readiness_with_detail(
         allowed_crews,
         ReadinessDepth::Full,
     )?;
-    attach_readiness_runtime_fields(rt, &mut payload);
+    attach_readiness_runtime_fields(rt.host(), &mut payload);
     if let Some(detail) = detail {
         match detail {
             ReadinessDetail::Tasks(tasks) => payload["detail_tasks"] = json!(tasks),
@@ -134,7 +135,7 @@ pub fn workspace_fleet_readiness(
 
 /// The workspace's drain phase as readiness reports it (`draining`,
 /// `winding_down` or `idle`), without the rest of the readiness snapshot.
-pub(crate) fn workspace_drain_phase(rt: &OrbitRuntime) -> Result<&'static str, OrbitError> {
+pub(crate) fn workspace_drain_phase(rt: &Host) -> Result<&'static str, OrbitError> {
     let (active_drain, _) = workspace_drains(rt)?;
     Ok(drain_progress::drain_progress(rt.stored(), active_drain.as_ref())?.phase)
 }
@@ -142,7 +143,7 @@ pub(crate) fn workspace_drain_phase(rt: &OrbitRuntime) -> Result<&'static str, O
 /// Observation keys for changes to follower capabilities, drain identity,
 /// local stop evidence or freshness. Used by the dashboard change stream;
 /// reads no remote host and changes neither census nor admission state.
-pub(crate) fn executor_readiness_change_keys(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitError> {
+pub(crate) fn executor_readiness_change_keys(rt: &Host) -> Result<Vec<String>, OrbitError> {
     let evidence = hosts::FollowerEvidence::read(rt);
     let rows = evidence
         .rows
@@ -158,13 +159,13 @@ pub(crate) fn executor_readiness_change_keys(rt: &OrbitRuntime) -> Result<Vec<St
         .collect())
 }
 
-fn attach_readiness_runtime_fields(runtime: &OrbitRuntime, payload: &mut Value) {
-    payload["replica"] = json!(runtime.replica_owner_machine().is_some());
+fn attach_readiness_runtime_fields(runtime: &Host, payload: &mut Value) {
+    payload["replica"] = json!(runtime.base().replica_owner_machine().is_some());
     let acknowledged = hosts::acknowledged_hosts(runtime.base());
     if !acknowledged.is_empty() {
         payload["acknowledged"] = json!(acknowledged);
     }
-    payload["validation_env_warning"] = json!(runtime.readiness_validation_env_warning());
+    payload["validation_env_warning"] = json!(runtime.base().readiness_validation_env_warning());
     // [ORB-25965] The recorded drain intent, with who paused it and when. An
     // unreadable row is reported as such, never as `off`.
     payload["drain_intent"] = match crate::app::run::workspace_drain_intent(runtime.stored()) {

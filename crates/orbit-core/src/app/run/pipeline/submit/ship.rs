@@ -3,6 +3,7 @@ use crate::app::run::pipeline::*;
 use crate::app::run::{JobAdmissionPort, JobDrainPort, ReviewAdmissionHook};
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
 
@@ -230,7 +231,7 @@ pub fn submit_ship_run(
         .admit_explicit_drain_entry(crate::app::run::DrainEntryPoint::ExplicitShip, task_ids)?;
     let workflow_job_id = orbit_types::workflow::TASK_AUTO_PIPELINE_JOB;
     let base = base_branch.unwrap_or_else(|| rt.workspace_base_branch());
-    let allowed_crews = canonical_allowed_crews(rt, allowed_crews)?;
+    let allowed_crews = canonical_allowed_crews(rt.host(), allowed_crews)?;
     let allowlist = rt.crew_allowlist(&allowed_crews)?;
     let mut input =
         crate::app::run::build_ship_input(mode, base, task_ids, completion, &allowed_crews)?;
@@ -279,7 +280,7 @@ pub fn submit_ship_run(
         // run on. Check its tags and assigned crew, and the actual
         // default fallback when its automatic route has no usable pool.
         let limits = rt.executor_host_os_limits()?;
-        let pools = crew_pool::auto_crew_pools_for_input(rt, &input)?;
+        let pools = crew_pool::auto_crew_pools_for_input(rt.host(), &input)?;
         let wait = crew_pool::task_host_os_wait(rt, &task, &pools, &limits);
         if let Some(wait) = wait {
             return Err(OrbitError::PolicyDenied(format!(
@@ -320,7 +321,7 @@ pub fn submit_ship_run(
             )?;
         }
         let route = crate::app::run::resolve_admitted_delivery_route(
-            rt,
+            rt.host(),
             std::slice::from_ref(&task),
             mode,
             &forge,
@@ -421,7 +422,7 @@ pub fn submit_workspace_auto_run(
     crate::app::port::JobDrain(rt).drain_git_protection_preflight()?;
     let crews = crate::app::run::pipeline::claude_credential::drain_crews_runnable_here(
         rt,
-        canonical_allowed_crews(rt, request.allowed_crews)?,
+        canonical_allowed_crews(rt.host(), request.allowed_crews)?,
     )?;
     let workflow_job_id = orbit_types::workflow::WORKSPACE_AUTO_PIPELINE_JOB;
     let mut input = workspace_auto_run_input(&request, &crews)?;
@@ -468,7 +469,7 @@ fn validate_strict_worker_containment(rt: &Base, strict: bool) -> Result<(), Orb
 /// spelling, so the durable run input says exactly which configured crews
 /// the window permits regardless of the alias that was typed.
 pub(crate) fn canonical_allowed_crews(
-    rt: &OrbitRuntime,
+    rt: &Host,
     allowed_crews: &[String],
 ) -> Result<Vec<String>, OrbitError> {
     let mut canonical: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -507,7 +508,7 @@ pub(crate) fn in_flight_ship_run_for_tasks(
     if task_ids.is_empty() {
         return Ok(None);
     }
-    let delivery_jobs = crate::app::run::task_delivery_job_ids(rt)?;
+    let delivery_jobs = crate::app::run::task_delivery_job_ids(rt.host())?;
     let runs = crate::app::run::list_job_runs(
         rt,
         crate::app::run::JobRunListParams {

@@ -117,11 +117,12 @@ pub fn run_review_evidence_fulfilment_tick(
     }
     // Defer rather than spend a hold's attempts on a run that would only
     // refuse for disk; the run re-checks against its own threshold.
-    let min_free_mib = crate::app::run::resolved_job_spec(rt, REVIEW_EVIDENCE_FULFILMENT_JOB)?
-        .default_input
-        .as_ref()
-        .and_then(min_free_mib_of)
-        .unwrap_or(DEFAULT_FULFILMENT_MIN_FREE_MIB);
+    let min_free_mib =
+        crate::app::run::resolved_job_spec(rt.host(), REVIEW_EVIDENCE_FULFILMENT_JOB)?
+            .default_input
+            .as_ref()
+            .and_then(min_free_mib_of)
+            .unwrap_or(DEFAULT_FULFILMENT_MIN_FREE_MIB);
     let free = free_mib(&rt.paths().state_dir)?;
     if free < min_free_mib {
         tick.skipped = Some(format!(

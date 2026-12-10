@@ -102,7 +102,7 @@ impl WaitingOwner {
                 light_delivery: vec![],
             });
             task::mutate_execution_claim(
-                runtime,
+                runtime.host(),
                 Some(&context),
                 "approve-waiting-fixture",
                 &ClaimMutation::ApproveHandoff {
@@ -598,7 +598,7 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
             light_delivery: vec![],
         });
         task::mutate_execution_claim(
-            runtime,
+            runtime.host(),
             Some(&context),
             "approve-waiting-fixture",
             &ClaimMutation::ApproveHandoff {

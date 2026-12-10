@@ -8,9 +8,9 @@ use std::path::Path;
 use super::super::install::lock_plugin_namespace;
 use super::disable::unlink_namespace_skills;
 use super::record::{installed_plugin, set_enabled, verified_install_path};
-use crate::OrbitRuntime;
 use crate::app::plugin::build::build_log_path;
 use crate::app::plugin::secret::delete_plugin_secrets;
+use crate::runtime::Host;
 use crate::runtime::plugin::build_witness::forget_build_witness;
 use crate::runtime::plugin::grants::forget_authorized_grants;
 use crate::runtime::plugin::paths::{plugin_namespace_dir, plugin_state_dir};
@@ -46,7 +46,7 @@ pub struct PluginRemoveOptions {
 /// first and is removed whole, or starts after and installs into an empty
 /// namespace.
 pub fn remove_plugin(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     name: &str,
     options: &PluginRemoveOptions,
 ) -> Result<(), OrbitError> {
@@ -58,10 +58,10 @@ pub fn remove_plugin(
     // An ordinary removal deletes the plugin's secrets, and `--purge-state`
     // its state. Inside an agent sandbox both trees are masked, so either
     // would find nothing there and report it gone; refuse before any change.
-    if !options.record_only && plugin_trees_masked(&runtime.global_root()) {
+    if !options.record_only && plugin_trees_masked(&runtime.base().global_root()) {
         return Err(not_visible("this plugin's state and secrets"));
     }
-    let _namespace_lock = lock_plugin_namespace(&runtime.global_root(), name)?;
+    let _namespace_lock = lock_plugin_namespace(&runtime.base().global_root(), name)?;
     let installed = installed_plugin(runtime.stored(), name)?;
     if !options.record_only && !is_valid_namespace(name) {
         return Err(OrbitError::PolicyDenied(format!(
@@ -77,13 +77,13 @@ pub fn remove_plugin(
         verified_install_path(runtime.base(), &installed)?;
         true
     };
-    let state_dir = plugin_state_dir(&runtime.global_root(), name);
+    let state_dir = plugin_state_dir(&runtime.base().global_root(), name);
     if options.purge_state {
         // A plugin may write inside its own state tree. Refuse links at any
         // state-path component before changing the plugin row or install.
         for path in [
-            runtime.global_root().join("state"),
-            runtime.global_root().join("state/plugins"),
+            runtime.base().global_root().join("state"),
+            runtime.base().global_root().join("state/plugins"),
             state_dir.clone(),
         ] {
             match std::fs::symlink_metadata(&path) {
@@ -129,7 +129,7 @@ pub fn remove_plugin(
     // leaves the row for a retry. `--record-only` removes nothing but the
     // record, so the secrets stay for a reinstall or `orbit plugin secret rm`.
     if !options.record_only {
-        delete_plugin_secrets(&runtime.global_root(), name)?;
+        delete_plugin_secrets(&runtime.base().global_root(), name)?;
     }
 
     // Everything below deletes files, so it runs only for a verified install.
@@ -146,20 +146,21 @@ pub fn remove_plugin(
         // derived from the namespace and the global root, never from the row
         // [ORB-12800], and the verification above already held the recorded path
         // to it.
-        let namespace_dir = plugin_namespace_dir(&runtime.global_root(), name);
+        let namespace_dir = plugin_namespace_dir(&runtime.base().global_root(), name);
         if namespace_dir.exists() {
             delete_install_tree(&namespace_dir)?;
         }
         // The build log describes a tree that no longer exists.
-        if let Some(log_dir) = build_log_path(&runtime.global_root(), name).parent()
+        if let Some(log_dir) = build_log_path(&runtime.base().global_root(), name).parent()
             && log_dir.exists()
         {
             delete_install_tree(log_dir)?;
         }
     }
 
-    runtime.with_mutation(|| {
+    runtime.base().with_mutation(|| {
         runtime
+            .stored()
             .stores()
             .host_store()
             .write(|tx| tx.plugin().delete(name))?;
@@ -173,8 +174,8 @@ pub fn remove_plugin(
 
     // The authority goes with the install: a later reinstall of this namespace
     // starts from no authorized grants rather than inheriting these.
-    forget_authorized_grants(&runtime.global_root(), name);
-    forget_build_witness(&runtime.global_root(), name);
+    forget_authorized_grants(&runtime.base().global_root(), name);
+    forget_build_witness(&runtime.base().global_root(), name);
     Ok(())
 }
 

@@ -17,6 +17,7 @@ use crate::app::run::{
     ChildPipelineAdmission, ChildSubmission, JobCatalogEntry, JobRunCancelResultProfile,
 };
 use crate::app::tool_fields::{parse_task_priority, serialize_error};
+use crate::runtime::Host;
 
 impl<'a> Command<'a, Value> {
     pub(crate) fn pipeline_invoke(
@@ -114,7 +115,7 @@ impl<'a> Command<'a, Value> {
 /// Validate a jobs-right call against the actual target before consensus can
 /// open an approval request or ledger an action.
 pub(crate) fn validate_resident_job_call(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     tool: &str,
     input: &Value,
 ) -> Result<(), OrbitError> {
@@ -169,7 +170,9 @@ pub(crate) fn validate_resident_job_call(
             job.job_id
         )));
     }
-    runtime.ensure_coordination_task_write_permitted()?;
+    runtime
+        .stored()
+        .ensure_coordination_task_write_permitted()?;
     Ok(())
 }
 

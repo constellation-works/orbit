@@ -43,7 +43,7 @@ impl AutomationReviewPort for AutomationPort<'_> {
         pool: Vec<ReviewCrewPoolMember>,
         tags: &[String],
     ) -> Result<(Vec<ReviewCrewPoolMember>, Vec<OsExcludedCrew>), OrbitError> {
-        super::crew::review_pool_by_os(self.0, pool, tags)
+        super::crew::review_pool_by_os(self.0.host(), pool, tags)
     }
 
     fn review_pool_without_refused_models(
@@ -51,14 +51,14 @@ impl AutomationReviewPort for AutomationPort<'_> {
         pool: Vec<ReviewCrewPoolMember>,
         now: DateTime<Utc>,
     ) -> Result<(Vec<ReviewCrewPoolMember>, Vec<ModelRefusedCrew>), OrbitError> {
-        super::crew::review_pool_minus_refused_models(self.0, pool, now)
+        super::crew::review_pool_minus_refused_models(self.0.host(), pool, now)
     }
 
     fn review_pool_candidates(
         &self,
         pool: &[ReviewCrewPoolMember],
     ) -> Result<Vec<CrewCandidate>, OrbitError> {
-        super::crew::review_crew_candidates(self.0, pool)
+        super::crew::review_crew_candidates(self.0.host(), pool)
     }
 
     fn draw_after_landing_reviewer(
@@ -67,6 +67,6 @@ impl AutomationReviewPort for AutomationPort<'_> {
         implementers: &BTreeSet<String>,
         random: &mut impl FnMut() -> Result<u64, OrbitError>,
     ) -> Result<CrewPoolDraw, OrbitError> {
-        super::crew::select_review_crew(self.0, eligible, implementers, random)
+        super::crew::select_review_crew(self.0.host(), eligible, implementers, random)
     }
 }

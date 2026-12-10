@@ -121,7 +121,7 @@ pub fn land_handoff(rt: &OrbitRuntime, handoff_id: &str) -> Result<LandingDispat
         None => true,
     };
     if open_new_attempt || existing.is_none() {
-        attempt::open_landing_attempt(rt, handoff_id)?;
+        attempt::open_landing_attempt(rt.host(), handoff_id)?;
     }
     let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
         .ok_or_else(|| missing_attempt(handoff_id))?;
@@ -133,7 +133,7 @@ pub fn land_handoff(rt: &OrbitRuntime, handoff_id: &str) -> Result<LandingDispat
         orbit_types::workflow::JobRunTrigger::cli(),
     )?;
     if attempt.job_run_id.as_deref() != Some(result.run_id.as_str()) {
-        attempt::attach_landing_job(rt, handoff_id, &result.run_id)?;
+        attempt::attach_landing_job(rt.host(), handoff_id, &result.run_id)?;
     }
     Ok(LandingDispatch {
         handoff_id: handoff_id.to_string(),

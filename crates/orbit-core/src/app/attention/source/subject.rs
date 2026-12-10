@@ -223,10 +223,12 @@ pub(super) fn derive_subject_kind(
             if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
                 return Ok(None);
             }
-            let Some(hold) =
-                crate::app::task::pilot::pilot_admission_hold_in(runtime, task, comments, &|| {
-                    Ok(history.to_vec())
-                })?
+            let Some(hold) = crate::app::task::pilot::pilot_admission_hold_in(
+                runtime.host(),
+                task,
+                comments,
+                &|| Ok(history.to_vec()),
+            )?
             else {
                 return Ok(None);
             };

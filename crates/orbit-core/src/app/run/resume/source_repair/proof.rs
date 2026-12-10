@@ -136,7 +136,7 @@ pub(crate) fn stopped_native_settlement_proof(
     {
         return Err(refuse("task specification changed after publication"));
     }
-    let job = source_repair_definition(rt, &source)?;
+    let job = source_repair_definition(rt.host(), &source)?;
     let proof =
         authenticate_publication_chain(rt, &source, task, &state, &job, false, lineage.as_deref())?;
     let url = proof
@@ -208,7 +208,7 @@ pub(crate) fn desktop_native_publication_proof(
     if state.run_id != run_id || state.job_id != source.job_id {
         return Err(refuse("native publication checkpoint identity disagrees"));
     }
-    let job = source_repair_definition(rt, &source)?;
+    let job = source_repair_definition(rt.host(), &source)?;
     for id in [
         "worktree",
         "commit",
@@ -320,7 +320,7 @@ pub(super) fn authenticate_publication_chain_with(
         .is_some_and(|input| input.get(SOURCE_REPAIR_KEY).is_some())
     {
         Some(source_repair_adopted_binding_with(
-            rt,
+            rt.host(),
             source,
             task,
             worktree,
@@ -328,7 +328,7 @@ pub(super) fn authenticate_publication_chain_with(
             history,
         )?)
     } else {
-        read_owner_publication_binding_with(rt, owner_id, false, observational, history)?
+        read_owner_publication_binding_with(rt.host(), owner_id, false, observational, history)?
     };
     // Setup precedes adoption and keeps its per-run branch. Only the
     // authenticated operator continuation may replace that branch identity.
@@ -459,7 +459,7 @@ pub(super) fn authenticate_publication_chain_with(
             if republished_by_own_recovery(state, &owner_state, source_id, task_id) {
                 let owner = crate::app::run::get_job_run_backend(rt.stored(), owner_id)?
                     .ok_or_else(|| refuse("checkpoint owner is missing"))?;
-                let owner_job = source_repair_definition(rt, &owner)?;
+                let owner_job = source_repair_definition(rt.host(), &owner)?;
                 let parent = authenticate_publication_chain_with(
                     rt,
                     &owner,

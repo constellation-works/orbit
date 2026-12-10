@@ -112,7 +112,7 @@ pub(crate) fn published_completion_policy(
         // Older captures predate write-ahead completion mutation provenance.
         "schema_version": 2, "run_id": run_id, "input": run.input,
         "tasks": task_ids, "meanings": meanings,
-        "definition": source_repair_definition(rt, &run)?,
+        "definition": source_repair_definition(rt.host(), &run)?,
         "gates": crate::app::run::host_validation_gates(rt).gates,
         "review": rt.operation_policy(),
         "crews": rt.settings().crews(),
@@ -249,7 +249,7 @@ fn classify_completion(
             "failure_activity_checkpoint requires governed candidate recovery",
         ));
     }
-    let job = source_repair_definition(rt, &source)?;
+    let job = source_repair_definition(rt.host(), &source)?;
     let publication = job.steps.iter().position(|step| {
         matches!(&step.body, JobV2StepBody::Target(t)
                 if matches!(&t.spec, ActivityV2Spec::Deterministic(s) if s.action == "git_push"))

@@ -4,11 +4,11 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{AutoTaskAcceptedHistory, AutoTaskDefinition};
 use std::path::PathBuf;
 
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::task::TaskAddParams;
+use crate::runtime::Host;
 
-pub(crate) struct AutomationPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct AutomationPort<'a>(pub(crate) &'a Host);
 
 /// The catalog reads automation makes, forwarded to this module's policy and
 /// discovery [ORB-23334]: `auto_task` sits above `automation`.

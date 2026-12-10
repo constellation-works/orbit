@@ -15,6 +15,7 @@ use crate::app::run::{
     RunFailureContextProfile, RunFailureRead, job_run_task_ids, run_display_steps,
 };
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::audit::run::{RunProviderProcess, RunRecoveryAttempts, RunScriptExecution};
 use crate::runtime::audit::tag_instructions::RunTagInstructions;
 use crate::{CatalogReferenceLayer, JobRun, OrbitError, OrbitRuntime};
@@ -55,7 +56,7 @@ pub struct WaitingTasks {
 }
 
 impl WaitingTasks {
-    pub(super) fn read<'a>(rt: &OrbitRuntime, task_ids: impl Iterator<Item = &'a str>) -> Self {
+    pub(super) fn read<'a>(rt: &Host, task_ids: impl Iterator<Item = &'a str>) -> Self {
         let statuses = task::task_status_index(rt.stored()).unwrap_or_else(|error| {
             tracing::warn!(%error, "waiting task statuses unavailable");
             Default::default()
@@ -162,7 +163,7 @@ fn inspect_run(
     }
 
     let catalog_layers =
-        crate::app::run::catalog_reference_layers(runtime, &run.job_id).unwrap_or_default();
+        crate::app::run::catalog_reference_layers(runtime.host(), &run.job_id).unwrap_or_default();
     let pull = super::read_run_pull_drain_evidence(
         super::RunPullDrainSource::Registered(runtime),
         &run.run_id,
@@ -177,7 +178,8 @@ fn inspect_run(
             .unwrap_or_default();
     let auto_concurrency = (run.job_id == "workspace_auto_pipeline")
         .then(|| {
-            crate::app::port::JobAutoConcurrency(runtime).captured_auto_concurrency(&run.run_id)
+            crate::app::port::JobAutoConcurrency(runtime.host())
+                .captured_auto_concurrency(&run.run_id)
         })
         .transpose()?;
     let mut ids: BTreeSet<_> = job_run_task_ids(&run).into_iter().collect();
@@ -205,14 +207,14 @@ fn inspect_run(
         })
         .collect();
     let resumable_leaf = resume_leaf(runtime, &run, &root_causes, read);
-    let agent_activity_ids = agent_activity_ids_for_job(runtime, &run.job_id);
+    let agent_activity_ids = agent_activity_ids_for_job(runtime.host(), &run.job_id);
     let waiting_tasks = if let Some(summary) = &drain_summary {
-        WaitingTasks::read(runtime, summary.host_os_waiting_task_ids())
+        WaitingTasks::read(runtime.host(), summary.host_os_waiting_task_ids())
     } else if state
         .as_ref()
         .is_some_and(|s| s.pull_drain.drain_last_pass.is_some())
     {
-        WaitingTasks::read(runtime, std::iter::empty())
+        WaitingTasks::read(runtime.host(), std::iter::empty())
     } else {
         WaitingTasks::default()
     };
@@ -246,7 +248,7 @@ fn inspect_run(
 
 /// Activity step ids whose workflow definition invokes an agent. This only
 /// affects human rendering; `activity_provenance` stays complete in JSON.
-fn agent_activity_ids_for_job(runtime: &OrbitRuntime, job_id: &str) -> HashSet<String> {
+fn agent_activity_ids_for_job(runtime: &Host, job_id: &str) -> HashSet<String> {
     let job = match crate::app::run::show_job_catalog_entry(runtime, job_id) {
         Ok(entry) => entry.spec,
         Err(error) => {

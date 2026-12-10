@@ -402,7 +402,7 @@ fn observe_publication_checkpoints_with(
     if state.run_id != source_id || state.job_id != source.job_id {
         return Err(refuse("source checkpoint identity or claim mismatch"));
     }
-    let definition = source_repair_definition(rt, &source)?;
+    let definition = source_repair_definition(rt.host(), &source)?;
     let job = &definition;
     let inline = explicit
         && source.state == JobRunState::Failed

@@ -62,10 +62,10 @@ use orbit_types::workflow::handoff::HandoffDelivery;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::helpers::SYSTEM_ACTOR_LABEL;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::FINAL_RECOVERY_REQUEUED_EVENT;
 use crate::runtime::task_pr_forge::TaskPrForge;
@@ -91,7 +91,7 @@ pub(crate) fn unsettled_task_claim_with_claims(
 /// when a forge error left the pass unfinished, so a caller that records
 /// the pass can retry it.
 pub(crate) fn close_task_prs_after_transition(
-    rt: &OrbitRuntime,
+    rt: &Host,
     previous: TaskStatus,
     task: &Task,
     note: Option<&str>,
@@ -127,7 +127,7 @@ pub(crate) fn close_task_prs_after_transition(
 /// discard can also close PRs without a status change. Returns false when
 /// the pass could not finish.
 pub(crate) fn close_task_prs_after_requeue(
-    rt: &OrbitRuntime,
+    rt: &Host,
     previous: TaskStatus,
     task: &Task,
     note: Option<&str>,
@@ -284,7 +284,7 @@ pub(super) fn unsettled_task_claim_with(
 /// `comment` on each. Returns false when a forge error left the pass
 /// unfinished.
 fn close_open_task_prs(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
     keep: &BTreeSet<u64>,
     comment: &str,
@@ -303,7 +303,7 @@ fn close_open_task_prs(
         return true;
     }
 
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.task_pr_forge();
     let open = match forge.open_pull_requests(&repo_root) {
         Ok(open) => open,
@@ -331,7 +331,7 @@ fn close_open_task_prs(
         .into_iter()
         .filter(|pr| {
             names_task_delivery_pull_request(
-                &rt.settings().pr_settings().conventions.branch_name,
+                &rt.base().settings().pr_settings().conventions.branch_name,
                 &pr.head_branch,
                 &pr.body,
                 &task.id,

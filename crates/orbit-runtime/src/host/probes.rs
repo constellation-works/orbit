@@ -28,6 +28,7 @@ use super::signal::HostSignalProbe;
 use super::signal::ScheduledShutdown;
 use crate::RuntimeKernel;
 use crate::base::Base;
+use crate::host::Host;
 use crate::stored::Stored;
 
 /// Days an execution claim in this workspace counts as evidence that the
@@ -67,10 +68,6 @@ impl RuntimeKernel {
         self
     }
 
-    pub fn host_os(&self) -> Option<orbit_types::task::HostOs> {
-        self.base().host_os()
-    }
-
     /// Carry `labels` as this host's `machine.labels`, already normalized. A
     /// fixture composes a labelled host the way it composes
     /// [`Self::with_host_os`]; production runtimes take the admitted setting.
@@ -78,14 +75,6 @@ impl RuntimeKernel {
     pub fn with_machine_labels(mut self, labels: Vec<String>) -> Self {
         self.base_mut().settings.set_machine_labels(labels);
         self
-    }
-
-    pub fn machine_labels(&self) -> &[String] {
-        self.base().machine_labels()
-    }
-
-    pub fn host_labels(&self) -> std::collections::BTreeSet<String> {
-        self.base().host_labels()
     }
 
     /// Declare the registered remote hosts, by machine id, with the
@@ -103,63 +92,6 @@ impl RuntimeKernel {
         self
     }
 
-    pub fn serving_host_oses(&self) -> std::collections::BTreeSet<orbit_types::task::HostOs> {
-        self.stored().serving_host_oses()
-    }
-
-    /// Which registered hosts run one of `wanted`, and whether each is
-    /// pulling here: `no registered host runs macos`, or `registered macos
-    /// host(s): mac-mini pulling (claimed here within 7 days), mbp not
-    /// pulling (no claim here within 7 days)`. Pulling is the same claim
-    /// evidence [`Self::serving_host_oses`] counts, not a live heartbeat.
-    /// Unreadable records leave the registered hosts' pulling status unknown.
-    /// `None` when `wanted` is empty.
-    pub fn host_os_fleet_note(
-        &self,
-        wanted: &std::collections::BTreeSet<orbit_types::task::HostOs>,
-    ) -> Option<String> {
-        if wanted.is_empty() {
-            return None;
-        }
-        let names = wanted
-            .iter()
-            .map(|os| os.as_str())
-            .collect::<Vec<_>>()
-            .join(" or ");
-        let matching = self
-            .base()
-            .registered_host_oses
-            .iter()
-            .filter(|(_, os)| wanted.contains(os))
-            .collect::<Vec<_>>();
-        if matching.is_empty() {
-            return Some(format!("no registered host runs {names}"));
-        }
-        let recent = self.recently_claiming_machines();
-        let days = SERVING_CLAIM_EVIDENCE_DAYS;
-        let hosts = matching
-            .into_iter()
-            .map(|(machine_id, _)| match &recent {
-                Err(_) => format!("{machine_id} (claim records unreadable)"),
-                Ok(recent) => match recent.get(machine_id) {
-                    Some(name) => format!(
-                        "{} pulling (claimed here within {days} days)",
-                        name.as_deref().unwrap_or(machine_id)
-                    ),
-                    None => format!("{machine_id} not pulling (no claim here within {days} days)"),
-                },
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        Some(format!("registered {names} host(s): {hosts}"))
-    }
-
-    fn recently_claiming_machines(
-        &self,
-    ) -> Result<std::collections::BTreeMap<String, Option<String>>, OrbitError> {
-        self.stored().recently_claiming_machines()
-    }
-
     /// Read the browser kit admission checks `ui` tasks against from `home`
     /// rather than the current user's. A fixture composes a host with a kit,
     /// or without one, in a home it controls.
@@ -167,24 +99,6 @@ impl RuntimeKernel {
     pub fn with_browser_kit_home(mut self, home: &std::path::Path) -> Self {
         self.host_mut().browser_kit_home = Some(home.to_path_buf());
         self
-    }
-
-    /// Whether this host's headless browser kit is verified now: installed,
-    /// with the smoke test `orbit config browser-kit verify` recorded against the
-    /// Playwright version and browser revision it holds. Only then may a `ui`
-    /// task start here, and only then does a pull drain declare the kit to
-    /// its owner. Filesystem reads only, made on every call, so a kit
-    /// installed mid-window counts at the next admission pass.
-    pub fn browser_kit_verified(&self) -> bool {
-        use orbit_exec::browser_kit::{KitInspection, KitLayout};
-        let layout = match &self.host().browser_kit_home {
-            Some(home) => KitLayout::for_home(home),
-            None => match KitLayout::current_user(self.execution_env_policy().process_env()) {
-                Ok(layout) => layout,
-                Err(_) => return false,
-            },
-        };
-        layout.root().is_dir() && KitInspection::inspect(&layout).is_verified()
     }
 
     /// Replace the host-signal probe, so a fixture can present a scheduled
@@ -203,11 +117,6 @@ impl RuntimeKernel {
             .settings
             .set_host_shutdown_hold_minutes(minutes);
         self
-    }
-
-    /// The shutdown-hold horizon, in minutes.
-    pub fn host_shutdown_hold_minutes(&self) -> u32 {
-        self.base().settings().host_shutdown_hold_minutes()
     }
 
     /// Replace the forge a terminal task decision closes PRs through, so a
@@ -244,35 +153,6 @@ impl RuntimeKernel {
         self
     }
 
-    /// The starvation guard's `(max wait minutes, stuck passes)`.
-    pub fn auto_concurrency_head_guard(&self) -> (u32, u32) {
-        self.base().settings().auto_concurrency_head_guard()
-    }
-
-    pub fn task_pr_forge(&self) -> &dyn TaskPrForge {
-        self.host().task_pr_forge.as_ref()
-    }
-
-    /// The host shutdown or reboot currently pending, if any. This is the raw
-    /// schedule: status surfaces name it however far away it is. Unattended
-    /// admission holds only inside [`Self::host_shutdown_hold_minutes`];
-    /// in-flight runs are left alone either way.
-    pub fn scheduled_host_shutdown(&self) -> Option<ScheduledShutdown> {
-        self.host().host_signals.scheduled_shutdown()
-    }
-
-    /// The pending shutdown when it is close enough to hold new admissions.
-    pub fn host_shutdown_admission_hold(&self) -> Option<ScheduledShutdown> {
-        self.host_shutdown_admission_hold_at(Utc::now())
-    }
-
-    /// [`Self::host_shutdown_admission_hold`] judged at `now`, so a sweep tick
-    /// and a test share one clock.
-    pub fn host_shutdown_admission_hold_at(&self, now: DateTime<Utc>) -> Option<ScheduledShutdown> {
-        self.scheduled_host_shutdown()
-            .filter(|shutdown| shutdown.holds_admission(now, self.host_shutdown_hold_minutes()))
-    }
-
     /// Replace the resource probe for deterministic pressure/unknown fixtures.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_host_resource_probe(mut self, probe: Arc<dyn HostResourceProbe>) -> Self {
@@ -281,6 +161,79 @@ impl RuntimeKernel {
                 .with_shared_history(&self.global_root()),
         );
         self
+    }
+
+    /// Read the host's load from `<proc_root>/{stat,meminfo}` instead of
+    /// `/proc`, so a fixture can present a measured host.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_host_load_proc_root(mut self, proc_root: PathBuf) -> Self {
+        self.host_mut().host_load = Arc::new(HostLoadProbe::new(proc_root));
+        self
+    }
+
+    pub fn host_os(&self) -> Option<orbit_types::task::HostOs> {
+        self.base().host_os()
+    }
+
+    pub fn machine_labels(&self) -> &[String] {
+        self.base().machine_labels()
+    }
+
+    pub fn host_labels(&self) -> std::collections::BTreeSet<String> {
+        self.base().host_labels()
+    }
+
+    pub fn serving_host_oses(&self) -> std::collections::BTreeSet<orbit_types::task::HostOs> {
+        self.stored().serving_host_oses()
+    }
+
+    pub fn host_os_fleet_note(
+        &self,
+        wanted: &std::collections::BTreeSet<orbit_types::task::HostOs>,
+    ) -> Option<String> {
+        self.stored().host_os_fleet_note(wanted)
+    }
+
+    /// Whether this host's headless browser kit is verified now: installed,
+    /// with the smoke test `orbit config browser-kit verify` recorded against the
+    /// Playwright version and browser revision it holds. Only then may a `ui`
+    /// task start here, and only then does a pull drain declare the kit to
+    /// its owner. Filesystem reads only, made on every call, so a kit
+    /// installed mid-window counts at the next admission pass.
+    pub fn browser_kit_verified(&self) -> bool {
+        use orbit_exec::browser_kit::{KitInspection, KitLayout};
+        let layout = match &self.host().browser_kit_home {
+            Some(home) => KitLayout::for_home(home),
+            None => match KitLayout::current_user(self.execution_env_policy().process_env()) {
+                Ok(layout) => layout,
+                Err(_) => return false,
+            },
+        };
+        layout.root().is_dir() && KitInspection::inspect(&layout).is_verified()
+    }
+
+    pub fn host_shutdown_hold_minutes(&self) -> u32 {
+        self.base().host_shutdown_hold_minutes()
+    }
+
+    pub fn auto_concurrency_head_guard(&self) -> (u32, u32) {
+        self.base().auto_concurrency_head_guard()
+    }
+
+    pub fn task_pr_forge(&self) -> &dyn TaskPrForge {
+        self.host().task_pr_forge()
+    }
+
+    pub fn scheduled_host_shutdown(&self) -> Option<ScheduledShutdown> {
+        self.host().scheduled_host_shutdown()
+    }
+
+    pub fn host_shutdown_admission_hold(&self) -> Option<ScheduledShutdown> {
+        self.host().host_shutdown_admission_hold()
+    }
+
+    pub fn host_shutdown_admission_hold_at(&self, now: DateTime<Utc>) -> Option<ScheduledShutdown> {
+        self.host().host_shutdown_admission_hold_at(now)
     }
 
     /// Shared sampler/evaluator; fresh runtimes recover recent host history too.
@@ -296,43 +249,12 @@ impl RuntimeKernel {
             .snapshot(&self.host_resource_paths())
     }
 
-    /// Whether host pressure holds new admissions now [ORB-13901]. Drains,
-    /// pull drains and ship discovery start no new task while it throttles;
-    /// running work is never touched. Unknown telemetry fails open.
     pub fn resource_admission(&self) -> ResourceAdmission {
-        self.host()
-            .host_resources
-            .admission(&self.host_resource_paths())
+        self.host().resource_admission()
     }
 
-    /// Every resource profile on this host, across its workspaces. Built from
-    /// the stored delivery minutes and kept, across calls and clones, until a
-    /// sampled run finishes, the `[machine.auto_concurrency]` bounds or the
-    /// crew-model map change, or a template's `no-diff-expected` tag is edited.
-    /// The tag lookup reads the generated task index outside the task-commit
-    /// boundary, so a profile read never waits on a held task writer while
-    /// the cache's slot is held.
     pub fn resource_profiles(&self) -> Result<Arc<ProfileSet>, OrbitError> {
-        let store = self.sqlite_store()?;
-        let tasks = self.stores().tasks();
-        self.host().resource_profiles.profiles(
-            &store,
-            &|task_ids| tasks.observe_task_ids_with_tag(NO_DIFF_EXPECTED_TAG, task_ids),
-            self.crew_models(),
-            ProfileBounds::from(&self.auto_concurrency_settings()),
-            Utc::now(),
-        )
-    }
-
-    /// Each configured crew's model by crew name: what a task's assigned
-    /// crew looks its crew profile up by.
-    fn crew_models(&self) -> std::collections::BTreeMap<String, String> {
-        self.base()
-            .settings()
-            .crews()
-            .iter()
-            .map(|(name, crew)| (name.clone(), crew.assignment.model.clone()))
-            .collect()
+        self.host().resource_profiles()
     }
 
     /// [`Self::resource_profiles`] over the last `window` deliveries of each
@@ -352,11 +274,8 @@ impl RuntimeKernel {
         )?))
     }
 
-    /// The host's core count and memory, as admission's forecast reads them:
-    /// what `admit_cpu_percent` and the 75% memory ceiling are shares of.
-    /// `None` when the host cannot be read.
     pub fn host_capacity(&self) -> Option<HostCapacity> {
-        self.host().host_load.capacity()
+        self.host().host_capacity()
     }
 
     /// The profile describing one delivery, and the fallback step that found
@@ -381,12 +300,105 @@ impl RuntimeKernel {
             .forecast_accuracy_measured(selection, report_at)
     }
 
-    /// Read the host's load from `<proc_root>/{stat,meminfo}` instead of
-    /// `/proc`, so a fixture can present a measured host.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_host_load_proc_root(mut self, proc_root: PathBuf) -> Self {
-        self.host_mut().host_load = Arc::new(HostLoadProbe::new(proc_root));
-        self
+    pub fn admit_against_forecast<T>(
+        &self,
+        decide: impl FnOnce(&HostLoadForecast) -> Result<ForecastDecision<T>, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        self.host().admit_against_forecast(decide)
+    }
+
+    pub fn admit_against_forecast_at<T>(
+        &self,
+        now: DateTime<Utc>,
+        decide: impl FnOnce(&HostLoadForecast) -> Result<ForecastDecision<T>, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        self.host().admit_against_forecast_at(now, decide)
+    }
+
+    pub fn admit_against_forecast_replacing_at<T>(
+        &self,
+        now: DateTime<Utc>,
+        remove: &[(&str, &str)],
+        decide: impl FnOnce(&HostLoadForecast) -> Result<ForecastDecision<T>, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        self.host()
+            .admit_against_forecast_replacing_at(now, remove, decide)
+    }
+
+    pub fn release_admission_reservations(
+        &self,
+        remove: &[(&str, &str)],
+    ) -> Result<(), OrbitError> {
+        self.stored().release_admission_reservations(remove)
+    }
+
+    fn crew_models(&self) -> std::collections::BTreeMap<String, String> {
+        self.base().crew_models()
+    }
+
+    fn host_resource_paths(&self) -> Vec<PathBuf> {
+        self.base().host_resource_paths()
+    }
+}
+
+impl Host {
+    pub fn task_pr_forge(&self) -> &dyn TaskPrForge {
+        self.task_pr_forge.as_ref()
+    }
+
+    /// The host shutdown or reboot currently pending, if any. This is the raw
+    /// schedule: status surfaces name it however far away it is. Unattended
+    /// admission holds only inside [`Base::host_shutdown_hold_minutes`];
+    /// in-flight runs are left alone either way.
+    pub fn scheduled_host_shutdown(&self) -> Option<ScheduledShutdown> {
+        self.host_signals.scheduled_shutdown()
+    }
+
+    /// The pending shutdown when it is close enough to hold new admissions.
+    pub fn host_shutdown_admission_hold(&self) -> Option<ScheduledShutdown> {
+        self.host_shutdown_admission_hold_at(Utc::now())
+    }
+
+    /// [`Self::host_shutdown_admission_hold`] judged at `now`, so a sweep tick
+    /// and a test share one clock.
+    pub fn host_shutdown_admission_hold_at(&self, now: DateTime<Utc>) -> Option<ScheduledShutdown> {
+        self.scheduled_host_shutdown().filter(|shutdown| {
+            shutdown.holds_admission(now, self.base().host_shutdown_hold_minutes())
+        })
+    }
+
+    /// Whether host pressure holds new admissions now [ORB-13901]. Drains,
+    /// pull drains and ship discovery start no new task while it throttles;
+    /// running work is never touched. Unknown telemetry fails open.
+    pub fn resource_admission(&self) -> ResourceAdmission {
+        self.host_resources
+            .admission(&self.base().host_resource_paths())
+    }
+
+    /// Every resource profile on this host, across its workspaces. Built from
+    /// the stored delivery minutes and kept, across calls and clones, until a
+    /// sampled run finishes, the `[machine.auto_concurrency]` bounds or the
+    /// crew-model map change, or a template's `no-diff-expected` tag is edited.
+    /// The tag lookup reads the generated task index outside the task-commit
+    /// boundary, so a profile read never waits on a held task writer while
+    /// the cache's slot is held.
+    pub fn resource_profiles(&self) -> Result<Arc<ProfileSet>, OrbitError> {
+        let store = self.stored().sqlite_store()?;
+        let tasks = self.stored().stores().tasks();
+        self.resource_profiles.profiles(
+            &store,
+            &|task_ids| tasks.observe_task_ids_with_tag(NO_DIFF_EXPECTED_TAG, task_ids),
+            self.base().crew_models(),
+            ProfileBounds::from(&self.auto_concurrency_settings()),
+            Utc::now(),
+        )
+    }
+
+    /// The host's core count and memory, as admission's forecast reads them:
+    /// what `admit_cpu_percent` and the 75% memory ceiling are shares of.
+    /// `None` when the host cannot be read.
+    pub fn host_capacity(&self) -> Option<HostCapacity> {
+        self.host_load.capacity()
     }
 
     /// Decide admissions against the host load forecast, serialized with
@@ -426,9 +438,9 @@ impl RuntimeKernel {
     ) -> Result<T, OrbitError> {
         let profiles = self.resource_profiles()?;
         let horizon = orbit_config::AUTO_CONCURRENCY_HORIZON_CAP_MINUTES;
-        let store = self.sqlite_store()?;
+        let store = self.stored().sqlite_store()?;
         // Any wait for a CPU window happens here, outside the lock.
-        self.host().host_load.prepare();
+        self.host_load.prepare();
         let jobs = delivery_jobs();
         let expire_before = now - Duration::minutes(RESERVATION_TTL_MINUTES);
         let resource_minutes_since = now - Duration::minutes(BASELINE_HISTORY_MINUTES);
@@ -449,7 +461,7 @@ impl RuntimeKernel {
             let forecast = build_forecast(
                 &load,
                 Arc::clone(&profiles),
-                self.host().host_load.measure(now),
+                self.host_load.measure(now),
                 horizon,
                 now,
             );
@@ -470,24 +482,6 @@ impl RuntimeKernel {
             }
             Ok(decision.outcome)
         })
-    }
-
-    pub fn release_admission_reservations(
-        &self,
-        remove: &[(&str, &str)],
-    ) -> Result<(), OrbitError> {
-        self.stored().release_admission_reservations(remove)
-    }
-
-    fn host_resource_paths(&self) -> Vec<PathBuf> {
-        let mut paths = vec![
-            self.paths().repo_root.clone(),
-            self.shared_root().join("state/worktrees"),
-            self.global_root(),
-        ];
-        paths.sort();
-        paths.dedup();
-        paths
     }
 }
 
@@ -639,6 +633,53 @@ impl Stored {
         })
     }
 
+    /// Which registered hosts run one of `wanted`, and whether each is
+    /// pulling here: `no registered host runs macos`, or `registered macos
+    /// host(s): mac-mini pulling (claimed here within 7 days), mbp not
+    /// pulling (no claim here within 7 days)`. Pulling is the same claim
+    /// evidence [`Self::serving_host_oses`] counts, not a live heartbeat.
+    /// Unreadable records leave the registered hosts' pulling status unknown.
+    /// `None` when `wanted` is empty.
+    pub fn host_os_fleet_note(
+        &self,
+        wanted: &std::collections::BTreeSet<orbit_types::task::HostOs>,
+    ) -> Option<String> {
+        if wanted.is_empty() {
+            return None;
+        }
+        let names = wanted
+            .iter()
+            .map(|os| os.as_str())
+            .collect::<Vec<_>>()
+            .join(" or ");
+        let matching = self
+            .base()
+            .registered_host_oses
+            .iter()
+            .filter(|(_, os)| wanted.contains(os))
+            .collect::<Vec<_>>();
+        if matching.is_empty() {
+            return Some(format!("no registered host runs {names}"));
+        }
+        let recent = self.recently_claiming_machines();
+        let days = SERVING_CLAIM_EVIDENCE_DAYS;
+        let hosts = matching
+            .into_iter()
+            .map(|(machine_id, _)| match &recent {
+                Err(_) => format!("{machine_id} (claim records unreadable)"),
+                Ok(recent) => match recent.get(machine_id) {
+                    Some(name) => format!(
+                        "{} pulling (claimed here within {days} days)",
+                        name.as_deref().unwrap_or(machine_id)
+                    ),
+                    None => format!("{machine_id} not pulling (no claim here within {days} days)"),
+                },
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(format!("registered {names} host(s): {hosts}"))
+    }
+
     /// Machines with an execution claim in this workspace created or
     /// updated within [`SERVING_CLAIM_EVIDENCE_DAYS`], by machine id, with
     /// the name the claim recorded. Propagate unreadable records so callers
@@ -683,6 +724,37 @@ impl Base {
             program,
             Some(&self.paths().repo_root),
         )
+    }
+
+    /// The shutdown-hold horizon, in minutes.
+    pub fn host_shutdown_hold_minutes(&self) -> u32 {
+        self.settings().host_shutdown_hold_minutes()
+    }
+
+    /// The starvation guard's `(max wait minutes, stuck passes)`.
+    pub fn auto_concurrency_head_guard(&self) -> (u32, u32) {
+        self.settings().auto_concurrency_head_guard()
+    }
+
+    /// Each configured crew's model by crew name: what a task's assigned
+    /// crew looks its crew profile up by.
+    fn crew_models(&self) -> std::collections::BTreeMap<String, String> {
+        self.settings()
+            .crews()
+            .iter()
+            .map(|(name, crew)| (name.clone(), crew.assignment.model.clone()))
+            .collect()
+    }
+
+    fn host_resource_paths(&self) -> Vec<PathBuf> {
+        let mut paths = vec![
+            self.paths().repo_root.clone(),
+            self.shared_root().join("state/worktrees"),
+            self.global_root(),
+        ];
+        paths.sort();
+        paths.dedup();
+        paths
     }
 }
 

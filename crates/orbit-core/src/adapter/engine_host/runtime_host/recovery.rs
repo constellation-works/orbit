@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use super::checkpoints::StepCheckpoint;
 use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 pub(super) fn source_repair_admission(
@@ -186,7 +187,7 @@ pub(super) fn owner_published_candidate(
 }
 
 pub(super) fn owner_publication_binding(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::SourceRepairBinding>, OrbitError> {
     crate::app::run::owner_publication_binding(runtime, run_id)

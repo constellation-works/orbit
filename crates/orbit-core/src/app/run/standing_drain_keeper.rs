@@ -47,6 +47,7 @@ use crate::OrbitRuntime;
 use crate::app::run::AutoDrainRequest;
 use crate::app::run::CompletionPolicy;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// The keeper's identity: the routine name its drains' trigger records and
@@ -361,9 +362,7 @@ pub(crate) fn standing_drain_keeper_breaker(
 /// The keeper's configuration, breaker and last decision, for readiness,
 /// doctor and attention. With the keeper off only its settings are read,
 /// so the frequently polled readiness read costs nothing more.
-pub fn standing_drain_keeper_view(
-    rt: &OrbitRuntime,
-) -> Result<StandingDrainKeeperView, OrbitError> {
+pub fn standing_drain_keeper_view(rt: &Host) -> Result<StandingDrainKeeperView, OrbitError> {
     let settings = rt.current_standing_drain();
     if !settings.enabled {
         return Ok(StandingDrainKeeperView {

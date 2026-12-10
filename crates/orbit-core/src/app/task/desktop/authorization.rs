@@ -12,6 +12,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ensure_status_change_allowed;
 use crate::app::task::{TaskRunReadPort, TaskUpdateParams};
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 fn desktop_tool_allowed(session: &ToolSessionContext, name: &str) -> Result<(), OrbitError> {
@@ -44,7 +45,7 @@ pub(super) fn desktop_run_allowed(
 }
 
 pub(super) fn desktop_ship_allowed(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
     session: &ToolSessionContext,
 ) -> Result<(), OrbitError> {

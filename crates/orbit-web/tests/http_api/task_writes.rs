@@ -53,7 +53,7 @@ fn dashboard_task_writes_return_the_core_preflight_warnings() {
         || {
             let fixture = Fixture::new();
             let required_tool = "orbit.search";
-            orbit_core::adapter::command::disable_tool(&fixture.runtime, required_tool)
+            orbit_core::adapter::command::disable_tool(fixture.runtime.host(), required_tool)
                 .expect("disable required tool");
             let server = fixture.server(true);
 

@@ -164,7 +164,8 @@ pub fn drain_probe(
             "caller fingerprint {caller}; owner fingerprint {fingerprint}; deploy matching builds on both endpoints and restart their long-lived processes"
         )));
     }
-    let ship = super::contract::owner_ship_contract_for(rt, session_machine_id(session).as_deref());
+    let ship =
+        super::contract::owner_ship_contract_for(rt.host(), session_machine_id(session).as_deref());
     let mut diagnostics = Vec::new();
     let refusal = super::contract::declared_contract_refusal(
         rt.base(),

@@ -78,7 +78,7 @@ fn try_apply_settled_final_recovery(
     if task.status != TaskStatus::Blocked {
         return Ok(());
     }
-    let ship = super::contract::owner_ship_contract(rt);
+    let ship = super::contract::owner_ship_contract(rt.host());
     let request = FinalRecoveryRequest {
         task_id: claim.task_id.clone(),
         run_id: final_recovery.run_id.clone(),

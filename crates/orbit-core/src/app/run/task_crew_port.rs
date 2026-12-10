@@ -31,7 +31,7 @@ impl TaskCrewPoolPort for TaskPort<'_> {
         mut random: &mut dyn FnMut() -> Result<u64, OrbitError>,
     ) -> Result<Option<CreationCrewAssignment>, OrbitError> {
         crew_pool::creation_crew_assignment(
-            self.0,
+            self.0.host(),
             complexity,
             explicit,
             tags,
@@ -50,7 +50,7 @@ impl TaskCrewPoolPort for TaskPort<'_> {
         crew: &Crew,
         subject: &AutoEffortSubject,
     ) -> AutoEffortChoice {
-        crew_pool::resolve_auto_effort(self.0, crew, Some(subject))
+        crew_pool::resolve_auto_effort(self.0.host(), crew, Some(subject))
     }
 
     fn seeded_crew_draw_tickets(
@@ -65,7 +65,7 @@ impl TaskCrewPoolPort for TaskPort<'_> {
         complexity: Option<TaskComplexity>,
         pools: &CapturedCrewPools,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
-        crew_pool::complexity_pool_candidates(self.0, complexity, pools, PoolHost::Executing)
+        crew_pool::complexity_pool_candidates(self.0.host(), complexity, pools, PoolHost::Executing)
     }
 
     fn crew_candidates_before_holds(
@@ -91,11 +91,11 @@ impl TaskCrewPoolPort for TaskPort<'_> {
     }
 
     fn inspection_default_crew(&self, tier: TaskComplexity) -> Result<Crew, OrbitError> {
-        crew_pool::inspection_capable_default_crew(self.0, tier)
+        crew_pool::inspection_capable_default_crew(self.0.host(), tier)
     }
 
     fn inspection_pool(&self, tier: TaskComplexity) -> Result<Option<InspectionPool>, OrbitError> {
-        crew_pool::inspection_capable_pool(self.0, tier)
+        crew_pool::inspection_capable_pool(self.0.host(), tier)
     }
 
     fn rerated_crew(
@@ -103,11 +103,11 @@ impl TaskCrewPoolPort for TaskPort<'_> {
         task: &mut Task,
         complexity: Option<TaskComplexity>,
     ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
-        crew_pool::rerate_task_crew(self.0, task, complexity)
+        crew_pool::rerate_task_crew(self.0.host(), task, complexity)
     }
 
     fn crew_pools_for_input(&self, input: &Value) -> Result<CapturedCrewPools, OrbitError> {
-        crew_pool::auto_crew_pools_for_input(self.0, input)
+        crew_pool::auto_crew_pools_for_input(self.0.host(), input)
     }
 
     fn crew_pool_draw(
@@ -116,16 +116,16 @@ impl TaskCrewPoolPort for TaskPort<'_> {
         source: &str,
         random: &mut dyn FnMut() -> Result<u64, OrbitError>,
     ) -> Result<CrewPoolDraw, OrbitError> {
-        crew_pool::draw_crew_pool(self.0, candidates, source, &mut || random())
+        crew_pool::draw_crew_pool(self.0.host(), candidates, source, &mut || random())
     }
 
     fn assigned_pool_candidates(
         &self,
         task: &Task,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
-        match crew_pool::purpose_assignment_candidates(self.0, task)? {
+        match crew_pool::purpose_assignment_candidates(self.0.host(), task)? {
             Some(pool) => Ok(Some(pool)),
-            None => crew_pool::type_assignment_candidates(self.0, task),
+            None => crew_pool::type_assignment_candidates(self.0.host(), task),
         }
     }
 
@@ -134,7 +134,7 @@ impl TaskCrewPoolPort for TaskPort<'_> {
         purpose: CrewPurpose,
         inspection: bool,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
-        crew_pool::purpose_pool_candidates(self.0, purpose, inspection)
+        crew_pool::purpose_pool_candidates(self.0.host(), purpose, inspection)
     }
 
     fn claimed_leaf_candidates_before_holds(

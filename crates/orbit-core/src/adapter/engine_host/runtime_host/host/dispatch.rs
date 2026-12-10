@@ -203,7 +203,7 @@ impl Dispatch for EngineHost<'_> {
         task_id: &str,
         candidate_source: Option<&str>,
     ) -> Result<SteeringGateReading, OrbitError> {
-        task::steering_gate_reading(self.runtime, run_id, task_id, candidate_source)
+        task::steering_gate_reading(self.runtime.host(), run_id, task_id, candidate_source)
     }
 
     fn admit_steering_round(
@@ -213,7 +213,13 @@ impl Dispatch for EngineHost<'_> {
         outstanding: &[CommentLogMark],
         candidate_source: Option<&str>,
     ) -> Result<SteeringRoundAdmission, OrbitError> {
-        task::admit_steering_round(self.runtime, run_id, task_id, outstanding, candidate_source)
+        task::admit_steering_round(
+            self.runtime.host(),
+            run_id,
+            task_id,
+            outstanding,
+            candidate_source,
+        )
     }
 
     fn run_deferral_probe(

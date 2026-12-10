@@ -131,10 +131,15 @@ pub(super) fn update_task_applied(
     // stays outside this task's lock.
     task::record_resolves_side_effects(rt, previous_status, &updated);
     // So does the forge round trip that closes the task's PRs.
-    task::close_task_prs_after_transition(rt, previous_status, &updated, status_note.as_deref());
+    task::close_task_prs_after_transition(
+        rt.host(),
+        previous_status,
+        &updated,
+        status_note.as_deref(),
+    );
     if attributed_requeue {
         task::close_task_prs_after_requeue(
-            rt,
+            rt.host(),
             previous_status,
             &updated,
             status_note.as_deref(),
@@ -606,8 +611,12 @@ pub(super) fn update_task_locked(
         append_history.push(preserved);
     }
     if operator_write
-        && let Some(resolution) =
-            crate::app::task::pilot::pilot_hold_resolution(rt, &task, &params, &effective_label)?
+        && let Some(resolution) = crate::app::task::pilot::pilot_hold_resolution(
+            rt.host(),
+            &task,
+            &params,
+            &effective_label,
+        )?
     {
         append_history.push(resolution);
     }

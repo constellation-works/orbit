@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::app::doctor::*;
 use crate::runtime::Base;
+use crate::runtime::Host;
 
 /// Task relation/dependency targets that no longer resolve to a registered
 /// task bundle — the "grandfathered" relations that make a generated task
@@ -106,7 +107,7 @@ pub(in crate::app::doctor) fn doctor_check_task_relations(runtime: &Base) -> Wor
 /// or a primary shipped default that is simply gone — escalates to `Error`.
 /// Everything else warns.
 pub(in crate::app::doctor) fn doctor_check_definition_artifacts(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
 ) -> Vec<WorkspaceDoctorResult> {
     let report = match inspect_definition_artifacts(runtime) {
         Ok(report) => report,

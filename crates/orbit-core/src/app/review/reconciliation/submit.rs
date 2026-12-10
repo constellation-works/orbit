@@ -156,7 +156,7 @@ fn inspect(runtime: &OrbitRuntime, task_id: &str) -> Result<Value, OrbitError> {
         }
         Err(error) => return Err(error),
     };
-    let contract = contract(runtime, &observation.accepted);
+    let contract = contract(runtime.host(), &observation.accepted);
     Ok(json!({
         "id": task_id,
         "eligible": contract.is_ok(),
@@ -228,7 +228,9 @@ fn submit(
             .reconciliation(&workspace_id, &reconciliation_id)
     })? {
         Some(existing) => existing.contract,
-        None => contract(runtime, &observation.accepted).map_err(OrbitError::InvalidInput)?,
+        None => {
+            contract(runtime.host(), &observation.accepted).map_err(OrbitError::InvalidInput)?
+        }
     };
     let mut record = store.write(|tx| {
         crate::app::review::ledger::open_reconciliation(

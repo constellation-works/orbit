@@ -66,7 +66,7 @@ pub(super) fn observe_handoff_publication_with(
     // A generic resume's hook names the run whose worktree it reused; the
     // owner's immutable checkpoints then stand in for the preceding host
     // chain, and the resumed run contributes only its exact repair.
-    let resumed = resumed_recovery(rt, &source, &task.id)?;
+    let resumed = resumed_recovery(rt.host(), &source, &task.id)?;
     let (owner, owner_state, owner_definition) = match &resumed {
         Some(resumed) => (
             &resumed.owner,
@@ -149,7 +149,7 @@ pub(super) fn observe_handoff_publication_with(
         .is_some_and(|i| i.get(SOURCE_REPAIR_KEY).is_some())
     {
         Some(source_repair_adopted_binding_with(
-            rt,
+            rt.host(),
             owner,
             &task,
             worktree,
@@ -162,7 +162,13 @@ pub(super) fn observe_handoff_publication_with(
             history,
         )?)
     } else {
-        read_owner_publication_binding_with(rt, &owner.run_id, false, observational, history)?
+        read_owner_publication_binding_with(
+            rt.host(),
+            &owner.run_id,
+            false,
+            observational,
+            history,
+        )?
     };
     if branch
         != prior

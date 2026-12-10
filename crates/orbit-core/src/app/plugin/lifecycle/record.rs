@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use super::super::inspect::{PluginSummary, show_plugin, summary_for_installed};
 use super::workspace::workspace_plugin_toggles;
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::plugin::grants::{
     PageActionConsent, record_authorization, recorded_page_actions, recorded_program_grants,
@@ -56,7 +56,7 @@ pub(in crate::app::plugin) fn installed_plugin(
 /// `page_actions` the page actions it consented to; `None` keeps the one last
 /// recorded, so a disabled plugin still shows what it was consented to run.
 pub(super) fn set_enabled(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     name: &str,
     enabled: bool,
     grants: Option<&[String]>,
@@ -64,6 +64,7 @@ pub(super) fn set_enabled(
     page_actions: Option<&PageActionConsent>,
 ) -> Result<PluginSummary, OrbitError> {
     let mut existing = runtime
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -81,18 +82,24 @@ pub(super) fn set_enabled(
         existing.enabled = true;
         existing.grants.clone_from(&grants);
         let config = orbit_config::ResolvedConfig::load(
-            runtime.execution_env_policy().process_env(),
-            &orbit_config::ConfigRoots::global_only(runtime.global_root()),
+            runtime.base().execution_env_policy().process_env(),
+            &orbit_config::ConfigRoots::global_only(runtime.base().global_root()),
         )?;
         Some((
-            projected_status(&existing, &plugin, &runtime.global_root(), &config.plugins),
+            projected_status(
+                &existing,
+                &plugin,
+                &runtime.base().global_root(),
+                &config.plugins,
+            ),
             plugin,
         ))
     } else {
         None
     };
-    runtime.with_mutation(|| {
+    runtime.base().with_mutation(|| {
         runtime
+            .stored()
             .stores()
             .host_store()
             .write(|tx| tx.plugin().set_enabled(name, enabled, &grants))?;
@@ -113,12 +120,12 @@ pub(super) fn set_enabled(
     // than a witness authorizing a grant set the store never took [ORB-12778].
     let programs = programs
         .cloned()
-        .unwrap_or_else(|| recorded_program_grants(&runtime.global_root(), name));
+        .unwrap_or_else(|| recorded_program_grants(&runtime.base().global_root(), name));
     let page_actions = page_actions
         .cloned()
-        .unwrap_or_else(|| recorded_page_actions(&runtime.global_root(), name));
+        .unwrap_or_else(|| recorded_page_actions(&runtime.base().global_root(), name));
     record_authorization(
-        &runtime.global_root(),
+        &runtime.base().global_root(),
         name,
         enabled,
         &grants,
@@ -130,10 +137,10 @@ pub(super) fn set_enabled(
             &existing,
             Some(&plugin),
             projection.status,
-            &runtime.global_root(),
-            runtime.execution_env_policy().process_env(),
-            &runtime.paths().repo_root,
-            &runtime.shared_root(),
+            &runtime.base().global_root(),
+            runtime.base().execution_env_policy().process_env(),
+            &runtime.base().paths().repo_root,
+            &runtime.base().shared_root(),
         );
         summary.diagnostic = projection.diagnostic;
         apply_workspace_toggle(runtime.base(), &mut summary)?;

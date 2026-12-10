@@ -2,10 +2,10 @@
 
 use orbit_store::contract::AdmissionShipContract;
 
-use crate::OrbitRuntime;
 use crate::app::review::ReviewDistributedPort;
+use crate::runtime::Host;
 
-pub(crate) struct ReviewPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct ReviewPort<'a>(pub(crate) &'a Host);
 
 impl ReviewDistributedPort for ReviewPort<'_> {
     fn owner_delivery_ship(&self) -> AdmissionShipContract {

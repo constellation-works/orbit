@@ -12,6 +12,7 @@ use super::{refusal, settlement};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Host;
 
 /// The code leading the reason a claim ends with when the owner's own base
 /// run contradicts its leaf's known-red report [ORB-15566].
@@ -38,7 +39,7 @@ pub(super) struct OwnerKnownRed {
 /// settlement obsolete. Only the owner's own verdict ends the claim; the
 /// leaf's log is never accepted.
 pub(super) fn release_contradicted_known_red(
-    rt: &OrbitRuntime,
+    rt: &Host,
     claim: &ExecutionClaim,
     context: &ClaimInvocation,
     contradicted: &[String],

@@ -6,10 +6,10 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::super::regression::RegressionFilter;
 use super::{PilotRun, PilotRuns};
-use crate::OrbitRuntime;
 use crate::app::codebase::fact::{Anchor, BlockCause, CodebaseFacts};
 use crate::app::codebase::lock_wait::wait_episodes;
 use crate::app::codebase::section::{LARGE_FOOTPRINT_CAP, Params, Rollup};
+use crate::runtime::Host;
 
 /// One done task a pilot assessed: what its receipts and landed diff say,
 /// and the pilot run behind its newest assessment.
@@ -67,7 +67,7 @@ pub(crate) struct PilotEvidence {
 /// wait, whenever it happened, on a path one of them held. `runs` is loaded
 /// on first use and left for the caller to attribute other receipts with.
 pub(crate) fn pilot_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     facts: &CodebaseFacts,
     runs: &mut Option<PilotRuns>,
 ) -> PilotEvidence {

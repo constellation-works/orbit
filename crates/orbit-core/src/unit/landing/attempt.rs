@@ -4,9 +4,9 @@ use orbit_common::OrbitError;
 use orbit_store::contract::{ClaimInspection, ClaimInvocation, ClaimMutation};
 use orbit_types::workflow::handoff::LandingAttempt;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// The owner identity recorded for landing decisions in task history. Landing
@@ -44,7 +44,7 @@ pub(super) fn landing_attempt(
 /// Open the next attempt for this handoff, before any job exists to carry
 /// it. A crash between this and the submission leaves the request pending,
 /// which the next dispatch pass resubmits under the same key.
-pub(super) fn open_landing_attempt(rt: &OrbitRuntime, handoff_id: &str) -> Result<(), OrbitError> {
+pub(super) fn open_landing_attempt(rt: &Host, handoff_id: &str) -> Result<(), OrbitError> {
     let seen = landing_attempt(rt.stored(), handoff_id)?.map_or(0, |attempt| attempt.attempt);
     mutate_landing_claim(
         rt,
@@ -55,7 +55,7 @@ pub(super) fn open_landing_attempt(rt: &OrbitRuntime, handoff_id: &str) -> Resul
 }
 
 pub(super) fn attach_landing_job(
-    rt: &OrbitRuntime,
+    rt: &Host,
     handoff_id: &str,
     run_id: &str,
 ) -> Result<(), OrbitError> {
@@ -68,7 +68,7 @@ pub(super) fn attach_landing_job(
 }
 
 fn mutate_landing_claim(
-    rt: &OrbitRuntime,
+    rt: &Host,
     handoff_id: &str,
     mutation_id: &str,
     job_run_id: Option<String>,

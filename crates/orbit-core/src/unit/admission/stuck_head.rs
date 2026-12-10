@@ -18,7 +18,7 @@ use orbit_types::record::{FrictionDedupeKey, FrictionStatus};
 use orbit_types::workflow::{GapFitHead, GapFitHeadMiss, GapFitHeadStall};
 use std::fmt::Write as _;
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 /// The friction tag for a stuck head, when the workspace knows it.
 const FRICTION_TAG: &str = "automation";
@@ -33,7 +33,7 @@ const FALLBACK_TAG: &str = "other";
 /// that cannot file it still admits as it would and reports the head from its
 /// run state; the next pass tries again.
 pub(crate) fn report_stuck_head(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     run_id: &str,
     head: &mut GapFitHead,
     title: Option<&str>,
@@ -65,7 +65,7 @@ pub(crate) fn report_stuck_head(
 }
 
 fn file(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     run_id: &str,
     task_id: &str,
     failing_since: chrono::DateTime<Utc>,

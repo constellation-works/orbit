@@ -20,6 +20,7 @@ use super::entry::settle_externally_merged_task_as;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskReviewPort, TaskWorkspaceAutoPort};
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
 
@@ -139,15 +140,12 @@ enum KnownMergeBlockers {
 }
 
 /// The PRs Orbit recorded for `task` that are still open.
-pub(crate) fn open_recorded_pull_requests(
-    rt: &OrbitRuntime,
-    task: &Task,
-) -> Result<Vec<u64>, OrbitError> {
+pub(crate) fn open_recorded_pull_requests(rt: &Host, task: &Task) -> Result<Vec<u64>, OrbitError> {
     let recorded = recorded_pull_requests(rt.stored(), task);
     if recorded.is_empty() {
         return Ok(Vec::new());
     }
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.task_pr_forge();
     let mut open = Vec::new();
     for number in recorded {
@@ -183,7 +181,7 @@ pub fn land_task_pull_request(
     task::ensure_mutation_proposals_applied(rt.stored(), &candidate.task)
         .map_err(|error| landing_refused(id, error))?;
 
-    let (number, expected_base) = match open_delivery_pull_request(rt, &candidate)? {
+    let (number, expected_base) = match open_delivery_pull_request(rt.host(), &candidate)? {
         OpenDelivery::One {
             number,
             target_branch,
@@ -262,7 +260,7 @@ pub(crate) fn preflight_handoff_landing(
         ));
     }
     let pr = &pull.blockers.pull;
-    let authors = settlement_authors(rt, &rt.paths().repo_root);
+    let authors = settlement_authors(rt.host(), &rt.paths().repo_root);
     if !candidate.pr_numbers().contains(&pr.number)
         || !orbit_types::task::names_task_delivery_pull_request(
             &rt.settings().pr_settings().conventions.branch_name,
@@ -293,13 +291,13 @@ pub(crate) fn preflight_handoff_landing(
 /// deliver the task is refused; several that can are reported as
 /// [`OpenDelivery::Several`], because the choice is not this call's to make.
 pub(super) fn open_delivery_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Host,
     candidate: &Candidate,
 ) -> Result<OpenDelivery, OrbitError> {
     let id = candidate.task.id.as_str();
-    let repo_root = rt.paths().repo_root.clone();
+    let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.task_pr_forge();
-    let branches = &rt.settings().pr_settings().conventions.branch_name;
+    let branches = &rt.base().settings().pr_settings().conventions.branch_name;
     let mut open = Vec::new();
     for number in candidate.pr_numbers() {
         if let Some(pull) = forge.open_pull_request(&repo_root, number)? {

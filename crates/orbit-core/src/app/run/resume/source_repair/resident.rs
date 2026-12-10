@@ -18,6 +18,7 @@ use crate::OrbitRuntime;
 use crate::app::run::resume::{plan_job_run_resume, submit_planned_resume};
 use crate::app::task;
 use crate::app::task::resident_triage_refusal;
+use crate::runtime::Host;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 use crate::runtime::run_input::carried_task_ids;
 
@@ -31,7 +32,7 @@ struct CompletionQuotaEvidence {
 }
 
 pub(crate) fn record_completion_core_quota_hold(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run_id: &str,
     step_id: &str,
     quota: &GithubCoreQuotaHold,
@@ -72,7 +73,8 @@ pub(crate) fn record_completion_core_quota_hold(
         return Ok(false);
     }
     let checkout = Path::new(field(&state.pipeline["worktree"], "workspace_path")?);
-    let Some(quota) = orbit_engine::bind_completion_core_hold(rt.env(), checkout, quota) else {
+    let Some(quota) = orbit_engine::bind_completion_core_hold(rt.base().env(), checkout, quota)
+    else {
         return Ok(false);
     };
     let evidence = CompletionQuotaEvidence {
@@ -82,7 +84,8 @@ pub(crate) fn record_completion_core_quota_hold(
         quota,
     };
     let evidence = serde_json::to_string(&evidence).map_err(|error| refuse(error.to_string()))?;
-    RecoveryAuthority::open(&rt.global_root())?.record_completion_core_quota_hold(run_id, &evidence)
+    RecoveryAuthority::open(&rt.base().global_root())?
+        .record_completion_core_quota_hold(run_id, &evidence)
 }
 
 /// A resident can continue this exact stopped publication through the
@@ -127,7 +130,7 @@ pub(super) fn submit_resident_quota_completion(
         .resume_state
         .as_mut()
         .ok_or_else(|| refuse("completion state missing"))?;
-    let job = source_repair_definition(rt, &plan.source)?;
+    let job = source_repair_definition(rt.host(), &plan.source)?;
     if !is_completion_prefix(&job, state, &evidence.step_id)
         || prefix_digest(&plan.source, &job, state)? != evidence.prefix_digest
     {
@@ -226,7 +229,7 @@ pub(super) fn check_resident_delivery_recovery(
 /// conflict, so this is the one review-state stop a resident can resume;
 /// every other review-state stop stays the operator's.
 pub(super) fn require_resident_review_conflict(
-    rt: &OrbitRuntime,
+    rt: &Host,
     binding: &orbit_types::workflow::SourceRepairBinding,
 ) -> Result<(), OrbitError> {
     let number = binding
@@ -235,7 +238,7 @@ pub(super) fn require_resident_review_conflict(
         .map_err(|_| refuse("published pull request number is not exact"))?;
     let blockers = rt
         .task_pr_forge()
-        .pull_request_blockers(&rt.paths().repo_root, number)
+        .pull_request_blockers(&rt.base().paths().repo_root, number)
         .map_err(|error| refuse(format!("pull request conflict state unreadable: {error}")))?
         .ok_or_else(|| {
             refuse(format!(

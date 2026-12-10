@@ -8,6 +8,7 @@ use orbit_types::workflow::{
 use super::observation::authenticated_checkpoint;
 use super::*;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 const LINEAGE_WINDOW: usize = 64;
@@ -51,7 +52,7 @@ pub(super) fn observe_inline_repair_lineage(
         })?;
     let source_state = crate::app::run::read_run_state(rt.stored(), &source.run_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
-    let definition = source_repair_definition(rt, source)?;
+    let definition = source_repair_definition(rt.host(), source)?;
     // Do not let a malformed retry sort behind its publisher and disappear
     // from the newer-run slice (including ties resolved by store ordering).
     for run in runs.iter().filter(|run| {
@@ -127,7 +128,7 @@ pub(super) fn observe_inline_repair_lineage(
             }
             lineage.reverse();
             evidence.push(observe_inline_completion_retry(
-                rt,
+                rt.host(),
                 task,
                 (&source_state, &definition),
                 run,
@@ -158,7 +159,7 @@ pub(super) fn observe_inline_repair_lineage(
         let state = crate::app::run::read_run_state(rt.stored(), parent_id)?
             .ok_or_else(|| refuse("inline publication ancestor checkpoints missing"))?;
         evidence.push(json!({"ancestor":parent,"state":state,
-                "definition":source_repair_definition(rt, parent)?}));
+                "definition":source_repair_definition(rt.host(), parent)?}));
         ancestor = parent;
     }
     if task::get_task_history(rt.stored(), &task.id)?
@@ -201,7 +202,7 @@ fn require_stopped_inline_lineage_member(
 }
 
 fn observe_inline_completion_retry(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task: &Task,
     publication: (&PipelineState, &JobV2),
     retry: &JobRun,
@@ -342,7 +343,7 @@ fn observe_inline_completion_retry(
     let rows = crate::runtime::list_v2_audit_events(
         rt.stored(),
         orbit_store::contract::V2AuditEventFilter {
-            workspace_id: rt.workspace_id()?,
+            workspace_id: rt.base().workspace_id()?,
             run_id: Some(retry.run_id.clone()),
             source: Some("v2_envelope".into()),
             body_kinds: vec!["step_started".into()],
@@ -507,7 +508,7 @@ fn authenticate_inline_retry_budget(
 /// Read and bind the source's retained final-recovery edits over the
 /// binding's candidate head. Returns the bound record and the exact bytes.
 pub(super) fn observe_retained_patch(
-    rt: &OrbitRuntime,
+    rt: &Host,
     source: &JobRun,
     binding: &SourceRepairBinding,
 ) -> Result<(SourceRepairRetainedPatch, Vec<u8>), OrbitError> {
@@ -544,7 +545,7 @@ pub(super) fn observe_retained_patch(
 
 /// Recheck the bound edits against the source's retained checkout.
 pub(super) fn retained_patch_unchanged(
-    rt: &OrbitRuntime,
+    rt: &Host,
     binding: &SourceRepairBinding,
 ) -> Result<Option<Vec<u8>>, OrbitError> {
     let Some(expected) = &binding.retained_patch else {
@@ -578,7 +579,7 @@ pub(crate) fn source_repair_retained_patch(
             .ok_or_else(|| refuse("admission missing"))?,
     )
     .map_err(|error| refuse(error.to_string()))?;
-    retained_patch_unchanged(rt, &record.binding)
+    retained_patch_unchanged(rt.host(), &record.binding)
 }
 
 pub(super) fn kept_inline_publication(state: &PipelineState) -> bool {

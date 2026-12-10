@@ -24,6 +24,7 @@ use crate::app::gc;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::lock_context_files_for_task;
@@ -133,12 +134,13 @@ fn list_backlog_tasks_impl(
         // `install_auto_crew_admission` cannot disagree about which tasks an
         // allowlist permits; a direct call without a run reads the workspace's
         // current pools rather than falling back to the default crew chain.
-        let pools = crew_pool::auto_crew_pools_for_input(runtime, input).map_err(|error| {
-            DispatchError::DeterministicActionFailed {
-                action: action.to_string(),
-                message: error.to_string(),
-            }
-        })?;
+        let pools =
+            crew_pool::auto_crew_pools_for_input(runtime.host(), input).map_err(|error| {
+                DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: error.to_string(),
+                }
+            })?;
         let mode = match input.get("mode").and_then(Value::as_str) {
             Some(mode) => ShipMode::parse(mode.trim()).map_err(|error| {
                 DispatchError::DeterministicActionFailed {
@@ -156,7 +158,7 @@ fn list_backlog_tasks_impl(
         let mut snapshot = backlog_snapshot_in_mode(
             runtime,
             action,
-            allowlist_from_input(runtime, action, input)?.as_ref(),
+            allowlist_from_input(runtime.host(), action, input)?.as_ref(),
             &pools,
             mode,
             review.as_ref(),
@@ -225,12 +227,11 @@ fn list_backlog_tasks_impl(
         // Discovery records handoffs inside the admission snapshot. An
         // explicit ship never builds that snapshot, so it records here.
         if !preview {
-            crate::app::task::pilot::record_backlog_pilot_operator_handoffs(runtime).map_err(
-                |error| DispatchError::DeterministicActionFailed {
+            crate::app::task::pilot::record_backlog_pilot_operator_handoffs(runtime.host())
+                .map_err(|error| DispatchError::DeterministicActionFailed {
                     action: action.into(),
                     message: format!("record pilot operator handoffs: {error}"),
-                },
-            )?;
+                })?;
         }
         let mut tasks = Vec::new();
         let mut excluded = Vec::new();
@@ -257,12 +258,13 @@ fn list_backlog_tasks_impl(
                 message: format!("read executor host operating systems: {error}"),
             }
         })?;
-        let pools = crew_pool::auto_crew_pools_for_input(runtime, input).map_err(|error| {
-            DispatchError::DeterministicActionFailed {
-                action: action.to_string(),
-                message: error.to_string(),
-            }
-        })?;
+        let pools =
+            crew_pool::auto_crew_pools_for_input(runtime.host(), input).map_err(|error| {
+                DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: error.to_string(),
+                }
+            })?;
         let kit_verified = runtime.browser_kit_verified();
         // An operator's explicit ship overrides the drain's readiness gates
         // (see `operator_override`); a drain child carrying task ids does not.
@@ -282,7 +284,7 @@ fn list_backlog_tasks_impl(
                     message: format!("load task {task_id}: {err}"),
                 }
             })?;
-            if let Some(exclusion) = human_crew_exclusion(runtime, &task) {
+            if let Some(exclusion) = human_crew_exclusion(runtime.host(), &task) {
                 excluded.push(exclusion);
                 continue;
             }
@@ -387,7 +389,7 @@ fn list_backlog_tasks_impl(
                     continue;
                 }
             }
-            if let Some(exclusion) = pilot_finding_exclusion(runtime, action, &task)? {
+            if let Some(exclusion) = pilot_finding_exclusion(runtime.host(), action, &task)? {
                 excluded.push(exclusion);
                 continue;
             }
@@ -545,7 +547,7 @@ fn list_backlog_tasks_impl(
 /// The run-scoped crew allowlist carried on a deterministic action's input
 /// [ORB-11242]. Absent or empty means unrestricted.
 pub(crate) fn allowlist_from_input(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     action: &str,
     input: &Value,
 ) -> Result<Option<CrewAllowlist>, DispatchError> {

@@ -45,7 +45,7 @@ fn extend(
     concurrency: Option<u32>,
 ) -> Result<DrainWindowExtensionChange, OrbitError> {
     orbit_core::app::run::extend_drain_window(
-        follower,
+        follower.host(),
         DrainWindowExtensionRequest {
             run_id: drain,
             for_seconds: 3600,

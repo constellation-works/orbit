@@ -92,7 +92,7 @@ impl ReviewGate for EngineHost<'_> {
         reason: &str,
     ) -> Result<(), OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        landing::record_handoff_landing_wait(self.runtime, handoff_id, reason)
+        landing::record_handoff_landing_wait(self.runtime.host(), handoff_id, reason)
     }
 
     fn record_handoff_landing_history(
@@ -102,7 +102,7 @@ impl ReviewGate for EngineHost<'_> {
         note: &str,
     ) -> Result<(), OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        landing::record_handoff_landing_history(self.runtime, handoff_id, event, note)
+        landing::record_handoff_landing_history(self.runtime.host(), handoff_id, event, note)
     }
 
     fn record_handoff_landing_completion_hold(
@@ -112,7 +112,12 @@ impl ReviewGate for EngineHost<'_> {
         comment: &str,
     ) -> Result<(), OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        landing::record_handoff_landing_completion_hold(self.runtime, handoff_id, history, comment)
+        landing::record_handoff_landing_completion_hold(
+            self.runtime.host(),
+            handoff_id,
+            history,
+            comment,
+        )
     }
 
     fn local_machine_id(&self) -> Option<String> {
@@ -200,7 +205,7 @@ impl ReviewGate for EngineHost<'_> {
         &self,
         run_id: &str,
     ) -> Result<Option<orbit_types::workflow::SourceRepairBinding>, OrbitError> {
-        recovery::owner_publication_binding(self.runtime, run_id)
+        recovery::owner_publication_binding(self.runtime.host(), run_id)
     }
 
     fn validate_source_repair(&self, run_id: &str) -> Result<(), OrbitError> {
@@ -242,7 +247,7 @@ impl ReviewGate for EngineHost<'_> {
         request: &orbit_types::workflow::DeliveryRefreshRequest,
     ) -> Result<orbit_types::workflow::PullRequestRefreshOutcome, OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        crate::app::task::refresh_run_delivery_pull_request(self.runtime, request)
+        crate::app::task::refresh_run_delivery_pull_request(self.runtime.host(), request)
     }
 
     fn audited_delivery_refreshes(

@@ -10,6 +10,7 @@ use orbit_types::workflow::{ClaimFailureClass, ProviderFailureClass, ProviderFai
 use super::refusal;
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::unit::crew_pool;
 use crate::unit::distributed::contract::is_remote;
 use crate::unit::distributed::ensure_distributed_mutation_available;
@@ -86,7 +87,7 @@ pub fn serve_claim_settle(
             let final_recovery = evidence.final_recovery.clone();
             let carry = evidence.claimed_review.clone();
             let outcome = task::mutate_execution_claim_outcome(
-                rt,
+                rt.host(),
                 Some(&context),
                 &fail_mutation_id(&claim.claim_id),
                 &ClaimMutation::Fail(evidence),
@@ -113,12 +114,12 @@ pub fn serve_claim_settle(
                 evidence.claimed_review.as_ref(),
             )?;
             let carry = evidence.claimed_review.clone();
-            let context = match refused_release_hold(rt, &claim, run_id, &evidence) {
+            let context = match refused_release_hold(rt.host(), &claim, run_id, &evidence) {
                 Some(hold) => context.with_provider_hold(hold),
                 None => context,
             };
             let outcome = task::mutate_execution_claim_outcome(
-                rt,
+                rt.host(),
                 Some(&context),
                 &release_mutation_id(&claim.claim_id),
                 &ClaimMutation::Release(evidence),
@@ -153,7 +154,7 @@ pub fn serve_claim_settle(
                 super::known_red::observe_known_red(rt, &handoff, &observation, deadline)?;
             if !known_red.contradicted.is_empty() {
                 return Err(super::known_red::release_contradicted_known_red(
-                    rt,
+                    rt.host(),
                     &claim,
                     &context,
                     &known_red.contradicted,
@@ -190,7 +191,7 @@ pub fn serve_claim_settle(
 /// it from its own crews and the task's history, never from the payload.
 /// A hold that cannot be built is logged and the task released unheld.
 fn refused_release_hold(
-    rt: &OrbitRuntime,
+    rt: &Host,
     claim: &ExecutionClaim,
     run_id: Option<&str>,
     evidence: &ClaimEvidence,

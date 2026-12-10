@@ -88,7 +88,7 @@ impl RunLifecycle for EngineHost<'_> {
         retry_source_run_id: Option<String>,
     ) -> Result<JobRun, OrbitError> {
         claims::insert_job_run(
-            self.runtime,
+            self.runtime.host(),
             job_id,
             attempt,
             scheduled_at,

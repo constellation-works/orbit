@@ -397,10 +397,8 @@ impl RuntimeKernel {
         self.base().operation_policy()
     }
 
-    /// Whether `[decision_channel] enabled` raises decision requests for
-    /// work held on a human decision (default `false`).
     pub fn decision_channel_enabled(&self) -> bool {
-        self.base().settings().decision_channel_enabled()
+        self.base().decision_channel_enabled()
     }
 
     /// How long a warn notice stands before a `notice_standing` routine
@@ -422,6 +420,12 @@ impl Base {
     /// accepted and the per-class guards a request is held to.
     pub(crate) fn lease_policy(&self) -> &crate::base::config::lease_policy::LeasePolicy {
         self.settings().lease_policy()
+    }
+
+    /// Whether `[decision_channel] enabled` raises decision requests for
+    /// work held on a human decision (default `false`).
+    pub fn decision_channel_enabled(&self) -> bool {
+        self.settings().decision_channel_enabled()
     }
 }
 

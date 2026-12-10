@@ -10,6 +10,7 @@ use crate::app::run::AutoDrainSubmissionProfile;
 use crate::app::run::drain_window_input_error;
 use crate::app::run::{DrainWorkerLimitChangeProfile, DrainWorkerLimitRequest};
 use crate::app::tool_fields::optional_u32;
+use crate::runtime::Host;
 use crate::{AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest, OrbitRuntime};
 
 /// Inputs only `resize` accepts.
@@ -174,7 +175,7 @@ pub(super) fn control(
             result["action"] = json!("stop");
             result
         }
-        "resize" => resize(runtime, &input, claim.as_deref(), actor)?,
+        "resize" => resize(runtime.host(), &input, claim.as_deref(), actor)?,
         _ => {
             return Err(OrbitError::InvalidInput(
                 "action must be start, stop or resize".into(),
@@ -191,7 +192,7 @@ pub(super) fn control(
 /// stay as they are, and a lower ceiling only stops new admissions. Without
 /// an `id` it targets the workspace's one live auto or pull drain.
 fn resize(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     input: &Value,
     claim: Option<&str>,
     actor: &str,

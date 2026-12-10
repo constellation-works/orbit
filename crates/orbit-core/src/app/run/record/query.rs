@@ -11,12 +11,13 @@ use super::reconcile::ReconcilePass;
 use super::types::JobRunListParams;
 use crate::OrbitRuntime;
 use crate::app::run::JobDrainLeafPort;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 pub fn job_history(rt: &OrbitRuntime, job_id: &str) -> Result<Vec<JobRun>, OrbitError> {
     let mut pass = ReconcilePass::default();
     super::reconcile::reconcile_stale_job_runs_with_pass(rt, Some(job_id), &mut pass)?;
-    match crate::app::run::load_v2_job_asset_by_name(rt, job_id) {
+    match crate::app::run::load_v2_job_asset_by_name(rt.host(), job_id) {
         Ok(_) => super::reconcile::list_reconciled_job_history_backend(rt, job_id, &mut pass),
         Err(error) => {
             let runs =
@@ -36,7 +37,7 @@ pub fn list_job_runs(
 ) -> Result<Vec<JobRun>, OrbitError> {
     let mut pass = ReconcilePass::default();
     super::reconcile::reconcile_stale_job_runs_with_pass(rt, params.job_id.as_deref(), &mut pass)?;
-    ensure_listable_job(rt, params.job_id.as_deref())?;
+    ensure_listable_job(rt.host(), params.job_id.as_deref())?;
 
     let query = job_run_query(params);
     let runs = list_job_runs_filtered_backend(rt.stored(), &query)?;
@@ -122,7 +123,7 @@ pub fn activity_invocation_evidence(
 /// reservations, so a reader bound to a no-mutation contract (the
 /// run-failure scan) must list through this instead [ORB-12941].
 pub fn list_job_runs_observed(
-    rt: &OrbitRuntime,
+    rt: &Host,
     params: JobRunListParams,
 ) -> Result<Vec<JobRun>, OrbitError> {
     ensure_listable_job(rt, params.job_id.as_deref())?;
@@ -156,7 +157,7 @@ pub fn get_job_runs_by_id(rt: &Stored, run_ids: &[String]) -> Result<Vec<JobRun>
 }
 
 /// A job filter must name a known job or one with recorded runs.
-fn ensure_listable_job(rt: &OrbitRuntime, job_id: Option<&str>) -> Result<(), OrbitError> {
+fn ensure_listable_job(rt: &Host, job_id: Option<&str>) -> Result<(), OrbitError> {
     if let Some(job_id) = job_id
         && let Err(error) = crate::app::run::load_v2_job_asset_by_name(rt, job_id)
         && list_job_history_backend(rt.stored(), job_id)?.is_empty()

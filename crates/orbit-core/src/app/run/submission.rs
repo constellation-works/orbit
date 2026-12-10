@@ -19,7 +19,7 @@ impl<'a> Command<'a, Vec<(JobCatalogEntry, Option<JobRun>)>> {
         Self::new(
             Operation::command("job", "list").target(Some("job"), None),
             move |core| {
-                crate::app::run::list_job_catalog_with_last_run(core.runtime(), all, filter)
+                crate::app::run::list_job_catalog_with_last_run(core.runtime().host(), all, filter)
             },
         )
     }
@@ -30,7 +30,7 @@ impl<'a> Command<'a, JobCatalogEntry> {
     pub fn job(id: &'a str) -> Self {
         Self::new(
             Operation::command("job", "show").target(Some("job"), Some(id.to_owned())),
-            move |core| crate::app::run::show_job_catalog_entry(core.runtime(), id),
+            move |core| crate::app::run::show_job_catalog_entry(core.runtime().host(), id),
         )
     }
 }
@@ -70,7 +70,7 @@ impl<'a> Command<'a, DrainWorkerLimitChange> {
         Self::new(
             Operation::command("run", "concurrency")
                 .target(Some("job_run"), Some(request.run_id.to_owned())),
-            move |core| crate::app::run::set_drain_worker_limit(core.runtime(), request),
+            move |core| crate::app::run::set_drain_worker_limit(core.runtime().host(), request),
         )
     }
 }
@@ -81,7 +81,7 @@ impl<'a> Command<'a, DrainWindowExtensionChange> {
         Self::new(
             Operation::command("run", "extend")
                 .target(Some("job_run"), Some(request.run_id.to_owned())),
-            move |core| crate::app::run::extend_drain_window(core.runtime(), request),
+            move |core| crate::app::run::extend_drain_window(core.runtime().host(), request),
         )
     }
 }

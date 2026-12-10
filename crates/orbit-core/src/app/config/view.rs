@@ -15,6 +15,7 @@ use super::row::{
     file_sections, fnv1a_hash, not_inherited_keys, section_catalog, workspace_binding_json,
 };
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::OrbitRuntime;
 
 /// Recent `file_view` resolutions. A dashboard alternates between its two
@@ -84,7 +85,7 @@ pub fn effective_view(runtime: &OrbitRuntime) -> Result<JsonValue, OrbitError> {
         },
         "workspace_binding": workspace_binding_json(runtime.base(), values),
         "sections": sections,
-        "crews": crew_rows(runtime, values),
+        "crews": crew_rows(runtime.host(), values),
         "crews_enumerated": true,
         "crew_purposes": super::purpose::crew_purposes_view(values),
         "paths": path_rows_json(runtime.base(), None),
@@ -296,9 +297,9 @@ fn store_resolution(key: FileViewResolutionKey, resolution: Arc<FileViewResoluti
 }
 
 /// The layered value of one crew, as the object its row renders.
-pub(super) fn crew_value(runtime: &OrbitRuntime, name: &str) -> Result<JsonValue, OrbitError> {
+pub(super) fn crew_value(runtime: &Host, name: &str) -> Result<JsonValue, OrbitError> {
     let effective = load_effective_config(
-        runtime.execution_env_policy().process_env(),
+        runtime.base().execution_env_policy().process_env(),
         &config_roots(runtime.base()),
     )?;
     Ok(crew_rows(runtime, effective.values())

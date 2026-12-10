@@ -240,7 +240,7 @@ fn read_non_task_and_guard_sources(
     if keeper_kinds.0 || keeper_kinds.1 {
         let started = Instant::now();
         match crate::app::attention::drain_keeper_source::drain_keeper_items(
-            runtime,
+            runtime.host(),
             workspace,
             host,
             keeper_kinds,

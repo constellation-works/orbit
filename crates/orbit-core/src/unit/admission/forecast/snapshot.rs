@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::model::ForecastAdmission;
 use super::task_set::ForecastTaskSet;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::stored::locks::{
     active_task_lock_holders, lock_context_files_for_task, lock_holder_index, task_lock_overlaps,
 };
@@ -20,7 +20,7 @@ use crate::unit::admission::unknown_footprint::{FootprintWait, footprint_waits};
 /// proposed tasks) at `now`. `workspace` is every workspace task, for
 /// root groups and the `review` locks the forecast does not model yet.
 pub(crate) fn forecast_admission(
-    rt: &OrbitRuntime,
+    rt: &Host,
     mut tasks: Vec<Task>,
     workspace: &BTreeMap<String, Task>,
     now: DateTime<Utc>,
@@ -35,9 +35,9 @@ pub(crate) fn forecast_admission(
             task.not_before = None;
         }
     }
-    let workspace_root = rt.paths().repo_root.as_path();
-    let unlocked = rt.unlocked_context_paths();
-    let lock_modes = rt.footprint_lock_modes();
+    let workspace_root = rt.base().paths().repo_root.as_path();
+    let unlocked = rt.base().unlocked_context_paths();
+    let lock_modes = rt.base().footprint_lock_modes();
     let len = tasks.len();
     let index_of: HashMap<&str, usize> = tasks
         .iter()

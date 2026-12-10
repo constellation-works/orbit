@@ -229,7 +229,7 @@ fn settlement_review_scope_and_replay_preserve_operator_reset() {
             claim.claim_id
         );
         task::mutate_execution_claim(
-            &pair.wire.owner,
+            pair.wire.owner.host(),
             Some(&auth),
             &mutation_id,
             &mutation(fail, original.clone()),

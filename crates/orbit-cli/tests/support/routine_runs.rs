@@ -106,7 +106,7 @@ impl RoutineRuns {
                 // Discover every admission, including the --wait seed and a
                 // sweep which failed before retain_sweep could inspect stdout.
                 let runs = orbit_core::app::run::list_job_runs_observed(
-                    &runtime,
+                    runtime.host(),
                     JobRunListParams::default(),
                 )
                 .map_err(|error| error.to_string())?;

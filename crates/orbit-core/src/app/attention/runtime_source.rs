@@ -19,9 +19,9 @@ use super::source::{
     AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
     workspace_degraded,
 };
-use crate::OrbitRuntime;
 use crate::app::run::{self, AuditStepOutcome, RunOwnerLiveness};
 use crate::app::task;
+use crate::runtime::Host;
 
 const RUNTIME_KINDS: [AttentionKind; 3] = [
     AttentionKind::RunFailed,
@@ -30,7 +30,7 @@ const RUNTIME_KINDS: [AttentionKind; 3] = [
 ];
 
 struct RuntimeAttention<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Host,
     workspace: &'a AttentionWorkspace,
     host: &'a AttentionHost,
     now: DateTime<Utc>,
@@ -128,6 +128,7 @@ impl RuntimeAttention<'_> {
             .collect::<Vec<_>>();
         let local = self
             .runtime
+            .stored()
             .stores()
             .jobs()
             .local_pull_for_run(&run.run_id)?;
@@ -179,7 +180,13 @@ impl RuntimeAttention<'_> {
         }) else {
             return Ok(false);
         };
-        let Some(owner) = self.runtime.stores().jobs().get_job_run(owner_id)? else {
+        let Some(owner) = self
+            .runtime
+            .stored()
+            .stores()
+            .jobs()
+            .get_job_run(owner_id)?
+        else {
             return Ok(false);
         };
         let names_task = owner.input.as_ref().is_some_and(|input| {
@@ -213,6 +220,7 @@ impl RuntimeAttention<'_> {
     ) -> (Option<DateTime<Utc>>, DateTime<Utc>) {
         let state = self
             .runtime
+            .stored()
             .stores()
             .jobs()
             .read_run_state(&run.run_id)
@@ -267,6 +275,7 @@ impl RuntimeAttention<'_> {
     fn recorded_steps(&self, run: &JobRun) -> Vec<JobRunStep> {
         let recorded = self
             .runtime
+            .stored()
             .stores()
             .jobs()
             .get_job_run(&run.run_id)
@@ -343,17 +352,18 @@ impl RuntimeAttention<'_> {
                         // The failure window bounds candidates, not supersession:
                         // a newer long-running or completed submission can sit
                         // outside it. Consult the exact latest job/task row.
-                        let latest =
-                            self.runtime
-                                .stores()
-                                .jobs()
-                                .list_job_runs_filtered(&JobRunQuery {
-                                    job_id: Some(run.job_id.clone()),
-                                    task_id: task_id.clone(),
-                                    limit: Some(1),
-                                    include_steps: false,
-                                    ..Default::default()
-                                })?;
+                        let latest = self
+                            .runtime
+                            .stored()
+                            .stores()
+                            .jobs()
+                            .list_job_runs_filtered(&JobRunQuery {
+                                job_id: Some(run.job_id.clone()),
+                                task_id: task_id.clone(),
+                                limit: Some(1),
+                                include_steps: false,
+                                ..Default::default()
+                            })?;
                         if latest
                             .first()
                             .is_some_and(|latest| latest.run_id != run.run_id)
@@ -377,7 +387,7 @@ impl RuntimeAttention<'_> {
                             .max_by_key(|step| step.step_index)
                             .map(|step| (step.target_id.to_string(), Some(step.state), "step_row"));
                         if current_step.is_none() {
-                            match self.runtime.collect_latest_audit_step(&run.run_id) {
+                            match self.runtime.stored().collect_latest_audit_step(&run.run_id) {
                                 Ok(Some(step)) => {
                                     let status = step.outcome.as_ref().map(|outcome| {
                                         AuditStepOutcome::job_run_state(Some(outcome))
@@ -484,7 +494,11 @@ impl RuntimeAttention<'_> {
                     refs["task_id"] = json!(id);
                 }
                 let recorded = if kind == AttentionKind::RunFailed {
-                    self.runtime.stores().jobs().get_job_run(&run.run_id)?
+                    self.runtime
+                        .stored()
+                        .stores()
+                        .jobs()
+                        .get_job_run(&run.run_id)?
                 } else {
                     None
                 };
@@ -563,7 +577,13 @@ impl RuntimeAttention<'_> {
                 // Remote absence is not local absence. Never judge another
                 // host's PID or missing run from the owner's local store.
                 if bound.machine_id == self.host.machine_id {
-                    match self.runtime.stores().jobs().get_job_run(&bound.run_id)? {
+                    match self
+                        .runtime
+                        .stored()
+                        .stores()
+                        .jobs()
+                        .get_job_run(&bound.run_id)?
+                    {
                         None => {
                             diagnostics.insert("bound_run_absent");
                         }
@@ -682,7 +702,7 @@ pub(super) fn read_runtime_attention(
             Vec::new()
         };
         Ok::<_, OrbitError>(RuntimeAttention {
-            runtime,
+            runtime: runtime.host(),
             workspace,
             host,
             now,

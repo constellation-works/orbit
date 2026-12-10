@@ -376,7 +376,8 @@ fn runtime_open_refreshes_and_retires_legacy_workspace_catalog_copies() {
         std::fs::write(job_catalog.join(format!("{name}.yaml")), content).unwrap();
         add_managed_manifest_entry(&job_catalog, name, &retired_job);
     }
-    let health = inspect_definition_artifacts(&runtime).expect("doctor diagnoses legacy copies");
+    let health =
+        inspect_definition_artifacts(runtime.host()).expect("doctor diagnoses legacy copies");
     let preview = reconcile_workspace_managed_artifacts(&global, &workspace, None, "main", true)
         .expect("preview local copy refresh");
     for (directory, name) in [
@@ -607,7 +608,7 @@ fn runtime_open_refreshes_and_retires_legacy_workspace_catalog_copies() {
         std::fs::create_dir_all(&blocked_dest_target).unwrap();
         symlink(&blocked_dest_target, &retired_activities_dir).unwrap();
 
-        let edge_health = inspect_definition_artifacts(&runtime)
+        let edge_health = inspect_definition_artifacts(runtime.host())
             .expect("doctor diagnoses unsafe legacy workspace paths");
         let shipped_findings: Vec<_> = edge_health
             .iter()

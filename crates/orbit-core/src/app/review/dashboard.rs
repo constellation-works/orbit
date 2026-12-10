@@ -86,7 +86,7 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
                 reason,
                 request_id,
             } => super::handoff::revoke_handoff_as_operator(
-                runtime,
+                runtime.host(),
                 &handoff_id,
                 &expected,
                 OPERATOR_ACTOR,

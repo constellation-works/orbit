@@ -141,7 +141,7 @@ fn authorize_landing(pair: &Pair, delivered: &TaskHandoff) -> (String, ClaimInvo
             },
         ),
     ] {
-        task::mutate_execution_claim(owner, Some(&context), id, &mutation).unwrap();
+        task::mutate_execution_claim(owner.host(), Some(&context), id, &mutation).unwrap();
     }
     (handoff_id, context)
 }

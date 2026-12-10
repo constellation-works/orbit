@@ -65,7 +65,7 @@ fn failed_claims_kept_unaccepted_pr_settles_after_receipt_compaction() {
     let head = "0123456789abcdef0123456789abcdef01234567";
     let branch = format!("orbit/{task}-01234567");
     task::mutate_execution_claim(
-        owner,
+        owner.host(),
         Some(&ClaimInvocation::trusted_worker(
             task.into(),
             claim_id.into(),
@@ -168,7 +168,7 @@ fn operational_receipt_compaction_preserves_request_identity_and_live_claims() {
 
     let claim = &settled["receipt"]["claim"];
     task::mutate_execution_claim(
-        owner,
+        owner.host(),
         Some(&ClaimInvocation::trusted_worker(
             claim["task_id"].as_str().unwrap().into(),
             claim["claim_id"].as_str().unwrap().into(),

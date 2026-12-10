@@ -7,12 +7,12 @@ use orbit_store::contract::FrictionAddParams;
 use orbit_types::record::{FrictionDedupeKey, FrictionStatus};
 use orbit_types::workflow::FlakyValidation;
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 /// The friction store's atomic add-or-reuse deduplicates each command/test
 /// signature across runs, tasks, and local/claimed delivery in this workspace.
 pub(crate) fn record_frictions(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     task_id: &str,
     record: &FlakyValidation,
 ) -> Result<(), OrbitError> {

@@ -15,6 +15,7 @@ use crate::app::run::JobDrainPort;
 use crate::app::run::run_display_steps;
 use crate::app::task::TaskRow;
 use crate::app::task::job_run_is_locally_navigable;
+use crate::runtime::Host;
 
 /// `job_run_stage` for one task row: the current stage, step and run
 /// state, and the ordered stage list with past/current/future states.
@@ -42,12 +43,14 @@ pub fn job_run_stage(rt: &OrbitRuntime, row: &TaskRow) -> Result<Option<Value>, 
             .held_claimed_leaf_stage(&task.id)?
             .map(|(stage, _, leaf_state)| claimed_stage_value(stage, &leaf_state)));
     };
-    Ok(local_run_stage(rt, &run))
+    Ok(local_run_stage(rt.host(), &run))
 }
 
-fn local_run_stage(rt: &OrbitRuntime, run: &JobRun) -> Option<Value> {
+fn local_run_stage(rt: &Host, run: &JobRun) -> Option<Value> {
     let display = run_display_steps(run, || {
-        rt.collect_run_audit_steps(&run.run_id).unwrap_or_default()
+        rt.stored()
+            .collect_run_audit_steps(&run.run_id)
+            .unwrap_or_default()
     });
     let records = &display.records;
     if records.is_empty() {

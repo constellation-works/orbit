@@ -34,6 +34,7 @@ use crate::app::task::final_recovery::mechanical_bound;
 use crate::app::task::final_recovery::{
     FINAL_RECOVERY_REQUEUED_EVENT, base_red_block_episode, base_red_owner, operator_only_requeue,
 };
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// History event a recheck settlement appends, naming its kind and why.
@@ -98,7 +99,7 @@ pub fn recheck_blocked_tasks(
             Ok(None) => {}
             Err(error) => warn_left_blocked(&task.id, "external merge", &error),
         }
-        match settle_green_checks_of(rt, &task.id) {
+        match settle_green_checks_of(rt.host(), &task.id) {
             Ok(Some(settlement)) => settled.push(settlement),
             Ok(None) => {}
             Err(error) => warn_left_blocked(&task.id, "checks green", &error),
@@ -160,7 +161,7 @@ fn settle_external_merge_of(
 }
 
 fn settle_green_checks_of(
-    rt: &OrbitRuntime,
+    rt: &Host,
     task_id: &str,
 ) -> Result<Option<BlockedRecheckSettlement>, OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
@@ -183,7 +184,7 @@ fn settle_green_checks_of(
         return Ok(None);
     }
     let forge = rt.task_pr_forge();
-    let Some(blockers) = forge.pull_request_blockers(&rt.paths().repo_root, number)? else {
+    let Some(blockers) = forge.pull_request_blockers(&rt.base().paths().repo_root, number)? else {
         return Ok(None);
     };
     if blockers.conflicting
@@ -206,38 +207,41 @@ fn settle_green_checks_of(
         blockers.head_sha
     );
     let mut settled = false;
-    rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let current = task::get_task(rt.stored(), task_id)?;
-        if current.status != TaskStatus::Blocked || current.updated_at != task.updated_at {
-            return Ok(());
-        }
-        let now = chrono::Utc::now();
-        let append_comments = vec![TaskComment {
-            actor: None,
-            at: now,
-            by: SYSTEM_ACTOR_LABEL.to_string(),
-            message: format!(
-                "blocked_task_recheck kind=checks_green\nwhy: {why}\nThe task \
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(task_id, &mut || {
+            let current = task::get_task(rt.stored(), task_id)?;
+            if current.status != TaskStatus::Blocked || current.updated_at != task.updated_at {
+                return Ok(());
+            }
+            let now = chrono::Utc::now();
+            let append_comments = vec![TaskComment {
+                actor: None,
+                at: now,
+                by: SYSTEM_ACTOR_LABEL.to_string(),
+                message: format!(
+                    "blocked_task_recheck kind=checks_green\nwhy: {why}\nThe task \
                          returns to backlog; its next run continues the publication."
-            ),
-            operation_id: None,
-        }];
-        rt.stores().task_records().update(
-            task_id,
-            StoreTaskUpdateParams {
-                actor: SYSTEM_ACTOR_LABEL.to_string(),
-                status: Some(TaskStatus::Backlog),
-                status_event: Some(FINAL_RECOVERY_REQUEUED_EVENT.to_string()),
-                status_note: Some(format!("blocked-task recheck: {why}")),
-                append_history: vec![recheck_entry(RecheckKind::ChecksGreen, &why)],
-                append_comments,
-                expected_status: Some(vec![TaskStatus::Blocked]),
-                ..Default::default()
-            },
-        )?;
-        settled = true;
-        Ok(())
-    })?;
+                ),
+                operation_id: None,
+            }];
+            rt.stored().stores().task_records().update(
+                task_id,
+                StoreTaskUpdateParams {
+                    actor: SYSTEM_ACTOR_LABEL.to_string(),
+                    status: Some(TaskStatus::Backlog),
+                    status_event: Some(FINAL_RECOVERY_REQUEUED_EVENT.to_string()),
+                    status_note: Some(format!("blocked-task recheck: {why}")),
+                    append_history: vec![recheck_entry(RecheckKind::ChecksGreen, &why)],
+                    append_comments,
+                    expected_status: Some(vec![TaskStatus::Blocked]),
+                    ..Default::default()
+                },
+            )?;
+            settled = true;
+            Ok(())
+        })?;
     Ok(settled.then(|| BlockedRecheckSettlement {
         task_id: task_id.to_string(),
         kind: RecheckKind::ChecksGreen,

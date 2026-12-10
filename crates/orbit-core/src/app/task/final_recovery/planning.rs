@@ -279,7 +279,7 @@ pub(super) fn plan(
                 }
             };
             plan_friction_reported(
-                rt,
+                rt.host(),
                 task,
                 request,
                 &header,

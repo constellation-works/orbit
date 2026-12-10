@@ -4,10 +4,10 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::AutoConcurrencyMode;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 pub(super) fn capture_auto_concurrency(
-    rt: &OrbitRuntime,
+    rt: &Host,
     job_name: &str,
     input: &mut Value,
     retain_snapshot: bool,
@@ -41,16 +41,13 @@ pub(super) fn capture_auto_concurrency(
 
 /// Read the current effective controller policy, retaining explicit overrides.
 /// Observation-only: reading policy must not reconcile a stale run.
-pub fn run_auto_concurrency(rt: &OrbitRuntime, run_id: &str) -> Result<Value, OrbitError> {
+pub fn run_auto_concurrency(rt: &Host, run_id: &str) -> Result<Value, OrbitError> {
     let run = crate::app::run::show_job_run_observed(rt.stored(), run_id)?;
     let input = run.input.unwrap_or_else(|| json!({}));
     auto_concurrency_view(rt, Some(&input))
 }
 
-pub(super) fn auto_concurrency_view(
-    rt: &OrbitRuntime,
-    input: Option<&Value>,
-) -> Result<Value, OrbitError> {
+pub(super) fn auto_concurrency_view(rt: &Host, input: Option<&Value>) -> Result<Value, OrbitError> {
     let configured = configured_mode(rt)?;
     let mode = match input
         .filter(|input| {
@@ -70,12 +67,12 @@ pub(super) fn auto_concurrency_view(
 }
 
 // Inherited modes follow the last-known-good host policy at each pass.
-fn configured_mode(runtime: &OrbitRuntime) -> Result<AutoConcurrencyMode, OrbitError> {
+fn configured_mode(runtime: &Host) -> Result<AutoConcurrencyMode, OrbitError> {
     Ok(runtime.auto_concurrency_settings().mode)
 }
 
 pub(super) fn effective_mode(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     input: &Value,
 ) -> Result<AutoConcurrencyMode, OrbitError> {
     if input.get("auto_concurrency_source").and_then(Value::as_str) == Some("configured") {

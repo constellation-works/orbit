@@ -83,7 +83,11 @@ impl Host<'_> {
             self_facts: {
                 let facts = self_facts(state, now);
                 if self.checked.reads.self_last_succeeded {
-                    facts::with_accepted_history(self.runtime, self.target.auto_task(), facts)
+                    facts::with_accepted_history(
+                        self.runtime.host(),
+                        self.target.auto_task(),
+                        facts,
+                    )
                 } else {
                     facts
                 }
@@ -284,7 +288,7 @@ impl Host<'_> {
         definition: &AutoTaskDefinition,
         fire: &ConditionFire,
     ) -> Result<String, OrbitError> {
-        let mut params = crate::app::port::AutomationAutoTask(self.runtime)
+        let mut params = crate::app::port::AutomationAutoTask(self.runtime.host())
             .auto_task_mint_task_params(definition)?;
         params.title = render_placeholders(&params.title, Some(fire));
         params.description = render_placeholders(&params.description, Some(fire));
@@ -351,13 +355,13 @@ impl ConditionHost for Host<'_> {
             // Wait without spending an admission attempt. A failed fire would
             // not retry after the body is reconciled; mint refuses again if a
             // pass reaches it anyway.
-            if let Err(error) = crate::app::port::AutomationAutoTask(self.runtime)
+            if let Err(error) = crate::app::port::AutomationAutoTask(self.runtime.host())
                 .auto_task_stale_contract_hold(definition)
             {
                 return Ok(Some(error.to_string()));
             }
             if definition.dedupe == DedupePolicy::SkipIfOpen
-                && let Some(open) = crate::app::port::AutomationAutoTask(self.runtime)
+                && let Some(open) = crate::app::port::AutomationAutoTask(self.runtime.host())
                     .open_auto_task_instance_id(definition)?
             {
                 return Ok(Some(format!("open_instance {open}")));

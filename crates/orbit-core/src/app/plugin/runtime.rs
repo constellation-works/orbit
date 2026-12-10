@@ -5,12 +5,12 @@ use orbit_common::OrbitError;
 use orbit_tools::plugin::stale_plugin_callback_session_count as stale_callback_count;
 
 use super::{PluginAddOptions, PluginAddResult};
-use crate::OrbitRuntime;
 use crate::app::plugin;
 use crate::runtime::Base;
+use crate::runtime::Host;
 
 pub fn add_plugin(
-    rt: &OrbitRuntime,
+    rt: &Host,
     source: &str,
     options: &PluginAddOptions,
 ) -> Result<PluginAddResult, OrbitError> {
@@ -30,8 +30,9 @@ pub fn add_plugin(
 /// unchanged (a config-layer stamp) have established the toggles are
 /// too, since they live in that file; for them the row comparison is
 /// the complete invalidation check for host plugin rows.
-pub(crate) fn plugin_installed_changed(rt: &OrbitRuntime) -> Result<bool, OrbitError> {
+pub(crate) fn plugin_installed_changed(rt: &Host) -> Result<bool, OrbitError> {
     Ok(rt
+        .stored()
         .stores()
         .host_store()
         .read()

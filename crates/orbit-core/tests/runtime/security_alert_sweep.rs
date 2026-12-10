@@ -214,7 +214,7 @@ fn settle_done_with_event(
 
 fn reject_with(runtime: &OrbitRuntime, task_id: &str, reason: &str, comment: Option<&str>) {
     task::reject_task(
-        runtime,
+        runtime.host(),
         task_id,
         reason.to_string(),
         comment.map(str::to_owned),

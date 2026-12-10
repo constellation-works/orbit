@@ -930,7 +930,8 @@ fn upgrade_quiesced_runs_stay_resumable_outside_the_failure_count() {
 
     let window =
         ReliabilityWindow::ending_at("1h", Utc::now() + Duration::minutes(1), Duration::hours(1));
-    let reliability = orbit_core::app::run::pipeline_reliability(&ctx.runtime, &window).unwrap();
+    let reliability =
+        orbit_core::app::run::pipeline_reliability(ctx.runtime.host(), &window).unwrap();
     let overall = serde_json::to_value(&reliability.job_runs.overall).unwrap();
     assert_eq!(overall["failed"], 1, "only the lost worker: {overall}");
     assert_eq!(overall["upgrade_paused"], 2, "{overall}");

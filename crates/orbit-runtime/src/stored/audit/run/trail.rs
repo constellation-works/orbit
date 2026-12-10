@@ -511,16 +511,11 @@ impl RuntimeKernel {
         self.stored().collect_run_audit_steps(run_id)
     }
 
-    /// Reconstruct the current in-flight or latest finished step from a run's
-    /// step-lifecycle audit trail, preferring an active started step over
-    /// closed ones.
     pub fn collect_latest_audit_step(
         &self,
         run_id: &str,
     ) -> Result<Option<RunAuditStep>, OrbitError> {
-        Ok(latest_audit_step_from_events(
-            &self.collect_step_lifecycle_events(run_id)?,
-        ))
+        self.stored().collect_latest_audit_step(run_id)
     }
 
     /// Read every finished step attempt, retaining failures overwritten by a
@@ -800,6 +795,18 @@ impl Stored {
             presence_queries: 1,
             per_run_fetch_limit: RECOVERY_FETCH_PER_RUN,
         })
+    }
+
+    /// Reconstruct the current in-flight or latest finished step from a run's
+    /// step-lifecycle audit trail, preferring an active started step over
+    /// closed ones.
+    pub fn collect_latest_audit_step(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<RunAuditStep>, OrbitError> {
+        Ok(latest_audit_step_from_events(
+            &self.collect_step_lifecycle_events(run_id)?,
+        ))
     }
 
     /// Lifecycle rows for one run, oldest first, paging until the trail ends.

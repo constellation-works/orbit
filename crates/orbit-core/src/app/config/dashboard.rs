@@ -201,12 +201,12 @@ pub(super) fn write(
             init,
         } => DashboardConfigWriteResult::Applied {
             target: result_target,
-            outcome: Box::new(set_crew(runtime, &name, &fields, scope, init)?),
+            outcome: Box::new(set_crew(runtime.host(), &name, &fields, scope, init)?),
         },
         DashboardConfigWriteKind::DeleteCrew { name, scope } => {
             DashboardConfigWriteResult::Applied {
                 target: result_target,
-                outcome: Box::new(delete_crew(runtime, &name, scope)?),
+                outcome: Box::new(delete_crew(runtime.host(), &name, scope)?),
             }
         }
     };

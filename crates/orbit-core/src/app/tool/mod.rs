@@ -263,12 +263,13 @@ impl App for ToolApp {
         let runtime = core.runtime();
         let outcome = match command {
             Command::List { all } => Outcome::Listed(if all {
-                crate::adapter::command::list_all_tools(runtime)?
+                crate::adapter::command::list_all_tools(runtime.host())?
             } else {
-                crate::adapter::command::list_tools(runtime)?
+                crate::adapter::command::list_tools(runtime.host())?
             }),
             Command::Show(name) => Outcome::Shown(Box::new(crate::adapter::command::show_tool(
-                runtime, &name,
+                runtime.host(),
+                &name,
             )?)),
             Command::Add {
                 name,
@@ -277,22 +278,30 @@ impl App for ToolApp {
                 description,
                 parameters,
             } => {
-                crate::adapter::command::add_tool(runtime, &name, &path, &description, parameters)?;
+                crate::adapter::command::add_tool(
+                    runtime.host(),
+                    &name,
+                    &path,
+                    &description,
+                    parameters,
+                )?;
                 Outcome::Done
             }
             Command::Remove(name) => {
-                crate::adapter::command::remove_tool(runtime, &name)?;
+                crate::adapter::command::remove_tool(runtime.host(), &name)?;
                 Outcome::Done
             }
             Command::Enable(name) => {
-                crate::adapter::command::enable_tool(runtime, &name)?;
+                crate::adapter::command::enable_tool(runtime.host(), &name)?;
                 Outcome::Done
             }
             Command::Disable(name) => {
-                crate::adapter::command::disable_tool(runtime, &name)?;
+                crate::adapter::command::disable_tool(runtime.host(), &name)?;
                 Outcome::Done
             }
-            Command::Doctor { .. } => Outcome::Diagnosed(crate::adapter::command::doctor(runtime)?),
+            Command::Doctor { .. } => {
+                Outcome::Diagnosed(crate::adapter::command::doctor(runtime.host())?)
+            }
             Command::DryRun {
                 name,
                 input,
@@ -333,7 +342,7 @@ impl App for ToolApp {
                 error,
             } => {
                 let output = crate::adapter::command::execute_in_process_tool_dispatch(
-                    runtime,
+                    runtime.host(),
                     &name,
                     input,
                     entry_point,

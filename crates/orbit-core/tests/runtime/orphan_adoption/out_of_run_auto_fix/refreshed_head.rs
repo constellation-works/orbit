@@ -169,7 +169,8 @@ fn out_of_run_resume_completes_a_green_audited_refresh() {
     );
     // The public refresh operation writes the same audit rows as the resident tool.
     let refreshed =
-        task::refresh_task_pull_request(&refresh_runtime, &leaf.task, Some("resident")).unwrap();
+        task::refresh_task_pull_request(refresh_runtime.host(), &leaf.task, Some("resident"))
+            .unwrap();
     assert_eq!(refreshed.previous_head, published);
     assert!(refreshed.checks_started);
     fx.report_required_checks(&leaf, &refreshed.head_sha, "orbit-bot", &["Test"], &[]);

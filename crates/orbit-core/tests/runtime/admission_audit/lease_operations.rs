@@ -942,7 +942,7 @@ fn hard_requests_queue_by_priority_and_age_and_are_granted_when_blockers_end() {
     );
     let behind_id = lease_id(&behind_task);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    orbit_core::runtime::task_pr_forge::sweep_lease_lifetimes(&runtime, deadline).unwrap();
+    orbit_core::runtime::task_pr_forge::sweep_lease_lifetimes(runtime.host(), deadline).unwrap();
     assert_eq!(
         lease::show(runtime.stored(), json!({"lease_id": behind_id})).unwrap()["lease"]["state"],
         "queued",
@@ -957,7 +957,7 @@ fn hard_requests_queue_by_priority_and_age_and_are_granted_when_blockers_end() {
         },
     )
     .expect("settle the task");
-    orbit_core::runtime::task_pr_forge::sweep_lease_lifetimes(&runtime, deadline).unwrap();
+    orbit_core::runtime::task_pr_forge::sweep_lease_lifetimes(runtime.host(), deadline).unwrap();
     let settled = lease::show(runtime.stored(), json!({"lease_id": behind_id})).unwrap();
     assert_eq!(
         settled["lease"]["state"], "granted",
@@ -1138,7 +1138,7 @@ fn grant_that_closes_a_lease_cycle_refuses_the_ranked_last_expansion() {
     )
     .expect("settle the task");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    orbit_core::runtime::task_pr_forge::sweep_lease_lifetimes(&runtime, deadline).unwrap();
+    orbit_core::runtime::task_pr_forge::sweep_lease_lifetimes(runtime.host(), deadline).unwrap();
 
     // The grant gives the task's path to the lease ranked ahead, which still
     // waits on the other lease's path. That closes a cycle, so the expansion

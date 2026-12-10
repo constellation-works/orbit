@@ -132,11 +132,11 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     if let Some(run_id) = super::super::drains::drain_run_id(input) {
         super::leaf_settlement::settle_terminal_leaf_dispatches(runtime.stored(), run_id);
     }
-    let mode = super::super::mode::effective_mode(runtime, input)
+    let mode = crate::unit::workspace_auto::mode::effective_mode(runtime.host(), input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // Before settlement and the snapshot, so a busy task-commit lock stops
     // the pass here, and so the snapshot can reuse these rows.
-    let prepared_rows = crate::app::task::pilot::load_backlog_handoff_rows(runtime)
+    let prepared_rows = crate::app::task::pilot::load_backlog_handoff_rows(runtime.host())
         .map_err(|error| PassError::store(action, "record pilot operator handoffs", error))?;
 
     let submitted_max_active_leaf_runs = templated_u64(
@@ -233,9 +233,9 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
             .saturating_sub(occupancy.occupied)
     };
 
-    let pools = crew_pool::auto_crew_pools_for_input(runtime, input)
+    let pools = crew_pool::auto_crew_pools_for_input(runtime.host(), input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
-    let allowlist = allowlist_from_input(runtime, action, input)?;
+    let allowlist = allowlist_from_input(runtime.host(), action, input)?;
     // The same snapshot readiness reads, so the two cannot disagree about the
     // eligible population before they even reach the selection rule.
     let review = crate::app::review::input_run_review_admission(runtime.stored(), input)
@@ -349,7 +349,15 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         },
         Some(mode) => {
             let can_admit = free_slots > 0 && !examined.is_empty();
-            gap_fit_selection(runtime, action, input, mode, pending, can_admit, &select)?
+            gap_fit_selection(
+                runtime.host(),
+                action,
+                input,
+                mode,
+                pending,
+                can_admit,
+                &select,
+            )?
         }
     };
     // [ORB-16376] `enforce` has already committed this wave's reservations.
@@ -536,7 +544,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
             .stall
             .as_ref()
             .is_some_and(|stall| stall.friction_id.is_none());
-        report_stuck_head(runtime, run_id, head, title);
+        report_stuck_head(runtime.host(), run_id, head, title);
         unreported
             && head
                 .stall

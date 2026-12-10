@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::RuntimeKernel;
 use crate::base::Base;
+use crate::host::Host;
 
 /// Runtime crew registry projection for dashboard/API consumers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -169,42 +170,11 @@ impl RuntimeKernel {
         self.base().configured_crew_registry_projection()
     }
 
-    /// Resolve a crew/role-model projection for `orbit.task.show` consumers.
-    ///
-    /// Selection truth comes first: when the task points at a run record that
-    /// persisted the resolved crew, those two strings win — they reflect what
-    /// was selected for routing, even if the workspace registry has been edited
-    /// since. "Who actually ran?" projections read invocation records instead.
-    ///
-    /// Best-effort otherwise: if neither the task nor the workspace can name a
-    /// crew, `Ok(None)` so readers (CLI, MCP) can omit the fields instead of
-    /// failing the entire task readout. Genuine misconfigurations (stale crew
-    /// name in `task.crew` or `default_crew`) still surface as `Err`.
     pub fn resolved_crew_projection(
         &self,
         task: &Task,
     ) -> Result<Option<ResolvedCrewProjection>, OrbitError> {
-        if self.task_run_is_local(task)
-            && let Some(run_id) = task.job_run_id.as_deref()
-            && let Some(run) = self.stores().jobs().get_job_run(run_id)?
-            && let (Some(resolved_crew), Some(model)) = (run.resolved_crew, run.crew_model)
-        {
-            return Ok(Some(ResolvedCrewProjection {
-                name: resolved_crew,
-                model,
-            }));
-        }
-
-        let has_resolvable_name =
-            task.crew.is_some() || self.base().settings().default_crew().is_some();
-        // A human crew has no agent assignment to project.
-        if !has_resolvable_name || self.is_human_crew(task.crew.as_deref()) {
-            return Ok(None);
-        }
-
-        self.lookup_crew_for_task(None, task.crew.as_deref())
-            .map(ResolvedCrewProjection::from_crew)
-            .map(Some)
+        self.host().resolved_crew_projection(task)
     }
 
     /// Tolerant counterpart to [`RuntimeKernel::resolved_crew_projection`] for
@@ -251,5 +221,45 @@ impl RuntimeKernel {
             _ => Value::Null,
         };
         Some(value)
+    }
+}
+
+impl Host {
+    /// Resolve a crew/role-model projection for `orbit.task.show` consumers.
+    ///
+    /// Selection truth comes first: when the task points at a run record that
+    /// persisted the resolved crew, those two strings win — they reflect what
+    /// was selected for routing, even if the workspace registry has been edited
+    /// since. "Who actually ran?" projections read invocation records instead.
+    ///
+    /// Best-effort otherwise: if neither the task nor the workspace can name a
+    /// crew, `Ok(None)` so readers (CLI, MCP) can omit the fields instead of
+    /// failing the entire task readout. Genuine misconfigurations (stale crew
+    /// name in `task.crew` or `default_crew`) still surface as `Err`.
+    pub fn resolved_crew_projection(
+        &self,
+        task: &Task,
+    ) -> Result<Option<ResolvedCrewProjection>, OrbitError> {
+        if self.stored().task_run_is_local(task)
+            && let Some(run_id) = task.job_run_id.as_deref()
+            && let Some(run) = self.stored().stores().jobs().get_job_run(run_id)?
+            && let (Some(resolved_crew), Some(model)) = (run.resolved_crew, run.crew_model)
+        {
+            return Ok(Some(ResolvedCrewProjection {
+                name: resolved_crew,
+                model,
+            }));
+        }
+
+        let has_resolvable_name =
+            task.crew.is_some() || self.base().settings().default_crew().is_some();
+        // A human crew has no agent assignment to project.
+        if !has_resolvable_name || self.is_human_crew(task.crew.as_deref()) {
+            return Ok(None);
+        }
+
+        self.lookup_crew_for_task(None, task.crew.as_deref())
+            .map(ResolvedCrewProjection::from_crew)
+            .map(Some)
     }
 }

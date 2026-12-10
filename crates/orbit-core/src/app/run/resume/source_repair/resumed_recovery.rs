@@ -16,6 +16,7 @@ use orbit_types::workflow::{
 
 use super::observation::authenticated_checkpoint;
 use super::*;
+use crate::runtime::Host;
 
 /// Same bound the generic resume planner applies to `retry_source_run_id`.
 const MAX_OWNER_HOPS: usize = 64;
@@ -42,7 +43,7 @@ impl ResumedRecovery {
 /// once the shape applies, any disagreement refuses rather than falling
 /// back to another provenance path.
 pub(super) fn resumed_recovery(
-    rt: &OrbitRuntime,
+    rt: &Host,
     source: &JobRun,
     task_id: &str,
 ) -> Result<Option<ResumedRecovery>, OrbitError> {
@@ -139,7 +140,7 @@ pub(super) fn resumed_recovery(
 
 /// The bound owner, when there is one, is still exactly what inspection saw.
 pub(super) fn source_owner_unchanged(
-    rt: &OrbitRuntime,
+    rt: &Host,
     source: &JobRun,
     binding: &SourceRepairBinding,
 ) -> Result<bool, OrbitError> {

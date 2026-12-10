@@ -209,7 +209,7 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
                     "operator".into(),
                 );
                 task::mutate_execution_claim(
-                    runtime,
+                    runtime.host(),
                     Some(&auth),
                     "fixture-open",
                     &ClaimMutation::DispatchLanding {
@@ -230,7 +230,7 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
                 jobs.finalize_job_run(&foreign.run_id, JobRunState::Cancelled, Utc::now(), None)
                     .unwrap();
                 task::mutate_execution_claim(
-                    runtime,
+                    runtime.host(),
                     Some(&auth),
                     "fixture-attach",
                     &ClaimMutation::DispatchLanding {
@@ -693,7 +693,7 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
         // The same public coordination transaction used by the operator boundary,
         // interrupted before a job is submitted, with no timing or load injection.
         task::mutate_execution_claim(
-            runtime,
+            runtime.host(),
             Some(&context),
             "landing-retry:operator-retry-1",
             &ClaimMutation::RetryLanding(request.clone()),
@@ -705,7 +705,7 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
         );
         if crash == "revoked_before_submit" {
             orbit_core::app::review::revoke_handoff_as_operator(
-                runtime,
+                runtime.host(),
                 &request.handoff_id,
                 &orbit_core::app::review::ExpectedCandidate {
                     candidate_commit: request.expected_candidate_commit.clone(),
@@ -810,7 +810,7 @@ fn revoked_changed_and_repair_pending_handoffs_refuse_operator_retry() {
         match case {
             "revoked" => {
                 orbit_core::app::review::revoke_handoff_as_operator(
-                    runtime,
+                    runtime.host(),
                     &request.handoff_id,
                     &orbit_core::app::review::ExpectedCandidate {
                         candidate_commit: request.expected_candidate_commit.clone(),
@@ -915,7 +915,7 @@ fn an_operator_retry_and_revoke_bound_their_reason_and_key_in_core() {
         base_commit: request.expected_base_commit.clone(),
     };
     let error = orbit_core::app::review::revoke_handoff_as_operator(
-        runtime,
+        runtime.host(),
         &request.handoff_id,
         &exact,
         "operator",
@@ -926,7 +926,7 @@ fn an_operator_retry_and_revoke_bound_their_reason_and_key_in_core() {
     .unwrap_err();
     assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
     let error = orbit_core::app::review::revoke_handoff_as_operator(
-        runtime,
+        runtime.host(),
         &request.handoff_id,
         &exact,
         "operator",
@@ -942,7 +942,7 @@ fn an_operator_retry_and_revoke_bound_their_reason_and_key_in_core() {
         base_commit: format!(" {} ", request.expected_base_commit),
     };
     orbit_core::app::review::revoke_handoff_as_operator(
-        runtime,
+        runtime.host(),
         &request.handoff_id,
         &padded,
         "operator",

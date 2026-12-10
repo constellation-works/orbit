@@ -26,7 +26,7 @@ pub(super) fn dispatch(
         AutomationVerb::ClearStall => {
             let definition = input.required_string("definition")?;
             let reason = input.required_string("reason")?;
-            let cleared = super::clear_condition_stall(runtime, &definition, &reason)?;
+            let cleared = super::clear_condition_stall(runtime.host(), &definition, &reason)?;
             serde_json::to_value(cleared)
                 .map_err(|error| OrbitError::Execution(format!("automation clear-stall: {error}")))
         }

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::RuntimeKernel;
 use crate::base::Base;
+use crate::host::Host;
 use crate::host::exec::assets::DEFAULT_ACTIVITY_FILES;
 
 impl Base {
@@ -47,6 +48,25 @@ impl Base {
 }
 
 impl RuntimeKernel {
+    pub fn v2_activity_catalog(
+        &self,
+    ) -> Result<
+        orbit_engine::activity_job::V2ActivityCatalog,
+        orbit_engine::activity_job::CatalogError,
+    > {
+        self.host().v2_activity_catalog()
+    }
+
+    pub fn allowlist_known_tool_names(&self) -> Vec<String> {
+        self.host().allowlist_known_tool_names()
+    }
+
+    pub fn v2_activity_catalog_paths(&self) -> Vec<PathBuf> {
+        self.base().v2_activity_catalog_paths()
+    }
+}
+
+impl Host {
     /// Build the activity catalog for `target: activity:<name>` resolution
     /// (Phase 4). Execution keeps shipped global activities authoritative:
     /// workspace-local assets can add new names, but cannot shadow binary
@@ -82,7 +102,7 @@ impl RuntimeKernel {
         use orbit_engine::activity_job::V2ActivityCatalog;
 
         let mut catalog = V2ActivityCatalog::new();
-        for dir in self.v2_activity_catalog_dirs() {
+        for dir in self.base().v2_activity_catalog_dirs() {
             if !dir.path().is_dir() {
                 continue;
             }
@@ -163,14 +183,6 @@ impl RuntimeKernel {
             .into_iter()
             .map(|schema| schema.name)
             .collect()
-    }
-
-    pub fn v2_activity_catalog_paths(&self) -> Vec<PathBuf> {
-        self.base().v2_activity_catalog_paths()
-    }
-
-    fn v2_activity_catalog_dirs(&self) -> Vec<CatalogDirectory<V2ActivityCatalogDirKind>> {
-        self.base().v2_activity_catalog_dirs()
     }
 }
 

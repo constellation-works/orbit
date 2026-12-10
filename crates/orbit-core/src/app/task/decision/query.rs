@@ -70,7 +70,7 @@ pub fn get_task_decision_requests(
                 // An unstampable observation can still index the owner;
                 // an empty stamp never matches a real bundle proof.
                 stamp: stamps.get(id).cloned().unwrap_or_default(),
-                projection_key: super::listing::decision_projection_key(rt),
+                projection_key: super::listing::decision_projection_key(rt.host()),
                 observed_at,
                 requests: requests.clone(),
                 history: requests
@@ -243,7 +243,7 @@ fn task_decision_requests_with_audit(
     let ArtifactReads { manifest, derive } = reads;
     let pilot_operation = if task.status == TaskStatus::Backlog
         && crate::app::task::pilot::pilot_admission_hold_with_audit(
-            rt,
+            rt.host(),
             task,
             comments,
             &|| Ok(history.to_vec()),

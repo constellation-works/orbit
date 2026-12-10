@@ -33,7 +33,7 @@ impl Command<'static, JobCatalog> {
             move |core| {
                 let runtime = core.runtime();
                 let rows = crate::app::run::list_job_catalog_with_last_run(
-                    runtime,
+                    runtime.host(),
                     true,
                     JobCatalogFilter::All,
                 )?;
@@ -53,7 +53,7 @@ impl<'a> Command<'a, (u32, Vec<JobFailureStreak>)> {
             let runtime = core.runtime();
             let threshold = JOB_FAILURE_STREAK_WARN;
             let job_ids: Vec<String> = crate::app::run::list_job_catalog_with_last_run(
-                runtime,
+                runtime.host(),
                 true,
                 JobCatalogFilter::All,
             )?
@@ -80,7 +80,7 @@ impl<'a> Command<'a, JobRunsPage> {
             let items = run_list_rows(rt.stored(), &runs, &task_titles(rt.stored(), &runs)?);
             let running = running
                 .map(|params| -> Result<_, OrbitError> {
-                    let runs = crate::app::run::list_job_runs_observed(rt, params)?;
+                    let runs = crate::app::run::list_job_runs_observed(rt.host(), params)?;
                     Ok(run_list_rows(
                         rt.stored(),
                         &runs,
@@ -122,7 +122,7 @@ impl<'a> Command<'a, Vec<Result<FleetCandidates, OrbitError>>> {
             Operation::command("job", "fleet-candidates"),
             move |first| {
                 Ok(super::fleet::read(first, others, |rt| {
-                    let runs = crate::app::run::list_job_runs_observed(rt, params.clone())?;
+                    let runs = crate::app::run::list_job_runs_observed(rt.host(), params.clone())?;
                     let total = crate::app::run::count_job_runs_observed(
                         rt.stored(),
                         JobRunListParams {

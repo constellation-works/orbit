@@ -514,7 +514,7 @@ fn ship(runtime: &OrbitRuntime, claim_token: Option<&str>) -> OrbitError {
 
 fn ship_entry(runtime: &OrbitRuntime, ids: &[String]) -> DrainEntryAdmission {
     orbit_core::unit::distributed::drain_entry_admission(
-        runtime,
+        runtime.host(),
         DrainEntryPoint::ExplicitShip,
         ids,
     )
@@ -2271,7 +2271,8 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
         probe.sustain_memory(&rt, 95.0);
         assert!(rt.resource_admission().throttle.is_some());
         reset(&probe);
-        let cleared = orbit_core::unit::distributed::admission_resource_throttle(&open(&workspace));
+        let cleared =
+            orbit_core::unit::distributed::admission_resource_throttle(open(&workspace).host());
         assert!(cleared.throttle.is_none());
         assert!(
             cleared

@@ -1178,7 +1178,7 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
 
     let (_, inputs) = tick(&runtime);
     assert_eq!(inputs.len(), 1);
-    let job = crate::app::run::show_job_catalog_entry(&runtime, BLOCKED_TASK_RECOVERY_JOB)
+    let job = crate::app::run::show_job_catalog_entry(runtime.host(), BLOCKED_TASK_RECOVERY_JOB)
         .expect("shipped recovery job");
     let recovery = crate::app::run::run_job_v2_from_yaml(&runtime, &job.path, inputs[0].clone())
         .expect("run the recovery pipeline");

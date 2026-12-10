@@ -145,7 +145,7 @@ pub fn submit_no_input_catalog_job_run(
     actor: Option<&str>,
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, OrbitError> {
-    let entry = crate::app::run::show_job_catalog_entry(rt, job_id)?;
+    let entry = crate::app::run::show_job_catalog_entry(rt.host(), job_id)?;
     if entry.kind() != orbit_types::workflow::JobKind::Subroutine
         && !entry.supports_no_input_submission()
     {
@@ -167,7 +167,7 @@ pub fn submit_catalog_job_run(
     actor: Option<&str>,
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, OrbitError> {
-    let entry = crate::app::run::show_job_catalog_entry(rt, job_id)?;
+    let entry = crate::app::run::show_job_catalog_entry(rt.host(), job_id)?;
     if entry.kind() == orbit_types::workflow::JobKind::Subroutine {
         return Err(OrbitError::InvalidInput(format!(
             "job '{}' declares `kind: subroutine` and cannot be run directly (asset: {}).",

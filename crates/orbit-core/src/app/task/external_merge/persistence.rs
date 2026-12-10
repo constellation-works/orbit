@@ -136,7 +136,7 @@ fn write_revoked_handoff_settlement(
         ClaimInvocation::trusted_operator(id.to_string(), revoked.claim_id.clone(), history_actor),
     )?;
     task::mutate_execution_claim(
-        rt,
+        rt.host(),
         Some(&context),
         &format!(
             "external-merge:{}:{number}:{}",
@@ -162,7 +162,7 @@ fn write_revoked_handoff_settlement(
         "settled a revoked handoff and its task from the pull request merged outside Orbit"
     );
     task::record_resolves_side_effects(rt, observed.status, &task);
-    task::close_task_prs_after_transition(rt, observed.status, &task, Some(&note));
+    task::close_task_prs_after_transition(rt.host(), observed.status, &task, Some(&note));
     Ok(ExternalMergeSettlement {
         task_id: task.id,
         previous_status: observed.status,
@@ -302,7 +302,7 @@ pub(super) fn write_external_merge_settlement_as(
         "settled a task from its delivery pull request merged outside Orbit"
     );
     task::record_resolves_side_effects(rt, observed.status, &task);
-    task::close_task_prs_after_transition(rt, observed.status, &task, Some(&note));
+    task::close_task_prs_after_transition(rt.host(), observed.status, &task, Some(&note));
     Ok(ExternalMergeSettlement {
         task_id: task.id,
         previous_status: observed.status,

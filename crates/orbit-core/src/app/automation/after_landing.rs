@@ -27,6 +27,7 @@ use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::{RemoteObservation, Source};
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::unit::crew_pool::seeded_crew_ticket;
 
@@ -267,7 +268,7 @@ fn eligible_review_pool(
     let members = crate::app::port::AutomationReview(runtime)
         .review_pool_members(&pool, orbit_config::REVIEW_CREW_KEY)?;
     let (by_os, os_excluded) = crate::app::port::AutomationReview(runtime)
-        .review_pool_split_by_os(members, &minted_tags(runtime, definition)?)?;
+        .review_pool_split_by_os(members, &minted_tags(runtime.host(), definition)?)?;
     let (eligible, model_refused) = crate::app::port::AutomationReview(runtime)
         .review_pool_without_refused_models(by_os, Utc::now())?;
     Ok(ReviewPool {
@@ -278,10 +279,7 @@ fn eligible_review_pool(
 }
 
 /// The tags a review task minted for `definition` carries.
-fn minted_tags(
-    runtime: &OrbitRuntime,
-    definition: &AutoTaskDefinition,
-) -> Result<Vec<String>, OrbitError> {
+fn minted_tags(runtime: &Host, definition: &AutoTaskDefinition) -> Result<Vec<String>, OrbitError> {
     Ok(crate::app::port::AutomationAutoTask(runtime)
         .auto_task_template_task_params(definition)?
         .tags)
@@ -299,11 +297,11 @@ pub(super) fn review_crew_hold(
     definition: &AutoTaskDefinition,
 ) -> Result<Option<CrewOsHold>, OrbitError> {
     let pool = eligible_review_pool(runtime, definition)?;
-    crew_os_hold(runtime, definition, &pool)
+    crew_os_hold(runtime.host(), definition, &pool)
 }
 
 fn crew_os_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
     definition: &AutoTaskDefinition,
     pool: &ReviewPool,
 ) -> Result<Option<CrewOsHold>, OrbitError> {
@@ -342,7 +340,7 @@ pub(crate) fn minted_review_crew(
         return Ok(None);
     }
     let review_pool = eligible_review_pool(runtime, definition)?;
-    if let Some(hold) = crew_os_hold(runtime, definition, &review_pool)? {
+    if let Some(hold) = crew_os_hold(runtime.host(), definition, &review_pool)? {
         return Err(OrbitError::PolicyDenied(hold.summary()));
     }
     let eligible = review_pool.eligible;
@@ -393,7 +391,7 @@ fn delivery_implementers(runtime: &Stored, deliveries: &[Delivery]) -> BTreeSet<
 
 /// Whether after-landing review is on here, and why.
 pub(crate) fn after_landing_switch(
-    runtime: &OrbitRuntime,
+    runtime: &Host,
 ) -> Result<(bool, AfterLandingSource), OrbitError> {
     let Some(definition) = after_landing_definition(runtime)? else {
         return Ok((false, AfterLandingSource::Missing));
@@ -401,9 +399,7 @@ pub(crate) fn after_landing_switch(
     Ok((definition.enabled, AfterLandingSource::AutoTask))
 }
 
-fn after_landing_definition(
-    runtime: &OrbitRuntime,
-) -> Result<Option<AutoTaskDefinition>, OrbitError> {
+fn after_landing_definition(runtime: &Host) -> Result<Option<AutoTaskDefinition>, OrbitError> {
     Ok(crate::app::port::AutomationAutoTask(runtime)
         .listed_auto_task_definitions()?
         .into_iter()
@@ -420,7 +416,7 @@ pub(crate) fn after_landing_health(
     runtime: &OrbitRuntime,
     now: DateTime<Utc>,
 ) -> Result<Option<AfterLandingHealth>, OrbitError> {
-    let definition = after_landing_definition(runtime)?;
+    let definition = after_landing_definition(runtime.host())?;
     let requested = match &definition {
         Some(definition) => auto_task_enabled(runtime.base(), definition),
         None => false,
@@ -508,7 +504,7 @@ pub(crate) fn after_landing_health(
     let mut crew_hold = None;
     if pool.len() > 1 {
         let candidates = eligible_review_pool(runtime, &definition).and_then(|pool| {
-            crew_hold = crew_os_hold(runtime, &definition, &pool)?;
+            crew_hold = crew_os_hold(runtime.host(), &definition, &pool)?;
             match crew_hold {
                 Some(_) => Ok(Vec::new()),
                 None => crate::app::port::AutomationReview(runtime)
@@ -532,7 +528,7 @@ pub(crate) fn after_landing_health(
                     .or_else(|| pool.os_excluded.first().map(|crew| crew.crew.clone()))
                     .or_else(|| pool.model_refused.first().map(|crew| crew.crew.clone()))
                     .or(definition.template.crew.clone());
-                crew_hold = crew_os_hold(runtime, &definition, &pool)?;
+                crew_hold = crew_os_hold(runtime.host(), &definition, &pool)?;
             }
             Err(error) => {
                 health.crew_error = Some(error.to_string());

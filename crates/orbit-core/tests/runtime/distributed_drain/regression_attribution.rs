@@ -167,7 +167,7 @@ fn claimed_qa_and_area_reviews_file_only_workspace_regressions() {
         assert_eq!(task::list_tasks(owner.stored()).unwrap().len(), before);
         let (_, worker) = leaf.claim();
         task::mutate_execution_claim(
-            owner,
+            owner.host(),
             Some(&worker),
             "release",
             &ClaimMutation::Release(ClaimEvidence {

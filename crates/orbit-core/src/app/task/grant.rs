@@ -7,6 +7,7 @@ use orbit_types::tool::{McpCapability, tool_policy_operations};
 
 use super::TaskDispatchPort;
 use crate::OrbitRuntime;
+use crate::runtime::Host;
 
 /// Validate an operator's grant before persisting it. Unlike durable
 /// requirements, grants refuse disabled tools rather than warning: every
@@ -47,7 +48,7 @@ pub(crate) fn validate_granted_tools(
 /// the managed runs Orbit itself mints for it, so no operator or task
 /// may name it as a requirement or a grant.
 pub(crate) fn refuse_run_bound_tool_names(
-    rt: &OrbitRuntime,
+    rt: &Host,
     field: &str,
     names: &[String],
 ) -> Result<(), OrbitError> {

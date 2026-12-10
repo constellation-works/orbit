@@ -41,8 +41,8 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{AUTO_TASK_TAG_PREFIX, PullAdmissionFit, PullUnfitWork};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::host_resource::forecast::{
     AdmissionReservationRequest, ForecastDecision, ForecastGap, ForecastPoints, HostLoadForecast,
@@ -128,7 +128,7 @@ impl PullWorkFit {
 /// on a host with no resource profiles, or when the host's load cannot be
 /// read, where pull admission stays as it is without the forecast.
 pub(crate) fn pull_work_fit(
-    rt: &OrbitRuntime,
+    rt: &Host,
     request_id: &str,
 ) -> Result<Option<PullWorkFit>, OrbitError> {
     let settings = rt.auto_concurrency_settings();
@@ -137,7 +137,7 @@ pub(crate) fn pull_work_fit(
         SHADOW => false,
         _ => return Ok(None),
     };
-    let workspace = rt.workspace_id()?;
+    let workspace = rt.base().workspace_id()?;
     rt.admit_against_forecast(|forecast| {
         let outcome = forecast
             .gap(
@@ -166,7 +166,7 @@ pub(crate) fn pull_work_fit(
 /// request whose earlier reservation expired. The request's durable
 /// admissible set cannot change when its identity is replayed.
 pub(crate) fn prepare_pull_capacity(
-    rt: &OrbitRuntime,
+    rt: &Host,
     request: &AdmissionRequest,
 ) -> Result<bool, OrbitError> {
     let settings = rt.auto_concurrency_settings();
@@ -176,7 +176,7 @@ pub(crate) fn prepare_pull_capacity(
     let Some(fit) = request.admissible.as_ref() else {
         return Ok(true); // No forecast was available when this request was made.
     };
-    let workspace = rt.workspace_id()?;
+    let workspace = rt.base().workspace_id()?;
     let pending = pending_pull_reservation_id(&request.request_id);
     rt.admit_against_forecast_replacing_at(Utc::now(), &[(&workspace, &pending)], |forecast| {
         let lookups = fit
@@ -239,7 +239,7 @@ pub(crate) fn prepare_pull_capacity(
 /// A response delayed beyond the TTL may find the gap filled: retain the
 /// owner's claim locally and wait, never launch it without capacity.
 pub(crate) fn reconcile_pull_capacity(
-    rt: &OrbitRuntime,
+    rt: &Host,
     record: &LocalPullAdmission,
 ) -> Result<bool, OrbitError> {
     match record.phase {
@@ -263,7 +263,7 @@ pub(crate) fn reconcile_pull_capacity(
     if !matches!(settings.mode.as_str(), ENFORCE | SHADOW) {
         return Ok(true);
     }
-    let workspace = rt.workspace_id()?;
+    let workspace = rt.base().workspace_id()?;
     let pending = pending_pull_reservation_id(&record.request.request_id);
     let task = request.task_id.clone();
     rt.admit_against_forecast_replacing_at(

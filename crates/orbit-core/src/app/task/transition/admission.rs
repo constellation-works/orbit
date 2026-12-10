@@ -47,19 +47,19 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
 ) -> Result<Task, OrbitError> {
     let task = task::get_task(rt.stored(), id)?;
     if matches!(task.status, TaskStatus::Backlog | TaskStatus::InProgress) {
-        match crate::app::task::pilot::pilot_admission_hold(rt, id)? {
+        match crate::app::task::pilot::pilot_admission_hold(rt.host(), id)? {
             Some(crate::app::task::pilot::PilotAdmissionHold::StaleAssessment(detail)) => {
                 return Err(OrbitError::InvalidInput(detail));
             }
             Some(crate::app::task::pilot::PilotAdmissionHold::HostOperational(hold)) => {
                 if task.status == TaskStatus::Backlog {
-                    crate::app::task::pilot::record_host_operational_hold(rt, id, &hold)?;
+                    crate::app::task::pilot::record_host_operational_hold(rt.host(), id, &hold)?;
                 }
                 return Err(OrbitError::InvalidInput(hold.detail()));
             }
             Some(crate::app::task::pilot::PilotAdmissionHold::OperatorValidation(hold)) => {
                 if task.status == TaskStatus::Backlog {
-                    crate::app::task::pilot::record_operator_validation_hold(rt, id, &hold)?;
+                    crate::app::task::pilot::record_operator_validation_hold(rt.host(), id, &hold)?;
                 }
                 return Err(OrbitError::InvalidInput(hold.detail()));
             }

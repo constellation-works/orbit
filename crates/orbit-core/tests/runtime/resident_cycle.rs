@@ -1724,7 +1724,7 @@ fn a_cycle_reaches_only_its_granted_rights_and_workspaces() {
 /// where the worker's own stderr lands. The run record does not show that log.
 fn leaf_diagnostics(fx: &Fixture, run_id: &str) -> String {
     let record = match orbit_core::app::run::list_job_runs_observed(
-        &fx.runtime,
+        fx.runtime.host(),
         orbit_core::app::run::JobRunListParams::default(),
     ) {
         Ok(runs) => match runs.into_iter().find(|run| run.run_id == run_id) {

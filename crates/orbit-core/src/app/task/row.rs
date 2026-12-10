@@ -9,8 +9,8 @@ use orbit_types::task::{
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::stored::locks::{
     TaskLockOverlap, active_task_lock_holders, lock_holder_index, task_lock_overlaps,
@@ -89,7 +89,7 @@ pub(crate) struct TaskEligibility {
     pub(crate) conflicting: Vec<TaskEligibilityConflict>,
 }
 
-pub fn query_task_rows(rt: &OrbitRuntime, query: &TaskListQuery) -> Result<TaskPage, OrbitError> {
+pub fn query_task_rows(rt: &Host, query: &TaskListQuery) -> Result<TaskPage, OrbitError> {
     if !rt.stored().task().reads_visible() {
         return Ok(TaskPage::default());
     }
@@ -106,7 +106,7 @@ pub fn query_task_rows(rt: &OrbitRuntime, query: &TaskListQuery) -> Result<TaskP
 /// own `filter` and `limit` are ignored. The store validates index
 /// freshness once for the batch and keeps each page's stale-row fallback.
 pub fn query_task_row_pages(
-    rt: &OrbitRuntime,
+    rt: &Host,
     query: &TaskListQuery,
     pages: &[(TaskListFilter, usize)],
 ) -> Result<Vec<TaskPage>, OrbitError> {
@@ -136,7 +136,7 @@ pub fn query_task_row_pages(
 /// snapshot cannot serve (a bundle whose interrupted commit awaits
 /// replay) takes the coordinated read, which settles it. Never an
 /// admission or mutation precondition.
-pub fn observe_task_rows(rt: &OrbitRuntime, query: &TaskListQuery) -> Result<TaskPage, OrbitError> {
+pub fn observe_task_rows(rt: &Host, query: &TaskListQuery) -> Result<TaskPage, OrbitError> {
     if !rt.stored().task().reads_visible() {
         return Ok(TaskPage::default());
     }
@@ -166,7 +166,7 @@ pub fn observe_task_rows(rt: &OrbitRuntime, query: &TaskListQuery) -> Result<Tas
 /// [`observe_task_rows`], falling back to the coordinated batch
 /// the same way.
 pub fn observe_task_row_pages(
-    rt: &OrbitRuntime,
+    rt: &Host,
     query: &TaskListQuery,
     pages: &[(TaskListFilter, usize)],
 ) -> Result<Vec<TaskPage>, OrbitError> {
@@ -204,7 +204,7 @@ pub fn observe_task_row_pages(
 /// both buckets: the store partitions the ordered candidates so the page
 /// fills with non-terminal tasks before any terminal one.
 pub fn query_task_rows_status_aware(
-    rt: &OrbitRuntime,
+    rt: &Host,
     query: &TaskListQuery,
 ) -> Result<TaskPage, OrbitError> {
     if query.filter.statuses.is_some() {

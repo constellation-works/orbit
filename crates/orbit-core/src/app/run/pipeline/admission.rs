@@ -180,11 +180,12 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
     // or resume seeding. Refusal must leave retained candidates untouched.
     let mut catalog_path = None;
     let spec = match &definition {
-        SubmittedDefinition::Catalog => crate::app::run::load_v2_job_asset_by_name(rt, job_name)
-            .map(|(path, spec)| {
+        SubmittedDefinition::Catalog => {
+            crate::app::run::load_v2_job_asset_by_name(rt.host(), job_name).map(|(path, spec)| {
                 catalog_path = Some(path);
                 spec
-            }),
+            })
+        }
         SubmittedDefinition::Snapshot { spec, .. } => Ok((*spec).clone()),
     };
     let mut input = input;
@@ -194,11 +195,11 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         if !spec.auto_task_steps().is_empty() {
             check_auto_task_job(job_name, Path::new(job_name), spec, Utc::now())?;
         }
-        crate::app::run::validate_pilot_string_task_ids_input(rt, job_name, spec, &input)?;
+        crate::app::run::validate_pilot_string_task_ids_input(rt.host(), job_name, spec, &input)?;
         delivery::normalize_delivery_input(spec, &mut input)?;
     }
     let reuse_admission = resume.is_some() && !source_repair;
-    crate::app::port::JobAutoConcurrency(rt).install_auto_concurrency(
+    crate::app::port::JobAutoConcurrency(rt.host()).install_auto_concurrency(
         job_name,
         &mut input,
         reuse_admission || replay_source_run_id.is_some(),
@@ -410,7 +411,13 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         // admission and keeps its state.
         let delivered = (|| -> Result<ChildSubmission, OrbitError> {
             if seed_after_insert {
-                crate::app::run::seed_v2_pipeline_run(rt, &run, &input, resume, trigger.clone())?;
+                crate::app::run::seed_v2_pipeline_run(
+                    rt.host(),
+                    &run,
+                    &input,
+                    resume,
+                    trigger.clone(),
+                )?;
             }
             // The transaction's outcome, rather than the run's
             // pending/running state, decides initialization. A retry may

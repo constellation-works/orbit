@@ -791,9 +791,11 @@ fn same_version_skew_ends_the_pull_job_failed_before_any_pull() {
         ),
         pair.wire.clone(),
     ));
-    let job =
-        orbit_core::app::run::show_job_catalog_entry(&pair.follower, "workspace_pull_pipeline")
-            .unwrap();
+    let job = orbit_core::app::run::show_job_catalog_entry(
+        pair.follower.host(),
+        "workspace_pull_pipeline",
+    )
+    .unwrap();
     // No fingerprint covers a legacy owner; a different hash covers wire skew
     // between two builds with the same version and manual revision.
     for fingerprint in [Value::Null, json!("different-request-shape")] {
@@ -2017,7 +2019,7 @@ fn a_pull_claim_is_gated_by_the_follower_host_never_the_owner() {
         .expect("the owner is throttled on CPU");
     assert_eq!(owner_hold.resources[0].resource, "cpu", "{owner_hold:?}");
     let discovery = orbit_core::unit::distributed::drain_entry_admission(
-        &pair.wire.owner,
+        pair.wire.owner.host(),
         DrainEntryPoint::ExplicitShip,
         &[],
     )
@@ -2284,7 +2286,7 @@ fn a_wait_on_a_claimed_footprint_names_the_claim_and_a_starved_gate_defers() {
         Some(OWNER.into()),
     ));
     let gate_job =
-        orbit_core::app::run::show_job_catalog_entry(&owner, "task_gate_pipeline").unwrap();
+        orbit_core::app::run::show_job_catalog_entry(owner.host(), "task_gate_pipeline").unwrap();
     let dependent = backlog_task(&owner, &pair.owner_repo, "src/dependent.rs", None);
     orbit_core::adapter::tool_execution::run_tool(
         &owner,

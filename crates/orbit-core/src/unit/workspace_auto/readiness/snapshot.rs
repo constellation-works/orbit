@@ -155,7 +155,7 @@ pub(super) fn readiness_snapshot_with_detail(
     // ceiling that decides `capacity_saturated`. A replica often has no local
     // drain: its pull drain's own ceiling is that number [ORB-16337]. A local
     // drain still wins when both are live.
-    let (active_drain, queued_drains) = workspace_drains(runtime)?;
+    let (active_drain, queued_drains) = workspace_drains(runtime.host())?;
     let pull_drain = live_pull_drain(runtime.stored())?;
     let DrainProgress {
         recent_drain,
@@ -185,7 +185,7 @@ pub(super) fn readiness_snapshot_with_detail(
     let pool_input = active_drain
         .as_ref()
         .map_or_else(|| json!({}), |drain| json!({"run_id": drain.run_id}));
-    let pools = crew_pool::auto_crew_pools_for_input(runtime, &pool_input)?;
+    let pools = crew_pool::auto_crew_pools_for_input(runtime.host(), &pool_input)?;
     // Without an explicit `--allow-crew`, apply the live drain's own crew
     // restriction, so a task it excludes as `crew_not_allowed` never reads as
     // eligible here. A replica's live pull drain applies when no local drain is
@@ -259,7 +259,7 @@ pub(super) fn readiness_snapshot_with_detail(
     let host_shutdown_holding = runtime.host_shutdown_admission_hold();
     // [ORB-13901] The live drain's own throttle when this process has not
     // sampled long enough to judge sustained pressure itself.
-    let resource = crate::unit::distributed::admission_resource_throttle(runtime);
+    let resource = crate::unit::distributed::admission_resource_throttle(runtime.host());
     let shared_occupancy = shared_leaf_occupancy(runtime.stored())?;
     let unthrottled_slots = if admissions_stopped || host_shutdown_holding.is_some() {
         0
@@ -347,7 +347,7 @@ pub(super) fn readiness_snapshot_with_detail(
     // The follower census and the recorded forecast views are the same for both
     // projections; reading them again made `also_task` about twice the plain read.
     let host_os_limits = runtime.executor_host_os_limits().unwrap_or_default();
-    let follower_evidence = hosts::FollowerEvidence::read(runtime);
+    let follower_evidence = hosts::FollowerEvidence::read(runtime.host());
     // A wait no host's drain can take until a provider limit resets, read
     // once from the census and this host's readings.
     let provider_limit_waits = task::provider_limit_waits(runtime, chrono::Utc::now())
@@ -386,7 +386,7 @@ pub(super) fn readiness_snapshot_with_detail(
         );
         let (forecast_view, last_forecast_view) = if build_views {
             projection::project_readiness_forecasts(
-                runtime,
+                runtime.host(),
                 snapshot,
                 &status_state,
                 status_run_id,
@@ -446,7 +446,7 @@ pub(super) fn readiness_snapshot_with_detail(
     // [ORB-14880] Build budget inspection is advisory: an invalid setting or
     // unreadable slots file must not fail readiness.
     let (build_budget_warnings, build_budget_error) =
-        match crate::app::run::build_budget_capacity_warnings(runtime) {
+        match crate::app::run::build_budget_capacity_warnings(runtime.host()) {
             Ok(warnings) => (warnings, None),
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
@@ -454,7 +454,7 @@ pub(super) fn readiness_snapshot_with_detail(
     // [ORB-14698] Every live provider usage reading, with whether it keeps
     // its crews out of admission and until when.
     let now = Utc::now();
-    let provider_limits = task::provider_limits_view(runtime, now);
+    let provider_limits = task::provider_limits_view(runtime.host(), now);
     if let Some(error) = &provider_limits.error {
         tracing::warn!("readiness shows no provider limits: {error}");
     }
@@ -467,7 +467,7 @@ pub(super) fn readiness_snapshot_with_detail(
     let mut payload = json!({
         "crew_pool_warnings": status_state.as_ref().filter(|_| active_drain.is_some() || pull_drain.is_none()).or(pull_state.as_ref()).map(|state| state.pull_drain.pool_crew_exclusion_warnings()).unwrap_or_default(),
         "auto_concurrency": crate::unit::workspace_auto::mode::auto_concurrency_view(
-            runtime,
+            runtime.host(),
             active_drain.as_ref().map(|drain| &drain.input)
                 .or_else(|| recent_drain.as_ref().and_then(|run| run.input.as_ref()))
         )?,
@@ -480,7 +480,7 @@ pub(super) fn readiness_snapshot_with_detail(
             "build_budget_error": build_budget_error,
             "max_active_leaf_runs": max_active_leaf_runs,
             "default_max_active_leaf_runs": crate::app::run::job_default_input(
-                runtime, DRAIN_JOB_NAME,
+                runtime.host(), DRAIN_JOB_NAME,
             )?.as_ref()
                 .and_then(|input| input.get("max_active_leaf_runs")).and_then(Value::as_u64).unwrap_or(5),
             "last_drain_max_active_leaf_runs": active_drain.as_ref().map(|drain| u64::from(drain.effective_max_active_leaf_runs()))

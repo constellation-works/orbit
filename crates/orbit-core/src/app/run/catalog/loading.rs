@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 use super::DEFAULT_JOB_FILES;
 use super::projection::{JobCatalogEntry, JobCatalogFilter};
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::unit::managed_asset::{
     ManagedAssetLayout, ManagedAssetReconciliation, reconcile_managed_assets,
 };
@@ -193,7 +193,7 @@ pub(super) fn ci_sweep_integration_branch(
 }
 
 pub fn list_job_catalog_with_last_run(
-    rt: &OrbitRuntime,
+    rt: &Host,
     include_disabled: bool,
     filter: JobCatalogFilter,
 ) -> Result<Vec<(JobCatalogEntry, Option<JobRun>)>, OrbitError> {
@@ -222,6 +222,7 @@ pub fn list_job_catalog_with_last_run(
         .map(|(entry, _)| entry.job_id.clone())
         .collect::<Vec<_>>();
     let mut latest = rt
+        .stored()
         .stores()
         .jobs()
         .latest_job_runs(&job_ids)?
@@ -242,7 +243,7 @@ pub fn list_job_catalog_with_last_run(
 /// A control that validates against a job's declared limits must be able to
 /// answer even in a workspace whose `resources/jobs` directory is empty; the
 /// shipped asset is the same document seeding would have written there.
-pub(crate) fn resolved_job_spec(rt: &OrbitRuntime, job_id: &str) -> Result<JobV2, OrbitError> {
+pub(crate) fn resolved_job_spec(rt: &Host, job_id: &str) -> Result<JobV2, OrbitError> {
     match show_job_catalog_entry(rt, job_id) {
         Ok(entry) => Ok(entry.spec),
         Err(OrbitError::NotFound { .. }) => shipped_job_spec(job_id),
@@ -254,7 +255,7 @@ pub(crate) fn resolved_job_spec(rt: &OrbitRuntime, job_id: &str) -> Result<JobV2
 /// execution loads, so a preflight checks the layer submission admits. A
 /// name the catalog does not hold reads its shipped asset, as
 /// `resolved_job_spec` does (ORB-11253).
-pub fn job_default_input(rt: &OrbitRuntime, job_id: &str) -> Result<Option<Value>, OrbitError> {
+pub fn job_default_input(rt: &Host, job_id: &str) -> Result<Option<Value>, OrbitError> {
     let spec = match load_v2_job_asset_by_name(rt, job_id) {
         Ok((_, spec)) => spec,
         Err(OrbitError::NotFound { .. }) => shipped_job_spec(job_id)?,
@@ -263,10 +264,7 @@ pub fn job_default_input(rt: &OrbitRuntime, job_id: &str) -> Result<Option<Value
     Ok(spec.default_input)
 }
 
-pub fn show_job_catalog_entry(
-    rt: &OrbitRuntime,
-    job_id: &str,
-) -> Result<JobCatalogEntry, OrbitError> {
+pub fn show_job_catalog_entry(rt: &Host, job_id: &str) -> Result<JobCatalogEntry, OrbitError> {
     let dirs = v2_job_asset_dirs(rt.base());
     let (mut v2_jobs, diagnostics) = load_v2_job_catalog_with_diagnostics(rt, dirs.clone())?;
     let selected_path = v2_jobs.get(job_id).map(|(path, _)| path.to_path_buf());
@@ -286,7 +284,7 @@ pub fn show_job_catalog_entry(
     Err(OrbitError::not_found(NotFoundKind::Job, job_id.to_string()))
 }
 
-pub(crate) fn load_v2_job_assets(rt: &OrbitRuntime) -> Result<V2JobCatalog, OrbitError> {
+pub(crate) fn load_v2_job_assets(rt: &Host) -> Result<V2JobCatalog, OrbitError> {
     load_v2_job_catalog(rt, v2_job_asset_dirs(rt.base()))
 }
 
@@ -311,15 +309,15 @@ pub(crate) fn load_v2_job_assets(rt: &OrbitRuntime) -> Result<V2JobCatalog, Orbi
 /// Build the execution-name index once while retaining errors from any
 /// layer that could not be loaded. The named execution path remains strict
 /// and will re-read its eligible directories before dispatch.
-pub(crate) fn load_v2_job_execution_membership(rt: &OrbitRuntime) -> V2JobExecutionMembership {
+pub(crate) fn load_v2_job_execution_membership(rt: &Host) -> V2JobExecutionMembership {
     let (catalog, diagnostics, _) = load_v2_job_catalog_layers(
         rt,
         v2_job_membership_dirs(rt.base()),
         HardDirectoryErrorPolicy::Continue,
     );
     let errors = diagnostics.into_iter().map(|d| d.error).collect();
-    let jobs_dir = &rt.paths().jobs_dir;
-    let global_jobs_dir = rt.paths().global_dir.join("resources/jobs");
+    let jobs_dir = &rt.base().paths().jobs_dir;
+    let global_jobs_dir = rt.base().paths().global_dir.join("resources/jobs");
     let workspace_dir_is_distinct = *jobs_dir != global_jobs_dir;
     let names = catalog
         .iter()
@@ -336,14 +334,14 @@ pub(crate) fn load_v2_job_execution_membership(rt: &OrbitRuntime) -> V2JobExecut
 }
 
 pub(super) fn load_v2_job_catalog(
-    rt: &OrbitRuntime,
+    rt: &Host,
     dirs: Vec<CatalogDirectory<V2JobCatalogDirKind>>,
 ) -> Result<V2JobCatalog, OrbitError> {
     load_v2_job_catalog_with_diagnostics(rt, dirs).map(|(catalog, _)| catalog)
 }
 
 pub(super) fn load_v2_job_catalog_with_diagnostics(
-    rt: &OrbitRuntime,
+    rt: &Host,
     dirs: Vec<CatalogDirectory<V2JobCatalogDirKind>>,
 ) -> Result<(V2JobCatalog, Vec<V2JobCatalogDiagnostic>), OrbitError> {
     tracing::debug!(job_catalog_load = true);
@@ -364,7 +362,7 @@ pub(super) fn load_v2_job_catalog_with_diagnostics(
 }
 
 fn load_v2_job_catalog_layers(
-    rt: &OrbitRuntime,
+    rt: &Host,
     dirs: Vec<CatalogDirectory<V2JobCatalogDirKind>>,
     policy: HardDirectoryErrorPolicy,
 ) -> (
@@ -441,7 +439,7 @@ fn load_v2_job_catalog_layers(
 /// longer parse yields a diagnostic, never a failed catalog: every other
 /// job must remain dispatchable.
 pub(super) fn load_plugin_job_files(
-    rt: &OrbitRuntime,
+    rt: &Host,
     catalog: &mut V2JobCatalog,
     report: &mut dyn FnMut(OrbitError),
 ) {
@@ -498,7 +496,7 @@ pub(super) fn v2_job_membership_dirs(rt: &Base) -> Vec<CatalogDirectory<V2JobCat
 }
 
 pub(crate) fn load_v2_job_asset_by_name(
-    rt: &OrbitRuntime,
+    rt: &Host,
     job_id: &str,
 ) -> Result<(PathBuf, JobV2), OrbitError> {
     let dirs = v2_job_asset_dirs_for_execution(rt.base(), job_id);
@@ -521,7 +519,7 @@ pub(crate) fn load_v2_job_asset_by_name(
 /// would load, from one parse of the catalog for all names. Only the
 /// definition matters to such a read, so a failed resolution is `None`.
 pub(crate) fn v2_job_by_name_cached(
-    rt: &OrbitRuntime,
+    rt: &Host,
     cache: &V2JobNameCache,
     job_id: &str,
 ) -> Option<JobV2> {

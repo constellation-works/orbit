@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::OrbitRuntime;
 use crate::app::task::TaskReviewPort;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::run::cost::InvocationSpend;
 
@@ -133,7 +134,7 @@ impl ReviewHistory {
     /// explicit review request. Missing evidence never borrows today's policy.
     pub(super) fn assumed_mode(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Host,
         task: &Task,
     ) -> Result<(ReviewMode, String, Option<ReviewEvidenceGap>), OrbitError> {
         if task.status == TaskStatus::InProgress {
@@ -178,7 +179,7 @@ impl ReviewHistory {
         let route = crate::app::run::resolve_delivery_route(
             runtime,
             std::slice::from_ref(task),
-            runtime.automatic_delivery_ship_mode(),
+            runtime.base().automatic_delivery_ship_mode(),
         )
         .map(|route| match route.job_name.as_str() {
             workflow::TASK_PR_PIPELINE_JOB => Some(ShipMode::Pr),

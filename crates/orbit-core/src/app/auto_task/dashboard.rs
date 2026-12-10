@@ -27,8 +27,11 @@ pub(super) fn listing(
     include_inactive_plugins: bool,
 ) -> Result<Listing, OrbitError> {
     let now = Utc::now();
-    let listing =
-        super::listing::auto_task_listing_state_lenient(runtime, include_inactive_plugins, now);
+    let listing = super::listing::auto_task_listing_state_lenient(
+        runtime.host(),
+        include_inactive_plugins,
+        now,
+    );
     // One freshness pass for the request, with no task-body hydration, that
     // reads only the tasks carrying a listed definition's tag: the rest of
     // the workspace never leaves the index [ORB-21824]. The metadata listing

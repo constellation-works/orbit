@@ -432,7 +432,7 @@ pub(crate) fn run_deterministic(
         // `delivery:<job>` tag. A selection that cannot be served fails here,
         // before any reservation is taken.
         CoreDeterministicAction::ResolveDeliveryJob => {
-            crate::app::run::resolve_delivery_job(runtime, action, input)
+            crate::app::run::resolve_delivery_job(runtime.host(), action, input)
         }
     }
 }
@@ -483,7 +483,7 @@ fn plugin_tool_call(
         ));
     };
     if let Some(worktree) = super::plugin_worktree::resolve_plugin_delivery_worktree(
-        runtime,
+        runtime.host(),
         action,
         config,
         input,
@@ -517,7 +517,7 @@ fn plugin_tool_call(
     }
 
     crate::adapter::command::execute_in_process_tool_dispatch(
-        runtime,
+        runtime.host(),
         &tool_name,
         args,
         crate::adapter::command::ToolEntryPoint::Cli,

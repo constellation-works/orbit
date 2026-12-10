@@ -30,6 +30,7 @@ use crate::app::notice::resident_cycle_mandate_of_run;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// How long a cycle's lease lasts: the agent step's budget plus margin.
@@ -51,12 +52,15 @@ pub(crate) enum ResidentCycleEvent {
 /// the crew that runs, so the run's Resolved Run Crew and recorded model
 /// match the agent's.
 fn record_resident_cycle_run_crew(
-    rt: &OrbitRuntime,
+    rt: &Host,
     run_id: &str,
     mandate: &orbit_types::workflow::ResidentMandate,
 ) -> Result<(), OrbitError> {
     let crew = rt.resolve_crew_for_task(Some(&mandate.crew), None)?;
-    rt.stores().jobs().record_job_run_crew(run_id, &crew)?;
+    rt.stored()
+        .stores()
+        .jobs()
+        .record_job_run_crew(run_id, &crew)?;
     Ok(())
 }
 
@@ -96,7 +100,7 @@ pub fn begin_resident_cycle(
         && live.run_id == run_id
         && let Some(grant) = cycle_grant(&history, &live.cycle)
     {
-        record_resident_cycle_run_crew(rt, run_id, &mandate)?;
+        record_resident_cycle_run_crew(rt.host(), run_id, &mandate)?;
         return launch_resident_cycle_brief(rt, &task_id, run_id, &mandate, &grant, &history, None);
     }
     let mut due = super::due::resident_due(rt, &task, mandate.clone(), &history, now)?;
@@ -112,7 +116,7 @@ pub fn begin_resident_cycle(
             .sweep_moved(&effective, &mut due.wake_observation);
     let may_skip =
         !attention_moved && may_skip_unchanged_heartbeat(rt, &task_id, &mandate, &due, now)?;
-    record_resident_cycle_run_crew(rt, run_id, &mandate)?;
+    record_resident_cycle_run_crew(rt.host(), run_id, &mandate)?;
     let worktree_removal_error =
         recover_dead_resident_cycle(rt, &task_id, run_id, due.dead_cycle.as_ref())?;
     seats.recover_seat_control_for_task(&task_id)?;
@@ -478,7 +482,7 @@ fn append_system_resident_checkpoint(
     Ok(())
 }
 
-pub(crate) fn crew_supports_continuity(rt: &OrbitRuntime, crew_name: &str) -> bool {
+pub(crate) fn crew_supports_continuity(rt: &Host, crew_name: &str) -> bool {
     rt.resolve_crew_for_task(Some(crew_name), None)
         .is_ok_and(|crew| {
             orbit_types::workflow::activity_job::Provider::parse(&crew.assignment.provider)
@@ -607,7 +611,7 @@ fn resident_brief(
         orbit_types::workflow::ResidentContinuity::Prefer => {
             match super::due::resumable_conversation(
                 mandate,
-                crew_supports_continuity(rt, &mandate.crew),
+                crew_supports_continuity(rt.host(), &mandate.crew),
                 history,
                 &all,
                 &grant.cycle,
@@ -766,7 +770,7 @@ fn resident_brief(
     if let Some(shift_handoff) = shift_handoff {
         brief["shift_handoff"] = shift_handoff;
     }
-    super::BlindSeats(rt).project_consensus(&mut brief);
+    super::BlindSeats(rt.host()).project_consensus(&mut brief);
     Ok(brief)
 }
 

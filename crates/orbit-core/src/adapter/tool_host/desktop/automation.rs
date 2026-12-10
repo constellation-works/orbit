@@ -98,7 +98,8 @@ pub(super) fn read(
             load_errors=Some((listing.errors,listing.error_total));
             listing.rows
         }
-        "jobs"=>crate::app::run::list_job_catalog_with_last_run(runtime,true,JobCatalogFilter::All)?
+        "jobs"=>crate::app::run::list_job_catalog_with_last_run(
+            runtime.host(),true,JobCatalogFilter::All)?
             .iter().map(|(j,last)|{
             let runnable=j.supports_no_input_submission();
             let run_reason=match (&coordination_refusal,runnable) {
@@ -142,7 +143,7 @@ fn auto_task_rows(
     coordination_refusal: Option<&str>,
 ) -> Result<AutoTaskProjection, OrbitError> {
     use crate::app::auto_task::AutoTaskListingProfile;
-    let listing = crate::app::auto_task::auto_task_listing_state(runtime, true, Utc::now())?;
+    let listing = crate::app::auto_task::auto_task_listing_state(runtime.host(), true, Utc::now())?;
     let rows = listing
         .rows
         .iter()

@@ -106,7 +106,7 @@ pub(super) fn adopt_pipeline_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), 
             run.state
         )));
     }
-    let (yaml_path, _) = crate::app::run::resolve_run_definition(rt, &run)?;
+    let (yaml_path, _) = crate::app::run::resolve_run_definition(rt.host(), &run)?;
     tracing::info!(
         target: "orbit.core.job_run",
         run_id,

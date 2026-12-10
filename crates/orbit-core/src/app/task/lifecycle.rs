@@ -153,7 +153,7 @@ pub(super) fn reject(
     let note = input.required_string("note")?;
     let response_fields = write_response_fields(input.as_value())?;
     let task = task::reject_task_with_identity(
-        runtime,
+        runtime.host(),
         &id,
         note,
         input.optional_string("comment")?,

@@ -60,7 +60,7 @@ pub(super) fn held_ready_item(
     if task.status != TaskStatus::Backlog
         || no_drain_exclusion(task, hold).is_none()
         || !dependencies.ready(task)
-        || human_crew_exclusion(runtime, task).is_some()
+        || human_crew_exclusion(runtime.host(), task).is_some()
         || scheduled_exclusion_from_history(task, history).is_some()
     {
         return None;

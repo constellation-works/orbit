@@ -191,7 +191,7 @@ pub(crate) fn repair_out_of_run_pull_requests(
             ..RepairObservation::default()
         };
         let verdict = match repair_verdict(
-            rt,
+            rt.host(),
             &run,
             task_id,
             &repair_authority,

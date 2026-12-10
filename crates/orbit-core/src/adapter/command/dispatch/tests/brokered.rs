@@ -217,12 +217,13 @@ impl Fixture {
         .expect("write manifest");
         let runtime = self.runtime();
         install_plugin(
-            &runtime,
+            runtime.host(),
             root.to_str().expect("utf8 source"),
             &PluginAddOptions::default(),
         )
         .expect("install plugin");
-        enable_plugin(&runtime, name, &PluginEnableOptions::default()).expect("enable plugin");
+        enable_plugin(runtime.host(), name, &PluginEnableOptions::default())
+            .expect("enable plugin");
     }
 
     /// The record the step runner builds for a sandboxed run whose activity

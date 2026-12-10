@@ -416,7 +416,8 @@ fn an_explicit_crew_is_excluded_from_crew_experiments_until_forced() {
     assert_eq!(readout.enrollment.surface_conflict_excluded, 0);
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("sol"));
 
-    experiment::force_experiment_assignment(&fx.runtime, &experiment, &task, "cheap-pool").unwrap();
+    experiment::force_experiment_assignment(fx.runtime.host(), &experiment, &task, "cheap-pool")
+        .unwrap();
     let input = submit(&fx, &job, json!({ "task_id": task }));
     assert_eq!(input["crew_selection"]["crew"], "luna", "{input}");
     assert_eq!(

@@ -18,6 +18,7 @@ use crate::app::task::{
     build_task_comments, crew_assigned_history, effective_actor_label,
     normalize_context_files_for_write,
 };
+use crate::runtime::Host;
 use crate::runtime::Stored;
 
 const AUTO_TASK_TITLE_PREFIX: &str = "[auto-task] ";
@@ -75,7 +76,7 @@ pub fn validate_required_tools(
     if normalize_required_tools(required_tools.to_vec()).is_empty() {
         return Ok(Vec::new());
     }
-    let warnings = validate_task_tool_names(rt, "required_tools", required_tools)?;
+    let warnings = validate_task_tool_names(rt.host(), "required_tools", required_tools)?;
     for name in normalize_required_tools(required_tools.to_vec()) {
         let name = tool_requirement_name(&name);
         if rt
@@ -110,7 +111,7 @@ pub fn validate_required_tools(
 /// [`validate_required_tools`] describes. Grants use the stricter
 /// [`validate_granted_tools`](crate::app::task::validate_granted_tools) rule.
 pub(crate) fn validate_task_tool_names(
-    rt: &OrbitRuntime,
+    rt: &Host,
     field: &str,
     names: &[String],
 ) -> Result<Vec<String>, OrbitError> {
@@ -150,6 +151,7 @@ pub(crate) fn validate_task_tool_names(
         }
 
         let stored_disabled = rt
+            .stored()
             .stores()
             .host_store()
             .read()
@@ -167,7 +169,7 @@ pub(crate) fn validate_task_tool_names(
 
 /// Reject one requirement an agent could never be granted, suggesting the
 /// agent-facing tool names instead.
-fn ungrantable_required_tool(rt: &OrbitRuntime, message: String) -> OrbitError {
+fn ungrantable_required_tool(rt: &Host, message: String) -> OrbitError {
     let mut agent_facing_names = rt
         .tool_registry()
         .schemas()
@@ -206,7 +208,7 @@ pub fn add_task_with_options(
         params.required_tools = required_tools;
     }
     let required_tool_warnings = validate_required_tools(rt, &params.required_tools)?;
-    task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, &params.granted_tools)?;
+    task::refuse_run_bound_tool_names(rt.host(), GRANTED_TOOLS_FIELD, &params.granted_tools)?;
     task::validate_granted_tools(rt, &params.granted_tools)?;
 
     // [ORB-00417] Redact secrets at the single task-creation choke point
@@ -313,7 +315,7 @@ pub fn add_task_with_options(
         // An explicit crew is kept, including one this host cannot run: it
         // waits for a host that can. An empty intersection with the task's
         // `os:` tags is refused here, before the task is stored.
-        task::refuse_unsatisfiable_os_crew(rt, &normalized_tags, crew)?;
+        task::refuse_unsatisfiable_os_crew(rt.host(), &normalized_tags, crew)?;
     }
     let orchestrator = rt.canonical_crew(params.orchestrator.as_deref())?;
     params.orchestrator = orchestrator.as_ref().map(|crew| crew.name.clone());

@@ -7,11 +7,34 @@ use orbit_types::identity::{
 use orbit_types::tool::{McpTransport, ToolSessionContext};
 
 use crate::RuntimeKernel;
+use crate::host::Host;
 use crate::run::run_input::{
     carried_task_ids, managed_run_context_run_id_from_env, managed_run_context_task_id_from_env,
 };
 
 impl RuntimeKernel {
+    pub fn session_record_actor(
+        &self,
+        session: &ToolSessionContext,
+        run_id: Option<&str>,
+        task_id: Option<&str>,
+        agent: Option<&str>,
+        model: Option<&str>,
+    ) -> RecordActor {
+        self.host()
+            .session_record_actor(session, run_id, task_id, agent, model)
+    }
+
+    pub fn local_record_actor(&self) -> RecordActor {
+        self.host().local_record_actor()
+    }
+
+    pub fn automated_record_actor(&self, run_id: Option<&str>) -> RecordActor {
+        self.host().automated_record_actor(run_id)
+    }
+}
+
+impl Host {
     /// Resolve the actor from the accepting session and the bound run.
     pub fn session_record_actor(
         &self,
@@ -54,7 +77,7 @@ impl RuntimeKernel {
         model: Option<&str>,
         ambient: bool,
     ) -> RecordActor {
-        let env = self.env();
+        let env = self.base().env();
         let clean = |value: Option<&std::ffi::OsStr>| {
             value.and_then(std::ffi::OsStr::to_str).and_then(metadata)
         };
@@ -69,10 +92,12 @@ impl RuntimeKernel {
             .or_else(|| worker.map(|worker| worker.bound_run_id.clone()))
             .or_else(|| native_env.and_then(managed_run_context_run_id_from_env));
         let local_run = worker.is_none_or(|worker| {
-            self.automation_machine_identity() == Some(worker.execution.machine_id.as_str())
+            self.stored().automation_machine_identity()
+                == Some(worker.execution.machine_id.as_str())
         });
         let run = job_run_id.as_deref().filter(|_| local_run).and_then(|id| {
-            self.stores()
+            self.stored()
+                .stores()
                 .jobs()
                 .get_job_run(id)
                 .unwrap_or_else(|error| {
@@ -160,11 +185,11 @@ impl RuntimeKernel {
             (RecordActorKind::Unknown, "unknown")
         } else {
             if trusted_label.is_none_or(is_human_label)
-                && let Some(label) = self.actor().named_human(env)
+                && let Some(label) = self.base().actor().named_human(env)
             {
                 return RecordActor::new(RecordActorKind::Human, label);
             }
-            return actor_for_label(trusted_label.unwrap_or_else(|| self.actor_label()));
+            return actor_for_label(trusted_label.unwrap_or_else(|| self.base().actor_label()));
         };
         let mut actor = RecordActor::new(actor_kind, label);
         if actor_kind != RecordActorKind::JobRun {
