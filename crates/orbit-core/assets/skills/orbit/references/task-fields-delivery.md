@@ -228,26 +228,31 @@ when only the pipeline can prove the rest of the criterion after the handoff:
 {"criterion": 2, "status": "partial", "reason": "CI proves it", "owed_to": "required_checks"}
 ```
 
-- `required_checks`: every required check passed on the merged PR head (at
-  least one passed, none failed/pending/unreported; on `pr_complete` and
-  claimed PR owner landing, skipped/neutral counts only when complete history
-  shows it never failed there). Observed by `pr_complete` (merged PR), claimed
-  PR owner landing, `orbit workflow land` (before merge, not already-merged
-  settlement), and owner auto-landing.
-- `merged`: the pull request merged into its target branch at the verified
-  head. Observed by `pr_complete` (merged PR), confirmed batch PR merge
-  (`git_merge` `pr_merge`), claimed PR owner landing (ordinary and intent
-  reconciliation), `orbit workflow land`, owner auto-landing, and ordinary
-  external-merge settlement (including rescued claims).
+- `required_checks`: every required check passed for the exact PR head
+  merged (at least one passed; none failed, pending or unreported). On
+  `pr_complete` and claimed PR owner landing, skipped/neutral counts only
+  when complete history shows no prior failure. Both read checks on the
+  merged head. `orbit workflow land` and owner auto-landing check them before
+  merging and record them with that merge, so retries after a failed
+  settlement read count them only for that merge.
+- `merged`: the verified PR head merged into its target. Observed by
+  `pr_complete`, confirmed batch PR merge (`git_merge` `pr_merge`), claimed
+  PR owner landing (ordinary and intent reconciliation), `orbit workflow
+  land`, owner auto-landing, and ordinary external-merge settlement
+  (including rescued claims).
 - `base_ci`: base-branch CI passed after the merge. No step observes it yet,
   so the criterion always holds.
 
 Non-PR and unverified paths observe none of these: local fast-forward delivery
 (`task_complete`), no-diff or already-landed completions, non-PR owner
 landings (`LocalCandidate`, `NoDiff`, `AlreadyLanded`), and external-merge
-settlement of a stopped or revoked `handed_off` claim. Batch PR merge and
-ordinary external-merge settlement observe `merged` only, never
-`required_checks`.
+settlement of a stopped or revoked `handed_off` claim.
+
+Batch PR merge and ordinary external-merge settlement observe `merged`, never
+`required_checks` on their own.
+
+External settlement can also reuse required-check evidence already recorded
+for a matching native `orbit workflow land` or auto-landing merge.
 
 `owed_to` is refused on an `unmet` entry. When a completing or landing step
 observes matching evidence, it records each matched partial in an
@@ -288,5 +293,6 @@ settlement records no criterion met.
 
 `orbit workflow land` and owner auto-landing anticipate `required_checks` and
 `merged` during candidate selection so a task whose only partials are owed to
-them is not refused before merging, then settle after merge using only the
-evidence actually observed.
+them is not refused before merging, then settle using evidence observed for
+that merge, including required-check evidence recorded by the native landing
+path.

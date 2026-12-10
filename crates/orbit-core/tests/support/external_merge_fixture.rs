@@ -85,6 +85,8 @@ pub(crate) const LAND_READ_CAP: u32 = 8;
 #[derive(Default)]
 pub(crate) struct ForgeState {
     pub(crate) fail_merged: bool,
+    /// Merged-pull-request reads still to fail before the forge recovers.
+    pub(crate) failing_merged_reads: u32,
     pub(crate) recent: Vec<MergedPullRequest>,
     pub(crate) older: BTreeMap<u64, MergedPullRequest>,
     pub(crate) unmerged: BTreeMap<u64, &'static str>,
@@ -113,6 +115,18 @@ pub(crate) struct ForgeState {
     pub(crate) merge_error: Option<String>,
     pub(crate) merges: Vec<(u64, String)>,
     pub(crate) landed: Option<MergedPullRequest>,
+}
+
+impl ForgeState {
+    /// Whether this merged-pull-request read fails, spending one scripted
+    /// failure.
+    fn fails_merged_read(&mut self) -> bool {
+        if self.failing_merged_reads > 0 {
+            self.failing_merged_reads -= 1;
+            return true;
+        }
+        self.fail_merged
+    }
 }
 
 #[derive(Default, Clone)]
@@ -214,6 +228,12 @@ impl FakeForge {
     /// allow a merge unless a refusal is configured.
     pub(crate) fn fail_merge(&self, error: Option<&str>) {
         self.0.lock().unwrap().merge_error = error.map(str::to_string);
+    }
+
+    /// Fail the next `count` merged-pull-request reads, as a forge outage
+    /// that recovers would.
+    pub(crate) fn fail_merged_reads(&self, count: u32) {
+        self.0.lock().unwrap().failing_merged_reads = count;
     }
 
     pub(crate) fn reads(&self) -> u32 {
@@ -354,8 +374,8 @@ impl TaskPrForge for FakeForge {
     }
 
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
-        let state = self.0.lock().unwrap();
-        if state.fail_merged {
+        let mut state = self.0.lock().unwrap();
+        if state.fails_merged_read() {
             return Err(OrbitError::Execution("forge unavailable".into()));
         }
         let mut merged = state.recent.clone();
@@ -368,8 +388,8 @@ impl TaskPrForge for FakeForge {
         _: &Path,
         number: u64,
     ) -> Result<Option<MergedPullRequest>, OrbitError> {
-        let state = self.0.lock().unwrap();
-        if state.fail_merged {
+        let mut state = self.0.lock().unwrap();
+        if state.fails_merged_read() {
             return Err(OrbitError::Execution("forge unavailable".into()));
         }
         if state.unmerged.contains_key(&number) {
