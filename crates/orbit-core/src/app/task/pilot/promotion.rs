@@ -54,9 +54,11 @@ pub(crate) const UNDECIDED_CONSEQUENTIAL_DECISION: &str = "undecided_consequenti
 /// Findings whose named prerequisites may already be enforced or completed.
 const PREREQUISITE_FIELDS: [&str; 3] = ["blocked_by", "utility_warnings", "surface_warnings"];
 
-/// What clears a pilot warning or hold without an operator, for the attention
-/// items' next action. `task repilot` is only the operator route.
-pub(crate) const PILOT_HOLD_CLEARANCE_SUMMARY: &str = "Edit the description, acceptance criteria or context_files to re-pilot automatically; a comment does not. Operator route: `task repilot`";
+/// Guidance for reassessing a pilot warning or hold in attention items.
+pub(crate) const PILOT_HOLD_CLEARANCE_SUMMARY: &str = concat!(
+    "After editing the description, acceptance criteria or context_files, run `task repilot`; ",
+    "automatic re-pilot depends on the routine. A comment alone does not clear the hold."
+);
 
 /// Classification for a proposal waiting for a plugin decision.
 pub(crate) const DECISION_PENDING: &str = "decision_pending";
