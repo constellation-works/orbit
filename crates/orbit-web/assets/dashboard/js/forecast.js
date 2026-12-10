@@ -924,12 +924,30 @@ function waitsSection(scenario) {
 
 // ---- forecast tab ---------------------------------------------------------
 
+// Backtick-quoted spans of a reason as code, the rest as text.
+function reasonNodes(text) {
+  return text.split("`").map((part, index) => (index % 2 ? el("code", { text: part }) : part)).filter((part) => part !== "");
+}
+
+// One reason stated once, with the tasks it holds out listed by ID and title.
+function scopeGroup(group) {
+  const items = group.tasks.map((task) => {
+    const link = el("a", { class: "fc-scope-id mono", text: task.id, title: task.title });
+    bindTaskLink(link, task.id);
+    return el("li", {}, [link, el("span", { class: "fc-scope-title", text: task.title })]);
+  });
+  return el("div", { class: "fc-scope-group" }, [
+    el("p", { class: "mx-blurb" }, [el("strong", { text: `${group.kind}: ` }), ...reasonNodes(group.reason)]),
+    el("ul", { class: "fc-scope-tasks" }, items),
+  ]);
+}
+
 function forecastPanelNodes(scenario) {
   const scope = forecastDrainScope(scenario.source);
   return [
     el("div", { class: "fc-scenario-row" }, [scenarioSwitch(), pinnedInfoHint(arrivalsText())]),
     ...totalsNodes(scenario),
-    scope.lines.length ? forecastCard("Outside this drain", pinnedInfoHint("Time to drain covers startable work. These tasks retain their own work, token and cost estimates; their regression follow-up is outside this drain."), scope.lines.map((line) => el("p", { class: "mx-blurb", text: line }))) : null,
+    scope.groups.length ? forecastCard("Outside this drain", pinnedInfoHint("Time to drain covers startable work. These tasks retain their own work, token and cost estimates; their regression follow-up is outside this drain."), scope.groups.map(scopeGroup)) : null,
     tasksCard(scenario),
     el("div", { class: "fc-more-list" }, [waitsSection(scenario)]),
   ];

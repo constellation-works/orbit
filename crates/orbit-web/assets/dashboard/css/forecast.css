@@ -85,6 +85,15 @@
 .fc-task-line { display: flex; align-items: center; gap: var(--space-6); min-width: 0; }
 .fc-task { min-width: 0; overflow: hidden; color: var(--fg); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
 .fc-task:hover { color: var(--accent-hover); text-decoration: underline; }
+/* Outside this drain: each reason once, its tasks listed beneath it. */
+.fc-scope-group + .fc-scope-group { margin-top: var(--space-12); }
+.fc-scope-group .mx-blurb { margin: 0 0 var(--space-4); line-height: 1.5; }
+.fc-scope-group code { color: var(--fg); font: var(--text-sm) var(--font-mono); overflow-wrap: anywhere; }
+.fc-scope-tasks { display: grid; gap: var(--space-4); margin: 0; padding: 0; list-style: none; font: var(--text-md) var(--font-sans); }
+.fc-scope-tasks li { display: flex; align-items: baseline; gap: var(--space-8); min-width: 0; }
+.fc-scope-id { flex: none; color: var(--fg); font: var(--text-sm) var(--font-mono); text-decoration: none; }
+.fc-scope-id:hover { color: var(--accent-hover); text-decoration: underline; }
+.fc-scope-title { min-width: 0; color: var(--fg-dim); overflow-wrap: anywhere; }
 .fc-thin { margin-left: var(--space-8); color: var(--warn-fg); font: var(--text-sm) var(--font-sans); }
 .fc-finish-short { color: var(--warn-fg); }
 .fc-history-table-wrap { max-height: 420px; border: 1px solid var(--hair); border-radius: var(--radius); }

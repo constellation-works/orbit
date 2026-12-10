@@ -592,8 +592,29 @@ export function forecastDrainScope(source) {
     scheduled.length ? `${scheduled.length} scheduled${nextDay && nextDay !== "-" ? ` · starts ${nextDay}` : ""}` : null,
     excluded.length ? `${excluded.length} excluded${reasons.length ? ` · ${reasons.join(", ")}` : ""}` : null,
   ].filter(Boolean).join(" · ");
-  const lines = held.map((row) => `${row.drain_hold.kind === "scheduled" ? "Scheduled" : "Excluded"}: ${row.title || "Untitled task"} — ${row.drain_hold.detail || row.drain_hold.reason}`);
-  return { compact, lines };
+  return { compact, groups: drainScopeGroups(held) };
+}
+
+// A hold's reason as one generic sentence: the row's own task ID is listed
+// beside it, so a command's `<id>` placeholder reads "and its task ID" rather
+// than appearing unfilled. Backticks stay as code-span markers for the caller.
+function genericHoldReason(text) {
+  return String(text).replace(/`([^`]*?)\s*<id>`/g, "`$1` and its task ID").replace(/<id>/g, "its task ID");
+}
+
+// Held rows grouped by kind and reason, in first-seen order: each reason once,
+// the tasks that share it listed under it by ID and title.
+function drainScopeGroups(held) {
+  const groups = new Map();
+  for (const row of held) {
+    const hold = row.drain_hold;
+    const kind = hold.kind === "scheduled" ? "Scheduled" : "Excluded";
+    const reason = genericHoldReason(hold.detail || hold.reason || "held outside the drain");
+    const key = `${kind}\u0000${reason}`;
+    if (!groups.has(key)) groups.set(key, { kind, reason, tasks: [] });
+    groups.get(key).tasks.push({ id: row.id, title: row.title || "Untitled task" });
+  }
+  return [...groups.values()];
 }
 
 /// Compact drain-card figures. When the adjusted forecast is unavailable this
