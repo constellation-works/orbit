@@ -69,6 +69,10 @@ const MAX_BASELINE_RED_LINE_BYTES: usize = 240;
 /// Failures the one-line description names before counting the rest.
 const DESCRIBED_FAILURES: usize = 5;
 
+/// Prefix of the synthetic identity a guard or diagnostic fingerprint stands
+/// in with when the output names no failure by itself.
+const DIAGNOSTIC_FINGERPRINT_PREFIX: &str = "diagnostic fingerprint sha256:";
+
 /// Line prefixes of the bookkeeping a guard runner prints after its findings:
 /// the `ci-guardrails-phase:` timing records, make's recipe-exit footer
 /// (`make: *** [Makefile:9: target] Error 1`) and make's parallel-run notice
@@ -132,8 +136,11 @@ pub struct BaselineRedFailures {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub omitted: usize,
     /// The last non-blank output lines, at most 5, kept only when it names no
-    /// failure. Trailing guard phase records and make's recipe-error footer
-    /// are omitted when another line in the five-line tail is diagnostic.
+    /// failure, or only synthetic `diagnostic fingerprint sha256:` identities
+    /// that carry no readable text of their own [F2026-12-223]. It never
+    /// enters `identity_digest`, so repair deduplication ignores it. Trailing
+    /// guard phase records and make's recipe-error footer are omitted when
+    /// another line in the five-line tail is diagnostic.
     /// A colonless `FAIL` header counts as diagnostic; ordinary progress and
     /// GNU Make directory banners do not. Otherwise the footer stays, taking
     /// a slot in the five-line limit.
@@ -179,6 +186,16 @@ impl BaselineRedFailures {
             digest.update(identity.as_bytes());
         }
         let omitted = identities.len().saturating_sub(MAX_BASELINE_RED_FAILURES);
+        // A diagnostic fingerprint is an opaque hash: the output's tail is the
+        // only readable evidence the hold has of what failed.
+        let tail = if identities
+            .iter()
+            .all(|identity| identity.starts_with(DIAGNOSTIC_FINGERPRINT_PREFIX))
+        {
+            output_tail(output)
+        } else {
+            Vec::new()
+        };
         Self {
             identity_digest: Some(lower_hex(digest.finalize())),
             identities: identities
@@ -187,7 +204,7 @@ impl BaselineRedFailures {
                 .map(|identity| bounded_line(&identity))
                 .collect(),
             omitted,
-            tail: Vec::new(),
+            tail,
         }
     }
 
