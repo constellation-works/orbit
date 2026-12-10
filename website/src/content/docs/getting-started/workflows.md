@@ -1,6 +1,8 @@
 ---
 title: Delivery workflows
 description: "Ship one task, drain a backlog, or hand a spec to your agent, then let runs merge and recover the ones that fail."
+reader: "an engineer who has shipped a first task"
+question: "how do I ship one task, drain a backlog or let runs merge?"
 ---
 
 Ship one task, drain a backlog, or hand your agent a whole spec. Each starts

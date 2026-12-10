@@ -1,6 +1,8 @@
 ---
 title: Tasks
 description: "How a task moves from filed to done: statuses, the two approval gates, dependencies, tool grants, file reservations, artifacts and review layers."
+reader: "an engineer who wants to predict when a task starts"
+question: "when does a task start, what holds it back, and which steps need me?"
 ---
 
 A task is a durable unit of work that an agent executes and you review. Use
@@ -108,21 +110,27 @@ the missing precondition. As a human you can override the table with
 A task assigned to a [human crew](/reference/config/#human-crews) is work an
 operator does outside the pipeline. An operator's move to any status skips the
 table and its plan, review, evidence and verdict gates, so `--status done` from
-`proposed` works without `--force`. The dashboard's status control offers every
-status directly, with no off-table group and no forced confirmation. Moving to
-`blocked`, `archived`, or `rejected` still asks for confirmation before the
-change is applied. Orbit records the
-move as a `forced` history event whose note names the human-crew bypass.
+`proposed` works without `--force`.
 
-Two limits stay in force. Leaving `done` or `archived` still needs `--force`,
-and agents and MCP callers keep the transition rules on these tasks. Only an
-operator can set `done` on one. For a target other than `done`, a non-terminal
-local run that owns the task can refuse the ordinary move; an operator can
-retry it with `--force`. In the dashboard, accepting the force confirmation
-retries that move and records a normal `forced` event, without the human-crew
-bypass note. Completion to `done` has a separate guard: even with `--force`,
-Orbit refuses while a linked run or recorded child has a verified live owner.
-Stop that owner before completing.
+The dashboard's status control offers every status directly, with no off-table
+group and no forced confirmation. Moving to `blocked`, `archived`, or
+`rejected` still asks for confirmation before the change is applied. Orbit
+records the move as a `forced` history event whose note names the human-crew
+bypass.
+
+Two limits stay in force:
+
+- Leaving `done` or `archived` still needs `--force`, and agents and MCP
+  callers keep the transition rules on these tasks. Only an operator can set
+  `done` on one.
+- For a target other than `done`, a non-terminal local run that owns the task
+  can refuse the ordinary move; an operator can retry it with `--force`. In the
+  dashboard, accepting the force confirmation retries that move and records a
+  normal `forced` event, without the human-crew bypass note.
+
+Completion to `done` has a separate guard: even with `--force`, Orbit refuses
+while a linked run or recorded child has a verified live owner. Stop that owner
+before completing.
 
 ## Dependencies and relations
 
@@ -268,23 +276,25 @@ names the tool, the exact input and a rationale:
 
 Orbit accepts the proposal only if the task grants that tool and an agent
 session could make that exact call. The review gate shows the proposal next
-to the diff. After approval the
-pipeline applies the reviewed input once and writes a
-`mutation-receipts/<key>.json` receipt. Changed input needs a new review. A
-failed or unreviewed proposal stops delivery, and a task can't complete with
-an unapplied proposal. If the agent needs the change during its run, have an
-operator make it first.
+to the diff. After approval the pipeline applies the reviewed input once and
+writes a `mutation-receipts/<key>.json` receipt.
+
+Changed input needs a new review. A failed or unreviewed proposal stops
+delivery, and a task can't complete with an unapplied proposal. If the agent
+needs the change during its run, have an operator make it first.
 
 ## File reservations
 
 Orbit locks files for you: a task holds the files its context selectors cover
 while it is `in-progress` or `review`. An overlapping task waits for admission.
+
 An operator can start a named task past that wait with `orbit run ship <id>`.
 The task's history then records the lock holders it overrode, and once the task
-is `in-progress` its own locks hold back later overlapping work. The override
-clears only this local lock wait. It does not bypass the live execution-claim
-guard, so a task that a live run or claim is already executing is not shipped
-beside itself. See the [CLI reference](/reference/cli/#workflows).
+is `in-progress` its own locks hold back later overlapping work.
+
+The override clears only this local lock wait. It does not bypass the live
+execution-claim guard, so a task that a live run or claim is already executing
+is not shipped beside itself. See the [CLI reference](/reference/cli/#workflows).
 
 Reserve a surface yourself when work outside the pipeline needs the same
 protection, such as an editor session or a manual migration:
