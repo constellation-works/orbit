@@ -262,7 +262,7 @@ pub fn list_resident_mandate_cards(
 ) -> Result<Vec<Value>, OrbitError> {
     super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let now = chrono::Utc::now();
-    let cycle_routine_disabled = ResidentRoutineStatus(rt).disabled_resident_cycle_for_cards();
+    let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
     let mut tasks: Vec<Task> = Vec::new();
     for task in list_resident_task_metadata(rt.stored())? {
         if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {

@@ -17,9 +17,8 @@ use crate::scripted_destination::{OWNER_MACHINE, workspace};
 
 const FOLLOWER_MACHINE: &str = "hm_follower";
 
-/// The workspaces a [`Behaviour::StallsAfterFirst`] destination lists, in
-/// the order it is read.
-const STALLING_WORKSPACES: [&str; 3] = ["ws_orbit", "ws_alpha", "ws_beta"];
+/// Workspaces one candidate read carries, as the hop batches them.
+const WORKSPACES_PER_READ: usize = 16;
 
 #[derive(Clone)]
 enum Behaviour {
@@ -31,8 +30,8 @@ enum Behaviour {
     AnswersAs(&'static str),
     WithoutAttention,
     Slow(Duration),
-    /// Lists [`STALLING_WORKSPACES`] and answers its first workspace's read
-    /// with the body, then holds every later read for the delay.
+    /// Lists [`stalling_workspaces`] and answers its first batch's read with
+    /// the body, then holds every later read for the delay.
     StallsAfterFirst(Value, Duration),
     /// The reading host's own open fails, and the failure's wording repeats the
     /// SSH-only refusal. A probe that serves the local destination must report
@@ -115,7 +114,7 @@ impl RoutedSession for Route {
         };
         let mut listed = snapshot(&answering);
         if matches!(self.behaviour, Behaviour::StallsAfterFirst(..)) {
-            listed.workspaces = STALLING_WORKSPACES
+            listed.workspaces = stalling_workspaces()
                 .iter()
                 .map(|id| workspace(id, Some(OWNER_MACHINE)))
                 .collect();
@@ -154,7 +153,7 @@ impl RoutedSession for Route {
         match &self.behaviour {
             Behaviour::Answer(body) => Ok(body.clone()),
             Behaviour::StallsAfterFirst(body, delay) => {
-                if arguments["workspace"] == json!([STALLING_WORKSPACES[0]]) {
+                if arguments["workspace"] == json!(stalling_workspaces()[..WORKSPACES_PER_READ]) {
                     return Ok(body.clone());
                 }
                 std::thread::sleep(*delay);
@@ -175,6 +174,14 @@ impl RoutedSession for Route {
             _ => unreachable!("only answering destinations are called"),
         }
     }
+}
+
+/// The workspaces a [`Behaviour::StallsAfterFirst`] destination lists, in
+/// the order it is read: two full batches, then a third of two.
+fn stalling_workspaces() -> Vec<String> {
+    std::iter::once("ws_orbit".to_string())
+        .chain((1..2 * WORKSPACES_PER_READ + 2).map(|index| format!("ws_{index:02}")))
+        .collect()
 }
 
 fn snapshot(machine_id: &str) -> DestinationSnapshot {
@@ -424,14 +431,17 @@ fn a_host_past_the_budget_keeps_the_workspaces_it_delivered() {
         .unwrap_or_else(|| panic!("the slow host is a blind spot: {response}"));
     let message = blind["message"].as_str().unwrap();
     assert!(
-        message.contains("read 1 of 3 workspaces, not ws_alpha, ws_beta"),
+        message.ends_with(&format!(
+            "; read 16 of 34 workspaces, not {}",
+            stalling_workspaces()[WORKSPACES_PER_READ..].join(", ")
+        )),
         "the unread workspaces are named: {message}"
     );
 }
 
-/// The hop of a host that stalls after its first workspace stops at the
+/// The hop of a host that stalls after its first batch stops at the
 /// deadline: once the stalled read returns to a caller that is gone, the
-/// remaining workspaces are not read.
+/// remaining batches are not read.
 #[test]
 fn a_hop_past_the_deadline_reads_no_further_workspaces() {
     let fleet = Fleet::default();
@@ -476,10 +486,10 @@ fn a_hop_past_the_deadline_reads_no_further_workspaces() {
     assert_eq!(
         read,
         [
-            json!([STALLING_WORKSPACES[0]]),
-            json!([STALLING_WORKSPACES[1]])
+            json!(stalling_workspaces()[..WORKSPACES_PER_READ]),
+            json!(stalling_workspaces()[WORKSPACES_PER_READ..2 * WORKSPACES_PER_READ])
         ],
-        "a workspace was read after the call returned"
+        "a batch was read after the call returned"
     );
 }
 

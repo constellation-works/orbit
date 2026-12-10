@@ -37,8 +37,7 @@ use display::RoutineFailureStreak;
 use report::routine_statuses_from_store;
 
 pub(crate) use checkout::{
-    SelectedCheckout, checkout_edit_report, checkout_routine_statuses, first_disabled_cycle_name,
-    toggle_checkout_routine,
+    SelectedCheckout, checkout_edit_report, checkout_routine_statuses, toggle_checkout_routine,
 };
 pub use display::{FireField, RoutineField, RoutineStatus, project_fire};
 pub use fires::{merge_recent_fires, recent_fires};

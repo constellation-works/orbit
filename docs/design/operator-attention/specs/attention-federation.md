@@ -9,7 +9,7 @@ feature: operator-attention
 tags: [operator-attention, federated-mcp, spec]
 related_features: [operator-attention, federated-mcp, host-registry, distributed-drain, mcp-session-context]
 related_artifacts: [ORB-21164, ORB-21171]
-last_updated: 2026-11-23
+last_updated: 2026-12-10
 ---
 
 # Spec: Attention federation
@@ -54,7 +54,8 @@ beyond the folding rule inside one host.
 1. **One workspace, one host.** The core tool with `workspace` set (or the session binding)
    derives that workspace's items from the answering host's checkout. This is slice 1.
 2. **All workspaces on one host.** `all: true` makes the accepting server's local aggregator
-   iterate its registry's active workspaces, derive each, and merge. A workspace whose
+   derive each of its registry's active workspaces, up to 16 at once, and merge them in
+   registry order, so the merge equals reading each workspace alone. A workspace whose
    derivation fails contributes `degraded` entries and does not fail the call. Per workspace,
    at most 200 items are kept, highest severity
    first, with `degraded` code `item_cap` when it cuts. The public response limit is applied
@@ -73,12 +74,13 @@ receives `orbit.attention` **without** a workspace selector:
 
 1. Enumerates destinations: the implicit local one plus every host in `~/.orbit/hosts.toml`,
    narrowed by `--host`.
-2. Reads each destination in parallel, one [candidate read](#candidate-read) per in-scope
-   workspace the destination's snapshot lists, in turn: the active ones when no
-   `--workspace` was named, else the resolved per-host `workspace` list (names and ids are
-   resolved against the live federated workspace list, never guessed). Each read carries
-   that one workspace and the item filters. A destination that lists no workspace gets one
-   read with `all: true`. It carries neither `since` nor `limit`. Destinations are stateless and
+2. Reads each destination in parallel, one [candidate read](#candidate-read) per batch of up
+   to 16 in-scope workspaces the destination's snapshot lists, batch after batch: the active
+   ones when no `--workspace` was named, else the resolved per-host `workspace` list (names
+   and ids are resolved against the live federated workspace list, never guessed). Each read
+   carries its batch and the item filters, and the destination derives the batch's workspaces
+   side by side, so a host's fleet costs about its slowest workspace. A destination that lists
+   no workspace gets one read with `all: true`. It carries neither `since` nor `limit`. Destinations are stateless and
    unaware of the outer cursor.
 3. Keeps a destination's items as its candidate set only when the [completeness](#completeness)
    rule says so. Merges those items, attaches `selector` to each item's `workspace` from the
@@ -246,7 +248,7 @@ do not return the other 50. The degraded entry is the record of the cut.
 
 Each destination gets the federated probe budget for connect, handshake and discovery and the
 call budget for the routed read, both bounded by a fixed 20 seconds as an outer deadline for the whole fan-out. A destination still running at the deadline is
-treated as unreachable for this call, but the workspace reads it finished before the deadline
+treated as unreachable for this call, but the batches it finished before the deadline
 are kept and merged like any answer. Its `host_unhealthy` item and `degraded` entry then name
 how many of its workspaces were read and which were not. One slow host never delays the
 others past the deadline. Raising the deadline is not the remedy for a slow destination: its
