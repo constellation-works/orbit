@@ -6,6 +6,9 @@ use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::unit::distributed::PendingPullSettlements;
 
+/// The settle-only pass that delivers waiting pull settlements.
+const SETTLE_COMMAND: &str = "orbit run auto --stop";
+
 /// A workspace whose job definitions are not installed yet has run no pull
 /// drain. The report observes it without installing them, so it names the
 /// setup step instead of failing the probe.
@@ -138,10 +141,22 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(runtime: &Host) -> Workspa
 pub(in crate::app::doctor) fn doctor_check_pull_settlements(
     runtime: &Stored,
 ) -> WorkspaceDoctorResult {
-    pull_settlements_finding(
+    let row = pull_settlements_finding(
         crate::unit::pull_drain::pending_pull_settlements(runtime),
         chrono::Utc::now(),
-    )
+    );
+    let names_stop = row
+        .remediation
+        .as_deref()
+        .is_some_and(|text| text.contains(&format!("`{SETTLE_COMMAND}`")));
+    match runtime.base().workspace_id() {
+        Ok(workspace) if names_stop => row.with_call(RemediationCall {
+            command: SETTLE_COMMAND.to_string(),
+            tool: "orbit.workflow".to_string(),
+            input: serde_json::json!({ "action": "auto", "mode": "stop", "workspace": workspace }),
+        }),
+        _ => row,
+    }
 }
 
 fn pull_settlements_finding(
@@ -178,9 +193,10 @@ fn pull_settlements_finding(
              owner still shows those claims as running and nothing retries on a timer",
             pending.count
         ),
-        "Run `orbit run auto --stop` once the owner is reachable to deliver them, then rerun \
-         `orbit doctor`."
-            .to_string(),
+        format!(
+            "Run `{SETTLE_COMMAND}` once the owner is reachable to deliver them, then rerun \
+             `orbit doctor`."
+        ),
     )
 }
 

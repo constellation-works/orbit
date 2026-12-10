@@ -250,6 +250,7 @@ fn unfinished_row(
         status,
         message,
         remediation: Some("Run `orbit doctor` on this host to see this check.".to_string()),
+        call: None,
         duration_ms: elapsed_ms_of(bound),
     }
 }
@@ -263,6 +264,7 @@ fn not_run_row(probe: &DoctorProbe) -> WorkspaceDoctorResult {
             RUN_BUDGET.as_secs()
         ),
         remediation: Some("Run `orbit doctor` on this host to see this check.".to_string()),
+        call: None,
         duration_ms: 0,
     }
 }

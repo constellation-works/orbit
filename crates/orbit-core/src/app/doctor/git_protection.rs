@@ -34,6 +34,7 @@ pub(super) fn git_protection_row(runtime: &Base) -> WorkspaceDoctorResult {
         status,
         message,
         remediation,
+        call: None,
         duration_ms: 0,
     }
 }

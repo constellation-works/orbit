@@ -26,6 +26,7 @@ pub(super) fn script_grant_rows(runtime: &Stored) -> Vec<WorkspaceDoctorResult> 
                     "Fix the script manifest or store error it names, then rerun `orbit doctor`."
                         .into(),
                 ),
+                call: None,
                 duration_ms: 0,
             }];
         }
@@ -36,6 +37,7 @@ pub(super) fn script_grant_rows(runtime: &Stored) -> Vec<WorkspaceDoctorResult> 
             status: WorkspaceDoctorStatus::Skipped,
             message: "This workspace declares no scripts and holds no script grants.".into(),
             remediation: None,
+            call: None,
             duration_ms: 0,
         }];
     }
@@ -87,6 +89,7 @@ pub(super) fn script_grant_rows(runtime: &Stored) -> Vec<WorkspaceDoctorResult> 
                 status.name, status.state, status.detail
             ),
             remediation,
+            call: None,
             duration_ms: 0,
         });
     }
@@ -100,6 +103,7 @@ pub(super) fn script_grant_rows(runtime: &Stored) -> Vec<WorkspaceDoctorResult> 
                 if granted == 1 { " is" } else { "s are" }
             ),
             remediation: None,
+            call: None,
             duration_ms: 0,
         });
     }
@@ -147,6 +151,7 @@ fn script_sandbox_row(runtime: &Base) -> WorkspaceDoctorResult {
         status,
         message,
         remediation,
+        call: None,
         duration_ms: 0,
     }
 }

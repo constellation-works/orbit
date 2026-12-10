@@ -146,6 +146,7 @@ fn row(status: WorkspaceDoctorStatus, message: String) -> WorkspaceDoctorResult 
         status,
         message,
         remediation: None,
+        call: None,
         duration_ms: 0,
     }
 }

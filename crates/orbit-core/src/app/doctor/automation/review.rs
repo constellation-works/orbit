@@ -41,6 +41,14 @@ pub(in crate::app::doctor) fn doctor_check_review(runtime: &OrbitRuntime) -> Wor
         switches.after_landing_line()
     );
     let mut remediation = Vec::new();
+    // The Orbit writes the remediation names, each as its call: a row with
+    // exactly one carries it.
+    let mut calls = Vec::new();
+    if switches.before_pr.local_route_incompatible
+        || switches.before_landing.local_route_incompatible
+    {
+        calls.extend(review_timing_off_call(runtime.base()));
+    }
     if switches.before_pr.local_route_incompatible {
         remediation.push(
             "`review.timing` is `before_pr` and this workspace ships locally, so every local \
@@ -106,6 +114,11 @@ pub(in crate::app::doctor) fn doctor_check_review(runtime: &OrbitRuntime) -> Wor
              {consumer} off`.",
             consumer = health.consumer
         ));
+        calls.extend(
+            (health.present && health.enabled)
+                .then(|| auto_task_off_call(runtime.base(), &health.consumer))
+                .flatten(),
+        );
     }
     let warnings = &switches.before_landing.warnings;
     if !warnings.is_empty() {
@@ -123,5 +136,30 @@ pub(in crate::app::doctor) fn doctor_check_review(runtime: &OrbitRuntime) -> Wor
         WorkspaceDoctorStatus::Error
     };
     remediation.push("Then rerun `orbit doctor`.".to_string());
-    actionable_check(CHECK, status, message, remediation.join(" "))
+    let row = actionable_check(CHECK, status, message, remediation.join(" "));
+    match <[RemediationCall; 1]>::try_from(calls) {
+        Ok([call]) => row.with_call(call),
+        Err(_) => row,
+    }
+}
+
+/// `orbit config set review.timing off` as its call, bound to the value
+/// the key holds now.
+fn review_timing_off_call(runtime: &crate::runtime::Base) -> Option<RemediationCall> {
+    const KEY: &str = "review.timing";
+    let roots = orbit_config::ConfigRoots::new(runtime.global_root(), runtime.shared_root());
+    let old_value = orbit_config::load_effective_config(runtime.env(), &roots)
+        .ok()?
+        .value_for(KEY)
+        .unwrap_or(serde_json::Value::Null);
+    Some(RemediationCall {
+        command: format!("orbit config set {KEY} off"),
+        tool: "orbit.config.set".to_string(),
+        input: serde_json::json!({
+            "key": KEY,
+            "value": "\"off\"",
+            "old_value": old_value.to_string(),
+            "workspace": runtime.workspace_id().ok()?,
+        }),
+    })
 }

@@ -220,6 +220,7 @@ pub(crate) use decision::{
     open_decision_summaries_json, open_decisions_compact_json, raise_plugin_decision,
     search_decision_history, task_decision_requests_in,
 };
+pub(crate) use decision::{call_card, checked_write_call, operator_session};
 pub(crate) use decision_channel::ApplyToolAllowlist;
 pub use decision_channel::{DecisionApplyTool, DecisionApplyToolState, DecisionChannelInfo};
 #[cfg(not(feature = "test-support"))]

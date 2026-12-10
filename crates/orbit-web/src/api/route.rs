@@ -390,6 +390,16 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
         // `orbit doctor` for the selected workspace: read-only, on demand and
         // cached [ORB-14830]. GET only; repairs stay on the CLI.
         .route("/doctor", get(doctor::doctor))
+        // A doctor remediation that is one Orbit call: the card a press
+        // shows, and the run its confirm makes as the operator.
+        .route(
+            "/doctor/remediations/{check}",
+            get(doctor::remediation_card),
+        )
+        .route(
+            "/doctor/remediations/{check}/run",
+            post(doctor::run_remediation),
+        )
         // Installed plugins and their declared panels [§4.7]. Panel reads
         // remain safe for every session; operator-only enable/disable writes
         // preserve recorded consent. Install and grant decisions stay on CLI.

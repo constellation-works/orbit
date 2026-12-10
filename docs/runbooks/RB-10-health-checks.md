@@ -317,7 +317,7 @@ $ orbit doctor --format table
 
 `orbit doctor` exits nonzero only when at least one check is `ERROR`; `warning` and `skipped` exit zero. Human output sorts rows by severity (`ERROR`, `warning`, `ok`, `info`, `skipped`), keeping report order within each severity. It prints guidance as an `Action:` line and appends elapsed seconds when a row exceeds one second.
 
-In `--json`, each object carries `check`, `status` (lowercase), `message`, `remediation`, and `duration_ms`. `remediation` is a string when guidance exists and `null` otherwise (skipped rows such as `pull-protocol` and `pull-gates` without `orbit init` can carry a string).
+In `--json`, each object carries `check`, `status` (lowercase), `message`, `remediation`, and `duration_ms`. `remediation` is a string when guidance exists and `null` otherwise (skipped rows such as `pull-protocol` and `pull-gates` without `orbit init` can carry a string). A row whose remediation is one Orbit write with complete input also carries `call`: its `command` as the remediation spells it, and the `tool` and `input` that make it. The dashboard's Doctor page runs it with a Run button, as the operator, after showing its card; every other remediation stays text.
 
 Full-report JSON keeps execution order rather than severity order:
 

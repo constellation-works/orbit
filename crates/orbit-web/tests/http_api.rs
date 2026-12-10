@@ -45,6 +45,8 @@ mod diagnostics_errors;
 mod distributed_contracts;
 #[path = "http_api/doctor.rs"]
 mod doctor;
+#[path = "http_api/doctor_remediation.rs"]
+mod doctor_remediation;
 #[path = "http_api/embedded.rs"]
 mod embedded;
 #[path = "http_api/events.rs"]

@@ -92,6 +92,7 @@ fn worker_containment_row_for(
         status,
         message,
         remediation,
+        call: None,
         duration_ms: 0,
     }
 }

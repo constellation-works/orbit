@@ -789,3 +789,71 @@ fn listing_profiles_preserve_documents_and_bounded_text() {
         }
     }
 }
+
+/// An enabled delivery definition another machine owns is a doctor
+/// remediation that is one Orbit call: the checked toggle that turns it off.
+/// The rows carry that call beside their text, and the call runs as written.
+#[test]
+fn doctor_names_the_checked_toggle_off_for_a_delivery_definition_owned_elsewhere() {
+    const TEST: &str = concat!(
+        "auto_task_listing_cli::",
+        "doctor_names_the_checked_toggle_off_for_a_delivery_definition_owned_elsewhere"
+    );
+    if !in_isolated_child(TEST) {
+        return;
+    }
+
+    let fixture = Fixture::new();
+    git(&fixture, &["checkout", "-b", "fixture-delivery"]);
+    commit(&fixture, "baseline\n");
+    let mut elsewhere = trigger();
+    elsewhere["owner_machine"] = json!("hm_elsewhere");
+    retarget(&fixture, &elsewhere);
+    toggle(&fixture, "on");
+
+    let doctor = |check: &str| -> Value {
+        let output = fixture.command(&["doctor", "--json"]).output().unwrap();
+        let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["check"] == check)
+            .unwrap_or_else(|| panic!("no {check} row: {rows}"))
+            .clone()
+    };
+    let row = doctor("automation-consumers");
+    let call = &row["call"];
+    let command = format!("orbit auto-task toggle {CONSUMER} off");
+    assert_eq!(call["command"], command, "{row}");
+    assert!(
+        row["remediation"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("`{command}`")),
+        "{row}"
+    );
+    assert_eq!(call["tool"], "orbit.auto_task", "{row}");
+    let input = &call["input"];
+    assert_eq!(input["action"], "update");
+    assert_eq!(input["name"], CONSUMER);
+    assert_eq!(input["enabled"], false);
+    assert_eq!(input["expected_enabled"], true);
+    assert!(input["workspace"].as_str().is_some_and(|id| !id.is_empty()));
+
+    // The call runs as written and leaves nothing to remediate.
+    fixture
+        .command(&[
+            "tool",
+            "run",
+            "orbit.auto_task",
+            "--input",
+            &input.to_string(),
+        ])
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .success();
+    let records = fixture.json(&["auto-task", "list", "--format", "json"]);
+    assert_eq!(named(&records, CONSUMER)["effective_enabled"], false);
+    let after = doctor("automation-consumers");
+    assert!(after["call"].is_null(), "{after}");
+}

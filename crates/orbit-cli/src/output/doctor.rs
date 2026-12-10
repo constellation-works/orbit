@@ -545,6 +545,7 @@ fn push_repair_result(
 ) {
     eprintln!("{message}");
     results.push(WorkspaceDoctorResult {
+        call: None,
         duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         check_name: check_name.to_string(),
         status,
