@@ -162,7 +162,17 @@ With an [operator session](/how-to/dashboard/access/#authorization) and one work
 
 ### Enrol a browser
 
-A server started with `--operator` keeps a press key for its host. A browser enrols by opening a ticket URL: it trades the single-use ticket for a token, stores it, and sends it with every write. `orbit web serve` and `orbit web connect` enrol their opened browser automatically.
+A server started with `--operator` keeps a press key for its host. A browser enrols by opening a ticket URL: it trades the single-use ticket for a token, stores it, and sends it with every write. `orbit web serve` enrols its opened browser automatically. `orbit web connect` does the same only when its separate ticket request succeeds.
+
+After the tunnel is up, `connect` asks the remote dashboard for a ticket over a second SSH session that runs with `BatchMode=yes`, so that session cannot answer a passphrase, password, or second-factor prompt. A remote that needs interactive authentication on every SSH session still connects — the tunnel's own session can prompt — but sends no ticket, and the browser opens the plain dashboard without enrolment.
+
+When the browser opens without enrolment, enrol it from an interactive SSH session that can answer those prompts:
+
+```bash
+ssh <ssh-host> "orbit web open --no-open --port <remote-port>"
+```
+
+Open `http://localhost:<local-port>` with the ticket fragment from that output appended (everything after the `#`); the ticket works once, within five minutes. `<remote-port>` is `connect`'s `--remote-port` (default `7878`) and `<local-port>` is the port its `Dashboard tunnel ready` line names.
 
 Enrol any other browser from the machine that runs the server:
 

@@ -30,8 +30,21 @@ starts a remote server and rejects `--root`.
 
 `orbit web open` enrols a browser to write on this host's `--operator`
 dashboard: it opens, or with `--no-open` prints, a URL whose ticket works once
-within five minutes. `serve` and `connect` already open their own browser this
-way. `--host` writes the URL for a name in `machine.web.trusted_hosts`, and
+within five minutes. `serve` already opens its own browser this way.
+
+`connect` does the same only when its separate ticket request succeeds. After
+the tunnel is up, `connect` asks the remote for a ticket over a second SSH
+session that runs with `BatchMode=yes`, so that session cannot answer a
+passphrase, password, or second-factor prompt.
+
+A remote that needs interactive authentication on every SSH session still
+connects, but sends no ticket, and the browser opens the plain dashboard
+without enrolment. Enrol that browser from an interactive SSH session with
+`ssh <ssh-host> "orbit web open --no-open --port <remote-port>"`, then open
+`http://localhost:<local-port>` with the ticket fragment from that output
+appended (everything after the `#`).
+
+`--host` writes the URL for a name in `machine.web.trusted_hosts`, and
 `--reset` replaces the host's press key, so every browser must enrol again.
 The dashboard does not yet refuse a write from a browser that is not enrolled.
 
