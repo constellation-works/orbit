@@ -27,7 +27,7 @@ This page lists every Orbit runbook, grouped by what it is about, so you can fin
 
 ## State, backup and recovery
 
-- [Inventory and protect Orbit state](./RB-17-state-and-backup.md): find where Orbit keeps state, then back it up, restore it and migrate tasks safely.
+- [Back up and restore Orbit state](./RB-17-state-and-backup.md): back up and restore Orbit state safely, then look up where each piece lives.
 - [Recover a corrupted database](./RB-06-database-recovery.md): restore, salvage or rebuild an Orbit SQLite database that fails its integrity check.
 - [Publish Orbit tasks to a dedicated repository](./RB-19-task-publication.md): bind, publish, verify and recover a task-publication repository.
 
