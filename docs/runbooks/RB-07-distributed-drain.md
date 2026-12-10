@@ -1387,7 +1387,7 @@ The drain is an ordinary durable run of `workspace_pull_pipeline`:
   <machine-id>` after it; it lifts at `until` within the same drain. These
   readings come from the executor's local store, independently of the owner's
   login and usage limits. See
-  [provider usage limits](../config/06-crews.md#provider-usage-limits)). Each iteration's output carries
+  [provider usage limits](../config/20-provider-limits.md#provider-usage-limits)). Each iteration's output carries
   the same window as `crews`. Auth exclusions also list provider, host, failure time, error class,
   re-login hint, credential source and next probe time (`auth_exclusions`).
   Doctor warns about these on live drains; the dashboard shows the same data.

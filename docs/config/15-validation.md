@@ -113,7 +113,7 @@ These keys still load, warn and translate, or are ignored.
 
 | Deprecated | Translation |
 |---|---|
-| `workflow.system_crew` | Ignored. System work draws from `workflow.<tier>_complexity_crews` ([old pool keys](06-crews.md#old-pool-keys)). Delete the key and set those pools |
+| `workflow.system_crew` | Ignored. System work draws from `workflow.<tier>_complexity_crews` ([old pool keys](21-crew-details.md#old-pool-keys)). Delete the key and set those pools |
 | `operation.review_policy` | `before-pr` sets `review.timing = "before_pr"`. See [the review policy values](#the-review-policy-values) |
 | `operation.review_minutes` | Becomes `review.minutes`, now one candidate's review limit rather than a lineage total |
 | `operation.review_crew` | Becomes `workflow.purpose_crews.review`, the same crew or pool |

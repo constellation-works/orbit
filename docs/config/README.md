@@ -38,7 +38,13 @@ Pick the subject, then open its page. Every page in this folder is listed once.
 | Delivery defaults | [Workflow validation](05-workflow-validation.md) | Required validation, the toolchain it runs with, and how its failures are held |
 | Delivery defaults | [Review and completion](11-review.md) | Automatic review before landing (`[review]`, `[operation]`) and completion holds |
 | Delivery defaults | [Pull requests, commits, and branches](12-delivery.md) | `[pr]`, `[commit]` and `[branch]` settings and their templates |
-| Crews and providers | [Crews and crew selection](06-crews.md) | Which provider and model run a task, crew pools, effort, per-crew credentials and usage limits |
+| Crews and providers | [Crews and crew selection](06-crews.md) | Which crew runs a task and how to change that: how Orbit picks one, how to define crews and pools, and how to name or switch off a crew |
+| Crews and providers | [Crew pools for Orbit's own work](16-crew-purposes.md) | Which crew does Orbit's own work, such as task piloting and recovery, and how to choose it |
+| Crews and providers | [Crew reasoning effort](17-crew-effort.md) | How hard a crew reasons, and how to set it |
+| Crews and providers | [Human crews](18-human-crews.md) | How to track work a person does beside agent work |
+| Crews and providers | [Crew accounts](19-crew-accounts.md) | How to give one crew its own provider account |
+| Crews and providers | [Provider usage limits](20-provider-limits.md) | What happens as an account nears its limit, and how to set the threshold, usage pressure and budgets |
+| Crews and providers | [Crew details](21-crew-details.md) | Exactly what Orbit does in the odd cases of crews, for someone changing Orbit or debugging one |
 | Crews and providers | [Crew routing for failure and recovery](07-crew-recovery.md) | Which crews take over after a provider fails: failure holds, final recovery and PR auto-fix |
 | Crews and providers | [Providers and executors](08-providers.md) | Provider names and how they resolve, provider CLI notes, and executor probes and inputs |
 | Running agents safely | [Sandbox configuration](09-sandbox.md) | What the worker sandboxes allow, and the weekly host-health check |
@@ -103,7 +109,7 @@ A workspace file holding only `[plugin_enablement]` does not count as a workspac
 
 ### Keys that belong to one file
 
-- `[machine]` and each crew's [`env`](06-crews.md#per-crew-credentials-env) are global-only.
+- `[machine]` and each crew's [`env`](19-crew-accounts.md#per-crew-credentials-env) are global-only.
 - `[plugin_enablement]` is workspace-only.
 - Any of them in the wrong file is refused at load, and the error names the file.
 
