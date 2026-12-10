@@ -205,14 +205,25 @@ pub(super) fn derive_subject_kind(
             next.also.push(subject.show_next());
             // Keep the display bounded without truncating fingerprint material.
             let findings = held.findings.iter().take(32).map(|finding| json!({"kind": finding.kind, "text": item::attention_reason(&finding.text)})).collect::<Vec<_>>();
+            let operator_held = pilot::auto_approval_opted_out(&task.tags)
+                || task.hold.is_some()
+                || runtime.host().is_human_crew(task.crew.as_deref());
             let item = subject.item(
                 kind,
                 since,
                 &held.findings[0].text,
-                json!({"findings": findings, "findings_truncated": held.findings.len() > findings.len()}),
+                json!({
+                    "findings": findings,
+                    "findings_truncated": held.findings.len() > findings.len(),
+                    "held": operator_held,
+                }),
                 next,
             );
-            let state = json!({"operation_id": held.operation_id, "findings": held.findings});
+            let state = json!({
+                "operation_id": held.operation_id,
+                "findings": held.findings,
+                "held": operator_held,
+            });
             let high = held
                 .findings
                 .iter()

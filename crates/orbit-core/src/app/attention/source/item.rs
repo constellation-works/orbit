@@ -66,8 +66,10 @@ pub(in super::super) fn finalize_attention_item(
         AttentionKind::ProviderLimitWait | AttentionKind::FinalRecoveryWait => S::Low,
         _ => S::Medium,
     };
-    // A stated hold never rises: `held_ready` with a record stays low.
-    let stated_hold = item.kind == AttentionKind::HeldReady && !item.detail["task_hold"].is_null();
+    // Operator-held warnings and recorded holds stay low regardless of age.
+    let stated_hold = (item.kind == AttentionKind::HeldReady
+        && !item.detail["task_hold"].is_null())
+        || (item.kind == AttentionKind::PilotWarning && item.detail["held"] == true);
     let bumps = super::super::ATTENTION_AGE_BUMP_HOURS
         .iter()
         .filter(|hours| {
