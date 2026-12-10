@@ -173,7 +173,7 @@ The next run adopts the same branch, head and pull request, then validates it af
 
 Requeue authentication preserves the publication independently of that timing; it does not select review for the successor.
 
-A changed task specification is refused, with `--discard-candidate` as the exit. That flag closes the task's undelivered Orbit pull requests and reruns from scratch. See [stuck job runs](./RB-18-stuck-job-runs.md#requeue-a-failure-handoff-task-onto-its-published-candidate).
+A changed task specification is refused, with `--discard-candidate` as the exit. That flag closes the task's undelivered Orbit pull requests and reruns from scratch. See [Requeue a blocked task onto its published candidate](./RB-27-requeue-published-candidate.md#requeue-a-failure-handoff-task-onto-its-published-candidate).
 
 ### The review budget is spent
 

@@ -52,7 +52,7 @@ An authenticated same-PR continuation may link its verified target when this key
 
 ### Name the logins that author Orbit's PRs
 
-`pr.delivery_authors` decides which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes). It also uses it to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-18-stuck-job-runs.md#a-delivery-pull-request-merged-outside-orbit).
+`pr.delivery_authors` decides which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes). It also uses it to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit).
 
 Empty means the login `gh` is authenticated as on this machine. Add a follower's login if it opens PRs this owner has not accepted as a handoff. A follower is another machine that pulls work from this one, the owner. See the [distributed drain runbook](../runbooks/RB-07-distributed-drain.md).
 

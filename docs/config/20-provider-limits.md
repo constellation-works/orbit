@@ -130,7 +130,7 @@ does not claim the provider account has already reset when the six-hour cap lift
 - A standing [provider failure hold](07-crew-recovery.md#provider-failure-holds) that
   leaves no crew reports `provider_backoff` first.
 - Operator steps are in the runbook:
-  [stuck job runs](../runbooks/RB-18-stuck-job-runs.md#a-task-waiting-on-a-provider-usage-limit).
+  [stuck job runs](../runbooks/RB-30-environment-and-provider-holds.md#a-task-waiting-on-a-provider-usage-limit).
 
 `orbit attention` raises a `provider_limit_wait` item for a backlog task with that
 readiness wait, once both of these hold:

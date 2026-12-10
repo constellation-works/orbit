@@ -142,6 +142,15 @@ CLI behavior, state layout, or recovery semantics change.
 | [Upgrade Orbit Safely](./runbooks/RB-20-upgrades.md) | Install a new Orbit release with `orbit update`, then review, apply, and verify workspace-layout and store-schema migrations safely, including what an older binary may still do with a newer workspace. |
 | [Run Orbit on Windows through WSL2](./runbooks/RB-23-windows-wsl2.md) | Run Orbit on Windows inside a WSL2 Linux distribution, with sandbox, MCP, clock and filesystem limits and an explicit not-verified-on-Windows matrix. |
 | [Reclaim kept worktree output](./runbooks/RB-24-worktree-reclaim.md) | Reclaim declared rebuildable outputs from kept terminal run worktrees and their host validation output. |
+| [Diagnose and cancel stuck or orphaned runs](./runbooks/RB-25-orphaned-and-stuck-runs.md) | Check agent subprocess liveness, read orphan reconciliation and worker exit evidence, and cancel a conclusively stuck job run. |
+| [Resume or replay a stopped run](./runbooks/RB-26-resume-and-replay-runs.md) | Resume an interrupted, failed, timed-out, or eligible held run from checkpoints, handle unchanged published completion observations, or replay from step zero. |
+| [Requeue a blocked task onto its published candidate](./runbooks/RB-27-requeue-published-candidate.md) | Requeue a blocked or review task onto its published pull request after a failure handoff, an escalated publication, or a transient infrastructure lock block. |
+| [Repair or rework a published pull request](./runbooks/RB-28-source-repair-published-pr.md) | Authorize explicit source repair or bounded rework on an open pull request from a kept inline failure, a successful unmerged run, or a held run. |
+| [Recover a stranded or cancelled source repair](./runbooks/RB-29-source-repair-recovery.md) | Reconcile a source-repair reservation stranded before run admission and recover a cancelled, superseded, or footprint-held published source repair. |
+| [Recover tasks held for a red base, provider, or forge](./runbooks/RB-30-environment-and-provider-holds.md) | Handle tasks and deliveries held by a red base branch, a provider failure, a provider usage limit, or transient forge push refusals. |
+| [Recover tasks held for owner sign-off, blockers, or landing review](./runbooks/RB-31-operator-decision-holds.md) | Resolve tasks held for owner sign-off, blocked by an implementer-declared blocker, or held at the landing review gate. |
+| [Recover an unwatched, conflicting, or red delivery pull request](./runbooks/RB-32-unwatched-delivery-prs.md) | Adopt a delivery leaf that died after opening its pull request and repair a conflicting or red pull request no live run is watching. |
+| [Settle or merge an orphaned delivery pull request](./runbooks/RB-33-settle-merged-delivery-prs.md) | Settle a delivery pull request merged outside Orbit, auto-land a green pull request nobody is left to merge, and settle revoked or recovered claimed handoffs. |
 
 ### Develop and release
 

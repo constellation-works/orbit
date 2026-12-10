@@ -21,7 +21,16 @@ This page lists every Orbit runbook, grouped by what it is about, so you can fin
 
 - [Set up and recover a single-owner distributed drain](./RB-07-distributed-drain.md): run followers that pull work while only the owner lands it.
 - [Verify and recover claimed-review artifacts](./RB-03-claimed-review-artifacts.md): fix a follower's before-PR review when its artifacts do not reach the owner.
-- [Recover stuck job runs](./RB-18-stuck-job-runs.md): diagnose, cancel, resume or replay a pending or running job run.
+- [Recover stuck job runs](./RB-18-stuck-job-runs.md): inspect a stuck or held job run and pick the right recovery runbook.
+- [Diagnose and cancel stuck or orphaned runs](./RB-25-orphaned-and-stuck-runs.md): check agent subprocess liveness, read orphan reconciliation and worker exit evidence, and cancel a stuck run.
+- [Resume or replay a stopped run](./RB-26-resume-and-replay-runs.md): resume an interrupted, failed, timed-out, or eligible held run from checkpoints, or replay from step zero.
+- [Requeue a blocked task onto its published candidate](./RB-27-requeue-published-candidate.md): requeue a blocked or review task onto its published pull request after a failure handoff, escalation, or transient lock block.
+- [Repair or rework a published pull request](./RB-28-source-repair-published-pr.md): authorize explicit source repair or bounded rework on an open pull request from a kept inline failure, successful unmerged run, or held run.
+- [Recover a stranded or cancelled source repair](./RB-29-source-repair-recovery.md): reconcile a stranded source-repair reservation and recover a cancelled, superseded, or footprint-held source repair.
+- [Recover tasks held for a red base, provider, or forge](./RB-30-environment-and-provider-holds.md): handle tasks and deliveries held for a red base, provider failure, provider usage limit, or forge push refusal.
+- [Recover tasks held for owner sign-off, blockers, or landing review](./RB-31-operator-decision-holds.md): resolve tasks held for owner sign-off, an implementer-declared blocker, or the landing review gate.
+- [Recover an unwatched, conflicting, or red delivery pull request](./RB-32-unwatched-delivery-prs.md): adopt a dead delivery leaf and repair a conflicting or red pull request no live run is watching.
+- [Settle or merge an orphaned delivery pull request](./RB-33-settle-merged-delivery-prs.md): settle a delivery pull request merged outside Orbit, auto-land a green pull request nobody is left to merge, and settle revoked or recovered claims.
 - [Operate the review gate](./RB-16-review-gate.md): read review verdicts, findings and evidence holds, then decide how to resume a task.
 - [Reclaim kept worktree output](./RB-24-worktree-reclaim.md): free rebuildable output from kept terminal run worktrees.
 

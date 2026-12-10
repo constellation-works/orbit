@@ -251,7 +251,7 @@ operator discovery and governed by the operator capability, like
 Requeuing a blocked task supersedes its recorded escalation and preserves the
 publication its failure handoff made; the next run still re-authenticates that
 publication before adopting it, as described in
-[stuck job runs](../../runbooks/RB-18-stuck-job-runs.md#requeue-a-failure-handoff-task-onto-its-published-candidate).
+[stuck job runs](../../runbooks/RB-27-requeue-published-candidate.md#requeue-a-failure-handoff-task-onto-its-published-candidate).
 
 Current surface addition (2026-11-22): `orbit.task.resume_delivery` is
 advertised through `orbit.task.recover` in the task-repair toolset. Its
