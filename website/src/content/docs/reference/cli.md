@@ -148,7 +148,7 @@ Each `orbit gc` command reports what it would remove; `--confirm` removes it.
 
 | Command | Purpose |
 |---|---|
-| `orbit run cancel <run_id> --confirm` | Cancel a pending, running or retrying run. A cancelled task returns to `backlog` unless you pass `--block`. |
+| `orbit run cancel <run_id> --confirm` | Cancel a pending, running or retrying run. A cancelled task returns to `backlog` unless you pass `--block`, or to `review` if its delivery landed. |
 | `orbit run extend <run_id> --for <duration>` \| `concurrency <run_id> --set <n>` | Lengthen a live drain's window, or change how many tasks it keeps in flight, without restarting it. |
 | `orbit gc worktrees` | Job-run worktrees whose task has settled. `--reclaim` targets only the `worktree.reclaim` paths and keeps the checkout. |
 | `orbit gc tmp` | This checkout's scratch contents (`.orbit/tmp/`), when no job runs are active. |

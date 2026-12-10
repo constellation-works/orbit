@@ -2435,12 +2435,15 @@ reports the transport error); `--force` ends it, and anything undelivered stays
 recorded for the retry below.
 
 For the owner's local drain (`orbit run auto`), cancel still detaches the task
-runs it started, which finish on their own; `--force` cancels them too and
-returns their tasks to `backlog`, preserving their candidates and recording
-the cancellation reason. Use `orbit run cancel <drain-run> --confirm --force
---block` to keep those tasks blocked instead. The MCP forced-stop control
-returns cancelled local tasks to `backlog`. Stops
-are confirmed before each child is finalized. An unconfirmed stop is reported
+runs it started, which finish on their own; `--force` cancels them too. Each
+one takes the default outcome of a direct cancel: its task returns to `backlog`
+with its candidate preserved and the cancellation reason recorded, or moves to
+`review` when its delivery already landed (a local fast-forward, or a merged
+pull request on its delivery branch). Use `orbit run cancel <drain-run> --confirm
+--force --block` to keep those tasks blocked instead, landed or not. The MCP
+forced-stop control applies the same default outcomes. A pull drain's released
+claims return to the owner's backlog through claim release, not the review
+outcome. Stops are confirmed before each child is finalized. An unconfirmed stop is reported
 under `unstopped_children` with the child run ID and reason; the CLI exits 1
 and the dashboard flags the incomplete cancellation. The parent and children
 that were successfully stopped remain reported as cancelled and `forced_runs`
