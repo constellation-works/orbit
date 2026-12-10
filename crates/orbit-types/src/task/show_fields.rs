@@ -192,7 +192,7 @@ pub fn unknown_task_show_field_message(name: &str) -> String {
             "{message}. Read `finding_fingerprint` from the injected task context for an invalid-review-finding task; it is not a projection field."
         ),
         "blocked_reason" => format!(
-            "{message}. `blocked_reason` is not a task projection field; omit it or select a supported projection field."
+            "{message}. `blocked_reason` is not a task projection field; select `history` to read the status-transition note that records why the task was blocked."
         ),
         "related_to" => format!(
             "{message}. `related_to` is a relation type; select `relations` to read task relations."
@@ -203,8 +203,8 @@ pub fn unknown_task_show_field_message(name: &str) -> String {
         "created" => format!(
             "{message}. Use `created_at` for the creation time, `updated_at` for the latest change, or `status` for the current lifecycle state."
         ),
-        "pr_url" => format!(
-            "{message}. `pr_url` is not a projection field; use `pr_status` for the task's pull-request status."
+        "pr_url" | "pr_number" | "pr" => format!(
+            "{message}. `{name}` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first)."
         ),
         "url" => format!(
             "{message}. `url` is not a projection field; it is returned on an unprojected single-task result only when a public URL is configured. Omit `fields` to receive it."

@@ -48,6 +48,33 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
     .expect("seed a task through the task API");
     let id = added["id"].as_str().expect("task id");
 
+    let blocked_note = "Waiting for the owner decision.";
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({
+            "id": id,
+            "status": "blocked",
+            "note": blocked_note,
+            "model": "codex"
+        }),
+    )
+    .expect("block the fixture task with an explanatory status note");
+    let blocked_history = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.show",
+        json!({"id": id, "fields": ["history"], "model": "codex"}),
+    )
+    .expect("read the blocked task history projection");
+    assert!(
+        blocked_history["history"]
+            .as_array()
+            .expect("history projection is an array")
+            .iter()
+            .any(|entry| entry["note"] == blocked_note),
+        "the blocked task history carries its status-transition reason: {blocked_history}"
+    );
+
     let final_validation_error = format!(
         "unknown field selector `final_validation_commands`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. Read `final_validation_commands` only from the injected execution envelope as `task.final_validation_commands`; it is absent when empty and is not an `orbit.task.show` field."
     );
@@ -142,7 +169,19 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         ),
         (
             "blocked_reason",
-            "`blocked_reason` is not a task projection field; omit it or select a supported projection field.",
+            "`blocked_reason` is not a task projection field; select `history` to read the status-transition note that records why the task was blocked.",
+        ),
+        (
+            "pr_url",
+            "`pr_url` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first).",
+        ),
+        (
+            "pr_number",
+            "`pr_number` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first).",
+        ),
+        (
+            "pr",
+            "`pr` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first).",
         ),
         (
             "related_to",
@@ -181,7 +220,19 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         ),
         (
             "pr_url",
-            "`pr_url` is not a projection field; use `pr_status` for the task's pull-request status.",
+            "`pr_url` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first).",
+        ),
+        (
+            "pr_number",
+            "`pr_number` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first).",
+        ),
+        (
+            "pr",
+            "`pr` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first).",
+        ),
+        (
+            "blocked_reason",
+            "`blocked_reason` is not a task projection field; select `history` to read the status-transition note that records why the task was blocked.",
         ),
     ];
     for (selector, recovery) in list_selector_hints {
@@ -204,6 +255,14 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
             "`{selector}` remains outside the projection vocabulary"
         );
     }
+
+    let external_refs = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.show",
+        json!({"id": id, "fields": ["external_refs"], "model": "codex"}),
+    )
+    .expect("external_refs remains an accepted task projection");
+    assert!(external_refs["external_refs"].is_array());
 
     let tasks_before = orbit_core::adapter::tool_execution::run_tool(
         &runtime,

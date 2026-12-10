@@ -81,3 +81,31 @@ fn url_selector_message_explains_unprojected_single_task_result() {
     );
     assert!(!TASK_SHOW_PROJECTION_FIELDS.contains(&"url"));
 }
+
+#[test]
+fn pull_request_selectors_name_external_refs_as_their_source() {
+    for selector in ["pr_url", "pr_number", "pr"] {
+        assert_eq!(
+            unknown_task_show_field_message(selector),
+            format!(
+                "unknown field selector `{selector}`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. `{selector}` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first)."
+            ),
+            "the `{selector}` refusal must direct callers to the PR reference"
+        );
+        assert!(
+            !TASK_SHOW_PROJECTION_FIELDS.contains(&selector),
+            "`{selector}` must stay outside the projection vocabulary"
+        );
+    }
+}
+
+#[test]
+fn blocked_reason_selector_names_history_as_its_source() {
+    assert_eq!(
+        unknown_task_show_field_message("blocked_reason"),
+        format!(
+            "unknown field selector `blocked_reason`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. `blocked_reason` is not a task projection field; select `history` to read the status-transition note that records why the task was blocked."
+        )
+    );
+    assert!(!TASK_SHOW_PROJECTION_FIELDS.contains(&"blocked_reason"));
+}
