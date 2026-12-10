@@ -202,6 +202,20 @@ pub enum WorkspaceDoctorStatus {
     Info,
 }
 
+/// A remediation that is one Orbit call: the command its text names, and
+/// the registered tool and complete input that make the same call. The
+/// dashboard's Doctor page runs it as the operator in place of copying
+/// `command` (operator acts §9, stage 8).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RemediationCall {
+    /// The command exactly as the remediation text quotes it.
+    pub command: String,
+    /// Registered tool name.
+    pub tool: String,
+    /// The tool's complete input.
+    pub input: serde_json::Value,
+}
+
 /// One row of `orbit doctor` output.
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceDoctorResult {
@@ -213,6 +227,11 @@ pub struct WorkspaceDoctorResult {
     pub message: String,
     /// Exact repair command or explicit manual next step for warning/error rows.
     pub remediation: Option<String>,
+    /// The Orbit call the remediation names, when the remediation is that
+    /// one call with its complete input; a remediation that needs judgement,
+    /// a typed value or several commands has none and stays text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call: Option<RemediationCall>,
     /// Wall-clock duration of the probe in milliseconds. Rows from one probe share its duration.
     pub duration_ms: u64,
 }
@@ -236,6 +255,12 @@ impl WorkspaceDoctorResult {
             row.duration_ms = duration_ms;
         }
         rows
+    }
+
+    /// This row with `call`, the one Orbit call its remediation names.
+    pub(super) fn with_call(mut self, call: RemediationCall) -> Self {
+        self.call = Some(call);
+        self
     }
 }
 
@@ -409,8 +434,28 @@ pub(super) fn check(
         status,
         message,
         remediation,
+        call: None,
         duration_ms: 0,
     }
+}
+
+/// `orbit auto-task toggle <name> off` as its call: the checked toggle,
+/// bound to the definition being enabled now.
+pub(super) fn auto_task_off_call(
+    runtime: &crate::runtime::Base,
+    name: &str,
+) -> Option<RemediationCall> {
+    Some(RemediationCall {
+        command: format!("orbit auto-task toggle {name} off"),
+        tool: "orbit.auto_task".to_string(),
+        input: serde_json::json!({
+            "action": "update",
+            "name": name,
+            "enabled": false,
+            "expected_enabled": true,
+            "workspace": runtime.workspace_id().ok()?,
+        }),
+    })
 }
 
 pub(super) fn actionable_check(
@@ -424,6 +469,7 @@ pub(super) fn actionable_check(
         status,
         message,
         remediation: Some(remediation),
+        call: None,
         duration_ms: 0,
     }
 }

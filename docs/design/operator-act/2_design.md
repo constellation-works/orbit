@@ -22,7 +22,7 @@ who may raise one and the build order. It builds on decision requests
 ([human-decision-channel](../human-decision-channel/2_design.md)) and leaves every existing gate
 as it is.
 
-**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), and stage 6's "why stuck" buttons are built ([ORB-34939]); §9 says what stands and where the build stops short of this text. Code and documents were read at
+**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), stage 6's "why stuck" buttons are built ([ORB-34939]), and stage 8's Doctor page buttons are built ([ORB-34940]); §9 says what stands and where the build stops short of this text. Code and documents were read at
 `eb80845ccf` (agent-main, 2026-12-10). Counts come from text searches over non-test Rust and the
 dashboard's JavaScript and are upper bounds within about a tenth. Figures marked as an estimate
 are not measured. §11 lists what was not checked.
@@ -634,7 +634,7 @@ tagged `operator-act`.
 | 5 | **Pre-approved lines.** `[[acts.allow]]`, the word reader and matcher, the run with no shell, `orbit act check`, the settled record | A resident installs a build and tags a release with no press |
 | 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one | `orbit attention` stops being a list of things to type |
 | 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report | Shadow first: what the council would have approved beside what the operator did |
-| 8 | **Landing stops and doctor remediations** gain acts. Landing stops are built ([ORB-34936]) | Two more surfaces stop handing over commands |
+| 8 | **Landing stops and doctor remediations** gain acts. Landing stops are built ([ORB-34936]); doctor remediations that are one call run from the Doctor page ([ORB-34940]) | Two more surfaces stop handing over commands |
 
 **Built.** Stage 1 in core and on the command line ([ORB-34921]): `acts` on an option, the
 `act_request` gate and its `authority` tier, the raise checks, the digest and bindings, the
@@ -676,6 +676,29 @@ the step again and refuses a call other than the shown one with nothing run, the
 once as the operator through the entry an act's apply uses, with no act request. The panel
 shows the tool's answer, or its refusal word for word. A press runs under the serving process's
 identity, as stage 1's presses do.
+
+Stage 8 on the Doctor page ([ORB-34940]): a doctor row whose remediation is one Orbit write
+with complete input carries that call beside its text, as `call` (`command`, `tool`, `input`)
+on the row in `orbit doctor --json` and `GET /api/doctor`. Four checks do today: `review`
+(`orbit config set review.timing off` via `orbit.config.set`, bound to the effective value it
+replaces, or the after-landing consumer's checked toggle off via `orbit.auto_task`; a row naming
+both carries neither), `automation-consumers` (the checked toggle off of the one delivery
+definition this host can never admit), `pull-settlements` (`orbit run auto --stop` via
+`orbit.workflow`) and `store-retention` (the store GC routine's checked toggle via
+`orbit.routine.control`, when the routine exists). Every other remediation stays text: commands
+no tool performs (`orbit doctor --fix-*`, `orbit script grant`, `orbit workspace sync`,
+`orbit clock`, `orbit gc`, the reindexes, `orbit init`, a `--global` config write), commands
+with a placeholder or a reason to write, and rows naming several writes. On the Doctor page the
+call's command has a Run button in place of its copy button. A press reads
+`GET /api/doctor/remediations/{check}`, the §3.1 card of the call the check names now, and shows
+it in the "why stuck" panel's dialog. Confirming posts the shown call to
+`POST /api/doctor/remediations/{check}/run`, a governed dashboard operation
+`doctor.remediation_run` that only the operator session passes. Core runs the check again and
+refuses a call other than the shown one, or a check that names none now, with nothing run; then
+it makes the call once as the operator through the entry an act's apply uses, with no act
+request. The tool's own compare-and-set (`old_value`, `expected_enabled`) refuses a state that
+moved between the check and the call. The row shows the tool's answer, or its refusal word for
+word, and doctor runs again.
 
 **Verification**, through the public runtime interface:
 
@@ -819,6 +842,7 @@ operator sets `machine_approval` to `on`.
 - [ORB-34935] — builds stage 6 data (tool and input on attention writes and `BlockedNextStep`).
 - [ORB-34939] — builds stage 6 buttons on the dashboard's "why stuck" panel.
 - [ORB-34941] — builds stage 6 attention page and buttons on the dashboard.
+- [ORB-34940] — builds stage 8 buttons on the dashboard's Doctor page.
 - [ORB-35161] — asks the operator what an approved act passes as `request_id`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

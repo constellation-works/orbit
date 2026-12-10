@@ -501,21 +501,29 @@ pub(super) fn doctor_check_store_retention(runtime: &Stored) -> WorkspaceDoctorR
         human_bytes(overview.blob_bytes),
     );
     if overview.store.file_bytes > STORE_WARN_BYTES {
-        return actionable_check(
+        if routine.enabled {
+            return actionable_check(
+                CHECK,
+                WorkspaceDoctorStatus::Warning,
+                message,
+                "Review all three GC plans before applying; VACUUM only returns free pages, \
+                 not retained data."
+                    .to_string(),
+            );
+        }
+        let (remediation, call) = store_gc_remediation(runtime.base(), routine.name.as_deref());
+        let row = actionable_check(
             CHECK,
             WorkspaceDoctorStatus::Warning,
             message,
-            if routine.enabled {
-                "Review all three GC plans before applying; VACUUM only returns free pages, \
-                 not retained data."
-                    .to_string()
-            } else {
-                format!(
-                    "{} Review retention effects first; VACUUM only returns free pages, not retained data.",
-                    store_gc_remediation(runtime.base(), routine.name.as_deref())
-                )
-            },
+            format!(
+                "{remediation} Review retention effects first; VACUUM only returns free pages, not retained data."
+            ),
         );
+        return match call {
+            Some(call) => row.with_call(call),
+            None => row,
+        };
     }
     check(CHECK, WorkspaceDoctorStatus::Ok, message)
 }
@@ -565,8 +573,10 @@ fn store_gc_routine(runtime: &Base) -> Result<StoreGcRoutine, OrbitError> {
     Ok(found)
 }
 
-fn store_gc_remediation(runtime: &Base, name: Option<&str>) -> String {
-    let name = name.unwrap_or("store-gc");
+/// The remediation for a disabled store GC routine, and its call when the
+/// routine exists: the toggle its text names, bound to the state observed.
+fn store_gc_remediation(runtime: &Base, found: Option<&str>) -> (String, Option<RemediationCall>) {
+    let name = found.unwrap_or("store-gc");
     let input = serde_json::json!({
         "workspace": runtime.paths().repo_root.display().to_string(),
         "action": "toggle",
@@ -575,9 +585,15 @@ fn store_gc_remediation(runtime: &Base, name: Option<&str>) -> String {
         "enabled": true,
         "target": "job:store_gc_pipeline",
     });
-    format!(
+    let command = format!("orbit tool run orbit.routine.control --input '{input}'");
+    let remediation = format!(
         "If the plans show this workspace needs regular cleanup, set `enabled: true` in \
-         `.orbit/routines/store_gc.yaml` (`{name}`), or run \
-         `orbit tool run orbit.routine.control --input '{input}'`."
-    )
+         `.orbit/routines/store_gc.yaml` (`{name}`), or run `{command}`."
+    );
+    let call = found.map(|_| RemediationCall {
+        command,
+        tool: "orbit.routine.control".to_string(),
+        input,
+    });
+    (remediation, call)
 }

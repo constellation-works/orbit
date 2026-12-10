@@ -25,7 +25,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [GitHub App Auth](./github-app-auth/1_overview.md) | Build slice 2, the GitHub App token: config keys, minting, the token store and refresh | claude |
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
 | [Operations as Data](./operations-as-data/1_overview.md) | Audit friction warnings, then refuse unknown fields: ORB-31428 | claude |
-| [Operator Acts](./operator-act/1_overview.md) | Stage 1 built (ORB-34921 core and command line, ORB-34926 dashboard), stage 6 why-stuck buttons built (ORB-34939); file stage 2. | claude |
+| [Operator Acts](./operator-act/1_overview.md) | Stage 1 built (ORB-34921 core and command line, ORB-34926 dashboard), stage 6 why-stuck buttons built (ORB-34939), stage 8 Doctor page buttons built (ORB-34940); file stage 2. | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |

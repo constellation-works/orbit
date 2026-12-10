@@ -36,6 +36,7 @@ impl Host for NoHost {
             status: WorkspaceDoctorStatus::Skipped,
             message: "no registered hosts".into(),
             remediation: None,
+            call: None,
             duration_ms: 0,
         }
     }

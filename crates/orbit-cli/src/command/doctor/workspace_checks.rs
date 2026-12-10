@@ -61,6 +61,7 @@ impl DoctorCommand {
             "Fix the check above, then rerun `orbit doctor` for the full report."
         };
         let runtime = WorkspaceDoctorResult {
+            call: None,
             duration_ms: 0,
             check_name: "runtime".to_string(),
             status: WorkspaceDoctorStatus::Error,
@@ -115,6 +116,7 @@ impl DoctorCommand {
             unreachable!("a doctor report command answers with its rows")
         };
         let mut results = vec![WorkspaceDoctorResult {
+            call: None,
             duration_ms: 0,
             check_name: "resource-throttle".to_string(),
             status: WorkspaceDoctorStatus::Info,

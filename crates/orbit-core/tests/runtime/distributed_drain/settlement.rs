@@ -272,6 +272,7 @@ fn a_settlement_whose_reply_is_lost_is_redelivered_and_applied_once() {
             .count,
         1
     );
+    assert_doctor_names_the_settle_only_stop(&pair.follower);
     let applied = pair.owner_task(&task);
 
     let redelivered = pair.pass(&drain);
@@ -320,6 +321,48 @@ fn a_settlement_whose_reply_is_lost_is_redelivered_and_applied_once() {
 /// a path the owner's policy protects, until an operator changes that policy.
 const PROTECTED_PATH_WIDENING: &str =
     "footprint widening refused protected path: .orbit/config.toml";
+
+/// While a settlement waits, the doctor's pull-settlements remediation is one
+/// Orbit call, the settle-only stop, and its card admits it as the operator.
+fn assert_doctor_names_the_settle_only_stop(follower: &orbit_core::runtime::OrbitRuntime) {
+    use orbit_core::app::doctor::{Command, Outcome, doctor_report_probes, exec};
+    let env = orbit_common::Env::from_vars(Vec::<(String, String)>::new());
+    let probe = doctor_report_probes()
+        .find(|probe| probe.name == "pull-settlements")
+        .expect("the doctor reports pull settlements");
+    let rows = probe.run(follower, &env, false, &crate::attention_host_health::NoHost);
+    let call = rows[0].call.as_ref().expect("the remediation is one call");
+    assert_eq!(call.command, "orbit run auto --stop");
+    assert!(
+        rows[0]
+            .remediation
+            .as_deref()
+            .is_some_and(|text| text.contains("`orbit run auto --stop`")),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(call.tool, "orbit.workflow");
+    assert_eq!(
+        call.input,
+        serde_json::json!({
+            "action": "auto", "mode": "stop",
+            "workspace": follower.workspace_id().unwrap(),
+        })
+    );
+    let Outcome::Remediation(card) = exec(
+        &orbit_core::composition::core_for_command(follower.clone()),
+        Command::RemediationCard {
+            check: "pull-settlements".into(),
+            env,
+            host: std::sync::Arc::new(crate::attention_host_health::NoHost),
+        },
+    )
+    .unwrap() else {
+        panic!("a remediation card");
+    };
+    assert_eq!(card["input"], call.input);
+    assert_eq!(card["card"]["admission"]["allowed"], true, "{card}");
+}
 
 /// A recovered claim must be refused before observing the obsolete PR head:
 /// otherwise a forge error hides the revocation and every sweep retries it.

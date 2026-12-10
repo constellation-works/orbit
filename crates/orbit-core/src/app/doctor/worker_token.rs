@@ -91,6 +91,7 @@ pub(super) fn worker_token_row(facts: &WorkerTokenFacts) -> WorkspaceDoctorResul
         status,
         message,
         remediation,
+        call: None,
         duration_ms: 0,
     };
     if !facts.macos {

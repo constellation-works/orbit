@@ -340,6 +340,7 @@ fn row(
         status,
         message,
         remediation,
+        call: None,
         duration_ms: 0,
     }
 }

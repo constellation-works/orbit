@@ -945,6 +945,7 @@ fn render_fixture_child() {
         status: if ok { Status::Ok } else { st },
         message: msg.into(),
         remediation: (!ok).then_some(fix).flatten().map(Into::into),
+        call: None,
         duration_ms: 0,
     };
     let entries = vec![

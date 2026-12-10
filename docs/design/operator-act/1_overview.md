@@ -6,14 +6,14 @@ updated_date: 2026-12-10
 last_validated: 2026-12-10
 status: Accepted
 stage: building
-next: "Stage 1 built (ORB-34921 core and command line, ORB-34926 dashboard), stage 6 why-stuck buttons built (ORB-34939); file stage 2."
+next: "Stage 1 built (ORB-34921 core and command line, ORB-34926 dashboard), stage 6 why-stuck buttons built (ORB-34939), stage 8 Doctor page buttons built (ORB-34940); file stage 2."
 feature: operator-act
 doc_role: overview
 type: design
 summary: "A decision option carries an act, a typed Orbit call, a granted script or a free-form command, that one press by the operator executes on the host that owns the request; which approval each kind needs is one table, with machine approval by a council off by default."
 tags: [operator-act, human-decision-channel, operator-attention]
 related_features: [human-decision-channel, operator-attention, resident-consensus, script-steps, operations-as-data, operator-command-form]
-related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789, ORB-34921, ORB-34926, ORB-34939]
+related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789, ORB-34921, ORB-34926, ORB-34939, ORB-34940]
 ---
 
 # Operator Acts — Overview

@@ -35,7 +35,7 @@ pub(super) mod raise;
 mod rendering;
 pub(crate) mod rules;
 
-pub(in crate::app::task) use act::{call_card, operator_session};
+pub(crate) use act::{call_card, checked_write_call, operator_session};
 pub use answering::answer_decision_request_as_human;
 pub(crate) use answering::as_dashboard_press;
 pub(crate) use answering::option_returns_blocked_task_to_backlog;

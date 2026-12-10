@@ -35,8 +35,9 @@ const NO_PREVIEW: &str = "No preview. Orbit shows the call, not its effect.";
 
 /// The session an approved act is called under, and its dry run previewed
 /// under: the operator's, in the workspace that holds the request. A
-/// next-step press on the dashboard runs its call under the same session.
-pub(in crate::app::task) fn operator_session(rt: &Base) -> ToolSessionContext {
+/// next-step or doctor remediation press on the dashboard runs its call
+/// under the same session.
+pub(crate) fn operator_session(rt: &Base) -> ToolSessionContext {
     let mut session = ToolSessionContext {
         workspace_id: rt.workspace_id().ok(),
         ..Default::default()
@@ -133,40 +134,9 @@ fn bind_act(rt: &Host, proposed: &Value) -> Result<DecisionAct, String> {
     if tool == answer_tool {
         return Err(never_an_act());
     }
-    let (operation, call) = registry
-        .resolve_tool_call(&tool, input.clone())
-        .map_err(plain_reason)?;
+    let (operation, call) = checked_write_call(rt, &tool, &input)?;
     if operation == answer_tool {
         return Err(never_an_act());
-    }
-    if !registry.is_active(&operation) {
-        return Err(format!("tool `{tool}` is not registered on this host"));
-    }
-    if registry.execution_kind(&operation) == Some(ToolExecutionKind::ReadOnly) {
-        return Err(format!(
-            "`{tool}` is a read; an act is a write, and a read stays a link or a command"
-        ));
-    }
-    let unknown = registry.check_input(&operation, &call).map_err(|error| {
-        format!(
-            "its input fails `{tool}`'s own validation: {}",
-            plain_reason(error)
-        )
-    })?;
-    if !unknown.is_empty() {
-        return Err(format!(
-            "its input carries {} `{tool}` does not take: {}",
-            if unknown.len() == 1 {
-                "a field"
-            } else {
-                "fields"
-            },
-            unknown
-                .iter()
-                .map(|field| format!("`{field}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
     }
     if let Some(workspace) = call
         .get("workspace")
@@ -207,6 +177,51 @@ fn bind_act(rt: &Host, proposed: &Value) -> Result<DecisionAct, String> {
         reason,
         bindings,
     }))
+}
+
+/// The operation and resolved input of a call of `tool` with `input`, when
+/// it is one this host can make as written: an active registered write whose
+/// input passes the operation's own validation, unknown fields included. An
+/// act's raise and a doctor remediation's press both check a call with it.
+pub(crate) fn checked_write_call(
+    rt: &Host,
+    tool: &str,
+    input: &Value,
+) -> Result<(String, Value), String> {
+    let registry = rt.tool_registry();
+    let (operation, call) = registry
+        .resolve_tool_call(tool, input.clone())
+        .map_err(plain_reason)?;
+    if !registry.is_active(&operation) {
+        return Err(format!("tool `{tool}` is not registered on this host"));
+    }
+    if registry.execution_kind(&operation) == Some(ToolExecutionKind::ReadOnly) {
+        return Err(format!(
+            "`{tool}` is a read; an act is a write, and a read stays a link or a command"
+        ));
+    }
+    let unknown = registry.check_input(&operation, &call).map_err(|error| {
+        format!(
+            "its input fails `{tool}`'s own validation: {}",
+            plain_reason(error)
+        )
+    })?;
+    if !unknown.is_empty() {
+        return Err(format!(
+            "its input carries {} `{tool}` does not take: {}",
+            if unknown.len() == 1 {
+                "a field"
+            } else {
+                "fields"
+            },
+            unknown
+                .iter()
+                .map(|field| format!("`{field}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    Ok((operation, call))
 }
 
 /// Why a check refused, without the error kind's own prefix: the raise's
@@ -359,9 +374,10 @@ pub(super) fn attach_act_cards(
 }
 
 /// Orbit's own account of one call of `tool` with `input`, given what a dry
-/// run of it found (operator acts §3.1). An act request's card and a
-/// next-step press's card are both this.
-pub(in crate::app::task) fn call_card(
+/// run of it found (operator acts §3.1). An act request's card, a
+/// next-step press's card and a doctor remediation press's card are all
+/// this.
+pub(crate) fn call_card(
     rt: &Host,
     tool: &str,
     input: &Value,

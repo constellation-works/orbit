@@ -128,6 +128,7 @@ pub(super) fn plugin_enablement_row_for(global_root: &std::path::Path) -> Worksp
                 misplaced.host
             ),
             remediation: Some(orbit_config::global_plugin_enablement_fix(&misplaced.path)),
+            call: None,
             duration_ms: 0,
         },
         Ok(None) => WorkspaceDoctorResult {
@@ -135,6 +136,7 @@ pub(super) fn plugin_enablement_row_for(global_root: &std::path::Path) -> Worksp
             status: WorkspaceDoctorStatus::Ok,
             message: "no [plugin_enablement] table in the host config".into(),
             remediation: None,
+            call: None,
             duration_ms: 0,
         },
         Err(error) => WorkspaceDoctorResult {
@@ -144,6 +146,7 @@ pub(super) fn plugin_enablement_row_for(global_root: &std::path::Path) -> Worksp
             remediation: Some(
                 "Fix the host config file named above, then rerun `orbit doctor`.".into(),
             ),
+            call: None,
             duration_ms: 0,
         },
     }
@@ -181,6 +184,7 @@ fn build_row() -> WorkspaceDoctorResult {
         status: WorkspaceDoctorStatus::Info,
         message,
         remediation: remediation.map(str::to_string),
+        call: None,
         duration_ms: 0,
     }
 }
@@ -208,6 +212,7 @@ fn host_labels_row(runtime: &Base) -> WorkspaceDoctorResult {
              this host has."
                 .to_string()
         }),
+        call: None,
         duration_ms: 0,
     }
 }
@@ -218,7 +223,9 @@ fn build_budget_rows(runtime: &crate::runtime::Host) -> Vec<WorkspaceDoctorResul
             check_name: "build-budget".into(),
             status: WorkspaceDoctorStatus::Ok,
             message: "No running drain exceeds host build slots.".into(),
-            remediation: None, duration_ms: 0,
+            remediation: None,
+            call: None,
+            duration_ms: 0,
         }],
         Ok(warnings) => warnings.into_iter().map(|warning| WorkspaceDoctorResult {
             check_name: "build-budget".into(),
@@ -234,6 +241,7 @@ fn build_budget_rows(runtime: &crate::runtime::Host) -> Vec<WorkspaceDoctorResul
                     .as_str()
                     .unwrap_or("~/.orbit/cache/build-budget/slots")
             )),
+            call: None,
             duration_ms: 0,
         }).collect(),
         Err(error) => vec![WorkspaceDoctorResult {
@@ -244,6 +252,7 @@ fn build_budget_rows(runtime: &crate::runtime::Host) -> Vec<WorkspaceDoctorResul
                 "Check ORBIT_BUILD_SLOTS and ~/.orbit/cache/build-budget/slots, then rerun orbit doctor."
                     .into(),
             ),
+            call: None,
             duration_ms: 0,
         }],
     }
@@ -325,7 +334,7 @@ pub fn run_doctor_report(
 
 /// One row as `orbit doctor --json` and the dashboard's `/api/doctor` emit it.
 pub fn doctor_row_json(row: &WorkspaceDoctorResult) -> Value {
-    json!({
+    let mut shown = json!({
         "check": row.check_name,
         "duration_ms": row.duration_ms,
         "status": match row.status {
@@ -337,7 +346,11 @@ pub fn doctor_row_json(row: &WorkspaceDoctorResult) -> Value {
         },
         "message": row.message,
         "remediation": row.remediation,
-    })
+    });
+    if let Some(call) = &row.call {
+        shown["call"] = json!(call);
+    }
+    shown
 }
 
 /// Check only crews that normal workflow routing can select. A disabled crew
@@ -360,6 +373,7 @@ fn routed_provider_rows(runtime: &Stored, env: &Env) -> Vec<WorkspaceDoctorResul
                 remediation: Some(
                     "Repair the config reported by `orbit doctor`, then rerun it.".to_string(),
                 ),
+                call: None,
                 duration_ms: 0,
             }];
         }
@@ -375,6 +389,7 @@ fn routed_provider_rows(runtime: &Stored, env: &Env) -> Vec<WorkspaceDoctorResul
                 remediation: Some(
                     "Repair the config reported by `orbit doctor`, then rerun it.".to_string(),
                 ),
+                call: None,
                 duration_ms: 0,
             }];
         }
@@ -388,6 +403,7 @@ fn routed_provider_rows(runtime: &Stored, env: &Env) -> Vec<WorkspaceDoctorResul
                 status: WorkspaceDoctorStatus::Error,
                 message: format!("routed crew '{name}' is not configured"),
                 remediation: Some(format!("Define crew '{name}' in config.toml or change workflow routing.")),
+                call: None,
                 duration_ms: 0,
             };
         };
@@ -400,6 +416,7 @@ fn routed_provider_rows(runtime: &Stored, env: &Env) -> Vec<WorkspaceDoctorResul
                 status: WorkspaceDoctorStatus::Skipped,
                 message: format!("crew '{name}' uses provider '{provider}', which is unsupported on this OS"),
                 remediation: None,
+                call: None,
                 duration_ms: 0,
             },
             Ok(Some(def)) => match def.command.as_deref() {
@@ -409,6 +426,7 @@ fn routed_provider_rows(runtime: &Stored, env: &Env) -> Vec<WorkspaceDoctorResul
                         status: WorkspaceDoctorStatus::Ok,
                         message: format!("crew '{name}' uses provider '{provider}'; CLI '{}' found at {} (authentication not checked)", program, path.display()),
                         remediation: None,
+                        call: None,
                         duration_ms: 0,
                     },
                     None => WorkspaceDoctorResult {
@@ -416,6 +434,7 @@ fn routed_provider_rows(runtime: &Stored, env: &Env) -> Vec<WorkspaceDoctorResul
                         status: WorkspaceDoctorStatus::Error,
                         message: format!("crew '{name}' uses provider '{provider}'; CLI '{program}' was not found"),
                         remediation: Some(format!("Install the '{program}' CLI or change crew '{name}' to an available provider.")),
+                        call: None,
                         duration_ms: 0,
                     },
                 },
@@ -424,6 +443,7 @@ fn routed_provider_rows(runtime: &Stored, env: &Env) -> Vec<WorkspaceDoctorResul
                     status: WorkspaceDoctorStatus::Skipped,
                     message: format!("crew '{name}' uses provider '{provider}', which has no CLI command"),
                     remediation: None,
+                    call: None,
                     duration_ms: 0,
                 },
             },
@@ -432,6 +452,7 @@ fn routed_provider_rows(runtime: &Stored, env: &Env) -> Vec<WorkspaceDoctorResul
                 status: WorkspaceDoctorStatus::Error,
                 message: format!("crew '{name}' uses provider '{provider}', but no executor definition exists"),
                 remediation: Some(format!("Restore the '{provider}' executor definition or change crew '{name}'.")),
+                call: None,
                 duration_ms: 0,
             },
             Err(error) => WorkspaceDoctorResult {
@@ -439,6 +460,7 @@ fn routed_provider_rows(runtime: &Stored, env: &Env) -> Vec<WorkspaceDoctorResul
                 status: WorkspaceDoctorStatus::Error,
                 message: format!("cannot inspect provider '{provider}' for crew '{name}': {error}"),
                 remediation: Some("Repair executor storage, then rerun `orbit doctor`.".to_string()),
+                call: None,
                 duration_ms: 0,
             },
         }
@@ -514,6 +536,7 @@ fn provider_auth_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
                 status: WorkspaceDoctorStatus::Warning,
                 message: exclusion.describe(),
                 remediation: Some(exclusion.relogin_hint),
+                call: None,
                 duration_ms: 0,
             })
             .collect(),
@@ -522,6 +545,7 @@ fn provider_auth_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
             status: WorkspaceDoctorStatus::Warning,
             message: format!("could not inspect active drain authentication exclusions: {error}"),
             remediation: Some("Inspect the drain with `orbit run show`.".into()),
+            call: None,
             duration_ms: 0,
         }],
     }
@@ -556,6 +580,7 @@ pub(super) fn provider_limit_findings(
             status,
             message,
             remediation: remediation.map(ToString::to_string),
+            call: None,
             duration_ms: 0,
         }
     };
@@ -705,6 +730,7 @@ fn mcp_registration_row(
             status: WorkspaceDoctorStatus::Warning,
             message: "no Orbit MCP client registration found for this workspace".to_string(),
             remediation: Some("Run `orbit mcp init --auto` in this workspace, or configure a client with `orbit mcp init --client <client>`.".to_string()),
+            call: None,
             duration_ms: 0,
         }
     } else {
@@ -716,6 +742,7 @@ fn mcp_registration_row(
                 clients.join(", ")
             ),
             remediation: None,
+            call: None,
             duration_ms: 0,
         }
     }
@@ -746,6 +773,7 @@ fn clock_unit_row(global_root: &std::path::Path) -> WorkspaceDoctorResult {
                 "Fix the home-directory or unit-file error named above, then rerun `orbit doctor`."
                     .to_string(),
             ),
+            call: None,
             duration_ms: 0,
         },
     }
@@ -872,6 +900,7 @@ fn clock_unit_row_from_inspection(
         status,
         message: inspection.doctor_message(),
         remediation: inspection.doctor_remediation(),
+        call: None,
         duration_ms: 0,
     }
 }

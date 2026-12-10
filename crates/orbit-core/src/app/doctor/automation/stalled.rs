@@ -254,10 +254,22 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
         }
     }
 
-    actionable_check(
+    // Only a lone definition this host cannot admit leaves one call to make:
+    // every other finding names a write that needs a reason or a choice.
+    let call = match unadmittable.as_slice() {
+        [only] if stalled.is_empty() && unresolvable.is_empty() && wedged.is_empty() => {
+            auto_task_off_call(runtime.base(), &only.definition)
+        }
+        _ => None,
+    };
+    let row = actionable_check(
         "automation-consumers",
         WorkspaceDoctorStatus::Warning,
         segments.join("; "),
         remediation.join(" "),
-    )
+    );
+    match call {
+        Some(call) => row.with_call(call),
+        None => row,
+    }
 }

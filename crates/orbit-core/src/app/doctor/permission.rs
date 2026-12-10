@@ -40,6 +40,7 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
                         "Fix the directory access error named above, then rerun `orbit doctor`."
                             .to_string(),
                     ),
+                    call: None,
                     duration_ms: 0,
                 },
             };
@@ -49,6 +50,7 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
                 status: WorkspaceDoctorStatus::Ok,
                 message: "all Orbit state directories deny group/world write access".to_string(),
                 remediation: None,
+                call: None,
                 duration_ms: 0,
             };
         }
@@ -67,6 +69,7 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
                 "Run `orbit doctor --fix-state-directory-permissions` to restrict writable Orbit state directories to owner-only access, excluding run worktrees and target trees, then rerun `orbit doctor`."
                     .to_string(),
             ),
+            call: None,
             duration_ms: 0,
         }
     }
@@ -74,6 +77,7 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
     {
         let _ = runtime;
         WorkspaceDoctorResult {
+            call: None,
             duration_ms: 0,
             check_name: "state-directory-permissions".to_string(),
             status: WorkspaceDoctorStatus::Skipped,
