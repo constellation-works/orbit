@@ -45,6 +45,8 @@ enum Behaviour {
 struct Fleet {
     behaviours: Arc<Mutex<HashMap<String, Behaviour>>>,
     hops: Arc<Mutex<Vec<(String, Value)>>>,
+    /// Machines whose routed session was dropped, in order: a hop is over.
+    closed: Arc<Mutex<Vec<String>>>,
     /// An SSH-only probe: it has no route to the implicit local destination.
     ssh_only: bool,
 }
@@ -86,6 +88,7 @@ impl DestinationProbe for Fleet {
                 machine_id: destination.machine_id.clone(),
                 behaviour,
                 hops: Arc::clone(&self.hops),
+                closed: Arc::clone(&self.closed),
             })),
         }
     }
@@ -95,6 +98,13 @@ struct Route {
     machine_id: String,
     behaviour: Behaviour,
     hops: Arc<Mutex<Vec<(String, Value)>>>,
+    closed: Arc<Mutex<Vec<String>>>,
+}
+
+impl Drop for Route {
+    fn drop(&mut self) {
+        self.closed.lock().unwrap().push(self.machine_id.clone());
+    }
 }
 
 impl RoutedSession for Route {
@@ -416,6 +426,60 @@ fn a_host_past_the_budget_keeps_the_workspaces_it_delivered() {
     assert!(
         message.contains("read 1 of 3 workspaces, not ws_alpha, ws_beta"),
         "the unread workspaces are named: {message}"
+    );
+}
+
+/// The hop of a host that stalls after its first workspace stops at the
+/// deadline: once the stalled read returns to a caller that is gone, the
+/// remaining workspaces are not read.
+#[test]
+fn a_hop_past_the_deadline_reads_no_further_workspaces() {
+    let fleet = Fleet::default();
+    fleet.set(FOLLOWER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
+    let delivered = item("pilot_warning", OWNER_MACHINE, "ORB-1", "fp_1");
+    fleet.set(
+        OWNER_MACHINE,
+        Behaviour::StallsAfterFirst(candidate_read(vec![delivered]), Duration::from_millis(1200)),
+    );
+
+    let started = Instant::now();
+    attention(&mux(&fleet, Duration::from_millis(300)), json!({}));
+    assert!(
+        started.elapsed() < Duration::from_millis(1100),
+        "the call outlived the stalled read: {:?}",
+        started.elapsed()
+    );
+
+    // Wait for the owner's hop to end (its session drops), then see what it read.
+    let waited = Instant::now();
+    while !fleet
+        .closed
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|m| m == OWNER_MACHINE)
+    {
+        assert!(
+            waited.elapsed() < Duration::from_secs(10),
+            "the owner's hop never ended"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let read: Vec<Value> = fleet
+        .hops
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(machine, _)| machine == OWNER_MACHINE)
+        .map(|(_, hop)| hop["workspace"].clone())
+        .collect();
+    assert_eq!(
+        read,
+        [
+            json!([STALLING_WORKSPACES[0]]),
+            json!([STALLING_WORKSPACES[1]])
+        ],
+        "a workspace was read after the call returned"
     );
 }
 
