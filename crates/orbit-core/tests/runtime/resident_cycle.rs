@@ -6,6 +6,7 @@
 //! synthesized `incomplete` checkpoint and its recovery never repeats an
 //! action the dead cycle completed.
 
+mod accept_shortfall;
 mod answer_triage;
 mod assignment_lifecycle;
 mod attention_read;

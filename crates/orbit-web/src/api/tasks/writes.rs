@@ -338,6 +338,7 @@ pub(in crate::api) async fn update_task_action(
         trusted_artifact_origin: None,
         discard_candidate: false,
         finding_acceptance: None,
+        shortfall_acceptance: None,
         allow_drop_system_tags: body.allow_drop_system_tags,
         not_before,
     };

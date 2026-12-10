@@ -28,7 +28,8 @@ friction between workspaces stays with the operator and the curation pass.
 | `dispatch` | Start a leaf run with `orbit.workflow` action `ship`; move work to `in-progress` |
 | `promote` | Move an ordinary proposal to `backlog` or file a task directly in `backlog` |
 | `promote_held` | Move an eligible `no-auto-approve` proposal to `backlog` with `orbit.task.update` and `status: "backlog"` |
-| `merge` | Land a reviewed delivery with `orbit.workflow` action `land`; move a task with no open pull request to `done` |
+| `merge` | Land a reviewed delivery with `orbit.workflow` action `land`; move a task with no open pull request to `done`, unless completion holds it in review on its implementer's unmet-criteria report |
+| `accept_shortfall` | Complete a landed `review` task held on partly met criteria with `orbit.task.update`, `status: "done"` and `accept_shortfall` (see below) |
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
 | `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task or a review task whose pull request conflicts with its base; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead; read the mandate's own workspace's claims with `orbit.drain.claims` and recover an abandoned claim with `orbit.task.recover` action `recover_claim` (see below) |
 | `answer_triage` | Answer a final-recovery `block_triage` request with `orbit.decision.answer` (`id`, the recommended answer, optional `note`). Refused as `resident_answer_refused` if it has no answers, the request or any answer has risk outside routine or reversible, it asks for a human action, an answer archives, rejects or lands the task, or the chosen answer is not recommended; those stay with the operator. |
@@ -38,6 +39,18 @@ friction between workspaces stays with the operator and the curation pass.
 | (none yet) | `plugin_upgrade` maps to no tool yet; never improvise an install |
 
 A brief entry addressed to your seat with a `term` is a leader request. Open the relevant records and call `orbit.decision.answer` with its `id`, `answer` (`approve` or `decline`), `term`, and `checked` as an array of `{id, confirmed}` records. In shadow the verdict leaves settlement to the operator. A requester can send a peer decline to the operator with `answer: "appeal"`.
+
+To accept a shortfall, pass one `accept_shortfall` entry per held criterion:
+`{"criterion": n, "reason": "…", "follow_up": "<task ID>"}`, or `"follow_up": "none"`
+with a `follow_up_reason`.
+
+Orbit refuses it as `resident_right_refused`, naming
+the condition, unless the task is in `review`, its delivery has landed, every
+held criterion is partial, each is accepted once with a reason, each follow-up
+task exists, the task carries none of `no-auto-approve`, `breaking-change`,
+`security` and `design`, and your grant covers its workspace. An unmet
+criterion stays with the operator. The history records each acceptance with
+your action key.
 
 Held promotion requires a bug, refactor or chore with a current task-pilot
 assessment free of holds and warnings. The `breaking-change`, `design` and

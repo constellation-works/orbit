@@ -9,8 +9,12 @@ use super::consensus_hold::ConsensusHold;
 use super::grant::apply_resident_grant_answer;
 use super::guard::{ResidentActionTicket, resident_task_update_audit};
 use super::read::check_resident_mandate;
+use super::shortfall::resident_task_done_audit;
 use crate::OrbitRuntime;
-use crate::app::task::{ResidentMandateAttachment, TaskResidentPort, TaskResidentTicket};
+use crate::app::task::{
+    ResidentMandateAttachment, ShortfallAcceptanceRecord, TaskResidentPort, TaskResidentTicket,
+};
+use crate::runtime::Stored;
 
 /// Binds task's resident policy to the current workspace runtime.
 pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
@@ -104,6 +108,10 @@ impl TaskResidentPort for TaskPort<'_> {
         super::seat::ResidentSeats(self.0).ensure_stored_seat_mandate_allowed(task_id)
     }
 
+    fn landed_task_commit(&self, task_id: &str) -> Option<String> {
+        crate::unit::sweep_filing::landed_task_commit(self.0, task_id)
+    }
+
     fn apply_task_mandate_attachment(
         &self,
         task_id: &str,
@@ -125,5 +133,15 @@ impl TaskResidentTicket for ResidentActionTicket {
         assess_held: &dyn Fn(&Task) -> Result<String, OrbitError>,
     ) -> Result<Option<String>, OrbitError> {
         resident_task_update_audit(self, task, status, tags, assess_held)
+    }
+
+    fn task_done_audit(
+        &self,
+        rt: &Stored,
+        task: &Task,
+        accept_shortfall: Option<&serde_json::Value>,
+        landed_commit: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Option<ShortfallAcceptanceRecord>, OrbitError> {
+        resident_task_done_audit(self, rt, task, accept_shortfall, landed_commit)
     }
 }

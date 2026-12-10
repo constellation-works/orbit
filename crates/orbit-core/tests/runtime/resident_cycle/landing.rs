@@ -22,7 +22,7 @@ const BOT: &str = "orbit-bot";
 
 const HEAD: &str = "0dbd8e2000000000000000000000000000000000";
 
-const MERGE_COMMIT: &str = "03f7af7d6a1b2c3d4e5f60718293a4b5c6d7e8f9";
+pub(super) const MERGE_COMMIT: &str = "03f7af7d6a1b2c3d4e5f60718293a4b5c6d7e8f9";
 
 const PR: u64 = 205;
 
@@ -45,7 +45,7 @@ struct ForgeState {
 }
 
 #[derive(Default)]
-struct LandingForge(Mutex<ForgeState>);
+pub(super) struct LandingForge(Mutex<ForgeState>);
 
 impl LandingForge {
     fn delivery(number: u64, task: &str) -> ForgePullRequest {
@@ -170,7 +170,11 @@ impl TaskPrForge for LandingForge {
 
 /// A cycle fixture on `forge`, with a live cycle holding `rights`. Returns the
 /// assignment and the cycle's run.
-fn live_cycle(fx: &mut Fixture, forge: &Arc<LandingForge>, rights: &[&str]) -> (String, String) {
+pub(super) fn live_cycle(
+    fx: &mut Fixture,
+    forge: &Arc<LandingForge>,
+    rights: &[&str],
+) -> (String, String) {
     fx.runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge.clone());
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
@@ -183,7 +187,7 @@ fn live_cycle(fx: &mut Fixture, forge: &Arc<LandingForge>, rights: &[&str]) -> (
 }
 
 /// A delivered task in review, with `prs` recorded the way delivery records them.
-fn review_task(fx: &Fixture, prs: &[u64]) -> String {
+pub(super) fn review_task(fx: &Fixture, prs: &[u64]) -> String {
     task::add_task(
         &fx.runtime,
         TaskAddParams {
@@ -232,7 +236,7 @@ fn landing_reply(fx: &Fixture, task: &str) -> Result<Value, OrbitError> {
     .map(|outcome| outcome.value)
 }
 
-fn mark_done(fx: &Fixture, task: &str) -> Result<Value, String> {
+pub(super) fn mark_done(fx: &Fixture, task: &str) -> Result<Value, String> {
     call(
         &fx.runtime,
         "orbit.task.update",
@@ -241,12 +245,12 @@ fn mark_done(fx: &Fixture, task: &str) -> Result<Value, String> {
     )
 }
 
-fn status(fx: &Fixture, task: &str) -> TaskStatus {
+pub(super) fn status(fx: &Fixture, task: &str) -> TaskStatus {
     task::get_task(fx.runtime.stored(), task).unwrap().status
 }
 
 /// The ledger rows the cycle recorded for `tool`, latest state per key.
-fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow> {
+pub(super) fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
     for row in task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()

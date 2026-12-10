@@ -9,7 +9,8 @@ use orbit_types::task::{
     TaskHistoryEntry, TaskStatus, canonical_artifact_path, granted_tools_change_note,
 };
 use orbit_types::workflow::{
-    RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED,
+    RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, SHORTFALL_ACCEPTED_EVENT, SOURCE_REPAIR_KEY,
+    SOURCE_REPAIR_LINKED,
 };
 use serde_json::Value;
 
@@ -548,6 +549,18 @@ pub(super) fn update_task_locked(
                 chrono::Utc::now(),
                 effective_label.clone(),
                 FINDING_ACCEPTANCE_EVENT,
+            )
+            .with_note(Some(note)),
+        );
+    }
+    if let Some(note) = params.shortfall_acceptance.clone() {
+        // A resident's waiver of partly met criteria, in the same commit as
+        // the move to `done` it permits.
+        append_history.push(
+            TaskHistoryEntry::new(
+                chrono::Utc::now(),
+                effective_label.clone(),
+                SHORTFALL_ACCEPTED_EVENT,
             )
             .with_note(Some(note)),
         );

@@ -2,17 +2,17 @@
 title: Resident Orchestrator — Decisions
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 last_validated: 2026-11-27
 status: Draft
 feature: resident-orchestrator
 doc_role: decisions
 type: design
-summary: "Why the rewrite owns coordination only, rides the clock, keeps loops out of chats and consoles, gates widening on the human, trusts only Orbit state, keeps evolution apart from friction, lets `dispatch` re-pilot and requeue, lets live cycles read drain status, lets cycles update friction without a right or re-homing, lets `refresh` merge base into a delivery PR without re-review, bounds review-only recovery under `recover`, and lets `recover` free an abandoned drain claim"
+summary: "Why the rewrite owns coordination only, rides the clock, keeps loops out of chats and consoles, gates widening on the human, trusts only Orbit state, keeps evolution apart from friction, lets `dispatch` re-pilot and requeue, lets live cycles read drain status, lets cycles update friction without a right or re-homing, lets `refresh` merge base into a delivery PR without re-review, bounds review-only recovery under `recover`, lets `recover` free an abandoned drain claim, and lets `accept_shortfall` complete a landed task held on partial criteria"
 tags: [resident-orchestrator]
 paths: ["crates/orbit-core/src/app/resident/**", "crates/orbit-core/assets/jobs/**"]
 related_features: [distributed-drain, routines, activity-job, human-decision-channel, fleet-notices]
-related_artifacts: [ORB-21229, ORB-12488, ORB-10815, ORB-10776, ORB-26832, ORB-26833, ORB-26834, ORB-30761]
+related_artifacts: [ORB-21229, ORB-12488, ORB-10815, ORB-10776, ORB-26832, ORB-26833, ORB-26834, ORB-30761, ORB-34717]
 ---
 
 # Resident Orchestrator — Decisions
@@ -655,6 +655,50 @@ a request when the repair fails.
   A red pull request from a delivery that stopped at `review` raises no request and is not
   counted.
 
+## A resident may accept a partial shortfall on a landed task
+
+**Recorded:** 2026-12-10 · [ORB-34717] · approved by the operator
+
+**Code anchors:** `crates/orbit-core/src/app/resident/shortfall.rs::resident_task_done_audit`, `crates/orbit-types/src/workflow/unmet_criteria.rs::ShortfallAcceptance`
+
+**Principles:** CP-9 over CP-1: a landed task waiting hours on a person for a recorded partial is the bounded case a resident may settle, and the reason and follow-up it must record keep the waiver honest. CP-1: an unmet criterion, a task not landed and an excluded tag stay with the operator.
+
+### Context
+
+When an implementer reports a criterion unmet or partial, completion holds the task in `review`
+for a person to accept the shortfall. On 2026-12-09 six merged tasks sat held for six to
+seventeen hours until a captain completed them. Their work had landed; only the recorded
+acceptance was missing. A resident holding `merge` could also move such a task to `done`, which
+waived the held criteria without recording why. The
+[decision-routing spec](../human-decision-channel/specs/decision-routing.md) keeps waiving an
+acceptance criterion `operator_only`.
+
+The operator approved the right on 2026-12-10, and its carve-out from the operator-only waiver
+([ORB-34679]).
+
+### Decision
+
+A new right, `accept_shortfall`, lets a cycle complete a task held in review on its
+implementer's report, through `orbit.task.update` with `status: "done"` and one
+`accept_shortfall` entry per held criterion: the criterion, a reason, and a follow-up task or
+`none` with a reason. Core admits it only when every held criterion is partial, the task's
+delivery has landed, the task carries none of `no-auto-approve`, `breaking-change`, `security`
+or `design`, and the cycle's grant covers the task's workspace. The reasons, follow-ups and the
+cycle's ledger key are written to the task's history in the same update that completes it.
+
+The carve-out is exactly this wide. An unmet criterion stays with the operator. Anything wider
+goes back to the operator. `merge` no longer completes a held task: that call is refused and names
+`accept_shortfall`.
+
+### Consequences
+
+- A landed task held on partial criteria completes within a cycle, and the history shows who
+  accepted each shortfall, why, and what follows it.
+- Cost: a resident's acceptance replaces a person's judgment on a partial. The follow-up it
+  names, or its reason for none, is the only check, read after the fact.
+- Cost: a cycle holding `merge` without `accept_shortfall` can no longer complete a held task,
+  so an operator whose mandate relied on that must grant the new right.
+
 ## Task References
 
 - [ORB-21229] — rewrote the resident-orchestrator design and recorded these decisions
@@ -667,6 +711,8 @@ a request when the repair fails.
 - [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery
 - [ORB-29981] — let `recover` repair a review delivery whose pull request conflicts with its base
 - [ORB-30761] — let `recover` read the claim inspection and free an abandoned drain claim
+- [ORB-34717] — add the `accept_shortfall` right to complete a landed task held on partial criteria
+- [ORB-34679] — records the operator's approval of the `accept_shortfall` carve-out
 - [ORB-34192] — proposed letting `recover` repair a review delivery whose required checks fail; set aside by the operator
 - [ORB-27598] — add the `promote_held` right for eligible `no-auto-approve` proposals with a clean pilot
 - [ORB-25951] — on-call whose chief ruling delegated and conditioned that change

@@ -2355,7 +2355,8 @@
           "answer_triage",
           "jobs",
           "config",
-          "auto_task"
+          "auto_task",
+          "accept_shortfall"
         ]
       },
       {
@@ -2380,7 +2381,8 @@
           "answer_triage",
           "jobs",
           "config",
-          "auto_task"
+          "auto_task",
+          "accept_shortfall"
         ]
       },
       {
@@ -3723,6 +3725,12 @@
         "required": false
       },
       {
+        "name": "accept_shortfall",
+        "description": "Resident: accept partial criteria.",
+        "param_type": "object_array",
+        "required": false
+      },
+      {
         "name": "tags",
         "description": "New tags.",
         "param_type": "string_list",
@@ -3754,7 +3762,7 @@
       },
       {
         "name": "allow_drop_system_tags",
-        "description": "Allow dropping system tags.",
+        "description": "Drop system tags.",
         "param_type": "boolean",
         "required": false
       },
@@ -3783,7 +3791,7 @@
       },
       {
         "name": "note",
-        "description": "Status transition note.",
+        "description": "Status note.",
         "param_type": "string",
         "required": false
       },
@@ -3825,25 +3833,25 @@
       },
       {
         "name": "source_task_id",
-        "description": "Source bug ID (empty clears).",
+        "description": "Source bug ID.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "planned_by",
-        "description": "Planner (empty clears).",
+        "description": "Planner.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "implemented_by",
-        "description": "Implementer (empty clears).",
+        "description": "Implementer.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "execution_summary",
-        "description": "Summary (empty clears).",
+        "description": "Summary.",
         "param_type": "string",
         "required": false
       },
@@ -3855,13 +3863,13 @@
       },
       {
         "name": "pr_status",
-        "description": "PR status (empty clears).",
+        "description": "PR status.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "job_run_id",
-        "description": "Job run ID (empty clears).",
+        "description": "Job run ID.",
         "param_type": "string",
         "required": false
       },
@@ -3873,7 +3881,7 @@
       },
       {
         "name": "orchestrator",
-        "description": "Orchestrator (empty clears).",
+        "description": "Orchestrator.",
         "param_type": "string",
         "required": false
       },
@@ -3890,7 +3898,7 @@
       },
       {
         "name": "context_files",
-        "description": "Selectors (replaces list; empty clears).",
+        "description": "Selectors (replaces; empty clears).",
         "param_type": "string_list",
         "required": false
       },

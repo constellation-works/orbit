@@ -8,8 +8,8 @@ status: Draft
 feature: resident-orchestrator
 tags: [resident-orchestrator, spec, security]
 related_features: [resident-orchestrator, human-decision-channel, granted-tools]
-related_artifacts: [ORB-21229, ORB-21242, ORB-26832, ORB-26833, ORB-26834, ORB-30761]
-last_updated: 2026-12-04
+related_artifacts: [ORB-21229, ORB-21242, ORB-26832, ORB-26833, ORB-26834, ORB-30761, ORB-34717]
+last_updated: 2026-12-10
 ---
 
 # Spec: Mandate and authority
@@ -101,7 +101,10 @@ the history is already the task's append-only audit trail. Folded, it reads:
 ```
 
 Rights include `dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`,
-`recover`, `promote_held`, `answer_triage`, `jobs`, `config` and `auto_task`. Unknown rights are refused.
+`recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task` and `accept_shortfall`.
+Unknown rights are refused. A right is stored by name in the authority record, so a binary older
+than the right reads a mandate that holds it as an unknown right and refuses it; adding a right is
+additive, not a breaking change, and a mandate without it reads the same on either binary.
 Releases, tags, publishing, host changes and secrets are not rights; they are not grantable to a
 resident in v1. Configuration edits are grantable only as `config`: one key at a time, never a key
 on the floor.
@@ -114,7 +117,8 @@ on the floor.
 | `dispatch` | `orbit.run.ship`, `orbit.task.recover` action `requeue`/`repilot`, drain pull and claim bind/settle, `orbit.task.update` to `in-progress` |
 | `promote` | `orbit.task.update` to `backlog` for ordinary proposals and other backlog moves, `orbit.task.add` filed `backlog` |
 | `promote_held` | `orbit.task.update` to `backlog` for eligible `no-auto-approve` proposals with a current clean pilot |
-| `merge` | `orbit.workflow` action `land`, `orbit.task.update` to `done` (refused while the task has an open pull request) |
+| `merge` | `orbit.workflow` action `land`, `orbit.task.update` to `done` (refused while the task has an open pull request, and for a `review` task held on its implementer's unmet-criteria report: see `accept_shortfall`) |
+| `accept_shortfall` | `orbit.task.update` to `done` with an `accept_shortfall` entry per held criterion, for a landed `review` task held on partly met criteria [ORB-34717] (see [Accepting a shortfall](#accepting-a-shortfall)); no other tool |
 | `plugin_upgrade` | none yet: no builtin tool installs or upgrades a plugin |
 | `refresh` | `orbit.workflow` action `refresh` [ORB-26834] (conflict-free base-branch merge commit into a held or review delivery pull request head, starting its required checks; lands nothing) |
 | `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, every answer low risk (`routine` or `reversible`) and none archiving, rejecting or landing the task, answered only with its `recommended` answer. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. The other brokered answer path is for seated peers reading a leader request ([reader design](../../resident-consensus/2_design.md#5-the-reader)) |
@@ -257,6 +261,42 @@ mandate's home workspace, refuses an uncovered target as `resident_scope_refused
 the target is written, and records its `resident:<mandate>:<cycle>:<n>` row on the home
 mandate's action ledger. Every other write stays in the mandate's own workspace.
 
+### Accepting a shortfall
+
+When an implementer reports a criterion unmet or partial, completion holds the task in `review`
+on that report for a person to accept the shortfall. A cycle holding `accept_shortfall` completes
+such a task with `orbit.task.update`, `status: "done"` and `accept_shortfall`: one entry per held
+criterion, `{"criterion": n, "reason": "…", "follow_up": "<task ID>" | "none", "follow_up_reason": "…"}`.
+`follow_up_reason` is required with `none` and refused with a task ID. The right maps to this one
+call and adds no tool, since every cycle already reaches `orbit.task.update`. The call goes
+through the run's broker like any move to `done`, and is refused as `resident_done_pr_open`
+while the task has an open pull request.
+
+Under the task's write lock, core admits the call only when all of these hold, and otherwise
+refuses it as `resident_right_refused` naming the failed condition, with nothing written:
+
+- the cycle holds `accept_shortfall` (a cycle without it is refused before the lock);
+- the task is in `review`;
+- it carries none of `no-auto-approve`, `breaking-change`, `security` and `design`;
+- the cycle's grant covers the task's workspace;
+- a completion holds it on its implementer's current report: the report is followed by the
+  automation's held event, and an unreadable report is not a hold to accept;
+- every held criterion is partial: an unmet criterion stays with the operator;
+- the entries name each held criterion once, and no other, each with a non-empty reason;
+- each follow-up task exists and is not the task itself;
+- its latest delivery has landed: a merged commit is recorded in its delivery evidence.
+
+The same update that moves the task to `done` writes a `shortfall_accepted` history entry whose
+note holds the cycle's action key (`resident:<mandate>:<cycle>:<n>`), the report's run, the
+landed commit and each accepted criterion with its reason and follow-up, and a comment that
+lists them. Outside a resident cycle, or with any status but `done`, `accept_shortfall` is
+refused as invalid input. A call to `done` without it, under `merge`, is refused while the
+task is held on its implementer's report, unmet or partial: moving it would waive those
+criteria unrecorded. Waiving a partial criterion this way is the one carve-out from the
+operator-only `exception` kind
+([decision routing](../../human-decision-channel/specs/decision-routing.md)); see
+[A resident may accept a partial shortfall on a landed task](../4_decisions.md#a-resident-may-accept-a-partial-shortfall-on-a-landed-task).
+
 ## Widening
 
 `orbit.resident.grant` (CLI `orbit resident grant <task> --add <right>… --add-workspace <ws>… --quote
@@ -333,5 +373,6 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21242].
 - [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery.
 - [ORB-27745] — warned on `resident`-tagged task writes without a valid `resident/mandate.json` and omitted them from `orbit.resident.list`
 - [ORB-30761] — let a cycle holding `recover` read `orbit.drain.claims` and recover an expired claim with no live run
+- [ORB-34717] — add the `accept_shortfall` right to complete a landed task held in review on partly met criteria
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

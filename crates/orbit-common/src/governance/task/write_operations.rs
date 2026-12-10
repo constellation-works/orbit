@@ -5,7 +5,8 @@
 //! differ the most of any task verb:
 //!
 //! - MCP-only parameters: guarded writes (`request_id`, `expected_revision`,
-//!   `verdict`, `complete`), typed `relations` and response projections. The
+//!   `verdict`, `complete`), typed `relations`, a resident cycle's
+//!   `accept_shortfall` and response projections. The
 //!   JSON Schema conditionals guarded writes need live in `orbit-tools`'
 //!   schema-extension table.
 //! - CLI-only flags with no tool field: `add`'s `--parent`,
@@ -497,6 +498,11 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Replacement dependency task IDs; repeat or comma-separate (empty string clears)",
             )),
             mcp_only("relations", ParamType::Array, "New relations."),
+            mcp_only(
+                "accept_shortfall",
+                ParamType::Array,
+                "Resident: accept partial criteria.",
+            ),
             both(
                 "tags",
                 ParamType::StringList,
@@ -537,7 +543,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             both(
                 "allow_drop_system_tags",
                 ParamType::Switch,
-                "Allow dropping system tags.",
+                "Drop system tags.",
                 CliArgKind::Flag {
                     long: "allow-drop-system-tags",
                     delimiter: None,
@@ -572,7 +578,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             free_text(both(
                 "note",
                 ParamType::String,
-                "Status transition note.",
+                "Status note.",
                 CliArgKind::flag("note"),
                 "Note recorded on the status history entry (with `--status` or `--approve`)",
             )),
@@ -597,29 +603,25 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 flag_named("type", "TASK_TYPE"),
                 "New task type",
             ),
-            mcp_only(
-                "source_task_id",
-                ParamType::String,
-                "Source bug ID (empty clears).",
-            ),
+            mcp_only("source_task_id", ParamType::String, "Source bug ID."),
             preserve_empty(both(
                 "planned_by",
                 ParamType::String,
-                "Planner (empty clears).",
+                "Planner.",
                 CliArgKind::flag("planned-by"),
                 "Explicit planning attribution label (empty string clears)",
             )),
             preserve_empty(both(
                 "implemented_by",
                 ParamType::String,
-                "Implementer (empty clears).",
+                "Implementer.",
                 CliArgKind::flag("implemented-by"),
                 "Explicit implementation attribution label (empty string clears)",
             )),
             free_text(preserve_empty(both(
                 "execution_summary",
                 ParamType::String,
-                "Summary (empty clears).",
+                "Summary.",
                 CliArgKind::flag("execution-summary"),
                 "New execution summary (empty string clears)",
             ))),
@@ -633,14 +635,14 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             preserve_empty(both(
                 "pr_status",
                 ParamType::String,
-                "PR status (empty clears).",
+                "PR status.",
                 CliArgKind::flag("pr-status"),
                 "PR review status: `approve` or `request-changes` (empty string clears)",
             )),
             preserve_empty(both(
                 "job_run_id",
                 ParamType::String,
-                "Job run ID (empty clears).",
+                "Job run ID.",
                 CliArgKind::flag("job-run-id"),
                 "Job run ID to associate with the task (empty string clears)",
             )),
@@ -654,7 +656,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             preserve_empty(both(
                 "orchestrator",
                 ParamType::String,
-                "Orchestrator (empty clears).",
+                "Orchestrator.",
                 CliArgKind::flag("orchestrator"),
                 "Named crew responsible for orchestration attribution (empty string clears)",
             )),
@@ -668,7 +670,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             path(preserve_empty(both(
                 "context_files",
                 ParamType::StringList,
-                "Selectors (replaces list; empty clears).",
+                "Selectors (replaces; empty clears).",
                 flag_with_delimiter("context", &["context-files"], None),
                 "Replace the whole context selector list; to extend, resend existing ones too (empty string clears)",
             ))),

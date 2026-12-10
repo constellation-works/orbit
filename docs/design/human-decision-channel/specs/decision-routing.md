@@ -8,8 +8,8 @@ status: Accepted
 feature: human-decision-channel
 tags: [human-decision-channel, resident-consensus, standing-residents, spec]
 related_features: [resident-consensus, standing-residents, resident-orchestrator, operator-attention, federated-mcp]
-related_artifacts: [ORB-33806]
-last_updated: 2026-12-07
+related_artifacts: [ORB-33806, ORB-34717]
+last_updated: 2026-12-10
 ---
 
 # Spec: Decision routing
@@ -78,12 +78,20 @@ answer carries.
 | `spend` | Spends money or quota past a set budget | Tier, exists |
 | `authority` | Changes who may decide or act: a grant, an allowlist entry, a credential, a sign-in | Tier, exists |
 | `direction` | Sets or changes a design, a breaking change, scope, architecture or security posture | New |
-| `exception` | Waives an acceptance criterion, or deviates from a standard or a rule the operator set | New |
+| `exception` | Waives an acceptance criterion, or deviates from a standard or a rule the operator set. Carve-out: a resident holding `accept_shortfall` waives a partial criterion on a landed task (below) | New |
 | `taste` | Turns on a preference of look, wording or naming that only the operator can state | New |
 | `unknown` | Is not classified | Tier, exists |
 
 The two kinds an agent may settle already exist: `routine` (no effect beyond the task, free to
 undo) and `reversible` (undone at the cost of rework).
+
+**The `accept_shortfall` carve-out.** A resident whose cycle holds the `accept_shortfall` right
+may waive a criterion its implementer reported partial, on a task whose delivery has landed,
+recording a reason and a follow-up for each
+([mandate and authority](../../resident-orchestrator/specs/mandate-and-authority.md)). That
+waiver is not an `exception` for the operator. A criterion reported unmet, a task not landed, a
+task with an excluded tag and any wider waiver stay `exception`. The operator
+approved this exception to the rule on 2026-12-10 ([ORB-34679]); [ORB-34717] built it.
 
 `direction`, `exception` and `taste` are added to the per-answer `risk_tier` field
 (`DecisionRiskTier`, `crates/orbit-types/src/task/decision/request/options.rs`). The field keeps
@@ -136,7 +144,7 @@ Shipped defaults for the kinds core defines, which the operator overrides in `[c
 | `no_approval` | `routine` |
 | `leader_approval` (one reader) | `reversible` |
 | `quorum_approval` | none |
-| `operator_only` | `irreversible`, `spend`, `authority`, `direction`, `exception`, `taste`, `unknown` |
+| `operator_only` | `irreversible`, `spend`, `authority`, `direction`, `exception`, `taste`, `unknown`. A partial criterion on a landed task is not `exception` for a resident holding `accept_shortfall` (§1) |
 
 The operator's own tags (`design`, `priority`, `release` and the rest) keep working as they do.
 
@@ -426,5 +434,7 @@ override can go once stage 5 is live.
 - [ORB-22808] — removed decision assistance with the configuration simplification.
 - [ORB-32037] — designed standing residents and resident consensus, whose lists this reuses.
 - [ORB-26169] — the authenticated resident broker.
+- [ORB-34717] — carved a resident's `accept_shortfall` of a partial criterion on a landed task out of `exception`.
+- [ORB-34679] — records the operator's approval of that carve-out.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
