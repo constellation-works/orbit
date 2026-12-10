@@ -41,7 +41,7 @@ fn short_socket_dir() -> tempfile::TempDir {
 fn metadata_aliases_and_invalid_pointers_fail_closed() {
     use std::fs;
 
-    use super::super::git_sandbox::append_git_denies;
+    use crate::git_sandbox::append_git_denies;
     use orbit_types::policy::ResolvedFsProfile;
 
     for case in [
@@ -104,7 +104,7 @@ fn git_scan_revalidation_denies_unsafe_replacements() {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use super::super::git_sandbox::{GitScanHookGuard, GitScanStage, append_git_denies};
+    use crate::git_sandbox::{GitScanHookGuard, GitScanStage, append_git_denies};
 
     for case in [
         "symlink-leaf",
@@ -196,7 +196,7 @@ fn git_scan_revalidation_denies_unsafe_replacements() {
 fn git_scan_survives_worker_spawn_failure_with_the_same_refusals() {
     use std::fs;
 
-    use super::super::git_sandbox::{GitWorkerSpawnRefusal, append_git_denies};
+    use crate::git_sandbox::{GitWorkerSpawnRefusal, append_git_denies};
     use orbit_types::policy::ResolvedFsProfile;
 
     let temp = short_socket_dir();

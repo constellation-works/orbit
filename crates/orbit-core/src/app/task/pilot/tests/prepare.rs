@@ -5,11 +5,11 @@ use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
-use super::super::prepare::hydration_test_hook;
 use super::persist::{Workspace, proof, workspace};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::app::task::pilot::prepare::hydration_test_hook;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
@@ -269,7 +269,7 @@ fn unliftable_required_tool_is_a_blocking_pilot_finding() {
         "already_landed": Value::Null,
         "validation_tool_warnings": warnings,
     });
-    let held = super::super::promotion::promotion_findings(
+    let held = crate::app::task::pilot::promotion::promotion_findings(
         "prepare_task_pilot",
         &task.id,
         &assessment,

@@ -8,10 +8,10 @@ use serde::Serialize;
 use std::ops::ControlFlow;
 use std::path::Path;
 
-use super::super::command::{workspace_orbit_dir, workspace_task_reservation_id};
-use super::super::index::{TaskLockIndex, holds_context_lock, task_lock_status_rank};
 use super::response::ResponseBudget;
 use crate::stored::Stored;
+use crate::stored::locks::command::{workspace_orbit_dir, workspace_task_reservation_id};
+use crate::stored::locks::index::{TaskLockIndex, holds_context_lock, task_lock_status_rank};
 
 /// One holder overlapping a checked or leased path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

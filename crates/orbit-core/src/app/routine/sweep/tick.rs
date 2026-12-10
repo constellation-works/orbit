@@ -10,11 +10,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::super::RoutineMachineIdentity;
-use super::super::loader::{
-    DiscoveredWorkspaces, OwnerOnlyRoutine, RoutineCollection, RoutineLoadError,
-    RoutineWorkspaceProvider, apply_peer_name_collisions, collect_host_routines,
-};
 use super::dispatch::RuntimeDispatch;
 use super::provider_usage;
 use super::{
@@ -25,7 +20,12 @@ use crate::app::auto_task::SchedulerOptions;
 use crate::app::auto_task::run_auto_task_scheduler_with_cache;
 use crate::app::automation::SourceCache;
 use crate::app::resident;
+use crate::app::routine::RoutineMachineIdentity;
 use crate::app::routine::lease::sweep_owner_lease_lifetimes;
+use crate::app::routine::loader::{
+    DiscoveredWorkspaces, OwnerOnlyRoutine, RoutineCollection, RoutineLoadError,
+    RoutineWorkspaceProvider, apply_peer_name_collisions, collect_host_routines,
+};
 use crate::app::task;
 use crate::runtime::host_signal::{HostSignalProbe, default_host_signal_probe};
 use crate::unit::landing;
@@ -192,8 +192,8 @@ pub fn run_sweep_pass(
                     .chain(&discovered.replicas)
                     .map(|(workspace, _)| workspace.name.clone()),
             );
-            super::super::loader::HostRoutines {
-                collection: super::super::loader::RoutineCollection::default(),
+            crate::app::routine::loader::HostRoutines {
+                collection: crate::app::routine::loader::RoutineCollection::default(),
                 owner_only: Vec::new(),
             }
         }
@@ -205,8 +205,8 @@ pub fn run_sweep_pass(
                 .chain(&discovered.replicas)
                 .map(|(workspace, _)| workspace.name.clone()),
         );
-        super::super::loader::HostRoutines {
-            collection: super::super::loader::RoutineCollection::default(),
+        crate::app::routine::loader::HostRoutines {
+            collection: crate::app::routine::loader::RoutineCollection::default(),
             owner_only: Vec::new(),
         }
     };

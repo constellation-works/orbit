@@ -19,9 +19,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
-use super::super::brokered::RunDispatch;
-use super::super::execute::ToolEntryPoint;
 use crate::OrbitRuntime;
+use crate::adapter::command::dispatch::brokered::RunDispatch;
+use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::app::plugin::{
     PluginAddOptions, PluginEnableOptions, enable_plugin, install_plugin, set_plugin_secret,
 };
@@ -75,7 +75,7 @@ trait FamilyDispatch {
         &self,
         operation: &str,
         input: Value,
-    ) -> Result<super::super::execute::ToolDispatchOutcome, OrbitError>;
+    ) -> Result<crate::adapter::command::dispatch::execute::ToolDispatchOutcome, OrbitError>;
 }
 
 impl FamilyDispatch for OrbitRuntime {
@@ -83,7 +83,7 @@ impl FamilyDispatch for OrbitRuntime {
         &self,
         operation: &str,
         input: Value,
-    ) -> Result<super::super::execute::ToolDispatchOutcome, OrbitError> {
+    ) -> Result<crate::adapter::command::dispatch::execute::ToolDispatchOutcome, OrbitError> {
         let (tool, input) = orbit_types::tool::tool_family_call(operation, input);
         let env = orbit_common::Env::capture();
         crate::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(

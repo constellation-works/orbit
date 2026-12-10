@@ -9,8 +9,8 @@ use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::handoff::already_landed_scope;
 
-use super::super::claimed_review::ToOwner;
-use super::super::*;
+use crate::distributed_drain::claimed_review::ToOwner;
+use crate::distributed_drain::*;
 
 pub(crate) const CHECK: &str = "git diff --exit-code";
 

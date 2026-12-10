@@ -9,8 +9,8 @@ use orbit_types::task::{ContextWideningStep, Task};
 use orbit_types::workflow::{CommitIdentity, FindingDisposition, ReviewAttempt, ReviewerIdentity};
 use std::collections::BTreeMap;
 
-use super::super::context::GateContext;
 use super::Judgement;
+use crate::app::review::gate::context::GateContext;
 use crate::app::task;
 use crate::runtime::Stored;
 

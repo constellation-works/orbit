@@ -7,10 +7,10 @@ use orbit_store::contract::{LeasePrincipalClass, LeasePriority};
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::Value;
 
-use super::super::audit::record_lease_audit_event;
 use super::operation::show;
 use crate::base::config::lease_policy::{lower_priority, parse_priority, priority_rank};
 use crate::stored::Stored;
+use crate::stored::locks::audit::record_lease_audit_event;
 
 /// Active (granted or queued) leases one lease-token principal may have in a
 /// workspace. Counted from the owner's lease rows by principal, so a new

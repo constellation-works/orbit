@@ -6,10 +6,10 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use super::super::drains::drain_run_id;
 use super::pool::{DEFAULT_POLL_SLEEP_SECONDS, templated_u64};
 use crate::runtime::Stored;
 use crate::unit::admission::PassError;
+use crate::unit::workspace_auto::drains::drain_run_id;
 
 /// Consecutive admission passes a drain defers on a busy store lock before it
 /// fails with that cause. A deferred pass has already waited out one lock

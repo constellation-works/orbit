@@ -7,8 +7,8 @@ use orbit_core::app::workspace::{FleetReadinessFacts, available_workers, fan_out
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
-use super::super::blocking;
 use super::MAX_AGGREGATE_FAN_OUT;
+use crate::api::blocking;
 use crate::state::run_read;
 use crate::state::{DashboardState, Pinned};
 

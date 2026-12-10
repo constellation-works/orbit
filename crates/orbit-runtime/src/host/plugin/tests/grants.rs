@@ -4,7 +4,7 @@
 
 use orbit_types::plugin::InstalledPlugin;
 
-use super::super::grants::{
+use crate::host::plugin::grants::{
     plugin_grant_witness_path, record_authorized_grants, verify_recorded_grants,
 };
 

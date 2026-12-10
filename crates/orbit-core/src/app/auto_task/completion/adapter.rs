@@ -10,9 +10,9 @@ use orbit_types::workflow::{
 };
 use serde_json::{Map, Value, json};
 
-use super::super::step_observation::StepContext;
 use super::trust::{self, TrustedIdentity};
 use crate::OrbitRuntime;
+use crate::app::auto_task::step_observation::StepContext;
 use crate::app::run::run_script_step;
 
 pub(super) fn run_adapter(

@@ -10,14 +10,6 @@ use orbit_types::tool::{
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::audit::{
-    managed_run_context, reservation_owner_from_env, resolve_agent_identity_for_entry_point,
-};
-use super::super::callback::{
-    enforce_plugin_callback_allowlist, read_activity_tool_policy_from_env,
-    read_proc_allowed_programs_from_env, read_proc_disallowed_programs_from_env,
-    read_proc_spawn_budget_from_env,
-};
 use super::audit_store::{
     AuditedToolCall, BrokeredAudit, ToolDispatchAuditContext, ToolDispatchOutcome,
     execute_tool_dispatch_with_audit_store, stamp_registered_tool_denial_liveness_if_absent,
@@ -26,6 +18,14 @@ use super::audit_store::{
 use super::entry::broker_entry_point;
 use super::entry::{ToolEntryPoint, mark_tool_audit_recorded, tool_suggestion_context};
 use crate::OrbitRuntime;
+use crate::adapter::command::dispatch::audit::{
+    managed_run_context, reservation_owner_from_env, resolve_agent_identity_for_entry_point,
+};
+use crate::adapter::command::dispatch::callback::{
+    enforce_plugin_callback_allowlist, read_activity_tool_policy_from_env,
+    read_proc_allowed_programs_from_env, read_proc_disallowed_programs_from_env,
+    read_proc_spawn_budget_from_env,
+};
 use crate::adapter::command::dispatch::is_notice_mutation;
 #[cfg(unix)]
 use crate::app::resident;

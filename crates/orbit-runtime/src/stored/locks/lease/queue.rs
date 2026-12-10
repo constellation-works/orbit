@@ -19,14 +19,6 @@ use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use super::super::audit::{emit_expired_lease_events, record_lease_audit_event};
-use super::super::command::{
-    reservation_actor_label, workspace_orbit_dir, workspace_task_reservation_id,
-};
-use super::super::index::{
-    TaskLockIndex, task_lock_conflicts_bounded, task_lock_conflicts_indexed,
-};
-use super::super::prepared::PreparedGrant;
 use super::admission::{
     LEASE_INTAKE_ACTOR, LeaseTokenGrant, TOKEN_MAX_LEASE_SELECTORS, ensure_token_covers_lease,
     ensure_token_selector_count,
@@ -35,6 +27,14 @@ use super::holder::{PathHolders, selector_covers};
 use super::input::{LEASE_ID_PREFIX, parse_selectors, required_lease_id};
 use super::response::{PLACEHOLDER_TIMESTAMP, ResponseBudget, lease_active, lease_json};
 use crate::stored::Stored;
+use crate::stored::locks::audit::{emit_expired_lease_events, record_lease_audit_event};
+use crate::stored::locks::command::{
+    reservation_actor_label, workspace_orbit_dir, workspace_task_reservation_id,
+};
+use crate::stored::locks::index::{
+    TaskLockIndex, task_lock_conflicts_bounded, task_lock_conflicts_indexed,
+};
+use crate::stored::locks::prepared::PreparedGrant;
 
 const EXPAND_TOOL: &str = "orbit.lease.expand";
 

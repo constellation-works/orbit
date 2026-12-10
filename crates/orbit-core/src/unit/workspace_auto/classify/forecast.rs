@@ -6,10 +6,10 @@ use orbit_types::workflow::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::super::drains::drain_run_id;
 use crate::runtime::Stored;
 use crate::runtime::host_resource::forecast::ForecastPoints;
 use crate::unit::admission::task_lookup;
+use crate::unit::workspace_auto::drains::drain_run_id;
 
 /// Record the pass's forecast, counting what it admitted, with its gap-fit
 /// decisions, for the forecast accuracy report. Best effort, like the last

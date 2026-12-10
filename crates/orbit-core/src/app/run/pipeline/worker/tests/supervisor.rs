@@ -18,11 +18,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use super::super::super::wait::{sleep_until_worker_exit, worker_exits_seen};
-use super::super::command::WorkerCommandConfig;
-use super::super::supervisor::{PipelineRunHost, PipelineWorkerSupervisor};
-use super::super::supervisor::{WorkerLaunchError, handoff_worker};
 use crate::app::run::SupervisedRuns;
+use crate::app::run::pipeline::wait::{sleep_until_worker_exit, worker_exits_seen};
+use crate::app::run::pipeline::worker::command::WorkerCommandConfig;
+use crate::app::run::pipeline::worker::supervisor::{PipelineRunHost, PipelineWorkerSupervisor};
+use crate::app::run::pipeline::worker::supervisor::{WorkerLaunchError, handoff_worker};
 use crate::runtime::event_bus::EventLog;
 
 struct ReadFaultStore {

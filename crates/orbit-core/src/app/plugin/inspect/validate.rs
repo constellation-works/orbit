@@ -155,7 +155,10 @@ pub fn validate_plugin_dir_for_workspace(
             dir.display()
         ));
     }
-    match super::super::load_plugin_definitions(&plugin, &super::super::shipped_job_names()) {
+    match crate::app::plugin::load_plugin_definitions(
+        &plugin,
+        &crate::app::plugin::shipped_job_names(),
+    ) {
         Ok(definitions) => {
             if !definitions.routines.is_empty() || !definitions.auto_tasks.is_empty() {
                 warnings.push(format!(

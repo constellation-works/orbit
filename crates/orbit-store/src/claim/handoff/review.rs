@@ -10,8 +10,8 @@ use orbit_types::workflow::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::lifecycle::invalid;
 use super::TaskCoordination;
+use crate::claim::lifecycle::invalid;
 use crate::contract::*;
 
 impl TaskCoordination {

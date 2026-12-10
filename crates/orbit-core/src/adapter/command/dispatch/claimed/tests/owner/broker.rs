@@ -20,11 +20,13 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::super::review::{FOLLOWER, Fixture, GET, PUT, TASK};
 use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
+};
+use crate::adapter::command::dispatch::claimed::tests::review::{
+    FOLLOWER, Fixture, GET, PUT, TASK,
 };
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::runtime::plugin::broker::{BrokerDispatch, BrokerRequest, EntryPoint};
@@ -518,7 +520,7 @@ fn a_source_the_nested_orbit_may_not_read_is_refused_before_the_broker() {
 
 /// A call sent to the broker's socket as the sandboxed agent itself can send
 /// it, bypassing the nested `orbit` and whatever it would prepare.
-pub(in super::super) fn raw_call(
+pub(in crate::adapter::command::dispatch::claimed::tests) fn raw_call(
     fixture: &Fixture,
     socket: &std::path::Path,
     name: &str,

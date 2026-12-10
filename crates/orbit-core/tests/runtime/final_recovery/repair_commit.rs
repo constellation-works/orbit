@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use super::super::review_gate_audit::Fixture;
+use crate::review_gate_audit::Fixture;
 
 fn git(fixture: &Fixture, args: &[&str]) -> String {
     let mut command = crate::git_test_support::command();

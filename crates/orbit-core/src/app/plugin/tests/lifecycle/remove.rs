@@ -3,14 +3,14 @@
 
 use orbit_common::OrbitError;
 
-use super::super::super::lifecycle::FAIL_TREE_DELETE;
-use super::super::super::{
+use crate::app::plugin::build::build_log_path;
+use crate::app::plugin::lifecycle::FAIL_TREE_DELETE;
+use crate::app::plugin::tests::build::{attach_build, build_record};
+use crate::app::plugin::tests::fixture::{PluginFixture, PluginSpecFixture};
+use crate::app::plugin::{
     PluginAddOptions, PluginEnableOptions, PluginRemoveOptions, enable_plugin, install_plugin,
     remove_plugin,
 };
-use super::super::build::{attach_build, build_record};
-use super::super::fixture::{PluginFixture, PluginSpecFixture};
-use crate::app::plugin::build::build_log_path;
 use crate::runtime::plugin::build_witness::plugin_build_witness_path;
 use crate::runtime::plugin::grants::plugin_grant_witness_path;
 use crate::runtime::plugin::paths::plugin_namespace_dir;
@@ -21,7 +21,7 @@ use crate::runtime::plugin::paths::plugin_namespace_dir;
 /// and the build log.
 #[test]
 fn a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it() {
-    if !super::super::fixture::enter_isolated_child(
+    if !crate::app::plugin::tests::fixture::enter_isolated_child(
         module_path!(),
         "a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it",
     ) {

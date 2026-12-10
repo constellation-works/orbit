@@ -5,7 +5,7 @@ use orbit_common::protocol::tool_input::{optional_string_list_alias, required_st
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::command::{canonicalize_file_lock_selectors, parse_file_lock_selectors};
+use crate::stored::locks::command::{canonicalize_file_lock_selectors, parse_file_lock_selectors};
 
 pub(super) const LEASE_ID_PREFIX: &str = "lease-";
 

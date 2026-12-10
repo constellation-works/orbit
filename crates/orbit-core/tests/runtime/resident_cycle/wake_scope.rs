@@ -82,7 +82,7 @@ fn churn(fx: &Fixture, task: &str, round: usize) {
 
 #[test]
 fn an_unwatched_mandate_ignores_churn_and_cycles_at_its_heartbeat() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::wake_scope::an_unwatched_mandate_ignores_churn_and_cycles_at_its_heartbeat",
     ) {
         return;
@@ -161,7 +161,7 @@ fn an_unwatched_mandate_ignores_churn_and_cycles_at_its_heartbeat() {
 
 #[test]
 fn a_checkpoints_next_wake_is_honoured_between_floor_and_heartbeat() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::wake_scope::a_checkpoints_next_wake_is_honoured_between_floor_and_heartbeat",
     ) {
         return;
@@ -208,7 +208,7 @@ fn a_checkpoints_next_wake_is_honoured_between_floor_and_heartbeat() {
 
 #[test]
 fn a_mandate_without_a_floor_gets_its_heartbeat_as_floor() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::wake_scope::a_mandate_without_a_floor_gets_its_heartbeat_as_floor",
     ) {
         return;
@@ -249,7 +249,7 @@ fn a_mandate_without_a_floor_gets_its_heartbeat_as_floor() {
 
 #[test]
 fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::wake_scope::heartbeat_skips_unchanged_but_runs_when_watched_state_changes",
     ) {
         return;

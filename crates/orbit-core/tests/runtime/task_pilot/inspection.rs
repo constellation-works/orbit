@@ -318,7 +318,7 @@ fn task_commit_locks(root: &Path) -> Vec<std::path::PathBuf> {
 fn routine_status_does_not_wait_behind_a_queued_task_commit_writer() {
     use fs2::FileExt;
 
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "task_pilot::inspection::routine_status_does_not_wait_behind_a_queued_task_commit_writer",
     ) {
         return;

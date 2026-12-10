@@ -6,8 +6,6 @@ use orbit_types::plugin::{
     parse_archive_digest, parse_grants,
 };
 
-use super::super::inspect::show_plugin;
-use super::super::seed::PluginSeedOutcome;
 use super::enable::{
     PluginEnableOptions, PluginEnableResult, apply_enabled_contributions, enable_plugin,
 };
@@ -16,6 +14,8 @@ use super::workspace::{
     disable_plugin_in_workspace, enable_plugin_in_workspace, workspace_plugin_toggles,
     write_workspace_toggle,
 };
+use crate::app::plugin::inspect::show_plugin;
+use crate::app::plugin::seed::PluginSeedOutcome;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::plugin::build_witness::verify_build_record;
@@ -315,7 +315,7 @@ pub fn sync_plugins(
                     });
                     continue;
                 }
-                let options = super::super::install::PluginAddOptions {
+                let options = crate::app::plugin::install::PluginAddOptions {
                     force: false,
                     // The pin file is the only place an archive's digest is
                     // declared, and the resolver refuses a fetched archive
@@ -330,7 +330,7 @@ pub fn sync_plugins(
                     allow_build: false,
                     show_build_plan: None,
                 };
-                match super::super::install::install_pinned_plugin(
+                match crate::app::plugin::install::install_pinned_plugin(
                     runtime,
                     &pin.name,
                     pin.version.as_deref(),

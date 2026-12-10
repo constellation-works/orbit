@@ -413,7 +413,7 @@ fn configured_fixture_labels_gate_ui_claims_and_local_admission() {
     )
     .unwrap();
     let kit_home = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    super::super::host_ui_routing::write_kit(kit_home.path(), true);
+    crate::host_ui_routing::write_kit(kit_home.path(), true);
     pair.follower = orbit_core::runtime::with_machine_labels(
         orbit_core::runtime::with_browser_kit_home(
             orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Macos)),
@@ -536,7 +536,7 @@ fn tag_derived_labels_judge_follower_readiness_evidence() {
         vec!["image-export".into()],
     );
     let kit_home = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    super::super::host_ui_routing::write_kit(kit_home.path(), true);
+    crate::host_ui_routing::write_kit(kit_home.path(), true);
     pair.follower = orbit_core::runtime::with_machine_labels(
         orbit_core::runtime::with_browser_kit_home(
             orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Macos)),

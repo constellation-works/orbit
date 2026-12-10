@@ -548,7 +548,7 @@ fn record_passing_review_certificate(
 #[cfg(unix)]
 #[test]
 fn a_cycle_with_refresh_updates_a_behind_delivery_pr_starts_checks_and_is_noop_when_up_to_date() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::refresh::a_cycle_with_refresh_updates_a_behind_delivery_pr_starts_checks_and_is_noop_when_up_to_date",
     ) {
         return;
@@ -640,7 +640,7 @@ fn a_cycle_with_refresh_updates_a_behind_delivery_pr_starts_checks_and_is_noop_w
 #[cfg(unix)]
 #[test]
 fn refresh_requires_the_right_and_covered_workspace_scope() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::refresh::refresh_requires_the_right_and_covered_workspace_scope",
     ) {
         return;
@@ -752,7 +752,7 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
 #[cfg(unix)]
 #[test]
 fn a_conflicting_refresh_is_refused_names_conflicting_paths_and_leaves_head_unchanged() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::refresh::a_conflicting_refresh_is_refused_names_conflicting_paths_and_leaves_head_unchanged",
     ) {
         return;
@@ -826,7 +826,7 @@ fn a_conflicting_refresh_is_refused_names_conflicting_paths_and_leaves_head_unch
 #[cfg(unix)]
 #[test]
 fn refresh_refuses_a_pr_owned_by_a_live_run_and_a_pr_not_published_by_orbit() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::refresh::refresh_refuses_a_pr_owned_by_a_live_run_and_a_pr_not_published_by_orbit",
     ) {
         return;
@@ -903,7 +903,7 @@ fn refresh_refuses_a_pr_owned_by_a_live_run_and_a_pr_not_published_by_orbit() {
 
 #[test]
 fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_other_commits() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::refresh::landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_other_commits",
     ) {
         return;
@@ -1149,7 +1149,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
 
 #[test]
 fn resident_grant_adds_and_removes_refresh_like_the_other_rights() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::refresh::resident_grant_adds_and_removes_refresh_like_the_other_rights",
     ) {
         return;

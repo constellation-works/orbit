@@ -11,9 +11,9 @@ use orbit_types::workflow::{
 };
 use std::collections::BTreeMap;
 
-use super::super::context::GateContext;
 use super::Judgement;
 use crate::app::review::automation_error;
+use crate::app::review::gate::context::GateContext;
 use crate::app::task;
 use crate::runtime::Stored;
 

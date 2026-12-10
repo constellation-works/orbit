@@ -132,7 +132,7 @@ fn actor() -> ExperimentActor {
 
 #[test]
 fn ended_treatments_do_not_authorize_fresh_admission() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "experiment_lifecycle::admission::ended_treatments_do_not_authorize_fresh_admission",
     ) {
         return;
@@ -226,7 +226,7 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
 
 #[test]
 fn later_operator_crew_wins_over_running_enrollment_and_force() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "experiment_lifecycle::admission::later_operator_crew_wins_over_running_enrollment_and_force",
     ) {
         return;
@@ -265,7 +265,7 @@ fn later_operator_crew_wins_over_running_enrollment_and_force() {
 
 #[test]
 fn explicit_same_crew_does_not_count_as_experiment_treatment() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "experiment_lifecycle::admission::explicit_same_crew_does_not_count_as_experiment_treatment",
     ) {
         return;

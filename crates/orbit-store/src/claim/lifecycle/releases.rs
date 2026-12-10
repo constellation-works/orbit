@@ -8,6 +8,62 @@ use crate::claim::TaskCoordination;
 use crate::contract::*;
 
 impl TaskCoordination {
+    /// The task history entry naming the candidate a claim's settlement
+    /// kept, so the owner's task shows what the next run continues; `None`
+    /// when the leaf ended without one. It is written with the settlement
+    /// that keeps the candidate and names exactly what that record holds.
+    pub(super) fn kept_candidate_entry(
+        claim: &ExecutionClaim,
+        kept: Option<&PreservedClaimCandidate>,
+    ) -> Option<orbit_types::task::TaskHistoryEntry> {
+        let candidate = &kept?.candidate;
+        let machine = &claim.executed_on.machine_id;
+        let mut note = format!(
+            "kept candidate {} on {}",
+            candidate.head_sha, candidate.branch
+        );
+        if let Some(reference) = &candidate.durable_ref {
+            note.push_str(&format!(", durable at {reference}"));
+        } else if !candidate.published {
+            note.push_str(&format!(", only on {machine}"));
+            if let Some(failure) = &candidate.carry_failure {
+                note.push_str(&format!(" (pushing it failed: {failure})"));
+            }
+        }
+        if let Some(pull_request) = &candidate.pull_request {
+            note.push_str(&format!(", pull request #{pull_request}"));
+        }
+        if let Some(run_id) = &candidate.source_run_id {
+            note.push_str(&format!("; run {run_id} on {machine}"));
+        }
+        if let Some(step) = &candidate.failed_step_id {
+            note.push_str(&format!(", stopped at {step}"));
+        }
+        note.push_str(
+            "; the task's next run continues it unless the task's spec changes or an operator \
+             discards it",
+        );
+        Some(
+            orbit_types::task::TaskHistoryEntry::new(
+                Utc::now(),
+                machine.clone(),
+                orbit_types::task::CLAIM_CANDIDATE_KEPT_EVENT,
+            )
+            .with_note(Some(note)),
+        )
+    }
+
+    pub(super) fn with_friction_result(
+        &self,
+        mut result: ClaimMutationResult,
+        receipt_id: &str,
+    ) -> Result<ClaimMutationResult, OrbitError> {
+        if let Some(row) = self.boundary.coordination_row(FRICTION, receipt_id)? {
+            result.friction = Some(decode(&row.payload_json)?);
+        }
+        Ok(result)
+    }
+
     /// What a drain run on `machine_id` already gave back for a task-scoped
     /// operator cancel or failures that blame its host. Admission keeps each
     /// such task from that drain for the rest of its window, even when a
@@ -16,7 +72,7 @@ impl TaskCoordination {
     /// task from it once one release blames the host whatever crew runs
     /// there. A release for a forge outage blames neither [ORB-14634], nor
     /// does one for the owner's own busy store.
-    pub(in super::super) fn drain_releases(
+    pub(in crate::claim) fn drain_releases(
         &self,
         machine_id: &str,
         run_id: &str,
@@ -107,51 +163,6 @@ impl TaskCoordination {
         }))
     }
 
-    /// The task history entry naming the candidate a claim's settlement
-    /// kept, so the owner's task shows what the next run continues; `None`
-    /// when the leaf ended without one. It is written with the settlement
-    /// that keeps the candidate and names exactly what that record holds.
-    pub(super) fn kept_candidate_entry(
-        claim: &ExecutionClaim,
-        kept: Option<&PreservedClaimCandidate>,
-    ) -> Option<orbit_types::task::TaskHistoryEntry> {
-        let candidate = &kept?.candidate;
-        let machine = &claim.executed_on.machine_id;
-        let mut note = format!(
-            "kept candidate {} on {}",
-            candidate.head_sha, candidate.branch
-        );
-        if let Some(reference) = &candidate.durable_ref {
-            note.push_str(&format!(", durable at {reference}"));
-        } else if !candidate.published {
-            note.push_str(&format!(", only on {machine}"));
-            if let Some(failure) = &candidate.carry_failure {
-                note.push_str(&format!(" (pushing it failed: {failure})"));
-            }
-        }
-        if let Some(pull_request) = &candidate.pull_request {
-            note.push_str(&format!(", pull request #{pull_request}"));
-        }
-        if let Some(run_id) = &candidate.source_run_id {
-            note.push_str(&format!("; run {run_id} on {machine}"));
-        }
-        if let Some(step) = &candidate.failed_step_id {
-            note.push_str(&format!(", stopped at {step}"));
-        }
-        note.push_str(
-            "; the task's next run continues it unless the task's spec changes or an operator \
-             discards it",
-        );
-        Some(
-            orbit_types::task::TaskHistoryEntry::new(
-                Utc::now(),
-                machine.clone(),
-                orbit_types::task::CLAIM_CANDIDATE_KEPT_EVENT,
-            )
-            .with_note(Some(note)),
-        )
-    }
-
     /// Observational counterpart of [`Self::kept_claim_candidate`] using the
     /// task and history already loaded by the caller without entering the
     /// task-commit boundary or reopening bundles.
@@ -170,6 +181,98 @@ impl TaskCoordination {
                     && entry.at >= recorded.with_timezone(&chrono::Utc)
             }))
         })
+    }
+
+    /// What the owner hands a run of `task` executing on `machine_id` — a
+    /// claim's leaf [ORB-14257] or its own run [ORB-14603] — from the
+    /// candidate the task's latest claim settlement preserved: the candidate
+    /// itself while it still answers to the task — no operator discarded it
+    /// since, the task's spec is unchanged — and that host can fetch it
+    /// [ORB-14338]. Otherwise the run implements afresh, with the typed
+    /// reason the task's history records. `None` when no claim of the task
+    /// preserved one.
+    pub(in crate::claim) fn candidate_offer(
+        &self,
+        task: &orbit_types::task::Task,
+        machine_id: &str,
+    ) -> Result<Option<KeptClaimCandidate>, OrbitError> {
+        let rows = self.boundary.lifecycle_rows_for_claim_task(&task.id)?;
+        self.candidate_offer_with(task, machine_id, &rows, &|recorded| {
+            Ok(self
+                .boundary
+                .read_bundle_lightweight(&task.id)?
+                .events
+                .iter()
+                .any(|event| {
+                    event.event_type == orbit_types::task::CANDIDATE_DISCARDED_EVENT
+                        && event.at >= recorded
+                }))
+        })
+    }
+
+    /// What admission offers a claim of `task` on `machine_id`: the
+    /// candidate an owner-local run of the task held [ORB-14905] while the
+    /// task is still linked to that run, else the candidate its latest claim
+    /// settlement kept. Each comes with why the claim implements afresh
+    /// instead, if it does.
+    pub(in crate::claim) fn admission_offer(
+        &self,
+        task: &orbit_types::task::Task,
+        history: &[orbit_types::task::TaskHistoryEntry],
+        machine_id: &str,
+    ) -> Result<Option<CandidateOffer>, OrbitError> {
+        if let Some(held) = held_candidate_offer(task, history, machine_id) {
+            return Ok(Some(held));
+        }
+        Ok(self
+            .candidate_offer(task, machine_id)?
+            .map(|kept| CandidateOffer {
+                candidate: kept.candidate,
+                fresh: kept.fresh,
+            }))
+    }
+
+    /// [ORB-14603] `Self::candidate_offer` for the owner's own run of
+    /// `task_id` on `machine_id`: the task's last claim failed, and its run
+    /// continues the candidate that claim kept rather than implementing anew.
+    pub fn kept_claim_candidate(
+        &self,
+        task_id: &str,
+        machine_id: &str,
+    ) -> Result<Option<KeptClaimCandidate>, OrbitError> {
+        self.candidate_offer(&self.full_task(task_id)?, machine_id)
+    }
+
+    pub(in crate::claim) fn full_task(
+        &self,
+        task_id: &str,
+    ) -> Result<orbit_types::task::Task, OrbitError> {
+        Ok(crate::repository::task_bundle::task_from_bundle(
+            self.boundary.read_bundle(task_id)?,
+        ))
+    }
+
+    /// The typed failure releases of `task_id` that count against its
+    /// release budget at `now`, oldest first: those inside the window and
+    /// after the last release that exhausted the budget, which a human has
+    /// since answered by unblocking the task.
+    pub(super) fn budgeted_releases(
+        &self,
+        task_id: &str,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<Vec<ClaimReleaseRecord>, OrbitError> {
+        self.releases_in_budget_window(task_id, now, ClaimReleaseRecord::budgeted)
+    }
+
+    /// The releases of `task_id` inside its release-budget window at `now`
+    /// that a busy owner exempted from the budget, oldest first
+    /// ([`super::codec::OWNER_BUSY_RELEASE_ALLOWANCE`]).
+    pub(super) fn owner_busy_releases(
+        &self,
+        task_id: &str,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<Vec<ClaimReleaseRecord>, OrbitError> {
+        self.releases_in_budget_window(task_id, now, |record| record.owner_busy)
     }
 
     /// [ORB-15314] Copy the verdict and findings of the interrupted attempt's
@@ -205,33 +308,6 @@ impl TaskCoordination {
             review.findings = report.findings;
         }
         Ok(())
-    }
-
-    /// What the owner hands a run of `task` executing on `machine_id` — a
-    /// claim's leaf [ORB-14257] or its own run [ORB-14603] — from the
-    /// candidate the task's latest claim settlement preserved: the candidate
-    /// itself while it still answers to the task — no operator discarded it
-    /// since, the task's spec is unchanged — and that host can fetch it
-    /// [ORB-14338]. Otherwise the run implements afresh, with the typed
-    /// reason the task's history records. `None` when no claim of the task
-    /// preserved one.
-    pub(in super::super) fn candidate_offer(
-        &self,
-        task: &orbit_types::task::Task,
-        machine_id: &str,
-    ) -> Result<Option<KeptClaimCandidate>, OrbitError> {
-        let rows = self.boundary.lifecycle_rows_for_claim_task(&task.id)?;
-        self.candidate_offer_with(task, machine_id, &rows, &|recorded| {
-            Ok(self
-                .boundary
-                .read_bundle_lightweight(&task.id)?
-                .events
-                .iter()
-                .any(|event| {
-                    event.event_type == orbit_types::task::CANDIDATE_DISCARDED_EVENT
-                        && event.at >= recorded
-                }))
-        })
     }
 
     fn candidate_offer_with(
@@ -295,71 +371,6 @@ impl TaskCoordination {
         }))
     }
 
-    /// What admission offers a claim of `task` on `machine_id`: the
-    /// candidate an owner-local run of the task held [ORB-14905] while the
-    /// task is still linked to that run, else the candidate its latest claim
-    /// settlement kept. Each comes with why the claim implements afresh
-    /// instead, if it does.
-    pub(in super::super) fn admission_offer(
-        &self,
-        task: &orbit_types::task::Task,
-        history: &[orbit_types::task::TaskHistoryEntry],
-        machine_id: &str,
-    ) -> Result<Option<CandidateOffer>, OrbitError> {
-        if let Some(held) = held_candidate_offer(task, history, machine_id) {
-            return Ok(Some(held));
-        }
-        Ok(self
-            .candidate_offer(task, machine_id)?
-            .map(|kept| CandidateOffer {
-                candidate: kept.candidate,
-                fresh: kept.fresh,
-            }))
-    }
-
-    /// [ORB-14603] `Self::candidate_offer` for the owner's own run of
-    /// `task_id` on `machine_id`: the task's last claim failed, and its run
-    /// continues the candidate that claim kept rather than implementing anew.
-    pub fn kept_claim_candidate(
-        &self,
-        task_id: &str,
-        machine_id: &str,
-    ) -> Result<Option<KeptClaimCandidate>, OrbitError> {
-        self.candidate_offer(&self.full_task(task_id)?, machine_id)
-    }
-
-    pub(in super::super) fn full_task(
-        &self,
-        task_id: &str,
-    ) -> Result<orbit_types::task::Task, OrbitError> {
-        Ok(crate::repository::task_bundle::task_from_bundle(
-            self.boundary.read_bundle(task_id)?,
-        ))
-    }
-
-    /// The typed failure releases of `task_id` that count against its
-    /// release budget at `now`, oldest first: those inside the window and
-    /// after the last release that exhausted the budget, which a human has
-    /// since answered by unblocking the task.
-    pub(super) fn budgeted_releases(
-        &self,
-        task_id: &str,
-        now: chrono::DateTime<Utc>,
-    ) -> Result<Vec<ClaimReleaseRecord>, OrbitError> {
-        self.releases_in_budget_window(task_id, now, ClaimReleaseRecord::budgeted)
-    }
-
-    /// The releases of `task_id` inside its release-budget window at `now`
-    /// that a busy owner exempted from the budget, oldest first
-    /// ([`super::codec::OWNER_BUSY_RELEASE_ALLOWANCE`]).
-    pub(super) fn owner_busy_releases(
-        &self,
-        task_id: &str,
-        now: chrono::DateTime<Utc>,
-    ) -> Result<Vec<ClaimReleaseRecord>, OrbitError> {
-        self.releases_in_budget_window(task_id, now, |record| record.owner_busy)
-    }
-
     /// The releases of `task_id` that `keep` selects, inside the budget window
     /// at `now` and after the last release that exhausted the budget, oldest
     /// first.
@@ -397,34 +408,23 @@ impl TaskCoordination {
         releases.sort_by_key(|(at, _)| *at);
         Ok(releases.into_iter().map(|(_, record)| record).collect())
     }
-
-    pub(super) fn with_friction_result(
-        &self,
-        mut result: ClaimMutationResult,
-        receipt_id: &str,
-    ) -> Result<ClaimMutationResult, OrbitError> {
-        if let Some(row) = self.boundary.coordination_row(FRICTION, receipt_id)? {
-            result.friction = Some(decode(&row.payload_json)?);
-        }
-        Ok(result)
-    }
 }
 
 /// The releases that suppress a task or the host for one drain run.
 #[derive(Debug, Default)]
-pub(in super::super) struct DrainReleases {
+pub(in crate::claim) struct DrainReleases {
     /// Each task whose release prevents immediate repull by this drain.
-    pub(in super::super) tasks: BTreeMap<String, ClaimReleaseRecord>,
+    pub(in crate::claim) tasks: BTreeMap<String, ClaimReleaseRecord>,
     /// The first release whose class suppresses the whole host.
-    pub(in super::super) host: Option<ClaimReleaseRecord>,
+    pub(in crate::claim) host: Option<ClaimReleaseRecord>,
 }
 
 /// A candidate admission offers a claim, and why the claim implements afresh
 /// instead, if it does.
 #[derive(Debug)]
-pub(in super::super) struct CandidateOffer {
-    pub(in super::super) candidate: ClaimCandidateRef,
-    pub(in super::super) fresh: Option<(CandidateFreshReason, String)>,
+pub(in crate::claim) struct CandidateOffer {
+    pub(in crate::claim) candidate: ClaimCandidateRef,
+    pub(in crate::claim) fresh: Option<(CandidateFreshReason, String)>,
 }
 
 /// [ORB-14905] The candidate the task's latest owner-local hold kept, as
@@ -506,7 +506,7 @@ fn held_candidate_offer(
 /// The `candidate_resume` history entry a claim admitted on `machine_id`
 /// records when it cannot resume the offered candidate, naming the claim, the
 /// candidate and the typed reason [ORB-14338].
-pub(in super::super) fn fresh_offer_history(
+pub(in crate::claim) fn fresh_offer_history(
     offer: &CandidateOffer,
     claim_id: &str,
     machine_id: &str,

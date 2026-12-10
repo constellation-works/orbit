@@ -47,6 +47,8 @@ DEBT = R22_ORDER
 WHOLE_TREE_R12 = "mod alpha;\nuse std::fmt;\n"
 # Dedicated R16 debt for the whole-tree enforcement regression.
 WHOLE_TREE_R16 = "use std::{fmt, io::Write};\n"
+# Dedicated R26 debt for the whole-tree enforcement regression.
+WHOLE_TREE_R26 = "pub fn reach() -> u32 {\n    super::super::first()\n}\n"
 # Dedicated R27 debt for the whole-tree enforcement regression: an import from inside the crate
 # comes before one from outside it.
 WHOLE_TREE_R27 = "use crate::alpha;\n\nuse std::fmt;\n"
@@ -1131,7 +1133,16 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/legacy.rs:1: R16:", result.stderr)
-        self.assertIn("whole-tree STD-12 finding(s) for R12, R16, R27", result.stderr)
+        self.assertIn("whole-tree STD-12 finding(s) for R12, R16, R26, R27", result.stderr)
+
+    def test_recorded_r26_debt_fails_the_whole_tree_gate(self):
+        root, _ = make_repo(self)
+        commit(root, {"src/legacy.rs": WHOLE_TREE_R26}, "record R26 debt")
+        base = run_git(root, "rev-parse", "HEAD")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/legacy.rs:2: R26:", result.stderr)
+        self.assertIn("whole-tree STD-12 finding(s) for R12, R16, R26, R27", result.stderr)
 
     def test_recorded_r27_debt_fails_the_whole_tree_gate(self):
         root, _ = make_repo(self)
@@ -1140,7 +1151,7 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/legacy.rs:3: R27:", result.stderr)
-        self.assertIn("whole-tree STD-12 finding(s) for R12, R16, R27", result.stderr)
+        self.assertIn("whole-tree STD-12 finding(s) for R12, R16, R26, R27", result.stderr)
 
     def test_regrouped_block_with_recorded_debt_passes_after_fix(self):
         root, _ = make_repo(self)

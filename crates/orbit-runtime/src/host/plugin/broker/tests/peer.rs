@@ -8,7 +8,7 @@ mod namespace {}
 use orbit_common::process::ancestry::{ProcessStartKey, process_start_key};
 use std::process::{Child, Command, Stdio};
 
-use super::super::peer::descends_from;
+use crate::host::plugin::broker::peer::descends_from;
 
 struct Sleeper(Child);
 

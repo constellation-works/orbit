@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use super::super::stall::{self, dedupe_miss_hook};
 use crate::OrbitRuntime;
+use crate::app::automation::stall::{self, dedupe_miss_hook};
 use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 
 struct ClearHook;

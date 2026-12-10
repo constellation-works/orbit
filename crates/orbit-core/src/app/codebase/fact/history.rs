@@ -86,11 +86,11 @@ impl HistoryFacts {
             .map(|entry| entry.at)
             .collect();
         left_backlog.sort();
-        let receipt = super::super::landed::receipt(&history);
+        let receipt = crate::app::codebase::landed::receipt(&history);
         let pilot = receipt
             .is_some()
             .then(|| {
-                super::super::pilot::inputs(runtime, id).unwrap_or_else(|error| {
+                crate::app::codebase::pilot::inputs(runtime, id).unwrap_or_else(|error| {
                     tracing::warn!(task_id = %id, %error, "codebase analytics: task comments unreadable");
                     complete = false;
                     None

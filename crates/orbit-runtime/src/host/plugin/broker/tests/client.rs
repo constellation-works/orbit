@@ -1,6 +1,6 @@
 use std::io::ErrorKind;
 
-use super::super::client::require_same_uid;
+use crate::host::plugin::broker::client::require_same_uid;
 
 #[test]
 fn a_different_server_uid_is_refused() {

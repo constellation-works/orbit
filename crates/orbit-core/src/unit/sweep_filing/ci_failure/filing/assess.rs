@@ -6,15 +6,17 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
-use super::super::cluster::FailureCluster;
-use super::super::evidence::{retryable_pipeline_error, single_retryable_error};
-use super::super::identity::CiTaskIdentities;
-use super::super::landed_repair::LandedRepairs;
-use super::super::operator_cover::{OperatorAssessment, OperatorCovers};
-use super::super::repair_assessment;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::unit::sweep_filing::bounded_error;
+use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
+use crate::unit::sweep_filing::ci_failure::evidence::{
+    retryable_pipeline_error, single_retryable_error,
+};
+use crate::unit::sweep_filing::ci_failure::identity::CiTaskIdentities;
+use crate::unit::sweep_filing::ci_failure::landed_repair::LandedRepairs;
+use crate::unit::sweep_filing::ci_failure::operator_cover::{OperatorAssessment, OperatorCovers};
+use crate::unit::sweep_filing::ci_failure::repair_assessment;
 use crate::unit::sweep_filing::duplicate_tasks::{
     DuplicateMatchKind, DuplicateTaskLookup, DuplicateTaskMatch, SnapshotDuplicateLookup,
 };

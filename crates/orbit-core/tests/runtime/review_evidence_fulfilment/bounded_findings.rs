@@ -16,7 +16,7 @@ use super::{CODEQL, Stub, held, seed_persisted_hold};
 
 #[test]
 fn combined_findings_remain_readable_with_near_limit_results_and_json_escaping() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "review_evidence_fulfilment::bounded_findings::combined_findings_remain_readable_with_near_limit_results_and_json_escaping",
     ) {
         return;

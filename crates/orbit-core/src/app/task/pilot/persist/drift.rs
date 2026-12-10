@@ -3,10 +3,10 @@
 use orbit_types::task::Task;
 use orbit_types::workflow::automation::members::PreparationPolicy;
 
-use super::super::apply::admission::{PreparedTaskSnapshot, ValidatedTask};
 use super::history::{MATERIAL_CHANGED_DETAIL, material_change_detail, status_only_fingerprint};
 use crate::OrbitRuntime;
 use crate::app::task::TaskAutomationPort;
+use crate::app::task::pilot::apply::admission::{PreparedTaskSnapshot, ValidatedTask};
 
 pub(super) fn task_snapshot_drift(
     runtime: &OrbitRuntime,
@@ -48,7 +48,7 @@ pub(super) fn task_snapshot_drift(
 /// Compare the task with the exact output certified by the pilot's locked
 /// write, including its OS routing and crew redraw. Status is the caller's to
 /// judge; dependency status moves retain the pilot's freshness tolerance.
-pub(in super::super) fn assessed_material_drift(
+pub(in crate::app::task::pilot) fn assessed_material_drift(
     runtime: &OrbitRuntime,
     current: &Task,
     snapshot: &PreparedTaskSnapshot,

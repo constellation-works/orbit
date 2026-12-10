@@ -2,7 +2,7 @@ use orbit_config::PersistenceConfig;
 use orbit_engine::PrConfig;
 use orbit_types::identity::Crew;
 
-use super::super::actor::ActorIdentity;
+use crate::base::actor::ActorIdentity;
 
 /// Minutes before a scheduled shutdown when new unattended admissions hold:
 /// long enough for work admitted now to finish, short enough that a reboot

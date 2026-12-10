@@ -1,6 +1,6 @@
 //! Sibling tests for `run_input.rs` (migrated per ORB-00246 / docs/design-patterns/test_layout.md).
 
-use super::super::run_input::managed_workspace_selector_from_env;
+use crate::run_input::managed_workspace_selector_from_env;
 
 #[test]
 fn managed_workspace_selector_requires_the_full_trust_boundary() {

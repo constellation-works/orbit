@@ -301,7 +301,7 @@ fn map_start_refusal(error: orbit_common::OrbitError) -> Response {
             Json(json!({"error": error.to_string(), "code": "start_refused"})),
         )
             .into_response(),
-        other => super::super::map_runtime_error(other),
+        other => crate::api::map_runtime_error(other),
     }
 }
 

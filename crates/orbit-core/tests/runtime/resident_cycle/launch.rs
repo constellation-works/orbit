@@ -13,7 +13,7 @@ use super::*;
 
 #[test]
 fn cycle_pipeline_launches_in_its_declared_checkout_or_the_primary_fallback() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::launch::cycle_pipeline_launches_in_its_declared_checkout_or_the_primary_fallback",
     ) {
         return;
@@ -139,7 +139,7 @@ fn launch_cycle_step(fx: &Fixture, run: &str, brief: &Value) {
 
 #[test]
 fn codex_resident_discovers_granted_delivery_tools_and_reads_status_through_its_broker() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::launch::codex_resident_discovers_granted_delivery_tools_and_reads_status_through_its_broker",
     ) {
         return;

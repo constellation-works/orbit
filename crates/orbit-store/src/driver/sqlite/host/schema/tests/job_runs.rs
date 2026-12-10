@@ -2,12 +2,12 @@
 use orbit_common::storage::sqlite::ledger::Migration;
 use rusqlite::Connection;
 
-use super::super::*;
 use crate::Store;
 use crate::contract::JobRunQuery;
 use crate::driver::sqlite::host::ledger::{
     SUPPORTED_SCHEMA_VERSION, current_schema_version, run_store_migrations,
 };
+use crate::driver::sqlite::host::schema::*;
 
 /// `(workspace, run, bytes, storage class)` of every stored state.
 type StoredState = (String, String, Vec<u8>, String);

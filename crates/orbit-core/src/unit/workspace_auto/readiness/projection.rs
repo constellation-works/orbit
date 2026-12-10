@@ -5,7 +5,6 @@ use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::drains::LiveLeafRun;
 use super::hosts::{self, FollowerEvidence, FollowerEvidenceStatus};
 use crate::OrbitRuntime;
 use crate::app::task;
@@ -21,6 +20,7 @@ use crate::unit::admission::{
 };
 use crate::unit::crew_pool::{self, CapturedCrewPools};
 use crate::unit::distributed::RESOURCE_THROTTLED;
+use crate::unit::workspace_auto::drains::LiveLeafRun;
 
 /// Readiness reasons a provider-limit wait replaces: the owner's own view
 /// says the task could start, or waits only on a crew, a slot or a follower,

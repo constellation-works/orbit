@@ -1,7 +1,7 @@
 use orbit_config::ConfigSnapshot;
 
-use super::super::pressure::ResourcePressureEvaluator;
 use super::fixtures::sample;
+use crate::host::resource::pressure::ResourcePressureEvaluator;
 
 // Deterministic interleaving through the schema-1 shared file, without ambient
 // host pressure or sleeps. Each pass starts with a fresh evaluator, as separate
@@ -11,7 +11,7 @@ fn evaluate_shared_file(
     settings: &orbit_config::ResourceThrottleSettings,
     second: i64,
     values: [f64; 3],
-) -> super::super::HostResourceStatus {
+) -> crate::host::resource::HostResourceStatus {
     let mut evaluator = match std::fs::read(path) {
         Ok(encoded) => {
             let history: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
@@ -32,7 +32,7 @@ fn evaluate_shared_file(
         serde_json::to_vec(&serde_json::json!({
             "schema_version": 1,
             "evaluator": evaluator,
-            "cpu_ticks": super::super::HostCpuTickHistory::default(),
+            "cpu_ticks": crate::host::resource::HostCpuTickHistory::default(),
         }))
         .unwrap(),
     )
@@ -155,7 +155,7 @@ fn schema_one_readers_start_empty_on_new_keys_and_matching_legacy_history_migrat
         schema_version: u8,
         evaluator: PreviousEvaluator,
         #[serde(default)]
-        cpu_ticks: super::super::HostCpuTickHistory,
+        cpu_ticks: crate::host::resource::HostCpuTickHistory,
     }
 
     let settings = ConfigSnapshot::default().resource_throttle();

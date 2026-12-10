@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use rusqlite::Connection;
 
-use super::super::authority_error;
+use crate::driver::sqlite::authority::authority_error;
 
 /// Frozen v1 copy of the five shipped tables, idempotent over their optional
 /// first-use shapes. The engine alone creates the ledger's `schema_meta`.

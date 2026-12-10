@@ -8,9 +8,9 @@ use orbit_types::workflow::{
     AutoTaskResultStatus, AutoTaskStepRecord,
 };
 
-use super::super::step_observation::StepContext;
 use super::{binding, trust};
 use crate::OrbitRuntime;
+use crate::app::auto_task::step_observation::StepContext;
 use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::runtime::Base;

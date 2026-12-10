@@ -8,7 +8,6 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{ReviewGateAdmissionOutput, ReviewGateRefusal, ReviewTiming};
 use serde_json::{Value, json};
 
-use super::super::host_gates::HOST_VALIDATION_STEP_INPUT;
 use super::holds::SKIP_REVIEW_REASON;
 use super::{admission, holds, reviewer};
 use crate::OrbitRuntime;
@@ -17,6 +16,7 @@ use crate::app::review::gate::context::{
     GateContext, admitted_run_id, completed_task_ids, not_applicable,
     reconcile_claimed_review_admission,
 };
+use crate::app::review::gate::host_gates::HOST_VALIDATION_STEP_INPUT;
 use crate::app::review::{apply_security_state_review, run_review_admission};
 use crate::app::task;
 use crate::runtime::Stored;

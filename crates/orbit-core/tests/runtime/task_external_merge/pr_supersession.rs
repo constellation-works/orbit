@@ -9,7 +9,7 @@ use super::*;
 
 #[test]
 fn settlement_records_each_superseded_pr_and_keeps_unrelated_prs_open() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "task_external_merge::pr_supersession::settlement_records_each_superseded_pr_and_keeps_unrelated_prs_open",
     ) {
         return;

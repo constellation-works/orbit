@@ -2,8 +2,8 @@ use chrono::{DateTime, Utc};
 use orbit_automation::condition::ClauseNode;
 use serde::Serialize;
 
-use super::super::condition::ConditionStatus;
 use super::JobStepsExplain;
+use crate::app::automation::condition::ConditionStatus;
 
 /// The `orbit.automation.explain` payload: a condition's report, or a job's
 /// auto-task steps for `job:<name>`.

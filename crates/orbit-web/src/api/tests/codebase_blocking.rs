@@ -26,8 +26,8 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tower::ServiceExt;
 
-use super::super::router;
 use super::test_support::{body_json, enter_isolated_child};
+use crate::api::router;
 use crate::state::DashboardState;
 
 async fn poll_once<F: Future>(mut future: Pin<&mut F>) -> Poll<F::Output> {

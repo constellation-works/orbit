@@ -504,7 +504,7 @@ pub(crate) mod after_selection {
         HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
     }
 
-    pub(in super::super) fn run() {
+    pub(in crate::claim) fn run() {
         if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
             hook();
         }

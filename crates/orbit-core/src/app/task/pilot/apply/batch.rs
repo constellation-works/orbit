@@ -4,13 +4,13 @@ use orbit_engine::DispatchError;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use super::super::requested_workspace_root;
-use super::super::source::SourceSnapshot;
 use super::input::{self, ApplyInput};
 use super::partition::settle_partition;
 use super::report::Report;
 use super::{Applied, ApplyContext, selection, unresolved};
 use crate::OrbitRuntime;
+use crate::app::task::pilot::requested_workspace_root;
+use crate::app::task::pilot::source::SourceSnapshot;
 use crate::app::task::{TaskAutomationPort, TaskRunReadPort};
 
 pub(crate) fn apply(
@@ -81,10 +81,10 @@ pub(crate) fn apply(
         .and_then(|run| run.resolved_crew);
     let round = envelope
         .prepared
-        .get(super::super::auto_effort::PILOT_ROUND)
+        .get(crate::app::task::pilot::auto_effort::PILOT_ROUND)
         .and_then(Value::as_str)
-        .filter(|round| *round == super::super::auto_effort::REPAIR_ROUND)
-        .unwrap_or(super::super::auto_effort::FIRST_ROUND);
+        .filter(|round| *round == crate::app::task::pilot::auto_effort::REPAIR_ROUND)
+        .unwrap_or(crate::app::task::pilot::auto_effort::FIRST_ROUND);
     let partition_draws = envelope
         .authority
         .run_id
@@ -99,7 +99,10 @@ pub(crate) fn apply(
             partitions
                 .iter()
                 .filter_map(|partition| {
-                    let key = super::super::auto_effort::partition_draw_key(round, partition.index);
+                    let key = crate::app::task::pilot::auto_effort::partition_draw_key(
+                        round,
+                        partition.index,
+                    );
                     let draw = state.activity_crew_draws.get(&key)?;
                     Some((partition.index, draw.clone()))
                 })

@@ -12,11 +12,11 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde_json::json;
 use std::path::Path;
 
-use super::super::MIGRATIONS;
-use super::super::feature_ledgers::FEATURE_REGISTRIES;
 use crate::Store;
 use crate::driver::sqlite::host::ledger::feature::{FeatureMigration, apply_feature_registry};
 use crate::driver::sqlite::host::ledger::run_store_migrations;
+use crate::driver::sqlite::host::schema::MIGRATIONS;
+use crate::driver::sqlite::host::schema::feature_ledgers::FEATURE_REGISTRIES;
 
 /// `(feature, version, name)` ledger rows and `(key, value)` compatibility
 /// records: what a feature open records, minus timestamps.

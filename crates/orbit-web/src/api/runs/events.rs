@@ -8,11 +8,11 @@ use orbit_core::app::run::{Command, exec};
 use orbit_core::app::run::{RunEventsPage, RunEventsPageResult};
 use serde_json::{Value, json};
 
-use super::super::{
+use super::locate::{RunLookupFailure, requested_workspace, with_run};
+use crate::api::{
     HISTORY_DEFAULT_LIMIT, LimitQuery, RunEventsQuery, bad_request, blocking, bounded_limit,
     map_runtime_error, validate_id,
 };
-use super::locate::{RunLookupFailure, requested_workspace, with_run};
 use crate::state::DashboardState;
 
 const RUN_EVENTS_DEFAULT_LIMIT: usize = 100;

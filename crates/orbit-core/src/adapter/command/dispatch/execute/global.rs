@@ -10,10 +10,6 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use super::super::callback::{
-    enforce_plugin_callback_allowlist_from_root, read_activity_tool_policy_from_env,
-    read_proc_allowed_programs_from_env, read_proc_disallowed_programs_from_env,
-};
 use super::audit_store::{
     AuditedToolCall, ToolDispatchAuditContext, ToolDispatchOutcome,
     execute_tool_dispatch_with_audit_store,
@@ -22,6 +18,10 @@ use super::entry::ToolEntryPoint;
 #[cfg(unix)]
 use super::entry::{broker_entry_point, mark_tool_audit_recorded};
 use crate::adapter::command::dispatch::audit::managed_run_context;
+use crate::adapter::command::dispatch::callback::{
+    enforce_plugin_callback_allowlist_from_root, read_activity_tool_policy_from_env,
+    read_proc_allowed_programs_from_env, read_proc_disallowed_programs_from_env,
+};
 use crate::app::plugin::{FileIdentity, FileStamp};
 use crate::runtime::tool_exec::{check_activity_tool_policy, check_tool_active};
 use crate::unit::store_opener::StoreOpener;

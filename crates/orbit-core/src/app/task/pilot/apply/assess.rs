@@ -3,23 +3,23 @@
 use orbit_types::task::{Task, TaskComplexity};
 use serde_json::{Value, json};
 
-use super::super::attachment_budget::{
-    CONTEXT_ATTACHMENT_WARNINGS, over_attachment_findings, resolve_applied_complexity,
-};
-use super::super::no_diff::VerifiedNoDiff;
-use super::super::persist::stale_task;
-use super::super::validation_tools::{self, ImplementationLane};
-use super::super::{
-    CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_RETAINED, CONTEXT_REAUTHORIZATION_REQUIRED,
-    PILOT_NORMALIZATIONS, VALIDATION_TOOL_WARNINGS, consequential, contract_conflicts, named_step,
-    normalize_evidence_gaps, post_deploy, require_explicit_owner_machine, required_machine,
-    required_os, user_facing_ui, validate_recommendations,
-};
 use super::admission::PreparedTaskSnapshot;
 use super::task::{Assessed, Scope, Settled, refused};
 use super::{ApplyContext, footprint, invalid_finding};
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
+use crate::app::task::pilot::attachment_budget::{
+    CONTEXT_ATTACHMENT_WARNINGS, over_attachment_findings, resolve_applied_complexity,
+};
+use crate::app::task::pilot::no_diff::VerifiedNoDiff;
+use crate::app::task::pilot::persist::stale_task;
+use crate::app::task::pilot::validation_tools::{self, ImplementationLane};
+use crate::app::task::pilot::{
+    CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_RETAINED, CONTEXT_REAUTHORIZATION_REQUIRED,
+    PILOT_NORMALIZATIONS, VALIDATION_TOOL_WARNINGS, consequential, contract_conflicts, named_step,
+    normalize_evidence_gaps, post_deploy, require_explicit_owner_machine, required_machine,
+    required_os, user_facing_ui, validate_recommendations,
+};
 
 pub(super) fn assess_with(
     context: &ApplyContext<'_>,
@@ -142,7 +142,10 @@ pub(super) fn assess_with(
         );
     footprint::hold_unresolved_footprint(&mut assessment, recommended, complexity);
     if let Some(batch) = snapshot.comment_hygiene_batch.as_ref() {
-        super::super::comment_hygiene::attach_comment_hygiene_hold(&mut assessment, batch);
+        crate::app::task::pilot::comment_hygiene::attach_comment_hygiene_hold(
+            &mut assessment,
+            batch,
+        );
     }
     // The description-stated subset of an undecided consequential decision.
     // The activity prompt covers the same choice when only pinned source shows it.

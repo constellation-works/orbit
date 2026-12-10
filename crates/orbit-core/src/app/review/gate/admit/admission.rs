@@ -11,13 +11,6 @@ use orbit_types::workflow::{
 };
 use std::collections::BTreeMap;
 
-use super::super::context::GateContext;
-use super::super::host_gates::recorded_host_gates;
-use super::super::judgement::write_artifact;
-use super::super::owed::{
-    defers_linux_codeql, owed_evidence, owed_hold_received, split_owner_owed,
-};
-use super::super::release::release_abandoned;
 use super::holds::CompletionRebase;
 use super::reviewer;
 use crate::OrbitRuntime;
@@ -25,6 +18,13 @@ use crate::app::review::evidence::{
     EvidenceCarry, carried_external_evidence, evidence_carry,
     satisfied_external_evidence as satisfied_external_evidence_on,
 };
+use crate::app::review::gate::context::GateContext;
+use crate::app::review::gate::host_gates::recorded_host_gates;
+use crate::app::review::gate::judgement::write_artifact;
+use crate::app::review::gate::owed::{
+    defers_linux_codeql, owed_evidence, owed_hold_received, split_owner_owed,
+};
+use crate::app::review::gate::release::release_abandoned;
 use crate::app::task;
 
 pub(super) fn admit(

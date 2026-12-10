@@ -26,7 +26,7 @@ use super::{CODEQL, Fixture, Stub, artifact, held, latest_decision, seed_runtime
 
 #[test]
 fn a_findings_transition_rechecks_the_hold_under_the_task_lock() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "review_evidence_fulfilment::stale_findings::a_findings_transition_rechecks_the_hold_under_the_task_lock",
     ) {
         return;
@@ -208,7 +208,7 @@ fn a_findings_transition_excludes_a_competing_delivery_decision() {
 }
 
 fn assert_findings_writer_exclusion(change: &'static str, test: &str) {
-    if !super::super::dispatch_admission::isolated(&format!(
+    if !crate::dispatch_admission::isolated(&format!(
         "review_evidence_fulfilment::stale_findings::{test}"
     )) {
         return;

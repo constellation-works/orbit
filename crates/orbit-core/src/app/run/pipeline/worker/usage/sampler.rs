@@ -43,10 +43,10 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 
-use super::super::scope::ScopeUsage;
 use super::tree::TreeSampler;
 use crate::app::run::WorkerScopeCgroup;
 use crate::app::run::pipeline::worker::class_capture::DeliveryResourceClass;
+use crate::app::run::pipeline::worker::scope::ScopeUsage;
 use crate::runtime::Stored;
 use crate::runtime::host_resource::{
     HostUsageReading, RESOURCE_SAMPLE_INTERVAL as SAMPLE_INTERVAL, read_host_usage,

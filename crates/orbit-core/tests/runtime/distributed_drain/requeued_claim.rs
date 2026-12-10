@@ -189,7 +189,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     owner.pair.advance(&next, LocalPullMutation::Bound);
     owner.pair.advance(&next, LocalPullMutation::LaunchIntent);
     owner.pair.advance(&next, LocalPullMutation::Launched);
-    let offered = super::super::candidate_carry::claim_candidate(&owner.pair, &next)
+    let offered = crate::distributed_drain::candidate_carry::claim_candidate(&owner.pair, &next)
         .expect("the requeue keeps the candidate");
     assert_eq!(offered.head_sha, kept);
 

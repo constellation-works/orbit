@@ -9,10 +9,10 @@ use orbit_types::telemetry::AuditEventStatus;
 use serde_json::json;
 use std::time::Instant;
 
-use super::super::audit::{emit_expired_lease_events, record_lease_audit_event};
-use super::super::command::{workspace_orbit_dir, workspace_task_reservation_id};
 use crate::base::Base;
 use crate::stored::Stored;
+use crate::stored::locks::audit::{emit_expired_lease_events, record_lease_audit_event};
+use crate::stored::locks::command::{workspace_orbit_dir, workspace_task_reservation_id};
 
 /// Looks up the merged state, base branch and number of a bound pull request.
 pub type LandingProbe<'a> =

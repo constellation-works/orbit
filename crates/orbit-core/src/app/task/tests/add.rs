@@ -20,7 +20,8 @@ fn creation_provenance_failure_keeps_one_task() {
             .filter(|entry| entry.event == "crew_assigned")
             .count()
     };
-    let fail_next_update = || super::super::records::FAIL_NEXT_UPDATE.with(|fail| fail.set(true));
+    let fail_next_update =
+        || crate::app::task::records::FAIL_NEXT_UPDATE.with(|fail| fail.set(true));
 
     for (key, digest) in [
         (None, None),

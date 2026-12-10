@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
+use crate::api::{DiagnosticsQuery, map_runtime_error};
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
 use crate::state::DashboardState;
 use crate::state::run_read;

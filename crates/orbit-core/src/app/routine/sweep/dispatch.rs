@@ -8,10 +8,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use super::super::loader;
 use super::{RoutineDispatch, RunOwnerLiveness};
 use crate::OrbitRuntime;
 use crate::app::automation::SourceCache;
+use crate::app::routine::loader;
 use crate::app::run::run_owner_liveness;
 
 /// Production dispatch over the per-workspace runtimes discovered this pass.

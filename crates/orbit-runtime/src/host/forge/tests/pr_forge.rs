@@ -6,7 +6,7 @@ use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
 use orbit_tools::github_quota::{self, FixtureGh, GithubQuotaPolicy, GithubQuotaStore};
 use tempfile::TempDir;
 
-use super::super::task_forge_gh_request;
+use crate::host::forge::task_forge_gh_request;
 use crate::host::forge::{GhTaskPrForge, ReviewDelivery, TaskPrForge};
 
 #[test]

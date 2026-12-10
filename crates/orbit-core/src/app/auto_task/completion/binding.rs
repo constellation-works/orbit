@@ -11,9 +11,9 @@ use orbit_types::workflow::{
     AutoTaskStepStatus,
 };
 
-use super::super::step_observation::StepContext;
 use super::{adapter, contract, trust};
 use crate::OrbitRuntime;
+use crate::app::auto_task::step_observation::StepContext;
 use crate::app::task;
 use crate::runtime::Base;
 

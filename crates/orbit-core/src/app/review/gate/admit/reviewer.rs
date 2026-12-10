@@ -9,9 +9,9 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
-use super::super::context::GateContext;
 use crate::app::review::ReviewCandidateSizePort;
 use crate::app::review::crew::{pool_source, pre_landing_review_crew_unset};
+use crate::app::review::gate::context::GateContext;
 use crate::app::task::AutoEffortSubject;
 use crate::runtime::Base;
 use crate::runtime::Host;

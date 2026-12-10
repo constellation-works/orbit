@@ -4,11 +4,11 @@ use orbit_engine::DispatchError;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::drain_promotion::DrainAuthority;
 use super::admission::{PreparedTaskSnapshot, PromotionAuthority};
 use super::input::{AuthorityInput, ExcludedTask, PreparedPartition, Record};
 use super::partition::Partition;
 use crate::app::task::TaskSweepFilingPort;
+use crate::app::task::pilot::drain_promotion::DrainAuthority;
 use crate::runtime::Stored;
 
 /// The prepared selection an authority is checked against.

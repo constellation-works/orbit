@@ -73,7 +73,7 @@ fn shown(fx: &Fixture, mandate: &str) -> Value {
 
 #[test]
 fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::deadline_expiry::a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled",
     ) {
         return;
@@ -191,7 +191,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
 
 #[test]
 fn a_disabled_cycle_routine_surfaces_in_attention_with_an_enable_or_stop_next_action() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::deadline_expiry::a_disabled_cycle_routine_surfaces_in_attention_with_an_enable_or_stop_next_action",
     ) {
         return;
@@ -235,7 +235,7 @@ fn a_disabled_cycle_routine_surfaces_in_attention_with_an_enable_or_stop_next_ac
 
 #[test]
 fn deadline_removes_live_cycle_delivery_rights() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::deadline_expiry::deadline_removes_live_cycle_delivery_rights",
     ) {
         return;

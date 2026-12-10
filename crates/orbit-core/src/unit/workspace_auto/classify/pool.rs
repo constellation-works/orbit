@@ -12,7 +12,7 @@ pub(super) const DEFAULT_IDLE_SLEEP_SECONDS: u64 = 60;
 
 /// Default and ceiling for the backlog prefix one iteration examines, matching
 /// `list_backlog_tasks`'s `max_tasks` bound.
-pub(in super::super) const DEFAULT_CANDIDATE_POOL: u64 = 50;
+pub(in crate::unit::workspace_auto) const DEFAULT_CANDIDATE_POOL: u64 = 50;
 
 const MAX_CANDIDATE_POOL: u64 = 500;
 
@@ -20,7 +20,7 @@ const MAX_CANDIDATE_POOL: u64 = 500;
 /// `default_input` value goes through the template engine, so `5` arrives as
 /// `"5"`; an input the caller omitted renders as an empty string rather than
 /// JSON `null`, which is the default case.
-pub(in super::super) fn templated_u64(
+pub(in crate::unit::workspace_auto) fn templated_u64(
     action: &str,
     input: &Value,
     name: &str,
@@ -59,7 +59,7 @@ pub(in super::super) fn templated_u64(
 /// ceiling — because the two describe the same scan. It goes through
 /// [`templated_u64`] rather than `as_u64` because the drain job templates the
 /// value, which renders `50` as `"50"`.
-pub(in super::super) fn candidate_pool_limit(
+pub(in crate::unit::workspace_auto) fn candidate_pool_limit(
     action: &str,
     input: &Value,
 ) -> Result<usize, DispatchError> {

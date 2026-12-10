@@ -6,7 +6,7 @@ use orbit_types::workflow::automation::members::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::super::source::Source;
+use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::runtime::Stored;
 

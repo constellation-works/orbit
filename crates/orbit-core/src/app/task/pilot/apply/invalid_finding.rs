@@ -3,12 +3,12 @@
 use orbit_types::task::Task;
 use serde_json::{Value, json};
 
-use super::super::FINDING_INVALID;
-use super::super::persist::task_outcome;
 use super::ApplyContext;
 use super::admission::ValidatedTask;
 use super::task::Settled;
 use crate::app::task;
+use crate::app::task::pilot::FINDING_INVALID;
+use crate::app::task::pilot::persist::task_outcome;
 use crate::app::task::{
     AnalyzedFinding, InvalidFinding, REVIEW_FINDING_TAGS, VerdictConfidence, VerdictSource,
     VerdictWrite, is_review_finding,
@@ -68,8 +68,8 @@ pub(super) fn reject_invalid_finding(context: &ApplyContext<'_>, validated: &mut
         _ => VerdictConfidence::Medium,
     };
     #[cfg(test)]
-    super::super::persist::lock_hook::fire(
-        super::super::persist::lock_hook::Point::BeforeFindingRejection,
+    crate::app::task::pilot::persist::lock_hook::fire(
+        crate::app::task::pilot::persist::lock_hook::Point::BeforeFindingRejection,
     );
     // The receipt holds what the locked pilot write left; history past it
     // happened after the judgement, on first apply and on replay alike.

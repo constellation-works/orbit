@@ -13,8 +13,8 @@ use orbit_types::workflow::{
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
-use super::super::step_observation::{StepContext, step_input_digest};
 use super::binding;
+use crate::app::auto_task::step_observation::{StepContext, step_input_digest};
 use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::runtime::Stored;
@@ -62,12 +62,13 @@ pub(super) fn trusted_identity(
     // The creation receipt, not the agent-writable tag, ties the task to this
     // definition and source. Only the minting step owns that reservation key;
     // a compatible consumer binds the same task with its own independent key.
-    let invocation = super::super::job_step::creation_receipt(&history).ok_or_else(|| {
-        format!(
-            "task {} has no creation receipt for this execution",
-            task.id
-        )
-    })?;
+    let invocation =
+        crate::app::auto_task::job_step::creation_receipt(&history).ok_or_else(|| {
+            format!(
+                "task {} has no creation receipt for this execution",
+                task.id
+            )
+        })?;
     let expected_digest = step_input_digest(
         &checked.auto_task,
         Some(&frozen.digest),

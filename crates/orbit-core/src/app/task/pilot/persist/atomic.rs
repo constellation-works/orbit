@@ -6,13 +6,13 @@ use orbit_store::contract::{AtomicTaskMutationOutcome, AtomicTaskMutationParams}
 use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde_json::{Value, json};
 
-use super::super::apply::admission::{
-    Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
-};
-use super::super::auto_effort::PILOT_CREW_FIELD;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
+use crate::app::task::pilot::apply::admission::{
+    Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
+};
+use crate::app::task::pilot::auto_effort::PILOT_CREW_FIELD;
 use crate::runtime::Stored;
 
 const STORAGE_APPLY_ATTEMPTS: usize = 3;
@@ -71,7 +71,7 @@ pub(super) fn applied_material(
     // the previous selection when two comments share an operation id. A bad
     // id is not rejected here, and an undecodable body fails the read.
     let comments = crate::app::task::pilot::get_task_pilot_comments(runtime, task_id)?;
-    for (_, receipt) in super::super::pilot_receipts(&comments).rev() {
+    for (_, receipt) in crate::app::task::pilot::pilot_receipts(&comments).rev() {
         if receipt.operation_id != operation_id {
             continue;
         }
@@ -89,7 +89,7 @@ pub(super) fn applied_material(
     Ok(None)
 }
 
-pub(in super::super) fn task_operation_id(
+pub(in crate::app::task::pilot) fn task_operation_id(
     prepared: &Value,
     task_id: &str,
     assessment: &Value,
@@ -106,7 +106,7 @@ pub(in super::super) fn task_operation_id(
     sha256_hex(&encoded)
 }
 
-pub(in super::super) fn record_applied_assessment(
+pub(in crate::app::task::pilot) fn record_applied_assessment(
     mut task: ValidatedTask,
     snapshot: &PreparedTaskSnapshot,
     outcome: &str,
@@ -153,7 +153,7 @@ pub(in super::super) fn record_applied_assessment(
     task_results.push(task.assessment);
 }
 
-pub(in super::super) fn with_task_locks(
+pub(in crate::app::task::pilot) fn with_task_locks(
     runtime: &Stored,
     write_task_id: &str,
     task_ids: &[String],

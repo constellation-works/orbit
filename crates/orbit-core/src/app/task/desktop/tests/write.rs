@@ -231,7 +231,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
             .status
     };
 
-    super::super::write::FAIL_SIDE_EFFECT_READ.with(|fail| fail.set(true));
+    crate::app::task::desktop::write::FAIL_SIDE_EFFECT_READ.with(|fail| fail.set(true));
     let error = task::desktop_task_write(&runtime, request.clone(), None, None, &operator)
         .expect_err("post-lock read fails once");
     assert!(

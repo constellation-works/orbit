@@ -6,9 +6,9 @@ use orbit_types::task::Task;
 use orbit_types::workflow::{ChildDispatchPhase, JobRunState, JobTargetType};
 use std::collections::BTreeMap;
 
-use super::super::drains::LEAF_JOB_NAME;
 use crate::runtime::Stored;
 use crate::unit::admission::PassError;
+use crate::unit::workspace_auto::drains::LEAF_JOB_NAME;
 
 /// Audit envelope of an activity that has started. The run projection turns
 /// this event into an activity step; failure finalization does not copy that

@@ -4,7 +4,7 @@
 
 use orbit_types::workflow::StepFailureCode;
 
-use super::super::vision_probe::{VisionProbeResult, classify};
+use crate::app::agent::vision_probe::{VisionProbeResult, classify};
 use crate::app::run::PipelineWaitStatus;
 
 const MISS_MESSAGE: &str = "[image_not_seen] provider `codex` finished without returning the \

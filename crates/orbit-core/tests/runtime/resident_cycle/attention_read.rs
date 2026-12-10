@@ -140,7 +140,7 @@ fn denied_kinds(response: &Value, workspace: &str) -> Vec<String> {
 #[test]
 fn a_live_cycle_reads_runtime_attention_for_its_covered_workspace() {
     let fx = {
-        if !super::super::dispatch_admission::isolated(
+        if !crate::dispatch_admission::isolated(
             "resident_cycle::attention_read::a_live_cycle_reads_runtime_attention_for_its_covered_workspace",
         ) {
             return;
@@ -185,7 +185,7 @@ fn a_live_cycle_reads_runtime_attention_for_its_covered_workspace() {
 #[test]
 fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
     let fx = {
-        if !super::super::dispatch_admission::isolated(
+        if !crate::dispatch_admission::isolated(
             "resident_cycle::attention_read::a_live_cycle_attention_read_preserves_a_pending_task_commit",
         ) {
             return;
@@ -308,7 +308,7 @@ fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
 #[test]
 fn runtime_attention_stays_withheld_outside_the_mandate() {
     let mut fx = {
-        if !super::super::dispatch_admission::isolated(
+        if !crate::dispatch_admission::isolated(
             "resident_cycle::attention_read::runtime_attention_stays_withheld_outside_the_mandate",
         ) {
             return;
@@ -350,7 +350,7 @@ fn runtime_attention_stays_withheld_outside_the_mandate() {
 #[test]
 fn the_attention_read_grants_a_cycle_no_write_capability() {
     let fx = {
-        if !super::super::dispatch_admission::isolated(
+        if !crate::dispatch_admission::isolated(
             "resident_cycle::attention_read::the_attention_read_grants_a_cycle_no_write_capability",
         ) {
             return;

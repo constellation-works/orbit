@@ -10,7 +10,7 @@ use orbit_types::workflow::handoff::{
     TaskHandoff,
 };
 
-use super::super::provider::handoff_tasks;
+use crate::app::automation::provider::handoff_tasks;
 
 fn handoff(
     task_id: &str,

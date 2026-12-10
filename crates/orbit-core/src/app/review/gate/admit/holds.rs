@@ -5,8 +5,8 @@ use orbit_engine::review_gate::candidate_identity;
 use orbit_types::task::SKIP_REVIEW_TAG;
 use serde_json::Value;
 
-use super::super::context::GateContext;
 use crate::OrbitRuntime;
+use crate::app::review::gate::context::GateContext;
 use crate::app::task::{
     carries, light_delivery_decision, record_light_delivery, review_skip_decisions,
 };

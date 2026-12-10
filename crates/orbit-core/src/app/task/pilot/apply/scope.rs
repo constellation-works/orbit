@@ -3,19 +3,19 @@
 use orbit_types::task::{ContextCreationState, Task};
 use serde_json::{Value, json};
 
-use super::super::comment_hygiene::{
+use super::ApplyContext;
+use super::admission::PreparedTaskSnapshot;
+use super::task::{Scope, Settled, refused};
+use crate::app::task::pilot::comment_hygiene::{
     comment_hygiene_batch_holds, validate_comment_hygiene_selectors,
 };
-use super::super::no_diff::VerifiedNoDiff;
-use super::super::persist::task_outcome;
-use super::super::{
+use crate::app::task::pilot::no_diff::VerifiedNoDiff;
+use crate::app::task::pilot::persist::task_outcome;
+use crate::app::task::pilot::{
     SelectorCheck, ValidatedSelectors, required_string, required_string_array,
     retained_review_evidence, reviewed_evidence_drops, unauthorized_missing_targets,
     validate_after_selectors,
 };
-use super::ApplyContext;
-use super::admission::PreparedTaskSnapshot;
-use super::task::{Scope, Settled, refused};
 use crate::app::task::review_filed;
 
 pub(super) fn scope_with(

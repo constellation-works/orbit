@@ -212,7 +212,7 @@ fn install_plugin_inner(
     }
     // A build runs before the namespace lock, as source resolution does, so
     // a long build never blocks another lifecycle operation on the namespace.
-    let prepared_build = super::super::build::prepare_build(
+    let prepared_build = crate::app::plugin::build::prepare_build(
         runtime.base(),
         &plugin,
         &resolved,
@@ -425,7 +425,11 @@ fn install_plugin_inner(
         // `--force` on `add` replaces an install of the same version; it is
         // deliberately not an answer about a definition the operator edited.
         // Overwriting one of those stays `orbit plugin enable <ns> --force`.
-        match super::super::lifecycle::apply_enabled_contributions(runtime, &install_path, false) {
+        match crate::app::plugin::lifecycle::apply_enabled_contributions(
+            runtime,
+            &install_path,
+            false,
+        ) {
             Ok(contributions) => {
                 // Same report `orbit plugin enable` returns, so the two ways
                 // of enabling render identically rather than this path

@@ -10,7 +10,7 @@ use super::*;
 
 #[test]
 fn control_fences_admission_but_allows_an_admitted_cycle_to_finish() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::control_admission::control_fences_admission_but_allows_an_admitted_cycle_to_finish",
     ) {
         return;
@@ -152,7 +152,7 @@ fn control_fences_admission_but_allows_an_admitted_cycle_to_finish() {
 
 #[test]
 fn status_request_wake_between_observe_and_publication_reaches_the_admitted_cycle() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::control_admission::status_request_wake_between_observe_and_publication_reaches_the_admitted_cycle",
     ) {
         return;
@@ -207,7 +207,7 @@ fn status_request_wake_between_observe_and_publication_reaches_the_admitted_cycl
 
 #[test]
 fn invalid_mandate_refuses_control_except_stop_without_history() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::control_admission::invalid_mandate_refuses_control_except_stop_without_history",
     ) {
         return;
@@ -331,7 +331,7 @@ fn granted_cycles(fx: &super::Fixture, mandate: &str) -> usize {
 /// admitted run has died.
 #[test]
 fn control_then_observe_keeps_a_live_worktree_and_still_drops_a_dead_one() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::control_admission::control_then_observe_keeps_a_live_worktree_and_still_drops_a_dead_one",
     ) {
         return;

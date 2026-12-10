@@ -79,7 +79,7 @@ fn ui_claims_go_only_to_a_follower_that_reports_a_verified_kit() {
     );
     assert_eq!(waiting(&mac_ui).reason.as_deref(), Some("host_os_mismatch"));
 
-    super::super::host_ui_routing::write_kit(kit_home.path(), true);
+    crate::host_ui_routing::write_kit(kit_home.path(), true);
     let kit_drain = pair.start_drain();
     let kit_leaf = pair.running_leaf(&kit_drain, 1);
     assert_eq!(pair.claimed_task(&kit_leaf), ui);

@@ -1,8 +1,8 @@
 use orbit_common::{ClaimRefusalKind, OrbitError};
 
-use super::super::codec::{CLAIM, RECEIPT};
-use super::super::{MutationReceipt, decode, invalid};
 use crate::claim::TaskCoordination;
+use crate::claim::lifecycle::codec::{CLAIM, RECEIPT};
+use crate::claim::lifecycle::{MutationReceipt, decode, invalid};
 use crate::contract::*;
 
 impl TaskCoordination {

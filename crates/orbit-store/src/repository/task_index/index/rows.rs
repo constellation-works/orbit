@@ -10,13 +10,15 @@ use orbit_types::task::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::partition_id::validate_partition_id;
-use super::super::queries::{TaskIndexWriter, task_bundle_by_id, task_ids_for_workspace};
-use super::super::relations::validate_replacement_relations;
-use super::super::store::TaskRegistryStore;
 use crate::contract::{
     TaskCompletionByComplexity, TaskDefectFiling, TaskIndexFilter, TaskTerminalTransition,
 };
+use crate::repository::task_index::partition_id::validate_partition_id;
+use crate::repository::task_index::queries::{
+    TaskIndexWriter, task_bundle_by_id, task_ids_for_workspace,
+};
+use crate::repository::task_index::relations::validate_replacement_relations;
+use crate::repository::task_index::store::TaskRegistryStore;
 
 impl TaskRegistryStore {
     pub fn replace_task_index(

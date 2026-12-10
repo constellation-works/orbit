@@ -11,9 +11,9 @@ use orbit_types::task::{UNSET_BUCKET, complexity_bucket_ord};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
-use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::{DiagnosticsRange, actor_label};
 use super::trend::{TrendWindow, memoized_trend_response};
+use crate::api::{DiagnosticsQuery, map_runtime_error};
 use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 

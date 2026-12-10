@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use super::super::review::{Fixture, GET, PUT};
 use super::broker::{SHOW, TaskOwner, raw_call};
+use crate::adapter::command::dispatch::claimed::tests::review::{Fixture, GET, PUT};
 
 #[test]
 fn claimed_task_detail_pages_preserve_broker_scope_and_owner_validation() {

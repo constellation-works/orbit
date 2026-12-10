@@ -6,7 +6,6 @@ use orbit_engine::DispatchError;
 use orbit_types::workflow::{DrainAdmissionPass, PullAdmissionFit, PullBreaker};
 use serde_json::{Value, json};
 
-use super::super::drain::{BreakerGate, ReconciliationHold, breaker_gate, settle_breaker};
 use super::crews::crew_window;
 use super::gate::{AdmissionGate, PassLedger, PassWindow};
 use super::pass::{Pass, deterministic_failure};
@@ -14,6 +13,9 @@ use super::record::{PullPass, record_admission_fit, record_breaker, refused_sett
 use super::refusal::{RefusalInputs, no_runnable_crew_refusal, pass_refusal};
 use super::request::RequestTrail;
 use crate::unit::distributed::{OwnerAnswer, PullCrewWindow, PullPassRecord};
+use crate::unit::pull_drain::drain::{
+    BreakerGate, ReconciliationHold, breaker_gate, settle_breaker,
+};
 use crate::unit::pull_drain::settle::reclaim_settled_leaf_build_output;
 
 /// What the settlement phase worked out, for the report.
@@ -185,7 +187,7 @@ impl Pass<'_, '_> {
             },
         };
         if let Some(window) = crews.as_ref() {
-            super::super::crew_health::record_pool_crew_health(
+            crate::unit::pull_drain::crew_health::record_pool_crew_health(
                 self.runtime,
                 run_id,
                 self.input,
