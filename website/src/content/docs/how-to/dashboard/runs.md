@@ -58,7 +58,7 @@ The card shows the live window, including windows started from the CLI:
 | On the card | Meaning |
 |---|---|
 | **Draining** | A window is admitting work. The card shows time left and the live pilots, recovery, and reviewers figures. |
-| **Winding down** | Admissions have stopped; admitted workers are finishing. The status line reads `this window: N still running`. |
+| **Winding down** | Admissions have stopped; admitted workers are finishing. After the first paint, entering this phase (or a change in the remaining count) announces `Auto-drain Winding down · this window: N still running` in the card's operation feedback, unless an action result is showing or the Start/Stop refresh is holding announcements. Opening the view while it is already winding down shows the phase without that count. |
 | A queued window | A window started while another runs waits under the live one, showing its wait state, parallel ceiling, completion mode, crews, and window length. **Cancel** removes it only before it starts. |
 | A line under the capacity bar | Why nothing more can start. |
 | Admission forecast | The last pass's forecast CPU and memory peaks against the admit thresholds, such as `85.6% / 98%`, and the tasks it admitted or held. Shadow decisions are marked hypothetical and hold nothing. |
