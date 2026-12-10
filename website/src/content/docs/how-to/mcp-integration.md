@@ -325,7 +325,7 @@ Command execution and job submission need an operator session, such as
 | `orbit.task.*`, `orbit.search`, `orbit.friction` | [Tasks and lifecycle](/concepts/tasks/) and [First task](/getting-started/first-task/) |
 | `orbit.agents.*` | [Agents and crews](/concepts/agents/) |
 | `orbit.workflow`, `orbit.run` | [Delivery workflows](/getting-started/workflows/) and [Run a delivery window](/how-to/continuous-delivery/) |
-| `orbit.pipeline.invoke`, `orbit.pipeline.cancel` | [Activities and jobs](/concepts/activities-jobs/), [Write an activity](/how-to/write-activity/), and [Activity and Job YAML](/reference/activity-job-yaml/) |
+| `orbit.pipeline.invoke`, `orbit.pipeline.cancel` | [Activities and jobs](/concepts/activities-jobs/), [Write an activity](/how-to/write-activity/), [Activity YAML](/reference/activity-yaml/), and [Job YAML](/reference/job-yaml/) |
 | `orbit.routine.control`, `orbit.auto_task` | [Routines and auto-tasks](/concepts/scheduling/) and [Schedule recurring work](/how-to/recurring-work/) |
 | `orbit.decision`, `orbit.decision.digest`, `orbit.decision.submit` | [Decision channels](/how-to/decision-channels/). Agents cannot answer requests. |
 | `orbit.codebase` | [Use the dashboard](/how-to/dashboard/analytics/#codebase) |

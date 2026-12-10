@@ -153,7 +153,7 @@ When the branch tip is that commit or an ancestor of it, the tick skips with rea
 
 ### Completion evidence
 
-`completion` declares the evidence a [job step](/reference/activity-job-yaml/#auto-task-steps) must see before it accepts a task from this definition. The step's `require_result` must name the same contract. Without that match and a granted adapter, the step waits and files nothing.
+`completion` declares the evidence a [job step](/reference/job-yaml/#auto-task-steps) must see before it accepts a task from this definition. The step's `require_result` must name the same contract. Without that match and a granted adapter, the step waits and files nothing.
 
 ```yaml
 schemaVersion: 1
@@ -186,7 +186,7 @@ completion:
 | `read_task_tags` | Optional. Tags whose tasks the owner reads back for the adapter. |
 | `evidence_instructions` | Optional. What the evidence must hold, added to the task a job step files. |
 
-**The adapter.** Write a [script manifest](/reference/activity-job-yaml/#script-steps) at `.orbit/resources/scripts/evidence-check.yaml`, then grant it on the workspace owner with `orbit script grant evidence-check`. An absent, stale or ungranted adapter holds the step. Orbit sends the adapter one JSON object on stdin:
+**The adapter.** Write a [script manifest](/reference/job-scripts/#script-manifest) at `.orbit/resources/scripts/evidence-check.yaml`, then grant it on the workspace owner with `orbit script grant evidence-check`. An absent, stale or ungranted adapter holds the step. Orbit sends the adapter one JSON object on stdin:
 
 | Key | Holds |
 |---|---|

@@ -8,7 +8,7 @@ question: "how do I write an activity and run it from a job?"
 Write an activity in YAML, save it in your checkout, and reference it from a
 job. An [activity](/concepts/activities-jobs/) is one step a job runs: an agent
 loop or a registered deterministic action.
-[Activity and Job YAML](/reference/activity-job-yaml/) lists every field.
+[Activity YAML](/reference/activity-yaml/) and [Job YAML](/reference/job-yaml/) list every field.
 
 ## 1. Write the file
 
@@ -72,7 +72,7 @@ subprocess and authentication checks.
 Save the activity under `.orbit/resources/activities/` in your checkout. Give
 it a name Orbit doesn't ship: a workspace file named like a shipped activity
 is ignored. Reference it from a step in a
-[job](/reference/activity-job-yaml/#job-envelope), and save the job under
+[job](/reference/job-yaml/#job-envelope), and save the job under
 `.orbit/resources/jobs/`, also with its own name:
 
 ```yaml

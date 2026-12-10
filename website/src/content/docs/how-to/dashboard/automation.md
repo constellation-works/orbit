@@ -87,7 +87,7 @@ listed: use **ship** or the [auto-drain](/how-to/dashboard/runs/#auto-drain).
 `ungranted`, `revoked`, `orphaned`, or `witness refused`) and requested
 capabilities. Review the diff shown, then grant it with
 **Grant `<digest>`**. The grant is bound to the digest you reviewed. See
-[Script steps](/reference/activity-job-yaml/#script-steps).
+[Job scripts](/reference/job-scripts/).
 
 ## Knowledge › Frictions
 
