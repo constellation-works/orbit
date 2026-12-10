@@ -290,7 +290,7 @@ const ANSWER: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[REQUEST_ID, ANSWER_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Refuse,
+    unknown_fields: UnknownFields::Warn,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a decision request id is workspace-local and carries no host prefix",

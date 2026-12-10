@@ -22,11 +22,14 @@ This doc describes the friction implementation and the revisions accepted on
 is **Implemented** (true of the code today, on the migrated nouns) or
 **Planned** (accepted but not yet built). Kernel v2's structure, its richer
 parameter kinds and its input validation are implemented. Every migrated noun
-refuses unknown fields except friction (tracked by [ORB-31428]) and drain
-(non-MCP cross-machine RPC), which stay in warn mode and surface warnings in
-stderr and JSON object results (§4). Both modes follow the rules in
-[4_decisions.md](./4_decisions.md). As a phase lands, its sections move from
-Planned to Implemented. The order in which nouns migrate is in §9;
+refuses unknown fields except friction (tracked by [ORB-31428]), drain
+(non-MCP cross-machine RPC), `orbit.decision.answer`, and
+`orbit.codebase.related`, which stay in warn mode and surface warnings in
+stderr and JSON object results (§4). The decision answer keeps caller-supplied
+policy fields from changing request classification; related keeps accepting
+analytics-only fields as no-ops while disclosing them. Both modes follow the
+rules in [4_decisions.md](./4_decisions.md). As a phase lands, its sections
+move from Planned to Implemented. The order in which nouns migrate is in §9;
 forward-looking questions are in
 [3_vision.md](./3_vision.md).
 
@@ -314,13 +317,18 @@ enum order and `--help` order. The noun's `NounSpec` const sits beside it.
 ## 4. Input validation at the tool entry
 
 **Implemented (refuse mode)** on task, search, attention, workflow (`orbit.run`
-and `orbit.workflow`), decision, auto-task, notice, agents, experiment,
-resident, codebase, automation, and workspace claim (plus direct and federated
-`orbit.workspace.list`): every operation declares `unknown_fields: Refuse` (or
-enforces `reject_unknown_tool_fields`). **Warn mode** remains only on friction
-(tracked separately by [ORB-31428]) and drain (non-MCP internal cross-machine
-RPC that tolerates additive follower fields across rolling upgrades). Task specs
-preserve the refusal previously enforced by a second validator in the generic
+and `orbit.workflow`), decision (except `orbit.decision.answer`), auto-task,
+notice, agents, experiment, resident, codebase (except
+`orbit.codebase.related`), automation, and workspace claim (plus direct and
+federated `orbit.workspace.list`): every operation declares
+`unknown_fields: Refuse` (or enforces `reject_unknown_tool_fields`). **Warn
+mode** remains on friction (tracked separately by [ORB-31428]), drain (non-MCP
+internal cross-machine RPC that tolerates additive follower fields across
+rolling upgrades), `orbit.decision.answer` (caller-supplied policy fields do
+not alter request classification), and `orbit.codebase.related` (analytics-only
+fields remain no-ops). Warn-mode calls report ignored fields in stderr and
+JSON object results. Task specs preserve the refusal previously enforced by a
+second validator in the generic
 tool registry. The shared refusal names each unknown field and suggests a close
 match or prioritized synonym (`task` → `task_id`/`task_ids`/`id`, `run_id` →
 `run`/`id`) when available. Otherwise it lists the declared schema fields when

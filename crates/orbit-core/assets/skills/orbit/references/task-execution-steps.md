@@ -34,8 +34,9 @@ into `id`, and write `id` in every call and example. The runtime also accepts
 that sends both is refused.
 
 Unknown fields are rejected with suggestions, except declared wire aliases
-(`task_id` for `id`); `orbit.friction` still warns (reporting ignored fields in
-result `warnings` and stderr). `orbit.run` takes `id` (`task_id` on `list`),
+(`task_id` for `id`). `orbit.friction`, `orbit.decision.answer`, and
+`orbit.codebase.related` still warn and report ignored fields in result
+`warnings` and stderr. `orbit.run` takes `id` (`task_id` on `list`),
 GitHub run tools take `run`, and task authoring takes `type` (`feature`, `bug`,
 `refactor`, or `chore`). Search statuses require the corpus prefix
 (`task:rejected`, `friction:resolved`), even with `kind` set.

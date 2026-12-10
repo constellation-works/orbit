@@ -223,7 +223,7 @@ const RELATED: OperationSpec<CodebaseVerb> = OperationSpec {
     params: &[RELATED_PATH, RELATED_SELECTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Refuse,
+    unknown_fields: UnknownFields::Warn,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
