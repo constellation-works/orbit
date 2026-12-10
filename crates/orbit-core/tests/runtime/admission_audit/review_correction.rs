@@ -2,9 +2,12 @@
 //! reviewer before settlement, and the corrected report settles in the same
 //! attempt.
 
+use orbit_core::app::task::{self, TaskUpdateParams};
 use orbit_engine::ReviewReportCorrectionRequest;
+use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::{
-    ReviewAttemptState, ReviewValidation, ReviewVerdict, ValidationOutcome, ValidationRole,
+    REVIEW_REPORT_ARTIFACT, ReviewAttemptState, ReviewValidation, ReviewVerdict, ValidationOutcome,
+    ValidationRole,
 };
 use serde_json::Value;
 
@@ -266,6 +269,67 @@ fn a_not_run_diagnostic_that_survives_the_correction_is_refused_at_settlement() 
     );
 }
 
+/// A report naming another attempt than the one the gate issued is refused
+/// when the reviewer attaches it, with the issued id in the error, so the
+/// reviewer corrects it inside its window. The refused write stores nothing,
+/// and the corrected report settles the same attempt.
+fn a_report_naming_another_attempt_is_refused_at_attach_and_the_correction_settles() {
+    let gated = gated_fixture(BEFORE_PR);
+    let admission = gated.admit().expect("admit");
+    let attempt_id = admission["attempt_id"].as_str().expect("attempt");
+    let attach = |attempt: &str| {
+        task::force_update_task_with_identity(
+            &gated.fixture.runtime,
+            &gated.task_id,
+            TaskUpdateParams {
+                upsert_artifacts: vec![TaskArtifact {
+                    path: REVIEW_REPORT_ARTIFACT.to_string(),
+                    content: serde_json::to_vec(&report(attempt, ReviewVerdict::Accept, false))
+                        .expect("serialize report"),
+                    media_type: "application/json".to_string(),
+                    created_by: None,
+                }],
+                ..TaskUpdateParams::default()
+            },
+            None,
+            None,
+        )
+    };
+
+    let transposed = format!("{attempt_id}x");
+    let refused = attach(&transposed)
+        .expect_err("a transposed attempt id is refused")
+        .to_string();
+    assert!(
+        refused.contains("report_attempt_mismatch")
+            && refused.contains(&format!("names attempt `{transposed}`"))
+            && refused.contains(&format!("set `attempt_id` to `{attempt_id}`")),
+        "{refused}"
+    );
+    assert!(
+        task::get_task_artifact(
+            gated.fixture.runtime.stored(),
+            &gated.task_id,
+            REVIEW_REPORT_ARTIFACT
+        )
+        .expect("read artifact")
+        .is_none(),
+        "a refused report leaves nothing for settlement to void"
+    );
+    assert_eq!(
+        gated.ledger(&admission).attempts[0].state,
+        ReviewAttemptState::Open,
+        "the attempt stays open for the corrected report"
+    );
+
+    attach(attempt_id).expect("the issued attempt id is admitted");
+    let settled = gated
+        .settle(&admission)
+        .expect("the corrected report settles");
+    assert_eq!(settled["verdict"], "accept");
+    assert_eq!(settled["attempt_id"], attempt_id);
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     an_old_shape_counterfactual_is_corrected_and_settles_in_the_same_attempt_scenarios,
@@ -274,5 +338,6 @@ crate::scenario_table!(
     a_defect_in_what_the_checks_observed_is_left_to_settlement,
     a_skipped_baseline_command_filed_as_diagnostic_is_returned_and_settles_excluded,
     a_host_required_command_recorded_excluded_after_correction_is_refused,
-    a_not_run_diagnostic_that_survives_the_correction_is_refused_at_settlement
+    a_not_run_diagnostic_that_survives_the_correction_is_refused_at_settlement,
+    a_report_naming_another_attempt_is_refused_at_attach_and_the_correction_settles
 );

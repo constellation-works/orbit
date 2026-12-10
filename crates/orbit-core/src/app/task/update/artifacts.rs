@@ -3,10 +3,14 @@ use orbit_types::task::{
     MUTATION_PROPOSAL_ARTIFACT_DIR, MUTATION_RECEIPT_ARTIFACT_DIR, Task, TaskArtifact,
     canonical_artifact_path, is_mutation_proposal_artifact, is_mutation_receipt_artifact,
 };
-use orbit_types::workflow::{REVIEW_REPORT_ARTIFACT, ReviewReport, is_reserved_review_artifact};
+use orbit_types::workflow::{
+    REVIEW_MANIFEST_ARTIFACT, REVIEW_REPORT_ARTIFACT, ReviewManifest, ReviewReport,
+    is_reserved_review_artifact,
+};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Admit only review decisions understood by the merge gate. Keep the caller's
 /// case and alias, trimming only the surrounding whitespace; empty clears.
@@ -24,7 +28,8 @@ pub(super) fn validate_pr_status(value: &str) -> Result<Option<String>, OrbitErr
 /// Admit an artifact a caller other than Orbit's system writer supplies for
 /// an owner task it can read: [`admit_agent_artifact`], except that a
 /// `mutation-proposals/` path is admitted as a validated proposal for one of
-/// `task`'s granted tools [granted-tools §4].
+/// `task`'s granted tools [granted-tools §4], and a reviewer's report must
+/// name the attempt the gate issued for `task`.
 pub(crate) fn admit_task_artifact(
     runtime: &OrbitRuntime,
     task: &Task,
@@ -34,7 +39,48 @@ pub(crate) fn admit_task_artifact(
     if is_mutation_proposal_artifact(&artifact.path) {
         return task::admit_mutation_proposal(runtime, task, artifact);
     }
-    admit_agent_artifact(artifact)
+    admit_agent_artifact(artifact)?;
+    ensure_report_names_issued_attempt(runtime.stored(), task, artifact)
+}
+
+/// Refuse a reviewer's report that names an attempt other than the one the
+/// gate issued, while the reviewer can still correct it. The gate records the
+/// issued attempt in `task`'s review manifest; settlement would otherwise
+/// find the mismatch only after the reviewer stopped and void a complete
+/// review. No manifest means no attempt was issued here, so any attempt id
+/// passes. The error names the issued id, so the reviewer sets it and
+/// attaches again.
+fn ensure_report_names_issued_attempt(
+    stored: &Stored,
+    task: &Task,
+    artifact: &TaskArtifact,
+) -> Result<(), OrbitError> {
+    if artifact.path != REVIEW_REPORT_ARTIFACT {
+        return Ok(());
+    }
+    let Some(manifest) = task::get_task_artifact(stored, &task.id, REVIEW_MANIFEST_ARTIFACT)?
+    else {
+        return Ok(());
+    };
+    let Ok(manifest) = serde_json::from_slice::<ReviewManifest>(&manifest.content) else {
+        return Ok(());
+    };
+    // `admit_agent_artifact` already refused a report outside the contract.
+    let report = ReviewReport::parse(&artifact.content).map_err(|error| {
+        OrbitError::InvalidInput(format!(
+            "{REVIEW_REPORT_ARTIFACT} does not match the review report contract: {error}"
+        ))
+    })?;
+    if report.attempt_id != manifest.attempt_id {
+        return Err(OrbitError::InvalidInput(format!(
+            "report_attempt_mismatch: {REVIEW_REPORT_ARTIFACT} names attempt `{}` but the gate \
+             issued attempt `{issued}` in {REVIEW_MANIFEST_ARTIFACT}; set `attempt_id` to \
+             `{issued}` and attach the report again",
+            report.attempt_id,
+            issued = manifest.attempt_id
+        )));
+    }
+    Ok(())
 }
 
 /// Canonicalize an artifact a caller other than Orbit's system writer
