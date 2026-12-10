@@ -657,6 +657,9 @@ pub use update::{
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use write::with_artifact_put_after_write_hook;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use write_response::{
     DashboardPageReads, TaskWriteMetadata, TaskWriteResponsePolicy, active_task_triage_map,
     job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,

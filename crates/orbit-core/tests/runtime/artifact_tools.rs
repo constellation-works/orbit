@@ -361,6 +361,72 @@ fn reserved_review_prefix_is_refused_before_attachment_and_nonreserved_evidence_
     assert_eq!(stored.content, br#"{"checks":[]}"#);
 }
 
+fn artifact_put_receipt_survives_same_path_replacement_before_projection() {
+    let fixture = Fixture::new();
+    let scratch = fixture.repo.join(".orbit/tmp");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let first_source = scratch.join("first.json");
+    std::fs::write(&first_source, "first").unwrap();
+
+    let replacement_runtime = fixture.runtime.clone();
+    let replacement_task_id = fixture.task_id.clone();
+    let response = orbit_core::test_support::with_artifact_put_after_write_hook(
+        move || {
+            orbit_core::app::task::update_task_with_identity(
+                &replacement_runtime,
+                &replacement_task_id,
+                TaskUpdateParams {
+                    upsert_artifacts: vec![TaskArtifact {
+                        path: "payload.json".into(),
+                        content: b"replacement".to_vec(),
+                        media_type: "application/x-second".into(),
+                        created_by: None,
+                    }],
+                    ..Default::default()
+                },
+                None,
+                Some("codex".into()),
+            )
+            .expect("commit same-path replacement before projecting first response");
+        },
+        || {
+            orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.task.artifact.put",
+                json!({
+                    "id": fixture.task_id,
+                    "model": "codex",
+                    "path": "./payload.json",
+                    "source_path": first_source,
+                }),
+            )
+            .expect("first put returns its committed-write receipt")
+        },
+    );
+
+    assert_eq!(
+        response["stored_artifacts"],
+        json!([{
+            "path": "payload.json",
+            "size": 5,
+            "media_type": "application/json",
+        }]),
+    );
+    let manifest =
+        task::get_task_artifact_manifest(fixture.runtime.stored(), &fixture.task_id).unwrap();
+    assert_eq!(manifest.len(), 1);
+    assert_eq!(manifest[0].path, "payload.json");
+    assert_eq!(manifest[0].size_bytes, 11);
+    assert_eq!(manifest[0].media_type, "application/x-second");
+    assert_eq!(
+        task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, "payload.json")
+            .unwrap()
+            .unwrap()
+            .content,
+        b"replacement",
+    );
+}
+
 fn full_review_inventory_is_accepted_through_the_agent_artifact_tool() {
     let fixture = Fixture::new();
     let source = fixture.repo.join(".orbit/tmp/full-review-areas.json");
@@ -821,6 +887,11 @@ fn unknown_task_tools_preserve_audit_classification_and_suppress_disabled_hints(
 crate::scenario_table!(
     unknown_task_tool_suggestions_preserve_audit_and_visibility,
     unknown_task_tools_preserve_audit_classification_and_suppress_disabled_hints
+);
+
+crate::scenario_table!(
+    artifact_put_receipt_race,
+    artifact_put_receipt_survives_same_path_replacement_before_projection
 );
 
 // Related boundary scenarios share the isolated table fixture.

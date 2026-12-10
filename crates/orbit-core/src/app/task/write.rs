@@ -15,10 +15,13 @@ use orbit_common::protocol::tool_input::{
 };
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
-    ExternalRef, NOT_BEFORE_FIELD, Task, TaskHoldInput, TaskHoldText, TaskStatus,
+    ExternalRef, NOT_BEFORE_FIELD, Task, TaskArtifact, TaskHoldInput, TaskHoldText, TaskStatus,
     canonical_artifact_path, is_task_show_projection_field, unknown_task_show_field_message,
 };
 use serde_json::{Map, Value, json};
+#[cfg(feature = "test-support")]
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use super::input::{
     parse_artifacts, parse_assessed_task_complexity, parse_optional_not_before,
@@ -39,7 +42,6 @@ use crate::app::task::{
     screened_task_write_response_json,
 };
 use crate::app::tool_fields::{empty_string_to_none, optional_bool_alias, parse_task_priority};
-use crate::runtime::Stored;
 
 /// The CLI-only options `orbit task add` sends.
 const ADD_CLI_OPTIONS: &[&str] = &[
@@ -77,6 +79,15 @@ const APPROVAL_ALLOWED_FIELDS: &[&str] = &[
     "fields",
     "field",
 ];
+
+#[cfg(feature = "test-support")]
+type ArtifactPutAfterWriteHook = Box<dyn FnOnce()>;
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static ARTIFACT_PUT_AFTER_WRITE_HOOK: RefCell<Option<ArtifactPutAfterWriteHook>> =
+        const { RefCell::new(None) };
+}
 
 enum GuardedLifecycleWrite {
     Approve,
@@ -588,10 +599,7 @@ pub(super) fn artifact_put(
     let origin = runtime.artifact_origin(caller.session_context);
     let id = required_string(input, &["id"], "id")?;
     let upserts = parse_artifacts(input)?;
-    let stored_paths = upserts
-        .iter()
-        .map(|artifact| canonical_artifact_path(&artifact.path))
-        .collect::<Result<Vec<_>, _>>()?;
+    let stored_artifacts = stored_artifact_receipts(&upserts)?;
     let params = TaskUpdateParams {
         trusted_artifact_origin: origin,
         upsert_artifacts: upserts,
@@ -633,51 +641,50 @@ pub(super) fn artifact_put(
             None,
         )?
     };
+    #[cfg(feature = "test-support")]
+    run_artifact_put_after_write_hook();
     let mut output = screened_write_response(runtime, &written, None)?;
-    insert_stored_artifacts(
-        runtime.stored(),
-        &written,
-        &stored_paths,
-        &mut output.response,
-    )?;
+    insert_stored_artifacts(&stored_artifacts, &mut output.response);
     if let Some(attachment) = &written.resident_mandate_attachment {
         attachment.insert_artifact_put_fields(&mut output.response);
     }
     Ok(output)
 }
 
+/// Capture the metadata the store will publish from the exact upserts. If a
+/// batch names one canonical path more than once, retain the last entry's
+/// metadata for each occurrence, matching the final manifest contents.
+fn stored_artifact_receipts(upserts: &[TaskArtifact]) -> Result<Vec<Value>, OrbitError> {
+    let mut paths = Vec::with_capacity(upserts.len());
+    let mut receipts_by_path = HashMap::with_capacity(upserts.len());
+    for artifact in upserts {
+        let path = canonical_artifact_path(&artifact.path)?;
+        paths.push(path.clone());
+        receipts_by_path.insert(
+            path.clone(),
+            json!({
+                "path": path,
+                "size": artifact.content.len(),
+                "media_type": artifact.media_type,
+            }),
+        );
+    }
+    Ok(paths
+        .iter()
+        .filter_map(|path| receipts_by_path.get(path).cloned())
+        .collect())
+}
+
 /// Name the artifacts a put stored, as they are stored: canonical `path`,
 /// `size` in bytes and `media_type`, so one call confirms the attach.
-fn insert_stored_artifacts(
-    stored: &Stored,
-    written: &ScreenedTaskWrite,
-    stored_paths: &[String],
-    response: &mut Value,
-) -> Result<(), OrbitError> {
+fn insert_stored_artifacts(stored_artifacts: &[Value], response: &mut Value) {
     let Some(object) = response.as_object_mut() else {
-        return Ok(());
+        return;
     };
-    let loaded;
-    let manifest = match &written.row {
-        Some(row) => row.artifacts.as_slice(),
-        None => {
-            loaded = task::get_task_artifact_manifest(stored, &written.task.id)?;
-            loaded.as_slice()
-        }
-    };
-    let stored = stored_paths
-        .iter()
-        .filter_map(|path| manifest.iter().find(|file| &file.path == path))
-        .map(|file| {
-            json!({
-                "path": file.path,
-                "size": file.size_bytes,
-                "media_type": file.media_type,
-            })
-        })
-        .collect::<Vec<_>>();
-    object.insert(STORED_ARTIFACTS_KEY.to_string(), Value::Array(stored));
-    Ok(())
+    object.insert(
+        STORED_ARTIFACTS_KEY.to_string(),
+        Value::Array(stored_artifacts.to_vec()),
+    );
 }
 
 /// The write response in the tool host's compact/projected profile:
@@ -878,4 +885,32 @@ pub(super) fn write_response_fields(
         )));
     }
     Ok(fields.map(|fields| TaskFieldProjection::new(fields, keyed_single)))
+}
+
+/// Run an operation with a one-shot hook after an artifact put commits and
+/// before it projects the response. The previous hook is restored on return
+/// or unwind.
+#[cfg(feature = "test-support")]
+pub fn with_artifact_put_after_write_hook<T>(
+    hook: impl FnOnce() + 'static,
+    operation: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<ArtifactPutAfterWriteHook>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ARTIFACT_PUT_AFTER_WRITE_HOOK.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+
+    let _restore =
+        Restore(ARTIFACT_PUT_AFTER_WRITE_HOOK.with(|slot| slot.replace(Some(Box::new(hook)))));
+    operation()
+}
+
+#[cfg(feature = "test-support")]
+fn run_artifact_put_after_write_hook() {
+    let hook = ARTIFACT_PUT_AFTER_WRITE_HOOK.with(|slot| slot.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
 }
