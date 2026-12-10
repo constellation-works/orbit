@@ -56,6 +56,8 @@ impl Probe for FederatedProbe {
             machine_name: facts.machine_name,
             task_prefix: facts.task_prefix,
             binary_version: facts.binary_version,
+            source_commit: facts.source_commit,
+            build_dirty: facts.build_dirty,
             protocol_fingerprint: facts.protocol_fingerprint,
             host_os: facts.host_os,
         })

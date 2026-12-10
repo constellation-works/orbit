@@ -219,6 +219,17 @@ fn host_list_show_rename_and_remove_report_live_state_and_dependents() {
     assert_eq!(alpha_row["task_prefix"], "AL");
     assert_eq!(alpha_row["binary_version"], local_version, "{alpha_row}");
     assert_eq!(alpha_row["protocol_fingerprint"], local_protocol);
+    // The descriptor a federated caller reads carries the build commit, and
+    // every binary here is the one under test.
+    assert_eq!(
+        alpha_row["source_commit"], rows[0]["source_commit"],
+        "{alpha_row}"
+    );
+    assert_eq!(
+        alpha_row["build_dirty"], rows[0]["build_dirty"],
+        "{alpha_row}"
+    );
+    assert!(alpha_row["build_dirty"].is_boolean(), "{alpha_row}");
     assert_eq!(alpha_row["skew"], false);
     assert_eq!(alpha_row["workspaces"][0]["role"], "owner", "{alpha_row}");
     let human = fleet.text(&["host", "list"]);

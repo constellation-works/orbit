@@ -79,6 +79,7 @@ const REPORT_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("workspace-convergence", |probe| {
         DoctorWorkspaceConvergence(probe.runtime.base()).host_workspace_convergence_row()
     }),
+    DoctorProbe::one("build", |_| build_row()),
     DoctorProbe::one("host-labels", |probe| host_labels_row(probe.runtime.base())),
     DoctorProbe::one("standing-drain", |probe| {
         standing_drain_row(probe.runtime.host())
@@ -145,6 +146,42 @@ pub(super) fn plugin_enablement_row_for(global_root: &std::path::Path) -> Worksp
             ),
             duration_ms: 0,
         },
+    }
+}
+
+/// The commit this binary was built from, so a session can tell whether a
+/// landed fix is live on the host. A dirty or commit-less build proves nothing
+/// about ancestry, and the row says so.
+fn build_row() -> WorkspaceDoctorResult {
+    let build = orbit_common::process::build::current_orbit_build();
+    let (message, remediation) = match (build.source_commit.as_deref(), build.dirty) {
+        (Some(commit), false) => (
+            format!("Orbit {} was built from commit {commit}.", build.version),
+            None,
+        ),
+        (Some(commit), true) => (
+            format!(
+                "Orbit {} was built from commit {commit} with uncommitted changes, so the \
+                 commit does not prove which fixes this binary holds.",
+                build.version
+            ),
+            Some("Install a binary built from a clean checkout to read a reliable commit."),
+        ),
+        (None, _) => (
+            format!(
+                "Orbit {} does not know its commit: it was not built from a Git checkout, so \
+                 no landed fix can be confirmed from it.",
+                build.version
+            ),
+            Some("Install a binary built from a Git checkout to read its commit."),
+        ),
+    };
+    WorkspaceDoctorResult {
+        check_name: "build".into(),
+        status: WorkspaceDoctorStatus::Info,
+        message,
+        remediation: remediation.map(str::to_string),
+        duration_ms: 0,
     }
 }
 

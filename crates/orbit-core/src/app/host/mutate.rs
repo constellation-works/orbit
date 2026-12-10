@@ -298,6 +298,8 @@ fn remote_row_from(entry: &HostEntry, live: ProbedHost) -> HostRow {
     row.skew = !live.skew_fields.is_empty();
     row.skew_fields = live.skew_fields;
     row.binary_version = live.binary_version;
+    row.source_commit = live.source_commit;
+    row.build_dirty = live.build_dirty;
     row.protocol_fingerprint = live.protocol_fingerprint;
     row.workspaces = live.workspaces;
     row
