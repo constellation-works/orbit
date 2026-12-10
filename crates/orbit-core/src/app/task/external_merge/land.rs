@@ -424,6 +424,17 @@ pub(super) fn merge_delivery_pull_request(
             pending: blockers.pending_required_checks,
         });
     }
+    // [ORB-34907] Branch protection counts a skipped or neutral required
+    // check as satisfied. A hosted job the review owed the pull request
+    // must have run: until it reports an explicit success, landing waits.
+    let owed = crate::app::port::TaskReview(rt).landing_owed_hosted_checks(&task)?;
+    let unproven = unproven_owed_checks(&owed, &blockers);
+    if !unproven.is_empty() {
+        return Ok(DeliveryMergeOutcome::ChecksNotReady {
+            failed: Vec::new(),
+            pending: unproven,
+        });
+    }
     let base = forge
         .lease_pull_request(&repo_root, &format!("#{number}"))?
         .map(|bound| bound.base_branch);
@@ -456,6 +467,26 @@ pub(super) fn merge_delivery_pull_request(
             Ok(DeliveryMergeOutcome::ForgeRefused { reason })
         }
     }
+}
+
+/// The checks in `owed` that have no explicit success among the required
+/// checks on the head: not reported as passed, or only skipped or neutral.
+/// Names compare ignoring case and surrounding space.
+fn unproven_owed_checks(owed: &[String], blockers: &PullRequestBlockers) -> Vec<String> {
+    let same = |left: &str, right: &str| left.trim().eq_ignore_ascii_case(right.trim());
+    owed.iter()
+        .filter(|name| {
+            !blockers
+                .passed_required_checks
+                .iter()
+                .any(|passed| same(passed, name))
+                || blockers
+                    .inconclusive_required_checks
+                    .iter()
+                    .any(|inconclusive| same(inconclusive, name))
+        })
+        .cloned()
+        .collect()
 }
 
 /// Every required check passed on the head about to merge: at least one

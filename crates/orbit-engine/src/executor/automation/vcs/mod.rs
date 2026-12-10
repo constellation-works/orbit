@@ -79,7 +79,9 @@ pub(crate) use pr::{
 };
 pub(crate) use pr::{CompletionRecoveryChecks, completion_recovery_checks};
 pub(super) use pr::{git_merge, pr_complete, pr_open, pr_promote, ship_done_attribution};
-pub use pr_answers::{CheckState, PullRequestStatus, classify_rollup_context};
+pub use pr_answers::{
+    CheckState, PullRequestStatus, classify_owed_rollup_context, classify_rollup_context,
+};
 pub use push::push_batch_changes;
 pub(crate) use remote_probe::fixed_wait;
 pub(crate) use resume::reconcile_resumed_failure_handoff;

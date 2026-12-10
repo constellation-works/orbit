@@ -100,6 +100,7 @@ pub(super) fn green_forge(f: &mut Fixture) -> ChecksForge {
         failed_required_checks: Vec::new(),
         pending_required_checks: Vec::new(),
         passed_required_checks: vec!["Check".into(), "Test".into()],
+        inconclusive_required_checks: Vec::new(),
         unreported_required_checks: Vec::new(),
         requires_status_checks: Some(true),
     })));

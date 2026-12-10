@@ -21,9 +21,11 @@
 //! The requirement is then owed to that required check
 //! ([`Judgement::defer_to_required_checks`]), and the review settles on its
 //! other records. Landing merges the reviewed head only once every required
-//! check has passed on it, and stops when one fails. `complete_pr` waits
-//! within its budget, and the owner's landing pass after it. No second
-//! review and no rebase is needed. Anything else keeps the `incomplete`
+//! check has passed on it, and stops when one fails. A deferred job must
+//! report an explicit success: a skipped or neutral result, which branch
+//! protection accepts, keeps both landing routes waiting [ORB-34907].
+//! `complete_pr` waits within its budget, and the owner's landing pass after
+//! it. No second review and no rebase is needed. Anything else keeps the `incomplete`
 //! verdict. That covers a forge it cannot read, a moved head, a failed
 //! check, or a job that is not required.
 

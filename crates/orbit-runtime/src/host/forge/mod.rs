@@ -97,6 +97,11 @@ pub struct PullRequestBlockers {
     /// (`requires_status_checks == Some(false)` distinguishes a repository with
     /// none configured from missing check runs).
     pub passed_required_checks: Vec<String>,
+    /// The subset of `passed_required_checks` that did not report an explicit
+    /// success: a completed check that was skipped or ended neutral. Branch
+    /// protection accepts these, but a hosted job a review owed the pull
+    /// request must not be one of them [ORB-34907].
+    pub inconclusive_required_checks: Vec<String>,
     /// Configured required check names (classic branch protection, or a
     /// ruleset when readable) that no required context on the head reported
     /// at all, so they are neither passed, failed nor pending above. A head
@@ -918,11 +923,17 @@ fn pull_request_blockers_from_json(number: u64, pull: &Value) -> Option<PullRequ
     let mut failed_required_checks = Vec::new();
     let mut pending_required_checks = Vec::new();
     let mut passed_required_checks = Vec::new();
+    let mut inconclusive_required_checks = Vec::new();
     for check in rollup.required_checks()? {
         let name = check.name.unwrap_or("unnamed check").to_string();
         match check.state {
             Some(CheckState::Failed) => failed_required_checks.push(name),
-            Some(CheckState::Passed) => passed_required_checks.push(name),
+            Some(CheckState::Passed) => {
+                if check.owed_state != Some(CheckState::Passed) {
+                    inconclusive_required_checks.push(name.clone());
+                }
+                passed_required_checks.push(name);
+            }
             Some(CheckState::Pending) | None => pending_required_checks.push(name),
         }
     }
@@ -961,6 +972,7 @@ fn pull_request_blockers_from_json(number: u64, pull: &Value) -> Option<PullRequ
         failed_required_checks,
         pending_required_checks,
         passed_required_checks,
+        inconclusive_required_checks,
         unreported_required_checks,
         requires_status_checks,
     })

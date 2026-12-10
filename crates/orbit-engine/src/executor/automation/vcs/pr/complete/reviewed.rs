@@ -49,6 +49,24 @@ pub(super) fn reviewed_head_sha(input: &Value) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// The hosted jobs a before-landing review owed the pull request's own
+/// checks, as `landing_owed_hosted_checks` names them [ORB-34907].
+pub(super) fn landing_owed_hosted_checks(input: &Value) -> Vec<String> {
+    input
+        .get("landing_owed_hosted_checks")
+        .and_then(Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(ToOwned::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Early diagnostic for an already moved head. The provider mutation must
 /// also enforce the reviewed SHA atomically; this read cannot prevent a race.
 pub(super) fn ensure_pr_head_is_reviewed(

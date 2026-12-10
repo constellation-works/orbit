@@ -402,6 +402,7 @@ impl Fixture {
             failed_required_checks: Vec::new(),
             pending_required_checks: Vec::new(),
             passed_required_checks: Vec::new(),
+            inconclusive_required_checks: Vec::new(),
             unreported_required_checks: Vec::new(),
             requires_status_checks: None,
         };

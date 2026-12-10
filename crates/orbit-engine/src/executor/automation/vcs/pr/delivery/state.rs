@@ -55,6 +55,9 @@ enum UnreportedWait {
     /// still reports BLOCKED: its merge state may lag the checks that just
     /// passed, so a bounded grace re-polls it.
     LaggingMergeState,
+    /// [ORB-34907] The provider reports the head mergeable, but a hosted
+    /// check the review owed it has not reported an explicit success.
+    OwedHosted(Vec<String>),
 }
 
 /// Required checks a freshly published head has not reported yet, tracked
@@ -155,6 +158,11 @@ impl UnreportedChecks {
             UnreportedWait::LaggingMergeState => " (the provider still reports the pull \
                  request BLOCKED although no required check is missing or pending)"
                 .to_string(),
+            UnreportedWait::OwedHosted(names) => format!(
+                " (hosted checks the review owed the pull request, without an explicit \
+                 success: {})",
+                names.join(", ")
+            ),
         }
     }
 }
@@ -563,6 +571,32 @@ fn unreported_required_checks<H: HostEnvironment + ?Sized>(
         }),
     )?
     .into_policy()
+}
+
+/// [ORB-34907] Hold a head the provider reports mergeable until every hosted
+/// check the before-landing review owed the pull request reports an explicit
+/// success. Branch protection counts a skipped or neutral required check as
+/// satisfied, but the review left that job to run, not to be skipped, so the
+/// head keeps waiting within the caller's budget instead of merging. A failed
+/// or unreadable owed check blocks. Any state other than mergeable, and an
+/// empty `owed`, pass through.
+pub(in crate::executor::automation::vcs) fn hold_for_owed_hosted_checks(
+    status: &PullRequestStatus,
+    state: PrMergeState,
+    owed: &[String],
+    unreported: &mut UnreportedChecks,
+) -> PrMergeState {
+    if !matches!(state, PrMergeState::Mergeable) {
+        return state;
+    }
+    match owed_hosted_checks(status, owed) {
+        OwedHostedChecks::Passed => state,
+        OwedHostedChecks::Waiting(names) => {
+            unreported.last = UnreportedWait::OwedHosted(names);
+            PrMergeState::Pending
+        }
+        OwedHostedChecks::Failed(reason) => PrMergeState::Blocked(reason.into()),
+    }
 }
 
 /// Judge the hosted checks `names` against the pull request's status rollup.

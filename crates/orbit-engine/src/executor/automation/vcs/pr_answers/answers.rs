@@ -627,6 +627,13 @@ pub fn classify_rollup_context(check: &Value) -> Option<CheckState> {
     StatusCheck::classify(check)
 }
 
+/// Classify one status-check rollup context for an owner-owed check: only an
+/// explicit success is passed, and a completed `SKIPPED` or `NEUTRAL`
+/// conclusion is pending [ORB-15812].
+pub fn classify_owed_rollup_context(check: &Value) -> Option<CheckState> {
+    StatusCheck::parse(check).owed_state
+}
+
 /// The one spelling of the state/status/conclusion → pass/fail/pending
 /// mapping, shared by GraphQL rollup entries (uppercase) and REST check runs
 /// and statuses (lowercase). A StatusContext carries `state`; a CheckRun

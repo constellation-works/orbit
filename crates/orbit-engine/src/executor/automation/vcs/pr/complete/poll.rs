@@ -22,7 +22,7 @@ use super::poll_context::PollContext;
 use super::poll_state::{
     DispatchFlow, ObserveFlow, ObservedPoll, PollDriver, RecoveryFlow, RedBaseStep,
 };
-use super::reviewed::{ensure_pr_head_is_reviewed, merge_wait_timeout};
+use super::reviewed::{ensure_pr_head_is_reviewed, landing_owed_hosted_checks, merge_wait_timeout};
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
@@ -35,7 +35,9 @@ use crate::executor::automation::vcs::pr::auto_fix::{
     AutoFix, BlockedStopReason, BlockedVerdict, blocked_verdict, failed_no_edit_rerun,
     hold_auto_fix_stop, owed_read_wait, stopped,
 };
-use crate::executor::automation::vcs::pr::delivery::{BlockedCheckWait, checked_pr_state};
+use crate::executor::automation::vcs::pr::delivery::{
+    BlockedCheckWait, checked_pr_state, hold_for_owed_hosted_checks,
+};
 use crate::executor::automation::vcs::pr::infrastructure::{
     self, InfrastructureOwner, InfrastructureStep,
 };
@@ -505,7 +507,15 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 )),
             });
         }
-        Ok(state)
+        // [ORB-34907] A before-landing review owed hosted jobs to the pull
+        // request's own checks: a skipped or neutral result is not the run
+        // it left to them, even where branch protection accepts it.
+        Ok(hold_for_owed_hosted_checks(
+            status,
+            state,
+            &landing_owed_hosted_checks(self.scope.input),
+            &mut self.checks.unreported,
+        ))
     }
 
     /// Phase 2: CI rerun recovery, infrastructure recovery and the hold.

@@ -21,5 +21,6 @@ mod state;
 
 pub(in crate::executor::automation::vcs::pr) use state::UNSETTLED_BLOCKED_POLLS;
 pub(in crate::executor::automation::vcs) use state::{
-    BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state, owed_hosted_checks,
+    BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state,
+    hold_for_owed_hosted_checks, owed_hosted_checks,
 };

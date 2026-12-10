@@ -12,7 +12,7 @@ summary: Shipped review contract (before_pr deprecated but honoured; off/before_
 tags: [review-gate, review-policy, automation, delivery, operations]
 paths: ["crates/orbit-config/src/operation/**", "crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/automation/after_landing.rs", "crates/orbit-store/src/repository/review/**", "crates/orbit-automation/src/review/**", "crates/orbit-engine/src/executor/automation/vcs/review_gate.rs", "crates/orbit-store/src/task/artifacts.rs", "crates/orbit-store/src/claim/lifecycle/**", "crates/orbit-config/src/completion_hold.rs", "crates/orbit-engine/src/executor/automation/vcs/completion_hold.rs"]
 related_features: [automation-triggers, activity-job, auditability]
-related_artifacts: [ORB-11333, ORB-11528, ORB-11545, ORB-13890, ORB-13896, ORB-13989, ORB-13992, ORB-14192, ORB-14849, ORB-20087, ORB-20099, ORB-22808, ORB-23322, ORB-34688]
+related_artifacts: [ORB-11333, ORB-11528, ORB-11545, ORB-13890, ORB-13896, ORB-13989, ORB-13992, ORB-14192, ORB-14849, ORB-20087, ORB-20099, ORB-22808, ORB-23322, ORB-34688, ORB-34907]
 ---
 
 # Review Gate — Design [ORB-11333]
@@ -580,11 +580,15 @@ with a note naming the check. The review then settles as an accept on its
 other records, with no second attempt.
 
 `complete_pr` merges only that head, and only once every required check has
-passed. If its wait budget ends first, the run holds with
-`delivery_completion_budget_expired`. The owner's landing pass then waits on
-the same head and merges it when the checks pass. A failed required check
-records `required_checks_failed` and merges nothing. Nothing rebases unless the
-pull request conflicts.
+passed. Each owed job must report an explicit success: branch protection
+accepts a skipped or neutral required check, but the review left that job to
+run, so such a result keeps `complete_pr` and the owner's landing pass waiting
+on the head even when the forge calls it mergeable. A skipped or neutral check
+no review owed keeps branch protection's meaning. If the wait budget ends
+first, the run holds with `delivery_completion_budget_expired`. The owner's
+landing pass then waits on the same head and merges it when the checks pass. A
+failed required check records `required_checks_failed` and merges nothing.
+Nothing rebases unless the pull request conflicts. [ORB-34907]
 
 A forge that cannot be read, a moved head, a failed check or a job that is not
 required keeps the `incomplete` verdict. A claimed leaf keeps its evidence

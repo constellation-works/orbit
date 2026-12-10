@@ -618,6 +618,7 @@
         "host/forge/tests/pr_forge.rs::forge_gh_children_get_only_the_gh_environment",
         "host/forge/tests/pr_forge.rs::held_forge_read_is_refused_typed_and_runs_nothing",
         "host/forge/tests/pr_forge.rs::live_read_preserves_another_stale_observation",
+        "host/forge/tests/pr_forge_blocker.rs::skipped_and_neutral_required_checks_pass_branch_protection_without_an_explicit_success",
         "host/forge/tests/pr_forge_rerun.rs::rerun_refuses_after_bounded_wait_and_names_running_workflow",
         "host/forge/tests/pr_forge_rerun.rs::rerun_still_refuses_without_failed_or_running_workflows_on_head",
         "host/forge/tests/pr_forge_rerun.rs::rerun_waits_for_running_workflow_before_requesting_failed_jobs",
