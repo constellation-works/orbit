@@ -93,7 +93,7 @@ The design is in the
 
 Every refusal reaches the reviewer as an error. The reviewer reports
 `incomplete`, and the gate blocks the task as in the
-[review gate runbook](./RB-16-review-gate.md) §3. None of these refusals is fixed
+[review gate runbook](./RB-16-review-gate.md#decide-what-to-do-next). None of these refusals is fixed
 by adding SSH credentials to the sandbox, loosening the sandbox profile,
 attaching a report by hand, or disabling before-PR review.
 
@@ -373,7 +373,7 @@ a clean review with no substantive finding does not prove the repair leg.
 
 ## 5. Related references
 
-- [Review gate runbook](./RB-16-review-gate.md) — deciding a blocked review.
+- [Review gate runbook](./RB-16-review-gate.md#decide-what-to-do-next) — deciding a blocked review.
 - [Distributed drain runbook](./RB-07-distributed-drain.md) — claimed leaves and
   unreachable owners.
 - [Agent-call broker design](../design/plugins/specs/agent-call-broker.md) — the

@@ -1193,7 +1193,7 @@ request only when all of these hold, and otherwise refuses with nothing written:
   attested reviewer repair its failure handoff preserved: a commit `R` above the
   published head `P`, recorded as `reviewer_preservation` with decision
   `preserved` and kept on `refs/orbit/candidates/<task>/<run>`
-  ([review-gate.md](RB-16-review-gate.md#before-landing-review)). The requeue answer's
+  ([review-gate.md](RB-16-review-gate.md#requeue-a-preserved-reviewer-commit)). The requeue answer's
   `resumes` object reports `P` as `head_sha`, `R` as `candidate_head_sha` and the
   ref as `candidate_ref`. `P` stays the remote branch and pull request head, and
   the successor adopts `R` and publishes it under a lease on `P`. A
