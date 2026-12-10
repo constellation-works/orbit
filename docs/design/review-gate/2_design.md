@@ -472,6 +472,14 @@ each failed diagnostic and its sources, so the PR never reads as a claim that
 the whole workspace passed. `pr_open` appends these sections to the PR body,
 generated or supplied, before bounding it.
 
+A before-landing review sets `reviewer_fixed` whenever the reviewed head
+differs from the head the pull request publishes (the `push` step's recorded
+head), whichever attempt committed the change: a second review that only
+accepts the commit an earlier, incomplete attempt left still has it validated
+and pushed. `implementation_head_sha` is then the published head, so the
+ownership check measures from it. The push lease and completion's exact-head
+checks are unchanged.
+
 `review_validate` (`candidate_validate`) runs only when `reviewer_fixed` is
 true. It first attributes every path changed between
 `implementation_head_sha` and the new head to the delivered tasks.

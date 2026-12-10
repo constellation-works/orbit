@@ -760,6 +760,68 @@ fn a_reviewer_commit_is_not_pushed_over_a_pr_branch_that_moved() {
     );
 }
 
+/// Record the `push` step's output on the run, as the pipeline's checkpoint
+/// holds it once the PR is published at `published`.
+fn record_published_head(fixture: &Fixture, published: &str) {
+    let run_id = fixture.input["job_run_id"].as_str().unwrap();
+    let mut state = orbit_types::workflow::PipelineState::new(
+        run_id.into(),
+        "task_pr_pipeline".into(),
+        json!({}),
+    );
+    state.record_pipeline_output("push", json!({"local_sha": published}));
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), run_id, &state).unwrap();
+}
+
+/// A first landing review commits a fix and settles incomplete; a second one
+/// starts from that commit, adds none, and accepts. Settlement still marks the
+/// head unpublished and measures ownership from the published head, so the
+/// pipeline revalidates and pushes it before completion pins it.
+fn a_second_landing_review_accepting_the_first_ones_commit_asks_for_its_publication() {
+    let mut stranded = stranded("incomplete");
+    let reviewer_commit = git(&stranded.fixture.repo, &["rev-parse", "HEAD"]);
+    record_published_head(&stranded.fixture, &stranded.published);
+
+    stranded.fixture.admit();
+    stranded.fixture.report("accept");
+    let settled = stranded
+        .fixture
+        .settle()
+        .expect("the second review accepts the first one's commit");
+
+    assert_eq!(settled["gate"], "passed", "{settled}");
+    assert_eq!(settled["reviewed_head_sha"], reviewer_commit, "{settled}");
+    assert_eq!(settled["repair_commits"], json!([]), "{settled}");
+    assert_eq!(
+        settled["reviewer_fixed"], true,
+        "a head the PR does not publish is validated and pushed whoever committed it: {settled}"
+    );
+    assert_eq!(
+        settled["implementation_head_sha"], stranded.published,
+        "ownership is measured from the published head: {settled}"
+    );
+    assert_eq!(stranded.remote("refs/heads/candidate"), stranded.published);
+}
+
+/// An accepted head that is the published head asks for nothing to be
+/// revalidated or pushed.
+fn a_landing_review_accepting_the_published_head_asks_for_no_publication() {
+    let mut fixture = Fixture::before_landing();
+    published(&fixture);
+    fixture.input["before_landing"] = json!(true);
+    record_published_head(&fixture, &git(&fixture.repo, &["rev-parse", "HEAD"]));
+    fixture.admit();
+    fixture.report("accept");
+
+    let settled = fixture.settle().expect("an unchanged head is accepted");
+
+    assert_eq!(settled["reviewer_fixed"], false, "{settled}");
+    assert_eq!(
+        settled["implementation_head_sha"], settled["reviewed_head_sha"],
+        "{settled}"
+    );
+}
+
 /// Only an `incomplete` settlement pushes to the PR branch: a `reject` leaves
 /// the PR branch untouched at the published head, preserves any reviewer fix
 /// commit on a durable ref, and names both the commit and ref in the delivery
@@ -1371,6 +1433,8 @@ crate::scenario_table!(
     a_before_landing_review_of_a_pr_merged_outside_orbit_says_so_and_names_the_stranded_commit,
     an_accepted_reviewer_fix_on_a_pr_merged_outside_orbit_defers_to_the_push_step,
     a_rejected_before_landing_review_pushes_nothing,
+    a_second_landing_review_accepting_the_first_ones_commit_asks_for_its_publication,
+    a_landing_review_accepting_the_published_head_asks_for_no_publication,
     a_timed_out_before_landing_review_preserves_uncommitted_repairs_on_a_durable_ref,
     a_timed_out_before_landing_review_saves_uncommittable_diff_as_artifact_and_names_refusal,
     failed_reviewer_commit_preservation_excludes_protected_changes_and_deletions,
