@@ -49,16 +49,6 @@ pub struct LinuxBwrapPlan {
     pub(super) post_run_guard: Option<LinuxBwrapPostRunGuard>,
 }
 
-impl PartialEq for LinuxBwrapPlan {
-    fn eq(&self, other: &Self) -> bool {
-        self.wrapper == other.wrapper
-            && self.args == other.args
-            && self.dropped_grants == other.dropped_grants
-    }
-}
-
-impl Eq for LinuxBwrapPlan {}
-
 impl LinuxBwrapPlan {
     /// Descriptor and object identity used by each effective writable `--bind-fd` grant.
     pub fn mount_evidence(&self) -> &[LinuxBwrapMountEvidence] {
@@ -71,6 +61,16 @@ impl LinuxBwrapPlan {
         self.post_run_guard.take()
     }
 }
+
+impl PartialEq for LinuxBwrapPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.wrapper == other.wrapper
+            && self.args == other.args
+            && self.dropped_grants == other.dropped_grants
+    }
+}
+
+impl Eq for LinuxBwrapPlan {}
 
 /// Bounded evidence tying a writable sandbox destination to its open object.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,16 +148,6 @@ pub struct LinuxBwrapPostRunGuard {
     profile: String,
     rules: Vec<String>,
     before: BTreeSet<GlobMatch>,
-}
-
-/// A denyModify match the child created under the run's scratch directory,
-/// which [`LinuxBwrapPostRunGuard::verify`] removed instead of failing the run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinuxBwrapScratchRemoval {
-    /// Physical path of the removed directory entry (without following its final symlink).
-    pub path: PathBuf,
-    /// The denyModify rule body it matched.
-    pub rule: String,
 }
 
 impl LinuxBwrapPostRunGuard {
@@ -257,6 +247,16 @@ impl LinuxBwrapPostRunGuard {
             })
             .collect()
     }
+}
+
+/// A denyModify match the child created under the run's scratch directory,
+/// which [`LinuxBwrapPostRunGuard::verify`] removed instead of failing the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinuxBwrapScratchRemoval {
+    /// Physical path of the removed directory entry (without following its final symlink).
+    pub path: PathBuf,
+    /// The denyModify rule body it matched.
+    pub rule: String,
 }
 
 /// Remove one scratch match without following a symlink. A match already

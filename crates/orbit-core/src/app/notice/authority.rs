@@ -62,13 +62,6 @@ pub(crate) struct NoticePoster {
     pub(crate) resident: Option<ResidentNoticePoster>,
 }
 
-/// What a resident mandate's notice posts are held to.
-#[derive(Debug, Clone)]
-pub(crate) struct ResidentNoticePoster {
-    /// How long the status line stays in force after the post that wrote it.
-    pub(crate) status_line_ttl: Duration,
-}
-
 impl NoticePoster {
     /// The key of this resident's status line, when the poster is one.
     pub(crate) fn resident_status_key(&self) -> Option<String> {
@@ -164,6 +157,13 @@ impl NoticePoster {
             }
         }
     }
+}
+
+/// What a resident mandate's notice posts are held to.
+#[derive(Debug, Clone)]
+pub(crate) struct ResidentNoticePoster {
+    /// How long the status line stays in force after the post that wrote it.
+    pub(crate) status_line_ttl: Duration,
 }
 
 /// The mandate a resident cycle run serves: the single task id the

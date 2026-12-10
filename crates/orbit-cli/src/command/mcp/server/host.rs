@@ -56,20 +56,6 @@ pub(super) struct ServerMcpHost {
     env: orbit_common::Env,
 }
 
-/// The combined tool surface and the plugin snapshot it was built from.
-struct CachedMcpDefinitions {
-    plugins: Arc<HostPluginMcpSurface>,
-    value: Arc<Vec<McpToolDefinition>>,
-}
-
-/// One advertised-definitions resolution: the combined definitions and
-/// the plugin snapshot they were built from (`None` when the plugin read
-/// failed and plugin tools were omitted).
-pub(super) struct AdvertisedMcpSurface {
-    pub(super) definitions: Arc<Vec<McpToolDefinition>>,
-    pub(super) plugins: Option<Arc<HostPluginMcpSurface>>,
-}
-
 impl ServerMcpHost {
     pub(super) fn new(
         global_root: PathBuf,
@@ -897,6 +883,20 @@ impl ServerMcpHost {
         }
         Ok(output)
     }
+}
+
+/// The combined tool surface and the plugin snapshot it was built from.
+struct CachedMcpDefinitions {
+    plugins: Arc<HostPluginMcpSurface>,
+    value: Arc<Vec<McpToolDefinition>>,
+}
+
+/// One advertised-definitions resolution: the combined definitions and
+/// the plugin snapshot they were built from (`None` when the plugin read
+/// failed and plugin tools were omitted).
+pub(super) struct AdvertisedMcpSurface {
+    pub(super) definitions: Arc<Vec<McpToolDefinition>>,
+    pub(super) plugins: Option<Arc<HostPluginMcpSurface>>,
 }
 
 /// Attach a retired-name forwarding warning to an MCP tool payload without

@@ -36,33 +36,6 @@ pub enum SearchRequestProfile {
     Http,
 }
 
-/// A search request after surface-specific wire decoding, before policy.
-///
-/// `limit` is the explicitly requested limit, or `None` when omitted; the
-/// profile decides what omission and zero mean. `path` is `Some` only on
-/// surfaces whose contract accepts it (HTTP); the tool spec rejects the
-/// retired field before this point.
-#[derive(Debug, Clone, Default)]
-pub struct SearchRequest {
-    pub query: Option<String>,
-    pub kind: GlobalSearchKind,
-    pub limit: Option<usize>,
-    pub tags: Vec<String>,
-    pub all: bool,
-    pub status: Vec<String>,
-    pub path: Option<String>,
-    pub workspace_selectors: Vec<String>,
-    pub all_workspaces: bool,
-    /// Explicit friction corpus scope, independent of the general search scope.
-    pub scope: Option<String>,
-    /// Filter the friction branch by origin.
-    pub origin: Option<String>,
-    /// Filter the friction branch by workspace applicability.
-    pub applies_to: Option<String>,
-    /// Number of matching friction records to skip.
-    pub offset: usize,
-}
-
 impl SearchRequestProfile {
     /// Apply this profile's policy, producing the engine parameters.
     pub fn search_params(self, request: SearchRequest) -> Result<GlobalSearchParams, OrbitError> {
@@ -116,6 +89,33 @@ impl SearchRequestProfile {
             _ => None,
         }
     }
+}
+
+/// A search request after surface-specific wire decoding, before policy.
+///
+/// `limit` is the explicitly requested limit, or `None` when omitted; the
+/// profile decides what omission and zero mean. `path` is `Some` only on
+/// surfaces whose contract accepts it (HTTP); the tool spec rejects the
+/// retired field before this point.
+#[derive(Debug, Clone, Default)]
+pub struct SearchRequest {
+    pub query: Option<String>,
+    pub kind: GlobalSearchKind,
+    pub limit: Option<usize>,
+    pub tags: Vec<String>,
+    pub all: bool,
+    pub status: Vec<String>,
+    pub path: Option<String>,
+    pub workspace_selectors: Vec<String>,
+    pub all_workspaces: bool,
+    /// Explicit friction corpus scope, independent of the general search scope.
+    pub scope: Option<String>,
+    /// Filter the friction branch by origin.
+    pub origin: Option<String>,
+    /// Filter the friction branch by workspace applicability.
+    pub applies_to: Option<String>,
+    /// Number of matching friction records to skip.
+    pub offset: usize,
 }
 
 /// The shared search operation every surface reaches: apply the

@@ -26,28 +26,6 @@ pub struct UsagePressure {
     pub pressure_window: Option<PressureWindow>,
 }
 
-/// Evidence for the weekly window that sets a pressure.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PressureWindow {
-    /// Provider label, when reported. Duration, not this label, selects weekly windows.
-    pub window: Option<String>,
-    /// Model family covered, or `None` for the whole account.
-    pub scope: Option<String>,
-    /// Used share reported by the provider, in percent.
-    pub used_percent: f64,
-    /// Provider reset time.
-    pub resets_at: DateTime<Utc>,
-}
-
-impl Default for UsagePressure {
-    fn default() -> Self {
-        Self {
-            pressure: 1.0,
-            pressure_window: None,
-        }
-    }
-}
-
 impl UsagePressure {
     /// The minimum valid weekly pressure among the supplied covering observations.
     pub(super) fn from_readings<'a>(
@@ -134,6 +112,28 @@ impl UsagePressure {
             None => format!("×{value} (no live weekly usage)"),
         }
     }
+}
+
+impl Default for UsagePressure {
+    fn default() -> Self {
+        Self {
+            pressure: 1.0,
+            pressure_window: None,
+        }
+    }
+}
+
+/// Evidence for the weekly window that sets a pressure.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PressureWindow {
+    /// Provider label, when reported. Duration, not this label, selects weekly windows.
+    pub window: Option<String>,
+    /// Model family covered, or `None` for the whole account.
+    pub scope: Option<String>,
+    /// Used share reported by the provider, in percent.
+    pub used_percent: f64,
+    /// Provider reset time.
+    pub resets_at: DateTime<Utc>,
 }
 
 /// Display pressure for every enabled crew, including crews without usage readings.

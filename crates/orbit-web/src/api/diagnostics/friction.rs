@@ -40,6 +40,20 @@ struct ScanLinks<'a> {
     ts: Option<Cow<'a, str>>,
 }
 
+impl EnvelopeLinks for ScanLinks<'_> {
+    fn step_id(&self) -> Option<&str> {
+        self.step_id.as_deref()
+    }
+
+    fn parent_event_id(&self) -> Option<&str> {
+        self.parent_event_id.as_deref()
+    }
+
+    fn body_kind(&self) -> Option<&str> {
+        self.body_kind.as_deref()
+    }
+}
+
 struct LenientVisitor<'de>(PhantomData<&'de ()>);
 
 impl<'de> Visitor<'de> for LenientVisitor<'de> {
@@ -114,20 +128,6 @@ struct OutcomeFields<'a> {
     timed_out: Option<bool>,
     #[serde(borrow, default, deserialize_with = "lenient_str")]
     outcome: Option<Cow<'a, str>>,
-}
-
-impl EnvelopeLinks for ScanLinks<'_> {
-    fn step_id(&self) -> Option<&str> {
-        self.step_id.as_deref()
-    }
-
-    fn parent_event_id(&self) -> Option<&str> {
-        self.parent_event_id.as_deref()
-    }
-
-    fn body_kind(&self) -> Option<&str> {
-        self.body_kind.as_deref()
-    }
 }
 
 fn diagnostics_friction_from_v2_audit(

@@ -169,19 +169,6 @@ pub struct ResidentAuthority {
     pub narrowed: Vec<ResidentAuthorityEntry>,
 }
 
-impl Default for ResidentAuthority {
-    fn default() -> Self {
-        Self {
-            schema: RESIDENT_AUTHORITY_SCHEMA.to_string(),
-            revision: 0,
-            rights: Vec::new(),
-            workspaces: Vec::new(),
-            granted: Vec::new(),
-            narrowed: Vec::new(),
-        }
-    }
-}
-
 impl ResidentAuthority {
     /// Fold the record from a task's history, oldest first. An entry whose
     /// note does not parse, or whose writer differs from the note's, makes
@@ -234,6 +221,19 @@ impl ResidentAuthority {
         self.workspaces
             .iter()
             .any(|candidate| candidate == workspace.trim())
+    }
+}
+
+impl Default for ResidentAuthority {
+    fn default() -> Self {
+        Self {
+            schema: RESIDENT_AUTHORITY_SCHEMA.to_string(),
+            revision: 0,
+            rights: Vec::new(),
+            workspaces: Vec::new(),
+            granted: Vec::new(),
+            narrowed: Vec::new(),
+        }
     }
 }
 

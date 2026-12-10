@@ -883,16 +883,6 @@ pub struct Input<'a> {
     request: Request<'a>,
 }
 
-/// The form a registry verb's request arrived in.
-enum Request<'a> {
-    /// Fields under the verb's spec, from a command line or a server.
-    Fields(Value),
-    /// The call the generic tool entry admitted.
-    Tool(Value, Box<ToolCall<'a>>),
-    /// A typed write from the dashboard.
-    Dashboard(Box<DashboardWrite>),
-}
-
 impl Input<'static> {
     /// A request's fields, named as the verb's spec names them.
     pub fn new(fields: Map<String, Value>) -> Self {
@@ -925,6 +915,16 @@ impl<'a> Input<'a> {
             Request::Fields(_) | Request::Tool(..) => None,
         }
     }
+}
+
+/// The form a registry verb's request arrived in.
+enum Request<'a> {
+    /// Fields under the verb's spec, from a command line or a server.
+    Fields(Value),
+    /// The call the generic tool entry admitted.
+    Tool(Value, Box<ToolCall<'a>>),
+    /// A typed write from the dashboard.
+    Dashboard(Box<DashboardWrite>),
 }
 
 /// Everything the tool entry knows about *who* is making a call.
@@ -1205,9 +1205,6 @@ pub enum Read {
 /// Names the task pages to read once the workspace's id is known.
 pub struct PageSelect(Box<SelectPages>);
 
-/// Names the pages of the workspace whose id it is called with.
-type SelectPages = dyn FnOnce(&str) -> Result<PageSelection, OrbitError> + Send;
-
 impl PageSelect {
     /// Select pages with `select`, called with the bound workspace's id.
     pub fn new(
@@ -1216,6 +1213,9 @@ impl PageSelect {
         Self(Box::new(select))
     }
 }
+
+/// Names the pages of the workspace whose id it is called with.
+type SelectPages = dyn FnOnce(&str) -> Result<PageSelection, OrbitError> + Send;
 
 /// The task pages one read asks for.
 pub enum PageSelection {
@@ -1288,6 +1288,16 @@ pub enum Outcome {
     Rows(Vec<Value>),
     /// Task counts per complexity.
     Completion(Vec<TaskCompletionByComplexity>),
+}
+
+impl Outcome {
+    /// A tool call's answer and the id it persisted.
+    pub(crate) fn into_tool_answer(self) -> Result<(Value, Option<String>), crate::Error> {
+        match self {
+            Self::ToolAnswer(value, persisted) => Ok((value, persisted)),
+            _ => Err(unexpected_outcome("ToolAnswer")),
+        }
+    }
 }
 
 /// A command-line task write: the stored task's full record and the write's
@@ -1429,16 +1439,6 @@ outcome_accessors! {
     into_rows => Rows(Vec<Value>),
     /// The task counts per complexity.
     into_completion => Completion(Vec<TaskCompletionByComplexity>),
-}
-
-impl Outcome {
-    /// A tool call's answer and the id it persisted.
-    pub(crate) fn into_tool_answer(self) -> Result<(Value, Option<String>), crate::Error> {
-        match self {
-            Self::ToolAnswer(value, persisted) => Ok((value, persisted)),
-            _ => Err(unexpected_outcome("ToolAnswer")),
-        }
-    }
 }
 
 struct TaskApp<'a>(PhantomData<&'a ()>);

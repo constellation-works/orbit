@@ -167,48 +167,6 @@ pub struct AdmissionShipContract {
     pub review: Option<AdmissionReviewContract>,
 }
 
-/// The review a claimed leaf must run before it hands off, as the owner
-/// resolved it when the claim was admitted [ORB-13895]. Its timing is the
-/// ship contract's `before_pr` or `before_landing`; the rest is what the
-/// leaf's gate and the owner's acceptance hold it to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct AdmissionReviewContract {
-    /// The review evidence contract version the owner reads
-    /// (`REVIEW_CONTRACT_VERSION`). A certificate under another version is
-    /// refused rather than reinterpreted.
-    pub contract_version: u32,
-    /// The owner's `workflow.purpose_crews.review`, when one is set. A handoff's
-    /// reviewer must be this crew.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub crew: Option<String>,
-    /// The owner's `review.minutes` budget for the leaf's review.
-    pub budget: orbit_types::workflow::ReviewBudget,
-    /// Owner-required candidate checks captured at claim admission. `None`
-    /// means this is a legacy ship contract without enough evidence to
-    /// establish review validation; an empty list is an explicit no-check
-    /// contract.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub required_validation_commands: Option<Vec<String>>,
-    /// The owner's `review.baseline_commands` captured at claim admission
-    /// [ORB-14684]. The leaf's settlement reruns only these and the required
-    /// commands on the base, and refuses a failure of either filed as a
-    /// `diagnostic`; the certificate must carry the same list. Absent on
-    /// contracts captured before the snapshot: no trusted baseline commands.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub baseline_commands: Vec<String>,
-    /// The owner's `review.host_evidence` rules: checks the leaf's host owes
-    /// for the paths its candidate changed, which the leaf's review gate
-    /// synthesizes as requirements whatever its reviewer reports.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub host_evidence: Vec<orbit_types::workflow::HostEvidenceRule>,
-    /// [ORB-22808] The selective before-landing policy an earlier owner
-    /// captured. Selective review was removed: never produced and ignored,
-    /// but it participates in the request fingerprint, so it stays until
-    /// 2026-12-08 for older contracts to parse and the fingerprint to hold.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selective_before_landing: Option<orbit_types::workflow::SelectiveBeforeLandingPolicy>,
-}
-
 impl AdmissionShipContract {
     /// The review timing this contract captured for the claimed leaf.
     #[must_use]
@@ -252,6 +210,48 @@ impl AdmissionShipContract {
             }
         }
     }
+}
+
+/// The review a claimed leaf must run before it hands off, as the owner
+/// resolved it when the claim was admitted [ORB-13895]. Its timing is the
+/// ship contract's `before_pr` or `before_landing`; the rest is what the
+/// leaf's gate and the owner's acceptance hold it to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AdmissionReviewContract {
+    /// The review evidence contract version the owner reads
+    /// (`REVIEW_CONTRACT_VERSION`). A certificate under another version is
+    /// refused rather than reinterpreted.
+    pub contract_version: u32,
+    /// The owner's `workflow.purpose_crews.review`, when one is set. A handoff's
+    /// reviewer must be this crew.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew: Option<String>,
+    /// The owner's `review.minutes` budget for the leaf's review.
+    pub budget: orbit_types::workflow::ReviewBudget,
+    /// Owner-required candidate checks captured at claim admission. `None`
+    /// means this is a legacy ship contract without enough evidence to
+    /// establish review validation; an empty list is an explicit no-check
+    /// contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_validation_commands: Option<Vec<String>>,
+    /// The owner's `review.baseline_commands` captured at claim admission
+    /// [ORB-14684]. The leaf's settlement reruns only these and the required
+    /// commands on the base, and refuses a failure of either filed as a
+    /// `diagnostic`; the certificate must carry the same list. Absent on
+    /// contracts captured before the snapshot: no trusted baseline commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub baseline_commands: Vec<String>,
+    /// The owner's `review.host_evidence` rules: checks the leaf's host owes
+    /// for the paths its candidate changed, which the leaf's review gate
+    /// synthesizes as requirements whatever its reviewer reports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_evidence: Vec<orbit_types::workflow::HostEvidenceRule>,
+    /// [ORB-22808] The selective before-landing policy an earlier owner
+    /// captured. Selective review was removed: never produced and ignored,
+    /// but it participates in the request fingerprint, so it stays until
+    /// 2026-12-08 for older contracts to parse and the fingerprint to hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selective_before_landing: Option<orbit_types::workflow::SelectiveBeforeLandingPolicy>,
 }
 
 /// Ordered pre-admission refusal classes, in the order a caller sees them.
@@ -742,6 +742,16 @@ pub struct OwnerWaveAdmission {
     pub perf_lane_held_by: Option<String>,
 }
 
+impl OwnerWaveAdmission {
+    pub fn admitted(task_id: &str) -> Self {
+        Self {
+            task_id: task_id.to_string(),
+            blocked_by: None,
+            perf_lane_held_by: None,
+        }
+    }
+}
+
 /// A stopped landing's repair awaiting its one automatic repair leaf, as the
 /// owner's local drain sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -753,16 +763,6 @@ pub struct PendingRepair {
     /// Why the owner may not take the repair yet, naming that executor and
     /// when the owner may, or `None` once the owner may take it.
     pub wait: Option<String>,
-}
-
-impl OwnerWaveAdmission {
-    pub fn admitted(task_id: &str) -> Self {
-        Self {
-            task_id: task_id.to_string(),
-            blocked_by: None,
-            perf_lane_held_by: None,
-        }
-    }
 }
 
 #[derive(schemars::JsonSchema)]

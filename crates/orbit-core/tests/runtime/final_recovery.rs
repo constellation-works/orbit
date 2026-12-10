@@ -42,56 +42,6 @@ struct Fixture {
     jobs: Arc<JobRuns>,
 }
 
-fn execute_tool_command_with_current_env(
-    runtime: &OrbitRuntime,
-    name: &str,
-    input: Value,
-) -> Result<Value, orbit_common::OrbitError> {
-    let env = orbit_common::Env::capture();
-    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-        runtime,
-        &env,
-        orbit_core::adapter::command::ToolCommandCall {
-            name,
-            input,
-            agent_override: None,
-            model_override: None,
-            entry_point: orbit_core::adapter::command::ToolEntryPoint::Cli,
-            session_context: orbit_types::tool::ToolSessionContext::default(),
-        },
-    )
-    .map(|outcome| outcome.value)
-}
-
-fn fixture(pool: &str) -> Fixture {
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    std::fs::write(
-        repo.join(".orbit/config.toml"),
-        format!(
-            "[workflow]\ndefault_crew = \"sol\"\nfinal_recovery_crews = {pool}\n\n\
-             [crews.sol]\nprovider = \"codex\"\nmodel = \"sol-model\"\n\n\
-             [crews.luna]\nprovider = \"codex\"\nmodel = \"luna-model\"\n"
-        ),
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-    );
-    Fixture {
-        _root: Arc::new(root),
-        global,
-        runtime,
-        repo,
-        jobs,
-    }
-}
-
 impl Fixture {
     /// An in-progress task, as a failing run holds it.
     fn task(&self) -> String {
@@ -441,6 +391,56 @@ impl Fixture {
             )
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+
+fn execute_tool_command_with_current_env(
+    runtime: &OrbitRuntime,
+    name: &str,
+    input: Value,
+) -> Result<Value, orbit_common::OrbitError> {
+    let env = orbit_common::Env::capture();
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        runtime,
+        &env,
+        orbit_core::adapter::command::ToolCommandCall {
+            name,
+            input,
+            agent_override: None,
+            model_override: None,
+            entry_point: orbit_core::adapter::command::ToolEntryPoint::Cli,
+            session_context: orbit_types::tool::ToolSessionContext::default(),
+        },
+    )
+    .map(|outcome| outcome.value)
+}
+
+fn fixture(pool: &str) -> Fixture {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    std::fs::write(
+        repo.join(".orbit/config.toml"),
+        format!(
+            "[workflow]\ndefault_crew = \"sol\"\nfinal_recovery_crews = {pool}\n\n\
+             [crews.sol]\nprovider = \"codex\"\nmodel = \"sol-model\"\n\n\
+             [crews.luna]\nprovider = \"codex\"\nmodel = \"luna-model\"\n"
+        ),
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        runtime.sqlite_store().unwrap(),
+        runtime.workspace_id().unwrap(),
+    );
+    Fixture {
+        _root: Arc::new(root),
+        global,
+        runtime,
+        repo,
+        jobs,
     }
 }
 

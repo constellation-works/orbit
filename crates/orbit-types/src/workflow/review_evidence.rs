@@ -260,40 +260,6 @@ pub struct ReviewEvidenceFindings {
     pub omitted: usize,
 }
 
-/// One reported result.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReviewEvidenceFinding {
-    /// The requirement's display name.
-    pub check: String,
-    pub rule: String,
-    pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line: Option<u64>,
-    /// The result's first data flow, source first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub code_flow: Vec<ReviewEvidenceFlowStep>,
-}
-
-/// One step of a result's data flow.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReviewEvidenceFlowStep {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-}
-
-impl ReviewEvidenceFinding {
-    /// `file:line`, `file`, or `unknown location`.
-    pub fn location(&self) -> String {
-        location_text(self.file.as_deref(), self.line)
-    }
-}
-
 impl ReviewEvidenceFindings {
     /// One line per result, its data flow indented beneath it, then how many
     /// results were left out.
@@ -323,6 +289,40 @@ impl ReviewEvidenceFindings {
         }
         text
     }
+}
+
+/// One reported result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewEvidenceFinding {
+    /// The requirement's display name.
+    pub check: String,
+    pub rule: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    /// The result's first data flow, source first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub code_flow: Vec<ReviewEvidenceFlowStep>,
+}
+
+impl ReviewEvidenceFinding {
+    /// `file:line`, `file`, or `unknown location`.
+    pub fn location(&self) -> String {
+        location_text(self.file.as_deref(), self.line)
+    }
+}
+
+/// One step of a result's data flow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewEvidenceFlowStep {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// The requirements `rules` owe for a candidate that changed `changed`, for

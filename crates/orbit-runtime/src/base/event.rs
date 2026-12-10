@@ -19,12 +19,6 @@ pub struct EventLog {
     state: Arc<Mutex<EventLogState>>,
 }
 
-#[derive(Default)]
-struct EventLogState {
-    events: VecDeque<(i64, OrbitEvent)>,
-    last_id: i64,
-}
-
 impl EventLog {
     pub fn append(&self, event: OrbitEvent) {
         if let Ok(mut state) = self.state.lock() {
@@ -58,4 +52,10 @@ impl EventLog {
             .map(|state| state.events.iter().rev().take(limit).cloned().collect())
             .unwrap_or_default()
     }
+}
+
+#[derive(Default)]
+struct EventLogState {
+    events: VecDeque<(i64, OrbitEvent)>,
+    last_id: i64,
 }

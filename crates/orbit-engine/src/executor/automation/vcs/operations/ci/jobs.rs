@@ -178,12 +178,6 @@ impl<T: Serialize> CiJobObservation<T> {
     }
 }
 
-impl<T> Serialize for CiJobObservation<T> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.wire().serialize(serializer)
-    }
-}
-
 impl CiJobObservation<String> {
     pub(in crate::executor::automation::vcs) fn text(&self) -> Option<&str> {
         self.value().map(String::as_str)
@@ -193,6 +187,12 @@ impl CiJobObservation<String> {
 impl CiJobObservation<u64> {
     pub(in crate::executor::automation::vcs) fn number(&self) -> Option<u64> {
         self.value().copied()
+    }
+}
+
+impl<T> Serialize for CiJobObservation<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.wire().serialize(serializer)
     }
 }
 

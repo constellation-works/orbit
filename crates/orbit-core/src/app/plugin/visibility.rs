@@ -29,24 +29,6 @@ pub struct InactivePlugin {
     pub scope: InactivePluginScope,
 }
 
-/// One workspace's view of which plugins are on.
-pub trait PluginActivity {
-    /// Whether the plugin's definitions are on the active surface here.
-    fn is_active(&self, namespace: &str) -> bool;
-    /// Whether this workspace's toggle switched off a host-enabled plugin.
-    fn is_disabled_in_workspace(&self, namespace: &str) -> bool;
-}
-
-impl PluginActivity for PluginHostLoad {
-    fn is_active(&self, namespace: &str) -> bool {
-        PluginHostLoad::is_active(self, namespace)
-    }
-
-    fn is_disabled_in_workspace(&self, namespace: &str) -> bool {
-        PluginHostLoad::is_disabled_in_workspace(self, namespace)
-    }
-}
-
 impl InactivePlugin {
     /// The operator-facing skip reason: which plugin, the command that turns
     /// it back on, and the file to delete instead.
@@ -76,6 +58,24 @@ impl InactivePlugin {
                 path.display()
             ),
         }
+    }
+}
+
+/// One workspace's view of which plugins are on.
+pub trait PluginActivity {
+    /// Whether the plugin's definitions are on the active surface here.
+    fn is_active(&self, namespace: &str) -> bool;
+    /// Whether this workspace's toggle switched off a host-enabled plugin.
+    fn is_disabled_in_workspace(&self, namespace: &str) -> bool;
+}
+
+impl PluginActivity for PluginHostLoad {
+    fn is_active(&self, namespace: &str) -> bool {
+        PluginHostLoad::is_active(self, namespace)
+    }
+
+    fn is_disabled_in_workspace(&self, namespace: &str) -> bool {
+        PluginHostLoad::is_disabled_in_workspace(self, namespace)
     }
 }
 

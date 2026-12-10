@@ -40,31 +40,6 @@ pub(super) struct RetryableHistory {
     landing_gaps: BTreeMap<String, SweepCount>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct SweepCount {
-    consecutive_sweeps: u64,
-    last_sweep_id: String,
-}
-
-/// Persisted `retryable_history.json`. Parsed once in [`load`] and written
-/// whole in [`save`]. Map values that are not object-shaped [`SweepCount`]s
-/// are dropped on their own; the rest of the file still loads.
-#[derive(Debug, Serialize, Deserialize)]
-struct RetryableHistoryFile {
-    #[serde(skip_deserializing, default = "history_schema_version")]
-    schema_version: u64,
-    #[serde(default, deserialize_with = "lenient_counts")]
-    counts: BTreeMap<String, SweepCount>,
-    #[serde(default, deserialize_with = "lenient_counts")]
-    landing_gaps: BTreeMap<String, SweepCount>,
-}
-
-/// One collection's errors after [`RetryableHistory::observe`].
-pub(super) struct Observed {
-    pub(super) retryable: Vec<Value>,
-    pub(super) persistent: Vec<Value>,
-}
-
 impl RetryableHistory {
     /// Record this sweep's errors, replacing the previous sightings.
     /// Repeated activity calls for one job run count once; only errors seen in
@@ -138,6 +113,25 @@ impl From<RetryableHistoryFile> for RetryableHistory {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SweepCount {
+    consecutive_sweeps: u64,
+    last_sweep_id: String,
+}
+
+/// Persisted `retryable_history.json`. Parsed once in [`load`] and written
+/// whole in [`save`]. Map values that are not object-shaped [`SweepCount`]s
+/// are dropped on their own; the rest of the file still loads.
+#[derive(Debug, Serialize, Deserialize)]
+struct RetryableHistoryFile {
+    #[serde(skip_deserializing, default = "history_schema_version")]
+    schema_version: u64,
+    #[serde(default, deserialize_with = "lenient_counts")]
+    counts: BTreeMap<String, SweepCount>,
+    #[serde(default, deserialize_with = "lenient_counts")]
+    landing_gaps: BTreeMap<String, SweepCount>,
+}
+
 impl From<&RetryableHistory> for RetryableHistoryFile {
     fn from(history: &RetryableHistory) -> Self {
         Self {
@@ -146,6 +140,12 @@ impl From<&RetryableHistory> for RetryableHistoryFile {
             landing_gaps: history.landing_gaps.clone(),
         }
     }
+}
+
+/// One collection's errors after [`RetryableHistory::observe`].
+pub(super) struct Observed {
+    pub(super) retryable: Vec<Value>,
+    pub(super) persistent: Vec<Value>,
 }
 
 /// A count map, or anything else (which loads as no counts). One entry that

@@ -118,13 +118,6 @@ pub struct LoadedPlugin {
     pub pages: Vec<LoadedPluginPage>,
 }
 
-/// One resolved `spec.tests` file and its parsed cases.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LoadedPluginTestFile {
-    pub path: PathBuf,
-    pub file: PluginTestFile,
-}
-
 impl LoadedPlugin {
     pub fn namespace(&self) -> &str {
         &self.manifest.metadata.name
@@ -134,6 +127,13 @@ impl LoadedPlugin {
     pub fn tool_name(&self, verb: &str, first_party: bool) -> String {
         plugin_tool_name(self.namespace(), verb, first_party)
     }
+}
+
+/// One resolved `spec.tests` file and its parsed cases.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedPluginTestFile {
+    pub path: PathBuf,
+    pub file: PluginTestFile,
 }
 
 /// A manifest rejection is invalid input at every surface that surfaces it.

@@ -44,15 +44,6 @@ pub struct OverlapIndex<V> {
     exact: BTreeMap<String, Vec<OverlapEntry<V>>>,
 }
 
-impl<V> Default for OverlapIndex<V> {
-    fn default() -> Self {
-        Self {
-            anchored: BTreeMap::new(),
-            exact: BTreeMap::new(),
-        }
-    }
-}
-
 impl<V> OverlapIndex<V> {
     /// Start with no selectors in either the anchored or exact-match index.
     pub fn new() -> Self {
@@ -141,5 +132,14 @@ impl<V> OverlapIndex<V> {
             .filter(|entry| modes.blocks(&scope, &entry.scope))
             .map(|entry| (entry.selector.as_str(), &entry.value))
             .collect()
+    }
+}
+
+impl<V> Default for OverlapIndex<V> {
+    fn default() -> Self {
+        Self {
+            anchored: BTreeMap::new(),
+            exact: BTreeMap::new(),
+        }
     }
 }

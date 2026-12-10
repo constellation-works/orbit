@@ -74,78 +74,6 @@ struct BucketAccumulator {
     models: BTreeMap<String, TokenAccumulator>,
 }
 
-#[derive(Debug, Default)]
-struct TokenAccumulator {
-    linked_task_ids: BTreeSet<String>,
-    uncovered_task_ids: BTreeSet<String>,
-    summary: NormalizedTokenSummary,
-}
-
-impl TokenAccumulator {
-    fn add(&mut self, fact: &InvocationAccountingFact) {
-        self.summary.invocation_count = self.summary.invocation_count.saturating_add(1);
-        self.linked_task_ids.extend(fact.task_ids.iter().cloned());
-        let Some(usage) = normalized_usage(fact) else {
-            self.uncovered_task_ids
-                .extend(fact.task_ids.iter().cloned());
-            self.summary.unknown_input_basis_or_model_count = self
-                .summary
-                .unknown_input_basis_or_model_count
-                .saturating_add(1);
-            return;
-        };
-        self.add_usage(&usage, !fact.task_ids.is_empty());
-    }
-
-    /// Count one covered invocation. `linked` says it names a task, so its
-    /// tokens also join the per-linked-task numerator.
-    fn add_usage(&mut self, usage: &TokenUsage, linked: bool) {
-        self.summary.covered_invocation_count =
-            self.summary.covered_invocation_count.saturating_add(1);
-        self.summary.uncached_input_tokens = self
-            .summary
-            .uncached_input_tokens
-            .saturating_add(usage.input);
-        self.summary.cache_read_tokens = self
-            .summary
-            .cache_read_tokens
-            .saturating_add(usage.cache_read);
-        self.summary.cache_create_tokens = self
-            .summary
-            .cache_create_tokens
-            .saturating_add(usage.cache_create);
-        self.summary.cache_create_1h_tokens = self
-            .summary
-            .cache_create_1h_tokens
-            .saturating_add(usage.cache_create_1h);
-        self.summary.output_tokens = self.summary.output_tokens.saturating_add(usage.output);
-        let total = usage
-            .input
-            .saturating_add(usage.cache_read)
-            .saturating_add(usage.cache_create)
-            .saturating_add(usage.cache_create_1h)
-            .saturating_add(usage.output);
-        self.summary.normalized_token_total =
-            self.summary.normalized_token_total.saturating_add(total);
-        if linked {
-            self.summary.linked_normalized_token_total = self
-                .summary
-                .linked_normalized_token_total
-                .saturating_add(total);
-        }
-    }
-
-    fn finish(&self) -> NormalizedTokenSummary {
-        let mut summary = self.summary.clone();
-        summary.linked_task_count = self.linked_task_ids.len() as u64;
-        summary.covered_linked_task_count = self
-            .linked_task_ids
-            .difference(&self.uncovered_task_ids)
-            .count() as u64;
-        summary
-    }
-}
-
 impl BucketAccumulator {
     fn add(&mut self, fact: &InvocationAccountingFact) {
         record_agent_effort_usage(&mut self.effort_usage, fact);
@@ -235,6 +163,78 @@ impl BucketAccumulator {
             normalized_tokens,
             models,
         }
+    }
+}
+
+#[derive(Debug, Default)]
+struct TokenAccumulator {
+    linked_task_ids: BTreeSet<String>,
+    uncovered_task_ids: BTreeSet<String>,
+    summary: NormalizedTokenSummary,
+}
+
+impl TokenAccumulator {
+    fn add(&mut self, fact: &InvocationAccountingFact) {
+        self.summary.invocation_count = self.summary.invocation_count.saturating_add(1);
+        self.linked_task_ids.extend(fact.task_ids.iter().cloned());
+        let Some(usage) = normalized_usage(fact) else {
+            self.uncovered_task_ids
+                .extend(fact.task_ids.iter().cloned());
+            self.summary.unknown_input_basis_or_model_count = self
+                .summary
+                .unknown_input_basis_or_model_count
+                .saturating_add(1);
+            return;
+        };
+        self.add_usage(&usage, !fact.task_ids.is_empty());
+    }
+
+    /// Count one covered invocation. `linked` says it names a task, so its
+    /// tokens also join the per-linked-task numerator.
+    fn add_usage(&mut self, usage: &TokenUsage, linked: bool) {
+        self.summary.covered_invocation_count =
+            self.summary.covered_invocation_count.saturating_add(1);
+        self.summary.uncached_input_tokens = self
+            .summary
+            .uncached_input_tokens
+            .saturating_add(usage.input);
+        self.summary.cache_read_tokens = self
+            .summary
+            .cache_read_tokens
+            .saturating_add(usage.cache_read);
+        self.summary.cache_create_tokens = self
+            .summary
+            .cache_create_tokens
+            .saturating_add(usage.cache_create);
+        self.summary.cache_create_1h_tokens = self
+            .summary
+            .cache_create_1h_tokens
+            .saturating_add(usage.cache_create_1h);
+        self.summary.output_tokens = self.summary.output_tokens.saturating_add(usage.output);
+        let total = usage
+            .input
+            .saturating_add(usage.cache_read)
+            .saturating_add(usage.cache_create)
+            .saturating_add(usage.cache_create_1h)
+            .saturating_add(usage.output);
+        self.summary.normalized_token_total =
+            self.summary.normalized_token_total.saturating_add(total);
+        if linked {
+            self.summary.linked_normalized_token_total = self
+                .summary
+                .linked_normalized_token_total
+                .saturating_add(total);
+        }
+    }
+
+    fn finish(&self) -> NormalizedTokenSummary {
+        let mut summary = self.summary.clone();
+        summary.linked_task_count = self.linked_task_ids.len() as u64;
+        summary.covered_linked_task_count = self
+            .linked_task_ids
+            .difference(&self.uncovered_task_ids)
+            .count() as u64;
+        summary
     }
 }
 

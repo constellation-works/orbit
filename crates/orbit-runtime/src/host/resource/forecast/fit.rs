@@ -57,57 +57,6 @@ pub struct ForecastGap {
     idle: bool,
 }
 
-/// How a candidate that does not fit was admitted anyway: the forecast held
-/// no running delivery or reservation, so no work on the host would make
-/// room by finishing.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct IdleHostAdmission {
-    /// Where it first exceeds its threshold: on its own when `alone`, else
-    /// over the forecast, which on an idle host is the baseline.
-    pub miss: GapMiss,
-    /// Whether its profile exceeds a threshold on its own; otherwise only the
-    /// load outside deliveries pushed it over.
-    pub alone: bool,
-}
-
-impl IdleHostAdmission {
-    /// `cpu 125% at +3m on its own; admitted on an idle host`.
-    pub fn describe(&self) -> String {
-        format!(
-            "{} {}; admitted on an idle host",
-            self.miss.describe(),
-            if self.alone {
-                "on its own"
-            } else {
-                "with the host baseline"
-            }
-        )
-    }
-}
-
-impl HostLoadForecast {
-    /// The room under `admit_cpu_percent` of the host's cores and
-    /// the 75% memory ceiling. `None` when the host could not
-    /// be measured: without its size there is no threshold to fit under.
-    pub fn gap(&self, admit_cpu_percent: u8, admit_memory_percent: u8) -> Option<ForecastGap> {
-        let host = self.host?;
-        let cpu_total = f64::from(host.cpu_count);
-        let memory_total = host.memory_total_bytes as f64;
-        if cpu_total <= 0.0 || memory_total <= 0.0 {
-            return None;
-        }
-        Some(ForecastGap {
-            cpu: self.cpu.minutes.clone(),
-            memory: self.memory_terms.clone(),
-            cpu_total,
-            memory_total,
-            cpu_limit: cpu_total * f64::from(admit_cpu_percent) / 100.0,
-            memory_limit: memory_total * f64::from(admit_memory_percent) / 100.0,
-            idle: self.running.is_empty() && self.reservations.is_empty(),
-        })
-    }
-}
-
 impl ForecastGap {
     /// Whether, for every `t` in `0 ..= H` of `profile`'s horizon,
     /// `F(t) + P.cpu(t) · alive(t)` and the memory forecast with the
@@ -197,5 +146,56 @@ impl ForecastGap {
     /// `bytes` as a share of the host's memory.
     pub fn memory_percent(&self, bytes: f64) -> f64 {
         bytes / self.memory_total * 100.0
+    }
+}
+
+/// How a candidate that does not fit was admitted anyway: the forecast held
+/// no running delivery or reservation, so no work on the host would make
+/// room by finishing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IdleHostAdmission {
+    /// Where it first exceeds its threshold: on its own when `alone`, else
+    /// over the forecast, which on an idle host is the baseline.
+    pub miss: GapMiss,
+    /// Whether its profile exceeds a threshold on its own; otherwise only the
+    /// load outside deliveries pushed it over.
+    pub alone: bool,
+}
+
+impl IdleHostAdmission {
+    /// `cpu 125% at +3m on its own; admitted on an idle host`.
+    pub fn describe(&self) -> String {
+        format!(
+            "{} {}; admitted on an idle host",
+            self.miss.describe(),
+            if self.alone {
+                "on its own"
+            } else {
+                "with the host baseline"
+            }
+        )
+    }
+}
+
+impl HostLoadForecast {
+    /// The room under `admit_cpu_percent` of the host's cores and
+    /// the 75% memory ceiling. `None` when the host could not
+    /// be measured: without its size there is no threshold to fit under.
+    pub fn gap(&self, admit_cpu_percent: u8, admit_memory_percent: u8) -> Option<ForecastGap> {
+        let host = self.host?;
+        let cpu_total = f64::from(host.cpu_count);
+        let memory_total = host.memory_total_bytes as f64;
+        if cpu_total <= 0.0 || memory_total <= 0.0 {
+            return None;
+        }
+        Some(ForecastGap {
+            cpu: self.cpu.minutes.clone(),
+            memory: self.memory_terms.clone(),
+            cpu_total,
+            memory_total,
+            cpu_limit: cpu_total * f64::from(admit_cpu_percent) / 100.0,
+            memory_limit: memory_total * f64::from(admit_memory_percent) / 100.0,
+            idle: self.running.is_empty() && self.reservations.is_empty(),
+        })
     }
 }

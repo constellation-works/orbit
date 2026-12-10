@@ -36,14 +36,6 @@ pub struct GlobalAuditStoreCache {
     cached: Mutex<Option<CachedGlobalAuditStore>>,
 }
 
-struct CachedGlobalAuditStore {
-    global_root: PathBuf,
-    config_stamp: FileStamp,
-    audit_db: PathBuf,
-    database_identity: Option<FileIdentity>,
-    store: Store,
-}
-
 impl GlobalAuditStoreCache {
     /// An empty cache that opens the global audit store through `opener`.
     pub fn new(opener: StoreOpener) -> Self {
@@ -105,6 +97,14 @@ impl GlobalAuditStoreCache {
         }
         Ok(host.store.clone())
     }
+}
+
+struct CachedGlobalAuditStore {
+    global_root: PathBuf,
+    config_stamp: FileStamp,
+    audit_db: PathBuf,
+    database_identity: Option<FileIdentity>,
+    store: Store,
 }
 
 /// One tool call with no workspace runtime behind it: the global root and the

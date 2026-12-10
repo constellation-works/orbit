@@ -50,27 +50,6 @@ pub(crate) struct DoctorReports {
     slots: Mutex<HashMap<usize, Arc<Slot>>>,
 }
 
-struct Slot {
-    /// Serializes runs for one workspace, so overlapping refreshes from
-    /// several tabs share one run. Never held while `slots` is locked.
-    gate: tokio::sync::Mutex<()>,
-    report: Mutex<Option<Cached>>,
-}
-
-struct Cached {
-    runtime: Weak<Core>,
-    started: Instant,
-    finished: Instant,
-    report: Arc<Report>,
-}
-
-/// One completed run.
-pub(crate) struct Report {
-    ran_at: DateTime<Utc>,
-    duration_ms: u64,
-    rows: Vec<WorkspaceDoctorResult>,
-}
-
 impl DoctorReports {
     pub(crate) fn new() -> Self {
         Self {
@@ -134,6 +113,13 @@ impl DoctorReports {
     }
 }
 
+struct Slot {
+    /// Serializes runs for one workspace, so overlapping refreshes from
+    /// several tabs share one run. Never held while `slots` is locked.
+    gate: tokio::sync::Mutex<()>,
+    report: Mutex<Option<Cached>>,
+}
+
 impl Slot {
     fn hit(
         &self,
@@ -152,6 +138,20 @@ impl Slot {
             .as_ref()
             .is_none_or(|cached| cached.runtime.strong_count() > 0)
     }
+}
+
+struct Cached {
+    runtime: Weak<Core>,
+    started: Instant,
+    finished: Instant,
+    report: Arc<Report>,
+}
+
+/// One completed run.
+pub(crate) struct Report {
+    ran_at: DateTime<Utc>,
+    duration_ms: u64,
+    rows: Vec<WorkspaceDoctorResult>,
 }
 
 impl Report {

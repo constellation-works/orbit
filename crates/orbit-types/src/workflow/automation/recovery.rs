@@ -258,29 +258,6 @@ pub struct CrewOsHold {
     pub model_refused: Vec<ModelRefusedCrew>,
 }
 
-/// One crew excluded because the provider refused its exact model on this
-/// host and account.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModelRefusedCrew {
-    pub crew: String,
-    /// The model the provider refused.
-    pub model: String,
-    /// When the refusal lapses on its own, unless a verified success of the
-    /// model in the same context ends it sooner.
-    pub clears_at: DateTime<Utc>,
-}
-
-/// One crew an OS requirement excluded, with the limit its executor declares.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OsExcludedCrew {
-    pub crew: String,
-    pub executor: String,
-    /// The executor's declared `host_os`.
-    pub host_os: Vec<String>,
-}
-
 impl CrewOsHold {
     /// One operator-facing sentence: the pool, each OS-excluded crew with its
     /// executor OS and the task's tags, and each crew whose model the
@@ -336,6 +313,29 @@ impl CrewOsHold {
             self.pool_key, self.definition
         )
     }
+}
+
+/// One crew excluded because the provider refused its exact model on this
+/// host and account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelRefusedCrew {
+    pub crew: String,
+    /// The model the provider refused.
+    pub model: String,
+    /// When the refusal lapses on its own, unless a verified success of the
+    /// model in the same context ends it sooner.
+    pub clears_at: DateTime<Utc>,
+}
+
+/// One crew an OS requirement excluded, with the limit its executor declares.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OsExcludedCrew {
+    pub crew: String,
+    pub executor: String,
+    /// The executor's declared `host_os`.
+    pub host_os: Vec<String>,
 }
 
 /// The unprovable history rewrite behind a `history_diverged` stall.

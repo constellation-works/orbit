@@ -44,27 +44,6 @@ pub struct NoticePostRequest {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
-/// Raw notice-post fields as one surface collected them, before the core
-/// parse. `kind` and `expires_at` are still strings; optional strings are
-/// uninterpreted, so the blank rule below is the only one.
-#[derive(Debug, Clone, Default)]
-pub struct NoticePostRawFields {
-    pub kind: Option<String>,
-    pub title: String,
-    pub body: Option<String>,
-    pub scope: Option<String>,
-    pub dedupe_key: Option<String>,
-    pub linked_task: Option<String>,
-    pub close_on_linked_done: Option<bool>,
-    pub evidence: Vec<NoticeEvidence>,
-    pub hosts: Vec<String>,
-    pub expires_in_hours: Option<u64>,
-    pub expires_at: Option<String>,
-    /// The dashboard form submits empty fields: a blank optional string
-    /// means absent. Tool input refuses a present blank instead.
-    pub blank_means_absent: bool,
-}
-
 impl NoticePostRequest {
     /// Parse the raw fields every post surface collects into a request.
     /// Unknown `kind`/`scope`, a bad `expires_at` and (when
@@ -120,6 +99,27 @@ impl NoticePostRequest {
             expires_at,
         })
     }
+}
+
+/// Raw notice-post fields as one surface collected them, before the core
+/// parse. `kind` and `expires_at` are still strings; optional strings are
+/// uninterpreted, so the blank rule below is the only one.
+#[derive(Debug, Clone, Default)]
+pub struct NoticePostRawFields {
+    pub kind: Option<String>,
+    pub title: String,
+    pub body: Option<String>,
+    pub scope: Option<String>,
+    pub dedupe_key: Option<String>,
+    pub linked_task: Option<String>,
+    pub close_on_linked_done: Option<bool>,
+    pub evidence: Vec<NoticeEvidence>,
+    pub hosts: Vec<String>,
+    pub expires_in_hours: Option<u64>,
+    pub expires_at: Option<String>,
+    /// The dashboard form submits empty fields: a blank optional string
+    /// means absent. Tool input refuses a present blank instead.
+    pub blank_means_absent: bool,
 }
 
 /// The content a post sets, validated against the poster and the limits.

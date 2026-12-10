@@ -86,6 +86,15 @@ pub enum TaskInvocation {
     Contention(LocksContentionArgs),
 }
 
+impl TaskInvocation {
+    fn execute_in(self, context: &DispatchContext<'_>) -> CommandOut {
+        match self {
+            Self::Registry(invocation) => super::operation::execute(invocation, context),
+            Self::Contention(args) => ExecuteCore::execute(args, context.core()?),
+        }
+    }
+}
+
 impl Subcommand for TaskInvocation {
     fn augment_subcommands(cmd: Command) -> Command {
         Invocation::<TaskVerb>::augment_subcommands(cmd).mut_subcommand("locks", |cmd| {
@@ -127,14 +136,5 @@ impl FromArgMatches for TaskInvocation {
     fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
         *self = Self::from_arg_matches(matches)?;
         Ok(())
-    }
-}
-
-impl TaskInvocation {
-    fn execute_in(self, context: &DispatchContext<'_>) -> CommandOut {
-        match self {
-            Self::Registry(invocation) => super::operation::execute(invocation, context),
-            Self::Contention(args) => ExecuteCore::execute(args, context.core()?),
-        }
     }
 }

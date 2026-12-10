@@ -56,16 +56,6 @@ pub struct GithubQuotaPolicy {
     pub refresh_interval: Duration,
 }
 
-impl Default for GithubQuotaPolicy {
-    fn default() -> Self {
-        Self {
-            agent_reserve_percent: DEFAULT_AGENT_RESERVE_PERCENT,
-            background_reserve_percent: DEFAULT_BACKGROUND_RESERVE_PERCENT,
-            refresh_interval: DEFAULT_REFRESH_INTERVAL,
-        }
-    }
-}
-
 impl GithubQuotaPolicy {
     /// The number of calls `caller` must leave in a bucket of `limit`.
     /// Delivery keeps none; a reserve of 0 keeps none.
@@ -80,6 +70,16 @@ impl GithubQuotaPolicy {
 
     pub(super) fn refresh_seconds(&self) -> u64 {
         self.refresh_interval.as_secs().max(1)
+    }
+}
+
+impl Default for GithubQuotaPolicy {
+    fn default() -> Self {
+        Self {
+            agent_reserve_percent: DEFAULT_AGENT_RESERVE_PERCENT,
+            background_reserve_percent: DEFAULT_BACKGROUND_RESERVE_PERCENT,
+            refresh_interval: DEFAULT_REFRESH_INTERVAL,
+        }
     }
 }
 

@@ -184,6 +184,22 @@ impl PluginBroker {
     }
 }
 
+impl Drop for PluginBroker {
+    fn drop(&mut self) {
+        self.anchor.close();
+        drop(self.server.take());
+        if let Err(error) = self.socket.remove() {
+            tracing::warn!(
+                target: "orbit.plugin_broker",
+                run_id = %self.run_id,
+                dir = %self.socket.dir().display(),
+                error = %error,
+                "could not remove the plugin broker socket directory"
+            );
+        }
+    }
+}
+
 impl PluginBrokerHandle for PluginBroker {
     fn socket_path(&self) -> &Path {
         self.socket.socket_path()
@@ -199,22 +215,6 @@ impl PluginBrokerHandle for PluginBroker {
                 self.anchor.close();
                 Err(error)
             }
-        }
-    }
-}
-
-impl Drop for PluginBroker {
-    fn drop(&mut self) {
-        self.anchor.close();
-        drop(self.server.take());
-        if let Err(error) = self.socket.remove() {
-            tracing::warn!(
-                target: "orbit.plugin_broker",
-                run_id = %self.run_id,
-                dir = %self.socket.dir().display(),
-                error = %error,
-                "could not remove the plugin broker socket directory"
-            );
         }
     }
 }

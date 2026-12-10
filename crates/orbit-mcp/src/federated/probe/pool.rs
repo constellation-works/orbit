@@ -74,31 +74,6 @@ pub struct RoutedSessionPool {
     shared: Arc<PoolShared>,
 }
 
-#[derive(Default)]
-struct PoolShared {
-    state: Mutex<PoolState>,
-}
-
-#[derive(Default)]
-struct PoolState {
-    idle: Vec<IdleSession>,
-    reaper_running: bool,
-}
-
-struct IdleSession {
-    key: RoutedSessionKey,
-    session: DestinationSession,
-    parked_at: Instant,
-}
-
-impl std::fmt::Debug for RoutedSessionPool {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("RoutedSessionPool")
-            .finish_non_exhaustive()
-    }
-}
-
 impl RoutedSessionPool {
     /// The parked session for `key`, if any. Expired or exited sessions are
     /// closed on the way; the caller still health-checks what it gets,
@@ -161,6 +136,31 @@ impl RoutedSessionPool {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+impl std::fmt::Debug for RoutedSessionPool {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RoutedSessionPool")
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Default)]
+struct PoolShared {
+    state: Mutex<PoolState>,
+}
+
+#[derive(Default)]
+struct PoolState {
+    idle: Vec<IdleSession>,
+    reaper_running: bool,
+}
+
+struct IdleSession {
+    key: RoutedSessionKey,
+    session: DestinationSession,
+    parked_at: Instant,
 }
 
 fn expired(idle: &IdleSession, now: Instant) -> bool {

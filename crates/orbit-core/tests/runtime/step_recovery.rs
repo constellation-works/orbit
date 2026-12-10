@@ -78,6 +78,47 @@ struct Fixture {
     runtime: OrbitRuntime,
 }
 
+struct Observed {
+    deliveries: usize,
+    /// The job's terminal hooks the engine dispatched, with their inputs.
+    hooks: Vec<(String, Value)>,
+    /// Each final-recovery event's outcome and detail.
+    final_recovery: Vec<(String, Option<String>)>,
+    result: Result<(bool, Option<String>), String>,
+    attempted: StepRecoveryDecisionAttempt,
+    post_recovery: Vec<String>,
+    envelopes: Vec<Value>,
+    task_writes: usize,
+    projection: orbit_core::runtime::audit::run::RunRecoveryAttempts,
+    /// The worktree's HEAD and `git status --porcelain` at each `validate`
+    /// attempt.
+    attempts_saw: Vec<(String, String)>,
+    worktree: PathBuf,
+    /// Actual host-allocated invocation slots, retained for public-reader guards.
+    slots: Vec<StepRecoveryDecisionSlot>,
+}
+
+impl Observed {
+    fn decision(&self) -> &StepRecoveryDecisionRecord {
+        self.attempted
+            .decision
+            .as_ref()
+            .unwrap_or_else(|| panic!("no decision was recorded: {:?}", self.attempted))
+    }
+
+    fn failed_with_original(&self) -> bool {
+        match &self.result {
+            Ok((false, message)) => message
+                .as_deref()
+                .is_some_and(|m| m.contains(ORIGINAL_FAILURE)),
+            Err(message) => {
+                message.contains(ORIGINAL_FAILURE) && !message.contains("post-recovery")
+            }
+            Ok((true, _)) => false,
+        }
+    }
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let mut command = crate::git_test_support::command();
     let output = command.args(args).current_dir(dir).output().unwrap();
@@ -157,26 +198,6 @@ impl Default for Case<'_> {
     }
 }
 
-struct Observed {
-    deliveries: usize,
-    /// The job's terminal hooks the engine dispatched, with their inputs.
-    hooks: Vec<(String, Value)>,
-    /// Each final-recovery event's outcome and detail.
-    final_recovery: Vec<(String, Option<String>)>,
-    result: Result<(bool, Option<String>), String>,
-    attempted: StepRecoveryDecisionAttempt,
-    post_recovery: Vec<String>,
-    envelopes: Vec<Value>,
-    task_writes: usize,
-    projection: orbit_core::runtime::audit::run::RunRecoveryAttempts,
-    /// The worktree's HEAD and `git status --porcelain` at each `validate`
-    /// attempt.
-    attempts_saw: Vec<(String, String)>,
-    worktree: PathBuf,
-    /// Actual host-allocated invocation slots, retained for public-reader guards.
-    slots: Vec<StepRecoveryDecisionSlot>,
-}
-
 /// The `step.recovery_attempted` event's activity completion, failure phase
 /// and decision.
 #[derive(Debug)]
@@ -185,27 +206,6 @@ struct StepRecoveryDecisionAttempt {
     failure_phase: Option<String>,
     error_message: Option<String>,
     decision: Option<StepRecoveryDecisionRecord>,
-}
-
-impl Observed {
-    fn decision(&self) -> &StepRecoveryDecisionRecord {
-        self.attempted
-            .decision
-            .as_ref()
-            .unwrap_or_else(|| panic!("no decision was recorded: {:?}", self.attempted))
-    }
-
-    fn failed_with_original(&self) -> bool {
-        match &self.result {
-            Ok((false, message)) => message
-                .as_deref()
-                .is_some_and(|m| m.contains(ORIGINAL_FAILURE)),
-            Err(message) => {
-                message.contains(ORIGINAL_FAILURE) && !message.contains("post-recovery")
-            }
-            Ok((true, _)) => false,
-        }
-    }
 }
 
 /// Script only the failing step and the provider binary; slot allocation and

@@ -31,6 +31,25 @@ pub struct CiFailureIdentity {
     pub sources: Vec<CiFailureSource>,
 }
 
+impl CiFailureIdentity {
+    /// Read only the decision on the task's creation event. `Ok(None)` allows
+    /// the caller's isolated legacy description reader; a foreign decision
+    /// refuses that fallback. Later history events cannot replace identity.
+    pub fn from_history(
+        history: &[TaskHistoryEntry],
+    ) -> Result<Option<Self>, CiFailureIdentityError> {
+        match history
+            .iter()
+            .find(|entry| entry.event == "created")
+            .and_then(|entry| entry.decision.as_ref())
+        {
+            Some(TaskDecision::CiFailureIdentity(identity)) => Ok(Some(identity.clone())),
+            Some(_) => Err(CiFailureIdentityError),
+            None => Ok(None),
+        }
+    }
+}
+
 /// A named job that failed in a branch-event workflow run.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CiFailureCheck {
@@ -69,22 +88,3 @@ pub struct CiFailureSource {
 #[derive(Debug, thiserror::Error)]
 #[error("creation history carries a mismatched decision")]
 pub struct CiFailureIdentityError;
-
-impl CiFailureIdentity {
-    /// Read only the decision on the task's creation event. `Ok(None)` allows
-    /// the caller's isolated legacy description reader; a foreign decision
-    /// refuses that fallback. Later history events cannot replace identity.
-    pub fn from_history(
-        history: &[TaskHistoryEntry],
-    ) -> Result<Option<Self>, CiFailureIdentityError> {
-        match history
-            .iter()
-            .find(|entry| entry.event == "created")
-            .and_then(|entry| entry.decision.as_ref())
-        {
-            Some(TaskDecision::CiFailureIdentity(identity)) => Ok(Some(identity.clone())),
-            Some(_) => Err(CiFailureIdentityError),
-            None => Ok(None),
-        }
-    }
-}

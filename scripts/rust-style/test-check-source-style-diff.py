@@ -50,6 +50,8 @@ WHOLE_TREE_R16 = "use std::{fmt, io::Write};\n"
 # Dedicated R27 debt for the whole-tree enforcement regression: an import from inside the crate
 # comes before one from outside it.
 WHOLE_TREE_R27 = "use crate::alpha;\n\nuse std::fmt;\n"
+# Dedicated R21 debt for the whole-tree enforcement regression: an impl parted from its type.
+WHOLE_TREE_R21 = "struct Ledger;\n\nfn between() {}\n\nimpl Ledger {\n    fn open(&self) {}\n}\n"
 # A plural directory with a Rust file at the base: its name is recorded debt (R1).
 WIDGET = "pub fn existing() -> u32 {\n    4\n}\n"
 REACH = "pub fn reach() -> u32 {\n    super::super::first()\n}\n"
@@ -76,6 +78,12 @@ SPACED_GATE = '#[cfg(feature /* explanation */ = "test-support")]\n'
 DOUBLE_NOT = '#[cfg(not(not(feature = "test-support")))]\n'
 TAIL = "\npub fn tail() -> u32 {\n    1\n}\n"
 PASSING = {
+    # A type written twice under different `cfg`s keeps each impl beside its own definition.
+    "src/cfg_variants.rs": (
+        "#[cfg(unix)]\nstruct Watch;\n\n#[cfg(unix)]\nimpl Watch {\n    fn arm() {}\n}\n\n"
+        "#[cfg(not(unix))]\nstruct Watch;\n\n#[cfg(not(unix))]\nimpl Watch {\n    fn arm() {}\n}\n"
+        + TAIL
+    ),
     "src/mod_tight.rs": "//! Doc.\n\nmod alpha;\nmod beta;\n\nuse std::fmt;\n" + TAIL,
     # An inline module is an item: blank lines around it are required.
     "src/mod_inline_item.rs": "mod alpha;\n\nmod inner {\n    pub fn f() {}\n}\n\nmod beta;\n" + TAIL,
@@ -1131,7 +1139,16 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/legacy.rs:1: R16:", result.stderr)
-        self.assertIn("whole-tree STD-12 finding(s) for R12, R16, R27", result.stderr)
+        self.assertIn("whole-tree STD-12 finding(s) for R12, R16, R21, R27", result.stderr)
+
+    def test_recorded_r21_debt_fails_the_whole_tree_gate(self):
+        root, _ = make_repo(self)
+        commit(root, {"src/legacy.rs": WHOLE_TREE_R21}, "record R21 debt")
+        base = run_git(root, "rev-parse", "HEAD")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/legacy.rs:5: R21:", result.stderr)
+        self.assertIn("whole-tree STD-12 finding(s) for R12, R16, R21, R27", result.stderr)
 
     def test_recorded_r27_debt_fails_the_whole_tree_gate(self):
         root, _ = make_repo(self)
@@ -1140,7 +1157,7 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/legacy.rs:3: R27:", result.stderr)
-        self.assertIn("whole-tree STD-12 finding(s) for R12, R16, R27", result.stderr)
+        self.assertIn("whole-tree STD-12 finding(s) for R12, R16, R21, R27", result.stderr)
 
     def test_regrouped_block_with_recorded_debt_passes_after_fix(self):
         root, _ = make_repo(self)

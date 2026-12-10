@@ -65,15 +65,6 @@ pub struct CatalogDirectoryList<K> {
     seen: std::collections::BTreeSet<PathBuf>,
 }
 
-impl<K> Default for CatalogDirectoryList<K> {
-    fn default() -> Self {
-        Self {
-            dirs: Vec::new(),
-            seen: std::collections::BTreeSet::new(),
-        }
-    }
-}
-
 impl<K> CatalogDirectoryList<K> {
     pub fn push(&mut self, path: PathBuf, kind: K) {
         let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
@@ -84,5 +75,14 @@ impl<K> CatalogDirectoryList<K> {
 
     pub fn into_vec(self) -> Vec<CatalogDirectory<K>> {
         self.dirs
+    }
+}
+
+impl<K> Default for CatalogDirectoryList<K> {
+    fn default() -> Self {
+        Self {
+            dirs: Vec::new(),
+            seen: std::collections::BTreeSet::new(),
+        }
     }
 }

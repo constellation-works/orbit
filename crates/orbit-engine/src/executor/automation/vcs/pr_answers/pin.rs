@@ -17,17 +17,6 @@ pub(in crate::executor::automation::vcs) struct DeliveryPin {
     previous_candidate_sha: Option<String>,
 }
 
-/// What a merged pull request proved, recorded on the activity output and in
-/// the durable authorization note.
-pub(in crate::executor::automation::vcs) struct DeliveryEvidence {
-    pr_number: String,
-    merged_at: String,
-    head_ref: Option<String>,
-    base_ref: Option<String>,
-    head_sha: Option<String>,
-    merge_commit: String,
-}
-
 impl DeliveryPin {
     /// Pin an identity the caller already holds exactly, rather than one read
     /// out of pipeline run input. The owner landing consumer has no run
@@ -165,6 +154,17 @@ impl DeliveryPin {
             merge_commit,
         })
     }
+}
+
+/// What a merged pull request proved, recorded on the activity output and in
+/// the durable authorization note.
+pub(in crate::executor::automation::vcs) struct DeliveryEvidence {
+    pr_number: String,
+    merged_at: String,
+    head_ref: Option<String>,
+    base_ref: Option<String>,
+    head_sha: Option<String>,
+    merge_commit: String,
 }
 
 impl DeliveryEvidence {

@@ -33,6 +33,17 @@ pub struct TaskPublicationCommand {
     pub command: TaskPublicationSubcommand,
 }
 
+impl ExecuteCore for TaskPublicationCommand {
+    fn execute(self, core: &Core) -> CommandOut {
+        match self.command {
+            TaskPublicationSubcommand::Publish(args) => args.execute(core),
+            TaskPublicationSubcommand::Status(args) => args.execute(core),
+            TaskPublicationSubcommand::Inspect(args) => args.execute(core),
+            TaskPublicationSubcommand::Restore(args) => args.execute(core),
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub enum TaskPublicationSubcommand {
     /// Explicitly publish the selected owned workspace's validated tasks
@@ -43,17 +54,6 @@ pub enum TaskPublicationSubcommand {
     Inspect(TaskPublicationInspectArgs),
     /// Deliberately restore a same-authority snapshot into the selected workspace
     Restore(TaskPublicationRestoreArgs),
-}
-
-impl ExecuteCore for TaskPublicationCommand {
-    fn execute(self, core: &Core) -> CommandOut {
-        match self.command {
-            TaskPublicationSubcommand::Publish(args) => args.execute(core),
-            TaskPublicationSubcommand::Status(args) => args.execute(core),
-            TaskPublicationSubcommand::Inspect(args) => args.execute(core),
-            TaskPublicationSubcommand::Restore(args) => args.execute(core),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

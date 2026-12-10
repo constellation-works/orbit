@@ -38,6 +38,16 @@ pub(in crate::executor::automation::vcs) enum MergeStrategy {
     Merge,
 }
 
+impl MergeStrategy {
+    pub(in crate::executor::automation::vcs) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Squash => "squash",
+            Self::Rebase => "rebase",
+            Self::Merge => "merge",
+        }
+    }
+}
+
 /// The merge method this run may request, with the provider's own name for
 /// the repository it applies to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,16 +57,6 @@ pub(in crate::executor::automation::vcs) struct PermittedMerge {
     /// `owner/name` as the provider reports it. The owner landing consumer
     /// compares this to the repository the handoff claims [ORB-12499].
     pub(in crate::executor::automation::vcs) repository: String,
-}
-
-impl MergeStrategy {
-    pub(in crate::executor::automation::vcs) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Squash => "squash",
-            Self::Rebase => "rebase",
-            Self::Merge => "merge",
-        }
-    }
 }
 
 pub(super) fn resolve_merge_strategy<H: HostEnvironment + ?Sized>(

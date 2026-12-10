@@ -43,156 +43,6 @@ pub enum ResidentComment {
     Answer(ResidentAnswer),
 }
 
-/// The bounded memory a cycle leaves for its successor.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentCheckpoint {
-    pub schema: u8,
-    pub mandate: String,
-    pub cycle: String,
-    pub run_id: String,
-    pub crew: String,
-    pub recovery_of: Option<String>,
-    pub wake: ResidentCheckpointWake,
-    pub authority: ResidentCheckpointAuthority,
-    pub actions: Vec<ResidentCheckpointAction>,
-    pub decisions: Vec<ResidentCheckpointDecision>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub consensus_decisions: Vec<ResidentCheckpointConsensusDecision>,
-    pub requests: Vec<ResidentCheckpointRequest>,
-    /// Retired cost events: accepted so earlier checkpoints and cycles that
-    /// still send `costs` parse, never read or written back.
-    #[serde(default, skip_serializing)]
-    pub costs: Vec<serde_json::Value>,
-    pub notes: String,
-    pub next_wake: ResidentNextWake,
-    pub continuity: String,
-    /// Why a `prefer` mandate's cycle rebuilt: `no_saved_conversation`,
-    /// `crew_changed`, `provider_cannot_resume` or `resume_failed`. Core sets
-    /// it when it admits the checkpoint.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub continuity_reason: Option<String>,
-    pub outcome: String,
-    pub probe: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversation_ref: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentCheckpointWake {
-    pub reasons: Vec<String>,
-    pub digest: String,
-}
-
-/// Observed authority is a report, never a grant.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentCheckpointAuthority {
-    pub rights: Vec<ResidentRight>,
-    pub observe_only: bool,
-    pub narrowed_by: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentCheckpointAction {
-    pub key: String,
-    pub kind: String,
-    pub subject: String,
-    pub result: String,
-    #[serde(rename = "ref")]
-    pub reference: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentCheckpointDecision {
-    pub id: String,
-    pub summary: String,
-    pub class: String,
-    pub reversible: bool,
-    pub p_wrong: String,
-    pub rework_units: u64,
-    pub precedent: Option<String>,
-}
-
-/// A no-approval decision recorded by core from the cycle's decision requests.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentCheckpointConsensusDecision {
-    pub id: String,
-    pub summary: String,
-    pub tags: Vec<String>,
-    pub answer: String,
-    pub class: crate::task::DecisionRiskTier,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentCheckpointRequest {
-    pub id: String,
-    pub decision_request: String,
-    pub task: String,
-    pub blocking: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentNextWake {
-    pub reason: String,
-    pub not_before: DateTime<Utc>,
-}
-
-/// Index of an escalation; the decision request remains answer authority.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentRequest {
-    pub schema: u8,
-    pub mandate: String,
-    pub cycle: String,
-    pub id: String,
-    pub decision_request: String,
-    pub task: String,
-    pub class: String,
-    pub question: String,
-    pub recommended: String,
-    pub blocking: bool,
-    pub blocks: Vec<String>,
-}
-
-/// A direction or answer, with the human's words preserved verbatim.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentAnswer {
-    pub schema: u8,
-    pub mandate: String,
-    pub request_id: Option<String>,
-    pub reverses: Option<String>,
-    pub quote: String,
-    pub source: ResidentAnswerSource,
-    /// Null for a human writing directly; required for a relay.
-    pub relayed_by: Option<ResidentAnswerRelay>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentAnswerSource {
-    pub human: String,
-    pub via: String,
-    pub session: Option<String>,
-    pub said_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentAnswerRelay {
-    pub crew: String,
-    pub model: String,
-}
-
 impl ResidentComment {
     /// Recognize the reserved kinds without interpreting ordinary task prose.
     pub fn is_resident_comment(message: &str) -> bool {
@@ -309,6 +159,43 @@ impl ResidentComment {
     }
 }
 
+/// The bounded memory a cycle leaves for its successor.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentCheckpoint {
+    pub schema: u8,
+    pub mandate: String,
+    pub cycle: String,
+    pub run_id: String,
+    pub crew: String,
+    pub recovery_of: Option<String>,
+    pub wake: ResidentCheckpointWake,
+    pub authority: ResidentCheckpointAuthority,
+    pub actions: Vec<ResidentCheckpointAction>,
+    pub decisions: Vec<ResidentCheckpointDecision>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consensus_decisions: Vec<ResidentCheckpointConsensusDecision>,
+    pub requests: Vec<ResidentCheckpointRequest>,
+    /// Retired cost events: accepted so earlier checkpoints and cycles that
+    /// still send `costs` parse, never read or written back.
+    #[serde(default, skip_serializing)]
+    pub costs: Vec<serde_json::Value>,
+    pub notes: String,
+    pub next_wake: ResidentNextWake,
+    pub continuity: String,
+    /// Why a `prefer` mandate's cycle rebuilt: `no_saved_conversation`,
+    /// `crew_changed`, `provider_cannot_resume` or `resume_failed`. Core sets
+    /// it when it admits the checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuity_reason: Option<String>,
+    pub outcome: String,
+    pub probe: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_ref: Option<String>,
+}
+
 impl ResidentCheckpoint {
     fn validate_checkpoint(&self) -> RecordResult {
         nonempty(&self.run_id, "run_id")?;
@@ -409,6 +296,119 @@ impl ResidentCheckpoint {
         }
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentCheckpointWake {
+    pub reasons: Vec<String>,
+    pub digest: String,
+}
+
+/// Observed authority is a report, never a grant.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentCheckpointAuthority {
+    pub rights: Vec<ResidentRight>,
+    pub observe_only: bool,
+    pub narrowed_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentCheckpointAction {
+    pub key: String,
+    pub kind: String,
+    pub subject: String,
+    pub result: String,
+    #[serde(rename = "ref")]
+    pub reference: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentCheckpointDecision {
+    pub id: String,
+    pub summary: String,
+    pub class: String,
+    pub reversible: bool,
+    pub p_wrong: String,
+    pub rework_units: u64,
+    pub precedent: Option<String>,
+}
+
+/// A no-approval decision recorded by core from the cycle's decision requests.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentCheckpointConsensusDecision {
+    pub id: String,
+    pub summary: String,
+    pub tags: Vec<String>,
+    pub answer: String,
+    pub class: crate::task::DecisionRiskTier,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentCheckpointRequest {
+    pub id: String,
+    pub decision_request: String,
+    pub task: String,
+    pub blocking: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentNextWake {
+    pub reason: String,
+    pub not_before: DateTime<Utc>,
+}
+
+/// Index of an escalation; the decision request remains answer authority.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentRequest {
+    pub schema: u8,
+    pub mandate: String,
+    pub cycle: String,
+    pub id: String,
+    pub decision_request: String,
+    pub task: String,
+    pub class: String,
+    pub question: String,
+    pub recommended: String,
+    pub blocking: bool,
+    pub blocks: Vec<String>,
+}
+
+/// A direction or answer, with the human's words preserved verbatim.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentAnswer {
+    pub schema: u8,
+    pub mandate: String,
+    pub request_id: Option<String>,
+    pub reverses: Option<String>,
+    pub quote: String,
+    pub source: ResidentAnswerSource,
+    /// Null for a human writing directly; required for a relay.
+    pub relayed_by: Option<ResidentAnswerRelay>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentAnswerSource {
+    pub human: String,
+    pub via: String,
+    pub session: Option<String>,
+    pub said_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentAnswerRelay {
+    pub crew: String,
+    pub model: String,
 }
 
 fn invalid(reason: impl Into<String>) -> ResidentCommentError {

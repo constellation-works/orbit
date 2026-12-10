@@ -61,14 +61,6 @@ mod unix {
         server: Option<JoinHandle<()>>,
     }
 
-    impl std::fmt::Debug for HostRoute {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("HostRoute")
-                .field("child_end", &self.child_end.as_raw_fd())
-                .finish_non_exhaustive()
-        }
-    }
-
     impl HostRoute {
         /// Start answering calls for `record` through `host`.
         pub(in crate::plugin::callback) fn start(
@@ -103,6 +95,14 @@ mod unix {
         /// Borrowed: the route owns it and outlives the spawn.
         pub(in crate::plugin::callback) fn child_fd(&self) -> RawFd {
             self.child_end.as_raw_fd()
+        }
+    }
+
+    impl std::fmt::Debug for HostRoute {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("HostRoute")
+                .field("child_end", &self.child_end.as_raw_fd())
+                .finish_non_exhaustive()
         }
     }
 
@@ -481,6 +481,16 @@ pub enum HostRouteOutcome {
     Unanswered(OrbitError),
 }
 
+impl From<PluginHostRouteReply> for HostRouteOutcome {
+    fn from(reply: PluginHostRouteReply) -> Self {
+        match reply {
+            PluginHostRouteReply::AnsweredOk { output } => Self::Answered(Ok(output)),
+            PluginHostRouteReply::AnsweredRefused { error } => Self::Answered(Err(error.into())),
+            PluginHostRouteReply::Unanswered { error } => Self::Unanswered(error.into()),
+        }
+    }
+}
+
 /// A host error as the route carries it. The kinds a caller branches on keep
 /// their variant, decision refusals their stable code; everything else keeps
 /// its rendered message.
@@ -545,6 +555,23 @@ impl From<PluginHostRouteError> for OrbitError {
     }
 }
 
+impl From<ErrorFrame> for PluginHostRouteError {
+    fn from(frame: ErrorFrame) -> Self {
+        let message = frame
+            .message
+            .unwrap_or_else(|| UNREADABLE_ERROR_MESSAGE.to_string());
+        match (frame.kind, frame.code) {
+            (Some(ErrorFrameKind::DecisionRefused), Some(code)) => {
+                Self::DecisionRefused { code, message }
+            }
+            (Some(ErrorFrameKind::PolicyDenied), _) => Self::PolicyDenied { message },
+            (Some(ErrorFrameKind::CapabilityDenied), _) => Self::CapabilityDenied { message },
+            (Some(ErrorFrameKind::InvalidInput), _) => Self::InvalidInput { message },
+            _ => Self::Execution { message },
+        }
+    }
+}
+
 /// The error kinds a frame may name; any other kind reads as an execution
 /// failure, as an unrecognized kind always has.
 #[derive(Debug, Deserialize)]
@@ -569,23 +596,6 @@ struct ErrorFrame {
     code: Option<DecisionRefusalCode>,
     #[serde(default, deserialize_with = "lenient")]
     message: Option<String>,
-}
-
-impl From<ErrorFrame> for PluginHostRouteError {
-    fn from(frame: ErrorFrame) -> Self {
-        let message = frame
-            .message
-            .unwrap_or_else(|| UNREADABLE_ERROR_MESSAGE.to_string());
-        match (frame.kind, frame.code) {
-            (Some(ErrorFrameKind::DecisionRefused), Some(code)) => {
-                Self::DecisionRefused { code, message }
-            }
-            (Some(ErrorFrameKind::PolicyDenied), _) => Self::PolicyDenied { message },
-            (Some(ErrorFrameKind::CapabilityDenied), _) => Self::CapabilityDenied { message },
-            (Some(ErrorFrameKind::InvalidInput), _) => Self::InvalidInput { message },
-            _ => Self::Execution { message },
-        }
-    }
 }
 
 /// A frame section that is a JSON object of the expected shape, else its
@@ -624,20 +634,6 @@ enum PluginHostRouteReply {
     AnsweredOk { output: Value },
     AnsweredRefused { error: PluginHostRouteError },
     Unanswered { error: PluginHostRouteError },
-}
-
-/// The wire shape of a reply: `answered`, then `ok` with `output` or `error`
-/// for an answered call, or `error` alone for an unanswered one.
-#[derive(Serialize)]
-struct ReplyEnvelope<'a> {
-    schema_version: u64,
-    answered: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ok: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    output: Option<&'a Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<&'a PluginHostRouteError>,
 }
 
 impl PluginHostRouteReply {
@@ -722,14 +718,18 @@ impl PluginHostRouteReply {
     }
 }
 
-impl From<PluginHostRouteReply> for HostRouteOutcome {
-    fn from(reply: PluginHostRouteReply) -> Self {
-        match reply {
-            PluginHostRouteReply::AnsweredOk { output } => Self::Answered(Ok(output)),
-            PluginHostRouteReply::AnsweredRefused { error } => Self::Answered(Err(error.into())),
-            PluginHostRouteReply::Unanswered { error } => Self::Unanswered(error.into()),
-        }
-    }
+/// The wire shape of a reply: `answered`, then `ok` with `output` or `error`
+/// for an answered call, or `error` alone for an unanswered one.
+#[derive(Serialize)]
+struct ReplyEnvelope<'a> {
+    schema_version: u64,
+    answered: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ok: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output: Option<&'a Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'a PluginHostRouteError>,
 }
 
 /// Whether `tool` is a callback the host route may run on the host: a

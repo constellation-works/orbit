@@ -50,15 +50,6 @@ pub struct JobDefinitionReads {
     snapshots_started: AtomicUsize,
 }
 
-#[derive(Debug, Clone)]
-enum DirectoryListing {
-    /// Not a directory: the layer contributes nothing.
-    Absent,
-    Files(Arc<[PathBuf]>),
-    /// The walk failed, so no complete source snapshot exists.
-    Unreadable,
-}
-
 impl JobDefinitionReads {
     fn listing(&self, dir: &Path) -> DirectoryListing {
         self.listings.get_or_read(dir, || {
@@ -101,20 +92,21 @@ impl JobDefinitionReads {
     }
 }
 
+#[derive(Debug, Clone)]
+enum DirectoryListing {
+    /// Not a directory: the layer contributes nothing.
+    Absent,
+    Files(Arc<[PathBuf]>),
+    /// The walk failed, so no complete source snapshot exists.
+    Unreadable,
+}
+
 /// Path-keyed reads that run once: workspaces resolved concurrently wait for
 /// the first reader of a path instead of repeating its read, and all of them
 /// see the value it read.
 #[derive(Debug)]
 struct ReadOnce<T> {
     slots: Mutex<HashMap<PathBuf, Arc<OnceLock<T>>>>,
-}
-
-impl<T> Default for ReadOnce<T> {
-    fn default() -> Self {
-        Self {
-            slots: Mutex::new(HashMap::new()),
-        }
-    }
 }
 
 impl<T: Clone> ReadOnce<T> {
@@ -129,6 +121,14 @@ impl<T: Clone> ReadOnce<T> {
                 .or_default(),
         );
         slot.get_or_init(read).clone()
+    }
+}
+
+impl<T> Default for ReadOnce<T> {
+    fn default() -> Self {
+        Self {
+            slots: Mutex::new(HashMap::new()),
+        }
     }
 }
 

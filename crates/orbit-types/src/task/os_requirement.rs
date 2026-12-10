@@ -100,18 +100,6 @@ pub struct TaskOsRequirement {
     pub crew: Option<String>,
 }
 
-/// A crew's executor `host_os`, carried into admission beside the task's tags.
-///
-/// Only crews whose executor declares `host_os` appear. Omission is
-/// unrestricted and has no entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExecutorOsLimit {
-    /// Executor definition that declared the set.
-    pub executor: String,
-    /// Non-empty set from that definition.
-    pub hosts: BTreeSet<HostOs>,
-}
-
 impl TaskOsRequirement {
     /// Parse the `os:` tags among `tags`. Matching ignores case.
     #[must_use]
@@ -260,6 +248,18 @@ impl TaskOsRequirement {
             .join(", ");
         format!("a {names} host ({tags})")
     }
+}
+
+/// A crew's executor `host_os`, carried into admission beside the task's tags.
+///
+/// Only crews whose executor declares `host_os` appear. Omission is
+/// unrestricted and has no entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutorOsLimit {
+    /// Executor definition that declared the set.
+    pub executor: String,
+    /// Non-empty set from that definition.
+    pub hosts: BTreeSet<HostOs>,
 }
 
 fn limit_for_crew<'a>(

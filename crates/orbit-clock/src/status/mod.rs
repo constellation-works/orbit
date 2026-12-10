@@ -52,6 +52,20 @@ pub struct ClockStatus {
     pub platform: &'static str,
 }
 
+impl ClockStatus {
+    /// Classify this status; see [`ClockHealth`].
+    pub fn health(&self) -> ClockHealth {
+        match (self.enabled, self.schedulable, self.health_issue.is_some()) {
+            (false, _, _) if self.running == Some(true) => ClockHealth::RunningWhilePaused,
+            (false, _, true) => ClockHealth::PausedWithIssue,
+            (false, _, false) => ClockHealth::Paused,
+            (true, false, _) => ClockHealth::Missed,
+            (true, true, true) => ClockHealth::ScheduledWithIssue,
+            (true, true, false) => ClockHealth::Healthy,
+        }
+    }
+}
+
 /// The one health classification of a [`ClockStatus`]. Each surface renders
 /// it in its own vocabulary, so the variants keep apart every state a surface
 /// labels differently.
@@ -69,18 +83,4 @@ pub enum ClockHealth {
     PausedWithIssue,
     /// Paused, yet the native timer is still running.
     RunningWhilePaused,
-}
-
-impl ClockStatus {
-    /// Classify this status; see [`ClockHealth`].
-    pub fn health(&self) -> ClockHealth {
-        match (self.enabled, self.schedulable, self.health_issue.is_some()) {
-            (false, _, _) if self.running == Some(true) => ClockHealth::RunningWhilePaused,
-            (false, _, true) => ClockHealth::PausedWithIssue,
-            (false, _, false) => ClockHealth::Paused,
-            (true, false, _) => ClockHealth::Missed,
-            (true, true, true) => ClockHealth::ScheduledWithIssue,
-            (true, true, false) => ClockHealth::Healthy,
-        }
-    }
 }

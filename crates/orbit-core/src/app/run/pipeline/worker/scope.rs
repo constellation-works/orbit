@@ -192,6 +192,33 @@ pub(crate) struct ScopeLimitBreach {
     tasks_max: Option<String>,
 }
 
+impl ScopeLimitBreach {
+    /// The operator-facing cause, naming the limit and how often it was hit.
+    pub(crate) fn describe(&self) -> String {
+        let mut hits = Vec::new();
+        if self.oom_kills > 0 {
+            hits.push(format!(
+                "the kernel OOM-killed {} process(es) at its memory limit (memory.max={})",
+                self.oom_kills,
+                self.memory_max.as_deref().unwrap_or("unknown"),
+            ));
+        }
+        if self.tasks_refused > 0 {
+            hits.push(format!(
+                "{} fork/clone attempt(s) were refused at its task limit (pids.max={})",
+                self.tasks_refused,
+                self.tasks_max.as_deref().unwrap_or("unknown"),
+            ));
+        }
+        format!(
+            "worker scope '{}' hit its resource limits: {}; raise machine.worker_memory_max / \
+             machine.worker_tasks_max only if the run's workload legitimately needs more",
+            self.unit,
+            hits.join("; "),
+        )
+    }
+}
+
 impl WorkerScopeCgroup {
     /// The worker scope `pid` runs in, if it runs in one.
     pub(crate) fn of_process(pid: u32) -> Option<Self> {
@@ -277,33 +304,6 @@ pub(crate) struct ScopeUsage {
     pub(crate) cpu_usage_usec: u64,
     /// `memory.current - file + shmem`, in bytes.
     pub(crate) memory_bytes: u64,
-}
-
-impl ScopeLimitBreach {
-    /// The operator-facing cause, naming the limit and how often it was hit.
-    pub(crate) fn describe(&self) -> String {
-        let mut hits = Vec::new();
-        if self.oom_kills > 0 {
-            hits.push(format!(
-                "the kernel OOM-killed {} process(es) at its memory limit (memory.max={})",
-                self.oom_kills,
-                self.memory_max.as_deref().unwrap_or("unknown"),
-            ));
-        }
-        if self.tasks_refused > 0 {
-            hits.push(format!(
-                "{} fork/clone attempt(s) were refused at its task limit (pids.max={})",
-                self.tasks_refused,
-                self.tasks_max.as_deref().unwrap_or("unknown"),
-            ));
-        }
-        format!(
-            "worker scope '{}' hit its resource limits: {}; raise machine.worker_memory_max / \
-             machine.worker_tasks_max only if the run's workload legitimately needs more",
-            self.unit,
-            hits.join("; "),
-        )
-    }
 }
 
 /// Launch `base` inside a fresh worker scope when available. In strict mode,

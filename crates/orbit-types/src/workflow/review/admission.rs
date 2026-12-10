@@ -355,6 +355,82 @@ impl ReviewGateAdmissionOutput {
     }
 }
 
+impl Serialize for ReviewGateAdmissionOutput {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        /// `applies` first, then the case's own fields in order.
+        #[derive(Serialize)]
+        struct Tagged<'a, T> {
+            applies: bool,
+            #[serde(flatten)]
+            body: &'a T,
+        }
+        #[derive(Serialize)]
+        struct Preflight<'a> {
+            decision: &'static str,
+            lineage_key: &'a str,
+        }
+        match self {
+            Self::Admitted(admitted) => Tagged {
+                applies: true,
+                body: admitted.as_ref(),
+            }
+            .serialize(serializer),
+            Self::PreflightPassed { lineage_key } => Tagged {
+                applies: true,
+                body: &Preflight {
+                    decision: PREFLIGHT_PASSED_DECISION,
+                    lineage_key,
+                },
+            }
+            .serialize(serializer),
+            Self::NotApplicable(not_applicable) => Tagged {
+                applies: false,
+                body: not_applicable,
+            }
+            .serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ReviewGateAdmissionOutput {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// The fields that choose the case.
+        #[derive(Deserialize)]
+        struct Head {
+            applies: bool,
+            #[serde(default)]
+            decision: Option<HeadDecision>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum HeadDecision {
+            PreflightPassed,
+            #[serde(other)]
+            Review,
+        }
+        #[derive(Deserialize)]
+        struct Preflight {
+            lineage_key: String,
+        }
+        let value = Value::deserialize(deserializer)?;
+        let head = Head::deserialize(&value).map_err(D::Error::custom)?;
+        let output = match (head.applies, head.decision) {
+            (false, _) => Self::NotApplicable(
+                ReviewGateNotApplicable::deserialize(&value).map_err(D::Error::custom)?,
+            ),
+            (true, Some(HeadDecision::PreflightPassed)) => Self::PreflightPassed {
+                lineage_key: Preflight::deserialize(&value)
+                    .map_err(D::Error::custom)?
+                    .lineage_key,
+            },
+            (true, _) => Self::Admitted(Box::new(
+                ReviewGateAdmitted::deserialize(&value).map_err(D::Error::custom)?,
+            )),
+        };
+        Ok(output)
+    }
+}
+
 /// How an admitted review gate proceeds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -515,82 +591,6 @@ impl ReviewGateNotApplicable {
             timing_source: admission.map(|admission| admission.timing_source.clone()),
             selective_receipt: None,
         }
-    }
-}
-
-impl Serialize for ReviewGateAdmissionOutput {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        /// `applies` first, then the case's own fields in order.
-        #[derive(Serialize)]
-        struct Tagged<'a, T> {
-            applies: bool,
-            #[serde(flatten)]
-            body: &'a T,
-        }
-        #[derive(Serialize)]
-        struct Preflight<'a> {
-            decision: &'static str,
-            lineage_key: &'a str,
-        }
-        match self {
-            Self::Admitted(admitted) => Tagged {
-                applies: true,
-                body: admitted.as_ref(),
-            }
-            .serialize(serializer),
-            Self::PreflightPassed { lineage_key } => Tagged {
-                applies: true,
-                body: &Preflight {
-                    decision: PREFLIGHT_PASSED_DECISION,
-                    lineage_key,
-                },
-            }
-            .serialize(serializer),
-            Self::NotApplicable(not_applicable) => Tagged {
-                applies: false,
-                body: not_applicable,
-            }
-            .serialize(serializer),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for ReviewGateAdmissionOutput {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        /// The fields that choose the case.
-        #[derive(Deserialize)]
-        struct Head {
-            applies: bool,
-            #[serde(default)]
-            decision: Option<HeadDecision>,
-        }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "snake_case")]
-        enum HeadDecision {
-            PreflightPassed,
-            #[serde(other)]
-            Review,
-        }
-        #[derive(Deserialize)]
-        struct Preflight {
-            lineage_key: String,
-        }
-        let value = Value::deserialize(deserializer)?;
-        let head = Head::deserialize(&value).map_err(D::Error::custom)?;
-        let output = match (head.applies, head.decision) {
-            (false, _) => Self::NotApplicable(
-                ReviewGateNotApplicable::deserialize(&value).map_err(D::Error::custom)?,
-            ),
-            (true, Some(HeadDecision::PreflightPassed)) => Self::PreflightPassed {
-                lineage_key: Preflight::deserialize(&value)
-                    .map_err(D::Error::custom)?
-                    .lineage_key,
-            },
-            (true, _) => Self::Admitted(Box::new(
-                ReviewGateAdmitted::deserialize(&value).map_err(D::Error::custom)?,
-            )),
-        };
-        Ok(output)
     }
 }
 

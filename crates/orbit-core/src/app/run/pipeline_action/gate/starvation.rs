@@ -106,12 +106,6 @@ enum TemplateReserved {
     Other(Value),
 }
 
-impl Default for TemplateReserved {
-    fn default() -> Self {
-        Self::Other(Value::Null)
-    }
-}
-
 impl TemplateReserved {
     fn granted(&self) -> bool {
         match self {
@@ -119,6 +113,12 @@ impl TemplateReserved {
             Self::Text(value) => value.trim().parse().unwrap_or(false),
             Self::Other(_) => false,
         }
+    }
+}
+
+impl Default for TemplateReserved {
+    fn default() -> Self {
+        Self::Other(Value::Null)
     }
 }
 

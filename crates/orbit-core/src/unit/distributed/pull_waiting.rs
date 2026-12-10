@@ -58,21 +58,6 @@ pub(crate) struct PullWaiting {
     pub(crate) by_reason: BTreeMap<String, u64>,
 }
 
-/// What the owner said to the requests one pull pass sent.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum OwnerAnswer<'a> {
-    /// The pass sent no request: throttled, held, breaker open, the owner
-    /// unreachable, or its window closed.
-    None,
-    /// Every request the pass sent claimed a task. A claiming receipt lists
-    /// only what the scan skipped on the way to it, so it does not replace
-    /// the backlog view an idle answer gave.
-    Claimed,
-    /// The last request was answered idle: the receipt names everything the
-    /// owner left in its backlog.
-    Idle(&'a AdmissionReceipt),
-}
-
 impl PullWaiting {
     /// The tasks the owner left in its backlog, from its idle `receipt`.
     ///
@@ -175,6 +160,21 @@ impl PullWaiting {
     pub(crate) fn kept_off(&self) -> u64 {
         self.by_reason.values().sum()
     }
+}
+
+/// What the owner said to the requests one pull pass sent.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum OwnerAnswer<'a> {
+    /// The pass sent no request: throttled, held, breaker open, the owner
+    /// unreachable, or its window closed.
+    None,
+    /// Every request the pass sent claimed a task. A claiming receipt lists
+    /// only what the scan skipped on the way to it, so it does not replace
+    /// the backlog view an idle answer gave.
+    Claimed,
+    /// The last request was answered idle: the receipt names everything the
+    /// owner left in its backlog.
+    Idle(&'a AdmissionReceipt),
 }
 
 /// A footprint holder or an unfinished dependency is named in `blocked_by`,

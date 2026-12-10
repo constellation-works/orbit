@@ -34,45 +34,6 @@ pub(crate) enum PilotAdmissionHold {
     NativeOs(NativeOsHold),
 }
 
-/// Operator-side work that no managed lane can perform, scoped to the material
-/// the pilot assessed. Lifecycle approval does not satisfy this finding.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct HostOperationalHold {
-    pub(super) material: String,
-    evidence: String,
-}
-
-impl HostOperationalHold {
-    pub(crate) fn new(task: &Task, evidence: String) -> Self {
-        Self {
-            material: host_operational_material(task),
-            evidence,
-        }
-    }
-
-    pub(crate) fn detail(&self) -> String {
-        format!(
-            "Operator handoff: the latest task-pilot disposition is `host_operational`. Pilot evidence: {}. Re-scope the work, or record an operator decision with evidence using `task-pilot-admission: evaluated`, `clear`, or `approve-anyway` as the comment's first line. A newer assessment supersedes the decision. This decision does not grant tools.",
-            self.evidence
-        )
-    }
-
-    pub(crate) fn history(&self, operation_id: &str) -> TaskHistoryEntry {
-        TaskHistoryEntry::new(chrono::Utc::now(), "task-pilot", HOST_OPERATIONAL_HELD)
-            .with_note(Some(
-                json!({
-                    "operation_id": operation_id, "disposition": "host_operational", "hold": self,
-                })
-                .to_string(),
-            ))
-            .with_decision(Some(TaskDecision::PilotOperatorHandoff {
-                operation_id: operation_id.into(),
-                hold: json!(self),
-            }))
-    }
-}
-
 impl PilotAdmissionHold {
     /// Whether evidenced operator clear/override actions can resolve this hold.
     pub(crate) fn is_resolvable(&self) -> bool {
@@ -131,6 +92,45 @@ impl PilotAdmissionHold {
             }
             _ => None,
         }
+    }
+}
+
+/// Operator-side work that no managed lane can perform, scoped to the material
+/// the pilot assessed. Lifecycle approval does not satisfy this finding.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HostOperationalHold {
+    pub(super) material: String,
+    evidence: String,
+}
+
+impl HostOperationalHold {
+    pub(crate) fn new(task: &Task, evidence: String) -> Self {
+        Self {
+            material: host_operational_material(task),
+            evidence,
+        }
+    }
+
+    pub(crate) fn detail(&self) -> String {
+        format!(
+            "Operator handoff: the latest task-pilot disposition is `host_operational`. Pilot evidence: {}. Re-scope the work, or record an operator decision with evidence using `task-pilot-admission: evaluated`, `clear`, or `approve-anyway` as the comment's first line. A newer assessment supersedes the decision. This decision does not grant tools.",
+            self.evidence
+        )
+    }
+
+    pub(crate) fn history(&self, operation_id: &str) -> TaskHistoryEntry {
+        TaskHistoryEntry::new(chrono::Utc::now(), "task-pilot", HOST_OPERATIONAL_HELD)
+            .with_note(Some(
+                json!({
+                    "operation_id": operation_id, "disposition": "host_operational", "hold": self,
+                })
+                .to_string(),
+            ))
+            .with_decision(Some(TaskDecision::PilotOperatorHandoff {
+                operation_id: operation_id.into(),
+                hold: json!(self),
+            }))
     }
 }
 

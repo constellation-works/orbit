@@ -32,16 +32,6 @@ pub struct LogRotationConfig {
     pub max_file_bytes: u64,
 }
 
-impl Default for LogRotationConfig {
-    fn default() -> Self {
-        Self {
-            retention_days: LOG_RETENTION_DAYS,
-            max_total_bytes: LOG_MAX_TOTAL_MB * BYTES_PER_MB,
-            max_file_bytes: LOG_MAX_FILE_MB * BYTES_PER_MB,
-        }
-    }
-}
-
 impl LogRotationConfig {
     /// Independent agent-output budget: 200 MiB of archives, 50 MiB per file.
     /// The operational age limit applies to both feeds, but their byte budgets
@@ -51,6 +41,16 @@ impl LogRotationConfig {
             retention_days: self.retention_days,
             max_total_bytes: 200 * BYTES_PER_MB,
             max_file_bytes: 50 * BYTES_PER_MB,
+        }
+    }
+}
+
+impl Default for LogRotationConfig {
+    fn default() -> Self {
+        Self {
+            retention_days: LOG_RETENTION_DAYS,
+            max_total_bytes: LOG_MAX_TOTAL_MB * BYTES_PER_MB,
+            max_file_bytes: LOG_MAX_FILE_MB * BYTES_PER_MB,
         }
     }
 }

@@ -76,32 +76,6 @@ pub struct ReviewAttempt {
     pub reviewer_running: Option<ReviewerInvocation>,
 }
 
-/// A reviewer invocation that started for an attempt and has not finished.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReviewerInvocation {
-    /// The run executing the reviewer.
-    pub run_id: String,
-    pub started_at: DateTime<Utc>,
-    /// The invocation's own wall-clock bound; no reviewer process outlives it.
-    pub deadline: DateTime<Utc>,
-}
-
-/// A reviewer invocation starting or ending for an attempt, as the engine
-/// observes it around the reviewer step's dispatch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReviewerInvocationEvent {
-    /// The reviewer process is about to start; the ledger answers with the
-    /// wall-clock deadline it may run to, what its review has left
-    /// ([`ReviewLedger::remaining_for`]).
-    Started,
-    /// The reviewer process ended, successfully or not, after running this
-    /// long.
-    Finished { runtime_seconds: u64 },
-    /// The reviewer exceeded its invocation deadline; retain its partial
-    /// report and release this attempt as incomplete for continuation.
-    TimedOut { runtime_seconds: u64 },
-}
-
 impl ReviewAttempt {
     /// Charge counted against the review budget at `now`.
     ///
@@ -138,6 +112,32 @@ impl ReviewAttempt {
             (None, ReviewAttemptState::Settled { .. }) => None,
         }
     }
+}
+
+/// A reviewer invocation that started for an attempt and has not finished.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewerInvocation {
+    /// The run executing the reviewer.
+    pub run_id: String,
+    pub started_at: DateTime<Utc>,
+    /// The invocation's own wall-clock bound; no reviewer process outlives it.
+    pub deadline: DateTime<Utc>,
+}
+
+/// A reviewer invocation starting or ending for an attempt, as the engine
+/// observes it around the reviewer step's dispatch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewerInvocationEvent {
+    /// The reviewer process is about to start; the ledger answers with the
+    /// wall-clock deadline it may run to, what its review has left
+    /// ([`ReviewLedger::remaining_for`]).
+    Started,
+    /// The reviewer process ended, successfully or not, after running this
+    /// long.
+    Finished { runtime_seconds: u64 },
+    /// The reviewer exceeded its invocation deadline; retain its partial
+    /// report and release this attempt as incomplete for continuation.
+    TimedOut { runtime_seconds: u64 },
 }
 
 /// An operator decision starting a fresh budget while retaining attempt history.

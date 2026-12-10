@@ -29,58 +29,6 @@ pub enum CommandOutput {
     Payload(Payload),
 }
 
-// Hand-written because a view holds a `comfy_table`-backed `Table` and a
-// boxed stream closure, neither of which is `Debug`. Tests assert on command
-// results with `unwrap()`/`assert!(matches!(..))`, so the shape is what has to
-// be printable, not the rendering internals.
-impl std::fmt::Debug for CommandOutput {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Silent => f.write_str("Silent"),
-            Self::Payload(payload) => f.debug_tuple("Payload").field(payload).finish(),
-        }
-    }
-}
-
-impl std::fmt::Debug for Payload {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Payload")
-            .field("doc", &self.doc)
-            .field("view", &self.view)
-            .field("records", &self.records)
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for View {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Blocks(blocks) => f.debug_tuple("Blocks").field(blocks).finish(),
-            Self::Document => f.write_str("Document"),
-            Self::Stream(_) => f.write_str("Stream"),
-        }
-    }
-}
-
-impl std::fmt::Debug for Block {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Text(text) => f.debug_tuple("Text").field(text).finish(),
-            Self::Prose(text) => f.debug_tuple("Prose").field(text).finish(),
-            Self::Notice(text) => f.debug_tuple("Notice").field(text).finish(),
-            Self::TerminalNotice(text) => f.debug_tuple("TerminalNotice").field(text).finish(),
-            Self::Table(_) => f.write_str("Table"),
-            Self::Custom(_) => f.write_str("Custom"),
-        }
-    }
-}
-
-impl From<Payload> for CommandOutput {
-    fn from(payload: Payload) -> Self {
-        Self::Payload(payload)
-    }
-}
-
 impl CommandOutput {
     /// The process exit code to use after this output has been rendered.
     pub(crate) fn exit_code(&self) -> i32 {
@@ -100,6 +48,25 @@ impl CommandOutput {
     }
 }
 
+// Hand-written because a view holds a `comfy_table`-backed `Table` and a
+// boxed stream closure, neither of which is `Debug`. Tests assert on command
+// results with `unwrap()`/`assert!(matches!(..))`, so the shape is what has to
+// be printable, not the rendering internals.
+impl std::fmt::Debug for CommandOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Silent => f.write_str("Silent"),
+            Self::Payload(payload) => f.debug_tuple("Payload").field(payload).finish(),
+        }
+    }
+}
+
+impl From<Payload> for CommandOutput {
+    fn from(payload: Payload) -> Self {
+        Self::Payload(payload)
+    }
+}
+
 /// A document and its human rendering.
 pub struct Payload {
     /// The `json`-mode document: an array for a list, an object for a detail
@@ -116,111 +83,6 @@ pub struct Payload {
     /// the row without a message.
     audit_message: Option<String>,
 }
-
-/// A command-defined block evaluated against the resolved [`OutputSink`] in
-/// human modes (`table` and `plain`).
-pub type CustomBlockFn = Box<dyn FnOnce(&OutputSink)>;
-
-/// One piece of a human view. A detail command is usually prose with a grid
-/// or two inside it (`orbit tool show` labels a tool, then tabulates its
-/// parameters), so a view is a sequence rather than one or the other.
-pub enum Block {
-    /// Text the command formatted itself. Written verbatim; any color in it
-    /// was already gated by the sink when the command built it.
-    Text(String),
-    /// Human prose, word-wrapped to the sink width in terminal table mode.
-    /// Explicit line breaks survive; pipes and plain mode keep the text whole.
-    Prose(String),
-    /// A non-record notice — health prose, a status or count trailer — that
-    /// is not part of the record stream. The renderer writes it to stderr in
-    /// every mode (`output-modes.md` §5), so a pipe receives only records
-    /// while a human still sees the notice.
-    Notice(String),
-    /// A terminal-only notice whose text is already in the structured
-    /// document. Table and plain modes write it to stderr; `json` and `ndjson`
-    /// omit it because the document carries the same text. Use only when the
-    /// document has the text.
-    TerminalNotice(String),
-    /// A grid the renderer lays out: width, color, header suppression, and the
-    /// plain form are applied here, not by the command.
-    Table(Box<Table>),
-    /// A command-owned block evaluated against the resolved [`OutputSink`] in
-    /// human modes (`table` and `plain`).
-    Custom(CustomBlockFn),
-}
-
-impl Block {
-    /// A summary or explanation that may wrap between words on a terminal.
-    pub(crate) fn prose(text: impl Into<String>) -> Self {
-        let mut text = text.into();
-        if text.ends_with('\n') {
-            text.pop();
-        }
-        Self::Prose(text)
-    }
-
-    /// A text block, for the common single-`String` case.
-    ///
-    /// One trailing newline is dropped: a block built with `writeln!` ends with
-    /// one, and the renderer adds its own when it prints the block. Only one,
-    /// so a deliberate blank line at the end of a view survives.
-    pub fn text(text: impl Into<String>) -> Self {
-        let mut text = text.into();
-        if text.ends_with('\n') {
-            text.pop();
-        }
-        Self::Text(text)
-    }
-
-    /// A stderr notice block, for the common single-`String` case. Like
-    /// [`Block::text`], one trailing newline is dropped because the renderer
-    /// adds its own when it prints the block.
-    pub fn notice(text: impl Into<String>) -> Self {
-        let mut text = text.into();
-        if text.ends_with('\n') {
-            text.pop();
-        }
-        Self::Notice(text)
-    }
-
-    /// A stderr notice for the terminal only, for the common single-`String`
-    /// case. Like [`Block::notice`], one trailing newline is dropped.
-    pub fn terminal_notice(text: impl Into<String>) -> Self {
-        let mut text = text.into();
-        if text.ends_with('\n') {
-            text.pop();
-        }
-        Self::TerminalNotice(text)
-    }
-
-    /// A grid block.
-    pub fn table(table: Table) -> Self {
-        Self::Table(Box::new(table))
-    }
-
-    /// A command-owned block evaluated against the resolved sink in human
-    /// modes (`table` and `plain`).
-    pub fn custom(render: impl FnOnce(&OutputSink) + 'static) -> Self {
-        Self::Custom(Box::new(render))
-    }
-}
-
-/// The human rendering of a payload.
-pub enum View {
-    /// Prose and grids, in the order the command laid them out.
-    Blocks(Vec<Block>),
-    /// No human form distinct from the document. Used where the command's
-    /// output has always been JSON in every mode.
-    Document,
-    /// A stream the renderer drives to completion, for output that cannot be
-    /// collected before it is written (`orbit log tail -f` is unbounded).
-    /// The renderer supplies the sink and the locked stdout handle.
-    Stream(StreamFn),
-}
-
-/// A payload rendered by writing to stdout as records arrive.
-pub type StreamFn =
-    Box<dyn FnOnce(&OutputSink, &mut dyn std::io::Write) -> Result<(), orbit_common::OrbitError>>;
 
 impl Payload {
     /// A list command's payload: a JSON array plus the table of the same
@@ -340,3 +202,141 @@ impl Payload {
         self.audit_message.as_deref()
     }
 }
+
+impl std::fmt::Debug for Payload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Payload")
+            .field("doc", &self.doc)
+            .field("view", &self.view)
+            .field("records", &self.records)
+            .finish()
+    }
+}
+
+/// A command-defined block evaluated against the resolved [`OutputSink`] in
+/// human modes (`table` and `plain`).
+pub type CustomBlockFn = Box<dyn FnOnce(&OutputSink)>;
+
+/// One piece of a human view. A detail command is usually prose with a grid
+/// or two inside it (`orbit tool show` labels a tool, then tabulates its
+/// parameters), so a view is a sequence rather than one or the other.
+pub enum Block {
+    /// Text the command formatted itself. Written verbatim; any color in it
+    /// was already gated by the sink when the command built it.
+    Text(String),
+    /// Human prose, word-wrapped to the sink width in terminal table mode.
+    /// Explicit line breaks survive; pipes and plain mode keep the text whole.
+    Prose(String),
+    /// A non-record notice — health prose, a status or count trailer — that
+    /// is not part of the record stream. The renderer writes it to stderr in
+    /// every mode (`output-modes.md` §5), so a pipe receives only records
+    /// while a human still sees the notice.
+    Notice(String),
+    /// A terminal-only notice whose text is already in the structured
+    /// document. Table and plain modes write it to stderr; `json` and `ndjson`
+    /// omit it because the document carries the same text. Use only when the
+    /// document has the text.
+    TerminalNotice(String),
+    /// A grid the renderer lays out: width, color, header suppression, and the
+    /// plain form are applied here, not by the command.
+    Table(Box<Table>),
+    /// A command-owned block evaluated against the resolved [`OutputSink`] in
+    /// human modes (`table` and `plain`).
+    Custom(CustomBlockFn),
+}
+
+impl Block {
+    /// A summary or explanation that may wrap between words on a terminal.
+    pub(crate) fn prose(text: impl Into<String>) -> Self {
+        let mut text = text.into();
+        if text.ends_with('\n') {
+            text.pop();
+        }
+        Self::Prose(text)
+    }
+
+    /// A text block, for the common single-`String` case.
+    ///
+    /// One trailing newline is dropped: a block built with `writeln!` ends with
+    /// one, and the renderer adds its own when it prints the block. Only one,
+    /// so a deliberate blank line at the end of a view survives.
+    pub fn text(text: impl Into<String>) -> Self {
+        let mut text = text.into();
+        if text.ends_with('\n') {
+            text.pop();
+        }
+        Self::Text(text)
+    }
+
+    /// A stderr notice block, for the common single-`String` case. Like
+    /// [`Block::text`], one trailing newline is dropped because the renderer
+    /// adds its own when it prints the block.
+    pub fn notice(text: impl Into<String>) -> Self {
+        let mut text = text.into();
+        if text.ends_with('\n') {
+            text.pop();
+        }
+        Self::Notice(text)
+    }
+
+    /// A stderr notice for the terminal only, for the common single-`String`
+    /// case. Like [`Block::notice`], one trailing newline is dropped.
+    pub fn terminal_notice(text: impl Into<String>) -> Self {
+        let mut text = text.into();
+        if text.ends_with('\n') {
+            text.pop();
+        }
+        Self::TerminalNotice(text)
+    }
+
+    /// A grid block.
+    pub fn table(table: Table) -> Self {
+        Self::Table(Box::new(table))
+    }
+
+    /// A command-owned block evaluated against the resolved sink in human
+    /// modes (`table` and `plain`).
+    pub fn custom(render: impl FnOnce(&OutputSink) + 'static) -> Self {
+        Self::Custom(Box::new(render))
+    }
+}
+
+impl std::fmt::Debug for Block {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(text) => f.debug_tuple("Text").field(text).finish(),
+            Self::Prose(text) => f.debug_tuple("Prose").field(text).finish(),
+            Self::Notice(text) => f.debug_tuple("Notice").field(text).finish(),
+            Self::TerminalNotice(text) => f.debug_tuple("TerminalNotice").field(text).finish(),
+            Self::Table(_) => f.write_str("Table"),
+            Self::Custom(_) => f.write_str("Custom"),
+        }
+    }
+}
+
+/// The human rendering of a payload.
+pub enum View {
+    /// Prose and grids, in the order the command laid them out.
+    Blocks(Vec<Block>),
+    /// No human form distinct from the document. Used where the command's
+    /// output has always been JSON in every mode.
+    Document,
+    /// A stream the renderer drives to completion, for output that cannot be
+    /// collected before it is written (`orbit log tail -f` is unbounded).
+    /// The renderer supplies the sink and the locked stdout handle.
+    Stream(StreamFn),
+}
+
+impl std::fmt::Debug for View {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Blocks(blocks) => f.debug_tuple("Blocks").field(blocks).finish(),
+            Self::Document => f.write_str("Document"),
+            Self::Stream(_) => f.write_str("Stream"),
+        }
+    }
+}
+
+/// A payload rendered by writing to stdout as records arrive.
+pub type StreamFn =
+    Box<dyn FnOnce(&OutputSink, &mut dyn std::io::Write) -> Result<(), orbit_common::OrbitError>>;

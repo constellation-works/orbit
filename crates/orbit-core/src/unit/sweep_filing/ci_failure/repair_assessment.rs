@@ -90,11 +90,6 @@ pub(super) struct Assessor<'a> {
     remaining: usize,
 }
 
-pub(super) struct Assessment {
-    pub owner: Option<String>,
-    pub evidence: Value,
-}
-
 impl<'a> Assessor<'a> {
     pub(super) fn new(runtime: &'a OrbitRuntime) -> Self {
         Self {
@@ -326,6 +321,11 @@ impl<'a> Assessor<'a> {
         }
         Ok(())
     }
+}
+
+pub(super) struct Assessment {
+    pub owner: Option<String>,
+    pub evidence: Value,
 }
 
 fn decode<T: DeserializeOwned>(bytes: &[u8]) -> AssessmentResult<T> {

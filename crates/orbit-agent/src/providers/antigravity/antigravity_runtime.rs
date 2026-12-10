@@ -21,8 +21,6 @@ pub(crate) struct AntigravityRuntime {
     required_env_vars: &'static [&'static str],
 }
 
-pub(crate) struct AntigravityFactory;
-
 impl AntigravityRuntime {
     pub(crate) fn new(
         command: String,
@@ -37,6 +35,23 @@ impl AntigravityRuntime {
         }
     }
 }
+
+impl AgentRuntime for AntigravityRuntime {
+    fn invoke(&self, req: AgentRequest) -> Result<AgentInvocationSpec, OrbitError> {
+        Ok(crate::providers::build_invocation_spec(
+            self.required_env_vars,
+            self.command.clone(),
+            self.cli.args(),
+            self.cli.stdin(&req.envelope_json),
+        ))
+    }
+
+    fn model_name(&self) -> Option<&str> {
+        self.cli.model_name()
+    }
+}
+
+pub(crate) struct AntigravityFactory;
 
 impl AgentRuntimeFactory for AntigravityFactory {
     fn key(&self) -> &'static str {
@@ -70,20 +85,5 @@ impl AgentRuntimeFactory for AntigravityFactory {
                 cfg.provider_key
             ))),
         }
-    }
-}
-
-impl AgentRuntime for AntigravityRuntime {
-    fn invoke(&self, req: AgentRequest) -> Result<AgentInvocationSpec, OrbitError> {
-        Ok(crate::providers::build_invocation_spec(
-            self.required_env_vars,
-            self.command.clone(),
-            self.cli.args(),
-            self.cli.stdin(&req.envelope_json),
-        ))
-    }
-
-    fn model_name(&self) -> Option<&str> {
-        self.cli.model_name()
     }
 }

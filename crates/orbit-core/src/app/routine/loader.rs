@@ -59,6 +59,25 @@ pub struct DiscoveredWorkspaces {
     pub skipped_workspaces: Vec<String>,
 }
 
+impl DiscoveredWorkspaces {
+    /// One selected checkout as the whole discovery scope, placed by its own
+    /// role: a replica checkout contributes only its replica-local routines.
+    pub(crate) fn single_checkout(workspace: Workspace, runtime: OrbitRuntime) -> Self {
+        let checkout = vec![(workspace, runtime)];
+        if checkout[0].1.role().is_replica() {
+            Self {
+                replicas: checkout,
+                ..Self::default()
+            }
+        } else {
+            Self {
+                entries: checkout,
+                ..Self::default()
+            }
+        }
+    }
+}
+
 /// A routine a replica checkout defines that only its owner may schedule.
 /// Reported so every surface can explain it; never fired.
 #[derive(Debug, Clone)]
@@ -79,25 +98,6 @@ pub struct HostRoutines {
     pub collection: RoutineCollection,
     /// Replica definitions that only the owner may schedule.
     pub owner_only: Vec<OwnerOnlyRoutine>,
-}
-
-impl DiscoveredWorkspaces {
-    /// One selected checkout as the whole discovery scope, placed by its own
-    /// role: a replica checkout contributes only its replica-local routines.
-    pub(crate) fn single_checkout(workspace: Workspace, runtime: OrbitRuntime) -> Self {
-        let checkout = vec![(workspace, runtime)];
-        if checkout[0].1.role().is_replica() {
-            Self {
-                replicas: checkout,
-                ..Self::default()
-            }
-        } else {
-            Self {
-                entries: checkout,
-                ..Self::default()
-            }
-        }
-    }
 }
 
 /// Registry-neutral source of workspace runtimes for routine status and sweep.

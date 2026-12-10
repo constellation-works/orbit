@@ -97,37 +97,6 @@ pub enum ClockUnitConvergence {
     Reloaded(ClockUnitReload),
 }
 
-/// The repair a convergence pass applied.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClockUnitRewrite {
-    /// Unit file that was rewritten.
-    pub unit_path: PathBuf,
-    /// Why the installed unit was stale.
-    pub drift: ClockUnitDrift,
-    /// Program the unit now names.
-    pub program: PathBuf,
-    /// Every unit file written by the repair.
-    pub files_written: Vec<PathBuf>,
-    /// Whether the unit manager re-registered the rewritten unit. A paused
-    /// clock is rewritten but deliberately left inactive.
-    pub reactivated: bool,
-    /// Commands the operator must run when re-registration failed.
-    pub manual_steps: Vec<String>,
-}
-
-/// The activation retry a convergence pass applied to an already-current unit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClockUnitReload {
-    /// Unit file whose registration was retried.
-    pub unit_path: PathBuf,
-    /// Program it names, which is this binary.
-    pub program: PathBuf,
-    /// Whether the unit manager re-registered the unit this time.
-    pub reactivated: bool,
-    /// Commands the operator must run when re-registration failed again.
-    pub manual_steps: Vec<String>,
-}
-
 impl ClockUnitConvergence {
     /// One operator-facing line describing the pass.
     pub fn summary(&self) -> String {
@@ -183,6 +152,37 @@ impl ClockUnitConvergence {
     pub fn needs_follow_up(&self) -> bool {
         !self.manual_steps().is_empty()
     }
+}
+
+/// The repair a convergence pass applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClockUnitRewrite {
+    /// Unit file that was rewritten.
+    pub unit_path: PathBuf,
+    /// Why the installed unit was stale.
+    pub drift: ClockUnitDrift,
+    /// Program the unit now names.
+    pub program: PathBuf,
+    /// Every unit file written by the repair.
+    pub files_written: Vec<PathBuf>,
+    /// Whether the unit manager re-registered the rewritten unit. A paused
+    /// clock is rewritten but deliberately left inactive.
+    pub reactivated: bool,
+    /// Commands the operator must run when re-registration failed.
+    pub manual_steps: Vec<String>,
+}
+
+/// The activation retry a convergence pass applied to an already-current unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClockUnitReload {
+    /// Unit file whose registration was retried.
+    pub unit_path: PathBuf,
+    /// Program it names, which is this binary.
+    pub program: PathBuf,
+    /// Whether the unit manager re-registered the unit this time.
+    pub reactivated: bool,
+    /// Commands the operator must run when re-registration failed again.
+    pub manual_steps: Vec<String>,
 }
 
 /// Point the installed clock unit at the running binary when it has drifted.

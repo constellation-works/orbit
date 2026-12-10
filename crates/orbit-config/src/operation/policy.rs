@@ -70,12 +70,6 @@ pub struct OperationPolicy {
     pub review_host_evidence: OperationField<Vec<HostEvidenceRule>>,
 }
 
-impl Default for OperationPolicy {
-    fn default() -> Self {
-        Self::built_in()
-    }
-}
-
 impl OperationPolicy {
     /// The built-in layer: no before-PR review, the default time limit.
     pub fn built_in() -> Self {
@@ -203,6 +197,12 @@ impl OperationPolicy {
         ReviewBudget {
             minutes: self.review_minutes.value,
         }
+    }
+}
+
+impl Default for OperationPolicy {
+    fn default() -> Self {
+        Self::built_in()
     }
 }
 

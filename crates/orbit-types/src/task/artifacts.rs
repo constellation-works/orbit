@@ -386,18 +386,6 @@ impl ArtifactManifestFileV2 {
     }
 }
 
-/// Common metadata interface for task artifacts across manifest and runtime DTO representations.
-pub trait TaskArtifactMetadata {
-    fn path(&self) -> &str;
-    fn media_type(&self) -> &str;
-    fn size(&self) -> u64;
-    fn created_by(&self) -> Option<&str>;
-
-    fn actor(&self) -> Option<&crate::identity::RecordActor> {
-        None
-    }
-}
-
 impl TaskArtifactMetadata for ArtifactManifestFileV2 {
     fn actor(&self) -> Option<&crate::identity::RecordActor> {
         self.actor.as_deref()
@@ -422,6 +410,18 @@ impl TaskArtifactMetadata for ArtifactManifestFileV2 {
         } else {
             Some(trimmed)
         }
+    }
+}
+
+/// Common metadata interface for task artifacts across manifest and runtime DTO representations.
+pub trait TaskArtifactMetadata {
+    fn path(&self) -> &str;
+    fn media_type(&self) -> &str;
+    fn size(&self) -> u64;
+    fn created_by(&self) -> Option<&str>;
+
+    fn actor(&self) -> Option<&crate::identity::RecordActor> {
+        None
     }
 }
 

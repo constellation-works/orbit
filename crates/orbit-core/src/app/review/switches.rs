@@ -38,81 +38,6 @@ pub struct ReviewSwitches {
     pub after_landing: AfterLandingSwitch,
 }
 
-/// `review.timing = before_pr`: hold PR creation for a fresh reviewer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BeforePrSwitch {
-    pub enabled: bool,
-    /// Config layer that decided `review.timing`.
-    pub source: String,
-    /// `review.minutes`: the wall-clock limit for one candidate's review.
-    pub minutes: u32,
-    pub minutes_source: String,
-    /// The reviewer crew or pool before-PR and before-landing review draw
-    /// from, as canonical `name[:weight]` entries; empty when unset.
-    pub crews: Vec<String>,
-    /// Config layer that set `crew_key`.
-    pub crew_source: String,
-    /// The key `crews` came from: `workflow.purpose_crews.pre_landing_review`,
-    /// or `workflow.purpose_crews.review` while that is unset.
-    pub crew_key: &'static str,
-    /// How each review chooses from `crews` when it names more than one
-    /// [ORB-15195].
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub crew_selection: Option<&'static str>,
-    /// Why before-PR review cannot run here while it is on; empty when it
-    /// can or is off.
-    pub problems: Vec<String>,
-    /// `review.timing` is `before_pr` and automatic delivery uses the local-only
-    /// route [ORB-14168]. The problem text already says so; doctor uses this
-    /// to name the ship-mode remedy rather than the crew remedy. Omitted from
-    /// JSON because `problems` and `healthy` carry it.
-    #[serde(skip)]
-    pub local_route_incompatible: bool,
-}
-
-/// `review.timing = before_landing`: review the open PR before it lands. It shares
-/// `review.minutes` and the reviewer pool with [`BeforePrSwitch`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BeforeLandingSwitch {
-    pub enabled: bool,
-    /// Config layer that decided `review.timing`.
-    pub source: String,
-    /// `review.before_landing_hosts`: machines whose claimed leaves review
-    /// before landing while `enabled` is off here.
-    pub hosts: Vec<String>,
-    /// Config layer that decided `review.before_landing_hosts`.
-    pub hosts_source: String,
-    /// Why before-landing review cannot run here while it is on, or for the
-    /// listed hosts' claims; empty when it can or is off.
-    pub problems: Vec<String>,
-    /// A host list that does not do what it seems to: it names this owner,
-    /// whose own deliveries never read it, or `enabled` already covers every
-    /// machine.
-    pub warnings: Vec<String>,
-    /// `review.timing` is `before_landing` and automatic delivery uses the
-    /// local-only route, which opens no PR. Omitted from JSON because
-    /// `problems` and `healthy` carry it.
-    #[serde(skip)]
-    pub local_route_incompatible: bool,
-}
-
-/// The `delivery-code-review` auto-task: review landed deliveries in batches.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AfterLandingSwitch {
-    pub enabled: bool,
-    /// What decided `enabled`: the auto-task flag, or the deprecated policy.
-    pub source: String,
-    /// `workflow.purpose_crews.review`, the pool the minted review tasks draw
-    /// from as canonical `name[:weight]` entries; empty when unset.
-    pub crews: Vec<String>,
-    /// Config layer that set `crews`.
-    pub crew_source: String,
-    /// When the next batch is due, when the consumer has state here.
-    pub next_batch_due: Option<String>,
-    /// The consumer's health on this host, when after-landing review is on.
-    pub health: Option<AfterLandingHealth>,
-}
-
 impl ReviewSwitches {
     /// The before-PR line. Marks the deprecated timing so effective-value
     /// displays stay truthful; deprecation alone never makes the view
@@ -229,6 +154,81 @@ impl ReviewSwitches {
             && !self.before_landing_unhealthy()
             && !self.after_landing_unhealthy()
     }
+}
+
+/// `review.timing = before_pr`: hold PR creation for a fresh reviewer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BeforePrSwitch {
+    pub enabled: bool,
+    /// Config layer that decided `review.timing`.
+    pub source: String,
+    /// `review.minutes`: the wall-clock limit for one candidate's review.
+    pub minutes: u32,
+    pub minutes_source: String,
+    /// The reviewer crew or pool before-PR and before-landing review draw
+    /// from, as canonical `name[:weight]` entries; empty when unset.
+    pub crews: Vec<String>,
+    /// Config layer that set `crew_key`.
+    pub crew_source: String,
+    /// The key `crews` came from: `workflow.purpose_crews.pre_landing_review`,
+    /// or `workflow.purpose_crews.review` while that is unset.
+    pub crew_key: &'static str,
+    /// How each review chooses from `crews` when it names more than one
+    /// [ORB-15195].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crew_selection: Option<&'static str>,
+    /// Why before-PR review cannot run here while it is on; empty when it
+    /// can or is off.
+    pub problems: Vec<String>,
+    /// `review.timing` is `before_pr` and automatic delivery uses the local-only
+    /// route [ORB-14168]. The problem text already says so; doctor uses this
+    /// to name the ship-mode remedy rather than the crew remedy. Omitted from
+    /// JSON because `problems` and `healthy` carry it.
+    #[serde(skip)]
+    pub local_route_incompatible: bool,
+}
+
+/// `review.timing = before_landing`: review the open PR before it lands. It shares
+/// `review.minutes` and the reviewer pool with [`BeforePrSwitch`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BeforeLandingSwitch {
+    pub enabled: bool,
+    /// Config layer that decided `review.timing`.
+    pub source: String,
+    /// `review.before_landing_hosts`: machines whose claimed leaves review
+    /// before landing while `enabled` is off here.
+    pub hosts: Vec<String>,
+    /// Config layer that decided `review.before_landing_hosts`.
+    pub hosts_source: String,
+    /// Why before-landing review cannot run here while it is on, or for the
+    /// listed hosts' claims; empty when it can or is off.
+    pub problems: Vec<String>,
+    /// A host list that does not do what it seems to: it names this owner,
+    /// whose own deliveries never read it, or `enabled` already covers every
+    /// machine.
+    pub warnings: Vec<String>,
+    /// `review.timing` is `before_landing` and automatic delivery uses the
+    /// local-only route, which opens no PR. Omitted from JSON because
+    /// `problems` and `healthy` carry it.
+    #[serde(skip)]
+    pub local_route_incompatible: bool,
+}
+
+/// The `delivery-code-review` auto-task: review landed deliveries in batches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AfterLandingSwitch {
+    pub enabled: bool,
+    /// What decided `enabled`: the auto-task flag, or the deprecated policy.
+    pub source: String,
+    /// `workflow.purpose_crews.review`, the pool the minted review tasks draw
+    /// from as canonical `name[:weight]` entries; empty when unset.
+    pub crews: Vec<String>,
+    /// Config layer that set `crews`.
+    pub crew_source: String,
+    /// When the next batch is due, when the consumer has state here.
+    pub next_batch_due: Option<String>,
+    /// The consumer's health on this host, when after-landing review is on.
+    pub health: Option<AfterLandingHealth>,
 }
 
 /// The JSON view `orbit config show --json` and the dashboard's Config tab

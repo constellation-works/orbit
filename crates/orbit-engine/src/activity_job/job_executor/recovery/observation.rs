@@ -22,14 +22,6 @@ pub(super) struct RecoveryObservation {
     state: ObservedState,
 }
 
-/// A component the engine could not observe is `None` and never counts as a
-/// change.
-struct ObservedState {
-    worktree: Option<String>,
-    base: Option<String>,
-    validation_env: Option<String>,
-}
-
 impl RecoveryObservation {
     /// Observe `workspace_root` and the tip of `base_ref` in it now.
     pub(super) fn take(
@@ -61,6 +53,14 @@ impl RecoveryObservation {
         }
         changes
     }
+}
+
+/// A component the engine could not observe is `None` and never counts as a
+/// change.
+struct ObservedState {
+    worktree: Option<String>,
+    base: Option<String>,
+    validation_env: Option<String>,
 }
 
 impl ObservedState {

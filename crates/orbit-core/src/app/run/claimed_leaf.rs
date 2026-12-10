@@ -32,6 +32,22 @@ pub struct DrainClaimedLeaf {
     pub owner_review_timing: ReviewTiming,
 }
 
+impl DrainClaimedLeaf {
+    /// One line for a terminal report.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        format!(
+            "{} (leaf {}) {} {} owner_review={} settlement={}",
+            self.task_id.as_deref().unwrap_or("-"),
+            self.leaf_run_id,
+            self.leaf_state,
+            self.stage.as_str(),
+            self.owner_review_timing.as_str(),
+            self.settlement_phase
+        )
+    }
+}
+
 /// What a live claimed leaf is doing with its drain slot [ORB-15194].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,21 +74,5 @@ impl ClaimedLeafStage {
             Self::Implementing => "Implementing",
             Self::Reviewing => "Reviewing",
         }
-    }
-}
-
-impl DrainClaimedLeaf {
-    /// One line for a terminal report.
-    #[must_use]
-    pub fn describe(&self) -> String {
-        format!(
-            "{} (leaf {}) {} {} owner_review={} settlement={}",
-            self.task_id.as_deref().unwrap_or("-"),
-            self.leaf_run_id,
-            self.leaf_state,
-            self.stage.as_str(),
-            self.owner_review_timing.as_str(),
-            self.settlement_phase
-        )
     }
 }

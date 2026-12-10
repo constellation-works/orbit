@@ -60,13 +60,6 @@ struct Host {
     work: PathBuf,
 }
 
-/// What one nested callback left behind.
-struct Callback {
-    status: String,
-    stdout: String,
-    stderr: String,
-}
-
 impl Host {
     fn new() -> Self {
         let temp = tempfile::tempdir_in(test_env::canonical_temp_dir()).expect("tempdir");
@@ -208,6 +201,13 @@ impl Host {
             .expect("task show JSON");
         shown["status"].as_str().expect("status").to_string()
     }
+}
+
+/// What one nested callback left behind.
+struct Callback {
+    status: String,
+    stdout: String,
+    stderr: String,
 }
 
 fn text(output: &Output) -> String {

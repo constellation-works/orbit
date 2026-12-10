@@ -84,29 +84,6 @@ struct Fixture {
     jobs: Arc<JobRuns>,
 }
 
-fn fixture() -> Fixture {
-    fixture_with(CONFIG)
-}
-
-fn fixture_with(config: &str) -> Fixture {
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-    );
-    Fixture {
-        _root: root,
-        runtime,
-        jobs,
-    }
-}
-
 impl Fixture {
     /// A running pipeline with persisted state, as the engine seeds it.
     fn run(&self, job: &str) -> String {
@@ -170,6 +147,29 @@ impl Fixture {
         )
         .unwrap();
         orbit_core::app::auto_task::auto_task_mint(&self.runtime, name).unwrap()
+    }
+}
+
+fn fixture() -> Fixture {
+    fixture_with(CONFIG)
+}
+
+fn fixture_with(config: &str) -> Fixture {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        runtime.sqlite_store().unwrap(),
+        runtime.workspace_id().unwrap(),
+    );
+    Fixture {
+        _root: root,
+        runtime,
+        jobs,
     }
 }
 

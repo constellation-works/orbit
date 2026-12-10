@@ -10,12 +10,6 @@ use super::{MAX_CARRYOVER, MAX_STDIO_LINE, READ_CHUNK, tracking, writer};
 
 pub(super) struct StdinFd(OwnedFd);
 
-impl AsRawFd for StdinFd {
-    fn as_raw_fd(&self) -> RawFd {
-        self.0.as_raw_fd()
-    }
-}
-
 impl StdinFd {
     fn duplicate() -> std::io::Result<Self> {
         let fd = unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_DUPFD_CLOEXEC, 0) };
@@ -25,6 +19,12 @@ impl StdinFd {
         // SAFETY: a successful F_DUPFD_CLOEXEC returns a new descriptor
         // owned by the caller.
         Ok(Self(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+}
+
+impl AsRawFd for StdinFd {
+    fn as_raw_fd(&self) -> RawFd {
+        self.0.as_raw_fd()
     }
 }
 

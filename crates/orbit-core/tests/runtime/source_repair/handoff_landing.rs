@@ -36,13 +36,6 @@ thread_local! {
 #[derive(Clone)]
 pub(super) struct Forge(Arc<Mutex<ForgeState>>);
 
-struct ForgeState {
-    pull: Option<HandoffLandingPullRequest>,
-    merged: Option<MergedPullRequest>,
-    merge_refusal: Option<String>,
-    merges: usize,
-}
-
 impl Forge {
     pub(super) fn for_fixture(f: &Fixture) -> Self {
         Self(Arc::new(Mutex::new(ForgeState {
@@ -191,6 +184,13 @@ impl TaskPrForge for Forge {
     fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
         Ok(())
     }
+}
+
+struct ForgeState {
+    pull: Option<HandoffLandingPullRequest>,
+    merged: Option<MergedPullRequest>,
+    merge_refusal: Option<String>,
+    merges: usize,
 }
 
 fn land(f: &Fixture, request: &DecisionRequest) -> Result<DecisionRequest, OrbitError> {

@@ -27,42 +27,6 @@ pub(super) struct Fixture {
     runs: std::cell::Cell<u32>,
 }
 
-pub(super) fn fixture() -> Fixture {
-    fixture_with_config("")
-}
-
-pub(super) fn fixture_with_config(config: &str) -> Fixture {
-    crate::scenarios::require_isolated_mutable_fixture("recovery_fixture::fixture");
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    // Git walks past a plain directory when looking for a repository, so a
-    // fixture rooted under a checkout (a managed run's nested TMPDIR) would
-    // discover the enclosing checkout's `.git` and lock/fetch it. Stop lookup
-    // at the fixture root. The canonical spelling matches what `getcwd`
-    // reports, including the macOS `/var` to `/private/var` link.
-    let ceiling = std::fs::canonicalize(root.path())
-        .unwrap_or_else(|_| root.path().to_path_buf())
-        .to_string_lossy()
-        .into_owned();
-    let git_ceiling =
-        orbit_common::test_env::scoped([("GIT_CEILING_DIRECTORIES", Some(ceiling.as_str()))]);
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit/auto_tasks")).unwrap();
-    if !config.is_empty() {
-        std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
-    }
-    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
-    Fixture {
-        _root: root,
-        _git_ceiling: git_ceiling,
-        global,
-        repo,
-        runtime,
-        runs: std::cell::Cell::new(0),
-    }
-}
-
 impl Fixture {
     /// A runtime acting for a named human, over the same roots.
     pub(super) fn human(&self) -> OrbitRuntime {
@@ -174,6 +138,42 @@ impl Fixture {
             },
         )
         .unwrap();
+    }
+}
+
+pub(super) fn fixture() -> Fixture {
+    fixture_with_config("")
+}
+
+pub(super) fn fixture_with_config(config: &str) -> Fixture {
+    crate::scenarios::require_isolated_mutable_fixture("recovery_fixture::fixture");
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    // Git walks past a plain directory when looking for a repository, so a
+    // fixture rooted under a checkout (a managed run's nested TMPDIR) would
+    // discover the enclosing checkout's `.git` and lock/fetch it. Stop lookup
+    // at the fixture root. The canonical spelling matches what `getcwd`
+    // reports, including the macOS `/var` to `/private/var` link.
+    let ceiling = std::fs::canonicalize(root.path())
+        .unwrap_or_else(|_| root.path().to_path_buf())
+        .to_string_lossy()
+        .into_owned();
+    let git_ceiling =
+        orbit_common::test_env::scoped([("GIT_CEILING_DIRECTORIES", Some(ceiling.as_str()))]);
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit/auto_tasks")).unwrap();
+    if !config.is_empty() {
+        std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
+    }
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    Fixture {
+        _root: root,
+        _git_ceiling: git_ceiling,
+        global,
+        repo,
+        runtime,
+        runs: std::cell::Cell::new(0),
     }
 }
 

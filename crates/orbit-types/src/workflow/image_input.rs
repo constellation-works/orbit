@@ -121,14 +121,29 @@ pub struct ExecutorImageInput {
     pub attach_args: Option<Vec<String>>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawExecutorImageInput {
-    mode: ImageInputMode,
-    formats: Vec<ImageFormat>,
-    max_images: u32,
-    #[serde(default)]
-    attach_args: Option<Vec<String>>,
+impl ExecutorImageInput {
+    /// Whether this lane delivers `format`.
+    #[must_use]
+    pub fn accepts(&self, format: ImageFormat) -> bool {
+        self.formats.contains(&format)
+    }
+
+    /// The argv that attaches `paths` at launch, in order: empty for
+    /// `native_read`.
+    #[must_use]
+    pub fn attach_argv(&self, paths: &[String]) -> Vec<String> {
+        let Some(template) = self.attach_args.as_deref() else {
+            return Vec::new();
+        };
+        paths
+            .iter()
+            .flat_map(|path| {
+                template
+                    .iter()
+                    .map(move |arg| arg.replace(IMAGE_PATH_PLACEHOLDER, path))
+            })
+            .collect()
+    }
 }
 
 impl TryFrom<RawExecutorImageInput> for ExecutorImageInput {
@@ -190,29 +205,14 @@ impl TryFrom<RawExecutorImageInput> for ExecutorImageInput {
     }
 }
 
-impl ExecutorImageInput {
-    /// Whether this lane delivers `format`.
-    #[must_use]
-    pub fn accepts(&self, format: ImageFormat) -> bool {
-        self.formats.contains(&format)
-    }
-
-    /// The argv that attaches `paths` at launch, in order: empty for
-    /// `native_read`.
-    #[must_use]
-    pub fn attach_argv(&self, paths: &[String]) -> Vec<String> {
-        let Some(template) = self.attach_args.as_deref() else {
-            return Vec::new();
-        };
-        paths
-            .iter()
-            .flat_map(|path| {
-                template
-                    .iter()
-                    .map(move |arg| arg.replace(IMAGE_PATH_PLACEHOLDER, path))
-            })
-            .collect()
-    }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawExecutorImageInput {
+    mode: ImageInputMode,
+    formats: Vec<ImageFormat>,
+    max_images: u32,
+    #[serde(default)]
+    attach_args: Option<Vec<String>>,
 }
 
 /// The wire shape of an [`IMAGE_INPUT_FIELD`] request.

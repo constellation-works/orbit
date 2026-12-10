@@ -19,8 +19,6 @@ pub(crate) struct ClaudeRuntime {
     required_env_vars: &'static [&'static str],
 }
 
-pub(crate) struct ClaudeFactory;
-
 impl ClaudeRuntime {
     pub(crate) fn new(
         command: String,
@@ -32,38 +30,6 @@ impl ClaudeRuntime {
             command,
             cli: ClaudeCliTransport::new(model, reasoning_effort),
             required_env_vars,
-        }
-    }
-}
-
-impl AgentRuntimeFactory for ClaudeFactory {
-    fn key(&self) -> &'static str {
-        RUNTIME_KEY
-    }
-
-    fn required_env_vars(&self) -> &'static [&'static str] {
-        REQUIRED_ENV_VARS
-    }
-
-    fn options_from_config(
-        &self,
-        _config: &HashMap<String, String>,
-    ) -> Result<ProviderOptions, OrbitError> {
-        Ok(ProviderOptions::Claude)
-    }
-
-    fn build(&self, cfg: &AgentConfig) -> Result<Box<dyn AgentRuntime>, OrbitError> {
-        match &cfg.provider_options {
-            ProviderOptions::Claude => Ok(Box::new(ClaudeRuntime::new(
-                cfg.command.clone(),
-                cfg.model.clone(),
-                cfg.reasoning_effort,
-                self.required_env_vars(),
-            ))),
-            _ => Err(OrbitError::InvalidInput(format!(
-                "provider options '{}' cannot build claude runtime",
-                cfg.provider_key
-            ))),
         }
     }
 }
@@ -103,5 +69,39 @@ impl AgentRuntime for ClaudeRuntime {
                     .get("structured_output")
                     .is_none_or(serde_json::Value::is_null)
         })
+    }
+}
+
+pub(crate) struct ClaudeFactory;
+
+impl AgentRuntimeFactory for ClaudeFactory {
+    fn key(&self) -> &'static str {
+        RUNTIME_KEY
+    }
+
+    fn required_env_vars(&self) -> &'static [&'static str] {
+        REQUIRED_ENV_VARS
+    }
+
+    fn options_from_config(
+        &self,
+        _config: &HashMap<String, String>,
+    ) -> Result<ProviderOptions, OrbitError> {
+        Ok(ProviderOptions::Claude)
+    }
+
+    fn build(&self, cfg: &AgentConfig) -> Result<Box<dyn AgentRuntime>, OrbitError> {
+        match &cfg.provider_options {
+            ProviderOptions::Claude => Ok(Box::new(ClaudeRuntime::new(
+                cfg.command.clone(),
+                cfg.model.clone(),
+                cfg.reasoning_effort,
+                self.required_env_vars(),
+            ))),
+            _ => Err(OrbitError::InvalidInput(format!(
+                "provider options '{}' cannot build claude runtime",
+                cfg.provider_key
+            ))),
+        }
     }
 }

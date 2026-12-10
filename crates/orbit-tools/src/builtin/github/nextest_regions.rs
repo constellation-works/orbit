@@ -34,15 +34,6 @@ pub(super) struct NextestRegions {
     in_command_display: bool,
 }
 
-struct Block {
-    start: usize,
-    end: usize,
-    text: String,
-    columns: String,
-    command: Option<usize>,
-    command_complete: bool,
-}
-
 impl NextestRegions {
     pub(super) fn push(&mut self, chunk: &[u8]) {
         if !self.initialized {
@@ -256,4 +247,13 @@ impl NextestRegions {
             "byte_ranges": ranges,
         }))
     }
+}
+
+struct Block {
+    start: usize,
+    end: usize,
+    text: String,
+    columns: String,
+    command: Option<usize>,
+    command_complete: bool,
 }

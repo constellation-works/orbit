@@ -206,17 +206,6 @@ pub(crate) struct StatusCheck {
     pub(crate) owed_state: Option<CheckState>,
 }
 
-/// Branch-protection classification of one status-check rollup context.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CheckState {
-    /// The check has not finished.
-    Pending,
-    /// The check passed, was skipped, or ended neutral.
-    Passed,
-    /// The check failed.
-    Failed,
-}
-
 impl StatusCheck {
     pub(super) fn parse(check: &Value) -> Self {
         let state = Self::classify(check);
@@ -285,6 +274,17 @@ impl StatusCheck {
             .as_deref()
             .filter(|workflow| !workflow.is_empty())
     }
+}
+
+/// Branch-protection classification of one status-check rollup context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckState {
+    /// The check has not finished.
+    Pending,
+    /// The check passed, was skipped, or ended neutral.
+    Passed,
+    /// The check failed.
+    Failed,
 }
 
 /// One pull request as `pr.list` reports it.
@@ -479,35 +479,6 @@ pub(in crate::executor::automation::vcs) struct RequiredChecks {
     pub(in crate::executor::automation::vcs) configured: Option<Vec<RequiredGate>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct CheckIdentity {
-    workflow: Option<u64>,
-    app_id: u64,
-}
-
-impl CheckIdentity {
-    fn parse(suite: &Value) -> Option<Self> {
-        let workflow = match suite.get("workflowRun")? {
-            Value::Null => None,
-            run => Some(run.pointer("/workflow/databaseId")?.as_u64()?),
-        };
-        Some(Self {
-            workflow,
-            app_id: suite.pointer("/app/databaseId")?.as_u64()?,
-        })
-    }
-}
-
-/// A required check run outside any workflow (a provider app's aggregate
-/// result), as the policy read identified it. Absent identities stay absent:
-/// they cannot authorize a provider read of the run's annotations.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::executor::automation::vcs) struct RequiredCheckRun {
-    pub(in crate::executor::automation::vcs) name: String,
-    pub(in crate::executor::automation::vcs) check_run_id: Option<u64>,
-    pub(in crate::executor::automation::vcs) app_id: Option<u64>,
-}
-
 impl RequiredChecks {
     /// Parse a `pr.required_checks` response. A truncated listing, or an
     /// entry without a name or a boolean `isRequired`, is a failed read: it
@@ -657,6 +628,35 @@ impl RequiredChecks {
                     && (workflow.is_none() || required_workflow.as_deref() == workflow)
             })
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CheckIdentity {
+    workflow: Option<u64>,
+    app_id: u64,
+}
+
+impl CheckIdentity {
+    fn parse(suite: &Value) -> Option<Self> {
+        let workflow = match suite.get("workflowRun")? {
+            Value::Null => None,
+            run => Some(run.pointer("/workflow/databaseId")?.as_u64()?),
+        };
+        Some(Self {
+            workflow,
+            app_id: suite.pointer("/app/databaseId")?.as_u64()?,
+        })
+    }
+}
+
+/// A required check run outside any workflow (a provider app's aggregate
+/// result), as the policy read identified it. Absent identities stay absent:
+/// they cannot authorize a provider read of the run's annotations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) struct RequiredCheckRun {
+    pub(in crate::executor::automation::vcs) name: String,
+    pub(in crate::executor::automation::vcs) check_run_id: Option<u64>,
+    pub(in crate::executor::automation::vcs) app_id: Option<u64>,
 }
 
 /// Classify one status-check rollup context for branch protection.

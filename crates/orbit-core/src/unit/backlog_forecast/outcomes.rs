@@ -166,17 +166,6 @@ pub(super) struct Episode {
     pub(super) usd: Option<f64>,
 }
 
-/// One wait out of the queue, as a return observation.
-pub(super) struct AwayWait {
-    pub(super) complexity: String,
-    pub(super) crew: Option<String>,
-    pub(super) review_mode: ReviewMode,
-    /// Hours to its event, or until it was censored.
-    pub(super) hours: f64,
-    /// `None` when still waiting (or past the horizon): right-censored.
-    pub(super) event: Option<ReturnEvent>,
-}
-
 impl CellRow for Episode {
     fn complexity(&self) -> &str {
         &self.complexity
@@ -189,6 +178,17 @@ impl CellRow for Episode {
     fn review_mode(&self) -> ReviewMode {
         self.review_mode
     }
+}
+
+/// One wait out of the queue, as a return observation.
+pub(super) struct AwayWait {
+    pub(super) complexity: String,
+    pub(super) crew: Option<String>,
+    pub(super) review_mode: ReviewMode,
+    /// Hours to its event, or until it was censored.
+    pub(super) hours: f64,
+    /// `None` when still waiting (or past the horizon): right-censored.
+    pub(super) event: Option<ReturnEvent>,
 }
 
 impl CellRow for AwayWait {

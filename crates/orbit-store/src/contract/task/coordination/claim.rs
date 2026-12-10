@@ -114,49 +114,6 @@ pub struct ClaimInvocation {
         std::collections::BTreeMap<String, orbit_types::task::ExecutorOsLimit>,
 }
 
-/// The crew, model and reasoning effort a claimed leaf ran as, and the branch
-/// and worktree its `worktree` step recorded, as its follower reports them.
-/// Attribution only:
-/// the owner keeps them on the claim's settlement record for the scorecards
-/// and the task detail panel, and never consults them for validation, a
-/// settlement's outcome or review-crew selection.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ClaimAttribution {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub crew: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub crew_model: Option<String>,
-    /// The leaf's worktree branch.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-    /// The leaf's absolute worktree path on its executing machine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worktree_path: Option<String>,
-    /// The effective reasoning effort of the leaf's main implementing
-    /// invocation, in the agent scorecards' encoding: `Some(Some(name))` is
-    /// the effort's wire name, `Some(None)` (`null` on the wire) the
-    /// provider default, and `None` (absent) an effort the follower does not
-    /// know, as every follower that predates the report sends.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "reported_effort"
-    )]
-    pub reasoning_effort: Option<Option<String>>,
-}
-
-impl ClaimAttribution {
-    /// Whether no field is reported.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.crew.is_none()
-            && self.crew_model.is_none()
-            && self.branch.is_none()
-            && self.worktree_path.is_none()
-            && self.reasoning_effort.is_none()
-    }
-}
-
 impl ClaimInvocation {
     /// The task this invocation is authorized for. The embedding runtime
     /// reads it to refresh derived state (the lexical index) after a
@@ -233,6 +190,49 @@ impl ClaimInvocation {
     pub fn with_attribution(mut self, attribution: ClaimAttribution) -> Self {
         self.attribution = attribution;
         self
+    }
+}
+
+/// The crew, model and reasoning effort a claimed leaf ran as, and the branch
+/// and worktree its `worktree` step recorded, as its follower reports them.
+/// Attribution only:
+/// the owner keeps them on the claim's settlement record for the scorecards
+/// and the task detail panel, and never consults them for validation, a
+/// settlement's outcome or review-crew selection.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaimAttribution {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew_model: Option<String>,
+    /// The leaf's worktree branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The leaf's absolute worktree path on its executing machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
+    /// The effective reasoning effort of the leaf's main implementing
+    /// invocation, in the agent scorecards' encoding: `Some(Some(name))` is
+    /// the effort's wire name, `Some(None)` (`null` on the wire) the
+    /// provider default, and `None` (absent) an effort the follower does not
+    /// know, as every follower that predates the report sends.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "reported_effort"
+    )]
+    pub reasoning_effort: Option<Option<String>>,
+}
+
+impl ClaimAttribution {
+    /// Whether no field is reported.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.crew.is_none()
+            && self.crew_model.is_none()
+            && self.branch.is_none()
+            && self.worktree_path.is_none()
+            && self.reasoning_effort.is_none()
     }
 }
 
@@ -479,6 +479,16 @@ pub struct ClaimCandidateRef {
     pub landing_stop: Option<String>,
 }
 
+impl ClaimCandidateRef {
+    /// Whether a host other than the one that made it can fetch the
+    /// candidate from `origin`: its branch was pushed, or the leaf carried it
+    /// to a durable ref [ORB-14338].
+    #[must_use]
+    pub fn durable(&self) -> bool {
+        self.published || self.durable_ref.is_some()
+    }
+}
+
 /// [ORB-15314] A review a leaf was cancelled or interrupted inside, before
 /// it settled.
 ///
@@ -510,16 +520,6 @@ pub struct InterruptedReview {
     /// The findings of that report, with their severity and disposition.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<orbit_types::workflow::ReviewFinding>,
-}
-
-impl ClaimCandidateRef {
-    /// Whether a host other than the one that made it can fetch the
-    /// candidate from `origin`: its branch was pushed, or the leaf carried it
-    /// to a durable ref [ORB-14338].
-    #[must_use]
-    pub fn durable(&self) -> bool {
-        self.published || self.durable_ref.is_some()
-    }
 }
 
 /// Why the owner handed a run no kept candidate, so it implements the task

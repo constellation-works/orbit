@@ -63,6 +63,39 @@ pub struct AttentionFanout {
     pub host_registry_root: Option<PathBuf>,
 }
 
+impl AttentionFanout {
+    fn acknowledged_hosts(
+        &self,
+        now: DateTime<Utc>,
+    ) -> Result<BTreeMap<String, AcknowledgedHost>, OrbitError> {
+        let Some(root) = self.host_registry_root.as_ref() else {
+            return Ok(BTreeMap::new());
+        };
+        let registry = load_host_registry(root)?;
+        Ok(registry
+            .hosts()
+            .entries()
+            .iter()
+            .filter_map(|host| host.acknowledged_offline(now))
+            .map(|host| (host.machine_id.clone(), host))
+            .collect())
+    }
+
+    /// The registered name, else the name the destination reported, else
+    /// its configured display identity.
+    fn host_name(
+        &self,
+        destination: &Destination,
+        snapshot: Option<&DestinationSnapshot>,
+    ) -> String {
+        self.host_names
+            .get(&destination.machine_id)
+            .cloned()
+            .or_else(|| snapshot.and_then(|snapshot| snapshot.host.machine_name.clone()))
+            .unwrap_or_else(|| destination.machine_name_display().to_string())
+    }
+}
+
 impl Default for AttentionFanout {
     fn default() -> Self {
         Self {
@@ -432,39 +465,6 @@ impl FederatedMcpHost {
             })
             .cloned()
             .collect())
-    }
-}
-
-impl AttentionFanout {
-    fn acknowledged_hosts(
-        &self,
-        now: DateTime<Utc>,
-    ) -> Result<BTreeMap<String, AcknowledgedHost>, OrbitError> {
-        let Some(root) = self.host_registry_root.as_ref() else {
-            return Ok(BTreeMap::new());
-        };
-        let registry = load_host_registry(root)?;
-        Ok(registry
-            .hosts()
-            .entries()
-            .iter()
-            .filter_map(|host| host.acknowledged_offline(now))
-            .map(|host| (host.machine_id.clone(), host))
-            .collect())
-    }
-
-    /// The registered name, else the name the destination reported, else
-    /// its configured display identity.
-    fn host_name(
-        &self,
-        destination: &Destination,
-        snapshot: Option<&DestinationSnapshot>,
-    ) -> String {
-        self.host_names
-            .get(&destination.machine_id)
-            .cloned()
-            .or_else(|| snapshot.and_then(|snapshot| snapshot.host.machine_name.clone()))
-            .unwrap_or_else(|| destination.machine_name_display().to_string())
     }
 }
 

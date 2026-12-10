@@ -71,44 +71,6 @@ pub struct PluginTool {
     pub backend: PluginBackend,
 }
 
-impl Tool for PluginTool {
-    fn schema(&self) -> ToolSchema {
-        ToolSchema {
-            name: self.name.clone(),
-            description: self.description.clone(),
-            parameters: self.parameters.clone(),
-            builtin: false,
-        }
-    }
-
-    fn input_schema(&self) -> Option<Value> {
-        self.input_schema.clone()
-    }
-
-    fn execution_kind(&self) -> ToolExecutionKind {
-        match self.execution_kind {
-            PluginExecutionKind::ReadOnly => ToolExecutionKind::ReadOnly,
-            PluginExecutionKind::Mutating => ToolExecutionKind::Mutating,
-        }
-    }
-
-    fn execute(&self, ctx: &ToolContext, input: Value) -> Result<Value, OrbitError> {
-        // The backend program itself is not subject to the caller's program
-        // allowlist: it is a fixed program from a manifest the operator
-        // installed and enabled, gated by the activity's `allowed_tools` and
-        // the governed-operation row before this point. What the backend
-        // declares it *spawns* (`requires.programs`) is bounded by that
-        // allowlist, through the same gate `proc.spawn` applies — or, for a
-        // deterministic step with no agent in the loop, by the operator's
-        // grant re-read for this call (`ToolCaller`).
-        self.backend.spec().enforce_programs(ctx, &self.name)?;
-        let secrets = CallSecrets::resolve(self.backend.spec())?;
-        self.execute_with_secrets(ctx, input, &secrets)
-            .map(|output| secrets.mask_json(output))
-            .map_err(|error| secrets.mask_error(error))
-    }
-}
-
 impl PluginTool {
     // Validate the original answer, then mask it at the common return boundary.
     // A mask must neither make an invalid answer valid nor reject a valid one.
@@ -208,5 +170,43 @@ impl PluginTool {
             )));
         }
         response_output(&self.name, &response?)
+    }
+}
+
+impl Tool for PluginTool {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema {
+            name: self.name.clone(),
+            description: self.description.clone(),
+            parameters: self.parameters.clone(),
+            builtin: false,
+        }
+    }
+
+    fn input_schema(&self) -> Option<Value> {
+        self.input_schema.clone()
+    }
+
+    fn execution_kind(&self) -> ToolExecutionKind {
+        match self.execution_kind {
+            PluginExecutionKind::ReadOnly => ToolExecutionKind::ReadOnly,
+            PluginExecutionKind::Mutating => ToolExecutionKind::Mutating,
+        }
+    }
+
+    fn execute(&self, ctx: &ToolContext, input: Value) -> Result<Value, OrbitError> {
+        // The backend program itself is not subject to the caller's program
+        // allowlist: it is a fixed program from a manifest the operator
+        // installed and enabled, gated by the activity's `allowed_tools` and
+        // the governed-operation row before this point. What the backend
+        // declares it *spawns* (`requires.programs`) is bounded by that
+        // allowlist, through the same gate `proc.spawn` applies — or, for a
+        // deterministic step with no agent in the loop, by the operator's
+        // grant re-read for this call (`ToolCaller`).
+        self.backend.spec().enforce_programs(ctx, &self.name)?;
+        let secrets = CallSecrets::resolve(self.backend.spec())?;
+        self.execute_with_secrets(ctx, input, &secrets)
+            .map(|output| secrets.mask_json(output))
+            .map_err(|error| secrets.mask_error(error))
     }
 }

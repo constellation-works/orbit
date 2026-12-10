@@ -182,6 +182,45 @@ pub struct ProviderLimitPolicy {
     pub usage_pressure: UsagePressurePolicy,
 }
 
+impl ProviderLimitPolicy {
+    /// The gate for `provider`, whose label is parsed so an alias such as
+    /// `anthropic` finds the `claude` override. A provider with no override
+    /// gates at [`Self::max_used_pct`].
+    #[must_use]
+    pub fn threshold(&self, provider: &str) -> ProviderLimitThreshold {
+        let canonical = Provider::parse(provider).map_or(provider, |parsed| parsed.as_str());
+        self.overrides
+            .get(canonical)
+            .copied()
+            .unwrap_or(ProviderLimitThreshold::Percent(self.max_used_pct))
+    }
+
+    /// [ORB-17288] The gate for one provider account: a crew account's own
+    /// override, else its provider's, else [`Self::max_used_pct`]. `None`
+    /// is the provider's default login, gated as [`Self::threshold`].
+    #[must_use]
+    pub fn account_threshold(
+        &self,
+        provider: &str,
+        account: Option<&str>,
+    ) -> ProviderLimitThreshold {
+        account
+            .and_then(|account| self.crew_overrides.get(account).copied())
+            .unwrap_or_else(|| self.threshold(provider))
+    }
+
+    /// The percent a ledger budget compares spend against.
+    ///
+    /// `off` turns admission off and is not a percent, so a budget keeps
+    /// [`Self::max_used_pct`]. A percent override still retunes the budget.
+    #[must_use]
+    pub fn budget_threshold(&self, provider: &str, account: Option<&str>) -> u8 {
+        self.account_threshold(provider, account)
+            .percent()
+            .unwrap_or(self.max_used_pct)
+    }
+}
+
 impl Default for ProviderLimitPolicy {
     fn default() -> Self {
         Self {
@@ -241,16 +280,6 @@ pub struct UsagePressurePolicy {
     pub strength: f64,
 }
 
-impl Default for UsagePressurePolicy {
-    fn default() -> Self {
-        Self {
-            selection: CrewSelection::Static,
-            cap: USAGE_PRESSURE_CAP,
-            strength: USAGE_PRESSURE_STRENGTH,
-        }
-    }
-}
-
 impl UsagePressurePolicy {
     /// Whether draws weigh pressure: `usage_pressure` with a positive
     /// strength.
@@ -273,42 +302,13 @@ impl UsagePressurePolicy {
     }
 }
 
-impl ProviderLimitPolicy {
-    /// The gate for `provider`, whose label is parsed so an alias such as
-    /// `anthropic` finds the `claude` override. A provider with no override
-    /// gates at [`Self::max_used_pct`].
-    #[must_use]
-    pub fn threshold(&self, provider: &str) -> ProviderLimitThreshold {
-        let canonical = Provider::parse(provider).map_or(provider, |parsed| parsed.as_str());
-        self.overrides
-            .get(canonical)
-            .copied()
-            .unwrap_or(ProviderLimitThreshold::Percent(self.max_used_pct))
-    }
-
-    /// [ORB-17288] The gate for one provider account: a crew account's own
-    /// override, else its provider's, else [`Self::max_used_pct`]. `None`
-    /// is the provider's default login, gated as [`Self::threshold`].
-    #[must_use]
-    pub fn account_threshold(
-        &self,
-        provider: &str,
-        account: Option<&str>,
-    ) -> ProviderLimitThreshold {
-        account
-            .and_then(|account| self.crew_overrides.get(account).copied())
-            .unwrap_or_else(|| self.threshold(provider))
-    }
-
-    /// The percent a ledger budget compares spend against.
-    ///
-    /// `off` turns admission off and is not a percent, so a budget keeps
-    /// [`Self::max_used_pct`]. A percent override still retunes the budget.
-    #[must_use]
-    pub fn budget_threshold(&self, provider: &str, account: Option<&str>) -> u8 {
-        self.account_threshold(provider, account)
-            .percent()
-            .unwrap_or(self.max_used_pct)
+impl Default for UsagePressurePolicy {
+    fn default() -> Self {
+        Self {
+            selection: CrewSelection::Static,
+            cap: USAGE_PRESSURE_CAP,
+            strength: USAGE_PRESSURE_STRENGTH,
+        }
     }
 }
 

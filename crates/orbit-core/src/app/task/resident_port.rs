@@ -19,12 +19,6 @@ pub(crate) struct ResidentMandateAttachment {
     pub(crate) disabled_routine: Option<DisabledCycleRoutine>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct DisabledCycleRoutine {
-    pub(crate) name: String,
-    pub(crate) reason: String,
-}
-
 impl ResidentMandateAttachment {
     pub(crate) fn resident_task_warning(&self, task_id: &str) -> Option<String> {
         self.warning_after(format_args!("Mandate {task_id} stored"))
@@ -60,6 +54,12 @@ impl ResidentMandateAttachment {
             routine.reason
         ))
     }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct DisabledCycleRoutine {
+    pub(crate) name: String,
+    pub(crate) reason: String,
 }
 
 /// The resident-policy operations task code calls, implemented by `resident`.

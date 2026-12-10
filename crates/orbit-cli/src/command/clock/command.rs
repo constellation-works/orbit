@@ -26,25 +26,6 @@ pub struct ClockCommand {
     pub command: ClockSubcommand,
 }
 
-#[derive(Subcommand)]
-pub enum ClockSubcommand {
-    /// Show configured cadence and native manager state
-    Status,
-    /// Disable scheduled ticks; manual `orbit clock tick` remains available
-    Pause,
-    /// Enable scheduled ticks using the configured cadence
-    Enable,
-    /// Rewrite the installed clock unit when it names a missing, moved, or stale program
-    Repair,
-    /// Persist a whole-minute cadence and reload the installed clock unit
-    Set {
-        #[arg(long)]
-        cadence_seconds: u64,
-    },
-    /// Evaluate due routines and auto-tasks on this host
-    Tick(ClockTickArgs),
-}
-
 impl ClockCommand {
     pub fn execute_without_runtime(
         self,
@@ -129,6 +110,25 @@ impl ClockCommand {
             }
         }
     }
+}
+
+#[derive(Subcommand)]
+pub enum ClockSubcommand {
+    /// Show configured cadence and native manager state
+    Status,
+    /// Disable scheduled ticks; manual `orbit clock tick` remains available
+    Pause,
+    /// Enable scheduled ticks using the configured cadence
+    Enable,
+    /// Rewrite the installed clock unit when it names a missing, moved, or stale program
+    Repair,
+    /// Persist a whole-minute cadence and reload the installed clock unit
+    Set {
+        #[arg(long)]
+        cadence_seconds: u64,
+    },
+    /// Evaluate due routines and auto-tasks on this host
+    Tick(ClockTickArgs),
 }
 
 /// `orbit clock status` as a detail payload: one JSON object under

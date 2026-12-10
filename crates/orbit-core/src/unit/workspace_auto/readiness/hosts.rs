@@ -25,51 +25,6 @@ pub(super) struct FollowerEvidence {
     tag_label_requirements: TagLabelRequirements,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum FollowerReportState {
-    Stopped,
-    Unavailable,
-    Stale,
-    Recent,
-}
-
-impl FollowerReportState {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Stopped => "stopped",
-            Self::Unavailable => "unavailable",
-            Self::Stale => "stale",
-            Self::Recent => "recent",
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum FollowerEvidenceStatus {
-    Unavailable,
-    NoCompatibleRecent,
-    CompatibleRecent,
-}
-
-#[derive(Serialize)]
-struct FollowerExecutorObservation {
-    machine_id: String,
-    run_id: String,
-    seen_at: DateTime<Utc>,
-    state: FollowerReportState,
-    compatible: bool,
-    refusal: Option<String>,
-}
-
-#[derive(Serialize)]
-pub(super) struct FollowerExecutorEvidence {
-    pub(super) status: FollowerEvidenceStatus,
-    executors: Vec<FollowerExecutorObservation>,
-    detail: String,
-}
-
 impl FollowerEvidence {
     pub(super) fn read(runtime: &Host) -> Self {
         let now = Utc::now();
@@ -178,6 +133,51 @@ impl FollowerEvidence {
             detail,
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum FollowerReportState {
+    Stopped,
+    Unavailable,
+    Stale,
+    Recent,
+}
+
+impl FollowerReportState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::Unavailable => "unavailable",
+            Self::Stale => "stale",
+            Self::Recent => "recent",
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum FollowerEvidenceStatus {
+    Unavailable,
+    NoCompatibleRecent,
+    CompatibleRecent,
+}
+
+#[derive(Serialize)]
+struct FollowerExecutorObservation {
+    machine_id: String,
+    run_id: String,
+    seen_at: DateTime<Utc>,
+    state: FollowerReportState,
+    compatible: bool,
+    refusal: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(super) struct FollowerExecutorEvidence {
+    pub(super) status: FollowerEvidenceStatus,
+    executors: Vec<FollowerExecutorObservation>,
+    detail: String,
 }
 
 /// The observer's offline acknowledgements, independent of pull admission.

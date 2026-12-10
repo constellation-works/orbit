@@ -23,6 +23,35 @@ pub struct WorkspaceCommand {
     pub command: WorkspaceSubcommand,
 }
 
+impl ExecuteCore for WorkspaceCommand {
+    fn execute(self, core: &Core) -> CommandOut {
+        match self.command {
+            WorkspaceSubcommand::Init(_) => {
+                // Init is handled without runtime in main.rs
+                unreachable!("workspace init should be handled before runtime initialization")
+            }
+            WorkspaceSubcommand::Sync(_) => {
+                unreachable!("workspace sync should be handled before runtime initialization")
+            }
+            WorkspaceSubcommand::Rebind(_) => Err(orbit_common::OrbitError::Execution(
+                "workspace rebind requires runtime-free dispatch".into(),
+            )),
+            WorkspaceSubcommand::List(args) => args.execute(core),
+            WorkspaceSubcommand::Show(args) => args.execute(core),
+            WorkspaceSubcommand::Readiness(_) => Err(orbit_common::OrbitError::Execution(
+                "workspace readiness requires dispatch with the caller's environment".into(),
+            )),
+            WorkspaceSubcommand::SourceRemote(command) => command.execute(core),
+            WorkspaceSubcommand::ShipMode(args) => args.execute(core),
+            WorkspaceSubcommand::Role(args) => args.execute(core),
+            WorkspaceSubcommand::Publication(command) => command.execute(core),
+            WorkspaceSubcommand::Remove(args) => args.execute(core),
+            WorkspaceSubcommand::Rename(args) => args.execute(core),
+            WorkspaceSubcommand::Teardown(args) => args.execute(core),
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub enum WorkspaceSubcommand {
     /// Initialize a new workspace in the current directory
@@ -51,33 +80,4 @@ pub enum WorkspaceSubcommand {
     Rename(WorkspaceRenameArgs),
     /// Remove all Orbit artifacts from a named workspace
     Teardown(WorkspaceTeardownArgs),
-}
-
-impl ExecuteCore for WorkspaceCommand {
-    fn execute(self, core: &Core) -> CommandOut {
-        match self.command {
-            WorkspaceSubcommand::Init(_) => {
-                // Init is handled without runtime in main.rs
-                unreachable!("workspace init should be handled before runtime initialization")
-            }
-            WorkspaceSubcommand::Sync(_) => {
-                unreachable!("workspace sync should be handled before runtime initialization")
-            }
-            WorkspaceSubcommand::Rebind(_) => Err(orbit_common::OrbitError::Execution(
-                "workspace rebind requires runtime-free dispatch".into(),
-            )),
-            WorkspaceSubcommand::List(args) => args.execute(core),
-            WorkspaceSubcommand::Show(args) => args.execute(core),
-            WorkspaceSubcommand::Readiness(_) => Err(orbit_common::OrbitError::Execution(
-                "workspace readiness requires dispatch with the caller's environment".into(),
-            )),
-            WorkspaceSubcommand::SourceRemote(command) => command.execute(core),
-            WorkspaceSubcommand::ShipMode(args) => args.execute(core),
-            WorkspaceSubcommand::Role(args) => args.execute(core),
-            WorkspaceSubcommand::Publication(command) => command.execute(core),
-            WorkspaceSubcommand::Remove(args) => args.execute(core),
-            WorkspaceSubcommand::Rename(args) => args.execute(core),
-            WorkspaceSubcommand::Teardown(args) => args.execute(core),
-        }
-    }
 }

@@ -30,6 +30,86 @@ pub(super) struct TaskCursor {
     checksum: String,
 }
 
+impl TaskCursor {
+    pub(super) fn new(
+        scope: &str,
+        filters: &str,
+        created_at: DateTime<Utc>,
+        id: String,
+        offset: usize,
+        workspace_id: Option<String>,
+    ) -> Self {
+        let mut cursor = Self {
+            version: CURSOR_VERSION,
+            scope: scope.to_string(),
+            filters: filters.to_string(),
+            created_at,
+            id,
+            offset,
+            workspace_id,
+            checksum: String::new(),
+        };
+        cursor.checksum = cursor.expected_checksum();
+        cursor
+    }
+
+    pub(super) fn encode(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_vec(self).map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
+    }
+
+    pub(super) fn decode(raw: &str, scope: &str, filters: &str) -> Result<Self, String> {
+        if raw.len() > 4096 {
+            return Err("invalid task cursor: payload is too large".to_string());
+        }
+        let bytes = URL_SAFE_NO_PAD.decode(raw).map_err(|_| {
+            "invalid task cursor: expected an opaque cursor returned by this endpoint".to_string()
+        })?;
+        let cursor: Self = serde_json::from_slice(&bytes)
+            .map_err(|_| "invalid task cursor: payload is malformed".to_string())?;
+        if cursor.version != CURSOR_VERSION {
+            return Err(format!(
+                "invalid task cursor version {}; expected {CURSOR_VERSION}",
+                cursor.version
+            ));
+        }
+        if cursor.scope != scope {
+            return Err("task cursor belongs to a different workspace or endpoint".to_string());
+        }
+        if cursor.filters != filters {
+            return Err(
+                "task cursor does not match the active status, tag, type, origin, or search filters"
+                    .to_string(),
+            );
+        }
+        if cursor.id.trim().is_empty() {
+            return Err("invalid task cursor: task id is empty".to_string());
+        }
+        if cursor.checksum != cursor.expected_checksum() {
+            return Err("invalid task cursor: integrity check failed".to_string());
+        }
+        Ok(cursor)
+    }
+
+    fn expected_checksum(&self) -> String {
+        let mut material = format!(
+            "{}\0{}\0{}\0{}\0{}\0{}",
+            self.version,
+            self.scope,
+            self.filters,
+            self.created_at.to_rfc3339(),
+            self.id,
+            self.offset,
+        );
+        // Appended only when set, so a single-workspace cursor keeps the
+        // checksum it had before aggregate cursors named a workspace.
+        if let Some(workspace_id) = &self.workspace_id {
+            material.push('\0');
+            material.push_str(workspace_id);
+        }
+        blake3::hash(material.as_bytes()).to_hex().to_string()
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct TaskPageQuery {
     pub(super) workspaces: Vec<String>,
@@ -52,29 +132,6 @@ pub(super) struct TaskPageQuery {
     status_limits: Vec<(TaskStatus, usize)>,
     raw_cursor: Option<String>,
     cursor: Option<TaskCursor>,
-}
-
-impl Default for TaskPageQuery {
-    fn default() -> Self {
-        Self {
-            workspaces: Vec::new(),
-            statuses: Vec::new(),
-            no_statuses: false,
-            pilot_warnings: false,
-            tags: Vec::new(),
-            task_type: None,
-            origin: None,
-            search: None,
-            detail_id: None,
-            detail_runs: false,
-            detail_candidate: false,
-            limit: DEFAULT_TASK_LIST_LIMIT,
-            group_by_status: false,
-            status_limits: Vec::new(),
-            raw_cursor: None,
-            cursor: None,
-        }
-    }
 }
 
 impl TaskPageQuery {
@@ -353,83 +410,26 @@ impl TaskPageQuery {
     }
 }
 
-impl TaskCursor {
-    pub(super) fn new(
-        scope: &str,
-        filters: &str,
-        created_at: DateTime<Utc>,
-        id: String,
-        offset: usize,
-        workspace_id: Option<String>,
-    ) -> Self {
-        let mut cursor = Self {
-            version: CURSOR_VERSION,
-            scope: scope.to_string(),
-            filters: filters.to_string(),
-            created_at,
-            id,
-            offset,
-            workspace_id,
-            checksum: String::new(),
-        };
-        cursor.checksum = cursor.expected_checksum();
-        cursor
-    }
-
-    pub(super) fn encode(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_vec(self).map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
-    }
-
-    pub(super) fn decode(raw: &str, scope: &str, filters: &str) -> Result<Self, String> {
-        if raw.len() > 4096 {
-            return Err("invalid task cursor: payload is too large".to_string());
+impl Default for TaskPageQuery {
+    fn default() -> Self {
+        Self {
+            workspaces: Vec::new(),
+            statuses: Vec::new(),
+            no_statuses: false,
+            pilot_warnings: false,
+            tags: Vec::new(),
+            task_type: None,
+            origin: None,
+            search: None,
+            detail_id: None,
+            detail_runs: false,
+            detail_candidate: false,
+            limit: DEFAULT_TASK_LIST_LIMIT,
+            group_by_status: false,
+            status_limits: Vec::new(),
+            raw_cursor: None,
+            cursor: None,
         }
-        let bytes = URL_SAFE_NO_PAD.decode(raw).map_err(|_| {
-            "invalid task cursor: expected an opaque cursor returned by this endpoint".to_string()
-        })?;
-        let cursor: Self = serde_json::from_slice(&bytes)
-            .map_err(|_| "invalid task cursor: payload is malformed".to_string())?;
-        if cursor.version != CURSOR_VERSION {
-            return Err(format!(
-                "invalid task cursor version {}; expected {CURSOR_VERSION}",
-                cursor.version
-            ));
-        }
-        if cursor.scope != scope {
-            return Err("task cursor belongs to a different workspace or endpoint".to_string());
-        }
-        if cursor.filters != filters {
-            return Err(
-                "task cursor does not match the active status, tag, type, origin, or search filters"
-                    .to_string(),
-            );
-        }
-        if cursor.id.trim().is_empty() {
-            return Err("invalid task cursor: task id is empty".to_string());
-        }
-        if cursor.checksum != cursor.expected_checksum() {
-            return Err("invalid task cursor: integrity check failed".to_string());
-        }
-        Ok(cursor)
-    }
-
-    fn expected_checksum(&self) -> String {
-        let mut material = format!(
-            "{}\0{}\0{}\0{}\0{}\0{}",
-            self.version,
-            self.scope,
-            self.filters,
-            self.created_at.to_rfc3339(),
-            self.id,
-            self.offset,
-        );
-        // Appended only when set, so a single-workspace cursor keeps the
-        // checksum it had before aggregate cursors named a workspace.
-        if let Some(workspace_id) = &self.workspace_id {
-            material.push('\0');
-            material.push_str(workspace_id);
-        }
-        blake3::hash(material.as_bytes()).to_hex().to_string()
     }
 }
 

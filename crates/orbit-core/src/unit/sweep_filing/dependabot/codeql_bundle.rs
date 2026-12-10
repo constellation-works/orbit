@@ -65,29 +65,6 @@ pub(super) struct LocalCodeqlBundle {
     rules_by_pack: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// Why a code-scanning group is held instead of filed as drainable work.
-#[derive(Clone)]
-pub(super) struct BundleHold {
-    pub(super) host: String,
-    pub(super) hosted_version: String,
-    pub(super) local_version: Option<String>,
-    pub(super) rule_id: String,
-}
-
-impl BundleHold {
-    /// One prerequisite per host and hosted bundle version.
-    pub(super) fn prerequisite_key(&self) -> String {
-        digest(&["codeql-bundle", &self.host, &self.hosted_version])
-    }
-
-    fn local_display(&self) -> String {
-        self.local_version.as_deref().map_or_else(
-            || "none installed".to_string(),
-            |version| version.to_string(),
-        )
-    }
-}
-
 impl LocalCodeqlBundle {
     /// Ask the owner host's CodeQL CLI for its version. Runs in the same
     /// environment owner-side repository tooling uses, so a sweep started by
@@ -172,6 +149,29 @@ impl LocalCodeqlBundle {
             .iter()
             .filter_map(|path| query_rule_id(Path::new(path)))
             .collect()
+    }
+}
+
+/// Why a code-scanning group is held instead of filed as drainable work.
+#[derive(Clone)]
+pub(super) struct BundleHold {
+    pub(super) host: String,
+    pub(super) hosted_version: String,
+    pub(super) local_version: Option<String>,
+    pub(super) rule_id: String,
+}
+
+impl BundleHold {
+    /// One prerequisite per host and hosted bundle version.
+    pub(super) fn prerequisite_key(&self) -> String {
+        digest(&["codeql-bundle", &self.host, &self.hosted_version])
+    }
+
+    fn local_display(&self) -> String {
+        self.local_version.as_deref().map_or_else(
+            || "none installed".to_string(),
+            |version| version.to_string(),
+        )
     }
 }
 

@@ -18,6 +18,11 @@ use crate::governance::authorization::AuthorizationDenial;
 pub const REQUEUE_REASON_REQUIRED_MESSAGE: &str =
     "requeue needs a reason; it is recorded with the decision";
 
+const _: () = assert!(
+    std::mem::size_of::<OrbitError>() <= 128,
+    "OrbitError exceeds its 128-byte size budget; box multi-field variant payloads"
+);
+
 #[derive(Debug, Error, Serialize)]
 #[non_exhaustive]
 /// Keep this widely propagated error below its 128-byte size budget. Box the
@@ -701,26 +706,6 @@ pub enum OrbitError {
     RequeueReasonRequired,
 }
 
-const _: () = assert!(
-    std::mem::size_of::<OrbitError>() <= 128,
-    "OrbitError exceeds its 128-byte size budget; box multi-field variant payloads"
-);
-
-/// Session-advertised recovery tools used when formatting MCP error remedies.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct McpErrorSurface {
-    /// Session advertises and can execute `orbit_run` with `action: "list"`.
-    pub run_list: bool,
-    /// Session advertises and can execute `orbit_task_show`.
-    pub task_show: bool,
-    /// Session advertises and can execute `orbit_task_list`.
-    pub task_list: bool,
-    /// Session advertises and can execute `orbit_search`.
-    pub search: bool,
-    /// Session advertises and can execute `orbit_workspace_list`.
-    pub workspace_list: bool,
-}
-
 impl OrbitError {
     /// Append a suffix to diagnostic text while preserving the error variant and structured fields.
     /// Variants without a diagnostic text slot are returned unchanged.
@@ -1053,6 +1038,21 @@ impl OrbitError {
             _ => self.to_string(),
         }
     }
+}
+
+/// Session-advertised recovery tools used when formatting MCP error remedies.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct McpErrorSurface {
+    /// Session advertises and can execute `orbit_run` with `action: "list"`.
+    pub run_list: bool,
+    /// Session advertises and can execute `orbit_task_show`.
+    pub task_show: bool,
+    /// Session advertises and can execute `orbit_task_list`.
+    pub task_list: bool,
+    /// Session advertises and can execute `orbit_search`.
+    pub search: bool,
+    /// Session advertises and can execute `orbit_workspace_list`.
+    pub workspace_list: bool,
 }
 
 fn not_found_message(kind: NotFoundKind, id: &str, guidance: Option<&str>) -> String {

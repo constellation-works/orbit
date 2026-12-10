@@ -64,13 +64,6 @@ struct ObjectLinks {
     inodes: HashMap<(u64, u64), ObjectInode>,
 }
 
-struct ObjectInode {
-    nlink: u64,
-    names_seen: u64,
-    reported: PathBuf,
-    reported_is_temp: bool,
-}
-
 impl ObjectLinks {
     fn record(&mut self, path: &Path, metadata: &fs::Metadata) {
         let temp = is_git_temp_name(path);
@@ -117,6 +110,13 @@ impl ObjectLinks {
             .find(|inode| inode.names_seen < inode.nlink)
             .map(|inode| metadata_entry_refusal(&inode.reported, RefusedEntry::ObjectEscape))
     }
+}
+
+struct ObjectInode {
+    nlink: u64,
+    names_seen: u64,
+    reported: PathBuf,
+    reported_is_temp: bool,
 }
 
 /// One entry directly under `objects/`, in `read_dir` order.

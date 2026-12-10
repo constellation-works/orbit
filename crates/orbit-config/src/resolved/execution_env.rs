@@ -21,15 +21,6 @@ pub struct CodexExecutionPolicy {
     approval_policy: Option<String>,
 }
 
-impl Default for CodexExecutionPolicy {
-    fn default() -> Self {
-        Self {
-            sandbox: "workspace-write".to_string(),
-            approval_policy: None,
-        }
-    }
-}
-
 impl CodexExecutionPolicy {
     pub(super) fn from_snapshot(snapshot: &ConfigSnapshot) -> Self {
         Self {
@@ -46,6 +37,15 @@ impl CodexExecutionPolicy {
     /// Configured approval policy, when one is set.
     pub fn approval_policy(&self) -> Option<&str> {
         self.approval_policy.as_deref()
+    }
+}
+
+impl Default for CodexExecutionPolicy {
+    fn default() -> Self {
+        Self {
+            sandbox: "workspace-write".to_string(),
+            approval_policy: None,
+        }
     }
 }
 
@@ -76,18 +76,6 @@ pub struct ExecutionEnvPolicy {
     /// so runtime defaults (`clock.env`) and a detached worker's launch
     /// environment can supply them as well as `pass` names.
     crew_sources: Vec<String>,
-}
-
-impl std::fmt::Debug for ExecutionEnvPolicy {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ExecutionEnvPolicy")
-            .field("inherit", &self.inherit)
-            .field("pass", &self.pass)
-            .field("login_auth", &self.login_auth)
-            .field("crew_sources", &self.crew_sources)
-            .finish()
-    }
 }
 
 impl ExecutionEnvPolicy {
@@ -293,6 +281,18 @@ impl ExecutionEnvPolicy {
         self.login_auth
             .iter()
             .any(|provider| login_auth_credential_names(provider).contains(&name))
+    }
+}
+
+impl std::fmt::Debug for ExecutionEnvPolicy {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ExecutionEnvPolicy")
+            .field("inherit", &self.inherit)
+            .field("pass", &self.pass)
+            .field("login_auth", &self.login_auth)
+            .field("crew_sources", &self.crew_sources)
+            .finish()
     }
 }
 

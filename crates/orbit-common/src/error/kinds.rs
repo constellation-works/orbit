@@ -978,28 +978,6 @@ pub struct UnknownWorkspaceSelector {
     pub bound: Option<BoundWorkspace>,
 }
 
-/// The session's bound workspace, as an unknown explicit selector's refusal
-/// names it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BoundWorkspace {
-    /// Name of the workspace already bound to this session.
-    pub name: String,
-    /// How to retry while preserving that workspace as the query filter.
-    pub remedy: BoundWorkspaceRemedy,
-}
-
-/// How a retry keeps the bound workspace as its filter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum BoundWorkspaceRemedy {
-    /// Omitting `workspace` resolves through the session binding, so omitting
-    /// it keeps the bound filter.
-    OmitSelector,
-    /// Omitting `workspace` on an ID-resolved tool looks the task up in
-    /// whichever workspace owns it, which drops the binding. The bound filter
-    /// survives only when the bound workspace is passed explicitly.
-    PassBoundSelector,
-}
-
 impl UnknownWorkspaceSelector {
     /// The human-readable diagnostic without the `invalid input: ` enum prefix.
     pub fn message(&self) -> String {
@@ -1021,4 +999,26 @@ impl UnknownWorkspaceSelector {
             ),
         }
     }
+}
+
+/// The session's bound workspace, as an unknown explicit selector's refusal
+/// names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoundWorkspace {
+    /// Name of the workspace already bound to this session.
+    pub name: String,
+    /// How to retry while preserving that workspace as the query filter.
+    pub remedy: BoundWorkspaceRemedy,
+}
+
+/// How a retry keeps the bound workspace as its filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum BoundWorkspaceRemedy {
+    /// Omitting `workspace` resolves through the session binding, so omitting
+    /// it keeps the bound filter.
+    OmitSelector,
+    /// Omitting `workspace` on an ID-resolved tool looks the task up in
+    /// whichever workspace owns it, which drops the binding. The bound filter
+    /// survives only when the bound workspace is passed explicitly.
+    PassBoundSelector,
 }

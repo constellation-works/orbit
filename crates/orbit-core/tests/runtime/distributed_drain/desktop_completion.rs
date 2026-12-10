@@ -36,345 +36,6 @@ const PR_URL: &str = "https://github.com/owner/repository/pull/42";
 
 const RECONCILE: &str = "orbit.task.reconcile_review";
 
-#[test]
-fn a_follower_handoff_records_its_pull_request_once() {
-    if !isolated(
-        module_path!(),
-        "a_follower_handoff_records_its_pull_request_once",
-    ) {
-        return;
-    }
-    let pair = Pair::new(1);
-    let drain = pair.run_drain();
-    let leaf = pair.running_leaf(&drain, 1);
-    let delivered = handoff(&pair.admission(&leaf));
-    pair.leaf_hands_off(&leaf);
-    let settled = pair.pass(&drain);
-    assert!(settled["error"].is_null(), "{settled}");
-    let expected = json!([{"system": "github-pr", "id": "42", "url": PR_URL}]);
-    assert_eq!(
-        pair.owner_task(&delivered.task_id)["external_refs"],
-        expected
-    );
-    pair.wire.accept(delivered.clone()).unwrap();
-    assert_eq!(
-        pair.owner_task(&delivered.task_id)["external_refs"],
-        expected
-    );
-}
-
-/// Model an older owner's isolated task bundle, before handoff acceptance
-/// recorded PR refs. Keep unrelated references for the repair to preserve.
-pub(super) fn retain_legacy_missing_pr_ref(owner: &OrbitRuntime, task: &str) {
-    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-    let registry = TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap();
-    let path = registry
-        .canonical_task_bundle_path(&owner.workspace_id().unwrap(), task)
-        .unwrap()
-        .join("task.yaml");
-    let mut envelope: orbit_types::task::TaskEnvelopeV2 =
-        serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    envelope
-        .external_refs
-        .retain(|reference| reference.system != "github-pr");
-    std::fs::write(path, serde_yaml::to_string(&envelope).unwrap()).unwrap();
-}
-
-#[test]
-fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
-    if !isolated(
-        module_path!(),
-        "an_owner_repairs_a_legacy_missing_handoff_pr_ref_once",
-    ) {
-        return;
-    }
-    let pair = Pair::new(1);
-    let owner = &pair.wire.owner;
-    let task = &pair.tasks[0];
-    let unrelated = orbit_types::task::ExternalRef::try_new(
-        "issue".into(),
-        "123".into(),
-        Some("https://example.com/issues/123".into()),
-    )
-    .unwrap();
-    orbit_core::test_support::EngineHost::new(owner)
-        .apply_task_automation_update(
-            task,
-            orbit_engine::TaskAutomationUpdate {
-                external_refs: vec![unrelated.clone()],
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    let drain = pair.run_drain();
-    let leaf = pair.running_leaf(&drain, 1);
-    pair.leaf_hands_off(&leaf);
-    let settled = pair.pass(&drain);
-    assert!(settled["error"].is_null(), "{settled}");
-    retain_legacy_missing_pr_ref(owner, task);
-    let claims = task::inspect_execution_claims(owner.stored()).unwrap();
-    let requests = orbit_core::app::review::landing_start_requests(owner.stored()).unwrap();
-    assert_eq!(
-        orbit_core::app::review::repair_missing_handoff_pr_refs(owner).unwrap(),
-        vec![task.clone()]
-    );
-    assert_eq!(
-        task::get_task(owner.stored(), task).unwrap().external_refs,
-        vec![
-            unrelated,
-            orbit_types::task::ExternalRef::github_pr_with_url("42", Some(PR_URL)).unwrap()
-        ]
-    );
-    assert_eq!(
-        task::get_task(owner.stored(), task).unwrap().status,
-        TaskStatus::Review
-    );
-    assert!(
-        orbit_core::app::review::repair_missing_handoff_pr_refs(owner)
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(
-        task::inspect_execution_claims(owner.stored()).unwrap(),
-        claims
-    );
-    assert_eq!(
-        orbit_core::app::review::landing_start_requests(owner.stored()).unwrap(),
-        requests
-    );
-    assert_eq!(
-        task::get_task_history(owner.stored(), task)
-            .unwrap()
-            .iter()
-            .filter(|entry| entry.event == "pull_request_ref_repaired")
-            .count(),
-        1
-    );
-}
-
-fn session(capability: McpCapability) -> ToolSessionContext {
-    ToolSessionContext {
-        effective_capabilities: BTreeSet::from([capability]),
-        ..ToolSessionContext::default()
-    }
-}
-
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap())
-}
-
-fn executable(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-}
-
-/// A stand-in `gh` that answers only the exact view of pull request #42, from
-/// `$HOME/pr.json`. A listing, or any other pull request, fails, and so does
-/// every read while `$HOME/pr.fail` holds a provider error.
-fn provider_answers_only_pr_42() {
-    std::fs::create_dir_all(home().join("bin")).unwrap();
-    let gh = home().join("bin/gh");
-    std::fs::write(
-        &gh,
-        "#!/bin/sh\n[ \"$1 $2 $3\" = \"pr view 42\" ] || { echo \"unexpected: gh $*\" >&2; exit 1; }\n\
-         if [ -f \"$HOME/pr.fail\" ]; then cat \"$HOME/pr.fail\" >&2; exit 1; fi\n\
-         exec cat \"$HOME/pr.json\"\n",
-    )
-    .unwrap();
-    executable(&gh);
-}
-
-/// The provider's current answer for pull request #42.
-fn pull_request_is(state: &str, head: &str, base: &str, merge_commit: Option<&str>) {
-    std::fs::write(
-        home().join("pr.json"),
-        json!({
-            "number": 42,
-            "state": state,
-            "mergedAt": if state == "MERGED" { json!("2026-10-05T06:50:00Z") } else { Value::Null },
-            "headRefName": std::fs::read_to_string(home().join("pr-branch"))
-                .unwrap_or_else(|_| "orbit/fixture".into()),
-            "headRefOid": head,
-            "baseRefName": base,
-            "mergeCommit": merge_commit.map(|oid| json!({"oid": oid})),
-            "url": PR_URL,
-            "statusCheckRollup": [],
-        })
-        .to_string(),
-    )
-    .unwrap();
-}
-
-fn verdict(task: &Value, head: &str, run: &str) -> DesktopReviewVerdict {
-    let criteria = task["acceptance_criteria"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|criterion| DesktopCriterionOutcome {
-            criterion: criterion.as_str().unwrap().into(),
-            met: true,
-            evidence: vec![PR_URL.into()],
-        })
-        .collect();
-    DesktopReviewVerdict {
-        decision: DesktopReviewDecision::Accept,
-        rationale: "The merged pull request delivers the criteria.".into(),
-        criteria,
-        evidence: vec!["execution_summary".into(), PR_URL.into()],
-        expected_run_id: Some(run.into()),
-        expected_head: Some(head.into()),
-    }
-}
-
-fn review(
-    id: &str,
-    revision: &str,
-    verdict: DesktopReviewVerdict,
-    request: &str,
-) -> DesktopTaskRequest {
-    DesktopTaskRequest {
-        request_id: request.into(),
-        operation: DesktopTaskOperation::Review {
-            id: id.into(),
-            expected_revision: revision.into(),
-            verdict,
-            complete: true,
-        },
-    }
-}
-
-/// The ordinary transitions an operator takes from `blocked` back to review.
-fn back_to_review(owner: &OrbitRuntime, task: &str, summary: Option<&str>) {
-    orbit_core::adapter::tool_execution::run_tool(
-        owner,
-        "orbit.task.update",
-        json!({"id": task, "status": "in-progress", "model": "codex"}),
-    )
-    .expect("resume");
-    let mut update = json!({"id": task, "status": "review", "model": "codex"});
-    if let Some(summary) = summary {
-        update["execution_summary"] = json!(summary);
-    }
-    orbit_core::adapter::tool_execution::run_tool(owner, "orbit.task.update", update)
-        .expect("back to review");
-}
-
-/// A `contains` assertion that names the failing `case` and shows the text.
-fn assert_contains(haystack: &str, needle: &str, case: &str) {
-    assert!(
-        haystack.contains(needle),
-        "{case}: expected {haystack:?} to contain {needle:?}"
-    );
-}
-
-/// A recovered delivery whose merged head carries `verdict`/`findings` from
-/// the reviewer: the shared prefix of the scenarios that reconcile a
-/// handed-off command list.
-fn recovered_delivery(commands: &[&str], verdict: &str, findings: Value) -> Delivery {
-    let delivery = Delivery::handed_off(commands);
-    delivery.recover();
-    delivery.merged();
-    delivery.reviewer_reports(verdict, findings);
-    delivery
-}
-
-/// Submit `key` and run it to settlement, asserting `outcome`. Returns the
-/// submission and the settled reconciliation; `case` names the scenario.
-fn submit_and_settle(delivery: &Delivery, key: &str, outcome: &str, case: &str) -> (Value, Value) {
-    let submitted = delivery.submit(key);
-    let settled = delivery.run(&submitted);
-    assert_eq!(settled["outcome"], outcome, "{case}: {settled:#}");
-    (submitted, settled)
-}
-
-/// Completion stays refused. `case` names the scenario.
-fn assert_cannot_complete(delivery: &Delivery, case: &str) {
-    let snapshot = delivery.snapshot(McpCapability::Operator);
-    assert!(!snapshot.actions.complete.enabled, "{case}: {snapshot:?}");
-}
-
-/// Completion stays refused with `reason`. `case` names the scenario.
-fn assert_completion_refusal(snapshot: &DesktopTaskSnapshot, needle: &str, case: &str) {
-    assert!(
-        !snapshot.actions.complete.enabled,
-        "{case}: completion is unexpectedly enabled: {snapshot:?}"
-    );
-    assert_contains(
-        snapshot
-            .actions
-            .complete
-            .reason
-            .as_deref()
-            .unwrap_or_default(),
-        needle,
-        case,
-    );
-}
-
-/// The single desktop mutation every completion leaves behind. `case` names
-/// the scenario.
-fn assert_single_desktop_mutation(completed: &Value, case: &str) {
-    assert_eq!(
-        completed["history"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|entry| entry["event"] == "desktop_mutation")
-            .count(),
-        1,
-        "{case}: {completed:#}"
-    );
-}
-
-/// Complete as the operator on the reconciled head evidence, then replay the
-/// lost response. `request_id` names the write and `case` the scenario.
-fn complete_on_reconciliation(delivery: &Delivery, request_id: &str, case: &str) {
-    let snapshot = delivery.snapshot(McpCapability::Operator);
-    assert!(snapshot.actions.complete.enabled, "{case}: {snapshot:?}");
-    let shown = delivery.pair.owner_task(&delivery.task);
-    let request = review(
-        &delivery.task,
-        &snapshot.revision,
-        verdict(&shown, &delivery.head, &delivery.leaf),
-        request_id,
-    );
-    let operator = session(McpCapability::Operator);
-    let done = task::desktop_task_write(&delivery.owner, request.clone(), None, None, &operator)
-        .unwrap_or_else(|err| panic!("{case}: evidence-bound completion: {err}"));
-    assert!(!done.replayed, "{case}");
-    assert_eq!(done.snapshot.task.status, TaskStatus::Done, "{case}");
-    let replay = task::desktop_task_write(&delivery.owner, request, None, None, &operator)
-        .unwrap_or_else(|err| panic!("{case}: lost-response replay: {err}"));
-    assert!(replay.replayed, "{case}");
-    assert_eq!(replay.snapshot.task.status, TaskStatus::Done, "{case}");
-}
-
-/// Write `content` as `name` under `$HOME/bin`, make it executable, and
-/// return its path: the shared shape of the required-command fixtures.
-fn bin_script(name: &str, content: &str) -> String {
-    std::fs::create_dir_all(home().join("bin")).unwrap();
-    let path = home().join(format!("bin/{name}"));
-    std::fs::write(&path, content).unwrap();
-    executable(&path);
-    path.to_string_lossy().into_owned()
-}
-
-fn rev(repo: &Path, spec: &str) -> String {
-    git(repo, &["rev-parse", spec]).trim().to_string()
-}
-
-/// How pull request #42 lands on the landing branch.
-#[derive(Clone, Copy)]
-enum Landing {
-    /// A merge commit whose second parent is the head.
-    Merge,
-    /// One squash commit that keeps none of the head's history.
-    Squash,
-}
-
 /// A follower delivery the owner accepted as pull request #42, whose owner
 /// checkout holds the head that pull request merged at: one commit on the
 /// handed-off branch, landed on the landing branch as `merge` (a merge
@@ -395,57 +56,6 @@ struct Delivery {
     handoff_id: String,
     head: String,
     merge: String,
-}
-
-/// Owner configuration requiring `commands`, reviewing on `review_crew`, with
-/// each of `crews` defined on the stand-in provider.
-fn owner_config(commands: &[&str], review_crew: &str, crews: &[&str]) -> String {
-    owner_config_full(
-        commands,
-        crews,
-        &format!("[operation]\nreview_crew = \"{review_crew}\"\n"),
-        None,
-    )
-}
-
-/// Owner configuration using the canonical review-crew pool setting.
-fn owner_config_with_review_pool(
-    commands: &[&str],
-    review_pool: &[&str],
-    crews: &[&str],
-    disabled_crew: Option<&str>,
-) -> String {
-    owner_config_full(
-        commands,
-        crews,
-        &format!(
-            "[workflow.purpose_crews]\nreview = {}\n",
-            serde_json::to_string(review_pool).unwrap()
-        ),
-        disabled_crew,
-    )
-}
-
-fn owner_config_full(
-    commands: &[&str],
-    crews: &[&str],
-    review_section: &str,
-    disabled_crew: Option<&str>,
-) -> String {
-    let mut config = format!(
-        "[workflow]\ndefault_crew = \"{}\"\nrequired_validation_commands = {}\n\n{review_section}",
-        crews[0],
-        serde_json::to_string(commands).unwrap()
-    );
-    for crew in crews {
-        config.push_str(&format!(
-            "\n[crews.{crew}]\nprovider = \"codex\"\nmodel = \"fixture-{crew}\"\n"
-        ));
-        if disabled_crew == Some(*crew) {
-            config.push_str("enabled = false\n");
-        }
-    }
-    config
 }
 
 impl Delivery {
@@ -875,6 +485,396 @@ impl Delivery {
         assert_eq!(changed, 1, "the review store lives in the global database");
         self.stored(reconciliation)
     }
+}
+
+#[test]
+fn a_follower_handoff_records_its_pull_request_once() {
+    if !isolated(
+        module_path!(),
+        "a_follower_handoff_records_its_pull_request_once",
+    ) {
+        return;
+    }
+    let pair = Pair::new(1);
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let delivered = handoff(&pair.admission(&leaf));
+    pair.leaf_hands_off(&leaf);
+    let settled = pair.pass(&drain);
+    assert!(settled["error"].is_null(), "{settled}");
+    let expected = json!([{"system": "github-pr", "id": "42", "url": PR_URL}]);
+    assert_eq!(
+        pair.owner_task(&delivered.task_id)["external_refs"],
+        expected
+    );
+    pair.wire.accept(delivered.clone()).unwrap();
+    assert_eq!(
+        pair.owner_task(&delivered.task_id)["external_refs"],
+        expected
+    );
+}
+
+/// Model an older owner's isolated task bundle, before handoff acceptance
+/// recorded PR refs. Keep unrelated references for the repair to preserve.
+pub(super) fn retain_legacy_missing_pr_ref(owner: &OrbitRuntime, task: &str) {
+    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+    let registry = TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap();
+    let path = registry
+        .canonical_task_bundle_path(&owner.workspace_id().unwrap(), task)
+        .unwrap()
+        .join("task.yaml");
+    let mut envelope: orbit_types::task::TaskEnvelopeV2 =
+        serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    envelope
+        .external_refs
+        .retain(|reference| reference.system != "github-pr");
+    std::fs::write(path, serde_yaml::to_string(&envelope).unwrap()).unwrap();
+}
+
+#[test]
+fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
+    if !isolated(
+        module_path!(),
+        "an_owner_repairs_a_legacy_missing_handoff_pr_ref_once",
+    ) {
+        return;
+    }
+    let pair = Pair::new(1);
+    let owner = &pair.wire.owner;
+    let task = &pair.tasks[0];
+    let unrelated = orbit_types::task::ExternalRef::try_new(
+        "issue".into(),
+        "123".into(),
+        Some("https://example.com/issues/123".into()),
+    )
+    .unwrap();
+    orbit_core::test_support::EngineHost::new(owner)
+        .apply_task_automation_update(
+            task,
+            orbit_engine::TaskAutomationUpdate {
+                external_refs: vec![unrelated.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    pair.leaf_hands_off(&leaf);
+    let settled = pair.pass(&drain);
+    assert!(settled["error"].is_null(), "{settled}");
+    retain_legacy_missing_pr_ref(owner, task);
+    let claims = task::inspect_execution_claims(owner.stored()).unwrap();
+    let requests = orbit_core::app::review::landing_start_requests(owner.stored()).unwrap();
+    assert_eq!(
+        orbit_core::app::review::repair_missing_handoff_pr_refs(owner).unwrap(),
+        vec![task.clone()]
+    );
+    assert_eq!(
+        task::get_task(owner.stored(), task).unwrap().external_refs,
+        vec![
+            unrelated,
+            orbit_types::task::ExternalRef::github_pr_with_url("42", Some(PR_URL)).unwrap()
+        ]
+    );
+    assert_eq!(
+        task::get_task(owner.stored(), task).unwrap().status,
+        TaskStatus::Review
+    );
+    assert!(
+        orbit_core::app::review::repair_missing_handoff_pr_refs(owner)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        task::inspect_execution_claims(owner.stored()).unwrap(),
+        claims
+    );
+    assert_eq!(
+        orbit_core::app::review::landing_start_requests(owner.stored()).unwrap(),
+        requests
+    );
+    assert_eq!(
+        task::get_task_history(owner.stored(), task)
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.event == "pull_request_ref_repaired")
+            .count(),
+        1
+    );
+}
+
+fn session(capability: McpCapability) -> ToolSessionContext {
+    ToolSessionContext {
+        effective_capabilities: BTreeSet::from([capability]),
+        ..ToolSessionContext::default()
+    }
+}
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap())
+}
+
+fn executable(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// A stand-in `gh` that answers only the exact view of pull request #42, from
+/// `$HOME/pr.json`. A listing, or any other pull request, fails, and so does
+/// every read while `$HOME/pr.fail` holds a provider error.
+fn provider_answers_only_pr_42() {
+    std::fs::create_dir_all(home().join("bin")).unwrap();
+    let gh = home().join("bin/gh");
+    std::fs::write(
+        &gh,
+        "#!/bin/sh\n[ \"$1 $2 $3\" = \"pr view 42\" ] || { echo \"unexpected: gh $*\" >&2; exit 1; }\n\
+         if [ -f \"$HOME/pr.fail\" ]; then cat \"$HOME/pr.fail\" >&2; exit 1; fi\n\
+         exec cat \"$HOME/pr.json\"\n",
+    )
+    .unwrap();
+    executable(&gh);
+}
+
+/// The provider's current answer for pull request #42.
+fn pull_request_is(state: &str, head: &str, base: &str, merge_commit: Option<&str>) {
+    std::fs::write(
+        home().join("pr.json"),
+        json!({
+            "number": 42,
+            "state": state,
+            "mergedAt": if state == "MERGED" { json!("2026-10-05T06:50:00Z") } else { Value::Null },
+            "headRefName": std::fs::read_to_string(home().join("pr-branch"))
+                .unwrap_or_else(|_| "orbit/fixture".into()),
+            "headRefOid": head,
+            "baseRefName": base,
+            "mergeCommit": merge_commit.map(|oid| json!({"oid": oid})),
+            "url": PR_URL,
+            "statusCheckRollup": [],
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+fn verdict(task: &Value, head: &str, run: &str) -> DesktopReviewVerdict {
+    let criteria = task["acceptance_criteria"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|criterion| DesktopCriterionOutcome {
+            criterion: criterion.as_str().unwrap().into(),
+            met: true,
+            evidence: vec![PR_URL.into()],
+        })
+        .collect();
+    DesktopReviewVerdict {
+        decision: DesktopReviewDecision::Accept,
+        rationale: "The merged pull request delivers the criteria.".into(),
+        criteria,
+        evidence: vec!["execution_summary".into(), PR_URL.into()],
+        expected_run_id: Some(run.into()),
+        expected_head: Some(head.into()),
+    }
+}
+
+fn review(
+    id: &str,
+    revision: &str,
+    verdict: DesktopReviewVerdict,
+    request: &str,
+) -> DesktopTaskRequest {
+    DesktopTaskRequest {
+        request_id: request.into(),
+        operation: DesktopTaskOperation::Review {
+            id: id.into(),
+            expected_revision: revision.into(),
+            verdict,
+            complete: true,
+        },
+    }
+}
+
+/// The ordinary transitions an operator takes from `blocked` back to review.
+fn back_to_review(owner: &OrbitRuntime, task: &str, summary: Option<&str>) {
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({"id": task, "status": "in-progress", "model": "codex"}),
+    )
+    .expect("resume");
+    let mut update = json!({"id": task, "status": "review", "model": "codex"});
+    if let Some(summary) = summary {
+        update["execution_summary"] = json!(summary);
+    }
+    orbit_core::adapter::tool_execution::run_tool(owner, "orbit.task.update", update)
+        .expect("back to review");
+}
+
+/// A `contains` assertion that names the failing `case` and shows the text.
+fn assert_contains(haystack: &str, needle: &str, case: &str) {
+    assert!(
+        haystack.contains(needle),
+        "{case}: expected {haystack:?} to contain {needle:?}"
+    );
+}
+
+/// A recovered delivery whose merged head carries `verdict`/`findings` from
+/// the reviewer: the shared prefix of the scenarios that reconcile a
+/// handed-off command list.
+fn recovered_delivery(commands: &[&str], verdict: &str, findings: Value) -> Delivery {
+    let delivery = Delivery::handed_off(commands);
+    delivery.recover();
+    delivery.merged();
+    delivery.reviewer_reports(verdict, findings);
+    delivery
+}
+
+/// Submit `key` and run it to settlement, asserting `outcome`. Returns the
+/// submission and the settled reconciliation; `case` names the scenario.
+fn submit_and_settle(delivery: &Delivery, key: &str, outcome: &str, case: &str) -> (Value, Value) {
+    let submitted = delivery.submit(key);
+    let settled = delivery.run(&submitted);
+    assert_eq!(settled["outcome"], outcome, "{case}: {settled:#}");
+    (submitted, settled)
+}
+
+/// Completion stays refused. `case` names the scenario.
+fn assert_cannot_complete(delivery: &Delivery, case: &str) {
+    let snapshot = delivery.snapshot(McpCapability::Operator);
+    assert!(!snapshot.actions.complete.enabled, "{case}: {snapshot:?}");
+}
+
+/// Completion stays refused with `reason`. `case` names the scenario.
+fn assert_completion_refusal(snapshot: &DesktopTaskSnapshot, needle: &str, case: &str) {
+    assert!(
+        !snapshot.actions.complete.enabled,
+        "{case}: completion is unexpectedly enabled: {snapshot:?}"
+    );
+    assert_contains(
+        snapshot
+            .actions
+            .complete
+            .reason
+            .as_deref()
+            .unwrap_or_default(),
+        needle,
+        case,
+    );
+}
+
+/// The single desktop mutation every completion leaves behind. `case` names
+/// the scenario.
+fn assert_single_desktop_mutation(completed: &Value, case: &str) {
+    assert_eq!(
+        completed["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["event"] == "desktop_mutation")
+            .count(),
+        1,
+        "{case}: {completed:#}"
+    );
+}
+
+/// Complete as the operator on the reconciled head evidence, then replay the
+/// lost response. `request_id` names the write and `case` the scenario.
+fn complete_on_reconciliation(delivery: &Delivery, request_id: &str, case: &str) {
+    let snapshot = delivery.snapshot(McpCapability::Operator);
+    assert!(snapshot.actions.complete.enabled, "{case}: {snapshot:?}");
+    let shown = delivery.pair.owner_task(&delivery.task);
+    let request = review(
+        &delivery.task,
+        &snapshot.revision,
+        verdict(&shown, &delivery.head, &delivery.leaf),
+        request_id,
+    );
+    let operator = session(McpCapability::Operator);
+    let done = task::desktop_task_write(&delivery.owner, request.clone(), None, None, &operator)
+        .unwrap_or_else(|err| panic!("{case}: evidence-bound completion: {err}"));
+    assert!(!done.replayed, "{case}");
+    assert_eq!(done.snapshot.task.status, TaskStatus::Done, "{case}");
+    let replay = task::desktop_task_write(&delivery.owner, request, None, None, &operator)
+        .unwrap_or_else(|err| panic!("{case}: lost-response replay: {err}"));
+    assert!(replay.replayed, "{case}");
+    assert_eq!(replay.snapshot.task.status, TaskStatus::Done, "{case}");
+}
+
+/// Write `content` as `name` under `$HOME/bin`, make it executable, and
+/// return its path: the shared shape of the required-command fixtures.
+fn bin_script(name: &str, content: &str) -> String {
+    std::fs::create_dir_all(home().join("bin")).unwrap();
+    let path = home().join(format!("bin/{name}"));
+    std::fs::write(&path, content).unwrap();
+    executable(&path);
+    path.to_string_lossy().into_owned()
+}
+
+fn rev(repo: &Path, spec: &str) -> String {
+    git(repo, &["rev-parse", spec]).trim().to_string()
+}
+
+/// How pull request #42 lands on the landing branch.
+#[derive(Clone, Copy)]
+enum Landing {
+    /// A merge commit whose second parent is the head.
+    Merge,
+    /// One squash commit that keeps none of the head's history.
+    Squash,
+}
+
+/// Owner configuration requiring `commands`, reviewing on `review_crew`, with
+/// each of `crews` defined on the stand-in provider.
+fn owner_config(commands: &[&str], review_crew: &str, crews: &[&str]) -> String {
+    owner_config_full(
+        commands,
+        crews,
+        &format!("[operation]\nreview_crew = \"{review_crew}\"\n"),
+        None,
+    )
+}
+
+/// Owner configuration using the canonical review-crew pool setting.
+fn owner_config_with_review_pool(
+    commands: &[&str],
+    review_pool: &[&str],
+    crews: &[&str],
+    disabled_crew: Option<&str>,
+) -> String {
+    owner_config_full(
+        commands,
+        crews,
+        &format!(
+            "[workflow.purpose_crews]\nreview = {}\n",
+            serde_json::to_string(review_pool).unwrap()
+        ),
+        disabled_crew,
+    )
+}
+
+fn owner_config_full(
+    commands: &[&str],
+    crews: &[&str],
+    review_section: &str,
+    disabled_crew: Option<&str>,
+) -> String {
+    let mut config = format!(
+        "[workflow]\ndefault_crew = \"{}\"\nrequired_validation_commands = {}\n\n{review_section}",
+        crews[0],
+        serde_json::to_string(commands).unwrap()
+    );
+    for crew in crews {
+        config.push_str(&format!(
+            "\n[crews.{crew}]\nprovider = \"codex\"\nmodel = \"fixture-{crew}\"\n"
+        ));
+        if disabled_crew == Some(*crew) {
+            config.push_str("enabled = false\n");
+        }
+    }
+    config
 }
 
 /// A timed wait can report still-running, then lose the CPU until after both
