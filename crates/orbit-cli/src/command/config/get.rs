@@ -9,8 +9,9 @@ use crate::command::{CommandOut, ExecuteCore};
 pub struct ConfigGetArgs {
     /// Dotted config.toml key, e.g. workflow.base_branch
     pub key: String,
-    /// Select the layered effective config or resolve one file in isolation,
-    /// including built-in defaults for keys that file omits.
+    /// Read the layered effective config, or resolve one file in isolation
+    ///
+    /// Resolving one file includes built-in defaults for keys that file omits.
     #[arg(long, value_enum, default_value_t = ConfigScopeArg::Effective)]
     pub scope: ConfigScopeArg,
 }

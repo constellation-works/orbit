@@ -49,7 +49,9 @@ Options:
           - chore
 
       --origin <ORIGIN>
-          Filter by task origin (operator_request, orchestrator_initiative, automation); tasks without a recorded origin never match
+          Filter by task origin; tasks without a recorded origin never match
+          
+          Origins: operator_request, orchestrator_initiative, automation
 
           Possible values:
           - operator_request:        A human operator asked for the work
@@ -75,7 +77,9 @@ Options:
           Keep only tasks whose dependencies are already satisfied
 
       --runs-on <RUNS_ON>
-          Filter by effective host OS: tags intersected with the stored crew executor; unrestricted tasks match, unresolved crews and conflicts do not
+          Filter by effective host OS; unrestricted tasks match
+          
+          The effective OS is the tags intersected with the stored crew executor; unresolved crews and conflicts do not match
 
           Possible values:
           - linux:   Linux hosts

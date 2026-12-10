@@ -7,7 +7,9 @@ Options:
           Existing Git checkout directory after the operator moved it
 
       --dry-run
-          Validate and report the new binding without changing the checkout binding, pending rebind record or audit log; generation admission and lock bookkeeping can still write (default: apply)
+          Validate and report the new binding without applying it (default: apply)
+          
+          A dry run leaves the checkout binding, pending rebind record and audit log unchanged; generation admission and lock bookkeeping can still write.
 
   -h, --help
           Print help (see a summary with '-h')

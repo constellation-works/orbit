@@ -32,8 +32,9 @@ pub struct ReadinessCommand {
     /// Maximum tasks to explain, including an explicit selection (1-500).
     #[arg(long, default_value_t = DEFAULT_LIMIT, value_name = "N")]
     pub limit: usize,
-    /// Evaluate as if the drain were restricted to these configured crews.
-    /// Repeatable and comma-separated; omitted, the live drain's own crew
+    /// Evaluate as if the drain were restricted to these configured crews
+    ///
+    /// Repeatable and comma-separated. Omitted, the live drain's own crew
     /// restriction applies (none when no drain is live or it has none).
     #[arg(long = "allow-crew", value_name = "CREW", value_delimiter = ',')]
     pub allow_crew: Vec<String>,

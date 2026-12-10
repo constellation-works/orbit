@@ -8,7 +8,9 @@ Arguments:
 
 Options:
       --reason <REASON>
-          Operator explanation, retained in the audit record. Required to apply; without it the command previews and writes nothing
+          Operator explanation, retained in the audit record
+          
+          Required to apply; without it the command previews and writes nothing
 
       --force
           Reset even while an action is executing. The admitted task or run is abandoned, not cancelled

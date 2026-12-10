@@ -55,10 +55,14 @@ Options:
           Preserves translated review settings. Refuses legacy after-landing policies until manually migrated.
 
       --fix-missing-pr-refs
-          Restore missing review-task pull request references from the owner's accepted follower handoffs, preserving claim and landing state
+          Restore missing review-task pull request references from follower handoffs
+          
+          Reads the owner's accepted follower handoffs and preserves claim and landing state.
 
       --confirm
-          Confirm a destructive repair. Required by --fix-orphan-task-stores, which deletes partition directories and their task bundles
+          Confirm a destructive repair
+          
+          Required by --fix-orphan-task-stores, which deletes partition directories and their task bundles.
 
   -h, --help
           Print help (see a summary with '-h')

@@ -4,7 +4,9 @@ Usage: orbit run task-pilot [<TASK_ID>...] [OPTIONS]
 
 Arguments:
   [TASK_ID]...
-          Optional task IDs to audit. Omit for automatic discovery of proposed/backlog tasks with empty context_files or unassessed complexity
+          Optional task IDs to audit (default: automatic discovery)
+          
+          Discovery finds proposed/backlog tasks with empty context_files or unassessed complexity.
 
 Options:
       --base-branch <BRANCH>

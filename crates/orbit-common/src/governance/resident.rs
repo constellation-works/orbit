@@ -84,7 +84,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         ParamType::EnumList(RIGHTS),
         "Rights to add.",
         CliArgKind::flag("add"),
-        "Right to add (dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held, answer_triage, jobs, config, auto_task, accept_shortfall), repeatable",
+        "Right to add, repeatable\n\nOne of dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held, answer_triage, jobs, config, auto_task, accept_shortfall",
     ),
     both(
         "workspaces",

@@ -20,8 +20,9 @@ pub struct PluginMigrateArgs {
     /// Namespace to use when the v1 tool names do not imply one
     #[arg(long)]
     pub name: Option<String>,
-    /// Source directory to write the plugin into, as `.orbit-plugin/plugin.yaml`
-    /// plus the copied backend (default: print the manifest)
+    /// Source directory to write the plugin into (default: print the manifest)
+    ///
+    /// Writes `.orbit-plugin/plugin.yaml` plus the copied backend.
     #[arg(long)]
     pub out_dir: Option<PathBuf>,
 }

@@ -80,7 +80,7 @@ const ADD_MODEL_PARAM: ParamSpec = cli_only(
     "model",
     ParamType::String,
     CliArgKind::flag("model"),
-    "Creator's agent family or full model id (e.g. claude-opus-5-5); created_by records the family and a full model id is also kept as created_by_model",
+    "Creator's agent family or full model id (e.g. claude-opus-5-5)\n\ncreated_by records the family and a full model id is also kept as created_by_model",
 );
 
 /// The response projection a write takes.
@@ -224,7 +224,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 ParamType::StringList,
                 "Tags.",
                 flag_with_delimiter("tag", &[], None),
-                "Task tags. Repeat or comma-separate for multiple tags. `os:linux`, `os:macos` or `os:windows` limits which host OS may run the task; any other `os:` value is rejected",
+                "Task tags; repeat or comma-separate for multiple tags\n\n`os:linux`, `os:macos` or `os:windows` limits which host OS may run the task; any other `os:` value is rejected",
             ),
             mcp_only("hold", ParamType::Object, "Set a hold and add no-drain."),
             HOLD_REASON_FLAG,
@@ -248,7 +248,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 ParamType::StringList,
                 "Required host capability labels.",
                 flag_with_delimiter("requires-labels", &["requires-label"], Some("LABEL")),
-                "Capability labels a host must carry, all of them, to run the task (its `machine.labels` plus its OS). Repeat or comma-separate for multiple labels",
+                "Capability labels a host must carry to run the task; repeat or comma-separate\n\nA host needs all of them, drawn from its `machine.labels` plus its OS",
             ),
             both(
                 "not_before",
@@ -320,14 +320,14 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 ParamType::String,
                 "Orchestrator model override.",
                 CliArgKind::flag("orchestrator-model"),
-                "Orchestrator's model when it differs from the orchestrator crew's configured model (default: that crew's model, recorded at creation)",
+                "Orchestrator's model when it differs from the orchestrator crew's configured model\n\nDefault: that crew's model, recorded at creation",
             ),
             both(
                 "origin",
                 ParamType::Enum(TASK_ORIGIN_VALUES),
                 "Origin.",
                 CliArgKind::flag("origin"),
-                "Provenance category, not free text: operator_request (a human asked), orchestrator_initiative (the orchestrator decided) or automation. Omitted, it stays unset",
+                "Provenance category, not free text; omitted, it stays unset\n\noperator_request (a human asked), orchestrator_initiative (the orchestrator decided) or automation",
             ),
         ],
         WRITE_PROJECTION_PARAMS,

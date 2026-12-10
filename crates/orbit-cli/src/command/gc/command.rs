@@ -37,13 +37,17 @@ pub enum GcTarget {
     Worktrees(WorktreeGcArgs),
     /// Reclaim this workspace checkout's scratch contents when no job runs are active
     Tmp(TmpGcArgs),
-    /// Remove deployment directories, executable backups and store backups in the Orbit home
-    /// beyond the newest of each, always keeping the rollback executable
+    /// Remove older deployment directories, executable backups and store backups
+    ///
+    /// Works in the Orbit home, beyond the newest of each, and always keeps
+    /// the rollback executable.
     Deployments(DeploymentGcArgs),
     /// Prune audit rows older than `retention.audit_days` and the audit blobs no remaining row names
     Audit(AuditGcArgs),
-    /// Drop the pipeline state of terminal runs older than `retention.runs_days`,
-    /// keeping their run and step rows, and prune stored backlog forecasts older than 90 days
+    /// Drop the pipeline state of terminal runs older than `retention.runs_days`
+    ///
+    /// Keeps their run and step rows, and prunes stored backlog forecasts
+    /// older than 90 days.
     Runs(RunGcArgs),
     /// Delete applied task commit journal rows older than 14 days, keeping each task's newest
     Journal(JournalGcArgs),

@@ -15,7 +15,9 @@ Usage: orbit automation explain [OPTIONS] <DEFINITION>
 
 Arguments:
   <DEFINITION>
-          Routine or auto-task name (routine:<name> or auto-task:<name> when both exist), or job:<name> for a job's auto-task steps
+          Routine or auto-task name, or job:<name> for a job's auto-task steps
+          
+          Use routine:<name> or auto-task:<name> when both exist
 
 Options:
       --subject <SUBJECT>

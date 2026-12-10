@@ -57,7 +57,11 @@ const TOGGLE_STATE_VALUES: &[EnumValue] = &[
     EnumValue::helped("off", "Disable the definition (preserved, not deleted)"),
 ];
 
-const DELIVERIES_LANDED_HELP: &str = "Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage; optional owner_machine (defaults to this workspace's registered owner machine), max_items, retries";
+const DELIVERIES_LANDED_HELP: &str = concat!(
+    "Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage\n\n",
+    "Optional: owner_machine (defaults to this workspace's registered owner machine), ",
+    "max_items, retries"
+);
 
 /// `--granted-tools`: repeatable or comma-separated, as `orbit task` spells it.
 const GRANTED_TOOLS_FLAG: CliArgKind = CliArgKind::Flag {
@@ -273,7 +277,7 @@ const LIST: AutoTaskOperation = AutoTaskOperation {
                 value_name: None,
                 multiple: false,
             },
-            "Also list definitions seeded by a plugin that is switched off in this workspace or on the host, marked inactive with the reason",
+            "Also list definitions seeded by a plugin that is switched off\n\nCovers a plugin switched off in this workspace or on the host; each is marked inactive with the reason",
         ),
         mcp_only(
             "view",
@@ -532,7 +536,7 @@ const TOGGLE: AutoTaskOperation = AutoTaskOperation {
             ParamType::Switch,
             "With `on` for a condition definition: list the subjects enabling would baseline or fire, and whether `max_matches` refuses it, without enabling anything.",
             CliArgKind::flag("dry-run"),
-            "With `on` for a condition definition: show what enabling would baseline or fire, and whether max_matches refuses it, without enabling anything",
+            "With `on` for a condition definition: show what enabling would do, without enabling it\n\nShows what it would baseline or fire, and whether max_matches refuses it",
         ),
     ]],
     at_least_one_of: &[],
@@ -548,8 +552,13 @@ const DELETE: AutoTaskOperation = AutoTaskOperation {
     cli_path: &["delete"],
     tool_name: "orbit.auto_task.delete",
     tool_description: "Delete an auto-task definition with its scheduler cursor and delivery consumer state; a deleted shipped default stays out of later reseeds. Refused while a minted task is open unless `force` is true.",
-    cli_about: "Delete a definition with its scheduler cursor and delivery consumer state; a deleted shipped default stays out of later reseeds",
-    cli_help: CliHelp::NONE,
+    cli_about: "Delete a definition with its scheduler cursor and delivery consumer state",
+    cli_help: CliHelp {
+        long_about: Some(
+            "Delete a definition with its scheduler cursor and delivery consumer state; a deleted shipped default stays out of later reseeds",
+        ),
+        ..CliHelp::NONE
+    },
     effect: Effect::Write,
     params: &[&[
         NAME_PARAM,
@@ -641,28 +650,28 @@ const RECOVER: AutoTaskOperation = AutoTaskOperation {
             ParamType::Switch,
             "Adopt the definition's current settings, retaining every pending, unresolved and accepted fact.",
             CliArgKind::flag("adopt-settings"),
-            "Adopt the definition's current settings, retaining every pending, unresolved and accepted fact. Refused when the repository, branch, owner or coverage class changed, or while an action is executing",
+            "Adopt the definition's current settings, retaining every pending, unresolved and accepted fact\n\nRefused when the repository, branch, owner or coverage class changed, or while an action is executing",
         ),
         both(
             "reissue_action",
             ParamType::Switch,
             "Reissue the settled action that closed without accepted evidence, as a new task over its existing frozen obligations.",
             CliArgKind::flag("reissue-action"),
-            "Reissue the settled action that closed without accepted evidence, as a new task over its existing frozen obligations. The closed task is left exactly as it settled",
+            "Reissue the settled action that closed without accepted evidence, as a new task\n\nThe new task covers the existing frozen obligations. The closed task is left exactly as it settled",
         ),
         both(
             "replay_history",
             ParamType::Switch,
             "Prove and reconcile a content-preserving branch rebase. Cannot be combined with `adopt_settings` or `reissue_action`.",
             CliArgKind::flag("replay-history"),
-            "Prove and reconcile a content-preserving branch rebase. Without `--reason` this only previews the mapping and added obligations",
+            "Prove and reconcile a content-preserving branch rebase\n\nWithout `--reason` this only previews the mapping and added obligations",
         ),
         both(
             "reason",
             ParamType::String,
             "Operator explanation, retained in the recovery audit record. Required to apply.",
             CliArgKind::flag("reason"),
-            "Operator explanation, retained in the recovery audit record. Required for settings adoption, action reissue, or history-replay apply",
+            "Operator explanation, retained in the recovery audit record\n\nRequired for settings adoption, action reissue, or history-replay apply",
         ),
     ]],
     at_least_one_of: &[],
@@ -687,7 +696,7 @@ const RESET: AutoTaskOperation = AutoTaskOperation {
             ParamType::String,
             "Operator explanation, retained in the audit record. Required to apply.",
             CliArgKind::flag("reason"),
-            "Operator explanation, retained in the audit record. Required to apply; without it the command previews and writes nothing",
+            "Operator explanation, retained in the audit record\n\nRequired to apply; without it the command previews and writes nothing",
         ),
         both(
             "force",

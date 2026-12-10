@@ -12,12 +12,14 @@ pub struct WorkspaceInitArgs {
     // an omitted value from an explicit request to reset it to `main`.
     #[arg(long)]
     pub base_branch: Option<String>,
-    /// Ship-pipeline mode for this workspace: `pr` or `local`. When omitted, the
-    /// effective mode defaults to `pr`; pass `--ship-mode local` for in-place delivery.
+    /// Ship-pipeline mode for this workspace: `pr` or `local` (default: `pr`)
+    ///
+    /// Pass `--ship-mode local` for in-place delivery.
     #[arg(long, value_name = "MODE")]
     pub ship_mode: Option<String>,
-    /// Explicit local checkout role. Omit for the compatible local-owner
-    /// default; use `replica --owner hm_...` to bootstrap a replica atomically.
+    /// Explicit local checkout role (default: the local-owner role)
+    ///
+    /// Use `replica --owner hm_...` to bootstrap a replica atomically.
     #[arg(long, value_enum)]
     pub role: Option<CliCheckoutRole>,
     /// Stable owner machine_id. Required with `--role replica` and rejected

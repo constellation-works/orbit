@@ -254,7 +254,7 @@ const LIST: TaskOperation = TaskOperation {
             ParamType::Enum(TASK_ORIGIN_VALUES),
             "Origin.",
             CliArgKind::flag("origin"),
-            "Filter by task origin (operator_request, orchestrator_initiative, automation); tasks without a recorded origin never match",
+            "Filter by task origin; tasks without a recorded origin never match\n\nOrigins: operator_request, orchestrator_initiative, automation",
         ),
         both(
             "job_run_id",
@@ -289,7 +289,7 @@ const LIST: TaskOperation = TaskOperation {
             ]),
             "Host OS.",
             CliArgKind::flag("runs-on"),
-            "Filter by effective host OS: tags intersected with the stored crew executor; unrestricted tasks match, unresolved crews and conflicts do not",
+            "Filter by effective host OS; unrestricted tasks match\n\nThe effective OS is the tags intersected with the stored crew executor; unresolved crews and conflicts do not match",
         ),
         both(
             "pilot_warnings",

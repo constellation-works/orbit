@@ -14,8 +14,9 @@ pub struct ToolListArgs {
     /// Include inactive tools that are hidden from the default agent surface
     #[arg(long)]
     pub all: bool,
-    /// List only the tools an `orbit mcp serve --role <ROLE>` server
-    /// advertises, with the role's tool count and approximate token size:
+    /// List only the tools an `orbit mcp serve --role <ROLE>` server advertises
+    ///
+    /// Also reports the role's tool count and approximate token size. Roles:
     /// `operator`, `manager`, `resident`, `agent` or `reader`.
     #[arg(long, value_name = "ROLE")]
     pub role: Option<String>,

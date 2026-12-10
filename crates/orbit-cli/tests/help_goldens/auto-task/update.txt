@@ -17,7 +17,9 @@ Options:
           New interval in minutes (mutually exclusive with `--cron`)
 
       --deliveries-landed <DELIVERIES_LANDED>
-          Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage; optional owner_machine (defaults to this workspace's registered owner machine), max_items, retries
+          Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage
+          
+          Optional: owner_machine (defaults to this workspace's registered owner machine), max_items, retries
 
       --dedupe <DEDUPE>
           New dedupe policy

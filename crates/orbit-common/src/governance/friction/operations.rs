@@ -522,11 +522,11 @@ const MOVE_HELP: Description = Description::Static(
 );
 
 const REHOME_TO_CLI_HELP: Description = Description::Static(
-    "Optional registered workspace that owns a friction recorded in the wrong one; moves the record there unless --move false. An empty string clears a recorded disposition",
+    "Optional registered workspace that owns a misfiled friction\n\nMoves the record there unless --move false. An empty string clears a recorded disposition",
 );
 
 const MOVE_CLI_HELP: Description = Description::Static(
-    "With --rehome-to: false records the rehome-required disposition without moving, for a workspace that is not registered here; defaults to true",
+    "With --rehome-to: false records the rehome-required disposition without moving\n\nFor a workspace that is not registered here. Defaults to true",
 );
 
 const TO_WORKSPACE_HELP: Description =

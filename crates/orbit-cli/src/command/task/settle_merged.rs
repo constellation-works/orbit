@@ -39,7 +39,8 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
                        orbit task settle-merged <task-id> --recovered-claim <claim-id> --pull-request <number> --published-head <commit>"
 )]
 pub struct TaskSettleMergedArgs {
-    /// Settle only this task, reading each pull request Orbit recorded for it.
+    /// Settle only this task, reading each pull request Orbit recorded for it
+    ///
     /// Without it, every candidate task is matched against the recently merged
     /// pull requests.
     #[arg(value_name = "TASK_ID")]

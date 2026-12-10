@@ -74,7 +74,9 @@ pub struct ShipCommand {
     #[arg(short = 'b', long)]
     pub base: Option<String>,
     /// Authorize this run to finish delivery and move shipped tasks to `done`
-    /// instead of `review`. Default off; never approves `proposed` work.
+    ///
+    /// Without it, shipped tasks go to `review`. Default off; never approves
+    /// `proposed` work.
     #[arg(long)]
     pub complete: bool,
     /// Restrict an explicit shipment to these configured crews
@@ -94,7 +96,8 @@ pub struct ShipCommand {
     /// undelivered.
     #[arg(long, requires = "task_ids")]
     pub ignore_dependency_delivery: bool,
-    /// Require a systemd user scope for this run and every worker it starts.
+    /// Require a systemd user scope for this run and every worker it starts
+    ///
     /// Treats machine.worker_containment as strict for this invocation.
     #[arg(long)]
     pub strict_worker_containment: bool,

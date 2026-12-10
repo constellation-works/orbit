@@ -51,7 +51,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             ParamType::String,
             "Search terms (optional if `kind: friction`).",
             CliArgKind::Positional,
-            "Tasks match non-adjacent terms: all terms first, then partial matches by term count and BM25. Frictions match a case-insensitive substring",
+            "Search terms: tasks match non-adjacent terms, frictions a substring\n\nTasks match all terms first, then partial matches by term count and BM25. Frictions match a case-insensitive substring",
         )),
         defaulted(
             both(
@@ -69,7 +69,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 ParamType::Integer,
                 "Max results, <=1000. Omitted or 0 uses the default: 10, or 1000 for a friction listing (`kind: friction` with no `query`).",
                 flag("limit"),
-                "Maximum total results returned (across all kinds when --kind all; round-robin per kind to ensure fair representation). 0 uses the default: 10",
+                "Maximum total results returned; 0 uses the default: 10\n\nCounted across all kinds when --kind all, round-robin per kind to ensure fair representation",
             ),
             "10",
         ),
@@ -96,7 +96,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 ParamType::StringList,
                 "Per-kind status tokens (e.g. `task:open`).",
                 list_flag("status", None),
-                "Explicit per-kind status override, e.g. task:open,friction:open,decision:superseded. task:open covers proposed/backlog/in-progress/review/blocked. Overrides --all for the named kind",
+                "Explicit per-kind status override, e.g. task:open,friction:open\n\nAlso decision:superseded. task:open covers proposed/backlog/in-progress/review/blocked. Overrides --all for the named kind",
             ),
             &["statuses"],
         ),
