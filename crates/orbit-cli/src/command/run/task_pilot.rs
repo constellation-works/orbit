@@ -15,8 +15,10 @@ use crate::command::{CommandOut, ExecuteCore};
     after_help = "Examples:\n  orbit run task-pilot\n  orbit run task-pilot <TASK_ID> <TASK_ID>\n  orbit run task-pilot --wait --json\n\nPilots never promote or dispatch tasks. An omitted task list runs automatic\ndiscovery; explicit ids audit those tasks. Explicit tasks with different stored\ncrews are submitted in separate runs. Inspect submitted runs with\n`orbit run history -j task_pilot_pipeline` and `orbit run show <RUN_ID>`."
 )]
 pub struct TaskPilotCommand {
-    /// Optional task IDs to audit. Omit for automatic discovery of
-    /// proposed/backlog tasks with empty context_files or unassessed complexity.
+    /// Optional task IDs to audit (default: automatic discovery)
+    ///
+    /// Discovery finds proposed/backlog tasks with empty context_files or
+    /// unassessed complexity.
     #[arg(value_name = "TASK_ID", num_args = 0..)]
     pub task_ids: Vec<String>,
     /// Base branch to inspect. Omit to use the registered workspace

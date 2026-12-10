@@ -8,16 +8,24 @@ Arguments:
 
 Options:
       --adopt-settings
-          Adopt the definition's current settings, retaining every pending, unresolved and accepted fact. Refused when the repository, branch, owner or coverage class changed, or while an action is executing
+          Adopt the definition's current settings, retaining every pending, unresolved and accepted fact
+          
+          Refused when the repository, branch, owner or coverage class changed, or while an action is executing
 
       --reissue-action
-          Reissue the settled action that closed without accepted evidence, as a new task over its existing frozen obligations. The closed task is left exactly as it settled
+          Reissue the settled action that closed without accepted evidence, as a new task
+          
+          The new task covers the existing frozen obligations. The closed task is left exactly as it settled
 
       --replay-history
-          Prove and reconcile a content-preserving branch rebase. Without `--reason` this only previews the mapping and added obligations
+          Prove and reconcile a content-preserving branch rebase
+          
+          Without `--reason` this only previews the mapping and added obligations
 
       --reason <REASON>
-          Operator explanation, retained in the recovery audit record. Required for settings adoption, action reissue, or history-replay apply
+          Operator explanation, retained in the recovery audit record
+          
+          Required for settings adoption, action reissue, or history-replay apply
 
   -h, --help
           Print help (see a summary with '-h')

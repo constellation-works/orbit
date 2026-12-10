@@ -17,7 +17,10 @@ pub struct WorkspaceRebindArgs {
     /// Existing Git checkout directory after the operator moved it
     #[arg(long, value_name = "DIR")]
     path: PathBuf,
-    /// Validate and report the new binding without changing the checkout binding, pending rebind record or audit log; generation admission and lock bookkeeping can still write (default: apply)
+    /// Validate and report the new binding without applying it (default: apply)
+    ///
+    /// A dry run leaves the checkout binding, pending rebind record and audit
+    /// log unchanged; generation admission and lock bookkeeping can still write.
     #[arg(long)]
     dry_run: bool,
 }

@@ -60,9 +60,10 @@ pub struct InitCommand {
     )]
     pub skip_host_prerequisites: bool,
 
-    /// Skip interactive prompts. config.toml is still seeded from detected
-    /// agent surfaces, but a CI runner that pipes nothing into stdin will not
-    /// hang.
+    /// Skip interactive prompts and never wait on stdin
+    ///
+    /// config.toml is still seeded from detected agent surfaces, but a CI
+    /// runner that pipes nothing into stdin will not hang.
     #[arg(long)]
     pub non_interactive: bool,
 
@@ -74,9 +75,10 @@ pub struct InitCommand {
     #[arg(long)]
     pub machine_name: Option<String>,
 
-    /// Immutable task-id namespace for this machine (2-5 uppercase ASCII
-    /// letters). Required on first init or with --force; reserved artifact
-    /// namespaces cannot be chosen.
+    /// Immutable task-id namespace for this machine (2-5 uppercase ASCII letters)
+    ///
+    /// Required on first init or with --force; reserved artifact namespaces
+    /// cannot be chosen.
     #[arg(long, value_name = "PREFIX")]
     pub task_prefix: Option<String>,
 

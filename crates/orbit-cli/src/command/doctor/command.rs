@@ -37,7 +37,10 @@ pub struct DoctorCommand {
     #[command(flatten)]
     pub repairs: DoctorRepairFlags,
 
-    /// Confirm a destructive repair. Required by --fix-orphan-task-stores, which deletes partition directories and their task bundles.
+    /// Confirm a destructive repair
+    ///
+    /// Required by --fix-orphan-task-stores, which deletes partition
+    /// directories and their task bundles.
     #[arg(long)]
     pub confirm: bool,
 }
@@ -95,7 +98,10 @@ pub struct DoctorRepairFlags {
     #[arg(long)]
     pub fix_retired_config_keys: bool,
 
-    /// Restore missing review-task pull request references from the owner's accepted follower handoffs, preserving claim and landing state.
+    /// Restore missing review-task pull request references from follower handoffs
+    ///
+    /// Reads the owner's accepted follower handoffs and preserves claim and
+    /// landing state.
     #[arg(long)]
     pub fix_missing_pr_refs: bool,
 }

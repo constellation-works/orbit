@@ -44,7 +44,8 @@ pub struct AutoCommand {
     /// Repair failing checks and conflicts on the pull requests this drain opens.
     #[arg(long)]
     pub auto_fix: bool,
-    /// Add a review layer before landing when workspace policy has none.
+    /// Add a review layer before landing when workspace policy has none
+    ///
     /// `before-landing` is recommended; `before-pr` is deprecated but still
     /// holds PR creation for a reviewer.
     #[arg(long, value_enum, value_name = "LAYER")]

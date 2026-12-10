@@ -24,6 +24,7 @@
         "command/log/tests/tail.rs::rotation_during_initial_read_keeps_the_old_reader_and_restarts_the_new_file",
         "command/resident/tests/list.rs::filled_seat_without_a_mandate_row_renders_once_with_its_task",
         "entry/tests/discover.rs::decision_submit_cli_preserves_signed_raw_message",
+        "entry/tests/help_row.rs::every_short_help_row_fits_one_short_line",
         "entry/tests/output_args.rs::every_assembled_leaf_accepts_json_and_lists_domain_input_exclusions",
         "output/common/tests/json.rs::failed_terminal_resident_ledger_append_keeps_started_action_key",
         "output/common/tests/pipe.rs::an_unwritable_stdout_still_panics",

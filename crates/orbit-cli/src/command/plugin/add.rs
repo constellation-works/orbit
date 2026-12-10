@@ -11,14 +11,16 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 pub struct PluginAddArgs {
-    /// Plugin source holding `.orbit-plugin/`: a directory, a
-    /// `git+<url>#<ref>` reference, a local archive, or an `https://` archive
-    /// URL
+    /// Plugin source holding `.orbit-plugin/`: directory, `git+<url>#<ref>`, archive or URL
+    ///
+    /// The source is a directory, a `git+<url>#<ref>` reference, a local
+    /// archive, or an `https://` archive URL.
     pub source: String,
     /// Replace an existing install of the same version
     #[arg(long)]
     pub force: bool,
-    /// `sha256:<hex>` the archive at an `https://` source must hash to.
+    /// `sha256:<hex>` the archive at an `https://` source must hash to
+    ///
     /// Required for such a source; Orbit never installs a downloaded archive
     /// it has not been told the hash of.
     #[arg(long)]

@@ -28,13 +28,17 @@ pub struct ScriptGrantArgs {
     /// Grant for a pull follower host instead of the workspace owner.
     #[arg(long)]
     pub follower: bool,
-    /// Most output files one step may keep, up to 64 (default 8). Each
-    /// grant states it again; a re-grant without it returns to the default.
+    /// Most output files one step may keep, up to 64 (default 8)
+    ///
+    /// Each grant states it again; a re-grant without it returns to the
+    /// default.
     #[arg(long, value_name = "COUNT")]
     pub output_max_files: Option<u32>,
-    /// Largest output file one step may keep, in bytes, up to 67108864
-    /// (64 MiB; default 1048576). A step's whole output set is also
-    /// bounded by files times bytes and never exceeds 256 MiB.
+    /// Largest output file one step may keep, in bytes (up to 64 MiB; default 1 MiB)
+    ///
+    /// The maximum is 67108864 bytes and the default 1048576. A step's whole
+    /// output set is also bounded by files times bytes and never exceeds
+    /// 256 MiB.
     #[arg(long, value_name = "BYTES")]
     pub output_max_file_bytes: Option<u64>,
     /// Memory ceiling of the script's own systemd scope, in bytes or K/M/G/T

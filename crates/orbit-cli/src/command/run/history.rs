@@ -40,7 +40,8 @@ pub struct RunHistoryArgs {
         value_delimiter = ',',
         value_parser = run_state_parser(),
         hide_possible_values = true,
-        help = run_state_help()
+        help = "Filter to comma-separated run states",
+        long_help = run_state_long_help()
     )]
     pub state: Vec<RunStateSelector>,
 
@@ -92,9 +93,9 @@ impl ExecuteCore for RunHistoryArgs {
 }
 
 // The shared vocabulary's wire values, without variant notes in CLI help.
-fn run_state_help() -> String {
+fn run_state_long_help() -> String {
     format!(
-        "Filter to comma-separated run states ({})",
+        "Filter to comma-separated run states\n\nStates: {}",
         RunListProfile::History.state_tokens().join(", ")
     )
 }

@@ -16,7 +16,9 @@ Options:
           [default: 50]
 
       --allow-crew <CREW>
-          Evaluate as if the drain were restricted to these configured crews. Repeatable and comma-separated; omitted, the live drain's own crew restriction applies (none when no drain is live or it has none)
+          Evaluate as if the drain were restricted to these configured crews
+          
+          Repeatable and comma-separated. Omitted, the live drain's own crew restriction applies (none when no drain is live or it has none).
 
   -h, --help
           Print help (see a summary with '-h')

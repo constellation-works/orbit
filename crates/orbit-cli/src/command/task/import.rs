@@ -17,8 +17,9 @@ pub struct TaskImportArgs {
     /// workspace, registering it locally if unknown).
     #[arg(long = "task-workspace", value_name = "TASK_WORKSPACE")]
     pub task_workspace: Option<String>,
-    /// How to resolve an incoming task id that already exists locally. Use
-    /// owner-wins for a repeatable cross-host sync of task mirrors.
+    /// How to resolve an incoming task id that already exists locally
+    ///
+    /// Use owner-wins for a repeatable cross-host sync of task mirrors.
     #[arg(long = "on-conflict", value_enum, default_value_t = ConflictArg::Renumber)]
     pub on_conflict: ConflictArg,
 }

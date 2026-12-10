@@ -4,7 +4,9 @@ Usage: orbit task settle-merged [OPTIONS] [TASK_ID]
 
 Arguments:
   [TASK_ID]
-          Settle only this task, reading each pull request Orbit recorded for it. Without it, every candidate task is matched against the recently merged pull requests
+          Settle only this task, reading each pull request Orbit recorded for it
+          
+          Without it, every candidate task is matched against the recently merged pull requests.
 
 Options:
       --recovered-claim <CLAIM_ID>

@@ -93,14 +93,17 @@ pub struct ConnectArgs {
     #[arg(long, default_value_t = DEFAULT_DASHBOARD_PORT)]
     pub remote_port: u16,
 
-    /// Workspace hint passed to `orbit web serve --workspace` when starting
-    /// a remote dashboard. An existing server keeps its hint. Accepts a
-    /// registered name, logical ID (`ws_*`), or remote checkout path.
+    /// Workspace hint for the remote dashboard's `orbit web serve --workspace`
+    ///
+    /// An existing server keeps its hint. Accepts a registered name, logical
+    /// ID (`ws_*`), or remote checkout path.
     #[arg(long, value_name = "SELECTOR")]
     pub workspace: Option<String>,
 
-    /// Deprecated, no-op: remote dashboards always serve every registered
-    /// workspace. Forwarded when spawning a dashboard for compatibility with
+    /// Deprecated; does nothing
+    ///
+    /// Remote dashboards always serve every registered workspace. The flag is
+    /// still forwarded when spawning a dashboard, for compatibility with
     /// older remote binaries.
     #[arg(long)]
     pub global: bool,
@@ -109,9 +112,10 @@ pub struct ConnectArgs {
     #[arg(long)]
     pub no_open: bool,
 
-    /// Spawn the remote dashboard without operator capability. Operations
-    /// controls stay read-only. The default is to pass `--operator` because
-    /// the SSH login is the operator act.
+    /// Spawn the remote dashboard without operator capability
+    ///
+    /// Operations controls stay read-only. The default passes `--operator`
+    /// because the SSH login is the operator act.
     #[arg(long)]
     pub no_operator: bool,
 }

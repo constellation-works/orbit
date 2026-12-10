@@ -16,16 +16,22 @@ Options:
           [default: 7878]
 
       --workspace <SELECTOR>
-          Workspace hint passed to `orbit web serve --workspace` when starting a remote dashboard. An existing server keeps its hint. Accepts a registered name, logical ID (`ws_*`), or remote checkout path
+          Workspace hint for the remote dashboard's `orbit web serve --workspace`
+          
+          An existing server keeps its hint. Accepts a registered name, logical ID (`ws_*`), or remote checkout path.
 
       --global
-          Deprecated, no-op: remote dashboards always serve every registered workspace. Forwarded when spawning a dashboard for compatibility with older remote binaries
+          Deprecated; does nothing
+          
+          Remote dashboards always serve every registered workspace. The flag is still forwarded when spawning a dashboard, for compatibility with older remote binaries.
 
       --no-open
           Do not open the dashboard URL in a browser once the tunnel is ready
 
       --no-operator
-          Spawn the remote dashboard without operator capability. Operations controls stay read-only. The default is to pass `--operator` because the SSH login is the operator act
+          Spawn the remote dashboard without operator capability
+          
+          Operations controls stay read-only. The default passes `--operator` because the SSH login is the operator act.
 
   -h, --help
           Print help (see a summary with '-h')

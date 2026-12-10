@@ -1,4 +1,6 @@
-Drop the pipeline state of terminal runs older than `retention.runs_days`, keeping their run and step rows, and prune stored backlog forecasts older than 90 days
+Drop the pipeline state of terminal runs older than `retention.runs_days`
+
+Keeps their run and step rows, and prunes stored backlog forecasts older than 90 days.
 
 Usage: orbit gc runs [OPTIONS]
 

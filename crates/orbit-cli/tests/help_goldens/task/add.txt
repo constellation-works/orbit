@@ -21,7 +21,9 @@ Options:
           Dependency task IDs. Repeat or comma-separate for multiple dependencies
 
       --tag <TAGS>
-          Task tags. Repeat or comma-separate for multiple tags. `os:linux`, `os:macos` or `os:windows` limits which host OS may run the task; any other `os:` value is rejected
+          Task tags; repeat or comma-separate for multiple tags
+          
+          `os:linux`, `os:macos` or `os:windows` limits which host OS may run the task; any other `os:` value is rejected
 
       --hold-reason <REASON>
           Reason to keep the task out of automatic drains. Use with --hold-until
@@ -36,7 +38,9 @@ Options:
           Exact canonical tool names an operator grants the implementing activity despite its deny list (operator only)
 
       --requires-labels <LABEL>
-          Capability labels a host must carry, all of them, to run the task (its `machine.labels` plus its OS). Repeat or comma-separate for multiple labels
+          Capability labels a host must carry to run the task; repeat or comma-separate
+          
+          A host needs all of them, drawn from its `machine.labels` plus its OS
 
       --not-before <TIME>
           Earliest dispatch start: an RFC 3339 instant (`2026-11-06T09:00:00Z`) or local `YYYY-MM-DDTHH:MM`
@@ -97,10 +101,14 @@ Options:
           Named crew responsible for orchestration attribution
 
       --orchestrator-model <ORCHESTRATOR_MODEL>
-          Orchestrator's model when it differs from the orchestrator crew's configured model (default: that crew's model, recorded at creation)
+          Orchestrator's model when it differs from the orchestrator crew's configured model
+          
+          Default: that crew's model, recorded at creation
 
       --origin <ORIGIN>
-          Provenance category, not free text: operator_request (a human asked), orchestrator_initiative (the orchestrator decided) or automation. Omitted, it stays unset
+          Provenance category, not free text; omitted, it stays unset
+          
+          operator_request (a human asked), orchestrator_initiative (the orchestrator decided) or automation
 
           Possible values:
           - operator_request:        A human operator asked for the work
@@ -108,7 +116,9 @@ Options:
           - automation:              Filed by automation: an auto-task, routine, sweep or other system filer
 
       --model <MODEL>
-          Creator's agent family or full model id (e.g. claude-opus-5-5); created_by records the family and a full model id is also kept as created_by_model
+          Creator's agent family or full model id (e.g. claude-opus-5-5)
+          
+          created_by records the family and a full model id is also kept as created_by_model
 
   -h, --help
           Print help (see a summary with '-h')

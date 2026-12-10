@@ -11,13 +11,15 @@ pub struct PluginValidateArgs {
     /// Plugin source: a directory holding `.orbit-plugin/plugin.yaml`, or
     /// that `.orbit-plugin` directory itself
     pub dir: PathBuf,
-    /// Treat the source as a verified first-party checkout, so an
-    /// `origin: orbit` manifest is validated as it would be on install
+    /// Treat the source as a verified first-party checkout
+    ///
+    /// An `origin: orbit` manifest is then validated as it would be on install.
     #[arg(long)]
     pub first_party: bool,
-    /// Print the effective sandbox profile and child environment for the
-    /// registered workspace without executing the backend. Outside one,
-    /// render with host config; use `--workspace` for workspace config.
+    /// Print the effective sandbox profile and child environment without running the backend
+    ///
+    /// Uses the registered workspace's config. Outside one, renders with host
+    /// config; use `--workspace` for workspace config.
     #[arg(long)]
     pub render: bool,
 }

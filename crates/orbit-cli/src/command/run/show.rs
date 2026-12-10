@@ -47,8 +47,10 @@ pub struct RunShowArgs {
     #[arg(long)]
     pub no_reconcile: bool,
 
-    /// Also list the catalog layer of every job and activity reference; by
-    /// default only references that did not resolve to a shipped definition
+    /// Also list the catalog layer of every job and activity reference
+    ///
+    /// By default only references that did not resolve to a shipped
+    /// definition are listed.
     #[arg(long)]
     pub verbose: bool,
 }

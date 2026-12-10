@@ -10,7 +10,9 @@ Options:
           Filter to runs whose input names this task
 
       --state <STATE>
-          Filter to comma-separated run states (pending, running, success, failed, timeout, skipped, retrying, cancelled, interrupted, held)
+          Filter to comma-separated run states
+          
+          States: pending, running, success, failed, timeout, skipped, retrying, cancelled, interrupted, held
 
       --since <SINCE>
           Only runs created at or after this RFC 3339 time or relative duration (24h, 7d)

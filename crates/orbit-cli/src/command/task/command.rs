@@ -48,8 +48,9 @@ pub enum TaskSubcommand {
     Operation(TaskInvocation),
     /// Archive a task
     Archive(TaskArchiveArgs),
-    /// Re-check tasks blocked by a missing provider launcher or transient
-    /// infrastructure; `--confirm` returns the cleared ones to backlog
+    /// Re-check tasks blocked by a missing provider launcher or transient infrastructure
+    ///
+    /// `--confirm` returns the cleared ones to backlog.
     RecheckBlocked(TaskRecheckBlockedArgs),
     /// Settle tasks to done whose delivery pull request was merged outside
     /// Orbit

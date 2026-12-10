@@ -28,7 +28,7 @@ const EXPLAIN_PARAMS: &[ParamSpec] = &[
         ParamType::String,
         "Routine, auto-task, or `job:<name>`.",
         CliArgKind::Positional,
-        "Routine or auto-task name (routine:<name> or auto-task:<name> when both exist), or job:<name> for a job's auto-task steps",
+        "Routine or auto-task name, or job:<name> for a job's auto-task steps\n\nUse routine:<name> or auto-task:<name> when both exist",
     )),
     both(
         "subject",

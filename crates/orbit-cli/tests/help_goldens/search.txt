@@ -7,7 +7,9 @@ Commands:
 
 Arguments:
   [query]
-          Tasks match non-adjacent terms: all terms first, then partial matches by term count and BM25. Frictions match a case-insensitive substring
+          Search terms: tasks match non-adjacent terms, frictions a substring
+          
+          Tasks match all terms first, then partial matches by term count and BM25. Frictions match a case-insensitive substring
 
 Options:
       --kind <KIND>
@@ -17,7 +19,9 @@ Options:
           [possible values: task, friction, decision, all]
 
       --limit <LIMIT>
-          Maximum total results returned (across all kinds when --kind all; round-robin per kind to ensure fair representation). 0 uses the default: 10
+          Maximum total results returned; 0 uses the default: 10
+          
+          Counted across all kinds when --kind all, round-robin per kind to ensure fair representation
           
           [default: 10]
 
@@ -30,7 +34,9 @@ Options:
           Task defaults to proposed/backlog/in-progress/review/blocked; --all adds done/rejected/archived/someday. Friction defaults to open; --all adds triaged/resolved. Decision defaults to answered; --all adds open/superseded/expired
 
       --status <STATUS>
-          Explicit per-kind status override, e.g. task:open,friction:open,decision:superseded. task:open covers proposed/backlog/in-progress/review/blocked. Overrides --all for the named kind
+          Explicit per-kind status override, e.g. task:open,friction:open
+          
+          Also decision:superseded. task:open covers proposed/backlog/in-progress/review/blocked. Overrides --all for the named kind
 
       --workspaces <SELECTOR>
           Also search this registered workspace (repeat or comma-separate)

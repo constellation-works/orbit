@@ -17,18 +17,22 @@ const DEFAULT_LISTEN_ADDR: SocketAddr =
 #[derive(Args)]
 #[command(about = "Serve the Orbit tool registry over Model Context Protocol on a TCP socket")]
 pub struct ListenArgs {
-    /// Address to bind, written `IP:PORT`. Defaults to loopback. Only a
-    /// process with this server's user id can open a session. Browser HTTP
-    /// requests are rejected before MCP dispatch.
+    /// Address to bind, written `IP:PORT` (default: loopback)
+    ///
+    /// Only a process with this server's user id can open a session. Browser
+    /// HTTP requests are rejected before MCP dispatch.
     #[arg(value_name = "ADDR", default_value_t = DEFAULT_LISTEN_ADDR)]
     pub addr: SocketAddr,
-    /// Allow a bind address other hosts can reach. A connection is still
-    /// refused unless the peer's user id is this server's, so a remote TCP
-    /// client is refused. Use an SSH tunnel as this user.
+    /// Allow a bind address other hosts can reach
+    ///
+    /// A connection is still refused unless the peer's user id is this
+    /// server's, so a remote TCP client is refused. Use an SSH tunnel as this
+    /// user.
     #[arg(long)]
     pub allow_non_loopback: bool,
-    /// Serve only one role's toolsets, as `orbit mcp serve --role` takes
-    /// it: `operator`, `manager`, `resident`, `agent` or `reader`. Replaces
+    /// Serve only one role's toolsets, as `orbit mcp serve --role` takes it
+    ///
+    /// Roles: `operator`, `manager`, `resident`, `agent` or `reader`. Replaces
     /// the `machine.mcp.role` host config for this listener.
     #[arg(long, value_name = "ROLE")]
     pub role: Option<String>,

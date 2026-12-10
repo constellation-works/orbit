@@ -38,7 +38,9 @@ use crate::command::{Block, CommandOut, Payload};
                        orbit --workspace <name> clock tick --dry-run --verbose"
 )]
 pub struct ClockTickArgs {
-    /// Report what would fire without dispatching or minting it. Still persists checkout validation and opens the scheduler store.
+    /// Report what would fire without dispatching or minting it
+    ///
+    /// Still persists checkout validation and opens the scheduler store.
     #[arg(long)]
     pub dry_run: bool,
     /// Print every routine and auto-task row, including skipped/not-due ones.
