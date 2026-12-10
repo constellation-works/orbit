@@ -45,6 +45,52 @@
     "mcp_toolset": "local"
   },
   {
+    "name": "github.pr.state",
+    "description": "Read one pull request: its state (open, closed or merged), draft flag, head SHA, base branch, merge state and review decision.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "number",
+        "description": "Pull-request number",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "repo",
+        "description": "Repository in owner/name format (uses current directory if omitted)",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "local"
+  },
+  {
+    "name": "github.ref.checks",
+    "description": "Read the required-check outcome on a branch's head commit: which checks branch protection and rulesets require, each one's result, and an overall passed, failed or pending verdict.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "branch",
+        "description": "Branch whose head commit is checked (for example main)",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "repo",
+        "description": "Repository in owner/name format (uses current directory if omitted)",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "local"
+  },
+  {
     "name": "github.run.list",
     "description": "List recent GitHub Actions workflow runs with each run's reported head SHA. Filter by branch, workflow, status/conclusion, and event.",
     "enabled": true,
@@ -175,6 +221,35 @@
         "description": "Numeric workflow-run ID",
         "param_type": "string",
         "required": true
+      },
+      {
+        "name": "repo",
+        "description": "Repository in owner/name format (uses current directory if omitted)",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "local"
+  },
+  {
+    "name": "github.tag.list",
+    "description": "List a repository's tags with the commit each points at, or check whether one named tag exists.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "name",
+        "description": "Exact tag name to look up (for example v0.4.0); omit to list tags",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "limit",
+        "description": "Maximum tags to list when no name is given (default 30, capped at 100)",
+        "param_type": "integer",
+        "required": false
       },
       {
         "name": "repo",

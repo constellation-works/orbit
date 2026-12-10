@@ -6,7 +6,7 @@
     "crates/orbit-core/assets/activities/final_recovery.yaml": 2045,
     "crates/orbit-core/assets/activities/image_input_probe.yaml": 60,
     "crates/orbit-core/assets/activities/pr_conflict_recovery.yaml": 1264,
-    "crates/orbit-core/assets/activities/resident_cycle.yaml": 1348,
+    "crates/orbit-core/assets/activities/resident_cycle.yaml": 1388,
     "crates/orbit-core/assets/activities/review_reconciliation_review.yaml": 355,
     "crates/orbit-core/assets/activities/step_failure_recovery.yaml": 2304,
     "crates/orbit-core/assets/activities/task_pilot.yaml": 9139,

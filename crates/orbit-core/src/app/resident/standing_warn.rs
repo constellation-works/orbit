@@ -18,6 +18,10 @@
 //! action instead of raising a second one. Evidence that names another
 //! repository than the workspace's own never matches a local request, whatever
 //! its number.
+//!
+//! Apart from the restatement count, the brief lists the mandate's own open
+//! warns ([`StandingWarns::open_entries`]) so each cycle re-reads the
+//! condition behind every one and closes or updates it once it changed.
 
 use orbit_common::OrbitError;
 use orbit_types::record::{EffectiveStatus, Notice, NoticeEvidence, NoticeKind};
@@ -143,6 +147,53 @@ impl StandingWarns<'_> {
             }));
         }
         Ok(entries)
+    }
+
+    /// The brief's `open_warns`: every warn this mandate's cycles posted in
+    /// its own workspace that is still open, so each cycle re-reads the
+    /// condition behind it and closes or updates the warn instead of restating
+    /// it. Each entry quotes the warn's evidence; a `task` evidence also
+    /// carries that task's current status (`null` when it is not readable
+    /// here), the one condition core can read without the forge.
+    pub(super) fn open_entries(
+        &self,
+        mandate: &str,
+        notices: &[Notice],
+    ) -> Result<Vec<Value>, OrbitError> {
+        let home = self.0.workspace_id()?;
+        let prefix = orbit_types::record::resident_notice_key_prefix(mandate);
+        Ok(notices
+            .iter()
+            .filter(|notice| {
+                notice.kind == NoticeKind::Warn
+                    && notice.status == EffectiveStatus::Open
+                    && notice.workspace.id == home
+                    && notice.dedupe_key.starts_with(&prefix)
+            })
+            .map(|notice| {
+                let evidence: Vec<Value> = notice
+                    .evidence
+                    .iter()
+                    .map(|evidence| {
+                        let mut entry = json!({"type": evidence.kind, "value": evidence.value});
+                        if evidence.kind == "task" {
+                            entry["task_status"] =
+                                task::get_task(self.0.stored(), evidence.value.trim())
+                                    .map_or(Value::Null, |task| json!(task.status));
+                        }
+                        entry
+                    })
+                    .collect();
+                json!({
+                    "id": notice.id,
+                    "dedupe_key": notice.dedupe_key,
+                    "untrusted_title": notice.title,
+                    "linked_task": notice.linked_task.as_ref().map(|linked| &linked.id),
+                    "evidence": evidence,
+                    "updated_at": notice.updated_at,
+                })
+            })
+            .collect())
     }
 
     /// The local pull request a warn is about: the one its `pull_request`

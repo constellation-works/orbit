@@ -633,9 +633,33 @@ fn the_broker_runs_the_github_reads_and_refuses_every_other_builtin() {
     let fixture = Fixture::new();
     let serving = serve(
         &fixture,
-        fixture.run(&["github.run.list", "orbit.task.update", "orbit.task.show"]),
+        fixture.run(&[
+            "github.run.list",
+            "github.tag.list",
+            "github.pr.state",
+            "github.ref.checks",
+            "orbit.task.update",
+            "orbit.task.show",
+        ]),
     );
     let worktree = fixture.worktree.display().to_string();
+
+    // A tag, a pull request's draft flag and a branch's required checks are
+    // read the same way, so a resident cycle sees them without a login of its
+    // own [ORB-34696]. The stub fails without the host's `gh` config.
+    for (tool, input) in [
+        ("github.tag.list", json!({"name": "v0.4.0"})),
+        ("github.pr.state", json!({"number": 1044})),
+        ("github.ref.checks", json!({"branch": "agent-main"})),
+    ] {
+        let response = serving.call(request(tool, input, &fixture.worktree));
+        assert_eq!(response["ok"], true, "{tool}: {response}");
+        let rows = serving.rows(tool);
+        assert!(
+            rows.len() == 1 && rows[0].brokered && rows[0].status == AuditEventStatus::Success,
+            "{tool}: {rows:?}"
+        );
+    }
 
     for entry_point in ["cli", "mcp"] {
         let mut call = request("github.run.list", json!({}), &fixture.worktree);

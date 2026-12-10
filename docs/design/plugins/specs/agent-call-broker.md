@@ -150,10 +150,12 @@ plugin's secrets or spawns its backend. Built-in tools run in the nested `orbit`
 operation has a host route described below.
 
 **Host-credentialed reads.** One exception among built-ins is a closed list of read-only
-GitHub tools: `github.auth.status`, `github.pr.list`, `github.run.list`, `github.run.view` and
-`github.run.logs`. Each runs `gh`, which needs the host account's `~/.config/gh`, and every
-agent sandbox masks that directory (policy-sandbox [2_design.md](../../policy-sandbox/2_design.md)
-§7.1). With `ORBIT_PLUGIN_BROKER` set, the nested `orbit` forwards these five like a plugin
+GitHub tools: `github.auth.status`, `github.pr.list`, `github.pr.state`, `github.ref.checks`,
+`github.run.list`, `github.run.view`, `github.run.logs` and `github.tag.list`. Each runs `gh`,
+which needs the host account's `~/.config/gh`, and every agent sandbox masks that directory
+(policy-sandbox [2_design.md](../../policy-sandbox/2_design.md) §7.1). A resident cycle reads
+tags, a pull request's draft flag and a branch's required checks this way [ORB-34696]. With
+`ORBIT_PLUGIN_BROKER` set, the nested `orbit` forwards these like a plugin
 tool, and the broker runs them on the host with its own `gh` credentials, in the run's
 worktree. Their output is the tool's own bounded, redacted projection; no token, config or
 credential enters the sandbox. Forwarding a `GH_TOKEN` into the sandbox was rejected: the

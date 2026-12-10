@@ -14,6 +14,8 @@ mod external_tool_lockdown;
 #[cfg(unix)]
 mod github_auth_environment;
 #[cfg(unix)]
+mod github_forge_read;
+#[cfg(unix)]
 mod github_log_cache;
 #[cfg(unix)]
 mod github_quota;

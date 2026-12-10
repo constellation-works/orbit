@@ -37,6 +37,7 @@ mod refresh;
 mod shift_handoff;
 mod standing_warn;
 mod wake_scope;
+mod warn_recheck;
 mod would_wake;
 
 use chrono::{DateTime, Duration, Utc};
@@ -459,7 +460,7 @@ impl Fixture {
     fn agent_call(&self, tool: &str, input: Value) -> Result<Value, String> {
         let cycle = self.cycle_run.borrow().clone();
         match cycle {
-            Some(run_id) if tool == "orbit.notice.post" => {
+            Some(run_id) if matches!(tool, "orbit.notice.post" | "orbit.notice.close") => {
                 orbit_core::test_support::EngineHost::new(&self.runtime)
                     .run_tool_with_context(
                         tool,

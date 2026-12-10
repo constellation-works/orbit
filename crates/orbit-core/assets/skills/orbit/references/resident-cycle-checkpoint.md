@@ -3,6 +3,7 @@
 ## Contents
 
 - [6. Status line and warns](#6-status-line-and-warns)
+  - [Re-check each open warn](#re-check-each-open-warn)
 - [7. Checkpoint](#7-checkpoint)
 
 Steps 6 and 7 of the resident cycle. Escalating and recording are in [resident-cycle-escalate.md](resident-cycle-escalate.md).
@@ -106,6 +107,33 @@ per mandate; its mandatory status line is exempt from that count but still
 counts toward the workspace-wide limit of 20 open notices. The rate remains
 30 posts an hour per mandate. A refusal is a cost to record, not a reason to
 drop the checkpoint.
+
+### Re-check each open warn
+
+A warn states a condition: a tag not yet cut, a pull request still a draft,
+checks still red, a task or decision still open. Every cycle, before you
+restate a warn, read that condition again; the brief's `open_warns` lists each
+open warn this mandate posted, so none is missed.
+
+1. Read the condition now, with the tool that sees it: the tag with
+   `github.tag.list`, a pull request with `github.pr.state`, a branch's
+   required checks with `github.ref.checks`, a task with `orbit.task.show`
+   (a `task` evidence's `task_status` in the brief is already current), a
+   decision with `orbit.decision`.
+2. The condition no longer holds (the tag exists, the pull request merged or
+   left draft, the checks pass, the task is done): close the warn with
+   `orbit.notice.close` and a `reason` naming what you read, then act on what
+   it unblocked. Record no `warn` action for it.
+3. The condition changed but still needs the operator: re-post the same key
+   with the new ask. The new wording restarts the restatement count.
+4. The read confirms it still stands: restate it unchanged.
+5. The read failed or was refused: the condition is unknown. Keep the warn,
+   say in its body that you could not confirm it, and never restate an
+   unconfirmed ask as if you had checked it.
+
+Give a warn the evidence that names its condition (`pull_request`, `task`,
+`decision`, `commit` or a `url` such as the release or tag page), so the next
+cycle knows what to read.
 
 ## 7. Checkpoint
 
