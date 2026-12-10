@@ -301,6 +301,7 @@ pub(super) async fn remove_host(
 pub(super) fn status_for(code: &str) -> StatusCode {
     match code {
         "invalid_input" => StatusCode::BAD_REQUEST,
+        "forward_socket_unavailable" => StatusCode::FORBIDDEN,
         "unknown_host" => StatusCode::NOT_FOUND,
         "host_exists"
         | "host_name_conflict"

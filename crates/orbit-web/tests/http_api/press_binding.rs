@@ -2,14 +2,19 @@
 //! which only this fixture can turn on, and what ships beside it.
 
 use orbit_common::Env;
-use reqwest::blocking::Response;
+use reqwest::blocking::{Client, Response};
 use serde_json::json;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, TcpListener};
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use super::host_forward::{StubSsh, port, write_hosts};
 use super::support::{Fixture, Server, error_code, isolated, json_ok};
 
 const ENFORCE: (&str, &str) = ("ORBIT_HTTP_PRESS_GATE", "enforce");
@@ -90,6 +95,35 @@ fn refused(response: Response) {
 
 fn enforcing(fixture: &Fixture) -> Server {
     fixture.server_with_envs(true, &[(ENFORCE.0, std::ffi::OsStr::new(ENFORCE.1))])
+}
+
+fn enforcing_with_path(fixture: &Fixture, bin: &Path) -> Server {
+    fixture.server_with_path_envs(true, bin, &[(ENFORCE.0, std::ffi::OsStr::new(ENFORCE.1))])
+}
+
+fn advertised_write_socket(server: &Server) -> PathBuf {
+    let hosts = json_ok(server.get("/api/hosts?probe=false"));
+    let socket = hosts["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["local"] == true)
+        .unwrap()["write_socket"]
+        .as_str()
+        .expect("operator server advertises write_socket");
+    PathBuf::from(socket)
+}
+
+fn assert_socket_in_run_dir(fixture: &Fixture, socket: &Path) {
+    let run = fixture.path(".orbit/run");
+    let socket_dir = socket.parent().expect("socket directory");
+    assert_eq!(socket_dir.parent(), Some(run.as_path()), "{socket:?}");
+    let mode = |path: &Path| fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&run), 0o700, "run directory mode");
+    assert_eq!(mode(socket_dir), 0o700, "per-socket directory mode");
+    let metadata = fs::symlink_metadata(socket).unwrap();
+    assert!(metadata.file_type().is_socket(), "{socket:?}");
+    assert_eq!(mode(socket), 0o600, "forward socket mode");
 }
 
 #[test]
@@ -210,6 +244,8 @@ fn shipped_gate_refuses_nothing_and_the_ticket_reaches_the_browser_in_a_private_
             let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode(&run), 0o700, "press key directory");
             assert_eq!(mode(&run.join("press.key")), 0o600, "press key");
+            let socket = advertised_write_socket(&server);
+            assert_socket_in_run_dir(&fixture, &socket);
 
             // The launcher's arguments are visible to every process on the
             // host, so they carry a private file and never the ticket.
@@ -229,6 +265,205 @@ fn shipped_gate_refuses_nothing_and_the_ticket_reaches_the_browser_in_a_private_
             );
             // The file leads to this server with a ticket that enrols.
             enrol(&server, &ticket);
+        },
+    );
+}
+
+#[test]
+fn enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one() {
+    isolated(
+        "press_binding::enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one",
+        || {
+            let b = Fixture::host("hostb", "HB");
+            let b_server = enforcing(&b);
+            let b_socket = advertised_write_socket(&b_server);
+            assert_socket_in_run_dir(&b, &b_socket);
+
+            // With the gate enforcing on B, a tokenless write over B's TCP
+            // listener is refused, while the same write over B's owner-only
+            // forward socket in `~/.orbit/run` succeeds with no token.
+            refused(write(&b_server, None));
+            let socket_client = Client::builder()
+                .unix_socket(b_socket.as_path())
+                .timeout(orbit_common::test_env::FIXTURE_STEP_DEADLINE)
+                .build()
+                .unwrap();
+            let direct_socket_write = socket_client
+                .post(format!("{}{TASKS}", b_server.origin))
+                .header("origin", &b_server.origin)
+                .json(&json!({
+                    "title": "Socket press",
+                    "description": "Direct forward-socket write",
+                    "acceptance_criteria": ["Admitted without a press token"],
+                    "complexity": "low",
+                }))
+                .send()
+                .unwrap();
+            json_ok(direct_socket_write);
+
+            // Host C runs without `--operator`, so it advertises no forward socket.
+            let c = Fixture::host("hostc", "HC");
+            let c_server = c.server(false);
+
+            // Host D simulates a pre-stage-2 remote advertising a `/tmp` socket
+            // and counts any TCP write that reaches it.
+            let legacy_writes = Arc::new(AtomicUsize::new(0));
+            let counted_writes = Arc::clone(&legacy_writes);
+            let d_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let d_port = d_listener.local_addr().unwrap().port();
+            let legacy_socket = format!("/tmp/orbit-web-forward-{}/http.sock", "0".repeat(32));
+            let d_identity = json!({
+                "hosts": [{
+                    "local": true,
+                    "machine_id": "hm_legacy_hostd",
+                    "write_socket": legacy_socket,
+                }]
+            })
+            .to_string();
+            thread::spawn(move || {
+                for stream in d_listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let request = &buf[..n];
+                    let (headers, body) = if request.starts_with(b"GET /healthz ") {
+                        ("", String::new())
+                    } else if request.starts_with(b"GET /api/hosts?probe=false ") {
+                        ("Content-Type: application/json\r\n", d_identity.clone())
+                    } else if request.starts_with(b"GET /api/tasks") {
+                        ("Content-Type: application/json\r\n", json!([]).to_string())
+                    } else {
+                        counted_writes.fetch_add(1, Ordering::SeqCst);
+                        (
+                            "Content-Type: application/json\r\n",
+                            json!({"unexpected": "tcp_write"}).to_string(),
+                        )
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            });
+
+            let a = Fixture::new();
+            write_hosts(
+                &a,
+                &[
+                    ("hostb", &b.machine_id(), "hostb-ssh", "HB"),
+                    ("hostc", &c.machine_id(), "hostc-ssh", "HC"),
+                    ("hostd", "hm_legacy_hostd", "hostd-ssh", "HD"),
+                ],
+            );
+            let stub = StubSsh::new(json!({
+                "hostb-ssh": {"attach": port(&b_server), "spawn": null},
+                "hostc-ssh": {"attach": port(&c_server), "spawn": null},
+                "hostd-ssh": {"attach": d_port, "spawn": null},
+            }));
+            let a_server = enforcing_with_path(&a, stub.bin());
+            let forwarded_on =
+                |host: &str| format!("/api/on/{host}/tasks?workspace=ws_http_fixture");
+            let payload = json!({
+                "title": "Forwarded press",
+                "description": "Cross-host write",
+                "acceptance_criteria": ["Travels only over the forward socket"],
+                "complexity": "low",
+            });
+
+            // Serving dashboard A checks its own press token before forwarding.
+            let unpressed = a_server
+                .request("POST", &forwarded_on("hostb"))
+                .header("origin", &a_server.origin)
+                .json(&payload)
+                .send()
+                .unwrap();
+            refused(unpressed);
+            assert!(
+                stub.calls().is_empty(),
+                "serving press gate refuses before ssh"
+            );
+
+            let a_ticket = open_ticket(&a, false);
+            let a_token = enrol(&a_server, &a_ticket);
+            // A's token is minted under A's press key, so B rejects it on TCP.
+            refused(write(&b_server, Some(&a_token)));
+
+            // With A's press token, A forwards over SSH stream-local to B's
+            // `~/.orbit/run` forward socket; B has no enrolled token and admits
+            // `AuthenticatedForward` without A's token crossing hosts.
+            let forwarded_b = a_server
+                .request("POST", &forwarded_on("hostb"))
+                .header("origin", &a_server.origin)
+                .header(TOKEN_HEADER, &a_token)
+                .json(&payload)
+                .send()
+                .unwrap();
+            let created = json_ok(forwarded_b);
+            assert!(
+                created["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("HB-")),
+                "{created}"
+            );
+
+            // Remotes without an accepted `~/.orbit/run` forward socket keep
+            // serving forwarded reads, while forwarded writes are refused
+            // before sending and never travel over TCP.
+            for (host, ssh_host, expected_cause) in [
+                ("hostc", "hostc-ssh", "orbit web serve --operator"),
+                ("hostd", "hostd-ssh", "~/.orbit/run"),
+            ] {
+                assert!(
+                    a_server.get(&forwarded_on(host)).status().is_success(),
+                    "forwarded read to {host} must succeed"
+                );
+                let denied = a_server
+                    .request("POST", &forwarded_on(host))
+                    .header("origin", &a_server.origin)
+                    .header(TOKEN_HEADER, &a_token)
+                    .json(&payload)
+                    .send()
+                    .unwrap();
+                let body = error_code(denied, 403, "forward_socket_unavailable");
+                assert_eq!(body["host"], host, "{body}");
+                assert!(
+                    body["error"]
+                        .as_str()
+                        .is_some_and(|message| message.contains(expected_cause)),
+                    "refusal for {host} must name `{expected_cause}`: {body}"
+                );
+                assert!(
+                    !stub.calls().iter().any(|call| {
+                        call["host"] == ssh_host
+                            && call["argv"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|arg| arg.as_str().is_some_and(|s| s.contains("/.orbit/run/")))
+                    }),
+                    "no stream-local ssh child may start for {host}"
+                );
+            }
+            assert_eq!(
+                legacy_writes.load(Ordering::SeqCst),
+                0,
+                "no forwarded write may travel over the TCP tunnel"
+            );
+            assert!(
+                orbit_core::app::task::list_tasks(c.runtime.stored())
+                    .unwrap()
+                    .is_empty(),
+                "C must store no task"
+            );
+            assert_eq!(
+                orbit_core::app::task::list_tasks(b.runtime.stored())
+                    .unwrap()
+                    .len(),
+                2,
+                "B stores the direct socket write and the forwarded press"
+            );
         },
     );
 }

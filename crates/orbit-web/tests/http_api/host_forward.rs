@@ -40,12 +40,12 @@ const SLOW_REQUEST: Duration = Duration::from_secs(40);
 
 /// The stub's directory, config and call log. Dropping it kills every stub it
 /// logged, so a failed assertion cannot leak one.
-struct StubSsh {
+pub(super) struct StubSsh {
     dir: tempfile::TempDir,
 }
 
 impl StubSsh {
-    fn new(hosts: Value) -> Self {
+    pub(super) fn new(hosts: Value) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("ssh");
         fs::write(&script, include_str!("stub_ssh.py")).unwrap();
@@ -59,21 +59,21 @@ impl StubSsh {
         Self { dir }
     }
 
-    fn bin(&self) -> &Path {
+    pub(super) fn bin(&self) -> &Path {
         self.dir.path()
     }
 
-    /// Lets every held exit host's ssh run on to its exit.
-    fn release(&self) {
-        fs::write(self.dir.path().join("release"), "").unwrap();
-    }
-
-    fn calls(&self) -> Vec<Value> {
+    pub(super) fn calls(&self) -> Vec<Value> {
         fs::read_to_string(self.dir.path().join("calls.jsonl"))
             .unwrap_or_default()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
+    }
+
+    /// Lets every held exit host's ssh run on to its exit.
+    fn release(&self) {
+        fs::write(self.dir.path().join("release"), "").unwrap();
     }
 }
 
@@ -184,12 +184,12 @@ fn wait_until(what: &str, timeout: Duration, mut done: impl FnMut() -> bool) {
     }
 }
 
-fn port(server: &Server) -> u16 {
+pub(super) fn port(server: &Server) -> u16 {
     server.origin.rsplit(':').next().unwrap().parse().unwrap()
 }
 
 /// Write `hosts.toml` schema v1 with `(name, machine_id, ssh, task_prefix)` rows.
-fn write_hosts(fixture: &Fixture, entries: &[(&str, &str, &str, &str)]) {
+pub(super) fn write_hosts(fixture: &Fixture, entries: &[(&str, &str, &str, &str)]) {
     let mut text = String::from("schema_version = 1\n");
     for (name, machine_id, ssh, prefix) in entries {
         text.push_str(&format!(
@@ -621,18 +621,48 @@ fn machine_id_forward_does_not_route_to_a_colliding_name() {
         || {
             let b = Fixture::host("hostb", "HB");
             let id = b.machine_id();
-            let identity = json!({"hosts": [{"local": true, "machine_id": id}]}).to_string();
-            let remote = serve_routes(
-                identity,
-                vec![(
-                    "/api/workflows/auto".to_string(),
-                    (
-                        200,
-                        "Content-Type: application/json\r\n".to_string(),
-                        json!({"destination": "replica"}).to_string(),
-                    ),
-                )],
-            );
+            let socket_dir = b.path(".orbit/run/fw-00000001");
+            fs::create_dir_all(&socket_dir).unwrap();
+            fs::set_permissions(&socket_dir, fs::Permissions::from_mode(0o700)).unwrap();
+            let socket_path = socket_dir.join("s");
+            let unix_listener = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
+            thread::spawn(move || {
+                for stream in unix_listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                    let Ok(clone) = stream.try_clone() else {
+                        continue;
+                    };
+                    let mut reader = BufReader::new(clone);
+                    let mut first = String::new();
+                    if !matches!(reader.read_line(&mut first), Ok(1..)) {
+                        continue;
+                    }
+                    loop {
+                        let mut line = String::new();
+                        match reader.read_line(&mut line) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) if line == "\r\n" || line.is_empty() => break,
+                            Ok(_) => {}
+                        }
+                    }
+                    let body = json!({"destination": "replica"}).to_string();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            });
+            let identity = json!({
+                "hosts": [{
+                    "local": true,
+                    "machine_id": id,
+                    "write_socket": socket_path.to_str().unwrap(),
+                }]
+            })
+            .to_string();
+            let remote = serve_routes(identity, Vec::new());
             // The serving host's name may equal the replica's ID.
             let a = Fixture::host(&id, "HA");
             write_hosts(&a, &[("hostb", &id, "hostb-ssh", "HB")]);
@@ -756,8 +786,30 @@ fn forwarded_writes_need_the_operator_session() {
             let operator = a.server_with_path(true, stub.bin());
             let allowed = json_ok(operator.get("/api/hosts/hostb/connection"));
             assert_eq!(allowed["forward_writes"]["authorized"], true, "{allowed}");
+            // Without `--operator` on B, B binds no forward socket: reads still
+            // work, and a forwarded write is refused before it is sent.
+            json_ok(operator.get(&format!("/api/on/hostb/tasks{WS}")));
+            let no_socket = error_code(
+                operator.send("POST", &comment, body.clone()),
+                403,
+                "forward_socket_unavailable",
+            );
+            assert!(
+                no_socket["error"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("orbit web serve --operator")),
+                "{no_socket}"
+            );
+            assert_eq!(comments(&b_server, &task), 0, "B records nothing");
+            drop(operator);
+            drop(b_server);
+
+            let b_operator = b.server(true);
+            let stub =
+                StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_operator), "spawn": null}}));
+            let operator = a.server_with_path(true, stub.bin());
             json_ok(operator.send("POST", &comment, body));
-            assert_eq!(comments(&b_server, &task), 1, "the comment lands on B");
+            assert_eq!(comments(&b_operator, &task), 1, "the comment lands on B");
         },
     );
 }
@@ -991,19 +1043,35 @@ fn attached_tunnel_refreshes_write_capability_before_each_mutation() {
                 1,
                 "the attached TCP tunnel is established"
             );
-            json_ok(a_server.send("POST", &forwarded, body.clone()));
-            assert_eq!(callers(&b, &b_task), vec![b_session.clone(); 2]);
+            let refused = error_code(
+                a_server.send("POST", &forwarded, body.clone()),
+                403,
+                "forward_socket_unavailable",
+            );
+            assert!(
+                refused["error"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("orbit web serve --operator")),
+                "{refused}"
+            );
+            assert_eq!(
+                stub.calls().len(),
+                1,
+                "refused before spawning a private forward"
+            );
+            assert_eq!(callers(&b, &b_task), vec![b_session.clone()]);
+            json_ok(a_server.get(&format!("/api/on/hostb/tasks{WS}")));
             advertised.store(true, Ordering::SeqCst);
             json_ok(a_server.send("POST", &forwarded, body));
             let mut actual = callers(&b, &b_task);
             actual.sort();
-            let mut expected = vec![b_session.clone(), b_session, a_session];
+            let mut expected = vec![b_session, a_session];
             expected.sort();
             assert_eq!(
                 actual, expected,
                 "each comment has exactly one audit event from its transport's session"
             );
-            assert_eq!(comments(&b_server, &b_task), 3);
+            assert_eq!(comments(&b_server, &b_task), 2);
             assert_eq!(
                 stub.calls()
                     .iter()
@@ -1129,13 +1197,14 @@ fn forwarded_task_audit_follows_the_private_transport() {
             expected.push(a_session.clone());
             expected.sort();
             assert_eq!(recorded, expected);
+            let local_run = format!("{}/", a.path(".orbit/run").display());
+            let remote_run = format!(":{}/", b.path(".orbit/run").display());
             assert!(
                 stub.calls()
                     .iter()
                     .any(|call| call["argv"].as_array().unwrap().iter().any(|arg| {
                         arg.as_str().is_some_and(|arg| {
-                            arg.starts_with("/tmp/orbit-web-forward-")
-                                && arg.contains(":/tmp/orbit-web-forward-")
+                            arg.starts_with(&local_run) && arg.contains(&remote_run)
                         })
                     }))
             );

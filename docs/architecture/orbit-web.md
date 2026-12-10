@@ -35,7 +35,7 @@ Design intent: [docs/design/user-interface/](../../docs/design/user-interface/) 
 - `browser_launch`: Opens a dashboard URL in a browser, a ticket URL through a private launch file so the ticket is in no process's arguments; imports `press_binding` and `orbit-common` (never `api` or `serve`).
 - `connect`: Client-side SSH tunnel convenience behind `orbit web connect`, including the ticket it fetches from the remote host; imports `browser_launch`, `press_binding`, `ssh_tunnel` and `orbit-common` (never `api` or `serve`).
 - `doctor_report`: Bounded, cached on-demand `orbit doctor` probe report for the dashboard; imports `orbit-cmd` and `orbit-core` (never `api` or `serve`).
-- `forward_socket`: Owner-only Unix endpoints and SSH stream-local transport for attributed dashboard writes. Imports `axum`, `libc`, `orbit-common`, `std`, and `tokio`.
+- `forward_socket`: Owner-only Unix endpoints and SSH stream-local transport for attributed dashboard writes. Imports `axum`, `libc`, `orbit-common`, `press_binding`, `std`, and `tokio`.
 - `health`: `/healthz` liveness and opt-in readiness diagnostics; imports `log_format`, `state`, `orbit-common`, and `orbit-core` (never `api` or `serve`).
 - `heap`: Heap allocation policy for the long-running dashboard server; imports `axum`, `tokio`, and platform/libc bindings only (never `api` or `serve`).
 - `host_tunnels`: Per-host SSH tunnels backing `/api/on/<host>/...` dashboard forwarding; imports `connect`, `forward_socket`, `ssh_tunnel`, and `orbit-common` (never `api` or `serve`).

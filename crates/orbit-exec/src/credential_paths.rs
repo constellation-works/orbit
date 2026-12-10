@@ -37,10 +37,11 @@ pub(crate) const CARGO_WRITABLE_CACHE_SUBDIRS: &[&str] = &["registry", "git"];
 pub(crate) const CARGO_PACKAGE_CACHE_LOCK_FILES: &[&str] =
     &[".package-cache", ".package-cache-mutate"];
 
-/// HOME-relative private browser credential tree, including staged writes.
-/// It holds the dashboard's press key, its spent-ticket ledger and the launch
-/// files that carry a ticket to a browser. A host that ran the browser
-/// sessions removed in [ORB-22808] may still hold `web-session.secret` there.
+/// HOME-relative private browser credential and forward-socket tree, including
+/// staged writes. It holds the dashboard's press key, its spent-ticket ledger,
+/// the launch files that carry a ticket to a browser, and the private forward
+/// sockets. A host that ran the browser sessions removed in [ORB-22808] may
+/// still hold `web-session.secret` there.
 pub(crate) const WEB_SESSION_DIRECTORY: &str = ".orbit/run";
 
 /// HOME-relative keychain tree shared by the deny and provider re-allow.
@@ -79,6 +80,9 @@ pub(crate) struct CredentialReadDeny {
     pub(crate) path: PathBuf,
     /// A single file beside granted siblings rather than a whole tree.
     pub(crate) file: bool,
+    /// Also holds private Unix-domain listeners: Seatbelt must deny writes and
+    /// outbound Unix-socket connections as well as reads.
+    pub(crate) unix_sockets: bool,
 }
 
 /// Whether a profile grants any write at all, including on sandbox hosts that
@@ -102,6 +106,7 @@ pub(crate) fn credential_read_denies(
             denies.push(CredentialReadDeny {
                 path: PathBuf::from(format!("{home}/{suffix}")),
                 file: false,
+                unix_sockets: *suffix == WEB_SESSION_DIRECTORY,
             });
         }
     }
@@ -116,6 +121,7 @@ pub(crate) fn credential_read_denies(
             denies.push(CredentialReadDeny {
                 path: PathBuf::from(format!("{}/{name}", cargo_home.display())),
                 file: true,
+                unix_sockets: false,
             });
         }
     }
@@ -124,6 +130,7 @@ pub(crate) fn credential_read_denies(
         denies.push(CredentialReadDeny {
             path: PathBuf::from(path),
             file: false,
+            unix_sockets: false,
         });
     }
     denies
