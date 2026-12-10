@@ -16,15 +16,16 @@ use orbit_common::protocol::tool_input::{
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
     ExternalRef, NOT_BEFORE_FIELD, Task, TaskHoldInput, TaskHoldText, TaskStatus,
-    is_task_show_projection_field, unknown_task_show_field_message,
+    canonical_artifact_path, is_task_show_projection_field, unknown_task_show_field_message,
 };
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::input::{
     parse_artifacts, parse_assessed_task_complexity, parse_optional_not_before,
     parse_optional_task_origin, parse_relations, parse_task_complexity, parse_task_type,
 };
 use super::pilot::{TaskPilotRefusal, TaskPilotSubmitError};
+use super::write_response::STORED_ARTIFACTS_KEY;
 use super::{TaskDispatchPort, TaskResidentTicket, ToolCaller};
 use crate::OrbitRuntime;
 use crate::app::port::TaskJob;
@@ -38,6 +39,7 @@ use crate::app::task::{
     screened_task_write_response_json,
 };
 use crate::app::tool_fields::{empty_string_to_none, optional_bool_alias, parse_task_priority};
+use crate::runtime::Stored;
 
 /// The CLI-only options `orbit task add` sends.
 const ADD_CLI_OPTIONS: &[&str] = &[
@@ -528,9 +530,14 @@ pub(super) fn artifact_put(
 ) -> Result<TaskWriteOutput, OrbitError> {
     let origin = runtime.artifact_origin(caller.session_context);
     let id = required_string(input, &["id"], "id")?;
+    let upserts = parse_artifacts(input)?;
+    let stored_paths = upserts
+        .iter()
+        .map(|artifact| canonical_artifact_path(&artifact.path))
+        .collect::<Result<Vec<_>, _>>()?;
     let params = TaskUpdateParams {
         trusted_artifact_origin: origin,
-        upsert_artifacts: parse_artifacts(input)?,
+        upsert_artifacts: upserts,
         ..TaskUpdateParams::default()
     };
     // Preserve the authenticated native operator decision, using the same
@@ -570,10 +577,50 @@ pub(super) fn artifact_put(
         )?
     };
     let mut output = screened_write_response(runtime, &written, None)?;
+    insert_stored_artifacts(
+        runtime.stored(),
+        &written,
+        &stored_paths,
+        &mut output.response,
+    )?;
     if let Some(attachment) = &written.resident_mandate_attachment {
         attachment.insert_artifact_put_fields(&mut output.response);
     }
     Ok(output)
+}
+
+/// Name the artifacts a put stored, as they are stored: canonical `path`,
+/// `size` in bytes and `media_type`, so one call confirms the attach.
+fn insert_stored_artifacts(
+    stored: &Stored,
+    written: &ScreenedTaskWrite,
+    stored_paths: &[String],
+    response: &mut Value,
+) -> Result<(), OrbitError> {
+    let Some(object) = response.as_object_mut() else {
+        return Ok(());
+    };
+    let loaded;
+    let manifest = match &written.row {
+        Some(row) => row.artifacts.as_slice(),
+        None => {
+            loaded = task::get_task_artifact_manifest(stored, &written.task.id)?;
+            loaded.as_slice()
+        }
+    };
+    let stored = stored_paths
+        .iter()
+        .filter_map(|path| manifest.iter().find(|file| &file.path == path))
+        .map(|file| {
+            json!({
+                "path": file.path,
+                "size": file.size_bytes,
+                "media_type": file.media_type,
+            })
+        })
+        .collect::<Vec<_>>();
+    object.insert(STORED_ARTIFACTS_KEY.to_string(), Value::Array(stored));
+    Ok(())
 }
 
 /// The write response in the tool host's compact/projected profile:

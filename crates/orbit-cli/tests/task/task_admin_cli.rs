@@ -276,6 +276,13 @@ fn task_artifact_put_with_non_canonical_mandate_path_matches_control_and_refuses
         .stdout
         .clone();
     let alternate: Value = serde_json::from_slice(&alternate).unwrap();
+    for result in [&control, &alternate] {
+        let stored = result["stored_artifacts"].as_array().unwrap();
+        assert_eq!(stored.len(), 1, "{result}");
+        assert_eq!(stored[0]["path"], "resident/mandate.json", "{result}");
+        assert_eq!(stored[0]["size"], mandate.len(), "{result}");
+        assert_eq!(stored[0]["media_type"], "application/json", "{result}");
+    }
 
     let control_task = fixture.json(&["task", "show", &control_id, "--json"]);
     let alternate_task = fixture.json(&["task", "show", &alternate_id, "--json"]);

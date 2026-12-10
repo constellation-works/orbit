@@ -194,12 +194,15 @@ Two related but distinct policies live together in `orbit_types::task`:
 
 Core owns the default `orbit.task.artifact` action `put` result projection used by
 `orbit tool run`, including `--host` and federated routing. It keeps the
-compact task fields plus the write sidecars: `warnings`, `warning`,
-`cycle_routine_disabled`, `cycle_routine_name`, `audit_warning`,
+compact task fields plus the write sidecars: `stored_artifacts`, `warnings`,
+`warning`, `cycle_routine_disabled`, `cycle_routine_name`, `audit_warning`,
 `context_files_unverified`, `redactions_applied` and `redactions`. In
 particular, attaching a resident mandate while its cycle routine is disabled
-returns both the warning and the routine signals. MCP keeps its existing
-complete tool response. CLI `--full` keeps that complete response, while
+returns both the warning and the routine signals. `stored_artifacts` lists
+each artifact the put stored, as stored (canonical `path`, `size` in bytes and
+`media_type`), so one call confirms the attach. MCP keeps its existing
+complete tool response, which carries `stored_artifacts` too, and CLI `--json`
+reports the same field. CLI `--full` keeps that complete response, while
 `--fields` remains an explicit field filter that also retains `audit_warning`.
 
 ### Transport: what a multimodal client actually receives
