@@ -866,6 +866,118 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
     assert_eq!(posted["output"]["notice"]["author"]["task_id"], mandate);
 }
 
+/// A resident cycle closes the warn its mandate posted, with a reason, and is
+/// refused for a notice another author posted. Both calls run through the
+/// cycle's broker, which binds the cycle to its mandate.
+#[cfg(unix)]
+pub(super) fn resident_cycle_closes_its_mandates_notices_only() {
+    use orbit_core::test_support::start_test_run_broker;
+    use orbit_engine::PluginBrokerHandle;
+
+    // The broker refuses a socket path longer than `sun_path`, so keep the root short.
+    let root = tempfile::Builder::new()
+        .prefix("obk")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let runtime = runtime_at(root.path());
+    let cwd = std::env::current_dir().unwrap();
+    let watched = add_task(&runtime, "Watched task");
+    let mandate = add_resident_task(&runtime, "Resident mandate", &watched);
+    let workspace = runtime.workspace_id().unwrap();
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        &runtime,
+        "orbit.resident.grant",
+        json!({"task_id": mandate, "add": ["dispatch"], "workspaces": [workspace]}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let cycle = insert_run(
+        &runtime,
+        "resident_cycle_pipeline",
+        Some(json!({"task_ids": [mandate]})),
+    );
+    resident::begin_resident_cycle(&runtime, &cycle, Utc::now()).unwrap();
+    let broker = start_test_run_broker(
+        &runtime,
+        broker_run(
+            &cycle,
+            &mandate,
+            "resident_cycle",
+            vec!["orbit.notice.post".into(), "orbit.notice.close".into()],
+            &cwd,
+        ),
+    )
+    .unwrap();
+    let request = |tool: &str, input: Value| {
+        json!({
+            "schema_version": 1,
+            "tool": tool,
+            "input": input,
+            "cwd": cwd,
+            "workspace": null,
+            "entry_point": "cli",
+            "dry_run": false,
+        })
+    };
+
+    let warn = broker_call(
+        broker.socket_path(),
+        request(
+            "orbit.notice.post",
+            json!({"kind": "warn", "title": "Resident cycle needs attention"}),
+        ),
+    );
+    assert_eq!(warn["ok"], true, "{warn}");
+    assert_eq!(warn["output"]["notice"]["author"]["task_id"], mandate);
+    let warn_id = warn["output"]["notice"]["id"].as_str().unwrap().to_string();
+
+    // A notice an operator posted is not the mandate's to close.
+    let operator_note = call(
+        &runtime,
+        "orbit.notice.post",
+        json!({"kind": "info", "title": "Operator note"}),
+        &session(McpCapability::Operator),
+    )
+    .unwrap();
+    let operator_id = operator_note["notice"]["id"].as_str().unwrap().to_string();
+    let refused_close = broker_call(
+        broker.socket_path(),
+        request(
+            "orbit.notice.close",
+            json!({"id": operator_id, "reason": "not mine"}),
+        ),
+    );
+    assert_eq!(refused_close["ok"], false, "{refused_close}");
+    assert!(
+        refused_close.to_string().contains("notice_close_refused"),
+        "{refused_close}"
+    );
+
+    let closed = broker_call(
+        broker.socket_path(),
+        request(
+            "orbit.notice.close",
+            json!({"id": warn_id, "reason": "blocker cleared"}),
+        ),
+    );
+    assert_eq!(closed["ok"], true, "{closed}");
+    assert_eq!(closed["output"]["notice"]["status"], "closed");
+    assert_eq!(
+        closed["output"]["notice"]["closed"]["by"]["task_id"],
+        mandate
+    );
+    assert_eq!(
+        closed["output"]["notice"]["closed"]["reason"],
+        "blocker cleared"
+    );
+}
+
 /// The record the step runner builds for a brokered run of `activity`.
 #[cfg(unix)]
 fn broker_run(
