@@ -1,0 +1,177 @@
+---
+type: design
+status: Draft
+summary: "Spec: Press binding — a write to an operator dashboard needs a token that an enrolled browser holds and no sandboxed run can read"
+last_validated: 2026-12-10
+tags: [operator-act, remote-access, security]
+---
+
+# Spec: Press Binding
+
+Draft, for the operator's approval. Nothing is built. It settles the prerequisite named in
+[the acts design §11](../2_design.md#11-concerns--honest-limitations), which holds stage 4
+(`free_form`) until a dashboard press is bound to the operator.
+
+A write to a dashboard started with `--operator` is accepted only from a browser the operator
+enrolled, or from another host's dashboard over the private forward socket. Enrolling takes no
+step on the machine where the server opens the browser, and one step, once, for any other
+browser. A press stays one press.
+
+## Why This Exists
+
+The operator session is one flag set at server start (`set_operator_session`,
+`crates/orbit-web/src/serve.rs`; `operator`, `crates/orbit-web/src/state/dashboard/state.rs`).
+Every request the server admits then holds operator capability. The origin guard admits any
+local process: its own comment says a loopback Host is not authentication, and that a local
+process can forge the Tailscale identity header (`require_localhost_origin`,
+`crates/orbit-web/src/api/origin.rs`).
+
+The caller that matters is a sandboxed run on the same host.
+
+| Fact | Anchor |
+|---|---|
+| A Linux worker's sandbox shares the host's network, so it reaches the loopback port | `--share-net`, `base_namespace_args`, `crates/orbit-exec/src/linux_sandbox/argv.rs` |
+| A macOS worker's profile allows the network | `(allow network*)`, `crates/orbit-exec/tests/sandbox_profile_goldens/macos/leaf_worker.sbpl` |
+| A Linux worker can read the host's config, which names the trusted host and login to forge | `--ro-bind / /`, the same function |
+
+Today such a run can answer triage and change settings as the operator. With `free_form` it
+could approve a command line that then runs outside its own sandbox. That is a sandbox
+escape, and it is the one thing this spec exists to stop.
+
+An earlier build had this mechanism: a browser-session credential that confined agents could
+not read ([ORB-18488]), added ahead of a dashboard terminal and removed in a configuration
+reduction ([ORB-22808]). The record of that choice, "no per-launch request credential"
+([operations-as-data decisions](../../operations-as-data/4_decisions.md#the-dashboard-takes-operator-authority-from-its-session-only)),
+was made when a forged press reached nothing outside the sandbox ([ORB-23047]). This spec
+replaces that point. Every sandbox still hides the directory that build used (`WEB_SESSION_DIRECTORY`,
+`crates/orbit-exec/src/credential_paths.rs`).
+
+## How the operator reaches a dashboard today
+
+Read from the two running hosts on 2026-12-10.
+
+| Path | What it is |
+|---|---|
+| Laptop | `orbit web serve --operator --global` started in a terminal, a browser on `127.0.0.1` |
+| Server host | A long-running `orbit web serve --no-open --operator`, with `machine.web.trusted_hosts` and `trusted_logins` set, so a phone or laptop browser reaches it by its Tailscale Serve name |
+| Another host through this one | `/api/on/<host>/...`. A write travels over SSH to the remote's owner-only Unix socket (`send_forwarded`, `crates/orbit-web/src/api/forward.rs`; `OwnerListener`, `crates/orbit-web/src/forward_socket.rs`) |
+| `orbit web connect` | A browser here, through an SSH local forward, on the remote's own server |
+| Desktop app | Its own `orbit web serve`, shown in the app's window (`desktop/src/sidecar.rs`) |
+
+## The rule
+
+On a server started with `--operator`, a request with an unsafe method is refused unless it
+carries a valid press token or arrived on the forward socket. One gate, beside the origin
+guard, in front of every route. Two routes are outside it: the ticket exchange below, and the
+lease intake socket, which is its own listener.
+
+A refused request gets a typed 403 that names the remedy, `orbit web open`. Reads are
+unchanged. A server without `--operator` is unchanged.
+
+| Term | Meaning |
+|---|---|
+| **Press key** | 32 random bytes for each host, in `~/.orbit/run/press.key`, mode 0600 in a 0700 directory, written the first time a server starts with `--operator`. It survives restarts and updates |
+| **Press token** | What an enrolled browser holds: a random id and its keyed hash under the press key. The server checks it with no stored session, so a restart or a binary update signs nobody out |
+| **Ticket** | A code good for one exchange within five minutes, carried in a URL fragment. The page trades it at `POST /api/session` for a token and removes it from the address bar |
+
+The browser keeps the token in `localStorage` and sends it in a request header. It is not a
+cookie: a browser sends a loopback cookie to every port on that host name, so a dev server a
+run started would receive it when the operator opened that page. Storage is separated by
+port. A plugin page cannot read it, because its frame has an opaque origin
+(`crates/orbit-web/assets/dashboard/js/plugin-page.js`).
+
+A token does not expire. `orbit web open --reset` replaces the press key, which ends every
+token on that host.
+
+## Enrolling a browser
+
+| Path | What happens | Added step |
+|---|---|---|
+| Laptop, the server opens the browser | It opens a ticket URL. The launcher is given a private file that redirects to it, so the ticket is not in a process's arguments. A tab opened before a restart keeps its token | None |
+| `orbit web connect` | Connect fetches a ticket over `ssh <host> orbit web open --no-open` and opens that URL, as it did before the removal | None |
+| A browser the server did not open | `orbit web open` on that host prints or opens a ticket URL. `--host <name>` writes it for a trusted host name | One command, once for each browser |
+| A phone | An enrolled dashboard shows "Add a browser": the ticket URL for the trusted host name, as text and as a code to scan. From the laptop this goes through the forward to the server host | One scan, once |
+| Desktop app | The app loads the ticket URL its own server gives it | None |
+
+A second tab or a background tab of an enrolled browser needs nothing: the token is shared
+within one browser profile and origin. A private window or another profile enrols once.
+
+## What a forwarded press carries
+
+No token crosses hosts.
+
+1. The serving dashboard checks the press token, then its own `host.forward` gate, as today.
+2. The write travels over the SSH stream-local forward to the remote's forward socket. The
+   remote already marks such a request (`AuthenticatedForward`,
+   `crates/orbit-web/src/api/write_caller.rs`) and takes its attribution from the forwarded
+   session header. With this spec that mark also passes the gate.
+3. A write is never sent over the TCP forward. Today `send_forwarded` falls back to it when
+   the remote has no forward socket. The remote would now refuse it, so the serving side
+   refuses first and names the cause.
+4. The forward socket's directory moves from `/tmp` into `~/.orbit/run`, and the macOS mask
+   for that directory also denies a Unix-socket connection. A Linux sandbox already hides
+   `/tmp`. A macOS worker's profile does not.
+
+Without the forward socket, reads still work on every path. Writes need a remote on a build
+with this spec, started with `--operator`.
+
+## What it stops and what it leaves open
+
+| Caller | Outcome |
+|---|---|
+| A sandboxed run on the same host, over loopback, with or without a forged Tailscale header | Stopped. It can read neither the press key nor the browser profiles on the mask list |
+| Another OS user on the host | Stopped |
+| Another site open in the operator's browser | Stopped today by the origin guard, and still |
+| An unconfined process running as the operator's OS user, such as a desktop agent session | Not stopped, and cannot be. It can read the key, drive the browser, or run the line itself |
+| A session that sets the operator override on the command line | Not stopped. The command line resolves the override before it looks for a terminal (`resolve_grants`, `crates/orbit-common/src/governance/authorization/caller.rs`). A run that declares an agent envelope is resolved as an agent first, so the override is open only to a process that hides that it is one. The audit row marks every use |
+| A sandboxed run that writes the store file | Not stopped. A Linux worker's sandbox binds the host store read-write (`leaf_worker.txt`, `crates/orbit-exec/tests/sandbox_profile_goldens/linux/`), and script grants live in it (`script_grant`, `crates/orbit-store/src/driver/sqlite/host/schema/script_grant.rs`). If an act's approval is a row there, a run could write one without any press. The remedy is a seal on the approval made with the press key and checked by whatever runs the act. It is not designed here |
+| Script running in the dashboard's own page | Not stopped. It could press before this spec and it can after |
+
+Against a caller running as the same user with no sandbox, this stays an accident guard in
+the sense of STD-05 §R5. Against a sandboxed run it is a boundary, as long as the masks hold.
+
+## Alternatives rejected
+
+| Alternative | Why not |
+|---|---|
+| A sign-in or a touch in front of each press | It binds a person more strongly than anything here. The operator has called it heavier than needed: one press must run the line |
+| Keep the flag and close loopback to sandboxed runs | The agent CLIs need the network, and a rule for one port on one host is a new kind of sandbox rule on two platforms. It also leaves the forged Tailscale header |
+| A cookie, as the removed build used | Loopback cookies cross ports. See the rule above |
+| Trust the Tailscale login alone on the trusted path | A local process forges it. The origin guard says so |
+| A token for each press, signed by a publisher scoped to one act | The operator has called a scoped publisher heavier than needed. One operator on his own machines needs one key for each host |
+| Find the calling process from the socket and allow only a browser | Different on each platform, and a run can start a browser |
+
+## Build stages
+
+| # | Stage |
+|---|---|
+| 1 | Press key, ticket, token, the gate, `orbit web open`, the server's and connect's ticket URL, the typed refusal |
+| 2 | Forward: the socket in `~/.orbit/run`, the gate passed on that listener, no TCP write |
+| 3 | "Add a browser" for a phone; the desktop app |
+
+Stage 4 of the acts design waits for stages 1 and 2. Until stage 3, a phone reads and cannot
+press.
+
+## Not checked
+
+- Nothing was run. No forged request was sent to a live dashboard, and the claims about what
+  a sandboxed run reaches are read from the sandbox arguments and golden files.
+- Whether a macOS worker can connect to the forward socket in `/tmp` today.
+- Where an act's approval will be stored, and whether a sandboxed run can write it.
+- Whether a sandboxed run can drop its agent envelope and use the override against a store
+  it can write.
+- How the desktop app's server would hand the app a ticket URL.
+- Safari. Its profile is not on the mask list. macOS guards it from other apps by its own
+  rules, which were not read.
+- Whether Tailscale Serve can target a Unix socket, which would let the trusted path be
+  told apart from a local process.
+- The removed build's code was read at the commit that added it, not rebuilt.
+
+## Task References
+
+- [ORB-34922] — this spec.
+- [ORB-34865] — the acts design whose stage 4 waits on it.
+- [ORB-18488] — added the browser-session credential this spec brings back in a smaller form.
+- [ORB-22808] — removed it.
+- [ORB-23047] — recorded that the dashboard has no request credential.
+- [ORB-28627] — added the trusted Tailscale Serve host check.
