@@ -204,6 +204,8 @@ export default defineConfig({
               label: 'Deliver',
               items: [
                 { slug: 'how-to/continuous-delivery', label: 'Run a delivery window' },
+                { slug: 'how-to/recover-delivery', label: 'Recover a failed delivery' },
+                { slug: 'how-to/standing-drain', label: 'Keep a drain running' },
                 { slug: 'how-to/recurring-work', label: 'Schedule recurring work' },
                 { slug: 'how-to/attention', label: 'Find what needs attention' },
                 { slug: 'how-to/decision-channels', label: 'Decision channels' },

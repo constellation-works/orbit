@@ -10,7 +10,9 @@ the bundled `orbit-setup` and `orbit-orchestrate` skills.
 ## Deliver
 
 <ul class="orbit-index">
-  <li><a href="/how-to/continuous-delivery/"><span class="orbit-index-title">Run a delivery window</span><span class="orbit-index-desc">Prepare the backlog, drain it for a set time, retune or stop the drain, and recover failed runs.</span></a></li>
+  <li><a href="/how-to/continuous-delivery/"><span class="orbit-index-title">Run a delivery window</span><span class="orbit-index-desc">Prepare the backlog, drain it for a set time, retune or stop the drain, and clean up worktrees.</span></a></li>
+  <li><a href="/how-to/recover-delivery/"><span class="orbit-index-title">Recover a failed delivery</span><span class="orbit-index-desc">Find why a delivery failed, retry or requeue blocked tasks, and repair cancelled pull requests.</span></a></li>
+  <li><a href="/how-to/standing-drain/"><span class="orbit-index-title">Keep a drain running</span><span class="orbit-index-desc">Enable the standing-drain keeper, pause or resume drain intent, and clear an open crash breaker.</span></a></li>
   <li><a href="/how-to/recurring-work/"><span class="orbit-index-title">Schedule recurring work</span><span class="orbit-index-desc">Install the scheduler clock, turn on routines, and define auto-tasks that file chores.</span></a></li>
   <li><a href="/how-to/attention/"><span class="orbit-index-title">Find what needs attention</span><span class="orbit-index-desc">List what waits on you across workspaces and hosts.</span></a></li>
   <li><a href="/how-to/decision-channels/"><span class="orbit-index-title">Decision channels</span><span class="orbit-index-desc">Have held work ask you for a decision, and answer it.</span></a></li>
