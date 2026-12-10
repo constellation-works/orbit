@@ -127,6 +127,9 @@ pub(crate) trait TaskAutomationPort {
     /// batch attempt in this workspace.
     fn has_open_delivery_batch_attempt(&self, task_id: &str) -> Result<bool, OrbitError>;
 
+    /// Reason this task is an earlier, superseded delivery attempt, if any.
+    fn superseded_delivery_attempt(&self, task_id: &str) -> Result<Option<String>, OrbitError>;
+
     /// Whether `run_id` is the local Orbit run owning `task` for coverage
     /// evidence attribution.
     fn is_task_own_orbit_run(&self, task: &Task, run_id: Option<&str>) -> Result<bool, OrbitError>;

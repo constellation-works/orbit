@@ -131,6 +131,10 @@ impl TaskAutomationPort for TaskPort<'_> {
         super::actions::has_open_delivery_batch_attempt(self.0.stored(), task_id)
     }
 
+    fn superseded_delivery_attempt(&self, task_id: &str) -> Result<Option<String>, OrbitError> {
+        super::actions::superseded_delivery_attempt(self.0.stored(), task_id)
+    }
+
     fn is_task_own_orbit_run(&self, task: &Task, run_id: Option<&str>) -> Result<bool, OrbitError> {
         super::actions::is_task_own_orbit_run(self.0, task, run_id)
     }

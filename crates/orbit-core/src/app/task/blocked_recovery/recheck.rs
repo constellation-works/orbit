@@ -28,6 +28,7 @@ use serde::Serialize;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::TaskAutomationPort;
 use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::final_recovery::mechanical_bound;
@@ -50,6 +51,8 @@ pub enum RecheckKind {
     ChecksGreen,
     /// Its infrastructure block cleared.
     InfraCleared,
+    /// A newer delivery automation attempt replaced this task.
+    SupersededAutomationAttempt,
 }
 
 impl RecheckKind {
@@ -59,6 +62,7 @@ impl RecheckKind {
             Self::ExternalMerge => "external_merge",
             Self::ChecksGreen => "checks_green",
             Self::InfraCleared => "infra_cleared",
+            Self::SupersededAutomationAttempt => "superseded_automation_attempt",
         }
     }
 }
@@ -91,6 +95,24 @@ pub fn recheck_blocked_tasks(
         None,
     )?;
     for task in blocked {
+        if task.tags.iter().any(|tag| tag.starts_with("auto-task:")) {
+            let reason = crate::app::port::TaskAutomation(rt).superseded_delivery_attempt(&task.id);
+            let result = reason.and_then(|reason| match reason {
+                Some(why) => settle_superseded_attempt(rt.stored(), &task, why),
+                None => Ok(None),
+            });
+            match result {
+                Ok(Some(settlement)) => {
+                    settled.push(settlement);
+                    continue;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    warn_left_blocked(&task.id, "delivery supersession", &error);
+                    continue;
+                }
+            }
+        }
         match settle_external_merge_of(rt, &task.id) {
             Ok(Some(settlement)) => {
                 settled.push(settlement);
@@ -137,6 +159,46 @@ pub fn recheck_blocked_tasks(
         });
     }
     Ok(settled)
+}
+
+fn settle_superseded_attempt(
+    rt: &Stored,
+    task: &orbit_types::task::Task,
+    why: String,
+) -> Result<Option<BlockedRecheckSettlement>, OrbitError> {
+    let kind = RecheckKind::SupersededAutomationAttempt;
+    let mut settled = false;
+    rt.stores()
+        .tasks()
+        .with_task_write_lock(&task.id, &mut || {
+            let current = task::get_task(rt, &task.id)?;
+            if current.status != TaskStatus::Blocked || current.updated_at != task.updated_at {
+                return Ok(());
+            }
+            rt.stores().task_records().update(&task.id, StoreTaskUpdateParams {
+            actor: SYSTEM_ACTOR_LABEL.to_string(),
+            status: Some(TaskStatus::Archived),
+            status_note: Some(format!("blocked-task recheck: {why}")),
+            append_history: vec![recheck_entry(kind, &why)],
+            append_comments: vec![TaskComment {
+                actor: None, at: chrono::Utc::now(), by: SYSTEM_ACTOR_LABEL.to_string(),
+                message: format!(
+                    "blocked_task_recheck kind={}\nwhy: {why}\nThe superseded task was archived.",
+                    kind.as_str()
+                ),
+                operation_id: None,
+            }],
+            expected_status: Some(vec![TaskStatus::Blocked]),
+            ..Default::default()
+        })?;
+            settled = true;
+            Ok(())
+        })?;
+    Ok(settled.then(|| BlockedRecheckSettlement {
+        task_id: task.id.clone(),
+        kind,
+        why,
+    }))
 }
 
 fn settle_external_merge_of(

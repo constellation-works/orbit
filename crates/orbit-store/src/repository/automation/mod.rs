@@ -130,6 +130,31 @@ impl<Access> AutomationRepository<'_, Access> {
             .collect()
     }
 
+    /// Page through all accepted receipts, newest first, using the last row as cursor.
+    pub fn receipts_page(
+        &self,
+        consumer: &str,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<AcceptedCoverage>, OrbitError> {
+        let (at, batch) = after.map_or((None, None), |(at, batch)| (Some(at), Some(batch)));
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT receipt_json FROM automation_coverage WHERE consumer=?1 AND \
+             (?2 IS NULL OR accepted_at < ?2 OR (accepted_at = ?2 AND batch_id < ?3)) \
+             ORDER BY accepted_at DESC,batch_id DESC LIMIT ?4",
+            )
+            .map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map(params![consumer, at, batch, limit.min(100)], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(sqlite_store_error)?;
+        rows.map(|row| decode(&row.map_err(sqlite_store_error)?))
+            .collect()
+    }
+
     pub fn waivers(&self, consumer: &str, limit: usize) -> Result<Vec<BatchWaiver>, OrbitError> {
         let mut stmt = self.conn
             .prepare(
