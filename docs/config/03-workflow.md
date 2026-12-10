@@ -120,7 +120,7 @@ crew_selection = "static"
 
 | Key | Default | What it does |
 |---|---|---|
-| `workflow.default_crew` | see [resolution](08-providers.md#resolution-precedence) | Crew for a task with no `crew`. Must name a defined crew. |
+| `workflow.default_crew` | see [resolution](08-providers.md#which-provider-and-crew-does-orbit-use) | Crew for a task with no `crew`. Must name a defined crew. |
 | `workflow.low_complexity_crews` | `[]` | Pool a crew-less `low` task draws from. Empty uses `default_crew`. See [pools](06-crews.md#automatic-crew-pools-by-complexity). |
 | `workflow.medium_complexity_crews` | `[]` | The same, for `medium`. |
 | `workflow.hard_complexity_crews` | `[]` | The same, for `hard`. |

@@ -54,14 +54,14 @@ provider = "antigravity"
 
 | Field | Required | What it sets |
 |---|---|---|
-| `provider` | Yes | `claude`, `codex`, `antigravity`, `gemini`, `grok`, `copilot` or `muse`. See [provider identity](08-providers.md#provider-identity-and-resolution) |
+| `provider` | Yes | `claude`, `codex`, `antigravity`, `gemini`, `grok`, `copilot` or `muse`. See [provider identity](08-providers.md#which-providers-can-i-name) |
 | `model` | Yes | The model ID passed to the provider CLI |
 | `enabled` | No | Default `true`. `false` keeps the crew defined and listed, but refuses to run it. See [Switch a crew off](#switch-a-crew-off) |
 | `effort` | No | Reasoning effort. Left out, the provider's default applies. See [Set how hard a crew reasons](#set-how-hard-a-crew-reasons) |
 | `description` | No | A summary. Trimmed; a blank one counts as absent |
 | `tags` | No | Labels for finding the crew. Trimmed, blanks dropped, sorted and deduplicated |
 | `env` | No | Variables only this crew's agents receive, on top of `execution.env.pass`, as `NAME` or `NAME=SOURCE`. Never overlays Orbit's task identity. Global config only. See [Give one crew its own account](#give-one-crew-its-own-account) |
-| `vision` | No | Default `true`. `false` opts a text-only model out of image input on an image-capable lane. See [executor image input](08-providers.md#executor-image-input-image_input) |
+| `vision` | No | Default `true`. `false` opts a text-only model out of image input on an image-capable lane. See [executor image input](08-providers.md#send-images-to-a-model) |
 | `kind` | No | `"agent"` by default, or `"human"` for a person's own work. See [Track work a person does](#track-work-a-person-does) |
 
 An activity is one step of a run, such as implementing or reviewing a task. It uses the
@@ -133,7 +133,7 @@ the crews the hold excludes. A [provider usage limit](#stop-sending-work-to-an-a
 removes limited crews from it.
 
 `orbit run ship` delivers the tasks you name. It resolves each task on its own, by the
-[resolution precedence](08-providers.md#resolution-precedence), so one ship can mix crews.
+[resolution precedence](08-providers.md#which-provider-and-crew-does-orbit-use), so one ship can mix crews.
 Each child run records its crew, shown as `resolved_crew` in `orbit run show`.
 
 A single child pipeline is stricter. If its tasks name different crews, or some name one
@@ -756,7 +756,7 @@ crew for such a crew, and on the provider alone for the rest:
 - [usage-limit readings](#stop-sending-work-to-an-account-near-its-limit);
 - [provider failure holds](07-crew-recovery.md#provider-failure-holds), and host holds
   of the task-pilot routine;
-- pull-drain [authentication exclusions and probes](08-providers.md#executor-authentication-recovery-probes);
+- pull-drain [authentication exclusions and probes](08-providers.md#re-admit-a-provider-after-an-authentication-failure);
 - `--allow-crew`;
 - `provider_limit_budgets` and `provider_limit_overrides`.
 
@@ -825,7 +825,7 @@ separately, and never assumed to supply the web service.
 ### Where the overlay applies
 
 The overlay applies to implementer, reviewer and recovery agents. It also applies to a
-pull drain's [authentication probe](08-providers.md#executor-authentication-recovery-probes)
+pull drain's [authentication probe](08-providers.md#re-admit-a-provider-after-an-authentication-failure)
 for that crew.
 
 A detached worker receives each source variable by name, through a name-only
@@ -1445,7 +1445,7 @@ task does. The recorded draw says so.
 The task pilot and escalation triage inspect pinned source with a CLI's own native
 file-read and command tools. So their draws keep only crews whose provider has a CLI
 runtime, and whose executor declares
-[`inspection_args`](08-providers.md#executor-inspection-tools-inspection_args).
+[`inspection_args`](08-providers.md#let-a-pilot-inspect-source).
 
 A pool with no such member passes to the next tier up, then to `workflow.default_crew`.
 When that cannot inspect either, the activity fails with `inspection_crew_unavailable`,

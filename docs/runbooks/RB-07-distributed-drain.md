@@ -1397,7 +1397,7 @@ The drain is an ordinary durable run of `workspace_pull_pipeline`:
   restart/resume; a later auth failure starts a new delay. Only active auth
   exclusions are probed while the drain is admitting. Claude ships a minimal
   Haiku probe; other providers currently need a new drain after re-login.
-  See [executor authentication recovery probes](../config/08-providers.md#executor-authentication-recovery-probes)
+  See [executor authentication recovery probes](../config/08-providers.md#re-admit-a-provider-after-an-authentication-failure)
   for the declaration and credential-route details. Missing launchers,
   refusal, crew and host exclusions retain their existing behavior.
 - When a capacity backoff holds the owner's review crew, the drain requests
