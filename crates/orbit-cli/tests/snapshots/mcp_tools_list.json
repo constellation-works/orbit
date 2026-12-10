@@ -48,7 +48,8 @@
               "drain_breaker_open",
               "held_ready",
               "provider_limit_wait",
-              "final_recovery_wait"
+              "final_recovery_wait",
+              "parked_lock"
             ]
           },
           "description": "Include kinds."
@@ -78,7 +79,8 @@
               "drain_breaker_open",
               "held_ready",
               "provider_limit_wait",
-              "final_recovery_wait"
+              "final_recovery_wait",
+              "parked_lock"
             ]
           },
           "description": "Exclude kinds."

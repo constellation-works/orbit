@@ -2,6 +2,7 @@
 //! an `orbit.attention` query untouched and be reported as degraded, while
 //! an ordinary operational metadata read still recovers it.
 
+mod parked_lock;
 mod stalled_review;
 
 use chrono::{Duration, SecondsFormat, Utc};

@@ -8,7 +8,7 @@
 `run_stuck`, `claim_stale`, `delivery_stale_base`, `ci_red`, `friction_untriaged`,
 `final_recovery_wait`,
 `host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
-`drain_breaker_open`, `held_ready` and `provider_limit_wait`.
+`drain_breaker_open`, `held_ready`, `provider_limit_wait` and `parked_lock`.
 
 For `run_stuck`, `detail.owner_liveness` is `alive`, `stopped`, or `unknown`; `unknown` means the owner cannot be judged, not that it is alive or dead. `current_step_source` identifies a `step_row`, `audit`, or `none`; see [runtime kinds](attention-kinds.md#runtime-kinds).
 

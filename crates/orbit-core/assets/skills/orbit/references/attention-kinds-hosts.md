@@ -46,6 +46,28 @@ With a hold recorded the item is low and stays low however old it is; `reason` i
 
 `next` is `orbit.task.update` with `hold: {}`, which releases the hold and removes the tag. `also` offers `orbit run ship <id>` (runs the task once and keeps the hold) and `orbit.task.show`; with no hold recorded it also offers `orbit.task.update` with a `hold`, whose `needs` are `reason` and `until`. Attention never writes either text. To see only unexplained holds, read `--kind held_ready --severity medium`. A replica degrades it like the other task-level kinds.
 
+## Parked locks
+
+`parked_lock` names a task that holds footprint locks while nobody moves it and keeps an otherwise
+eligible task out of every drain. The holder is in `review`, or `in-progress` and tagged `no-drain`
+(which no drain admits or supervises), and has been in that state for two hours.
+
+A blocked task is a
+`backlog` task whose dependencies are `done`, that is not tagged `no-drain` or on a human crew,
+whose `not_before` has passed, and whose footprint overlaps the holder's at a point
+`workflow.lock_modes` does not share: the overlap admission defers as `conflict_deferred`. It is
+derived only on the workspace owner.
+
+One item per holder: `task` is the holder, `since` is when it entered its state, and `reason` names
+the state and the blocked tasks. `detail` carries `parked_as` (`review`, `review, no-drain` or
+`in-progress, no-drain`), `parked_since`, `blocked` (up to 20 task ids) and `blocked_count`. It is
+medium and rises with age. It clears when the holder leaves the state, releases its lock or no task
+it blocks remains eligible.
+
+`next` is `orbit.task.show` on the holder, with `orbit run readiness` as the follow-up. Attention
+never moves the holder: finishing its review or returning it to `backlog` is the owner's call. A
+replica degrades it like the other task-level kinds.
+
 ## Provider-limit waits
 
 `provider_limit_wait` lists a `backlog` task that no live executor takes because

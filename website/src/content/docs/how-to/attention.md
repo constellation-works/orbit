@@ -31,7 +31,9 @@ low when the hold states a reason, medium and rising with age when it does
 not), and `provider_limit_wait` (a backlog task that has been ready for at
 least an hour, for which current provider limits prevent every eligible
 executor from taking it, and whose earliest usable reset is more than an hour
-away), and `final_recovery_wait` (a backlog task held after final recovery
+away), `parked_lock` (a task parked in review, or in progress under `no-drain`, for two hours
+whose footprint locks keep an eligible backlog task out of every drain; it names
+the holder and the tasks it blocks), and `final_recovery_wait` (a backlog task held after final recovery
 while waiting for a dependency to finish, required base checks to pass, or a
 provider hold or live gating usage limit to clear — a hold lifts when the
 outage ends, whereas a live usage limit clears on reset or a below-limit
