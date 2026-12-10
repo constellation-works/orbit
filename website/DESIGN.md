@@ -127,6 +127,9 @@ Documentation pages use Starlight's three columns: sidebar, a content column of 
   (`documentation-tables`) and `plugins/inline-code.mjs`.
 - No page scrolls sideways at 375px or 1440px. A wide table or code block scrolls inside
   its own box.
+- On screens 50rem and wider a screenshot is at most 80% of the viewport tall. A tall
+  capture gives up width, so its text stays near body size; narrower screens keep the full
+  content width.
 - Below 50rem the homepage shows a Menu disclosure (`HomeMenu.astro`) for the section links
   and theme; documentation pages keep Starlight's sidebar menu.
 - The footer is one line: the licence and telemetry statement, and links to GitHub,
