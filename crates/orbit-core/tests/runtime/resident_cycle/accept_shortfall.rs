@@ -8,7 +8,7 @@ use orbit_core::app::task;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     SHORTFALL_ACCEPTED_EVENT, ShortfallAcceptedNote, UNMET_CRITERIA_HELD_EVENT,
-    UNMET_CRITERIA_REPORTED_EVENT,
+    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
 };
 
 use super::landing::{
@@ -266,6 +266,39 @@ fn a_cycle_without_the_right_cannot_complete_a_held_task() {
     .expect_err("only a resident cycle accepts a shortfall");
     assert!(error.contains("`accept_shortfall`"), "{error}");
     assert_eq!(status(&fx, &task), TaskStatus::Review);
+}
+
+#[test]
+fn a_cycle_with_merge_completes_a_task_whose_criteria_the_pipeline_recorded_met() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::accept_shortfall::a_cycle_with_merge_completes_a_task_whose_criteria_the_pipeline_recorded_met",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let forge = Arc::new(LandingForge::default());
+    let (_, run) = live_cycle(&mut fx, &forge, &["merge"]);
+    let task = held_task(&fx, &[(1, "partial"), (2, "partial")], &[], true);
+    let met = |criterion: usize| {
+        json!({"run_id": REPORT_RUN, "criteria": [{
+            "criterion": criterion, "owed_to": "required_checks", "evidence": "checks passed",
+        }]})
+        .to_string()
+    };
+
+    // One criterion is still unrecorded: moving to done is refused.
+    fx.append_history(&task, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, met(1));
+    assert_refused(
+        fx.as_cycle_agent(&run, || mark_done(&fx, &task)),
+        "criterion 2 partial",
+    );
+    assert_eq!(status(&fx, &task), TaskStatus::Review);
+
+    // Every reported criterion is recorded met: nothing is waived.
+    fx.append_history(&task, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, met(2));
+    fx.as_cycle_agent(&run, || mark_done(&fx, &task))
+        .expect("nothing remains unmet");
+    assert_eq!(status(&fx, &task), TaskStatus::Done);
 }
 
 #[test]
