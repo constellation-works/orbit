@@ -445,6 +445,9 @@ impl Outcome {
             },
         });
         if !rework_supported || !arrivals_supported || cut.is_some() {
+            // Filing lag is a regression figure, so it is withheld with the
+            // others: absent evidence is unknown, not a measured zero.
+            result["wait_hours"]["regression_detection"] = json!({"p50": null, "p90": null});
             if cut.is_none() {
                 let mut baseline = result.clone();
                 if let Some(object) = baseline.as_object_mut() {
@@ -779,6 +782,14 @@ pub(super) fn simulate_backlog_forecast(
                 run.truncated = true;
                 run.waits = None;
                 run.drained = None;
+                // The capped bundle set is partial, so every schedule sample
+                // it shaped is withheld, as the scheduler withholds its own
+                // truncated runs.
+                run.critical_path = None;
+                run.critical_path_unfiled = None;
+                run.detection_wait = None;
+                run.parallelism = None;
+                run.return_wait = None;
                 run.rework = Draw::MISSING;
                 run.arrivals = Draw::MISSING;
             }

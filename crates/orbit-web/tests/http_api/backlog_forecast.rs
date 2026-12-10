@@ -1608,7 +1608,7 @@ fn arrivals_without_regression_followups_preserve_timestamps_in_both_critical_pa
             let forecast = &on["forecast"];
             assert_eq!(
                 forecast["wait_hours"]["regression_detection"],
-                json!({"p50": 0.0, "p90": 0.0}),
+                json!({"p50": null, "p90": null}),
                 "{forecast}"
             );
             for rank in ["p50", "p90"] {
@@ -1632,7 +1632,7 @@ fn arrivals_without_regression_followups_preserve_timestamps_in_both_critical_pa
             );
             assert_eq!(
                 baseline["wait_hours"]["regression_detection"],
-                json!({"p50": 0.0, "p90": 0.0}),
+                json!({"p50": null, "p90": null}),
                 "{baseline}"
             );
         },
