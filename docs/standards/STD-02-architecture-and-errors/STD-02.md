@@ -87,7 +87,7 @@ These rules bind new and changed code. An existing signature or name is brought 
 
 **Adopting v7.** R43's gate binds a new project from its first commit. An existing project adds the gate in the change that re-pins it to v7 or later and completes its map there; until then the missing gate is a deviation (below).
 
-Out of scope, and optional for adopters: Orbit's per-crate stability tiers (`[package.metadata.orbit] stability`, `codebases/orbit/scripts/check-stability.sh`) and its product-identity marker (`codebases/orbit/ARCHITECTURE.md#product-identity`) are Orbit-specific mechanisms. A repo with external crate consumers can adopt a stability marker; nothing here requires it. Concurrency, async, locking, bounded channels and subprocess safety are STD-03.
+Out of scope, and optional for adopters: Orbit's per-crate stability tiers (`[package.metadata.orbit] stability`, `codebases/orbit/scripts/architecture/check-stability.sh`) and its product-identity marker (`codebases/orbit/ARCHITECTURE.md#product-identity`) are Orbit-specific mechanisms. A repo with external crate consumers can adopt a stability marker; nothing here requires it. Concurrency, async, locking, bounded channels and subprocess safety are STD-03.
 
 ## Deviations
 

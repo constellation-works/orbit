@@ -3,7 +3,9 @@
 Why each rule in the [`rust`](rules.md) subgroup of [STD-12](../STD-12.md) exists, tied to the incident behind it where there was one.
 
 - **R11 (rustfmt at width 100).** 100 is rustfmt's default and Google's Rust style guide's width, so most Rust code already meets it. Only stable options, because CI builds on the stable toolchain and stable rustfmt ignores an unstable option with a warning.
-- **R12 (blank-line script).** `blank_lines_lower_bound` would do it, but on rustfmt 1.9.0-stable it warns "unstable features are only available in nightly channel" and is ignored (scribe standard-49).
+- **R12 (blank-line script).** `blank_lines_lower_bound` would do it, but on rustfmt 1.9.0-stable it warns "unstable features are only available in nightly channel" and is ignored (scribe standard-49) (ORB-34460, ORB-34724).
+
+The test-module exception: in a file that is only `mod` declarations, rustfmt sorts one contiguous run, so a trailing `#[cfg(test)] mod tests;` moved into alphabetical place and broke R20 unless a blank line separated it, and that blank line failed R12. No layout passed R12, R20 and rustfmt together until the test module stood outside the run (ORB-34460, confirmed on four Orbit files; ORB-34724).
 
 From version 10 a blank line inside a run of `mod x;` declarations fails. Version 5 allowed either form, so a file with a blank line after every `mod` and a file with none both passed, and the two styles stayed side by side: Orbit held 726 blank-separated pairs in 162 of its 706 files that declare modules (measured 2026-12-09 at b229dc4daf) (scribe standard-49).
 

@@ -7,12 +7,12 @@ Each gate below is real and can be adopted. "Orbit:" says whether Orbit enforces
 | Rule | Gate |
 |---|---|
 | R1 | review-only. In Rust, put end-to-end tests in crate-root `tests/` against the built binary (STD-02 §R20). |
-| R2 | Before/after run: extract the base revision into its own directory (`git archive <base> \| tar -x -C <dir>`), or use a separate `git worktree`. Add only the new test, and record its failing run. Orbit: `scripts/cross-revision-check.sh`, and the review gate refuses a negative control recorded as `ExpectedFailure` that passed (`judgement.rs`). |
+| R2 | Before/after run: extract the base revision into its own directory (`git archive <base> \| tar -x -C <dir>`), or use a separate `git worktree`. Add only the new test, and record its failing run. Orbit: `scripts/dev/cross-revision-check.sh`, and the review gate refuses a negative control recorded as `ExpectedFailure` that passed (`judgement.rs`). |
 | R3 | review-only. A diff that deletes or relaxes an assertion or guard must say why the guard was wrong. |
 | R4 | review-only. The widened check's negative tests appear in the validation record as run and failing where they should. |
 | R5 | review-only (as STD-02 §R21). An optional CI grep can flag `include_str!` plus `.contains(`, or reads of source files in tests, against an allow-list of named structural guards. Orbit: no such grep. |
 | R23 | review-only. Optionally report each crate's count of unit tests (tests below the public boundary) in metrics, so that growth is visible. This is not a gate. Orbit: the agent guide (`AGENTS.md#Code`) and `docs/design-patterns/test_strategy.md`. |
-| R24 | review-only. A PR that regenerates goldens explains each diff. Orbit: `make goldens UPDATE=1` regenerates and `scripts/check-goldens.sh` detects drift. Whether the explanation is there is review-only. |
+| R24 | review-only. A PR that regenerates goldens explains each diff. Orbit: `make goldens UPDATE=1` regenerates and `scripts/test-guards/check-goldens.sh` detects drift. Whether the explanation is there is review-only. |
 | R25 | review-only. A deletion PR names the boundary test that replaces each retired guard. Orbit: the retirement tasks ORB-13826 to ORB-13835 embed per-crate keep lists. |
 | R6 | nextest `[test-groups]` with `max-threads = 1` for every module that mutates or reads the mutated state (Orbit: `stateful-runtime`). nextest's process-per-test model bounds the blast radius. Python: pytest `monkeypatch` plus `env=` on child processes. Readers left outside the group: review-only. |
 | R7 | review-only. Optionally run the suite with no network (`unshare -rn`, or a CI job with networking disabled). Fixtures set `GIT_CEILING_DIRECTORIES` to their temp root. Orbit: no network-off job. |
@@ -25,7 +25,7 @@ Each gate below is real and can be adopted. "Orbit:" says whether Orbit enforces
 | R14 | Rust: `cargo test --doc` (Orbit: in `ci-guardrails.sh`). A link checker for relative doc links (Orbit: `check-crate-agent-guides.sh`; polaris: `scripts/check-links.sh`). Documented CLI command lines can be parsed through the real argument parser in a test. Orbit: no general extraction of documented commands. Otherwise review-only. |
 | R15 | `set -o pipefail`, or capture `$?` from a redirect before any `tail`/`head`. A structured validation record whose outcomes are `passed`/`failed`/`denied`/`not_run`. Orbit: the review gate's `ValidationOutcome` and contradiction check. Otherwise review-only. |
 | R16 | A handoff or PR template with a commands-and-outcomes section. Orbit: review reports carry each validation command with its `ValidationOutcome`. Otherwise review-only. |
-| R17 | review-only. Orbit: `scripts/cross-revision-check.sh` runs one command on the base and the candidate. |
+| R17 | review-only. Orbit: `scripts/dev/cross-revision-check.sh` runs one command on the base and the candidate. |
 | R18 | review-only. Orbit's pipeline requires covering evidence (`already-landed.json` with validation logs) before it accepts an already-landed claim. |
 | R19 | review-only |
 | R20 | review-only. Where the store supports it, an idempotency key makes a repeated write safe. |

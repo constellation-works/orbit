@@ -27,5 +27,5 @@ Paths are relative to `codebases/orbit/`.
 - R21 — `crates/orbit-runtime/src/host/plugin/host.rs#digest_mismatch_diagnostic`; `crates/orbit-tools/src/plugin/loader/load.rs` (`manifest_digest` computed from the bytes read); `docs/design/plugins/1_overview.md`.
 - R22 — `crates/orbit-runtime/src/host/plugin/host.rs` (module doc: a colliding namespace is registered inactive); `crates/orbit-runtime/src/host/plugin/discovery.rs#host_plugin_registry`.
 - R23 — `.github/workflows/ci.yml` (actions pinned by SHA; `CARGO_DENY_LINUX_SHA256` checked with `sha256sum -c`); `deny.toml#[sources]`; `crates/orbit-common/src/security/release.rs#verify_checksum_signature`.
-- R24 — `.github/dependabot.yml`; `crates/orbit-web/assets/dashboard/vendor/VENDOR.md`, `crates/orbit-web/assets/dashboard/vendor/vendor-manifest.json` and `scripts/check-dashboard-vendor.py`; `deny.toml#[advisories]`.
+- R24 — `.github/dependabot.yml`; `crates/orbit-web/assets/dashboard/vendor/VENDOR.md`, `crates/orbit-web/assets/dashboard/vendor/vendor-manifest.json` and `scripts/dashboard/check-dashboard-vendor.py`; `deny.toml#[advisories]`.
 - R25 — `crates/orbit-tools/src/plugin/callback/storage.rs#random_token` (`getrandom::fill`).

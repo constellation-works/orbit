@@ -37,3 +37,4 @@ Version history of [STD-01](STD-01.md). Adopting repos pin the `version:` in its
   - Sources: ORB-13088 (candidate disposition), ORB-13117 (template-author feedback), ORB-13118 (skill-author feedback).
 - **v1 (2026-09-26):** initial publication, R1–R25.
 - **Editorial (2026-11-23, version unchanged):** the frontmatter drops `status`, which nothing read (ORB-27289).
+- **Editorial (2026-12-09, version unchanged):** the Orbit-instance cells and exemplar pointers cite Orbit's `check-terminal-state-guard.sh` and `check-goldens.sh` (and `ci-guardrails.sh`) at the folders they have had since orbit#13718 (7b5cdf5dcd). No rule changed (ORB-34370).

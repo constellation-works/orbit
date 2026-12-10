@@ -2,6 +2,9 @@
 
 Version history of [STD-04](STD-04.md). Adopting repos pin the `version:` in its frontmatter as `STD-04@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **Editorial (2026-12-09, version unchanged):** R17 gate cell cites Orbit's scripts at their folders since orbit#13718 (7b5cdf5dcd); no rule changed (ORB-34370).
+- **Editorial (2026-12-09, version unchanged):** R24 gate cell cites Orbit's scripts at their folders since orbit#13718 (7b5cdf5dcd); no rule changed (ORB-34370).
+- **Editorial (2026-12-09, version unchanged):** R2 gate cell cites Orbit's scripts at their folders since orbit#13718 (7b5cdf5dcd); no rule changed (ORB-34370).
 - **v3 (2026-12-08):** Added R26 to R30 under Performance work from STD-15 v1 (canon-structure step 8, ORB-33295; owner approved). The five rules now bind all 12 adopters of STD-04. R26 moved verbatim from STD-15 §R3 (ORB-31416, ORB-31442).
   - R27 (performance claim provenance and noise control) moved verbatim from STD-15 §R4 (ORB-31171, ORB-31442).
   - R28 (measurement fixture plan and cleanup) moved verbatim from STD-15 §R6 (ORB-31442, ORB-31416).
@@ -17,3 +20,4 @@ Version history of [STD-04](STD-04.md). Adopting repos pin the `version:` in its
 - v1 (2026-09-26): initial, sources ORB-13088.
 - **Editorial (2026-11-23, version unchanged):** the frontmatter drops `status`, which nothing read (ORB-27289).
 - **Editorial (2026-11-29, version unchanged):** lines that named the owner by name now say "the owner", so the canon names no person now that it is vendored into public repositories (canon design §14 step 8; chief, g-9, under canon-wording, ORB-30750).
+- **Editorial (2026-12-09, version unchanged):** exemplar pointers and the known-deviation note cite Orbit's scripts at their folders since orbit#13718 (7b5cdf5dcd), and the link to the Rust test-layout rules (§R19 to §R21) points at STD-02's Rust rules page, where they have lived since the format-2 split. No rule changed (ORB-34370).

@@ -15,3 +15,6 @@ Version history of [STD-11](STD-11.md). Adopting repos pin the `version:` in its
   - adds R27: every sentence of a context file carries an instruction; no hedges, announcements, repeats or closing summaries (scribe standard-37) (ORB-30413, ORB-30414, ORB-30415).
   - adds R28: a change may shorten or reword a context file without changing behaviour, as an exception to R18, keeping every rule, command, identifier, anchor and routing target and listing each removed sentence (scribe standard-37) (ORB-30413, ORB-30414, ORB-30415).
 - **v6 (2026-11-29):** R27: a sentence stays whole; a trim never drops the articles, verbs and connectives that make a rule readable (scribe standard-38) (ORB-30414).
+- **Editorial (2026-12-09, version unchanged):** R2 gate cell cites Orbit's scripts at their folders since orbit#13718 (7b5cdf5dcd); no rule changed (ORB-34370).
+- **Editorial (2026-12-09, version unchanged):** R17 gate cell cites Orbit's scripts at their folders since orbit#13718 (7b5cdf5dcd); no rule changed (ORB-34370).
+- **Editorial (2026-12-09, version unchanged):** the R2 and R17 exemplars cite Orbit's `sync-plugin-skills.sh`, `check-doc-links.py` and `ci-guardrails.sh` at their folders since orbit#13718 (7b5cdf5dcd), and the cited `ci-guardrails.sh` line is current. No rule changed (ORB-34370).

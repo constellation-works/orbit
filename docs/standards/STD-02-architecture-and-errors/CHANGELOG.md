@@ -44,3 +44,4 @@ Version history of [STD-02](STD-02.md). Adopting repos pin the `version:` in its
 - **1** (2026-09-26). First publication: R1–R23.
 - **Editorial (2026-11-23, version unchanged):** the frontmatter drops `status`, which nothing read (ORB-27289).
 - **Editorial (2026-11-29, version unchanged):** lines that named the owner by name now say "the owner", so the canon names no person now that it is vendored into public repositories (canon design §14 step 8; chief, g-9, under canon-wording, ORB-30750).
+- **Editorial (2026-12-09, version unchanged):** exemplar pointers and Orbit citations in the Rust checks and the out-of-scope note name Orbit's `check-dependency-direction.sh`, `check-error-translation.sh`, `check-orphan-modules.sh`, `check-stability.sh`, `cargo-deny.sh` and `ci-guardrails.sh` at their folders since orbit#13718 (7b5cdf5dcd); line ranges into the 3,275-line dependency-direction script became the names of what they pointed at. No rule changed (ORB-34370).
