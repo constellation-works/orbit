@@ -1,43 +1,126 @@
 ---
 type: context
-summary: "Task tags that change how a task is delivered, reviewed or piloted."
+summary: "Task tags that change delivery, review and the task pilot: light delivery, review-skip tags, per-tag instructions, pilot notes and the no-drain hold."
+reader: "an operator or maintainer who tunes how Orbit delivers, reviews and pilots tagged tasks"
+question: "what can I set, and what does each key do?"
 created_date: 2026-11-27
 ---
 
 # Workflow tags
 
-Task tags that change how a task is delivered, reviewed or piloted.
+This page lists the task tags that change how Orbit delivers, reviews or pilots a task, and the `[workflow]` settings behind them. It is for an operator who wants a tag to do something specific.
 
-## Light delivery: `skip-review` and `skip-validation`
+A tag is a label on a task. Most tags only label. The ones below also change what Orbit does.
 
-A candidate containing a task tagged `security-state-review` requires a
-passing review before landing. It keeps the captured pre-landing layer if
-one is enabled. An owner PR delivery with review off uses before-landing
-review. Review skip tags do not waive this requirement. Local-only delivery
-and claims without a captured review layer hold these candidates. Agent
-updates cannot remove the tag.
+**On this page**
 
-Two task tags let a documentation or CI change land on the hosted pull-request checks alone. Only filing a task or an operator update sets them. An agent's update, including the implementer's own during its run, is refused when it adds either one. A session crew (`ORBIT_AGENT_*` or the MCP `--orchestrator` crew), CLI `--model`, or an unadvertised tool `model` key on an update counts as that agent, including when the server process has no agent environment. MCP tool schemas do not advertise `model`. Removing a tag is always allowed.
+- [Which tag do I want?](#which-tag-do-i-want)
+- [Skip review or validation for a docs-only task](#skip-review-or-validation-for-a-docs-only-task)
+- [Skip review for a tag you define](#skip-review-for-a-tag-you-define)
+- [Give tagged tasks extra instructions](#give-tagged-tasks-extra-instructions)
+- [Give the task pilot a note](#give-the-task-pilot-a-note)
+- [Keep a task out of drains](#keep-a-task-out-of-drains)
 
-- `skip-review`: skips before-PR review (`review.timing = before_pr`), before-landing review (`review.timing = before_landing`, `review.before_landing_hosts`), and after-landing delivery-code-review sampling unless a task requires `security-state-review`.
-- `skip-validation`: no local validation. The implementer runs no AGENTS.md gates and no required or final validation commands. Its task context carries no `final_validation_commands`, and its `light_delivery` field names the tags and the allow-list. Orbit's shipped tag instruction says so. Required validation (`candidate_validate`, and `claim_validate` on a claimed leaf) records `skipped_light_delivery`. A handoff without validation logs is accepted.
+## Which tag do I want?
 
-A tag applies only while every path the final candidate changes since its synchronized base matches `workflow.light_delivery_paths`. Deletions count, and a rename counts as both paths. It also needs every task the candidate delivers to carry the tag. The globs follow `workflow.unlocked_context_paths` (`*` within a component, `**` across components), and a pattern with a leading `!` excludes what it matches. A path is light when some plain pattern matches it and no `!` pattern does. The default covers `docs/**`, Markdown outside `crates/**` and `plugin/**`, `.github/**`, `scripts/ci-*`, `scripts/ci/ci-*` and `scripts/**/test-*-workflow*.py`:
+| I want to | Use | Section |
+|---|---|---|
+| Land a docs or CI change on the hosted checks alone | `skip-review` and `skip-validation` | [Skip review or validation](#skip-review-or-validation-for-a-docs-only-task) |
+| Skip review for low-risk work outside docs | A tag you map in `[workflow.review_skip_tags]` | [Skip review for a tag you define](#skip-review-for-a-tag-you-define) |
+| Give agents extra text for one kind of task | `[workflow.tag_instructions.<tag>]` | [Extra instructions](#give-tagged-tasks-extra-instructions) |
+| Make the task pilot weigh something on every task | `[workflow.pilot_notes.<label>]` | [Pilot notes](#give-the-task-pilot-a-note) |
+| Stop drains picking up a task I am working on | `no-drain` | [Keep a task out of drains](#keep-a-task-out-of-drains) |
+| Make a change get a passing review before it lands | `security-state-review` | [Require review](#require-review-with-security-state-review) |
+
+<a id="light-delivery-skip-review-and-skip-validation"></a>
+
+## Skip review or validation for a docs-only task
+
+Two task tags let a documentation or CI change land on the hosted pull-request checks alone.
+
+- `skip-review` skips agent review of the change.
+- `skip-validation` skips local validation by the implementer and by Orbit.
+
+Tag a task with both to skip review and every local check. This is called light delivery. A candidate is the set of changes a run proposes to land.
 
 ```toml
 [workflow]
 light_delivery_paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 ```
 
-A candidate that changes any other path, or nothing at all, ignores both tags and gets normal review and validation. Each decision is recorded once per candidate in the task's history: `light_delivery_applied` or `light_delivery_ignored`, with the tag, the candidate and the first path outside the list. The decision rests on the Git diff alone, never on what an agent reports it changed.
+That is the default list. A tag applies only while every path the candidate changes matches it. Anything else gets normal review and validation.
 
-On a distributed claim, the owner captures its list in the claim's validation gates. The follower leaf judges its candidate against that copy, never its own config. An owner too old to capture one leaves the leaf with no list, so neither tag applies. The owner judges the handed-off candidate again in its own checkout when it accepts, approves or lands the handoff. It records the decision in the task's history, because a leaf cannot write history.
+### Who can set the tags
 
-`review.baseline_commands` are the reviewer's own checks: they run only when a review runs. Tag a task with both tags to skip review and every local check.
+Only filing a task, or an operator update, can add either tag. An agent's update is refused when it adds one, including the implementer's own update during its run. Removing a tag is always allowed.
 
-## Review-skip tags: `workflow.review_skip_tags`
+Orbit treats each of these as that agent, even when the server process has no agent environment:
 
-A workspace (or the global config, layered per tag like `[workflow.tag_instructions]`) can map its own tag to a review skip for low-risk work that touches paths outside `workflow.light_delivery_paths`:
+- A session crew, set by `ORBIT_AGENT_*` or the MCP `--orchestrator` crew.
+- The CLI `--model` flag.
+- A `model` key on a tool call that updates a task. MCP tool schemas do not advertise `model`.
+
+### What each tag skips
+
+| Tag | What it skips |
+|---|---|
+| `skip-review` | Before-PR review (`review.timing = before_pr`), before-landing review (`review.timing = before_landing`, `review.before_landing_hosts`), and after-landing delivery-code-review sampling. A task that requires `security-state-review` is still reviewed |
+| `skip-validation` | All local validation. The implementer runs no `AGENTS.md` gates and no required or final validation commands |
+
+With `skip-validation`:
+
+- The implementer's task context carries no `final_validation_commands`.
+- Its `light_delivery` field names the tags and the allow-list, and Orbit's shipped tag instruction says so.
+- Required validation (`candidate_validate`, and `claim_validate` on a claimed leaf) records `skipped_light_delivery`.
+- A handoff without validation logs is accepted.
+
+`review.baseline_commands` are the reviewer's own checks. They run only when a review runs.
+
+### When a tag applies
+
+A tag applies when both of these hold:
+
+- Every path the final candidate changes since its synchronized base matches `workflow.light_delivery_paths`. Deletions count, and a rename counts as both paths.
+- Every task the candidate delivers carries the tag.
+
+The globs follow `workflow.unlocked_context_paths`: `*` stays within a component and `**` crosses components. A leading `!` excludes what it matches. A path is light when some plain pattern matches it and no `!` pattern does.
+
+The default covers these paths:
+
+- `docs/**`
+- Markdown outside `crates/**` and `plugin/**`
+- `.github/**`
+- `scripts/ci-*` and `scripts/ci/ci-*`
+- `scripts/**/test-*-workflow*.py`
+
+A candidate that changes any other path, or nothing at all, ignores both tags. An empty list, `[]`, disables both tags.
+
+### See the decision
+
+Orbit records each decision once per candidate in the task's history. The event is `light_delivery_applied` or `light_delivery_ignored`. It names the tag, the candidate and the first path outside the list. The decision rests on the Git diff alone, never on what an agent reports it changed.
+
+### Light delivery on a distributed claim
+
+A distributed claim lets one machine, the owner, hand a task to another, the follower leaf, to run.
+
+- The owner captures its list in the claim's validation gates. The leaf judges its candidate against that copy, never its own config.
+- An owner too old to capture a list leaves the leaf with none, so neither tag applies.
+- The owner judges the handed-off candidate again in its own checkout when it accepts, approves or lands the handoff. It records the decision in the task's history, because a leaf cannot write history.
+
+### Require review with `security-state-review`
+
+A candidate containing a task tagged `security-state-review` requires a passing review before landing. Review skip tags do not waive this.
+
+- It keeps the captured pre-landing layer, if one is enabled.
+- An owner pull-request delivery with review off uses before-landing review.
+- Local-only delivery, and claims without a captured review layer, hold these candidates.
+- Agent updates cannot remove the tag.
+
+<a id="review-skip-tags-workflowreview_skip_tags"></a>
+
+## Skip review for a tag you define
+
+Map your own tag to a review skip for low-risk work outside `workflow.light_delivery_paths`. A workspace config, or the global config, can hold the mapping. Mappings layer per tag, like `[workflow.tag_instructions]`.
 
 ```toml
 [workflow.review_skip_tags.comment-hygiene]
@@ -45,15 +128,67 @@ paths = ["crates/**"]
 guard = "scripts/check-comment-only-diff.sh"
 ```
 
-A candidate skips every agent review layer (before-PR, before-landing and after-landing delivery-code-review sampling) for a mapped tag only when every task it delivers carries the tag, every path it changes since its synchronized base matches that tag's `paths` (the `workflow.light_delivery_paths` glob syntax, `!` excludes; `["**"]` allows every path), and the guard, when set, exits 0. Any other candidate gets normal review. Each decision is recorded once per candidate in the task's history as `light_delivery_applied` or `light_delivery_ignored`, naming the tag, its profile key and the failed condition (a task without the tag, the first path outside `paths`, the guard's exit status, or a guard missing at the base). Check them with `orbit task show`.
+A candidate skips every agent review layer for a mapped tag only when all of these hold:
 
-The guard is a repository-provided executable: Orbit only runs it, so a language-specific check (for example, that the non-comment content is unchanged) lives in the workspace. It is read from the delivery's base revision, never the worktree, so a delivery cannot weaken its own guard, and it runs the way required validation commands run (same environment and sandbox rules), in a throwaway detached checkout of the candidate's head commit (so it sees the candidate's `HEAD` and files, wherever the owner's own checkout stands, and the owner's branch and edits are untouched), with the candidate's base and head commits as its first two arguments and as `ORBIT_REVIEW_SKIP_BASE` / `ORBIT_REVIEW_SKIP_HEAD` (the tag as `ORBIT_REVIEW_SKIP_TAG`).
+- Every task it delivers carries the tag.
+- Every path it changes since its synchronized base matches that tag's `paths`. The syntax is the same as `workflow.light_delivery_paths`, and `["**"]` allows every path.
+- The `guard`, when set, exits 0.
 
-Delivery automation dry runs defer mapped-tag decisions, including profiles without a guard: they run no guard and record no task history. Unless a before-PR certificate or the built-in `skip-review` rule already covers a landing, the preview counts it as work requiring review. Real evaluation applies the mapped profile and records its decision, so it may find less review work than the preview reports.
+The layers are before-PR review, before-landing review and after-landing delivery-code-review sampling. Any other candidate gets normal review.
 
-Mapped tags have the same protection as `skip-review`: only filing a task (including an auto-task definition) or an operator update may add one; an agent's update that adds one is refused, and removal is always allowed. A mapped tag skips review only, never validation: required validation, workspace gates and hosted CI still run. The built-in `skip-review` and `skip-validation` tags keep their behaviour above and cannot be remapped. Config validation refuses a mapping that reuses a built-in tag name, has an empty or malformed `paths`, or a `guard` that is absolute or contains `..`, naming the key. `orbit config show` lists the effective mappings under `Review skip tags:` (and as `review_skip_tags` in `--json`).
+A mapped tag skips review only, never validation. Required validation, workspace gates and hosted CI still run.
 
-The seeded template includes mappings for selected shipped auto-tasks' `auto-task:<name>` provenance tags, all limited to the documentation/CI paths shown above. Report-only `host-health` passes need no review-skip mapping. Defaults a release demoted to workspace-local lose their seeded mapping, but an existing config keeps any it already has. The template is not migrated into existing config files: `orbit init` leaves an existing config alone unless run with `--force`. To opt in on an existing install, add the same tables to its `config.toml`:
+### Who can set a mapped tag
+
+The same rule as `skip-review` holds. Only filing a task, including an auto-task definition, or an operator update may add one. An agent's update that adds one is refused. Removal is always allowed.
+
+The built-in `skip-review` and `skip-validation` tags keep their behaviour and cannot be remapped.
+
+### Write a guard
+
+A guard is a repository-provided executable. Orbit only runs it, so a language-specific check lives in the workspace. For example, a guard can check that the non-comment content is unchanged.
+
+- Orbit reads the guard from the delivery's base revision, never the worktree, so a delivery cannot weaken its own guard.
+- It runs the way required validation commands run, with the same environment and sandbox rules.
+- It runs in a throwaway detached checkout of the candidate's head commit. It sees the candidate's `HEAD` and files, and the owner's branch and edits are untouched.
+- It receives the candidate's base and head commits as its first two arguments.
+- It also receives them as `ORBIT_REVIEW_SKIP_BASE` and `ORBIT_REVIEW_SKIP_HEAD`, and the tag as `ORBIT_REVIEW_SKIP_TAG`.
+
+### What config validation refuses
+
+Config validation names the key when it refuses a mapping that:
+
+- Reuses a built-in tag name.
+- Has an empty or malformed `paths`.
+- Has a `guard` that is absolute or contains `..`.
+
+At most 32 tags may be mapped.
+
+### See which review skips applied
+
+Orbit records each decision once per candidate in the task's history, as `light_delivery_applied` or `light_delivery_ignored`. It names the tag, its profile key and the failed condition. The failed condition is one of these:
+
+- A task without the tag.
+- The first path outside `paths`.
+- The guard's exit status.
+- A guard missing at the base.
+
+Check them with `orbit task show`. `orbit config show` lists the effective mappings under `Review skip tags:`, and as `review_skip_tags` in `--json`.
+
+### Dry runs and previews
+
+Delivery automation dry runs defer mapped-tag decisions, including profiles without a guard. They run no guard and record no task history.
+
+Unless a before-PR certificate or the built-in `skip-review` rule already covers a landing, the preview counts it as work requiring review. Real evaluation applies the mapped profile and records its decision, so it may find less review work than the preview reports.
+
+### Mappings Orbit seeds
+
+The seeded template maps the `auto-task:<name>` provenance tag of selected shipped auto-tasks. An auto-task is a recurring task Orbit files for itself. All the mappings are limited to the documentation and CI paths shown above. Report-only `host-health` passes need no mapping.
+
+- A release can demote a default to workspace-local. It then loses its seeded mapping, but an existing config keeps any mapping it already has.
+- The template is not migrated into existing config files. `orbit init` leaves an existing config alone unless run with `--force`.
+
+To opt in on an existing install, add the same tables to its `config.toml`. Each table has the same `paths` value:
 
 ```toml
 [workflow.review_skip_tags."auto-task:agent-guidance-audit"]
@@ -102,11 +237,22 @@ paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "script
 paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 ```
 
-These mappings apply only to the auto-task that carries its provenance tag. Do not map finding tags such as `code-review`, `delivery-code-review`, `security-review` or `qa-sweep`: fixes filed by those reviews must keep normal agent review. A wider mapping for a future auto-task should remain disabled unless its config includes an appropriate repository-specific guard.
+These mappings apply only to the auto-task that carries its provenance tag.
 
-On a distributed claim, the owner captures its mappings in the claim's validation gates alongside `workflow.light_delivery_paths`. The follower leaf judges its candidate against that copy, guard included, and the owner judges the handed-off candidate again (guard included) when it accepts, recording the decision in the task's history. An owner too old to capture mappings leaves the leaf with none, so no mapped tag applies.
+Do not map finding tags such as `code-review`, `delivery-code-review`, `security-review` or `qa-sweep`. Fixes filed by those reviews must keep normal agent review. A wider mapping for a future auto-task should stay disabled unless its config includes an appropriate repository-specific guard.
 
-## `[workflow.tag_instructions.<tag>]` — extra instructions for tagged tasks
+### Review skips on a distributed claim
+
+- The owner captures its mappings in the claim's validation gates, alongside `workflow.light_delivery_paths`.
+- The leaf judges its candidate against that copy, guard included.
+- The owner judges the handed-off candidate again, guard included, when it accepts. It records the decision in the task's history.
+- An owner too old to capture mappings leaves the leaf with none, so no mapped tag applies.
+
+<a id="workflowtag_instructionstag--extra-instructions-for-tagged-tasks"></a>
+
+## Give tagged tasks extra instructions
+
+Map a tag to a file of instructions, and Orbit adds that text to the prompt of every task carrying the tag. An activity is one step of a run, such as implementing or reviewing a task.
 
 ```toml
 [workflow.tag_instructions.migration]
@@ -119,25 +265,76 @@ review = false            # switch off Orbit's shipped reviewer default
 
 | Key | Default | What it does |
 |---|---|---|
-| `workflow.tag_instructions.<tag>.implement` | unset | File whose text `agent_implement` receives for a task tagged `<tag>`. QA sweeps run as implement tasks tagged `qa-sweep`, so `[workflow.tag_instructions.qa-sweep] implement = …` instructs QA. |
-| `workflow.tag_instructions.<tag>.review` | unset | File for the reviewers: `agent_review_repair` and `review_reconciliation_review`. |
-| `workflow.tag_instructions.<tag>.recovery` | unset | File for `step_failure_recovery`, `final_recovery` and `pr_conflict_recovery`. |
+| `workflow.tag_instructions.<tag>.implement` | unset | File whose text `agent_implement` receives for a task tagged `<tag>`. QA sweeps run as implement tasks tagged `qa-sweep`, so `[workflow.tag_instructions.qa-sweep] implement = …` instructs QA |
+| `workflow.tag_instructions.<tag>.review` | unset | File for the reviewers: `agent_review_repair` and `review_reconciliation_review` |
+| `workflow.tag_instructions.<tag>.recovery` | unset | File for `step_failure_recovery`, `final_recovery` and `pr_conflict_recovery` |
 
-Each value is a path relative to the repository root (`/` separators, no `..`, no absolute path), or `false` to switch off Orbit's shipped default for that tag and role. Tags match ignoring case, and two tables naming the same tag in different case are a config error. At most 32 tags may be mapped. The tables layer like crews: a workspace entry replaces the global one for the same tag and role and leaves the others. Edit `config.toml` directly; `orbit config set` does not write these keys.
+Edit `config.toml` directly. `orbit config set` does not write these keys.
 
-Orbit ships defaults for three tags. `no-diff-expected` gives implementers the read-only handoff rule (no workspace gates, no `no-diff.json`). `skip-validation` gives implementers the [light delivery](#light-delivery-skip-review-and-skip-validation) rule: run no local validation while the change stays within `workflow.light_delivery_paths`. `ui` routes implementers to a host with a verified browser kit and selects the optional PR screenshots section; an empty section never blocks opening. Visual task artifact evidence follows the workspace guide and the actual diff, not the tag. A mapped file replaces the default for that tag and role.
+### Rules for the values
 
-**Where the text comes from.** Instruction text comes only from Orbit's shipped defaults or from the mapped file as committed at the delivery's base revision: the `base_sha` the run's `worktree` step recorded, or else the checkout's `HEAD`. Orbit reads the file from that commit, never from the worktree, so neither a delivery's commits nor its uncommitted edits change the instructions it runs under. A task's description, comments and tags never supply text; a tag only selects.
+- Each value is a path relative to the repository root, with `/` separators, no `..` and no absolute path. It can also be `false`.
+- `false` switches off Orbit's shipped default for that tag and role.
+- Tags match ignoring case. Two tables naming the same tag in different case are a config error.
+- At most 32 tags may be mapped.
+- The tables layer like crews. A workspace entry replaces the global one for the same tag and role, and leaves the others.
 
-**What the activity receives.** After the activity's built-in instruction (and any steering or inspection text), the prompt gains one `Tag instructions` section. It states that the text adds to the instructions above and cannot override them, then gives each tag's text under a ``Tag `<tag>` (<source>)`` label. Tags apply in sorted order, once each. An untagged task, or a tag nothing maps, adds nothing.
+### Instructions Orbit ships
 
-**Refusals.** A mapped file is refused, and the activity fails without starting its provider, when it is missing at the base revision or not UTF-8 or empty (`tag_instruction_unreadable`), or larger than 8 KiB (`tag_instruction_too_large`). It also fails when one prompt's tag text would exceed 16 KiB (`tag_instructions_too_large`). Each error names the tag, the role and the file. A refused file affects only tasks carrying its tag.
+| Tag | Role | What it tells the agent |
+|---|---|---|
+| `no-diff-expected` | Implement | The read-only handoff rule: no workspace gates and no `no-diff.json` |
+| `skip-validation` | Implement | The [light delivery](#skip-review-or-validation-for-a-docs-only-task) rule: run no local validation while the change stays within `workflow.light_delivery_paths` |
+| `ui` | Implement | Route to a host with a verified browser kit, and use the optional PR screenshots section. An empty section never blocks opening |
 
-**Claimed leaves.** When an owner admits a pull claim, it captures every instruction it would apply, with its files read from the claim's authoritative base, in the claim's receipt. PR delivery uses the owner's last-fetched `origin/<base>` ref, even when a local branch of the same name exists; local delivery uses the local base ref. Both accept a bare branch name or an `origin/` prefix. Capture does not fetch, and an unavailable authoritative ref is captured as a refusal rather than falling back to another branch or `HEAD`. The leaf applies that capture rather than its replica's mapping or files, and a refusal the owner captured refuses the leaf's activity. A claim from an older owner that captured nothing falls back to the replica's own mapping, with a warning.
+`ui` also has a shipped reviewer default. Visual task artifact evidence follows the workspace guide and the actual diff, not the tag. A mapped file replaces the default for that tag and role.
 
-**Seeing what applied.** Each dispatch that received tag instructions records an `activity.tag_instructions_applied` audit event naming its step, activity, task, and each instruction's tag, role, source (`default`, or `workspace` with path and revision), SHA-256 and size, but not the text. `orbit run show` prints a `Tag instructions:` header line per dispatch, and its JSON (and the `orbit.run` action `show` tool) carries them under `tag_instructions` (`state`: `observed`, `none` or `unavailable`).
+### Where the instruction text comes from
 
-## `[workflow.pilot_notes.<label>]` — per-task notes for the task pilot
+Instruction text comes only from Orbit's shipped defaults, or from the mapped file as committed at the delivery's base revision. That revision is the `base_sha` the run's `worktree` step recorded, or else the checkout's `HEAD`.
+
+Orbit reads the file from that commit, never from the worktree. A delivery's commits and uncommitted edits cannot change the instructions it runs under. A task's description, comments and tags never supply text. A tag only selects.
+
+### What the activity receives
+
+After the activity's built-in instruction, and any steering or inspection text, the prompt gains one `Tag instructions` section. It states that the text adds to the instructions above and cannot override them. It then gives each tag's text under a ``Tag `<tag>` (<source>)`` label.
+
+Tags apply in sorted order, once each. An untagged task, or a tag nothing maps, adds nothing.
+
+### When an instruction file is refused
+
+A refused file stops the activity before it starts its provider. Each error names the tag, the role and the file, and affects only tasks carrying that tag.
+
+| Error | Cause |
+|---|---|
+| `tag_instruction_unreadable` | The file is missing at the base revision, not UTF-8, or empty |
+| `tag_instruction_too_large` | The file is larger than 8 KiB |
+| `tag_instructions_too_large` | One prompt's tag text would exceed 16 KiB. The activity fails |
+
+### Tag instructions on a claimed leaf
+
+When an owner admits a pull claim, it captures every instruction it would apply in the claim's receipt. It reads the files from the claim's authoritative base.
+
+- Pull-request delivery uses the owner's last-fetched `origin/<base>` ref, even when a local branch of the same name exists. Local delivery uses the local base ref. Both accept a bare branch name or an `origin/` prefix.
+- Capture does not fetch. An unavailable authoritative ref is captured as a refusal, never replaced by another branch or `HEAD`.
+- The leaf applies that capture rather than its replica's mapping or files. A refusal the owner captured refuses the leaf's activity.
+- A claim from an older owner that captured nothing falls back to the replica's own mapping, with a warning.
+
+### See which instructions applied
+
+Each dispatch that received tag instructions records an `activity.tag_instructions_applied` audit event. It names:
+
+- The step, the activity and the task.
+- Each instruction's tag, role and source, which is `default`, or `workspace` with its path and revision.
+- Each instruction's SHA-256 and size. It never records the text.
+
+`orbit run show` prints a `Tag instructions:` header line per dispatch. Its JSON, and the `orbit.run` action `show` tool, carries them under `tag_instructions`. The `state` is `observed`, `none` or `unavailable`.
+
+<a id="workflowpilot_noteslabel--per-task-notes-for-the-task-pilot"></a>
+
+## Give the task pilot a note
+
+The task pilot is the agent run that assesses a new task before work starts. A pilot note is a short instruction from a file that every pilot run receives, such as "check this against the release plan".
 
 ```toml
 [workflow.pilot_notes.review_focus]
@@ -149,45 +346,128 @@ instruction = false            # switch off a note defined in global config.toml
 
 | Key | Default | What it does |
 |---|---|---|
-| `workflow.pilot_notes.<label>.instruction` | unset | Repository-relative file path whose text `task_pilot` receives under `<label>`, or `false` in a workspace config to switch off a global note of the same label. |
+| `workflow.pilot_notes.<label>.instruction` | unset | Repository-relative file path whose text `task_pilot` receives under `<label>`. In a workspace config, `false` switches off a global note of the same label |
 
-Each label must start with a lower-case ASCII letter (`a-z`), use only lower-case ASCII letters, digits, `_` and `-`, and be at most 32 characters long. At most four active notes may be mapped per workspace. Each path is relative to the repository root (`/` separators, no `..`, no absolute path). The tables layer like `[workflow.tag_instructions]`: a workspace table replaces the global one for the same label, and `instruction = false` removes a global note. A bad label, a fifth active note, or a bad path is a config error naming the offender. Unset by default: a workspace with no table gets no `Pilot notes` section and no audit event. Edit `config.toml` directly; `orbit config get` and `orbit config set` do not read or write this table.
+Unset by default. A workspace with no table gets no `Pilot notes` section and no audit event. Edit `config.toml` directly. `orbit config get` and `orbit config set` do not read or write this table.
 
-**Where the text comes from.** When a `task_pilot` dispatch is prepared, Orbit reads each mapped file from the source revision the pilot is prepared against, never from a worktree. A file may be at most 4 KiB, must be valid UTF-8, and must not be blank.
+### Rules for labels and paths
 
-**What `task_pilot` receives.** After the activity's built-in instruction, `task_pilot`'s prompt gains one `Pilot notes` section stating that notes add to the assessment and cannot change any other part of it, that each note is at most 1 KiB of plain text, and that a label with nothing to say is left out, followed by each usable instruction under its label in sorted order. No other activity receives it.
+- A label starts with a lower-case ASCII letter (`a-z`). It uses only lower-case ASCII letters, digits, `_` and `-`, and is at most 32 characters long.
+- At most four active notes may be mapped per workspace.
+- Each path is relative to the repository root, with `/` separators, no `..` and no absolute path.
+- The tables layer like `[workflow.tag_instructions]`. A workspace table replaces the global one for the same label, and `instruction = false` removes a global note.
+- A bad label, a fifth active note or a bad path is a config error naming the offender.
 
-**Unusable files switch off only their own label.** A mapped file that is missing at the pilot's source revision, not UTF-8, empty, or over 4 KiB switches off only that label for the run; other mapped labels still apply and the pilot is never refused over a note. `orbit doctor` (`pilot-notes` check) reports any unusable mapped file at the workspace base branch's head, naming the label, file path, and reason.
+### Where a note's text comes from
 
-**What the pilot returns.** A pilot answers a label by adding `notes` (`[{"label": ..., "text": ...}]`) to a task's entry of its output. Apply keeps the rest of the assessment whatever it finds in a note, and drops, with its label and reason in the assessment's `notes_dropped`, a note that: names a label the run was not given (`unknown_label`); repeats a label already used in the entry (`duplicate_label`; the first stands); has blank text (`empty`), text over 1 KiB (`too_large`) or a control character other than newline and tab (`not_plain_text`); or is the fifth or later of the entry (`too_many`). A dropped note never fails the pilot, holds the task or goes back in a correction round.
+When a `task_pilot` dispatch is prepared, Orbit reads each mapped file from the source revision the pilot is prepared against, never from a worktree. A file may be at most 4 KiB, must be valid UTF-8, and must not be blank.
 
-**Where a note is stored and read.** Kept notes are part of the assessment apply stores as `pilot/assessment-<operation-id>.json`, each with its instruction's path, revision and SHA-256; no task comment is written and the pilot receipt is unchanged. The task's latest applied assessment is the truth: a later pilot's notes replace the earlier ones as a whole, and a label it leaves out is gone. A re-check pilot (it re-examines holding findings rather than assessing afresh) is not handed the earlier notes and does not carry them forward; it returns its own, so its assessment holds exactly what it returned. `orbit.task.show` returns `pilot_notes` for that assessment, one `{label, text, instruction_sha256, operation_id, at}` entry per note, `[]` when it has none and absent when the task has no assessment; `orbit.task.list` returns it when `fields` names it, and `orbit task show` prints a `Pilot notes:` block after the comments; the dashboard's task detail lists them under the pilot summary as plain text. An unreadable assessment shows no notes beside its `pilot_assessment_unavailable` finding. A note is a model's text about a task anyone may have written, so treat it as untrusted. Orbit never acts on it: freshness, admission, attention and the drain do not read it, and no prompt Orbit builds carries it.
+### What the task pilot receives
 
-**Seeing what applied.** Each `task_pilot` dispatch in a workspace that maps notes records an `activity.pilot_notes_applied` audit event naming each label, its path, the revision, the SHA-256 and byte size, or the switch-off reason, and never the text. `orbit run show` prints a `Pilot notes:` header line per dispatch, and its JSON (and `orbit.run` action `show`) carries them under `tag_instructions.pilot_notes`.
+After the activity's built-in instruction, the `task_pilot` prompt gains one `Pilot notes` section. The section states three things:
 
-## The `no-drain` task tag
+- Notes add to the assessment and cannot change any other part of it.
+- Each note is at most 1 KiB of plain text.
+- A label with nothing to say is left out.
 
-Tag a task `no-drain` when an interactive session owns it and no drain should pick it up. It is a reserved task tag, not a config key; there is no `workflow.drain_exclude_tags` setting.
+Each usable instruction follows under its label, in sorted order. No other activity receives the section.
 
-To record why, pass `hold: {"reason":"My session owns this task","until":"My session closes"}`
-to `orbit.task.add` or `orbit.task.update`, or use both `--hold-reason` and
-`--hold-until` with the task CLI. Each value takes 1 to 240 characters of single-line text.
-The write adds the tag and records the writer and time. If you also supply a replacement
-tag list, include `no-drain`. Tag-only writes still work. `orbit task show`,
-`orbit.task.show` and `orbit.task.list` with `fields` containing `hold` expose the record.
-In the dashboard, adding the tag asks for both texts; task detail shows the hold or
-says when no reason is recorded. A reason or release condition longer than one
-line starts collapsed behind Show full hold, which reveals both as plain text.
-The detail's Readiness row keeps the admission consequence and does not repeat
-that text; `orbit run readiness` still includes the reason and release condition.
-Removing the tag releases the hold.
-Orbit leaves the hold in place until a writer releases it. Use `not_before` to schedule
-a date and dependencies to wait for other tasks.
+### When a file is unusable
+
+An unusable file switches off only its own label. A file is unusable when it is missing at the pilot's source revision, not UTF-8, empty, or over 4 KiB.
+
+Other mapped labels still apply, and the pilot is never refused over a note. `orbit doctor` reports any unusable mapped file at the workspace base branch's head in its `pilot-notes` check. It names the label, file path and reason.
+
+### What the pilot returns
+
+A pilot answers a label by adding `notes` (`[{"label": ..., "text": ...}]`) to a task's entry of its output. Apply keeps the rest of the assessment whatever it finds in a note. It drops a note, with its label and reason in the assessment's `notes_dropped`, in these cases:
+
+| Reason | The note |
+|---|---|
+| `unknown_label` | Names a label the run was not given |
+| `duplicate_label` | Repeats a label already used in the entry. The first stands |
+| `empty` | Has blank text |
+| `too_large` | Has text over 1 KiB |
+| `not_plain_text` | Has a control character other than newline and tab |
+| `too_many` | Is the fifth or later of the entry |
+
+A dropped note never fails the pilot, holds the task or goes back in a correction round.
+
+### Where a note is stored and read
+
+Kept notes are part of the assessment that apply stores as `pilot/assessment-<operation-id>.json`. Each carries its instruction's path, revision and SHA-256. No task comment is written, and the pilot receipt is unchanged.
+
+- The task's latest applied assessment is the truth. A later pilot's notes replace the earlier ones as a whole, and a label it leaves out is gone.
+- A re-check pilot re-examines holding findings rather than assessing afresh. It is not handed the earlier notes and does not carry them forward. Its assessment holds exactly what it returned.
+- `orbit.task.show` returns `pilot_notes` for that assessment. Each note is one `{label, text, instruction_sha256, operation_id, at}` entry. The value is `[]` when the assessment has no notes, and absent when the task has no assessment.
+- `orbit.task.list` returns `pilot_notes` when `fields` names it.
+- `orbit task show` prints a `Pilot notes:` block after the comments.
+- The dashboard's task detail lists the notes under the pilot summary as plain text.
+- An unreadable assessment shows no notes beside its `pilot_assessment_unavailable` finding.
+
+### Treat a note as untrusted
+
+A note is a model's text about a task anyone may have written, so treat it as untrusted. Orbit never acts on it. Freshness, admission, attention and the drain do not read it, and no prompt Orbit builds carries it.
+
+### See which notes applied
+
+Each `task_pilot` dispatch in a workspace that maps notes records an `activity.pilot_notes_applied` audit event. It names each label, its path, the revision, the SHA-256 and byte size, or the reason it was switched off. It never records the text.
+
+`orbit run show` prints a `Pilot notes:` header line per dispatch. Its JSON, and `orbit.run` action `show`, carries them under `tag_instructions.pilot_notes`.
+
+<a id="the-no-drain-task-tag"></a>
+
+## Keep a task out of drains
+
+Tag a task `no-drain` when an interactive session owns it and no drain should pick it up. A drain is a run of `orbit run auto`, which works through the backlog.
+
+`no-drain` is a reserved task tag, not a config key. There is no `workflow.drain_exclude_tags` setting.
+
+### Record why
+
+Record why the task is held with a hold. A reason and a release condition each take 1 to 240 characters of single-line text.
+
+| Where | How |
+|---|---|
+| `orbit.task.add` or `orbit.task.update` | Pass `hold: {"reason":"My session owns this task","until":"My session closes"}` |
+| Task CLI | Use both `--hold-reason` and `--hold-until` |
+
+The write adds the tag and records the writer and the time. If you also supply a replacement tag list, include `no-drain`. Tag-only writes still work.
+
+To read the hold, use `orbit task show`, or `orbit.task.show`. `orbit.task.list` returns it when `fields` contains `hold`.
+
+### Where the dashboard shows it
+
+- Adding the tag asks for both texts.
+- Task detail shows the hold, or says when no reason is recorded.
+- A reason or release condition longer than one line starts collapsed behind Show full hold, which reveals both as plain text.
+- The Readiness row keeps the admission consequence and does not repeat that text.
+- `orbit run readiness` still includes the reason and release condition.
+
+### What the tag does
 
 - **Excluded from automatic backlog dispatch.** `orbit run auto` drains and pull-drain followers skip a backlog task carrying `no-drain`. `orbit run readiness` and the backlog-exclusion listing report it with reason `no_drain_tag`.
 - **Excluded from scheduled backlog pilots.** A task-pilot routine skips a `no-drain` backlog task so it is available for manual start. An operator can still request an explicit pilot.
-- **Implies `no-auto-approve`.** Drain-window auto-approval (`select_proposed_approvals`) never approves a proposed `no-drain` task, even with a clean pilot assessment (held as `no-drain`). Task-pilot may still assess it.
+- **Implies `no-auto-approve`.** Drain-window auto-approval (`select_proposed_approvals`) never approves a proposed `no-drain` task, even with a clean pilot assessment. It is held as `no-drain`. The task pilot may still assess it.
 - **Outside resident held promotion.** The `promote_held` right applies to eligible `no-auto-approve` proposals. A `no-drain` proposal stays outside that right.
-- **Listed by attention.** A backlog task that is ready but for the tag (dependencies done, no human crew, `not_before` passed) for two hours is a `held_ready` item in `orbit attention`: low when a hold is recorded, medium and high after 24 hours when the tag has none. Read `--kind held_ready --severity medium` for the unexplained holds.
-- **Explicit dispatch still works.** `orbit run ship <id>` runs it, and an agent or human can claim it to `in-progress` and deliver it by hand.
-- **Removable.** Send `hold: {}` on update, use `orbit task update --release-hold`, or send the full tag list without `no-drain`. All three clear the record and remove the exclusion on the next admission pass.
+- **Explicit dispatch still works.** `orbit run ship <id>` runs it. An agent or human can also claim it to `in-progress` and deliver it by hand.
+
+### How `orbit attention` reports a hold
+
+Orbit leaves the hold in place until a writer releases it. To wait for a date, use `not_before`. To wait for other tasks, use dependencies.
+
+A backlog task that is ready but for the tag for two hours is a `held_ready` item in `orbit attention`. It is ready when its dependencies are done, it has no human crew, and its `not_before` has passed.
+
+- Severity is low when a hold is recorded.
+- Severity is medium when the tag has no hold, and high after 24 hours.
+- Read `--kind held_ready --severity medium` for the unexplained holds.
+
+A `no-drain` task that sits in `review` or `in-progress` for two hours can also raise a `parked_lock` item. That happens when its footprint locks keep an eligible backlog task out of every drain.
+
+### Release the hold
+
+Removing the tag releases the hold. Any of these clears the record and removes the exclusion on the next admission pass:
+
+- Send `hold: {}` on update.
+- Use `orbit task update --release-hold`.
+- Send the full tag list without `no-drain`.
