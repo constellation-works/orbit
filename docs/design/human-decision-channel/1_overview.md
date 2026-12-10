@@ -145,6 +145,7 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 | Closed requests under Knowledge (built, [ORB-30029]) and in search (built, [ORB-30030]) | [specs/decision-history.md](./specs/decision-history.md) | [ORB-30021] |
 | Who answers a request: kinds, one routing table, waits, seats (approved, not built) | [specs/decision-routing.md](./specs/decision-routing.md) | [ORB-33806] |
 | A review pull request the owner landing cannot merge raises one request per pull request and head | [specs/landing-stop.md](./specs/landing-stop.md) | [ORB-34192], [ORB-34235] |
+| An agent's request names the acts its answer applies; a review hold raises its approval request (draft, not approved) | [specs/answer-acts.md](./specs/answer-acts.md) | [ORB-34709] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 
 ## Task References
