@@ -58,6 +58,8 @@ pub struct FederatedMcpHost {
     task_prefixes: Option<TaskPrefixTable>,
     local_mirror: Option<LocalMirrorHint>,
     attention: super::attention_aggregate::AttentionFanout,
+    #[cfg(feature = "test-support")]
+    attention_clock: Option<super::attention_hop::FanoutClock>,
 }
 
 impl FederatedMcpHost {
@@ -68,6 +70,8 @@ impl FederatedMcpHost {
             task_prefixes: None,
             local_mirror: None,
             attention: super::attention_aggregate::AttentionFanout::default(),
+            #[cfg(feature = "test-support")]
+            attention_clock: None,
         }
     }
 
@@ -78,6 +82,22 @@ impl FederatedMcpHost {
     ) -> Self {
         self.attention = fanout;
         self
+    }
+
+    /// Override the clock used for attention fan-out deadlines in deterministic
+    /// boundary tests, waiting for hop threads to finish before draining.
+    #[cfg(feature = "test-support")]
+    pub fn with_attention_fanout_clock_for_test(
+        mut self,
+        clock: Arc<dyn Fn() -> std::time::Instant + Send + Sync>,
+    ) -> Self {
+        self.attention_clock = Some(clock);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(super) fn attention_clock(&self) -> Option<&super::attention_hop::FanoutClock> {
+        self.attention_clock.as_ref()
     }
 
     pub(super) fn attention_fanout(&self) -> &super::attention_aggregate::AttentionFanout {

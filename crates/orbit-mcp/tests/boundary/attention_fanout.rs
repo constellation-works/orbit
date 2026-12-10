@@ -10,7 +10,7 @@ use orbit_mcp::federated::{
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::scripted_destination::{OWNER_MACHINE, workspace};
@@ -33,6 +33,13 @@ enum Behaviour {
     /// Lists [`stalling_workspaces`] and answers its first batch's read with
     /// the body, then holds every later read for the delay.
     StallsAfterFirst(Value, Duration),
+    /// Lists `workspaces` (or the default snapshot workspace when `None`) and
+    /// invokes `handler` on each batch read (1-based batch index), allowing
+    /// deterministic deadline shifts.
+    ScriptedBatches {
+        workspaces: Option<Vec<String>>,
+        handler: Arc<dyn Fn(usize) -> Value + Send + Sync>,
+    },
     /// The reading host's own open fails, and the failure's wording repeats the
     /// SSH-only refusal. A probe that serves the local destination must report
     /// it: only the probe's transport may leave the reader out [ORB-28043].
@@ -88,6 +95,7 @@ impl DestinationProbe for Fleet {
                 behaviour,
                 hops: Arc::clone(&self.hops),
                 closed: Arc::clone(&self.closed),
+                batch_index: 0,
             })),
         }
     }
@@ -98,6 +106,7 @@ struct Route {
     behaviour: Behaviour,
     hops: Arc<Mutex<Vec<(String, Value)>>>,
     closed: Arc<Mutex<Vec<String>>>,
+    batch_index: usize,
 }
 
 impl Drop for Route {
@@ -113,11 +122,23 @@ impl RoutedSession for Route {
             _ => self.machine_id.clone(),
         };
         let mut listed = snapshot(&answering);
-        if matches!(self.behaviour, Behaviour::StallsAfterFirst(..)) {
-            listed.workspaces = stalling_workspaces()
-                .iter()
-                .map(|id| workspace(id, Some(OWNER_MACHINE)))
-                .collect();
+        match &self.behaviour {
+            Behaviour::StallsAfterFirst(..) => {
+                listed.workspaces = stalling_workspaces()
+                    .iter()
+                    .map(|id| workspace(id, Some(OWNER_MACHINE)))
+                    .collect();
+            }
+            Behaviour::ScriptedBatches {
+                workspaces: Some(ids),
+                ..
+            } => {
+                listed.workspaces = ids
+                    .iter()
+                    .map(|id| workspace(id, Some(OWNER_MACHINE)))
+                    .collect();
+            }
+            _ => {}
         }
         Ok(listed)
     }
@@ -158,6 +179,10 @@ impl RoutedSession for Route {
                 }
                 std::thread::sleep(*delay);
                 Ok(candidate_read(vec![]))
+            }
+            Behaviour::ScriptedBatches { handler, .. } => {
+                self.batch_index += 1;
+                Ok(handler(self.batch_index))
             }
             Behaviour::SelectorRefusal { remote } => {
                 let message = "tool 'orbit.attention' requires an explicit workspace selector";
@@ -490,6 +515,190 @@ fn a_hop_past_the_deadline_reads_no_further_workspaces() {
             json!(stalling_workspaces()[WORKSPACES_PER_READ..2 * WORKSPACES_PER_READ])
         ],
         "a batch was read after the call returned"
+    );
+}
+
+/// A hop whose `Read` report hits the deadline before `fan_out` drops its
+/// receiver stops reading remaining batches and reports `host_unhealthy` and
+/// `degraded` alongside the already-delivered items, never `reachable` with
+/// silently skipped workspaces [ORB-35197].
+#[test]
+fn a_hop_hitting_the_deadline_on_read_with_unread_workspaces_reports_unhealthy() {
+    let start = Instant::now();
+    let now = Arc::new(Mutex::new(start));
+    let clock = {
+        let now = Arc::clone(&now);
+        Arc::new(move || *now.lock().unwrap())
+    };
+    // Both hops pass `Planned` before either enters `call_tool`, so waiting on
+    // this barrier ensures `FOLLOWER_MACHINE` is past `Planned` before the
+    // clock advances past the deadline.
+    let planned_barrier = Arc::new(Barrier::new(2));
+    let fleet = Fleet::default();
+    let follower_item = item("pilot_hold", FOLLOWER_MACHINE, "ORB-2", "fp_2");
+    fleet.set(
+        FOLLOWER_MACHINE,
+        Behaviour::ScriptedBatches {
+            workspaces: None,
+            handler: Arc::new({
+                let barrier = Arc::clone(&planned_barrier);
+                let follower_item = follower_item.clone();
+                move |_| {
+                    barrier.wait();
+                    candidate_read(vec![follower_item.clone()])
+                }
+            }),
+        },
+    );
+    let delivered = item("pilot_warning", OWNER_MACHINE, "ORB-1", "fp_1");
+    fleet.set(
+        OWNER_MACHINE,
+        Behaviour::ScriptedBatches {
+            workspaces: Some(stalling_workspaces()),
+            handler: Arc::new({
+                let barrier = Arc::clone(&planned_barrier);
+                let now = Arc::clone(&now);
+                let delivered = delivered.clone();
+                move |batch| {
+                    if batch == 1 {
+                        barrier.wait();
+                        *now.lock().unwrap() = start + Duration::from_secs(21);
+                        return candidate_read(vec![delivered.clone()]);
+                    }
+                    panic!("unexpected batch {batch} read after Read report hit deadline");
+                }
+            }),
+        },
+    );
+
+    let host = mux(&fleet, Duration::from_secs(20)).with_attention_fanout_clock_for_test(clock);
+    let response = attention(&host, json!({}));
+
+    let owner_hops: Vec<Value> = fleet
+        .hops
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(machine, _)| machine == OWNER_MACHINE)
+        .map(|(_, hop)| hop["workspace"].clone())
+        .collect();
+    assert_eq!(
+        owner_hops,
+        [json!(stalling_workspaces()[..WORKSPACES_PER_READ])],
+        "unread batches must not be read after the deadline: {owner_hops:?}"
+    );
+
+    let host_statuses: BTreeMap<&str, &str> = response["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["machine_id"].as_str().unwrap(),
+                entry["reachability"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(host_statuses[FOLLOWER_MACHINE], "reachable", "{response}");
+    assert_eq!(
+        host_statuses[OWNER_MACHINE], "unreachable_destination",
+        "{response}"
+    );
+
+    let mut got = kinds(&response);
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        ["host_unhealthy", "pilot_hold", "pilot_warning"],
+        "already-delivered items must accompany host_unhealthy: {response}"
+    );
+    let unhealthy = response["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "host_unhealthy")
+        .unwrap();
+    assert_eq!(unhealthy["host"]["machine_id"], OWNER_MACHINE);
+    assert_eq!(unhealthy["detail"]["cause"], "unreachable_destination");
+    assert_eq!(unhealthy["severity"], "critical", "{response}");
+
+    let blind = response["degraded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["code"] == "unreachable_destination")
+        .unwrap_or_else(|| panic!("the stopped host must be in degraded: {response}"));
+    let message = blind["message"].as_str().unwrap();
+    assert!(
+        message.ends_with(&format!(
+            "; read 16 of 34 workspaces, not {}",
+            stalling_workspaces()[WORKSPACES_PER_READ..].join(", ")
+        )),
+        "degraded must name the unread workspaces: {message}"
+    );
+}
+
+/// When the deadline elapses on the final batch's `Read` report while
+/// `fan_out` still drains `receiver`, every planned workspace was read so the
+/// destination reports `reachable`.
+#[test]
+fn a_hop_hitting_the_deadline_on_its_final_batch_reports_reachable() {
+    let start = Instant::now();
+    let now = Arc::new(Mutex::new(start));
+    let clock = {
+        let now = Arc::clone(&now);
+        Arc::new(move || *now.lock().unwrap())
+    };
+    let planned_barrier = Arc::new(Barrier::new(2));
+    let fleet = Fleet::default();
+    fleet.set(
+        FOLLOWER_MACHINE,
+        Behaviour::ScriptedBatches {
+            workspaces: None,
+            handler: Arc::new({
+                let barrier = Arc::clone(&planned_barrier);
+                move |_| {
+                    barrier.wait();
+                    candidate_read(vec![])
+                }
+            }),
+        },
+    );
+    let delivered = item("pilot_warning", OWNER_MACHINE, "ORB-1", "fp_1");
+    fleet.set(
+        OWNER_MACHINE,
+        Behaviour::ScriptedBatches {
+            workspaces: Some(stalling_workspaces()),
+            handler: Arc::new({
+                let barrier = Arc::clone(&planned_barrier);
+                let now = Arc::clone(&now);
+                let delivered = delivered.clone();
+                move |batch| {
+                    if batch == 1 {
+                        barrier.wait();
+                    }
+                    if batch == 3 {
+                        *now.lock().unwrap() = start + Duration::from_secs(21);
+                        return candidate_read(vec![delivered.clone()]);
+                    }
+                    candidate_read(vec![])
+                }
+            }),
+        },
+    );
+
+    let host = mux(&fleet, Duration::from_secs(20)).with_attention_fanout_clock_for_test(clock);
+    let response = attention(&host, json!({}));
+
+    assert_eq!(kinds(&response), ["pilot_warning"], "{response}");
+    assert_eq!(response["degraded"], json!([]), "{response}");
+    assert!(
+        response["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["reachability"] == "reachable"),
+        "{response}"
     );
 }
 

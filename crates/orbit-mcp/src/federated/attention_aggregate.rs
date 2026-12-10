@@ -174,6 +174,27 @@ impl FederatedMcpHost {
         }
         let mut context = session_context.clone();
         context.mcp_client_name = Some(ATTENTION_AGGREGATOR_CLIENT.to_string());
+        #[cfg(feature = "test-support")]
+        let outcomes = match self.attention_clock() {
+            Some(clock) => super::attention_hop::fan_out_with_clock(
+                self.probe(),
+                &destinations,
+                &hop,
+                &selectors,
+                &context,
+                settings.budget,
+                clock,
+            ),
+            None => fan_out(
+                self.probe(),
+                &destinations,
+                &hop,
+                &selectors,
+                &context,
+                settings.budget,
+            ),
+        };
+        #[cfg(not(feature = "test-support"))]
         let outcomes = fan_out(
             self.probe(),
             &destinations,

@@ -42,6 +42,11 @@ const PROGRESS_PER_HOP: usize = 4;
 /// batch.
 const WORKSPACES_PER_READ: usize = 16;
 
+#[cfg(feature = "test-support")]
+pub(super) type FanoutClock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
+type OptionalFanoutClock = Option<Arc<dyn Fn() -> Instant + Send + Sync>>;
+
 /// One destination's outcome.
 pub(super) enum HopOutcome {
     /// The destination answered every candidate read, one body per read.
@@ -90,22 +95,17 @@ impl HopSlot {
     /// A hop still reading at the deadline: unreachable for this call, with
     /// whatever it delivered and the workspaces it did not reach.
     fn timed_out(self, budget: Duration) -> HopOutcome {
-        let mut message = format!(
+        let base = format!(
             "did not answer within the {}s attention fan-out budget",
             budget.as_secs_f64()
         );
-        let snapshot = self.planned.map(|(snapshot, workspaces)| {
-            if !workspaces.is_empty() {
-                // Reads run in plan order, so the unread ones are the tail.
-                let read = self.read.min(workspaces.len());
-                message.push_str(&format!(
-                    "; read {read} of {} workspaces, not {}",
-                    workspaces.len(),
-                    workspaces[read..].join(", ")
-                ));
-            }
-            snapshot
-        });
+        let (message, snapshot) = match self.planned {
+            Some((snapshot, workspaces)) => (
+                format_unread_tail(base, self.read, &workspaces),
+                Some(snapshot),
+            ),
+            None => (base, None),
+        };
         HopOutcome::Failed {
             cause: UNREACHABLE,
             message,
@@ -113,6 +113,19 @@ impl HopSlot {
             delivered: self.delivered,
         }
     }
+}
+
+fn format_unread_tail(mut message: String, read: usize, workspaces: &[String]) -> String {
+    if !workspaces.is_empty() {
+        // Reads run in plan order, so the unread ones are the tail.
+        let read = read.min(workspaces.len());
+        message.push_str(&format!(
+            "; read {read} of {} workspaces, not {}",
+            workspaces.len(),
+            workspaces[read..].join(", ")
+        ));
+    }
+    message
 }
 
 /// Run every hop on its own thread and wait at most `budget` for all of
@@ -129,9 +142,47 @@ pub(super) fn fan_out(
     context: &ToolSessionContext,
     budget: Duration,
 ) -> Vec<HopOutcome> {
-    let deadline = Instant::now() + budget;
+    fan_out_with_clock_opt(probe, destinations, hop, selectors, context, budget, None)
+}
+
+#[cfg(feature = "test-support")]
+pub(super) fn fan_out_with_clock(
+    probe: Arc<dyn DestinationProbe>,
+    destinations: &[Destination],
+    hop: &Value,
+    selectors: &[String],
+    context: &ToolSessionContext,
+    budget: Duration,
+    clock: &FanoutClock,
+) -> Vec<HopOutcome> {
+    fan_out_with_clock_opt(
+        probe,
+        destinations,
+        hop,
+        selectors,
+        context,
+        budget,
+        Some(Arc::clone(clock)),
+    )
+}
+
+fn fan_out_with_clock_opt(
+    probe: Arc<dyn DestinationProbe>,
+    destinations: &[Destination],
+    hop: &Value,
+    selectors: &[String],
+    context: &ToolSessionContext,
+    budget: Duration,
+    clock: OptionalFanoutClock,
+) -> Vec<HopOutcome> {
+    let current_time = {
+        let clock = clock.clone();
+        move || clock.as_ref().map_or_else(Instant::now, |now| now())
+    };
+    let deadline = current_time() + budget;
     let (sender, receiver) =
         mpsc::sync_channel(destinations.len().max(1).saturating_mul(PROGRESS_PER_HOP));
+    let mut handles = Vec::new();
     for (index, destination) in destinations.iter().enumerate() {
         let hop_sender = sender.clone();
         let probe = Arc::clone(&probe);
@@ -139,15 +190,15 @@ pub(super) fn fan_out(
         let hop = hop.clone();
         let selectors = selectors.to_vec();
         let context = context.clone();
+        let hop_now = current_time.clone();
         let spawned = std::thread::Builder::new()
             .name("attention-hop".into())
             .spawn(move || {
                 // The receiver is gone once the deadline passed; a send then
                 // fails at once instead of waiting. A hop reads on only while
                 // its report still lands before the deadline.
-                let report = |progress| {
-                    hop_sender.send((index, progress)).is_ok() && Instant::now() < deadline
-                };
+                let report =
+                    |progress| hop_sender.send((index, progress)).is_ok() && hop_now() < deadline;
                 let outcome = read_destination(
                     probe.as_ref(),
                     &destination,
@@ -158,25 +209,37 @@ pub(super) fn fan_out(
                 );
                 report(HopProgress::Done(outcome));
             });
-        if let Err(error) = spawned {
-            let _ = sender.send((
-                index,
-                HopProgress::Done(HopOutcome::Failed {
-                    cause: UNREACHABLE,
-                    message: format!("could not start the read: {error}"),
-                    snapshot: None,
-                    delivered: Vec::new(),
-                }),
-            ));
+        match spawned {
+            Ok(handle) => {
+                if clock.is_some() {
+                    handles.push(handle);
+                }
+            }
+            Err(error) => {
+                let _ = sender.send((
+                    index,
+                    HopProgress::Done(HopOutcome::Failed {
+                        cause: UNREACHABLE,
+                        message: format!("could not start the read: {error}"),
+                        snapshot: None,
+                        delivered: Vec::new(),
+                    }),
+                ));
+            }
         }
     }
     drop(sender);
+    if clock.is_some() {
+        for handle in handles {
+            let _ = handle.join();
+        }
+    }
     let mut slots = (0..destinations.len())
         .map(|_| HopSlot::default())
         .collect::<Vec<_>>();
     let mut pending = destinations.len();
     while pending > 0 {
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let remaining = deadline.saturating_duration_since(current_time());
         match receiver.recv_timeout(remaining) {
             Ok((
                 index,
@@ -281,12 +344,8 @@ fn read_destination(
         workspaces: workspaces.clone(),
     });
     if !listening {
-        return failed(
-            UNREACHABLE,
-            &"attention fan-out ended",
-            Some(snapshot),
-            Vec::new(),
-        );
+        let message = format_unread_tail("attention fan-out ended".to_string(), 0, &workspaces);
+        return failed(UNREACHABLE, &message, Some(snapshot), Vec::new());
     }
     let scopes = if workspaces.is_empty() {
         vec![("all", json!(true), 0)]
@@ -296,8 +355,10 @@ fn read_destination(
             .map(|batch| ("workspace", json!(batch), batch.len()))
             .collect()
     };
+    let total_batches = scopes.len();
     let mut bodies = Vec::new();
-    for (key, scope, covered) in scopes {
+    let mut read = 0usize;
+    for (batch_index, (key, scope, covered)) in scopes.into_iter().enumerate() {
         let mut call = hop.clone();
         if let Some(object) = call.as_object_mut() {
             object.insert(key.into(), scope);
@@ -309,9 +370,16 @@ fn read_destination(
                     workspaces: covered,
                 });
                 bodies.push(body);
-                if !listening {
-                    // Nobody is waiting: skip the remaining workspaces.
-                    break;
+                read += covered;
+                if !listening && batch_index + 1 < total_batches {
+                    // Nobody is waiting and planned workspaces remain unread:
+                    // fail the hop while keeping what it already delivered.
+                    let message = format_unread_tail(
+                        "attention fan-out ended".to_string(),
+                        read,
+                        &workspaces,
+                    );
+                    return failed(UNREACHABLE, &message, Some(snapshot), bodies);
                 }
             }
             Err(error @ OrbitError::ToolNotOnThisHost(_)) => {
