@@ -5,7 +5,7 @@
 // classification helpers (coerce*, first*, frictionRow*, empty*, add*), merge*,
 // sort*, header/cell renderers, and the table renderer.
 // Also owns the action button builders and cancel/replay/resume fns (used by both the
-// runs table and the run-detail meta in app.js).
+// runs table and run-detail.js).
 //
 // Receives one-time context via initRuns(runsContext()) containing the
 // callbacks (fetchAndRender*, navigateToRun) and getters (activeRunId, lastRuns)

@@ -406,29 +406,55 @@ function card(title, body, key) {
 function renderOverTime(payload) {
   const host = $("reliability-over-time");
   if (!host) return;
-  const workspaces = payload.workspaces || [];
-
-  // Sum buckets across workspaces by start time so the series is machine-wide.
-  const merged = new Map();
-  for (const ws of workspaces) {
-    for (const bucket of (ws.job_runs || {}).over_time || []) {
-      const existing = merged.get(bucket.bucket_start) || {
-        bucket_start: bucket.bucket_start,
-        succeeded: 0,
-        failed: 0,
-        cascaded: 0,
-        total: 0,
-      };
-      existing.succeeded += num((bucket.counts || {}).succeeded);
-      existing.failed += num((bucket.counts || {}).failed);
-      existing.cascaded += num((bucket.counts || {}).cascaded);
-      existing.total += num((bucket.counts || {}).total);
-      merged.set(bucket.bucket_start, existing);
+  const serverSeries = payload.totals?.job_runs?.over_time;
+  let series;
+  if (Array.isArray(serverSeries)) {
+    series = serverSeries.map((bucket) => ({
+      bucket_start: bucket.bucket_start,
+      succeeded: num((bucket.counts || {}).succeeded),
+      failed: num((bucket.counts || {}).failed),
+      cascaded: num((bucket.counts || {}).cascaded),
+      total: num((bucket.counts || {}).total),
+      low_sample: bucket.failure_rate?.low_sample,
+    })).sort((a, b) =>
+      a.bucket_start < b.bucket_start ? -1 : a.bucket_start > b.bucket_start ? 1 : 0,
+    );
+  } else {
+    // Older hosts omit totals.job_runs.over_time; sum per-workspace buckets.
+    const merged = new Map();
+    for (const ws of payload.workspaces || []) {
+      for (const bucket of (ws.job_runs || {}).over_time || []) {
+        const counts = bucket.counts || {};
+        const settled = num(counts.succeeded) + num(counts.failed);
+        const existing = merged.get(bucket.bucket_start) || {
+          bucket_start: bucket.bucket_start,
+          succeeded: 0,
+          failed: 0,
+          cascaded: 0,
+          total: 0,
+          anyConfident: false,
+          hasLowFlag: false,
+          allLowSample: true,
+        };
+        existing.succeeded += num(counts.succeeded);
+        existing.failed += num(counts.failed);
+        existing.cascaded += num(counts.cascaded);
+        existing.total += num(counts.total);
+        if (settled > 0 && bucket.failure_rate && typeof bucket.failure_rate.low_sample === "boolean") {
+          existing.hasLowFlag = true;
+          if (!bucket.failure_rate.low_sample) existing.anyConfident = true;
+          else if (!existing.anyConfident) existing.allLowSample = existing.allLowSample && bucket.failure_rate.low_sample;
+        }
+        merged.set(bucket.bucket_start, existing);
+      }
     }
+    series = Array.from(merged.values()).map((point) => ({
+      ...point,
+      low_sample: point.anyConfident ? false : (point.hasLowFlag ? point.allLowSample : false),
+    })).sort((a, b) =>
+      a.bucket_start < b.bucket_start ? -1 : a.bucket_start > b.bucket_start ? 1 : 0,
+    );
   }
-  const series = Array.from(merged.values()).sort((a, b) =>
-    a.bucket_start < b.bucket_start ? -1 : a.bucket_start > b.bucket_start ? 1 : 0,
-  );
 
   // The server buckets the whole window even when nothing ran, so a window with
   // no settled runs arrives as a full series of empty buckets. Drawing that
@@ -443,7 +469,7 @@ function renderOverTime(payload) {
 
   const bars = series.map((point) => {
     const settled = point.succeeded + point.failed;
-    const lowSample = settled > 0 && settled < 20;
+    const lowSample = settled > 0 && Boolean(point.low_sample);
     const rate = settled && !lowSample ? point.failed / settled : null;
     const echoNote = point.cascaded > 0
       ? `; ${point.cascaded} wrapper echoes rolled into the delivery that failed`
@@ -516,10 +542,10 @@ function renderActivities(payload) {
   ]);
 }
 
-function renderReliabilityScope(payload) {
+function renderReliabilityScope() {
   const badge = $("reliability-scope-badge");
   if (!badge) return;
-  const scope = payload && payload.scope === "workspace" ? "Workspace" : "Fleet-wide";
+  const scope = "Fleet-wide";
   const rel = reliabilityWindowFor(getWindow());
   badge.textContent = rel.independent ? `${scope} · independent ${rel.window}` : scope;
   badge.className = "badge";
@@ -540,7 +566,7 @@ function renderReliability(payload) {
     return;
   }
   syncWindowSelectors();
-  renderReliabilityScope(payload);
+  renderReliabilityScope();
   const meta = $("reliability-meta");
   if (meta) {
     const range = fmtWindowRange(payload.window);

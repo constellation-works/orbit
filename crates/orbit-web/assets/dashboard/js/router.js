@@ -16,8 +16,6 @@
 // impls that close over the injected ctx (set once via initRouter).
 // Hash routes, subtab clicks and back/forward navigation are owned here; the
 // router starts dashboard polling (polling.js) once the first route is shown.
-//
-// Also exports parseHashRoute for symmetry (used only internally today).
 
 import { el, isAggregateView, renderPanelPlaceholder, getWindow, setWindow, getWorkspace, parseDashboardWindow, persistScopeToUrl, pushScopedHash, syncWindowSelectors, notifyScopeChange } from './common.js';
 import { renderIncidentWindowHeader } from './incidents.js';

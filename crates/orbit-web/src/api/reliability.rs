@@ -18,7 +18,7 @@
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use orbit_core::app::run::{
     BucketOutcomeRow, Command, JobOutcomeRow, MetricsWindow, OutcomeCounts, Rate,
     ReliabilityWindow, RuntimeReliability, exec,
@@ -26,6 +26,7 @@ use orbit_core::app::run::{
 use orbit_core::app::workspace::{available_workers, fan_out};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::blocking;
 use super::workspaces::fan_out::read_opened;
@@ -96,6 +97,8 @@ fn pipeline_reliability_json(
     })?;
     let mut workspaces = Vec::new();
     let mut totals = OutcomeCounts::default();
+    let mut totals_over_time: BTreeMap<DateTime<Utc>, (DateTime<Utc>, OutcomeCounts)> =
+        BTreeMap::new();
     let mut recovery_numerator = 0_u64;
     let mut recovery_denominator = 0_u64;
     let mut runs_numerator = 0_u64;
@@ -113,6 +116,12 @@ fn pipeline_reliability_json(
             }
         };
         accumulate(&mut totals, &reliability.job_runs.overall);
+        for bucket in &reliability.job_runs.over_time {
+            let entry = totals_over_time
+                .entry(bucket.bucket_start)
+                .or_insert_with(|| (bucket.bucket_end, OutcomeCounts::default()));
+            accumulate(&mut entry.1, &bucket.counts);
+        }
         recovery_numerator += reliability.recovery.per_step_invocation.numerator;
         recovery_denominator += reliability.recovery.per_step_invocation.denominator;
         runs_numerator += reliability.recovery.per_job_run.numerator;
@@ -121,6 +130,17 @@ fn pipeline_reliability_json(
 
         workspaces.push(workspace_value(&entry.id, &entry.name, &reliability));
     }
+    let over_time_totals: Vec<Value> = totals_over_time
+        .into_iter()
+        .map(|(bucket_start, (bucket_end, counts))| {
+            json!({
+                "bucket_start": bucket_start,
+                "bucket_end": bucket_end,
+                "counts": counts,
+                "failure_rate": counts.failure_rate(),
+            })
+        })
+        .collect();
     tracing::debug!(
         workspaces = workspaces.len(),
         unreadable = unreadable.len(),
@@ -139,6 +159,7 @@ fn pipeline_reliability_json(
             "job_runs": {
                 "counts": totals,
                 "failure_rate": totals.failure_rate(),
+                "over_time": over_time_totals,
                 "truncated": truncated,
             },
             "recovery": {

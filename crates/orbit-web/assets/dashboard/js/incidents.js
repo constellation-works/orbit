@@ -891,7 +891,7 @@ function auditButton(group, text, className) {
   return button;
 }
 
-function runLink(runId, workspaceId, ctx) {
+function runLink(runId, workspaceId) {
   const link = el("a", { class: "mono", text: runId, title: `Open ${runId}` });
   bindRunLink(link, runId, { workspace: workspaceId || getWorkspace() });
   return link;
@@ -913,7 +913,7 @@ function joined(nodes) {
 }
 
 // Each run of the signature keeps its own incident: id, run, tasks, count.
-function runsNode(group, ctx) {
+function runsNode(group) {
   const details = el("details", { class: "incident-disclosure incident-runs" });
   details.open = runsOpen;
   details.addEventListener("toggle", () => { if (details.isConnected !== false) runsOpen = details.open; });
@@ -924,7 +924,7 @@ function runsNode(group, ctx) {
     const runIds = incidentRunIds(incident);
     const tasks = Array.isArray(incident.task_ids) ? incident.task_ids.filter(Boolean) : [];
     const item = el("li", { class: "incident-run" }, [
-      el("span", { class: "incident-run-links" }, runIds.length ? joined(runIds.map(id => runLink(id, workspaceId, ctx))) : ["no run recorded"]),
+      el("span", { class: "incident-run-links" }, runIds.length ? joined(runIds.map(id => runLink(id, workspaceId))) : ["no run recorded"]),
       el("span", { class: "incident-run-meta", text: `${eventCountLabel(incident.event_count)} · ${formatAge(incident.last_ts)} ago`, title: formatDateTime(incident.last_ts) }),
       tasks.length ? el("span", { class: "incident-run-tasks" }, joined(tasks.map(id => taskLink(id, workspaceId)))) : null,
     ]);
@@ -936,7 +936,7 @@ function runsNode(group, ctx) {
   return details;
 }
 
-function evidenceTable(events, ctx) {
+function evidenceTable(events) {
   const table = el("table", { class: "incident-evidence" });
   const headRow = el("tr");
   for (const label of ["event", "execution", "time", "status", "actor", "surface", "tool", "run", "task", "message"]) {
@@ -956,7 +956,7 @@ function evidenceTable(events, ctx) {
     tr.appendChild(el("td", { text: event.actor || "-" }));
     tr.appendChild(el("td", { class: "mono", text: event.surface || "-" }));
     tr.appendChild(el("td", { class: "mono", text: event.tool || "-" }));
-    tr.appendChild(el("td", { class: "mono" }, [event.run_id ? runLink(event.run_id, workspaceId, ctx) : "-"]));
+    tr.appendChild(el("td", { class: "mono" }, [event.run_id ? runLink(event.run_id, workspaceId) : "-"]));
     tr.appendChild(el("td", { class: "mono" }, [event.task_id ? taskLink(event.task_id, workspaceId) : "-"]));
     const message = el("td", { class: "stderr", text: truncate(event.message || "", 160) });
     message.title = event.message || "";
@@ -971,7 +971,7 @@ function evidenceTable(events, ctx) {
 // five-row-per-incident audit evidence preview. When events_omitted is
 // positive, the panel shows that count and offers an Open all events action;
 // otherwise it still offers the scoped Events drilldown to the raw records.
-function evidenceNode(group, ctx) {
+function evidenceNode(group) {
   const details = el("details", { class: "incident-disclosure incident-evidence-details" });
   details.open = evidenceOpen;
   details.addEventListener("toggle", () => { if (details.isConnected !== false) evidenceOpen = details.open; });
@@ -1014,7 +1014,7 @@ function evidenceNode(group, ctx) {
     details.appendChild(chain);
   }
   if (events.length > 0) {
-    details.appendChild(el("div", { class: "incident-evidence-wrap" }, [evidenceTable(events, ctx)]));
+    details.appendChild(el("div", { class: "incident-evidence-wrap" }, [evidenceTable(events)]));
   }
   return details;
 }
@@ -1105,7 +1105,7 @@ function clippedMessageNote(message, load, group) {
   return el("p", { class: "incident-message-note" }, ["The feed shows the start of this long message. ", button, "."]);
 }
 
-function detailNode(group, groups, axis, now, ctx) {
+function detailNode(group, groups, axis, now) {
   const live = isLive(group, now);
   const track = trackNode(group, axis, now, "incident-wide-track");
   const message = group.message;
@@ -1145,8 +1145,8 @@ function detailNode(group, groups, axis, now, ctx) {
     el("section", { class: "incident-message", "aria-label": "Message" }, messageChildren),
     sameCauseNode(group, groups),
     relatedNode(group, groups),
-    group.incidents.some(incident => incidentRunIds(incident).length) ? runsNode(group, ctx) : null,
-    evidenceNode(group, ctx),
+    group.incidents.some(incident => incidentRunIds(incident).length) ? runsNode(group) : null,
+    evidenceNode(group),
   ]);
   node.dataset.key = `detail-${group.key}`;
   node.dataset.hash = JSON.stringify([runsOpen, evidenceOpen, live, node.textContent]);
@@ -1222,7 +1222,7 @@ export function renderIncidents(payload, ctx = {}, { interactive = false } = {})
   const selected = visible.find(group => group.key === selectedKey);
   let detail;
   if (selected) {
-    detail = detailNode(selected, groups, axis, now, ctx);
+    detail = detailNode(selected, groups, axis, now);
   } else {
     detail = el("p", { class: "incident-detail-empty", text: "Select a signature to see its full message, runs and audit events." });
     detail.dataset.key = "detail-empty";

@@ -1357,9 +1357,9 @@ function fetchAndRenderRunDetail() {
     renderRunDetailEmpty(
       e.status === 404
         ? (e.code ? e.message : `Run not found: ${runId}`)
-        : `Unable to load run ${runId}: ${e.message}. Reload the page to retry.`,
+        : `Unable to load run ${runId}: ${e.message}. Retrying automatically.`,
     );
-    setActiveRunDetailError(`Unable to load steps: ${e.message}. Reload the page to retry.`);
+    setActiveRunDetailError(`Unable to load steps: ${e.message}. Retrying automatically.`);
     renderRunSteps();
     throw e;
   });

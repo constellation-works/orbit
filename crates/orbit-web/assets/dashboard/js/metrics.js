@@ -1135,5 +1135,3 @@ function fillTip(tip, model) {
     el("div", { class: "mx-tip-foot", text: model.foot }),
   );
 }
-
-// ---- detail cards ---------------------------------------------------------

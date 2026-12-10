@@ -99,9 +99,13 @@ export function selectedWorkspaceName() {
 // this: a session without forwarding-write authority still reads the selected
 // host (only unsafe methods are refused), so Jobs and Auto-task definitions
 // render there while workspaceReadOnlyReason keeps their controls refused.
-export function workspaceSelectionReason() {
+export function workspaceSelectionReason(scopeNote = "") {
   const selected = getWorkspace();
-  if (!selected) return "All-workspace mode is read-only. Select one workspace; auto-task definitions are workspace-scoped.";
+  if (!selected) {
+    return scopeNote
+      ? `All-workspace mode is read-only. Select one workspace; ${scopeNote}.`
+      : "All-workspace mode is read-only. Select one workspace.";
+  }
   const workspace = selectedWorkspace();
   if (!workspace) return `Workspace ${selected} is not a concrete active selection.`;
   if (workspace.status && workspace.status !== "active") {
@@ -112,8 +116,8 @@ export function workspaceSelectionReason() {
 
 // Why a write to the selected workspace cannot be sent, or "": the host's
 // forwarding-write refusal first, then the selection.
-export function workspaceReadOnlyReason() {
-  return hostWriteRefusal() || workspaceSelectionReason();
+export function workspaceReadOnlyReason(scopeNote = "") {
+  return hostWriteRefusal() || workspaceSelectionReason(scopeNote);
 }
 
 export function feedback(id, kind, message) {

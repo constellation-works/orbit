@@ -591,7 +591,7 @@ function hostErrorCause(error) {
 async function loadHealth() {
   const token = ++healthEpoch;
   const payload = lastPayload;
-  if (!payload || token !== healthEpoch) return;
+  if (!payload) return;
   const rows = (payload.hosts || []).map(withLiveFields);
   const entries = new Map();
   const reads = [];

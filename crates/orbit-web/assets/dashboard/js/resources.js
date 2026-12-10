@@ -54,12 +54,14 @@ const view = {
   hover: null,
 };
 let lastPayload = null;
+let lastFetchFailed = false;
 // The share of deliveries still running below which a profile's horizon ends.
 const SURVIVAL_CUTOFF = 0.1;
 let requestScope = null;
 
 function clearResources() {
   lastPayload = null;
+  lastFetchFailed = false;
   view.hover = null;
   const count = $("resources-count");
   if (count) count.textContent = "—";
@@ -76,16 +78,23 @@ export function fetchAndRenderResources() {
     return Promise.resolve();
   }
   const revision = getWorkspaceRevision();
-  if (requestScope !== `${revision}`) {
-    requestScope = `${revision}`;
+  const scope = `${revision}`;
+  if (requestScope !== scope) {
+    requestScope = scope;
     clearResources();
   }
   const path = view.last ? `${ENDPOINT}?last=${encodeURIComponent(view.last)}` : ENDPOINT;
-  return requestPanel(BODY, path, () => fetchJson(path), (payload) => {
+  // Keep one requestPanel scope per workspace revision so switching history
+  // windows does not reset the panel and wipe the pickers on a failed read.
+  return requestPanel(BODY, scope, () => fetchJson(path), (payload) => {
     if (getWorkspaceRevision() !== revision) return;
+    lastFetchFailed = false;
     lastPayload = payload;
     renderResources();
-  }, "resources-count");
+  }, "resources-count").catch((error) => {
+    if (getWorkspaceRevision() === revision) lastFetchFailed = true;
+    throw error;
+  });
 }
 
 onWorkspaceChange(() => {
@@ -330,12 +339,13 @@ function historyPicker() {
     });
     button.dataset.history = key ?? "window";
     button.addEventListener("click", () => {
-      // Compare with the history on screen, not the last pick: a pick whose
-      // read failed must stay retryable.
-      if ((lastPayload?.last ?? null) === key) return;
+      // Compare with both the history on screen and the current pick: a pick
+      // whose read failed stays retryable, and re-picking the displayed window
+      // leaves a failed switch behind without reloading.
+      if (!lastFetchFailed && (lastPayload?.last ?? null) === key && view.last === key) return;
       view.last = key;
       view.hover = null;
-      fetchAndRenderResources();
+      fetchAndRenderResources().catch(() => {});
     });
     return button;
   }));

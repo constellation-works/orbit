@@ -706,9 +706,6 @@ function autoDrainApprovals(approvals) {
   };
 }
 
-// A Start-card field's label with its help as an info hint beside it; `warn`
-// tints the hint amber. The hint sits outside the <label>, so pressing it never
-// focuses or toggles the control.
 // Run and task links follow the host the card is showing, including a
 // modified click or a new tab. The owner's own board leaves them on the rail.
 function retargetDrainLinks(body, scope) {
@@ -738,6 +735,12 @@ function renderUnreachableDrain(payload) {
   clearStartCard("auto-drain-quick-start");
 }
 
+// The status card reads top to bottom: the live window's figures and deadline
+// (`autoDrainWindow`), the slots it competes for and why nothing more starts,
+// any provider or crew hold, the last admission forecast, the run and Stop,
+// the queued windows, then the backlog forecast summary, which is read last so
+// it moves nothing above it [ORB-31466]. Start a window is its own card,
+// hidden in a read-only view.
 function renderAutoDrain(payload, generation = drainScopeGeneration) {
   const scope = aggregateDrainScopes.get(payload) || null;
   if (generation !== drainScopeGeneration || scope?.isCurrent() === false) return;

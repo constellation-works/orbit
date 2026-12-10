@@ -68,6 +68,10 @@ function autoDrainHostForm(key = autoDrainControlScope()?.host ?? getHost() ?? "
   }
   return form;
 }
+// The server takes concurrency as a whole number from 1 (a `u32`). Anything
+// else typed into the field would be refused by the readiness read the next
+// poll makes (a 400 that blanks the card) and by Start (a 422), so it is held
+// back here with the reason shown beside the field.
 const AUTO_DRAIN_CONCURRENCY_MAX = 4_294_967_295;
 const AUTO_DRAIN_CONCURRENCY_PROBLEM = "Parallel tasks must be a whole number, 1 or more. Leave it blank for the runtime default.";
 
@@ -83,6 +87,9 @@ export function autoDrainConcurrencyValue(host) {
   return autoDrainConcurrencyValid(concurrency) ? concurrency : null;
 }
 
+// A Start-card field's label with its help as an info hint beside it; `warn`
+// tints the hint amber. The hint sits outside the <label>, so pressing it never
+// focuses or toggles the control.
 function drainFieldHead(label, help, { warn = false, id = null } = {}) {
   const head = el("span", { class: "drain-field-head" }, [label]);
   if (help) {
