@@ -7,6 +7,7 @@
 //! appear here and in the producer only. Unknown fields are ignored.
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::RequiredGate;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -192,6 +193,8 @@ pub(crate) struct StatusCheck {
     pub(crate) name: Option<String>,
     /// The CheckRun's workflow, trimmed.
     pub(crate) workflow_name: Option<String>,
+    /// The CheckRun's app identity (`checkSuite.app.databaseId`), when reported.
+    pub(in crate::executor::automation::vcs) app_id: Option<u64>,
     check_identity: Option<CheckIdentity>,
     /// Branch-protection reading. A completed `SKIPPED` or `NEUTRAL`
     /// conclusion counts as passed. `None` for a value this reader does not
@@ -221,6 +224,9 @@ impl StatusCheck {
             name: reported(check.get("name").or_else(|| check.get("context"))),
             // A check run no workflow produced reports an empty workflow name.
             workflow_name: reported(check.get("workflowName")),
+            app_id: check
+                .pointer("/checkSuite/app/databaseId")
+                .and_then(Value::as_u64),
             check_identity: check.get("checkSuite").and_then(CheckIdentity::parse),
             state,
             owed_state: Self::classify_owed(check, state),
@@ -467,6 +473,10 @@ pub(in crate::executor::automation::vcs) struct RequiredChecks {
     /// superseded runs. `None` when the answer carried no complete history,
     /// which can never show that a check did not fail.
     failed_history: Option<Vec<(String, Option<CheckIdentity>)>>,
+    /// Effective required checks configured on the PR's base branch (classic
+    /// branch protection plus active rulesets), when both policy sources were
+    /// read completely. `None` when policy was absent or could not be established.
+    pub(in crate::executor::automation::vcs) configured: Option<Vec<RequiredGate>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -516,6 +526,7 @@ impl RequiredChecks {
             .ok_or_else(|| unreadable("carried no head commit"))?;
         let head_sha =
             reported(commit.get("oid")).ok_or_else(|| unreadable("carried no head commit id"))?;
+        let configured = configured_required_checks(response, pull_request);
         let Some(contexts) = commit
             .get("statusCheckRollup")
             .filter(|rollup| !rollup.is_null())
@@ -530,6 +541,7 @@ impl RequiredChecks {
                 base_failures: None,
                 base_sha: None,
                 failed_history: None,
+                configured,
             });
         };
         if contexts.pointer("/pageInfo/hasNextPage") != Some(&Value::Bool(false)) {
@@ -581,6 +593,7 @@ impl RequiredChecks {
             base_failures: base_failures(pull_request),
             base_sha: reported(pull_request.pointer("/baseRef/target/oid")),
             failed_history: failed_check_history(commit),
+            configured,
         })
     }
 
@@ -755,6 +768,27 @@ pub(in crate::executor::automation::vcs) fn read_required_checks_observed<
     RequiredChecks::observe_response(response, observation)
 }
 
+/// Read which checks branch protection requires on pull request
+/// `pr_number`'s head alongside the base branch's configured required-check
+/// policy (classic branch protection and active rulesets).
+pub(in crate::executor::automation::vcs) fn read_required_checks_with_policy<
+    H: HostEnvironment + ?Sized,
+>(
+    host: &H,
+    workspace_path: &Path,
+    pr_number: &str,
+) -> Result<RequiredChecks, OrbitError> {
+    let response = host.run_private_vcs_operation(
+        operations::PR_REQUIRED_CHECKS,
+        json!({
+            "pr": pr_number,
+            "workspace_path": workspace_path.to_string_lossy(),
+            "include_policy": true,
+        }),
+    )?;
+    RequiredChecks::from_response(&response)
+}
+
 /// Read candidate and current base in one provider observation so the two
 /// cannot describe different pull requests or a cached previous base.
 pub(in crate::executor::automation::vcs) fn read_required_checks_with_base<
@@ -769,6 +803,59 @@ pub(in crate::executor::automation::vcs) fn read_required_checks_with_base<
         json!({"pr": pr, "workspace_path": workspace_path, "include_base": true}),
     )?;
     RequiredChecks::from_response(&response)
+}
+
+fn configured_required_checks(response: &Value, pull_request: &Value) -> Option<Vec<RequiredGate>> {
+    let base_ref = pull_request
+        .get("baseRef")
+        .filter(|value| value.is_object())?;
+    let classic_rule = base_ref.get("branchProtectionRule")?;
+    let mut configured = Vec::new();
+    let mut push = |gate: RequiredGate| {
+        if !configured.contains(&gate) {
+            configured.push(gate);
+        }
+    };
+    if !classic_rule.is_null() {
+        let checks = classic_rule
+            .get("requiredStatusChecks")
+            .and_then(Value::as_array)?;
+        for check in checks {
+            let context = reported(check.get("context"))?;
+            let app = check.get("app")?;
+            let app_id = if app.is_null() {
+                None
+            } else {
+                Some(app.get("databaseId").and_then(Value::as_u64)?)
+            };
+            push(RequiredGate { context, app_id });
+        }
+    }
+    let rules = response
+        .get("effective_rules")
+        .and_then(Value::as_array)
+        .filter(|rules| rules.len() < 100)?;
+    for rule in rules {
+        let kind = rule.get("type").and_then(Value::as_str)?;
+        if kind != "required_status_checks" {
+            continue;
+        }
+        let checks = rule
+            .pointer("/parameters/required_status_checks")
+            .and_then(Value::as_array)?;
+        for check in checks {
+            let context = reported(check.get("context"))?;
+            let app_id = match check.get("integration_id") {
+                None => None,
+                Some(integration) if integration.is_null() || integration.as_i64() == Some(-1) => {
+                    None
+                }
+                Some(integration) => Some(integration.as_u64().filter(|id| *id > 0)?),
+            };
+            push(RequiredGate { context, app_id });
+        }
+    }
+    Some(configured)
 }
 
 fn base_failures(pull: &Value) -> Option<Vec<StatusCheck>> {

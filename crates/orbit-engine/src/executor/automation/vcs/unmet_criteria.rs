@@ -24,7 +24,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
-use crate::executor::automation::vcs::pr_answers::answers::read_required_checks;
+use crate::executor::automation::vcs::pr_answers::answers::read_required_checks_with_policy;
 use crate::executor::automation::vcs::pr_answers::{CheckState, DeliveryEvidence};
 
 const SYSTEM_ACTOR: &str = "system";
@@ -235,19 +235,21 @@ pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
     observed
 }
 
-/// [`PostHandoffEvidence::RequiredChecks`] when branch protection requires at
-/// least one check on `head` and every one passed there. An explicit success
-/// passes even after a failed run; a skipped or neutral check passes only when
-/// complete history shows it never failed on this head. A failed read, a
-/// different head, no required check or any check not passed observes nothing,
-/// so the criterion keeps holding.
+/// [`PostHandoffEvidence::RequiredChecks`] when the base branch's configured
+/// required-check policy is known and non-empty, every configured check is
+/// present in `head`'s rollup, and every required check on `head` passed. An
+/// explicit success passes even after a failed run; a skipped or neutral check
+/// passes only when complete history shows it never failed on this head. A
+/// failed read, an unknown or empty policy, a missing configured check, a
+/// different head, or any check not passed observes nothing, so the criterion
+/// keeps holding.
 fn required_checks_evidence<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     pr_number: &str,
     head: &str,
 ) -> Option<ObservedEvidence> {
-    let required = match read_required_checks(host, workspace_path, pr_number) {
+    let required = match read_required_checks_with_policy(host, workspace_path, pr_number) {
         Ok(required) => required,
         Err(error) => {
             tracing::warn!(
@@ -258,11 +260,26 @@ fn required_checks_evidence<H: HostEnvironment + ?Sized>(
             return None;
         }
     };
+    let Some(configured) = required.configured.as_deref() else {
+        tracing::warn!(
+            pr_number,
+            "unmet criteria: required-check policy unknown; an owed criterion keeps holding"
+        );
+        return None;
+    };
     let passed = required.head_sha == head
+        && required.reported_head_sha.as_deref() == Some(head)
+        && !configured.is_empty()
         && !required.checks.is_empty()
         && required.checks.iter().all(|check| {
             check.state == Some(CheckState::Passed)
                 && (check.owed_state == Some(CheckState::Passed) || required.never_failed(check))
+        })
+        && configured.iter().all(|gate| {
+            required.checks.iter().any(|check| {
+                check.name.as_deref() == Some(gate.context.as_str())
+                    && gate.app_id.is_none_or(|app| check.app_id == Some(app))
+            })
         });
     passed.then(|| {
         let names = required

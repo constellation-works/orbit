@@ -587,6 +587,123 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
     );
 }
 
+#[test]
+fn required_checks_include_policy_reads_classic_protection_and_encoded_branch_rules() {
+    with_named_stub_path(
+        "required checks policy",
+        concat!(
+            module_path!(),
+            "::required_checks_include_policy_reads_classic_protection_and_encoded_branch_rules"
+        ),
+        |fixture| {
+            let log = fixture.join("calls");
+            let documents = fixture.join("documents");
+            let graphql_out = fixture.join("graphql.json");
+            let rules_out = fixture.join("rules.json");
+            write_executable(
+                &fixture.join("bin").join("gh"),
+                &format!(
+                    "#!/bin/sh\n\
+                     set -eu\n\
+                     [ \"$1\" = --warm-up ] && exit 0\n\
+                     [ \"$*\" = 'api rate_limit' ] && {{ printf '{{}}\\n'; exit 0; }}\n\
+                     printf '%s\\n' \"$*\" >> {log}\n\
+                     if [ \"$1 $2\" = \"api graphql\" ]; then\n\
+                       for arg in \"$@\"; do case \"$arg\" in query=*) printf '%s\\n' \"${{arg#query=}}\" >> {documents} ;; esac; done\n\
+                       cat {graphql_out}\n\
+                     else\n\
+                       cat {rules_out}\n\
+                     fi\n",
+                    log = shell_quote(&log),
+                    documents = shell_quote(&documents),
+                    graphql_out = shell_quote(&graphql_out),
+                    rules_out = shell_quote(&rules_out),
+                ),
+            );
+            fs::write(
+                &graphql_out,
+                serde_json::to_vec(&json!({
+                    "data": {
+                        "repository": {
+                            "pullRequest": {
+                                "headRefOid": ROLLUP_HEAD,
+                                "baseRefName": "release/1.0",
+                                "baseRef": {
+                                    "branchProtectionRule": {
+                                        "requiredStatusChecks": [
+                                            {"context": "Build", "app": {"databaseId": 1}}
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            fs::write(
+                &rules_out,
+                serde_json::to_vec(&json!([{
+                    "type": "required_status_checks",
+                    "parameters": {
+                        "required_status_checks": [{"context": "Test", "integration_id": 1}]
+                    }
+                }]))
+                .unwrap(),
+            )
+            .unwrap();
+            let got = run_private_operation(
+                &orbit_common::Env::capture(),
+                "pr.required_checks",
+                &json!({
+                    "pr": "123",
+                    "workspace_path": fixture,
+                    "include_policy": true,
+                    "include_base": true,
+                }),
+            )
+            .expect("include_policy reads classic rule and branch rulesets");
+            assert_eq!(got["pull_request"]["baseRefName"], "release/1.0");
+            assert_eq!(got["effective_rules"][0]["type"], "required_status_checks");
+            let doc = fs::read_to_string(&documents).unwrap();
+            assert_eq!(graphql_syntax_fault(doc.trim()), Ok(()), "{doc}");
+            let calls = fs::read_to_string(&log).unwrap();
+            assert!(
+                calls.contains("repos/{owner}/{repo}/rules/branches/release%2F1.0?per_page=100"),
+                "{calls}"
+            );
+
+            // When baseRef is null (deleted base branch), rules/branches is skipped.
+            fs::write(&log, "").unwrap();
+            fs::write(
+                &graphql_out,
+                serde_json::to_vec(&json!({
+                    "data": {
+                        "repository": {
+                            "pullRequest": {
+                                "headRefOid": ROLLUP_HEAD,
+                                "baseRefName": "deleted/branch",
+                                "baseRef": null
+                            }
+                        }
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            let deleted = run_private_operation(
+                &orbit_common::Env::capture(),
+                "pr.required_checks",
+                &json!({"pr": "123", "workspace_path": fixture, "include_policy": true}),
+            )
+            .expect("deleted baseRef returns pull_request without calling rules/branches");
+            assert!(deleted.get("effective_rules").is_none());
+            assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+        },
+    );
+}
+
 /// Reject a GraphQL document with unbalanced or empty delimiters, an unclosed
 /// string, or a missing operation. It checks syntax only: names and types are
 /// the provider's concern.
