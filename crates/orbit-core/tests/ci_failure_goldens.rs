@@ -528,8 +528,22 @@ fn compiler_observation(
     key: &str,
 ) -> (String, String, String) {
     let url = run["url"].as_str().unwrap();
+    let created = run["created_at"]
+        .as_str()
+        .unwrap()
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    let check = orbit_types::task::CiFailureCheck {
+        branch: run["head_branch"].as_str().unwrap().into(),
+        workflow: run["workflow"].as_str().unwrap().into(),
+        job: run["failed_jobs"][0]["name"].as_str().unwrap().into(),
+        run_id: run["run_id"].as_u64().unwrap(),
+        job_id: run["job_id"].as_u64().unwrap(),
+        created_at: created,
+    };
     let body = format!(
-        "{{\"run_id\":\"{rid}\",\"run_url\":\"{url}\",\"checkout\":\"{checkout}\",\"failure_key\":\"{key}\"}}"
+        "{{\"run_id\":\"{rid}\",\"run_url\":\"{url}\",\"checkout\":\"{checkout}\",\"failure_key\":\"{key}\",\"check\":{}}}",
+        serde_json::to_string(&check).unwrap(),
     );
     let path = format!(
         "ci-compiler-observations/{}.json",
@@ -1070,7 +1084,8 @@ fn ci_open_compiler_owner_survives_checkout_and_coordinate_changes() {
             a.path.starts_with("ci-compiler-observations/") && art_json(a)["run_id"] == "12"
         };
         let rcpt = arts.iter().find(is_r12).unwrap();
-        let exp = json!({"run_id": "12", "run_url": leg_run["url"], "checkout": c[1], "failure_key": mkey});
+        let (_, body, _) = compiler_observation("12", &leg_run, &c[1], mkey);
+        let exp: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(art_json(rcpt), exp);
         file(&rt, vec![leg_run]);
         assert_eq!(comments(&rt, owner), cmts_leg);
@@ -1091,6 +1106,41 @@ fn ci_open_compiler_owner_survives_checkout_and_coordinate_changes() {
         snap["filed"][0]["task_id"]
     );
     assert!(comments(&rt, filed_id(&snap, 0))[0].message.contains(&c[1]));
+}
+
+#[test]
+fn ci_wrapped_compiler_error_appends_to_the_open_owner() {
+    if !isolated("ci_wrapped_compiler_error_appends_to_the_open_owner") {
+        return;
+    }
+    let message = "missing field `actor` in initializer of `TaskHistoryEntry`";
+    let bare = compiler_log("E0063", message, ENTRY_NIX, 28, 5);
+    let wrapped = format!(
+        "Test build\tBuild tests\t2026-12-09T10:44:40Z check-ci-macos: workspace test build failed (exit 101): error[E0063]: {message}\n\
+         Test build\tBuild tests\t2026-12-09T10:44:40Z    --> {ENTRY_NIX}:32:5\n"
+    );
+    let (_root, rt, commits, first, owner) = fixture_owner(&bare);
+    let run = with_job(failure(&wrapped, 1, &commits[1]), "Test build");
+    let second = file(&rt, vec![run.clone()]);
+    assert_filed(&second, 0, "same error emitted by a different job");
+    assert_skipped(&second, &owner, "wrapped compiler diagnostic");
+    assert_ne!(
+        second["skipped_existing"][0]["failure_key"],
+        first["filed"][0]["failure_key"]
+    );
+    assert_eq!(
+        second["skipped_existing"][0]["match_kind"],
+        "open_compiler_diagnostics"
+    );
+    let observations = comments(&rt, &owner);
+    assert_eq!(observations.len(), 1);
+    assert!(
+        observations[0]
+            .message
+            .contains(run["url"].as_str().unwrap())
+    );
+    assert_filed(&file(&rt, vec![run]), 0, "replayed observation");
+    assert_eq!(comments(&rt, &owner), observations);
 }
 
 #[test]

@@ -464,7 +464,7 @@ fn stale_entry(refs: &[ScannedRef], older: &Value, newer: &Value) -> Value {
 }
 
 /// Sortable position of a run: creation time first, run id as the tiebreak.
-fn run_order(run: &Value) -> (String, u64) {
+pub(super) fn run_order(run: &Value) -> (String, u64) {
     (
         run.get("created_at")
             .and_then(Value::as_str)

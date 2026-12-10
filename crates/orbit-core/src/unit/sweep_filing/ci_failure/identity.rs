@@ -66,7 +66,20 @@ impl<'a> CiTaskIdentities<'a> {
         }
         let history = task::get_task_history(self.runtime, &task.id)?;
         let identity = match CiFailureIdentity::from_history(&history) {
-            Ok(Some(identity)) => {
+            Ok(Some(mut identity)) => {
+                // Older sweep versions did not recognize compiler errors
+                // prefixed by a build wrapper. Read the proven retained log
+                // only when it reproduces the creation excerpt's signature.
+                if identity.open_compiler_set.is_none()
+                    && let Some(excerpt) = &identity.excerpt_signature
+                    && excerpt.complete
+                    && let Some(log) = retained_log_excerpt(task)
+                    && let Some(signature) = excerpt.signature.as_deref()
+                    && error_signature(log, "").text == signature
+                {
+                    identity.open_compiler_set =
+                        compiler_diagnostic_set(log).map(|diagnostics| digest(&[&diagnostics]));
+                }
                 let archive_signature = match &identity.excerpt_signature {
                     Some(excerpt) => identity.signature.clone().or_else(|| {
                         if excerpt.complete {
@@ -198,6 +211,7 @@ fn ci_identity_from_description_legacy(task: &Task) -> TaskCiIdentity {
                 .to_string(),
             compiler_cause_digest,
             open_compiler_set,
+            checks: Vec::new(),
             signature,
             excerpt_signature: None,
             tested_commit: identity_line("- Commit the runner actually checked out: `")
@@ -219,6 +233,11 @@ fn retained_archive_signature(task: &Task, signature: Option<String>) -> Option<
     if signature.is_some() {
         return signature;
     }
+    let signature = error_signature(retained_log_excerpt(task)?, "");
+    (!signature.step_fallback).then_some(signature.text)
+}
+
+fn retained_log_excerpt(task: &Task) -> Option<&str> {
     let section = task
         .description
         .split_once("\n## Failed-step log excerpt\n")?
@@ -231,11 +250,9 @@ fn retained_archive_signature(task: &Task, signature: Option<String>) -> Option<
     if section.contains("truncated") || section.contains("omitted") || section.contains("[...") {
         return None;
     }
-    let log = section
+    section
         .trim_start()
         .strip_prefix("```\n")?
-        .split_once("\n```")?
-        .0;
-    let signature = error_signature(log, "");
-    (!signature.step_fallback).then_some(signature.text)
+        .split_once("\n```")
+        .map(|(log, _)| log)
 }

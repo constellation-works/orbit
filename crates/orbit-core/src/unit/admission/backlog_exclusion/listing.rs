@@ -1,3 +1,4 @@
+use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_store::contract::{ExecutionClaim, OwnerWaveCandidate};
 use orbit_types::task::{
@@ -5,6 +6,7 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::ShipMode;
 use serde_json::Value;
+use std::cell::LazyCell;
 use std::collections::BTreeMap;
 
 use super::super::pass_error::PassError;
@@ -23,6 +25,7 @@ use crate::OrbitRuntime;
 use crate::app::gc;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
+use crate::app::task::ci_sweep_resolution::{CiSweepResolution, repair_candidate};
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Stored;
@@ -277,6 +280,12 @@ fn list_backlog_tasks_impl(
         } else {
             crate::app::automation::FootprintPilots::load(runtime.stored()).state()
         };
+        let ci_resolution = LazyCell::new(|| CiSweepResolution::load(runtime.stored()));
+        let selecting_run = LazyCell::new(|| {
+            let run_id = input.get("run_id").and_then(Value::as_str)?;
+            let run = runtime.stores().jobs().get_job_run(run_id).ok()??;
+            (run.job_id == orbit_types::workflow::TASK_AUTO_PIPELINE_JOB).then_some(run_id)
+        });
         for task_id in &explicit_task_ids {
             let task = task::get_task(runtime.stored(), task_id).map_err(|err| {
                 DispatchError::DeterministicActionFailed {
@@ -284,6 +293,19 @@ fn list_backlog_tasks_impl(
                     message: format!("load task {task_id}: {err}"),
                 }
             })?;
+            if !preview && repair_candidate(&task) {
+                let resolve_error = |error: &OrbitError| {
+                    DispatchError::action_failed(action, format!("resolve CI repair: {error}"))
+                };
+                if let Some(resolution) = ci_resolution.as_ref().map_err(resolve_error)?
+                    && resolution
+                        .archive_if_green(runtime.stored(), &task, *selecting_run)
+                        .map_err(|error| resolve_error(&error))?
+                        .is_some()
+                {
+                    continue;
+                }
+            }
             if let Some(exclusion) = human_crew_exclusion(runtime.host(), &task) {
                 excluded.push(exclusion);
                 continue;

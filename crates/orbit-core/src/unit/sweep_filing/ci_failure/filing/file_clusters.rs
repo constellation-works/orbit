@@ -23,12 +23,13 @@ use super::CI_FAILURE_KEY_TAG_PREFIX;
 use super::assess::ClusterOwners;
 use super::branch::retain_compiler_observations;
 use super::snapshot::FilingSnapshot;
-use crate::app::task::{CiSweepFilingEvidence, TaskAddParams};
+use crate::app::task::ci_sweep_resolution::ci_failure_check;
+use crate::app::task::{self, CiSweepFilingEvidence, TaskAddParams};
 use crate::runtime::Stored;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::ci_failure::log_signature::error_signature;
 use crate::unit::sweep_filing::duplicate_tasks::{DuplicateMatchKind, DuplicateTaskMatch};
-use crate::unit::sweep_filing::{bounded_error, digest, display};
+use crate::unit::sweep_filing::{bounded_error, digest, display, is_open_ci_owner_status};
 
 /// Which clusters fold into a sibling, and the owner each folded aggregate
 /// is described on.
@@ -188,10 +189,31 @@ where
                 )?);
             }
             if match_kind == DuplicateMatchKind::OpenCompilerDiagnostics {
-                deferred_attribution
-                    .extend(retain_compiler_observations(runtime, &task_id, cluster)?);
+                deferred_attribution.extend(retain_compiler_observations(
+                    runtime,
+                    &task_id,
+                    cluster,
+                    &[],
+                )?);
             }
             if let Some(existing) = duplicate_task {
+                // The same compiler key can reappear at this checkout in a
+                // different job. Preserve the added jobs for admission.
+                if match_kind == DuplicateMatchKind::ExactKey
+                    && is_open_ci_owner_status(existing.status)
+                    && existing.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
+                    && cluster.open_compiler_identity().is_some()
+                    && let Ok(Some(identity)) =
+                        CiFailureIdentity::from_history(&task::get_task_history(runtime, &task_id)?)
+                    && !identity.checks.is_empty()
+                {
+                    deferred_attribution.extend(retain_compiler_observations(
+                        runtime,
+                        &task_id,
+                        cluster,
+                        &identity.checks,
+                    )?);
+                }
                 let expected_key_tag =
                     format!("{CI_FAILURE_KEY_TAG_PREFIX}{}", cluster.failure_key);
                 if existing.status == TaskStatus::Proposed
@@ -326,6 +348,11 @@ where
                     .as_ref()
                     .map(|cause| digest(&[cause])),
                 open_compiler_set: cluster.open_compiler_identity(),
+                checks: cluster
+                    .runs
+                    .iter()
+                    .filter_map(|run| ci_failure_check(&run.row))
+                    .collect(),
                 signature: (!cluster.signature_is_step_fallback)
                     .then(|| display(&cluster.signature).to_string()),
                 excerpt_signature: Some(excerpt_signature),

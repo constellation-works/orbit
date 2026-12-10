@@ -149,6 +149,15 @@ pub(crate) fn live_local_run_owning(
     runtime: &Stored,
     id: &str,
 ) -> Result<Option<(String, JobRunState)>, OrbitError> {
+    live_local_run_owning_except(runtime, id, None)
+}
+
+/// The selecting coordinator has named the task but has not admitted a leaf.
+pub(crate) fn live_local_run_owning_except(
+    runtime: &Stored,
+    id: &str,
+    selecting_run: Option<&str>,
+) -> Result<Option<(String, JobRunState)>, OrbitError> {
     // Observe stored state without orphan reconciliation or step hydration.
     // Do not cap history: a newer terminal (or singular-task) run must not
     // hide an older non-terminal run whose task_ids includes this task.
@@ -164,6 +173,7 @@ pub(crate) fn live_local_run_owning(
         .into_iter()
         .find(|run| {
             !run.state.is_terminal()
+                && Some(run.run_id.as_str()) != selecting_run
                 && run
                     .input
                     .as_ref()

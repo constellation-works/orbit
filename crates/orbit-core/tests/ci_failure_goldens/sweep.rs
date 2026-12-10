@@ -12,6 +12,8 @@ use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_tools::ToolContext;
+use orbit_types::task::TaskStatus;
+use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -227,7 +229,7 @@ impl Workspace {
                 "ci_failure_sweep_pipeline",
                 1,
                 chrono::Utc::now(),
-                None,
+                Some(json!({"integration_branch": "agent-main"})),
                 None,
             )
             .unwrap();
@@ -257,8 +259,128 @@ impl Workspace {
                 ToolContext::default(),
             )
             .map_err(|error| error.to_string());
+        let mut state = PipelineState::new(
+            job_run.run_id.clone(),
+            job_run.job_id,
+            job_run.input.unwrap(),
+        );
+        state.record_pipeline_output("collect", collected);
+        if let Ok(output) = &filed {
+            state.record_pipeline_output("file", output.clone());
+        }
+        orbit_core::app::run::write_run_state(self.runtime.stored(), &job_run.run_id, &state)
+            .unwrap();
         (evidence, filed)
     }
+
+    fn push_job_result(&mut self, run_id: u64, conclusion: &str) {
+        self.push_red_run(run_id, run_id * 10, "");
+        self.runs[0]["conclusion"] = json!("success");
+        write_json(&self.state.join("runs.json"), &json!(self.runs));
+        let path = self.state.join(format!("run-{run_id}.json"));
+        let mut view: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        view["conclusion"] = json!("success");
+        view["jobs"][0]["conclusion"] = json!(conclusion);
+        view["jobs"][0]["steps"][2]["conclusion"] = json!(conclusion);
+        write_json(&path, &view);
+    }
+}
+
+#[test]
+fn admission_archives_repair_only_after_consecutive_passing_base_jobs() {
+    if !isolated_with_fake_gh(
+        "sweep::admission_archives_repair_only_after_consecutive_passing_base_jobs",
+    ) {
+        return;
+    }
+    let mut workspace = Workspace::with_config(
+        "[workflow]\nbase_branch = \"agent-main\"\nci_sweep_resolution_runs = 3\n",
+    );
+    let log = [
+        "HEAD is now at {checkout} Merge into agent-main",
+        "##[group]Run cargo test",
+        "##[endgroup]",
+        "error[E0063]: missing field `actor`",
+        "   --> src/lib.rs:9:5",
+        "##[error]Process completed with exit code 101.",
+    ]
+    .map(|line| format!("{JOB_NAME}\t{FAILED_STEP}\t2026-10-10T06:37:01Z {line}\n"))
+    .concat();
+    workspace.push_red_run(8100, 9200, &log);
+    let (_, filed) = workspace.sweep();
+    let filed = filed.unwrap();
+    let id = super::filed_id(&filed, 0);
+    super::set_status(&workspace.runtime, id, TaskStatus::Backlog);
+
+    workspace.push_job_result(8101, "success");
+    workspace.push_job_result(8102, "skipped");
+    workspace.push_job_result(8103, "success");
+    workspace.push_job_result(8104, "success");
+    workspace.sweep().1.unwrap();
+    let admission = |rt: &OrbitRuntime| {
+        orbit_core::test_support::EngineHost::new(rt)
+            .run_deterministic(
+                "list_backlog_tasks",
+                &json!({}),
+                &json!({}),
+                ToolContext::default(),
+            )
+            .unwrap()
+    };
+    admission(&workspace.runtime);
+    assert_eq!(
+        super::get_task(&workspace.runtime, id).status,
+        TaskStatus::Backlog
+    );
+
+    workspace.push_job_result(8105, "success");
+    workspace.sweep().1.unwrap();
+    let output = admission(&workspace.runtime);
+    assert!(
+        !output["task_ids"].as_array().unwrap().contains(&json!(id)),
+        "{output}"
+    );
+    assert_eq!(
+        super::get_task(&workspace.runtime, id).status,
+        TaskStatus::Archived
+    );
+    let evidence = super::comments(&workspace.runtime, id)
+        .pop()
+        .unwrap()
+        .message;
+    for expected in [
+        JOB_NAME,
+        &workspace.head,
+        "run 8103",
+        "run 8104",
+        "run 8105",
+        "resolved elsewhere",
+    ] {
+        assert!(evidence.contains(expected), "{evidence}");
+    }
+    assert_eq!(
+        task::get_task_history(workspace.runtime.stored(), id)
+            .unwrap()
+            .last()
+            .unwrap()
+            .event,
+        "ci_failure_resolved_elsewhere"
+    );
+    admission(&workspace.runtime);
+    assert_eq!(
+        super::comments(&workspace.runtime, id)
+            .iter()
+            .filter(|comment| comment.message.contains("Archived as resolved elsewhere"))
+            .count(),
+        1
+    );
+
+    // A recurrence after green is a new repair, even within the window for
+    // suppressing findings an operator has archived.
+    workspace.push_red_run(8106, 9206, &log);
+    let recur = workspace.sweep().1.unwrap();
+    super::assert_filed(&recur, 1, "the named job failed again");
+    assert_ne!(super::filed_id(&recur, 0), id);
 }
 
 #[test]

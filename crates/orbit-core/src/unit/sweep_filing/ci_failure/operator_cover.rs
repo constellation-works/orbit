@@ -14,6 +14,7 @@ use super::identity::CiTaskIdentities;
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::app::task::ci_sweep_resolution::RESOLVED_ELSEWHERE_EVENT;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 use crate::unit::sweep_filing::{full_revision, landed_task_commit};
@@ -28,9 +29,13 @@ pub(super) struct OperatorAssessment {
     pub(super) failed_covers: Vec<Value>,
 }
 
-/// An owner's latest transition into its current status: `(actor, at)`,
-/// with the whole decision absent when no such transition is recorded.
-type StatusDecision = Option<(Option<String>, DateTime<Utc>)>;
+/// Provenance of an owner's latest transition into its current status.
+#[derive(Clone)]
+struct StatusDecision {
+    actor: Option<String>,
+    at: DateTime<Utc>,
+    resolved_elsewhere: bool,
+}
 
 enum CoverState {
     Open,
@@ -45,9 +50,9 @@ pub(super) struct OperatorCovers<'a> {
     now: DateTime<Utc>,
     suppression: Duration,
     covers: BTreeMap<String, CoverState>,
-    /// The status decision `(actor, at)` per assessed owner, read at most
+    /// The status decision per assessed owner, read at most
     /// once however many clusters name the same owner.
-    decisions: BTreeMap<String, StatusDecision>,
+    decisions: BTreeMap<String, Option<StatusDecision>>,
 }
 
 impl<'a> OperatorCovers<'a> {
@@ -65,13 +70,13 @@ impl<'a> OperatorCovers<'a> {
         })
     }
 
-    /// The owner's latest transition into its current status, as
-    /// `(actor, at)` with an empty actor already filtered out.
+    /// The owner's latest transition into its current status, with its
+    /// provenance and an empty actor already filtered out.
     fn decision(
         &mut self,
         owner_id: &str,
         status: TaskStatus,
-    ) -> Result<StatusDecision, OrbitError> {
+    ) -> Result<Option<StatusDecision>, OrbitError> {
         if let Some(decision) = self.decisions.get(owner_id) {
             return Ok(decision.clone());
         }
@@ -80,11 +85,10 @@ impl<'a> OperatorCovers<'a> {
             .iter()
             .rev()
             .find(|event| event.to_status == Some(status))
-            .map(|event| {
-                (
-                    Some(event.by.clone()).filter(|actor| !actor.trim().is_empty()),
-                    event.at,
-                )
+            .map(|event| StatusDecision {
+                actor: Some(event.by.clone()).filter(|actor| !actor.trim().is_empty()),
+                at: event.at,
+                resolved_elsewhere: event.event == RESOLVED_ELSEWHERE_EVENT,
             });
         self.decisions
             .insert(owner_id.to_string(), decision.clone());
@@ -157,7 +161,15 @@ impl<'a> OperatorCovers<'a> {
             // Later metadata edits must neither change provenance nor restart
             // the window taken from the status decision.
             let decision = self.decision(&owner.id, owner.status)?;
-            let actor = decision.as_ref().and_then(|(actor, _)| actor.as_deref());
+            if decision
+                .as_ref()
+                .is_some_and(|decision| decision.resolved_elsewhere)
+            {
+                continue;
+            }
+            let actor = decision
+                .as_ref()
+                .and_then(|decision| decision.actor.as_deref());
             let cause_known = cluster.compiler_cause.is_some()
                 || (!cluster.signature_is_step_fallback
                     && identities.for_task(owner)?.is_some_and(|record| {
@@ -171,7 +183,7 @@ impl<'a> OperatorCovers<'a> {
             if covers.is_empty() || !cause_known {
                 let archived_at = decision
                     .as_ref()
-                    .map(|(_, at)| *at)
+                    .map(|decision| decision.at)
                     .unwrap_or(owner.updated_at);
                 let reason = if !cause_known {
                     "archive_identity_unavailable"

@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::OrbitRuntime;
 use crate::app::run::PublishedResume;
 use crate::app::task;
+use crate::app::task::ci_sweep_resolution::{CiSweepResolution, repair_candidate};
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::standing_baseline_hold_from_history;
 use crate::runtime::Base;
@@ -82,6 +83,11 @@ pub(crate) fn admit_pull_request(
         None,
         None,
     )?;
+    let resolution = if backlog.iter().any(repair_candidate) {
+        CiSweepResolution::load(rt.stored())?
+    } else {
+        None
+    };
     // A native-host finding holds only an executor whose OS or machine
     // cannot produce the evidence, so it is judged against the requesting
     // executor.
@@ -92,6 +98,13 @@ pub(crate) fn admit_pull_request(
     // fills feeds the provider and baseline holds after the loop.
     let mut history_by_task: BTreeMap<String, Vec<TaskHistoryEntry>> = BTreeMap::new();
     for task in &backlog {
+        if let Some(resolution) = &resolution
+            && resolution
+                .archive_if_green(rt.stored(), task, None)?
+                .is_some()
+        {
+            continue;
+        }
         if let Some(hold) = no_drain_pull_hold(task) {
             admission_holds.insert(task.id.clone(), hold);
             continue;

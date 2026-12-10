@@ -163,15 +163,8 @@ fn partly_retained_compiler_observation_completes_on_settlement() {
         .to_string();
     let receipt_only = failure(&moved, 2, &commits[1]);
     let comment_only = failure(&moved, 3, &commits[1]);
-    let receipt = format!(
-        "{{\"run_id\":\"12\",\"run_url\":\"{}\",\"checkout\":\"{}\",\"failure_key\":\"{failure_key}\"}}",
-        receipt_only["url"].as_str().unwrap(),
-        commits[1]
-    );
-    let receipt_path = format!(
-        "ci-compiler-observations/{}.json",
-        orbit_common::security::release::sha256_hex(receipt.as_bytes())
-    );
+    let (receipt_path, receipt, _) =
+        compiler_observation("12", &receipt_only, &commits[1], &failure_key);
     let comment = format!(
         "CI compiler observation: run `13` {}; checkout `{}`; exact failure key `ci-failure:{failure_key}`.",
         comment_only["url"].as_str().unwrap(),

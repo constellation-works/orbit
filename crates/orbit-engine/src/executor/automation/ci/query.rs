@@ -131,6 +131,10 @@ pub(super) trait CiQueries {
     /// Recent runs across the whole repository, without a branch filter.
     fn repository_runs(&self, limit: u64) -> Result<Vec<Value>, OrbitError>;
     fn run_view(&self, run_id: &str) -> Result<Value, OrbitError>;
+    /// A run and its job statuses, without auxiliary runner-label requests.
+    fn run_job_statuses(&self, run_id: &str) -> Result<Value, OrbitError> {
+        self.run_view(run_id)
+    }
     /// `cached_view` is the already-verified, projected payload a caller
     /// obtained from [`Self::run_view`] for this exact run, if any. Passing
     /// it lets the per-job log fallback skip re-querying `gh run view` for
@@ -292,6 +296,11 @@ impl CiQueries for HostCiQueries {
     }
 
     fn run_view(&self, run_id: &str) -> Result<Value, OrbitError> {
+        self.run_job_statuses(run_id)
+            .map(|view| self.with_runner_labels(view, run_id))
+    }
+
+    fn run_job_statuses(&self, run_id: &str) -> Result<Value, OrbitError> {
         let request = github_cli::run_view_request(&json!({"run": run_id}))?;
         let stdout = run_gh(&self.process_env, &self.repo_root, request, "gh run view")?;
         let view =
@@ -307,7 +316,7 @@ impl CiQueries for HostCiQueries {
                 "gh run view returned a different or missing run identity".to_string(),
             ));
         }
-        Ok(self.with_runner_labels(view, run_id))
+        Ok(view)
     }
 
     fn run_logs(

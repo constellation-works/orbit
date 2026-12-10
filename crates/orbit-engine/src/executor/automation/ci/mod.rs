@@ -37,6 +37,7 @@ mod pending;
 mod query;
 mod rate_limit;
 mod refs;
+mod resolution;
 pub mod run_event;
 
 use orbit_common::OrbitError;

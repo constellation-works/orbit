@@ -647,9 +647,11 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         "pending_supersession_window_minutes": bounds.pending_supersession_window_minutes,
         "notes": notes,
     });
+    let base_job_runs = super::resolution::observe_base_jobs(queries, &refs, &runs);
     Ok(json!({
         "schema_version": CI_EVIDENCE_SCHEMA_VERSION,
         "collected": true,
+        "base_job_runs": base_job_runs,
         "outcome_hint": if retryable_error_count > 0 {
             OUTCOME_RETRYABLE_ERROR
         } else if current.is_empty()

@@ -30,7 +30,8 @@ pub use agent_request::{
     normalize_agent_decision_topic,
 };
 pub use ci_evidence::{
-    CiFailureExcerptSignature, CiFailureIdentity, CiFailureIdentityError, CiFailureSource,
+    CiFailureCheck, CiFailureExcerptSignature, CiFailureIdentity, CiFailureIdentityError,
+    CiFailureSource,
 };
 pub use code_scanning::{
     CODE_SCANNING_DISPOSITIONS_ARTIFACT, CODE_SCANNING_DISPOSITIONS_SCHEMA_VERSION,

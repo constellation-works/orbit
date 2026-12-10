@@ -40,6 +40,7 @@ pub(crate) struct CrewRuntimeSettings {
 /// Workflow, validation, steering, review and task-classification settings.
 pub(crate) struct WorkflowRuntimeSettings {
     pub(crate) workflow_base_branch: String,
+    pub(crate) ci_sweep_resolution_runs: u32,
     pub(crate) workflow_required_validation_commands: Vec<String>,
     pub(crate) review_baseline_commands: Vec<String>,
     pub(crate) validation_env: orbit_exec::ValidationEnvPolicy,
@@ -95,6 +96,7 @@ pub struct OrbitRuntimeSettings {
     pr_settings: orbit_config::PrSettings,
     /// Config-only `[workflow] base_branch` fallback (default `"main"`).
     workflow_base_branch: String,
+    ci_sweep_resolution_runs: u32,
     resource_throttle: orbit_config::ResourceThrottleSettings,
     /// Initial global `[machine.auto_concurrency]` policy, used as the
     /// admission cache's last-known-good fallback before its first refresh.
@@ -235,6 +237,7 @@ impl OrbitRuntimeSettings {
             pr_config: delivery.pr_config,
             pr_settings: delivery.pr_settings,
             workflow_base_branch: workflow.workflow_base_branch,
+            ci_sweep_resolution_runs: workflow.ci_sweep_resolution_runs,
             resource_throttle: host.resource_throttle,
             auto_concurrency: host.auto_concurrency,
             workflow_required_validation_commands: workflow.workflow_required_validation_commands,
@@ -289,6 +292,11 @@ impl OrbitRuntimeSettings {
             experiments: delivery.experiments,
             machine_labels: host.machine_labels,
         }
+    }
+
+    /// Consecutive base workflow runs that must pass each CI-sweep repair job.
+    pub fn ci_sweep_resolution_runs(&self) -> u32 {
+        self.ci_sweep_resolution_runs
     }
 
     /// All configured per-activity CLI wall-clock budget overrides, in seconds.

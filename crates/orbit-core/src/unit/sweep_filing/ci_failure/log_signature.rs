@@ -334,15 +334,18 @@ fn compiler_identity(log: &str, include_coordinates: bool) -> Option<String> {
     let lines = classify_log_lines(log);
     let mut causes = BTreeSet::new();
     for (index, (kind, line)) in lines.iter().enumerate() {
-        if *kind != LineKind::CompilerDiagnostic {
+        let payload = strip_ansi_sequences(log_payload(line));
+        let payload = payload.trim();
+        let diagnostic = if *kind == LineKind::CompilerDiagnostic {
+            payload.strip_prefix("##[error]").unwrap_or(payload).trim()
+        } else if matches!(kind, LineKind::Marker | LineKind::Content) {
+            let Some(diagnostic) = wrapped_compiler_error(payload) else {
+                continue;
+            };
+            diagnostic
+        } else {
             continue;
-        }
-        let diagnostic = strip_ansi_sequences(log_payload(line));
-        let diagnostic = diagnostic
-            .trim()
-            .strip_prefix("##[error]")
-            .unwrap_or(diagnostic.trim())
-            .trim();
+        };
         let location = lines
             .get(index + 1)
             .map(|(_, line)| strip_ansi_sequences(log_payload(line)))?;
@@ -361,6 +364,19 @@ fn compiler_identity(log: &str, include_coordinates: bool) -> Option<String> {
         causes.insert(format!("{diagnostic} @ {source}"));
     }
     (!causes.is_empty()).then(|| causes.into_iter().collect::<Vec<_>>().join("; "))
+}
+
+/// Build wrappers can prefix the compiler's first error line with their
+/// command failure. Require the exit-status form and a Rust error code.
+fn wrapped_compiler_error(payload: &str) -> Option<&str> {
+    let (prefix, diagnostic) = payload.split_once("): ")?;
+    let (_, exit_code) = prefix.rsplit_once(" failed (exit ")?;
+    exit_code.parse::<u32>().ok()?;
+    let (code, message) = diagnostic.strip_prefix("error[E")?.split_once("]:")?;
+    (code.len() == 4
+        && code.bytes().all(|byte| byte.is_ascii_digit())
+        && !message.trim().is_empty())
+    .then_some(diagnostic)
 }
 
 /// Lines the description excerpt drops: parameter dumps, group ends, runner

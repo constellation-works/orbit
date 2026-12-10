@@ -102,6 +102,10 @@ impl<Q: CiQueries + ?Sized> CiQueries for ThrottleWatch<'_, Q> {
         self.read(|| self.inner.run_view(run_id))
     }
 
+    fn run_job_statuses(&self, run_id: &str) -> Result<Value, OrbitError> {
+        self.read(|| self.inner.run_job_statuses(run_id))
+    }
+
     fn run_logs(
         &self,
         run_id: &str,

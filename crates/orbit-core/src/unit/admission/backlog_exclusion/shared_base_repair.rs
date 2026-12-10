@@ -49,14 +49,16 @@
 //! task automatically. Without a configured human crew no request can be
 //! held, so the detail says so and nothing is recorded. Once the PR lands or
 //! leaves `review`, or pushes a new head, the cycle is no longer proven and
-//! the exclusion reads as an ordinary lock conflict again.
+//! the exclusion reads as an ordinary lock conflict again. Admission archives
+//! the decision holder once the repair leaves backlog or the PR leaves review,
+//! superseding its unanswered request.
 
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_types::task::{
     AgentDecisionOptionInput, CiFailureIdentity, ContextFilesWidening, ContextWideningStep, Task,
-    TaskHistoryEntry, TaskStatus,
+    TaskComment, TaskHistoryEntry, TaskStatus, is_valid_orb_task_id,
 };
 use orbit_types::workflow::{PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixBaseRed, PrAutoFixHeadFailure};
 use serde::Serialize;
@@ -80,6 +82,8 @@ pub(crate) const SHARED_BASE_REPAIR_DECISION_TAG: &str = "shared-base-repair-dec
 
 /// The filer the decision request is raised as.
 const SHARED_BASE_REPAIR_FILER: &str = "orbit-admission";
+
+const SUPERSEDED_WAIT_EVENT: &str = "shared_base_repair_decision_superseded";
 
 /// One selector the repair requests that the holder's recovery added.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -341,6 +345,91 @@ fn wait_identity_line(key: &str) -> String {
     format!("Wait identity: {key}")
 }
 
+/// Close unanswered arbitration tasks whose participants left the waiting
+/// states. Only a write-capable admission pass calls this reconciliation.
+pub(super) fn supersede_inactive_decisions<'a>(
+    runtime: &Stored,
+    tasks: impl Iterator<Item = &'a mut Task>,
+) {
+    for decision in tasks.filter(|task| {
+        !task.status.is_terminal()
+            && task
+                .tags
+                .iter()
+                .any(|tag| tag == SHARED_BASE_REPAIR_DECISION_TAG)
+    }) {
+        match supersede_inactive_decision(runtime, &decision.id) {
+            Ok(Some(archived)) => *decision = archived,
+            Ok(None) => {}
+            Err(error) => tracing::warn!(
+                task_id = %decision.id, %error, "could not supersede stale shared base decision"
+            ),
+        }
+    }
+}
+
+fn supersede_inactive_decision(runtime: &Stored, id: &str) -> Result<Option<Task>, OrbitError> {
+    runtime.ensure_coordination_task_write_permitted()?;
+    let mut archived = None;
+    runtime.stores().tasks().with_unclaimed_task_write_lock(id, &mut || {
+        let decision = task::get_task(runtime, id)?;
+        if decision.status.is_terminal()
+            || !decision
+                .tags
+                .iter()
+                .any(|tag| tag == SHARED_BASE_REPAIR_DECISION_TAG)
+        {
+            return Ok(());
+        }
+        let Some((repair, holder)) = wait_participants(&decision.description) else {
+            return Ok(());
+        };
+        let repair_task = task::get_task(runtime, repair)?;
+        let holder_task = task::get_task(runtime, holder)?;
+        if repair_task.status == TaskStatus::Backlog && holder_task.status == TaskStatus::Review {
+            return Ok(());
+        }
+        if task::live_local_run_owning(runtime, id)?.is_some() {
+            return Ok(());
+        }
+        let reason = format!(
+            "Lock arbitration superseded. Repair {repair} is {} and lock holder {holder} is {}.",
+            repair_task.status, holder_task.status,
+        );
+        archived = Some(runtime.stores().task_records().update(
+            id,
+            TaskRecordUpdateParams {
+                actor: SYSTEM_ACTOR_LABEL.to_string(),
+                status: Some(TaskStatus::Archived),
+                status_event: Some(SUPERSEDED_WAIT_EVENT.to_string()),
+                append_comments: vec![TaskComment {
+                    actor: None,
+                    at: Utc::now(),
+                    by: SYSTEM_ACTOR_LABEL.to_string(),
+                    message: reason,
+                    operation_id: None,
+                }],
+                expected_status: Some(vec![decision.status]),
+                ..Default::default()
+            },
+        )?);
+        Ok(())
+    })?;
+    Ok(archived)
+}
+
+fn wait_participants(description: &str) -> Option<(&str, &str)> {
+    let mut identity = description
+        .lines()
+        .last()?
+        .strip_prefix("Wait identity: ")?
+        .split('|');
+    let repair = identity.next()?;
+    let holder = identity.next()?;
+    (is_valid_orb_task_id(repair) && is_valid_orb_task_id(holder) && identity.next().is_some())
+        .then_some((repair, holder))
+}
+
 /// Annotate every lock-conflict exclusion that is a proven shared-base wait
 /// and return the waits by repair task. With `record`, the owner's admission
 /// pass also raises each wait's decision request once. An unreadable history
@@ -413,7 +502,7 @@ pub(super) fn annotate_shared_base_repair_waits(
         let Some(mut wait) = wait else {
             continue;
         };
-        wait.decision = match recorded_decision(&repair_history, &wait.key()) {
+        wait.decision = match recorded_decision(runtime.stored(), &repair_history, &wait.key()) {
             Some(decision) => Some(decision),
             None => match filed_decision(runtime.stored(), &wait.key()) {
                 Ok(filed) => filed,
@@ -610,7 +699,11 @@ fn current_shared_failure(history: &[TaskHistoryEntry], signature: &str) -> Opti
 
 /// The decision the latest `shared_base_repair_wait` entry recorded for `key`,
 /// once its request was raised.
-fn recorded_decision(repair_history: &[TaskHistoryEntry], key: &str) -> Option<SharedBaseDecision> {
+fn recorded_decision(
+    runtime: &Stored,
+    repair_history: &[TaskHistoryEntry],
+    key: &str,
+) -> Option<SharedBaseDecision> {
     repair_history
         .iter()
         .rev()
@@ -622,6 +715,17 @@ fn recorded_decision(repair_history: &[TaskHistoryEntry], key: &str) -> Option<S
             Some(SharedBaseDecision {
                 task_id: note["decision"]["task_id"].as_str()?.to_string(),
                 request_id: Some(note["decision"]["request_id"].as_str()?.to_string()),
+            })
+        })
+        .filter(|decision| {
+            // A participant can return to its waiting status. Only an
+            // automatic supersession permits raising this same wait again.
+            !task::get_task_history(runtime, &decision.task_id).is_ok_and(|history| {
+                history
+                    .iter()
+                    .rev()
+                    .find(|entry| entry.to_status.is_some())
+                    .is_some_and(|entry| entry.event == SUPERSEDED_WAIT_EVENT)
             })
         })
 }
@@ -657,7 +761,7 @@ fn raise_decision_once(
         "shared base repair decision",
         || -> Result<(), OrbitError> {
             let history = task::get_task_history(runtime.stored(), &wait.repair_task_id)?;
-            if let Some(decision) = recorded_decision(&history, &key) {
+            if let Some(decision) = recorded_decision(runtime.stored(), &history, &key) {
                 outcome = Some(decision);
                 return Ok(());
             }
