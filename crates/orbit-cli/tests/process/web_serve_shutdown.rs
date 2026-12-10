@@ -829,6 +829,23 @@ def signal_others(sig):
             term_watch["unverified"] += 1
     return results
 
+def wait_for_group_reap(timeout, resignal_after=None):
+    deadline = time.monotonic() + timeout
+    resignal_deadline = None if resignal_after is None else time.monotonic() + resignal_after
+    resignaled = False
+    while True:
+        reap_zombies()
+        if not others_alive():
+            return False
+        now = time.monotonic()
+        if resignal_deadline is not None and not resignaled and now >= resignal_deadline:
+            signal_others(signal.SIGKILL)
+            resignaled = True
+        remaining = deadline - now
+        if remaining <= 0:
+            return True
+        time.sleep(min(0.02, remaining))
+
 def finish(proc, rc, descendant_pid):
     # Polite signal, bounded grace, then SIGKILL. A membership probe that
     # cannot answer counts as survival. Skip this process: it is the reaper.
@@ -854,17 +871,8 @@ def finish(proc, rc, descendant_pid):
     term_watch["after_term"] = observe_after_term(descendant_pid)
     if rc is None:
         signal_others(signal.SIGKILL)
-        rc = proc.wait(timeout=1)
-    deadline = time.monotonic() + 0.5
-    while time.monotonic() < deadline and others_alive():
-        reap_zombies()
-        time.sleep(0.02)
-    if others_alive():
-        signal_others(signal.SIGKILL)
-        deadline = time.monotonic() + 0.5
-        while time.monotonic() < deadline and others_alive():
-            reap_zombies()
-            time.sleep(0.02)
+        rc = proc.wait(timeout=5)
+    wait_for_group_reap(5.0, resignal_after=1.0)
     reap_zombies()
     term_watch["reaped_by"] = reaped_signal(descendant_pid)
     return rc
@@ -872,15 +880,9 @@ def finish(proc, rc, descendant_pid):
 def handle_term(_signum, _frame):
     # The Rust guard already sent SIGTERM to the group. Reap what died, then
     # SIGKILL any descendant that ignored it, before this process exits.
-    deadline = time.monotonic() + 0.4
-    while time.monotonic() < deadline and others_alive():
-        reap_zombies()
-        time.sleep(0.02)
+    wait_for_group_reap(0.4)
     signal_others(signal.SIGKILL)
-    deadline = time.monotonic() + 0.4
-    while time.monotonic() < deadline and others_alive():
-        reap_zombies()
-        time.sleep(0.02)
+    wait_for_group_reap(2.0)
     reap_zombies()
     sys.stdout.flush()
     sys.stderr.flush()
