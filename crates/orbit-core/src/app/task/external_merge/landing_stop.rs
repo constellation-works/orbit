@@ -35,9 +35,10 @@
 //! an act that calls the guarded entry point itself, so every landing guard
 //! still decides: the repair (`orbit.task.recover` `resume_delivery`) and the
 //! discard (`orbit.task.recover` `requeue` with `discard_candidate`). "Finish
-//! it by hand" and "Leave it" carry none. Each pass also reads every open holder and archives it once its delivery
-//! task left `review`, its pull request closed or its head moved; archiving
-//! supersedes the request bound to the holder's revision.
+//! it by hand" and "Leave it" carry none. Each pass also reads every open
+//! holder and archives it once its delivery task left `review`, its pull
+//! request closed or its head moved; archiving supersedes the request bound
+//! to the holder's revision.
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
@@ -351,7 +352,10 @@ impl Stop<'_> {
                     self.reason()
                 ),
             },
-            "reason": format!("The operator chose to repair the stopped landing of {}.", self.task.id),
+            "reason": format!(
+                "The operator chose to repair the stopped landing of {}.",
+                self.task.id
+            ),
         })
     }
 
@@ -374,7 +378,10 @@ impl Stop<'_> {
                 "discard_candidate": true,
                 "reason": reason,
             },
-            "reason": format!("The operator chose to discard the candidate of {} and run it again.", self.task.id),
+            "reason": format!(
+                "The operator chose to discard the candidate of {} and run it again.",
+                self.task.id
+            ),
         })
     }
 
