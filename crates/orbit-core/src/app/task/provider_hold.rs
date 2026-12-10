@@ -19,10 +19,12 @@
 //! reads the hold as the executor's machine sees it and leaves the owner's
 //! outages out: they are not the executor's.
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_config::ProviderLimitExplicitCrews;
+use orbit_types::identity::Crew;
 use orbit_types::task::{CrewSource, RedrawReason, Task, TaskHistoryEntry};
+use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{ProviderCrewOutage, ProviderFailureClass, ProviderFailureHold};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -30,11 +32,12 @@ use std::collections::BTreeMap;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::CrewCandidate;
+use crate::app::task::provider_limit::{reading_covers, reading_lifetime};
 use crate::app::task::{CrewPools, TaskCrewPoolPort};
 use crate::runtime::Base;
 use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::provider_hold::{
-    same_provider, standing_provider_hold_from_history,
+    same_provider, standing_provider_hold_with_at_from_history,
 };
 
 thread_local! {
@@ -50,22 +53,23 @@ type HeldCandidates = (
     Option<RedrawReason>,
 );
 
-/// One admission snapshot's provider-outage read and the widened holds it
-/// produced. Nested snapshots share the outer read.
+/// One admission snapshot's provider-outage and provider-limit reads and the
+/// adjusted holds they produced. Nested snapshots share the outer read.
 struct ProviderPassState {
     outages: Vec<ProviderCrewOutage>,
+    limits: Vec<ProviderLimitObservation>,
     holds: BTreeMap<String, Option<ProviderFailureHold>>,
 }
 
-/// Keeps one `provider_crew_outages` query for every hold check in a backlog
-/// snapshot. Drop it when the snapshot returns; later admission work must
-/// not reuse a hold cached for that population.
+/// Keeps one `provider_crew_outages` and `provider_limits` query for every
+/// hold check in a backlog snapshot. Drop it when the snapshot returns; later
+/// admission work must not reuse a hold cached for that population.
 #[must_use = "dropping the guard ends the admission provider pass"]
 pub(crate) struct AdmissionProviderPass;
 
 impl AdmissionProviderPass {
-    /// Read this host's crew outages once. A nested snapshot reuses the
-    /// outer read and does not clear it on the way out.
+    /// Read this host's crew outages and provider limits once. A nested
+    /// snapshot reuses the outer read and does not clear it on the way out.
     pub(crate) fn enter(runtime: &Stored) -> Self {
         let depth = PROVIDER_PASS_DEPTH.with(|depth| {
             let next = depth.get().saturating_add(1);
@@ -79,9 +83,14 @@ impl AdmissionProviderPass {
                     tracing::warn!("could not read this host's provider outages: {error}");
                     Vec::new()
                 });
+            let limits = runtime.provider_limits().unwrap_or_else(|error| {
+                tracing::warn!("could not read this host's provider usage limits: {error}");
+                Vec::new()
+            });
             PROVIDER_PASS.with(|state| {
                 *state.borrow_mut() = Some(ProviderPassState {
                     outages,
+                    limits,
                     holds: BTreeMap::new(),
                 });
             });
@@ -103,49 +112,63 @@ impl Drop for AdmissionProviderPass {
 }
 
 /// The hold this host's local admission draws `task` under: its standing
-/// hold as this machine sees it, widened by this host's crew outages. A
-/// hold that excludes no crew already defers the task, so it is not
-/// widened. Outages alone make an unavailable hold naming the latest
-/// outage's run. An unreadable outage store is logged and adds nothing.
+/// hold as this machine sees it, with any usage-limit exclusions cleared by a
+/// newer below-100% host reading of the same provider account removed, then
+/// widened by this host's crew outages. A hold that excludes no crew already
+/// defers the task, so it is not widened. Outages alone make an unavailable
+/// hold naming the latest outage's run. An unreadable store is logged and
+/// changes nothing.
 pub(crate) fn admission_provider_hold(rt: &Stored, task: &Task) -> Option<ProviderFailureHold> {
     if let Some(hold) = cached_admission_hold(&task.id) {
         return hold;
     }
-    let hold = rt.provider_hold_on(task, rt.automation_machine_identity());
-    if let Some(outages) = pass_outages() {
+    let now = Utc::now();
+    let standing = rt.provider_hold_with_at_on(task, rt.automation_machine_identity());
+    if let Some((outages, limits)) = pass_reads() {
+        let hold = standing
+            .and_then(|(hold, held_at)| relieve_limit_hold(rt.base(), hold, held_at, &limits, now));
         return widen_with_outages(rt.base(), hold, &outages);
     }
+    let hold = standing.and_then(|(hold, held_at)| {
+        if hold.class != ProviderFailureClass::Limit {
+            return Some(hold);
+        }
+        let limits = rt.provider_limits().unwrap_or_else(|error| {
+            tracing::warn!("could not read this host's provider usage limits: {error}");
+            Vec::new()
+        });
+        relieve_limit_hold(rt.base(), hold, held_at, &limits, now)
+    });
     if hold
         .as_ref()
         .is_some_and(|hold| hold.excluded_crews.is_empty())
     {
         return hold;
     }
-    let outages = rt
-        .provider_crew_outages(Utc::now())
-        .unwrap_or_else(|error| {
-            tracing::warn!("could not read this host's provider outages: {error}");
-            Vec::new()
-        });
+    let outages = rt.provider_crew_outages(now).unwrap_or_else(|error| {
+        tracing::warn!("could not read this host's provider outages: {error}");
+        Vec::new()
+    });
     widen_with_outages(rt.base(), hold, &outages)
 }
 
-/// Cache the widened hold for `id` from history the snapshot already
+/// Cache the adjusted hold for `id` from history the snapshot already
 /// read. A hold that excludes no crew is not widened. Outside a pass
 /// this records nothing.
 pub(crate) fn remember_admission_provider_holds<'a>(
     rt: &Stored,
     rows: impl Iterator<Item = (&'a str, &'a Task, &'a [TaskHistoryEntry])>,
 ) {
-    let Some(outages) = pass_outages() else {
+    let Some((outages, limits)) = pass_reads() else {
         return;
     };
     let now = Utc::now();
     let machine = rt.automation_machine_identity();
     let mut remembered = BTreeMap::new();
     for (id, task, history) in rows {
-        let standing = standing_provider_hold_from_history(task, history, now)
-            .and_then(|hold| hold.on_machine(machine));
+        let standing = standing_provider_hold_with_at_from_history(task, history, now)
+            .and_then(|(hold, held_at)| Some((hold.on_machine(machine)?, held_at)))
+            .and_then(|(hold, held_at)| relieve_limit_hold(rt.base(), hold, held_at, &limits, now));
         remembered.insert(
             id.to_string(),
             widen_with_outages(rt.base(), standing, &outages),
@@ -327,11 +350,116 @@ fn cached_admission_hold(id: &str) -> Option<Option<ProviderFailureHold>> {
     })
 }
 
-fn pass_outages() -> Option<Vec<ProviderCrewOutage>> {
+fn pass_reads() -> Option<(Vec<ProviderCrewOutage>, Vec<ProviderLimitObservation>)> {
     if PROVIDER_PASS_DEPTH.with(|depth| depth.get()) == 0 {
         return None;
     }
-    PROVIDER_PASS.with(|state| state.borrow().as_ref().map(|pass| pass.outages.clone()))
+    PROVIDER_PASS.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .map(|pass| (pass.outages.clone(), pass.limits.clone()))
+    })
+}
+
+/// Drop crews covered by a newer below-100% host reading of the same provider
+/// account from a standing usage-limit hold. Capacity, unavailable and refusal
+/// holds are returned unchanged.
+fn relieve_limit_hold(
+    runtime: &Base,
+    mut hold: ProviderFailureHold,
+    held_at: DateTime<Utc>,
+    observations: &[ProviderLimitObservation],
+    now: DateTime<Utc>,
+) -> Option<ProviderFailureHold> {
+    if hold.class != ProviderFailureClass::Limit || observations.is_empty() {
+        return Some(hold);
+    }
+    let is_clearing = |observation: &ProviderLimitObservation| {
+        observation.source == ProviderLimitSource::Event
+            && observation.gating
+            && !observation.exhausted
+            && observation
+                .used_percent
+                .is_some_and(|used| used.is_finite() && used < 100.0)
+            && observation.observed_at > held_at
+    };
+    let is_exhausted = |observation: &ProviderLimitObservation| {
+        observation.gating
+            && (observation.exhausted
+                || observation
+                    .used_percent
+                    .is_some_and(|used| !used.is_finite() || used >= 100.0))
+    };
+    if hold.excluded_crews.is_empty() {
+        let Some(provider) = hold.provider.as_deref() else {
+            return Some(hold);
+        };
+        let newest_clearing = observations
+            .iter()
+            .filter(|observation| {
+                is_clearing(observation)
+                    && same_provider(Some(provider), Some(&observation.provider))
+                    && observation.account == hold.account
+            })
+            .map(|observation| observation.observed_at)
+            .max();
+        let Some(clearing_at) = newest_clearing else {
+            return Some(hold);
+        };
+        let still_exhausted = observations.iter().any(|observation| {
+            is_exhausted(observation)
+                && same_provider(Some(provider), Some(&observation.provider))
+                && observation.account == hold.account
+                && reading_lifetime(observation) > now
+                && (observation.source == ProviderLimitSource::Event
+                    || observation.observed_at >= clearing_at)
+        });
+        return still_exhausted.then_some(hold);
+    }
+    let registry = runtime.settings().crews();
+    let crew_released =
+        |crew: &Crew| -> bool {
+            if !hold.provider.as_deref().is_none_or(|provider| {
+                same_provider(Some(provider), Some(&crew.assignment.provider))
+            }) || crew.account() != hold.account.as_deref()
+            {
+                return false;
+            }
+            let newest_clearing = observations
+                .iter()
+                .filter(|observation| {
+                    is_clearing(observation)
+                        && reading_covers(
+                            &observation.provider,
+                            observation.account.as_deref(),
+                            observation.model.as_deref(),
+                            crew,
+                        )
+                })
+                .map(|observation| observation.observed_at)
+                .max();
+            let Some(clearing_at) = newest_clearing else {
+                return false;
+            };
+            !observations.iter().any(|observation| {
+                is_exhausted(observation)
+                    && reading_lifetime(observation) > now
+                    && reading_covers(
+                        &observation.provider,
+                        observation.account.as_deref(),
+                        observation.model.as_deref(),
+                        crew,
+                    )
+                    && (observation.source == ProviderLimitSource::Event
+                        || observation.observed_at >= clearing_at)
+            })
+        };
+    hold.excluded_crews.retain(|excluded| {
+        orbit_types::identity::find_crew(excluded, registry)
+            .is_none_or(|crew| !crew_released(&crew))
+    });
+    (!hold.excluded_crews.is_empty()).then_some(hold)
 }
 
 /// Widen `hold` by `outages`. A hold that already excludes no crew is

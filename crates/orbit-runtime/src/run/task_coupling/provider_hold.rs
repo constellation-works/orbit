@@ -393,34 +393,47 @@ impl Host {
 }
 
 impl Stored {
-    /// The hold `task`'s latest status decision put it under, if it still
-    /// stands at `now`.
-    pub(crate) fn standing_provider_hold(
+    /// The hold `task`'s latest status decision put it under, and the instant
+    /// that history entry placed it, if it still stands at `now`.
+    pub(crate) fn standing_provider_hold_with_at(
         &self,
         task: &Task,
         now: DateTime<Utc>,
-    ) -> Result<Option<ProviderFailureHold>, OrbitError> {
+    ) -> Result<Option<(ProviderFailureHold, DateTime<Utc>)>, OrbitError> {
         if task.status != TaskStatus::Backlog {
             return Ok(None);
         }
         let history = self.task().history(&task.id)?;
-        Ok(standing_provider_hold_from_history(task, &history, now))
+        Ok(standing_provider_hold_with_at_from_history(
+            task, &history, now,
+        ))
     }
 
-    /// `Self::standing_provider_hold` as `machine` sees it, for admission:
-    /// an unreadable history is logged and read as no hold, so the task is
-    /// drawn as usual.
+    /// `Self::standing_provider_hold_with_at` as `machine` sees it, for
+    /// admission: an unreadable history is logged and read as no hold, so the
+    /// task is drawn as usual.
+    pub fn provider_hold_with_at_on(
+        &self,
+        task: &Task,
+        machine: Option<&str>,
+    ) -> Option<(ProviderFailureHold, DateTime<Utc>)> {
+        let (hold, held_at) = self
+            .standing_provider_hold_with_at(task, Utc::now())
+            .unwrap_or_else(|error| {
+                tracing::warn!(task_id = %task.id, "could not read provider failure hold: {error}");
+                None
+            })?;
+        Some((hold.on_machine(machine)?, held_at))
+    }
+
+    /// `Self::provider_hold_with_at_on` without its placement timestamp.
     pub fn provider_hold_on(
         &self,
         task: &Task,
         machine: Option<&str>,
     ) -> Option<ProviderFailureHold> {
-        self.standing_provider_hold(task, Utc::now())
-            .unwrap_or_else(|error| {
-                tracing::warn!(task_id = %task.id, "could not read provider failure hold: {error}");
-                None
-            })?
-            .on_machine(machine)
+        self.provider_hold_with_at_on(task, machine)
+            .map(|(hold, _)| hold)
     }
 }
 
@@ -510,6 +523,20 @@ pub fn provider_failure_hold_update(
     }
 }
 
+/// The hold `task`'s latest status decision still imposes at `now`, with the
+/// instant that history entry placed it, from a history the caller already
+/// read. A task that is not `backlog` has none.
+pub fn standing_provider_hold_with_at_from_history(
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    now: DateTime<Utc>,
+) -> Option<(ProviderFailureHold, DateTime<Utc>)> {
+    if task.status != TaskStatus::Backlog {
+        return None;
+    }
+    latest_status_hold_with_at(history).filter(|(hold, _)| hold.stands_at(now))
+}
+
 /// The hold `task`'s latest status decision still imposes at `now`, from a
 /// history the caller already read. A task that is not `backlog` has none.
 pub fn standing_provider_hold_from_history(
@@ -517,14 +544,14 @@ pub fn standing_provider_hold_from_history(
     history: &[TaskHistoryEntry],
     now: DateTime<Utc>,
 ) -> Option<ProviderFailureHold> {
-    if task.status != TaskStatus::Backlog {
-        return None;
-    }
-    latest_status_hold(history).filter(|hold| hold.stands_at(now))
+    standing_provider_hold_with_at_from_history(task, history, now).map(|(hold, _)| hold)
 }
 
-/// The hold the task's latest status decision put it under, if it was one.
-fn latest_status_hold(history: &[TaskHistoryEntry]) -> Option<ProviderFailureHold> {
+/// The hold the task's latest status decision put it under, if it was one,
+/// with the timestamp of that history entry.
+fn latest_status_hold_with_at(
+    history: &[TaskHistoryEntry],
+) -> Option<(ProviderFailureHold, DateTime<Utc>)> {
     let entry = history
         .iter()
         .rev()
@@ -532,7 +559,15 @@ fn latest_status_hold(history: &[TaskHistoryEntry]) -> Option<ProviderFailureHol
     if entry.event != PROVIDER_FAILURE_HOLD_EVENT || entry.to_status != Some(TaskStatus::Backlog) {
         return None;
     }
-    ProviderFailureHold::from_text(entry.note.as_deref()?)
+    Some((
+        ProviderFailureHold::from_text(entry.note.as_deref()?)?,
+        entry.at,
+    ))
+}
+
+/// The hold the task's latest status decision put it under, if it was one.
+fn latest_status_hold(history: &[TaskHistoryEntry]) -> Option<ProviderFailureHold> {
+    latest_status_hold_with_at(history).map(|(hold, _)| hold)
 }
 
 /// The most recent hold in the task's history, superseded or not.

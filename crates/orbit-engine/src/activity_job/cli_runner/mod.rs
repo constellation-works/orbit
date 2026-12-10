@@ -16,7 +16,15 @@ mod spawn_diagnostics;
 mod stdout_preview;
 mod supervisor;
 
-pub(crate) use orchestrator::CliDispatchContext;
+pub use auth_probe::{AuthProbeOutcome, auth_credential_source, run_auth_probe};
+pub(super) use envelope::task_id_from_input;
+pub use inspection::is_source_inspection_checkout;
+pub use launcher::{MissingLauncher, locate_provider_launcher, missing_launcher_in};
+pub use orchestrator::{
+    CLAUDE_WORKER_CREDENTIAL_REMEDY, activity_tool_policy_env, claude_worker_credential_held,
+    record_direct_provider_usage, run_cli_backend,
+};
+pub(crate) use orchestrator::{CliDispatchContext, run_cli_backend_for_step};
 
 #[cfg(feature = "test-support")]
 pub use orchestrator::{ComposedActivityToolPolicy, composed_activity_tool_policy};
@@ -27,13 +35,3 @@ pub use supervisor::with_cli_supervision_clock;
 
 #[cfg(test)]
 mod tests;
-
-pub use auth_probe::{AuthProbeOutcome, auth_credential_source, run_auth_probe};
-pub(super) use envelope::task_id_from_input;
-pub use inspection::is_source_inspection_checkout;
-pub use launcher::{MissingLauncher, locate_provider_launcher, missing_launcher_in};
-pub(crate) use orchestrator::run_cli_backend_for_step;
-pub use orchestrator::{
-    CLAUDE_WORKER_CREDENTIAL_REMEDY, activity_tool_policy_env, claude_worker_credential_held,
-    run_cli_backend,
-};

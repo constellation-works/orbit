@@ -30,6 +30,11 @@ provider's reset, clamped to 5 minutes–7 days; with no readable reset it
 starts at 30 minutes and doubles per earlier usage-limit hold on that
 provider account in the last 24 hours, up to 6 hours.
 
+On a host where a newer gating reading below 100% of the same provider account
+is stored after the hold (with no live exhausted window covering those crews),
+the usage-limit hold stops excluding the covered crews without changing task
+status; capacity, unavailability and refusal holds are unaffected.
+
 A crew with its own credentials is its own account (`account=<crew>` in the
 marker): a limit, capacity or unavailability failure excludes it alone.
 Otherwise the failure is the default login's and excludes only crews without
@@ -89,12 +94,16 @@ A provider usage-budget wait reports `reason: "provider_limit"` with a `Provider
 limits:` line naming each gated window, its gate deadline (`until`), and skipped
 crews; `orbit doctor` warns on the provider's `provider-limits` row.
 
-Nothing failed: admission retries the crews after the gate deadline (at the
-calculated spend expiry for a ledger budget reading, at the provider reset or
-lifetime for an exhausted reading, or at the earlier of reset/lifetime and six
-hours after observation for a stored non-exhausted reading so a run refreshes
-usage, without claiming the account has already reset). Ledger readings are
-recomputed on each read and are not subject to the six-hour cap.
+Nothing failed: admission retries the crews after the gate deadline (at spend
+expiry for a ledger budget reading, at reset or lifetime for an exhausted
+reading unless a newer covering reading below 100% removes an older `error` row
+sooner, or at the earlier of lifetime and six hours after observation for a
+stored non-exhausted reading).
+
+The sweep clock reads Antigravity (`/usage`) and Grok (its billing API)
+directly at most once every five minutes while the host has an enabled crew on
+them; Claude, Codex and Muse refresh after runs. Ledger readings are recomputed
+on each read and are not subject to the six-hour cap.
 
 A stored non-exhausted reading stays visible (with `gated` false) until its
 reset or lifetime, and stops steering weekly usage pressure at that same

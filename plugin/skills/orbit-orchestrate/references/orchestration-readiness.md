@@ -79,10 +79,14 @@ A `Provider limits:` line names each currently gated provider usage window, its
 gate deadline (`until`), and the crews admission skips until that deadline.
 
 For an exhausted reading, `until` is the provider reset (or backoff/window
-lifetime without one); for a stored non-exhausted reading, the gate deadline—and
-its effect on weekly usage pressure—is the earlier of that lifetime and six
-hours after `observed_at`, so admission retries a crew after that deadline to
-refresh usage without claiming the provider account has already reset.
+lifetime without one), unless a newer gating reading of the same account below
+100% covering its model removes an older `error` row sooner. For a stored
+non-exhausted reading, the gate deadline—and its effect on weekly usage
+pressure—is the earlier of that lifetime and six hours after `observed_at`.
+
+The sweep clock reads Antigravity (`/usage`) and Grok (its billing API)
+directly at most once every five minutes while the host has an enabled crew on
+them; Claude, Codex and Muse refresh after runs.
 
 A ledger budget reading is recomputed on each read and gates until its
 calculated spend expiry, even when non-exhausted; the six-hour cap does not

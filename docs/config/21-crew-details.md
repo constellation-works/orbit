@@ -455,18 +455,27 @@ states the same rule.
 A stored reading stays live in the store until its `resets_at`. Without one, it stays
 live for its window's length, or 60 minutes when that is unknown. An exhausted error
 reading without a `resets_at` stays live for the first usage-limit backoff instead:
-30 minutes.
+30 minutes. A newer gating reading of the same provider account below 100% that covers the
+limited model removes an older `error` row early; a reading at 100%, of another account,
+not covering the limited model, or older than the failure leaves it.
 
 | Reading | Gates crews until |
 |---|---|
-| Exhausted | The end of its full lifetime |
+| Exhausted | The end of its full lifetime, or until a newer reading of the same account below 100% covering its model removes an `error` row |
 | A ledger budget reading | Its calculated spend expiry, even when not exhausted. It is recomputed on each read, and the six-hour cap does not apply |
 | Stored and not exhausted, even at or above the threshold | The earlier of its lifetime and six hours after `observed_at` |
 
+The sweep clock reads Antigravity (`/usage`) and Grok (its billing API) directly at most
+once every five minutes while the host has an enabled crew on that provider, without
+waiting for a run. A failed, timed-out or unreadable direct read leaves stored rows
+unchanged and does not fail the sweep. Claude, Codex and Muse report usage only inside a
+run, so they are still read after a run completes.
+
 The six-hour cap also ends the reading's effect on
-[weekly usage pressure](#weekly-usage-pressure). It exists because usage is read only
-after a run completes, and a gated crew does not run. Without it, a weekly reading days
-from its reset would block its crews long after the account had reset or been raised.
+[weekly usage pressure](#weekly-usage-pressure). It exists because providers that report
+usage only inside a run are read only after a run completes, and a gated crew does not
+run. Without it, a weekly reading days from its reset would block its crews long after the
+account had reset or been raised.
 
 Past that six-hour deadline, the reading stays visible until its lifetime ends. It shows
 `gated` false, and `stale` once the deadline passes, even on the same UTC date.

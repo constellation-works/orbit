@@ -117,12 +117,14 @@ The `<gate-deadline>` depends on the reading:
 | Reading | Gate deadline |
 |---|---|
 | A ledger budget reading | Its spend expiry |
-| An exhausted reading | Its lifetime |
+| An exhausted reading | Its lifetime (an `error` row is removed earlier once a newer reading of the same account below 100% covers the limited model) |
 | A stored reading that is not exhausted | At most six hours after `observed_at` |
 
-The wait lifts by itself at the next admission pass after the gate deadline. A run can
-then retry the crew and refresh usage. This does not claim the provider account has
-already reset.
+The wait lifts by itself at the next admission pass after the gate deadline, or sooner
+when a fresher reading below 100% clears an older `error` row. For Antigravity and Grok,
+the sweep clock reads usage directly at most once every five minutes while the host has an
+enabled crew on that provider; Claude, Codex and Muse refresh after a run completes. This
+does not claim the provider account has already reset when the six-hour cap lifts.
 
 - An `orbit run ship` that names such a task still runs it, on its usual draw.
 - A standing [provider failure hold](07-crew-recovery.md#provider-failure-holds) that

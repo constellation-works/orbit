@@ -24,6 +24,9 @@ use crate::store::{Snapshot, Tx};
 const NAMED_CREW_READING_SQL: ReadingSql = ReadingSql {
     select: "SELECT model_scope, window_label FROM provider_account_limit_observations \
              WHERE provider = ?1 AND source = ?2 AND observed_at < ?4 AND account = ?3",
+    select_errors: "SELECT model_scope, window_label, observed_at \
+             FROM provider_account_limit_observations \
+             WHERE provider = ?1 AND source = ?2 AND account = ?3",
     delete: "DELETE FROM provider_account_limit_observations \
              WHERE provider = ?1 AND model_scope = ?2 AND window_label = ?3 \
              AND source = ?4 AND observed_at < ?5 AND account = ?6",
@@ -34,6 +37,9 @@ const NAMED_CREW_READING_SQL: ReadingSql = ReadingSql {
 const DEFAULT_LOGIN_READING_SQL: ReadingSql = ReadingSql {
     select: "SELECT model_scope, window_label FROM provider_limit_observations \
              WHERE provider = ?1 AND source = ?2 AND observed_at < ?4",
+    select_errors: "SELECT model_scope, window_label, observed_at \
+             FROM provider_limit_observations \
+             WHERE provider = ?1 AND source = ?2",
     delete: "DELETE FROM provider_limit_observations \
              WHERE provider = ?1 AND model_scope = ?2 AND window_label = ?3 \
              AND source = ?4 AND observed_at < ?5",
@@ -42,9 +48,11 @@ const DEFAULT_LOGIN_READING_SQL: ReadingSql = ReadingSql {
 };
 
 /// Literal statements for one reading's table; placeholder numbering matches
-/// the bound parameters in [`ProviderLimitRepository::put_reading`].
+/// the bound parameters in [`ProviderLimitRepository::put_reading`] and
+/// [`clear_covered_errors`].
 struct ReadingSql {
     select: &'static str,
+    select_errors: &'static str,
     delete: &'static str,
     newer_exists: &'static str,
 }
@@ -74,21 +82,35 @@ impl<'a, 'tx> ProviderLimitRepository<'a, Tx<'tx>> {
     }
 
     /// Store `observation` as the latest for its provider, account, model
-    /// scope and window, unless a newer one is stored. Returns whether it was
+    /// scope and window, unless a newer one is stored. When a stored gating
+    /// `event` reading is below 100%, older `error` observations of the same
+    /// provider account that it covers are removed. Returns whether it was
     /// stored.
     pub fn put(&self, observation: &ProviderLimitObservation) -> Result<bool, OrbitError> {
-        upsert_observation(self.conn, observation)
+        let stored = upsert_observation(self.conn, observation)?;
+        if stored && is_clearing_reading(observation) {
+            clear_covered_errors(
+                self.conn,
+                &observation.provider,
+                account_of(observation),
+                std::slice::from_ref(observation),
+                false,
+            )?;
+        }
+        Ok(stored)
     }
 
     /// [ORB-25967] Replace one provider account's `event` observations with a
     /// complete usage reading taken at one instant: store each observation as
     /// [`Self::put`] does, and remove the account's `event` rows of that
     /// provider that an older reading stored and this one no longer reports.
-    /// `error` observations keep their own expiry. An empty reading changes
-    /// nothing, and neither does a reading older than an `event` row the
-    /// account already has: a retired key keeps no timestamp to reject the
-    /// older insert, so writing it would restore a window the newer reading
-    /// dropped.
+    /// Older `error` observations of the same provider account covered by a
+    /// newer gating reading below 100% (with no exhausted gating window
+    /// covering them in the same reading) are removed; other `error`
+    /// observations keep their own expiry. An empty reading changes nothing,
+    /// and neither does a reading older than an `event` row the account
+    /// already has: a retired key keeps no timestamp to reject the older
+    /// insert, so writing it would restore a window the newer reading dropped.
     pub fn put_reading(&self, observations: &[ProviderLimitObservation]) -> Result<(), OrbitError> {
         let Some(first) = observations.first() else {
             return Ok(());
@@ -118,6 +140,7 @@ impl<'a, 'tx> ProviderLimitRepository<'a, Tx<'tx>> {
         for observation in observations {
             upsert_observation(self.conn, observation)?;
         }
+        clear_covered_errors(self.conn, &first.provider, account, observations, true)?;
         let mut statement = self.conn.prepare(sql.select).map_err(sqlite_store_error)?;
         // `?3` is unused without an account; the placeholder keeps the
         // numbered parameters contiguous.
@@ -355,4 +378,121 @@ fn upsert_observation(
     conn.execute(sql, bound.as_slice())
         .map(|changed| changed > 0)
         .map_err(sqlite_store_error)
+}
+
+/// Whether `observation` is a gating provider usage reading below 100% that
+/// supersedes an older limit failure it covers.
+fn is_clearing_reading(observation: &ProviderLimitObservation) -> bool {
+    observation.source == ProviderLimitSource::Event
+        && observation.gating
+        && !observation.exhausted
+        && observation
+            .used_percent
+            .is_some_and(|used| used.is_finite() && used < 100.0)
+}
+
+/// Whether `observation` is a gating reading that is exhausted or at/above 100%.
+fn is_exhausted_gating_reading(observation: &ProviderLimitObservation) -> bool {
+    observation.gating
+        && (observation.exhausted
+            || observation
+                .used_percent
+                .is_some_and(|used| !used.is_finite() || used >= 100.0))
+}
+
+/// Whether a reading scoped to `reading_model` (`None` = whole account) covers
+/// an `error` observation scoped to `limited_model` (`""` = whole account).
+fn reading_model_covers(reading_model: Option<&str>, limited_model: &str) -> bool {
+    match reading_model {
+        None => true,
+        Some(reading_model) => {
+            !limited_model.is_empty()
+                && limited_model
+                    .to_ascii_lowercase()
+                    .contains(&reading_model.to_ascii_lowercase())
+        }
+    }
+}
+
+/// Remove older `error` rows of `(provider, account)` covered by a newer
+/// gating `event` reading below 100% in `observations`.
+///
+/// When `complete_reading` is true (`put_reading`), `observations` is the full
+/// set of windows for that provider account, so an account-wide `error` row
+/// (`model_scope == ""`) is cleared when at least one newer gating reading is
+/// below 100% and no gating observation in the reading is exhausted / >= 100%.
+fn clear_covered_errors(
+    conn: &Connection,
+    provider: &str,
+    account: Option<&str>,
+    observations: &[ProviderLimitObservation],
+    complete_reading: bool,
+) -> Result<(), OrbitError> {
+    if !observations.iter().any(is_clearing_reading) {
+        return Ok(());
+    }
+    let sql = if account.is_some() {
+        &NAMED_CREW_READING_SQL
+    } else {
+        &DEFAULT_LOGIN_READING_SQL
+    };
+    let error_source = ProviderLimitSource::Error.as_str();
+    let account_text = account.unwrap_or_default();
+    let mut statement = conn
+        .prepare(sql.select_errors)
+        .map_err(sqlite_store_error)?;
+    let mut select_bound: Vec<&dyn rusqlite::ToSql> = vec![&provider, &error_source];
+    if account.is_some() {
+        select_bound.push(&account_text);
+    }
+    let errors = statement
+        .query_map(select_bound.as_slice(), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(sqlite_store_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sqlite_store_error)?;
+    drop(statement);
+
+    for (err_model, err_window, err_observed_at) in errors {
+        let blocked_by_exhausted = if err_model.is_empty() {
+            complete_reading && observations.iter().any(is_exhausted_gating_reading)
+        } else {
+            observations.iter().any(|observation| {
+                is_exhausted_gating_reading(observation)
+                    && reading_model_covers(observation.model.as_deref(), &err_model)
+            })
+        };
+        if blocked_by_exhausted {
+            continue;
+        }
+        let clearing_cutoff = observations
+            .iter()
+            .filter(|observation| {
+                is_clearing_reading(observation)
+                    && (if err_model.is_empty() && complete_reading {
+                        true
+                    } else {
+                        reading_model_covers(observation.model.as_deref(), &err_model)
+                    })
+            })
+            .map(|observation| stamp(observation.observed_at))
+            .filter(|observed_at| observed_at.as_str() > err_observed_at.as_str())
+            .max();
+        let Some(cutoff) = clearing_cutoff else {
+            continue;
+        };
+        let mut delete_bound: Vec<&dyn rusqlite::ToSql> =
+            vec![&provider, &err_model, &err_window, &error_source, &cutoff];
+        if account.is_some() {
+            delete_bound.push(&account_text);
+        }
+        conn.execute(sql.delete, delete_bound.as_slice())
+            .map_err(sqlite_store_error)?;
+    }
+    Ok(())
 }

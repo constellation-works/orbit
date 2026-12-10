@@ -146,6 +146,7 @@ mod provider_limit_admission;
 mod provider_limit_budget;
 mod provider_limit_hold;
 mod provider_roots;
+mod provider_usage_sweep;
 mod purpose_crews;
 // `readiness/` has no `mod.rs`; its one file is mounted here by path.
 #[path = "readiness/population.rs"]
