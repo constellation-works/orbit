@@ -298,11 +298,11 @@ An explicit choice of the same crew does not count as delivered treatment. A lat
 |---|---|
 | `withheld` | Sample ratio failed, or a treatment arm has a delivered rate below `0.9` (even before the horizon or when primary comparison would pass) |
 | `collecting` | Not withheld, and neither `max_days` has passed nor every active arm has `min_sample` settled primary outcomes |
-| `winner <arm>` | At or after horizon, not withheld, a treatment's primary interval excludes zero in the better direction, and no guardrail is breached or undecided |
-| `no difference` | At or after horizon, every primary comparison is measured, and no treatment wins or lacks an interval |
-| `inconclusive` | At or after horizon, no treatment wins, and at least one primary comparison lacks an interval (reason names treatment and metric) |
+| `winner <arm>` | At or after horizon, not withheld, a treatment's primary interval excludes zero in the better direction, and all its guardrails are `ok`; the best eligible treatment wins |
+| `no difference` | At or after horizon, every treatment has a primary interval, and none excludes zero in the better direction |
+| `inconclusive` | At or after horizon, no treatment qualifies as a winner, and a primary interval is missing or a treatment with an improving primary interval has a guardrail that is breached, straddles, or has unknown status |
 
-A missing interval includes cases with no settled primary outcomes, fewer than two outcomes in either arm of a used complexity cell, or no common measured complexity cell. A treatment with a complete winning comparison can still win even if another arm lacks an interval.
+A missing interval includes cases with no settled primary outcomes, fewer than two outcomes in either arm of a used complexity cell, or no common measured complexity cell. A treatment with a complete winning comparison and `ok` guardrails can still win even if another arm lacks an interval or has a breached, straddling, or unknown guardrail.
 
 In the dashboard, **Analytics › Experiments** lists experiments with per-arm enrollment and each readout. Its readout endpoint adds a `cumulative` per-arm series of the primary metric. Operator sessions also offer **Conclude** on running or paused experiments, and **New experiment**, **Edit** and **Start** for drafts.
 
