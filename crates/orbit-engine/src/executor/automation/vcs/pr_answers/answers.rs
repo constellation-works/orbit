@@ -8,7 +8,6 @@
 
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::context::HostEnvironment;
@@ -193,6 +192,7 @@ pub(crate) struct StatusCheck {
     pub(crate) name: Option<String>,
     /// The CheckRun's workflow, trimmed.
     pub(crate) workflow_name: Option<String>,
+    check_identity: Option<CheckIdentity>,
     /// Branch-protection reading. A completed `SKIPPED` or `NEUTRAL`
     /// conclusion counts as passed. `None` for a value this reader does not
     /// recognize, which can never authorize waiting.
@@ -221,6 +221,7 @@ impl StatusCheck {
             name: reported(check.get("name").or_else(|| check.get("context"))),
             // A check run no workflow produced reports an empty workflow name.
             workflow_name: reported(check.get("workflowName")),
+            check_identity: check.get("checkSuite").and_then(CheckIdentity::parse),
             state,
             owed_state: Self::classify_owed(check, state),
         }
@@ -462,10 +463,29 @@ pub(in crate::executor::automation::vcs) struct RequiredChecks {
     /// Current base-tip failures, when the caller requested that rollup.
     pub(in crate::executor::automation::vcs) base_failures: Option<Vec<StatusCheck>>,
     pub(in crate::executor::automation::vcs) base_sha: Option<String>,
-    /// Names of checks with a failed run on this head, superseded runs
-    /// included. `None` when the answer carried no complete history, which
-    /// can never show that a check did not fail.
-    failed_history: Option<BTreeSet<String>>,
+    /// Failed checks and their suite identities on this head, including
+    /// superseded runs. `None` when the answer carried no complete history,
+    /// which can never show that a check did not fail.
+    failed_history: Option<Vec<(String, Option<CheckIdentity>)>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CheckIdentity {
+    workflow: Option<u64>,
+    app_id: u64,
+}
+
+impl CheckIdentity {
+    fn parse(suite: &Value) -> Option<Self> {
+        let workflow = match suite.get("workflowRun")? {
+            Value::Null => None,
+            run => Some(run.pointer("/workflow/databaseId")?.as_u64()?),
+        };
+        Some(Self {
+            workflow,
+            app_id: suite.pointer("/app/databaseId")?.as_u64()?,
+        })
+    }
 }
 
 /// A required check run outside any workflow (a provider app's aggregate
@@ -572,7 +592,15 @@ impl RequiredChecks {
         self.failed_history
             .as_ref()
             .zip(check.name.as_ref())
-            .is_some_and(|(failed, name)| !failed.contains(name))
+            .zip(check.check_identity.as_ref())
+            .is_some_and(|((failed, name), identity)| {
+                failed.iter().all(|(failed_name, failed_identity)| {
+                    failed_name != name
+                        || failed_identity
+                            .as_ref()
+                            .is_some_and(|other| other != identity)
+                })
+            })
     }
 
     /// Retain an allowlisted observation alongside the existing parser result.
@@ -764,20 +792,20 @@ fn base_failures(pull: &Value) -> Option<Vec<StatusCheck>> {
     Some(failures)
 }
 
-/// The names of every failed check run on the head commit, superseded runs
-/// included, as `pr.required_checks` filtered them. A missing, truncated or
-/// unnamed entry leaves the history unknown.
-fn failed_check_history(commit: &Value) -> Option<BTreeSet<String>> {
+/// Every failed check run and its suite identity on the head commit, including
+/// superseded runs. Missing or truncated pages and unnamed entries leave the
+/// history unknown; an unresolved identity cannot rule out a matching failure.
+fn failed_check_history(commit: &Value) -> Option<Vec<(String, Option<CheckIdentity>)>> {
     let complete =
         |page: &Value| page.pointer("/pageInfo/hasNextPage") == Some(&Value::Bool(false));
     let suites = commit
         .get("checkSuites")
         .filter(|suites| complete(suites))?;
-    let mut failed = BTreeSet::new();
+    let mut failed = Vec::new();
     for suite in suites.get("nodes")?.as_array()? {
         let runs = suite.get("checkRuns").filter(|runs| complete(runs))?;
         for run in runs.get("nodes")?.as_array()? {
-            failed.insert(reported(run.get("name"))?);
+            failed.push((reported(run.get("name"))?, CheckIdentity::parse(suite)));
         }
     }
     Some(failed)

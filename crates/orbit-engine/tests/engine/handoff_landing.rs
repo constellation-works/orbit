@@ -1831,6 +1831,9 @@ fn completed_check_policy(head: &str, conclusion: &str, failed_history: Option<&
     let mut policy = pending_policy(head, "COMPLETED", true);
     let commit = &mut policy["pull_request"]["commits"]["nodes"][0]["commit"];
     commit["statusCheckRollup"]["contexts"]["nodes"][0]["conclusion"] = json!(conclusion);
+    let suite = &mut commit["statusCheckRollup"]["contexts"]["nodes"][0]["checkSuite"];
+    suite["app"] = json!({"databaseId": 1});
+    suite["workflowRun"]["workflow"]["databaseId"] = json!(10);
     if let Some(failed_names) = failed_history {
         let failed_runs: Vec<_> = failed_names
             .iter()
@@ -1838,7 +1841,11 @@ fn completed_check_policy(head: &str, conclusion: &str, failed_history: Option<&
             .collect();
         policy["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"] = json!({
             "pageInfo":{"hasNextPage":false},
-            "nodes":[{"checkRuns":{"pageInfo":{"hasNextPage":false},"nodes":failed_runs}}],
+            "nodes":[{
+                "app":{"databaseId":1},
+                "workflowRun":{"workflow":{"databaseId":10,"name":"CI"}},
+                "checkRuns":{"pageInfo":{"hasNextPage":false},"nodes":failed_runs}
+            }],
         });
     }
     policy
@@ -3755,7 +3762,7 @@ fn owed_report(kinds: &[&str]) -> TaskHistoryEntry {
 fn recovered_merge_intent_carries_post_handoff_evidence() {
     // (label, required-checks answer, whether the checks partial is met)
     type ChecksAnswer = fn(&str) -> Value;
-    let rows: [(&str, ChecksAnswer, bool); 9] = [
+    let rows: [(&str, ChecksAnswer, bool); 15] = [
         (
             "successful rerun after failure",
             |head| completed_check_policy(head, "SUCCESS", Some(&["clippy"])),
@@ -3778,6 +3785,68 @@ fn recovered_merge_intent_carries_post_handoff_evidence() {
             false,
         ),
         ("unreadable", |_| json!("auth"), false),
+        (
+            "unrelated workflow",
+            |head| {
+                let mut p = completed_check_policy(head, "SKIPPED", Some(&["clippy"]));
+                let suite = &mut p["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"]
+                    ["nodes"][0];
+                suite["workflowRun"]["workflow"]["databaseId"] = json!(11);
+                p
+            },
+            true,
+        ),
+        (
+            "unrelated app",
+            |head| {
+                let mut p = completed_check_policy(head, "NEUTRAL", Some(&["clippy"]));
+                p["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"]["nodes"][0]["app"]
+                    ["databaseId"] = json!(2);
+                p
+            },
+            true,
+        ),
+        (
+            "unresolved failed identity",
+            |head| {
+                let mut p = completed_check_policy(head, "SKIPPED", Some(&["clippy"]));
+                let suite = &mut p["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"]
+                    ["nodes"][0];
+                suite["app"] = Value::Null;
+                p
+            },
+            false,
+        ),
+        (
+            "unresolved required identity",
+            |head| {
+                let mut p = completed_check_policy(head, "NEUTRAL", Some(&[]));
+                p["pull_request"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
+                    ["nodes"][0]["checkSuite"]["app"] = Value::Null;
+                p
+            },
+            false,
+        ),
+        (
+            "truncated history",
+            |head| {
+                let mut p = completed_check_policy(head, "SKIPPED", Some(&[]));
+                let suites = &mut p["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"];
+                suites["pageInfo"]["hasNextPage"] = json!(true);
+                p
+            },
+            false,
+        ),
+        (
+            "success with unresolved identity",
+            |head| {
+                let mut p = completed_check_policy(head, "SUCCESS", None);
+                p["pull_request"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
+                    ["nodes"][0]["checkSuite"] = Value::Null;
+                p
+            },
+            true,
+        ),
         (
             "skipped after failure",
             |head| completed_check_policy(head, "SKIPPED", Some(&["clippy"])),
