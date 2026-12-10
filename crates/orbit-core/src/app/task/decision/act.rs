@@ -438,9 +438,7 @@ pub(super) fn attach_act_cards(
     for (index, answer) in request.answers.iter().enumerate() {
         for (position, act) in answer.acts.iter().enumerate() {
             let card = match act {
-                DecisionAct::Orbit(act) => {
-                    call_card(rt, &act.tool, &act.input, dry_run(act))
-                }
+                DecisionAct::Orbit(act) => call_card(rt, &act.tool, &act.input, dry_run(act)),
                 DecisionAct::Script(act) => jobs.script_act_card(act),
             };
             if let Some(shown) = value

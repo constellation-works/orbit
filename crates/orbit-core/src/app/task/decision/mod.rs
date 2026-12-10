@@ -35,8 +35,8 @@ pub(super) mod raise;
 mod rendering;
 pub(crate) mod rules;
 
-pub(in crate::app::task) use act::{call_card, operator_session};
 pub(crate) use act::script_act_digest;
+pub(in crate::app::task) use act::{call_card, operator_session};
 pub use answering::answer_decision_request_as_human;
 pub(crate) use answering::option_returns_blocked_task_to_backlog;
 pub(crate) use answering::resident_triage_refusal;
