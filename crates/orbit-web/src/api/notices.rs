@@ -364,6 +364,7 @@ pub(super) async fn post_notice(
         Ok(result) => Json(json!({
             "notice": notice_json(&result.notice),
             "outcome": result.outcome,
+            "narrowed": result.narrowed,
         }))
         .into_response(),
         Err(response) => *response,

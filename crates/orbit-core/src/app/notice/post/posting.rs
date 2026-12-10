@@ -20,6 +20,11 @@ use crate::app::notice::{NoticeAudit, limit as limits, parse_notice_row, read, r
 pub struct NoticePostResult {
     pub notice: Notice,
     pub outcome: PostOutcome,
+    /// The post changed a stored global notice to workspace scope, so a read
+    /// of any workspace that listed it as global is stale. The dashboard API
+    /// reports it; tool and CLI output omit it.
+    #[serde(skip)]
+    pub narrowed: bool,
 }
 
 /// Post a notice for `caller`, recording an audit row for the write or
@@ -168,6 +173,7 @@ fn post_notice_as(
             NoticePostResult {
                 notice,
                 outcome: PostOutcome::Updated,
+                narrowed: false,
             },
             false,
         ));
@@ -202,7 +208,7 @@ fn post_notice_as(
             AuthorClass::Operator | AuthorClass::Agent | AuthorClass::System => None,
         },
     };
-    let (row, outcome, repeated) = store.write(|tx| {
+    let (row, outcome, repeated, narrowed) = store.write(|tx| {
         let notices = tx.notice();
         let snapshot = NoticePostSnapshot {
             unclosed: notices.list_unclosed(&workspace.id)?,
@@ -215,11 +221,11 @@ fn post_notice_as(
             notices.purge_inactive(&workspace.id, purge_before)?;
         }
         match plan {
-            NoticePostPlan::Unchanged { row } => Ok((row, decided, true)),
+            NoticePostPlan::Unchanged { row } => Ok((row, decided, true, false)),
             NoticePostPlan::Insert { row, event } => {
                 notices.put(&row)?;
                 notices.put_event(&event)?;
-                Ok((row, decided, false))
+                Ok((row, decided, false, false))
             }
             NoticePostPlan::Update {
                 row,
@@ -233,7 +239,12 @@ fn post_notice_as(
                     )));
                 }
                 notices.put_event(&event)?;
-                Ok((row, decided, false))
+                let narrowed = row.scope != "global"
+                    && snapshot
+                        .unclosed
+                        .iter()
+                        .any(|before| before.id == row.id && before.scope == "global");
+                Ok((row, decided, false, narrowed))
             }
         }
     })?;
@@ -242,5 +253,12 @@ fn post_notice_as(
     audit.detail["outcome"] = serde_json::Value::String(outcome.as_str().to_string());
     audit.detail["request_fingerprint"] =
         serde_json::json!(post.request_fingerprint(poster, notice.scope));
-    Ok((NoticePostResult { notice, outcome }, repeated))
+    Ok((
+        NoticePostResult {
+            notice,
+            outcome,
+            narrowed,
+        },
+        repeated,
+    ))
 }

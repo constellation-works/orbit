@@ -44,7 +44,9 @@ let noticesRead = null;
 // fences only the scopes it changed: its own host and workspace, and that
 // host's aggregate read. A global notice is visible in every workspace of its
 // host, so its write fences that host's aggregate and every workspace read; so
-// does a post that updated an existing notice, which may have narrowed a global.
+// does a post that narrowed a global notice to workspace scope, which every
+// workspace of the host had listed. An update that stays workspace-scoped does
+// not.
 // A write on one host never rejects a read of another, and a write whose visit
 // the operator has left still fences the scope it wrote.
 let noticeReadSeq = 0;
@@ -75,13 +77,16 @@ function writtenNoticeScope(visit, isGlobal) {
   return noticeScope(visit.host, visit.workspace, isGlobal);
 }
 
-// The scope a post changed. A workspace-scoped post that matched an existing
-// notice may have narrowed a global one to workspace, and the reply carries only
-// the new scope, so every read of the host is fenced unless the reply shows a
-// new notice (`created`) or a global one. An unreadable reply fences the host too.
+// The scope a post changed. The reply's `narrowed` flag is the server's word
+// that the post turned a global notice into a workspace one, which every
+// workspace of the host listed as global; a post that stayed in its workspace
+// (a new notice, or an update that left its scope alone) changed only that
+// workspace and the host aggregate. A global post or notice is host-wide, and
+// so is an unreadable reply or one without the flag: the scope is unknown, so
+// the host is fenced.
 function postedNoticeScope(visit, input, reply) {
   const global = input.scope === "global" || reply?.notice?.scope === "global";
-  return writtenNoticeScope(visit, global || reply?.outcome !== "created");
+  return writtenNoticeScope(visit, global || reply?.narrowed !== false);
 }
 
 // JSON keeps the aggregate's null workspace distinct from any workspace name.
