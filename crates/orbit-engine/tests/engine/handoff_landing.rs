@@ -3737,7 +3737,8 @@ fn owed_report(kinds: &[&str]) -> TaskHistoryEntry {
 /// required checks is met only by what the recovery observed.
 fn recovered_merge_intent_carries_post_handoff_evidence() {
     // (label, required-checks answer, whether the checks partial is met)
-    let rows: [(&str, fn(&str) -> Value, bool); 4] = [
+    type ChecksAnswer = fn(&str) -> Value;
+    let rows: [(&str, ChecksAnswer, bool); 4] = [
         (
             "passed",
             |head| pending_policy(head, "COMPLETED", true),
