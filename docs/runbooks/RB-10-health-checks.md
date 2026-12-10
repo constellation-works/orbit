@@ -63,7 +63,7 @@ Default database checks read only the header and schema ledger, without scanning
 
 For machine-readable checks, `orbit doctor --json` and `--format json` emit a top-level JSON array of check rows. Count rows with `status: "error"` as failures and `status: "warning"` as warnings.
 
-`--format ndjson` emits those check rows followed by a summary record with numeric `failures` and `warnings` fields. On a healthy or warning-only run, all three structured modes write nothing to stderr. When any check fails, they write the one-line count to stderr.
+`--format ndjson` emits those check rows followed by a summary record with numeric `failures` and `warnings` fields. On a healthy or warning-only run with no repair flag, doctor's own output writes nothing to stderr in all three structured modes; the default `warn` log level still prints logged warnings, such as unknown config keys, to stderr. When any check fails, they write the one-line count to stderr. Each repair flag passed (`--fix-*` or `--remove-graph`) writes one prose line to stderr when it completes, in every output mode, so a repairing run can write to stderr even when it is otherwise healthy (for example, `Removed 0 retired graph location(s).`). Those lines are not check rows. The repair's outcome is its own row in the JSON or NDJSON output, such as `remove-graph`.
 
 ## Look up an `orbit doctor` check
 
@@ -504,7 +504,7 @@ Code-graph state was retired by the "Retire and delete Orbit's code-graph subsys
 
 `orbit doctor --remove-graph` opens the writable runtime. It deletes `.orbit/graph` in this worktree and `.orbit/knowledge/graph` in the shared workspace when each stays inside its resolved root.
 
-Intermediate symlinks are never followed: missing targets no-op, while existing targets are reported and preserved. A final `graph` symlink is unlinked without following, and `--remove-graph --json` emits one JSON result with no cleanup prose.
+Intermediate symlinks are never followed: missing targets no-op, while existing targets are reported and preserved. A final `graph` symlink is unlinked without following. `--remove-graph --json` writes its JSON result, with the `remove-graph` row, to stdout and one stderr line, `Removed N retired graph location(s).`, where N counts the locations removed. N is 0 when none existed, and the line is still written.
 
 ## Probe dashboard health
 
