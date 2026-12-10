@@ -137,7 +137,7 @@ CLI behavior, state layout, or recovery semantics change.
 | [Inspect and Retain Logs](./runbooks/RB-12-logging.md) | Locate, filter, rotate, and retain Orbit process and routine-sweep logs. |
 | [Operate the Review Gate](./runbooks/RB-16-review-gate.md) | Find out why the review gate blocked, held or requeued a task, decide how to move it on, and look up how the gate reaches each outcome. |
 | [Back Up and Restore Orbit State](./runbooks/RB-17-state-and-backup.md) | Back up and restore Orbit state without losing committed changes, and look up where each piece of state lives and how it is kept. |
-| [Recover Stuck Job Runs](./runbooks/RB-18-stuck-job-runs.md) | Diagnose, cancel, resume, or replay pending and running Orbit job runs. |
+| [Recover Stuck Job Runs](./runbooks/RB-18-stuck-job-runs.md) | Inspect a stuck, interrupted, failed, or held Orbit job run, interpret its state, and choose the right recovery runbook. |
 | [Publish Orbit Tasks to a Dedicated Repository](./runbooks/RB-19-task-publication.md) | Bind a workspace to a dedicated Git repository, publish task snapshots, verify them, and recover them, including authentication and workspace-identity failures. |
 | [Upgrade Orbit Safely](./runbooks/RB-20-upgrades.md) | Install a new Orbit release with `orbit update`, then review, apply, and verify workspace-layout and store-schema migrations safely, including what an older binary may still do with a newer workspace. |
 | [Run Orbit on Windows through WSL2](./runbooks/RB-23-windows-wsl2.md) | Run Orbit on Windows inside a WSL2 Linux distribution, with sandbox, MCP, clock and filesystem limits and an explicit not-verified-on-Windows matrix. |
