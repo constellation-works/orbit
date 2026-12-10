@@ -32,7 +32,7 @@ friction between workspaces stays with the operator and the curation pass.
 | `accept_shortfall` | Complete a landed `review` task held on partly met criteria with `orbit.task.update`, `status: "done"` and `accept_shortfall` (see below) |
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
 | `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task or a review task whose pull request conflicts with its base; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead; read the mandate's own workspace's claims with `orbit.drain.claims` and recover an abandoned claim with `orbit.task.recover` action `recover_claim` (see below) |
-| `answer_triage` | Answer a final-recovery `block_triage` request with `orbit.decision.answer` (`id`, the recommended answer, optional `note`). Refused as `resident_answer_refused` if it has no answers, the request or any answer has risk outside routine or reversible, it asks for a human action, an answer archives, rejects or lands the task, or the chosen answer is not recommended; those stay with the operator. |
+| `answer_triage` | Answer a final-recovery `block_triage` request with `orbit.decision.answer` (`id`, the recommended answer, optional `note`). Refused as `resident_answer_refused` if it has no answers or no recommended answer, the request or its recommended answer has risk outside routine or reversible, it asks for a human action, its recommended answer archives, rejects or lands the task, or the chosen answer is not recommended; those stay with the operator. |
 | `jobs` | In a covered workspace on this host, invoke a directly runnable catalog job or cancel a run; see [Jobs, auto-tasks and config](#jobs-auto-tasks-and-config) |
 | `config` | In a covered workspace on this host, set one configuration key in that workspace's `config.toml`; see the same section |
 | `auto_task` | In a covered workspace on this host, add or update auto-task definitions; see the same section |
@@ -168,9 +168,10 @@ deadline across its agent activities.
 
 An open decision on the task stops source recovery, except a `block_triage`
 request that final recovery raised when it has at least one answer and no human
-action, its risk tier and every answer's risk tier are `routine` or
-`reversible`, and no answer archives, rejects or lands the task, even if that
-answer's risk is reversible. Such a request permits `resume_delivery`.
+action, its risk tier and its recommended answer's risk tier are `routine` or
+`reversible`, and its recommended answer does not archive, reject or land the
+task. A non-recommended answer may ask for anything. Such a request permits
+`resume_delivery`.
 
 Recovery does not answer that request. Any other open decision is the
 operator's: do not call recovery past it. Record a refusal and its decision

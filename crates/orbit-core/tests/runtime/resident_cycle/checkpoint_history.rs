@@ -988,8 +988,8 @@ fn resident_cycle_activity_names_the_final_recovery_triage_case_that_permits_rec
     for needle in [
         "### Delivery recovery",
         "`block_triage` request that final recovery raised",
-        "its risk tier and every answer's risk tier are `routine` or `reversible`",
-        "no answer archives, rejects or lands the task",
+        "its risk tier and its recommended answer's risk tier are `routine` or `reversible`",
+        "its recommended answer does not archive, reject or land the task",
         "Such a request permits `resume_delivery`",
         "Recovery does not answer that request.",
         "do not call recovery past it",

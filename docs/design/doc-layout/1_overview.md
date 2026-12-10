@@ -68,7 +68,7 @@ design conventions, with nothing that connects them.
 ### Intended outcome
 
 Every page under `docs/` sits in a folder that answers one question, and the root holds only
-the generated index and the two maps. Each stance Orbit holds across features has one page that
+the generated index, the start page and the two maps. Each stance Orbit holds across features has one page that
 states the rule, the reason and the cost, and every other statement of it becomes a link. One
 page explains how the repository is worked and links to the document that owns each part. No
 existing page is reworded when it moves, and the four chained tasks keep their scope.
@@ -86,7 +86,7 @@ existing page is reworded when it moves, and the four chained tasks keep their s
 
 ### Acceptance (feature level)
 
-- Given the finished layout, `ls docs/*.md` prints `CONFIG.md`, `DEVELOPMENT.md` and `INDEX.md`,
+- Given the finished layout, `ls docs/*.md` prints `CONFIG.md`, `DEVELOPMENT.md`, `INDEX.md` and `README.md`,
   and `scripts/docs/generate-doc-indexes.sh --check` fails when any other Markdown file is added there.
 - Given the three moved pages, `git log --follow` shows each as a rename with no content change
   in the commit that moves it, and no link in the repository outside `docs/standards/` names an
@@ -102,7 +102,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 
 ## 2. Core Concepts
 
-- **Root pages.** The pages that sit at the root of `docs/` because no folder fits them; the finished layout keeps only the generated index and the two maps there.
+- **Root pages.** The pages that sit at the root of `docs/` because no folder fits them; the finished layout keeps only the generated index, the start page and the two maps there.
 - **Principle page.** A page that states one cross-feature stance in five parts, with its rule, reason and cost, and names at least two feature folders it reaches; every other statement of the stance links to it.
 - **Operating-model page.** The one page that explains how the repository is worked, linking each section to the document that owns its subject.
 - **Chained tasks.** The four tasks that move the feature board, `docs/dev/` and the two large references; this feature keeps their scope and order.

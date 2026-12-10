@@ -113,8 +113,9 @@ call before it reaches the broker.
 
 Grant `promote_held` to let a mandate approve eligible `no-auto-approve`
 proposals with a current clean pilot. Grant `answer_triage` to let it answer a
-final-recovery triage request with its recommended answer when every answer is
-low risk and reversible and none needs a human action.
+final-recovery triage request with its recommended answer when the request and
+its recommended answer are low risk and reversible, the recommended answer
+archives, rejects or lands nothing, and none needs a human action.
 
 Grant `accept_shortfall` to let it complete a landed task held in review on
 partly met criteria, recording a reason and a follow-up for each. Anything else — releases,

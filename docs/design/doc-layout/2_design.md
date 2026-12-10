@@ -23,6 +23,7 @@ This doc holds the mechanisms behind [1_overview.md](./1_overview.md), which sta
 ```
 docs/
 ├── INDEX.md              generated entry point
+├── README.md             start page: three doors and a subject map
 ├── CONFIG.md             guide: one row per docs/config/ page       [ORB-29292]
 ├── DEVELOPMENT.md        guide: one row per docs/development/ page  [ORB-29291]
 ├── principles/           new
@@ -59,7 +60,7 @@ Each folder answers one question, and a page goes where its question is answered
 
 Rules:
 
-1. The root of `docs/` holds `INDEX.md`, `CONFIG.md` and `DEVELOPMENT.md` and nothing else.
+1. The root of `docs/` holds `INDEX.md`, `README.md`, `CONFIG.md` and `DEVELOPMENT.md` and nothing else.
    `scripts/docs/generate-doc-indexes.sh` fails on any other Markdown file there, so a page with no
    home is raised as a layout question instead of being parked.
 2. Files inside a folder use lowercase, hyphenated names, as `runbooks/` and `architecture/` do. A `principles/` page also takes a two-digit number prefix (see [principles/CONVENTIONS.md](../../principles/CONVENTIONS.md)).

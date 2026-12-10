@@ -86,6 +86,7 @@ Review and commit the checkout files listed by `workspace init`, including MCP c
 - **[Execute safely in parallel](https://orbit-cli.com/concepts/#execute-safely-in-parallel):** sandboxes, locks, gated pipelines, and the supported agent CLIs
 - **[Run unattended](https://orbit-cli.com/concepts/#run-unattended):** bounded drains, optional completion, recurring reviews, and multiple machines
 - **[Observe and extend](https://orbit-cli.com/concepts/#observe-and-extend):** dashboard, plugins, and bundled agent skills
+- **[Docs start page](docs/README.md):** three doors by reader and a map from each subject to its pages
 - **[Configuration reference](docs/config/README.md):** crews, pools, base branch, sandbox
 - **[Crews and complexity pools](docs/config/06-crews.md#automatic-crew-pools-by-complexity):** how Orbit picks a provider, model and effort level for a task with no explicit crew
 - **[Connect your agent](https://orbit-cli.com/how-to/mcp-integration/#connect):** operator and agent-only authority over MCP

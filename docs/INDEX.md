@@ -20,8 +20,9 @@ operational and contributor procedures, feature designs, and incident reviews.
 
 | Guide | Purpose |
 | --- | --- |
-| [Orbit configuration](./config/README.md) | Reference for Orbit's runtime configuration and environment variables. |
+| [Orbit configuration](./config/README.md) | Which page documents a setting in Orbit's config.toml, where the config files live, how they layer, and how to read or change them. |
 | [Developing Orbit](./DEVELOPMENT.md) | Guide to developing Orbit, with one row per development reference page. |
+| [Orbit docs](./README.md) | Start page for the Orbit docs, with three doors by reader and a map from each subject to its pages. |
 
 ### Principles
 

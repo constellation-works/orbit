@@ -29,7 +29,9 @@ pub enum ResidentRight {
     /// Approve an eligible `no-auto-approve` proposal with a current clean pilot.
     PromoteHeld,
     /// Answer a final-recovery block-triage request with its recommended
-    /// answer, when every answer is low risk and reversible.
+    /// answer, when the request and its recommended answer are low risk and
+    /// reversible and the recommended answer does not archive, reject or
+    /// land the task.
     AnswerTriage,
     /// Invoke a catalog job or cancel a run in a covered workspace.
     Jobs,
