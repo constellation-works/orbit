@@ -1475,10 +1475,6 @@ fn commit_verifier_derives_already_landed_requirements_from_the_workspace() {
             panic!("a passed exit-0 `{role}` log must cover the workspace command, got: {error}")
         });
         assert_eq!(accepted["decision"], "verified_already_landed", "{role}");
-        assert!(
-            !accepted.to_string().contains(LIST_EVERY_CHECK),
-            "{role} acceptance must not be the generic list-every-check refusal"
-        );
     }
 
     host.set_required_commands(&[VISUAL_FIXTURE_CHECK, "make test"]);

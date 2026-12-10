@@ -1,9 +1,11 @@
 //! Security-alert collection for an explicitly named repository.
 //!
 //! The substitute `gh` rejects `repo view --repo` the way upstream `gh` does
-//! (`unknown flag: --repo`) and answers the alert queries only after a
-//! positional `repo view <owner/name>`. `PATH` is process-global, so the body
-//! re-runs in an isolated copy of this binary.
+//! (`unknown flag: --repo`) and accepts only a positional
+//! `repo view <owner/name>`; it answers the alert queries (`api`, `pr`) with
+//! `[]` unconditionally, so the exact repo-view call line is what catches a
+//! `--repo` regression. `PATH` is process-global, so the body re-runs in an
+//! isolated copy of this binary.
 
 #![cfg(unix)]
 #![allow(missing_docs)]

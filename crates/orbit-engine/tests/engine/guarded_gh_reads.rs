@@ -122,7 +122,12 @@ fn exercise_guarded_read() {
     );
     let error = run_private_vcs_operation(&orbit_common::Env::capture(), "pr.status", &input)
         .expect_err("a rejected read fails");
-    assert!(!error.to_string().contains("credentials"), "{error}");
+    let message = error.to_string();
+    assert!(
+        message.contains("failed: GraphQL: Could not resolve to a PullRequest (HTTP 404)"),
+        "the rejection carries gh's own refusal text: {message}"
+    );
+    assert!(!message.contains("credentials"), "{message}");
 }
 
 fn write_gh(bin: &Path, body: &str) {
