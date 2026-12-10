@@ -702,17 +702,29 @@ function wirePostDialog() {
     feedback.textContent = "";
     const isCurrentSession = () => session === mine && mine.visit.isCurrent();
     let reply = null;
+    let acceptedWithoutBody = false;
     try {
       reply = await requestJson("/api/notices", "POST", input, mine.visit);
     } catch (error) {
-      if (isCurrentSession()) feedback.textContent = String(error?.message || error);
-      return;
+      // A 2xx with an unreadable body stream still committed the notice, so
+      // the write stands: fall through to the conservative host-wide fence
+      // (postedNoticeScope treats an unreadable reply as host-wide) and the
+      // refresh below instead of reporting a failure. A refusal or a failure
+      // before the success status keeps the draft and reports.
+      if (error?.accepted !== true && error?.code !== "success_body_unreadable") {
+        if (isCurrentSession()) feedback.textContent = String(error?.message || error);
+        return;
+      }
+      acceptedWithoutBody = true;
+      reply = null;
     } finally {
       if (inflight === mineInflight) inflight = null;
       if (session) syncSubmit();
     }
     // The post stands whichever session sent it, so the shared read is dropped.
-    const written = postedNoticeScope(mine.visit, input, reply);
+    // An accepted-but-unreadable reply fences the host (postedNoticeScope
+    // treats a null reply as host-wide).
+    const written = postedNoticeScope(mine.visit, input, acceptedWithoutBody ? null : reply);
     retireNoticeReads(written);
     if (isCurrentSession()) {
       resetDraft();
