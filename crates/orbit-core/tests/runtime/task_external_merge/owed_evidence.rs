@@ -16,7 +16,9 @@ crate::scenario_table!(
     land_merges_a_task_whose_only_partial_is_owed_to_required_checks,
     land_still_refuses_a_partial_with_no_evidence_kind_before_merging,
     auto_landing_merges_and_settles_a_partial_owed_to_required_checks,
-    an_external_merge_meets_a_partial_owed_to_the_merge_but_not_to_required_checks
+    an_external_merge_meets_a_partial_owed_to_the_merge_but_not_to_required_checks,
+    a_verified_merge_records_its_criterion_beside_a_manual_one_once,
+    an_unverified_merge_records_no_criterion_beside_a_manual_one
 );
 
 fn report_owed(fx: &Fixture, task: &str, owed_to: Option<&str>) {
@@ -139,4 +141,84 @@ fn an_external_merge_meets_a_partial_owed_to_the_merge_but_not_to_required_check
         &["pull request #712 merged", &settlement.merge_commit],
         "external merge",
     );
+}
+
+/// Criterion 1 is owed to the merge; criterion 2 awaits manual QA (no
+/// evidence kind), so only a person releases the task.
+fn report_merge_and_manual(fx: &Fixture, task: &str) {
+    fx.report_unmet_criteria(
+        task,
+        &json!({"run_id": "jrun-impl", "criteria": [
+            {"criterion": 1, "status": "partial", "reason": "after handoff", "owed_to": "merged"},
+            {"criterion": 2, "status": "partial", "reason": "manual QA"},
+        ]})
+        .to_string(),
+    );
+}
+
+fn assert_met_criterion_one(fx: &Fixture, task: &str, merge_commit: &str, case: &str) {
+    let met = met_entries(fx, task);
+    assert_eq!(met.len(), 1, "{case}: {met:?}");
+    let record: Value = serde_json::from_str(met[0].note.as_deref().unwrap()).unwrap();
+    let criteria = record["criteria"].as_array().unwrap();
+    assert_eq!(criteria.len(), 1, "{case}: {record}");
+    assert_eq!(criteria[0]["criterion"], 1, "{case}");
+    assert_eq!(criteria[0]["owed_to"], "merged", "{case}");
+    assert!(
+        criteria[0]["evidence"]
+            .as_str()
+            .unwrap()
+            .contains(merge_commit),
+        "{case}: {record}"
+    );
+}
+
+fn a_verified_merge_records_its_criterion_beside_a_manual_one_once() {
+    // Operator route: the merged PR proves criterion 1; criterion 2 holds.
+    let fx = Fixture::new();
+    let task = fx.add_task("Merge and manual", TaskStatus::Review, &[721]);
+    fx.merge(721, &task, BOT, &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_merge_and_manual(&fx, &task);
+    let error = fx.settle_err(&task, "the manual criterion holds the task");
+    assert!(error.contains("criterion 2 partial"), "{error}");
+    assert!(!error.contains("criterion 1 partial"), "{error}");
+    fx.assert_status(&task, TaskStatus::Review, "operator route holds");
+    assert_met_criterion_one(&fx, &task, "pull request #721 merged", "operator");
+    // Repeating the settlement adds no second record.
+    fx.settle_err(&task, "still held");
+    assert_eq!(met_entries(&fx, &task).len(), 1);
+
+    // Owner sweep route.
+    let fx = Fixture::new();
+    let task = fx.add_task("Merge and manual sweep", TaskStatus::Review, &[722]);
+    fx.merge(722, &task, BOT, &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_merge_and_manual(&fx, &task);
+    assert!(fx.settle_all().is_empty());
+    fx.assert_status(&task, TaskStatus::Review, "sweep route holds");
+    assert_met_criterion_one(&fx, &task, "pull request #722 merged", "sweep");
+    assert!(fx.settle_all().is_empty());
+    assert_eq!(met_entries(&fx, &task).len(), 1, "a repeated sweep");
+}
+
+fn an_unverified_merge_records_no_criterion_beside_a_manual_one() {
+    // Never merged.
+    let fx = Fixture::new();
+    let task = fx.add_task("Unmerged", TaskStatus::Review, &[731]);
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_merge_and_manual(&fx, &task);
+    fx.settle_err(&task, "nothing merged");
+    assert!(fx.settle_all().is_empty());
+    assert!(met_entries(&fx, &task).is_empty(), "unmerged");
+
+    // Merged, but by an author that never delivered this task.
+    let fx = Fixture::new();
+    let task = fx.add_task("Unrelated", TaskStatus::Review, &[732]);
+    fx.merge(732, &task, "someone-else", &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_merge_and_manual(&fx, &task);
+    fx.settle_err(&task, "unverified author");
+    assert!(fx.settle_all().is_empty());
+    assert!(met_entries(&fx, &task).is_empty(), "unverified");
 }
