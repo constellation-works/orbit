@@ -186,8 +186,8 @@ the log directory.
 
 Budgets are fixed in code, not tunable: seven days of archives, 500 MiB total, a
 100 MiB active-file threshold. The former `runtime.log_retention_days`,
-`runtime.log_max_total_mb` and `runtime.log_max_file_mb` keys are ignored
-(recognised until 2026-12-08); delete them from `config.toml`.
+`runtime.log_max_total_mb` and `runtime.log_max_file_mb` keys are ordinary
+unknown settings; delete them from `config.toml`.
 
 ```bash
 orbit log tail -n 120

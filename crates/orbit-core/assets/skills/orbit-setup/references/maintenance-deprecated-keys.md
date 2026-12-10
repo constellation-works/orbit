@@ -38,7 +38,6 @@ boolean value is rewritten in place and the key kept.
 |---|---|---|
 | `crew_memory.enabled` | Remove the ignored key. | At least 2026-12-22 08:00 UTC |
 | `workflow.system_crew` | Nothing; system work draws from the `workflow.<tier>_complexity_crews` pools. | None stated |
-| `workflow.validation_env.login_shell`, `workflow.validation_env.interactive` | Nothing; required validation always probes the interactive login shell, falling back to a login shell. | 2026-12-08 |
 | `execution.env.inherit` | Nothing; inheritance is fixed off. Doctor reports it as an unknown setting with a did-you-mean hint. | None (unknown setting) |
 
 ### Deprecated `workflow.agent_corpus`
@@ -60,32 +59,7 @@ Then check `orbit doctor --problems` for any remaining `workflow.agent_corpus`
 entry and run `orbit config show --all` to confirm the config loads without that
 key's deprecation warning.
 
-**Fixed-bound** keys are ignored; Orbit uses the value shown. Delete them.
-
-| Keys | Fixed value | Recognized until |
-|---|---|---|
-| `workflow.admission_affinity` | `band` | 2026-12-08 |
-| `workflow.auto_effort.explore_share` | `0.1` | 2026-12-08 |
-| `workflow.provider_limit_max_used_pct` | 90% skip threshold; `workflow.provider_limit_overrides` still sets it per provider or crew. | 2026-12-08 |
-| `workflow.usage_pressure_cap`, `workflow.usage_pressure_strength` | 8 and 1; `workflow.crew_selection` still chooses the draw. | 2026-12-08 |
-| `workflow.resource_throttle.cpu_light_leaves`, `io_full_high_percent`, `io_full_resume_percent` | 2 CPU-light leaves under CPU-only pressure; throttle on Linux disk I/O stalls at 20%, resume below 10% | 2026-12-08 |
-| `workflow.validation_env.shell_probe`, `path_mode`, `cargo_incremental` | Login-shell probe as above; `workflow.validation_env.path` prepended to the resolved PATH; `CARGO_INCREMENTAL=0` for bound host validation | 2026-12-08 |
-| `[attention]` table | Cursors last 24 hours; failed runs read back 48 hours; stuck after 120 minutes; CI reads cached 60 seconds; source reads time out at 10 seconds; cross-host fan-out budget 20 seconds; 200 candidates per workspace; severity rises at 24 and 72 hours | 2026-12-08 |
-| `automation.stall_window_minutes` | 60 minutes | 2026-12-08 |
-| `ci_failure.operator_suppression_hours` | 6 hours | 2026-12-08 |
-| `execution.agent_stall_minutes`, `execution.proc_spawn_max_timeout_minutes` | 30 idle minutes before a provider step stalls; 45 minutes per `proc.spawn` call | 2026-12-08 |
-| `experiments.max_running`, `experiments.min_delivered_rate` | 3 concurrent experiments; 0.9 delivered rate for a verdict | 2026-12-08 |
-| `jobs.failure_streak_warn` | 5 consecutive failed runs | 2026-12-08 |
-| `machine.application_consent_max_days` | Application consent was removed. Global `config.toml` only. | 2026-12-08 |
-| `machine.host_shutdown_hold_minutes` | 180 minutes. Global `config.toml` only. | 2026-12-08 |
-| `machine.auto_concurrency.admit_memory_percent`, `profile_window`, `horizon_cap_minutes`, `head_max_wait_minutes`, `head_stuck_passes` | 75% memory ceiling; 50-delivery profile window; 120-minute horizon cap; 30-minute and 20-pass starvation guard. `mode`, `admit_cpu_percent` and `min_profile_deliveries` stay settable. | 2026-12-08 |
-| `resident.evolution.window_days`, `resident.evolution.decline_suppress_days` | None; the evolution ledger was removed | 2026-12-08 |
-| `retention.journal_days`, `retention.store_warn_bytes` | 14 days; `orbit doctor` warns on a store file over 1 GiB. `retention.audit_days` and `retention.runs_days` stay settable. | 2026-12-08 |
-| `runtime.log_retention_days`, `runtime.log_max_total_mb`, `runtime.log_max_file_mb` | Archives kept 7 days within 500 MiB; log rolls at 100 MiB. Delete from `[runtime]`. | 2026-12-08 |
-| `security_alert_sweep.min_severity` | Moderate and above; a sweep job's own `min_severity` input still overrides it. | 2026-12-08 |
-| `worktree.parked_reclaim_after_hours` | 336 hours (14 days) | 2026-12-08 |
-| `[notice]` table | Fleet notice limits at their former defaults; agent posting and brief delivery stay on | 2026-12-08 |
-| `pr.close_on_terminal`, `pr.draft`, `pr.freshness_section`, `pr.orchestration_trailer`, `pr.screenshot_section`, `pr.signature`, `commit.orchestrated_by_trailer`, `commit.regression_trailers` | Fixed delivery: closes a task's open Orbit PRs when the task ends, opens PRs ready for review (draft only for a required-section gap), always adds the Screenshots table for `ui` tasks, the Branch Freshness section, the model signature, and the Orchestrated-By and regression trailers | 2026-12-08 |
+Keys whose window has closed, such as the former fixed-bound tuning keys, the `[notice]`, `[attention]`, `[lease]` and `[assistance]` tables and the browser-session keys, are ordinary unknown settings. They warn as unknown, `orbit config get` and `set` report an unknown key, and `orbit doctor --fix-retired-config-keys` removes them.
 
 Two groups outside the tables need their own step:
 

@@ -50,10 +50,8 @@ past a 500 MiB total. The keys that once set these
 (`execution.agent_stall_minutes`, `execution.proc_spawn_max_timeout_minutes`,
 `machine.auto_concurrency.admit_memory_percent`, `profile_window`,
 `horizon_cap_minutes`, `head_max_wait_minutes` and `head_stuck_passes`,
-`machine.host_shutdown_hold_minutes` and `runtime.log_*`) load with a
-deprecation warning, are ignored, and stop being recognised after 2026-12-08.
-
-Delete them.
+`machine.host_shutdown_hold_minutes` and `runtime.log_*`) are ordinary
+unknown settings. Delete them.
 
 `[machine]` settings are global-only. An authorized local drain can select its
 own forecast mode with `orbit run auto --auto-concurrency <MODE>` (`off`,

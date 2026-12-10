@@ -206,8 +206,8 @@ six runs and filing to five tasks. The security job defaults to `moderate` and
 above for Dependabot/code-scanning findings; the floor is fixed.
 
 `--input min_severity=high` (`low`, `moderate`, `high` or `critical`) overrides
-it for that run only. `security_alert_sweep.min_severity` loads with a
-deprecation warning, is ignored, and stops being recognised after 2026-12-08.
+it for that run only. `security_alert_sweep.min_severity` is an ordinary
+unknown setting.
 Secret-scanning findings are always considered regardless of the floor;
 dependency alerts with an open Dependabot PR are skipped by default. Its catalog
 exposes per-source collection caps.

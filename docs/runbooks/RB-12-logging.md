@@ -133,9 +133,9 @@ Writers recheck size and reopen after each MiB written, so long-lived producers
 also enforce the cap. Relay archives use `orbit-agent.jsonl.<UTC-timestamp>`.
 These operational size limits and the shared age limit are fixed in code and
 are not tunable. The former `runtime.log_retention_days`,
-`runtime.log_max_total_mb` and `runtime.log_max_file_mb` keys are ignored
-when present (recognised only until 2026-12-08); delete them from
-`~/.orbit/config.toml`.
+`runtime.log_max_total_mb` and `runtime.log_max_file_mb` keys are ordinary
+unknown settings that warn as unknown; delete them from `~/.orbit/config.toml`
+or run `orbit doctor --fix-retired-config-keys`.
 
 Log snapshots return an opaque `cursor` that binds each feed's complete-record
 byte offset to the identity of the open file scanned by that snapshot. Pass it

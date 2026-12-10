@@ -509,8 +509,7 @@ orbit gc worktrees --reclaim --confirm   # free build output, keep checkouts
 ```
 
 `orbit gc worktrees` collects worktrees whose task is `done`, `rejected` or
-`archived`, or has been parked in `someday` for 14 days (336 hours; the
-`worktree.parked_reclaim_after_hours` key is ignored). `--reclaim` deletes only
+`archived`, or has been parked in `someday` for 14 days (336 hours). `--reclaim` deletes only
 the paths in `worktree.reclaim`. A failed run's checkout stays available for
 rescue. The [`worktree-gc` routine](/how-to/recurring-work/#2-turn-on-routines)
 does the same on a schedule, and also prunes entries in the checkout's

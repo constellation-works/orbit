@@ -48,8 +48,8 @@ readiness holds that backlog as `local_route_before_pr` or
 
 > Selective before-landing review [ORB-20087] was removed [ORB-22808]: no
 > candidate is selected by risk or path, and the
-> `[review.selective_before_landing]` keys load with a deprecation warning and
-> are ignored until 2026-12-08. Delete the table. Review before landing with
+> `[review.selective_before_landing]` keys are ordinary unknown settings. Delete
+> the table. Review before landing with
 > `review.timing = "before_landing"` or `review.before_landing_hosts`.
 
 ## 1. What the gate does

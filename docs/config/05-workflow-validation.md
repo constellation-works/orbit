@@ -102,7 +102,7 @@ verification are separate operator work.
 
 ### Incremental compilation
 
-A host validation target is keyed by its checkout and is built once per candidate, so Cargo's incremental cache there is write-only. When a binding is configured, required validation, host replay, detached evidence, baseline reruns and recovery set `CARGO_INCREMENTAL=0` on the child, replacing any inherited value. The variable is applied where Orbit spawns the command, not by the repository Makefile. There is no opt-out: `workflow.validation_env.cargo_incremental` was removed [ORB-22808] and loads with a deprecation warning, ignored, until 2026-12-08. With no binding, Orbit does not set the variable. An incremental directory already in a target is left in place; later builds do not add to it. Baseline result identity is unchanged: the setting changes compiler writes, not command results.
+A host validation target is keyed by its checkout and is built once per candidate, so Cargo's incremental cache there is write-only. When a binding is configured, required validation, host replay, detached evidence, baseline reruns and recovery set `CARGO_INCREMENTAL=0` on the child, replacing any inherited value. The variable is applied where Orbit spawns the command, not by the repository Makefile. There is no opt-out: `workflow.validation_env.cargo_incremental` was removed [ORB-22808] and is now an ordinary unknown setting. With no binding, Orbit does not set the variable. An incremental directory already in a target is left in place; later builds do not add to it. Baseline result identity is unchanged: the setting changes compiler writes, not command results.
 
 ### Agent sessions share the configured PATH
 
