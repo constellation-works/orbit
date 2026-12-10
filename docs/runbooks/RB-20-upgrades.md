@@ -30,7 +30,7 @@ Run the ordinary update below first. When you want something else, or see one of
 | Pending layout or store migrations, or the version ledgers | [Review Migrations and Recover Version Ledgers](./RB-48-version-ledgers-and-migrations.md) | `orbit migrate --dry-run` |
 | A task registry marked version 6 | [Review Migrations and Recover Version Ledgers](./RB-48-version-ledgers-and-migrations.md#recover-a-task-registry-marked-version-6) | `type -a orbit` |
 | An older binary meeting a workspace a newer one migrated | [Run an Older Binary Against a Newer Workspace](./RB-49-older-binary-newer-workspace.md) | `orbit migrate --json` |
-| What one schema migration changed, or a rollback after it | [Read the Notes on Individual Schema Migrations](./RB-50-schema-migration-notes.md) | `orbit migrate --dry-run` |
+| What one schema migration changed, or a rollback after it | [Look Up What a Schema Migration Changed](./RB-50-schema-migration-notes.md) | `orbit migrate --dry-run` |
 
 ## Upgrade with `orbit update`
 
