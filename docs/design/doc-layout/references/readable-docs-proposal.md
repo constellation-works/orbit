@@ -67,8 +67,8 @@ are. They are reachable from the last column only, and no newcomer meets them by
 
 ## Can instruction fix the writing
 
-Mostly yes. The evidence is in the repository. Agents wrote most of both sets below; nine
-commits in ten to the website pages are agent commits.
+Mostly yes. The evidence is in the repository. Agents wrote most of both sets below: 1,054 of
+the 1,144 commits to the website pages carry an agent co-author line.
 
 | Pages | Median paragraph | Longest tenth start at |
 |---|---|---|
