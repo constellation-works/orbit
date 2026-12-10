@@ -75,6 +75,10 @@ pub enum AttentionKind {
     ProviderLimitWait,
     /// A conditional final-recovery requeue in the backlog.
     FinalRecoveryWait,
+    /// The `parked_lock` source condition: a task parked in `review` or
+    /// `in-progress` under `no-drain` for two hours whose footprint locks
+    /// keep an eligible `backlog` task out of every drain.
+    ParkedLock,
 }
 
 impl AttentionKind {
@@ -101,6 +105,7 @@ impl AttentionKind {
         "held_ready",
         "provider_limit_wait",
         "final_recovery_wait",
+        "parked_lock",
     ];
 
     /// Kinds read when a call names none: the kinds this build derives.
@@ -128,6 +133,7 @@ impl AttentionKind {
         "held_ready",
         "provider_limit_wait",
         "final_recovery_wait",
+        "parked_lock",
     ];
 
     /// Task conditions reported by the workspace's owner host.
@@ -141,6 +147,7 @@ impl AttentionKind {
         "held_ready",
         "provider_limit_wait",
         "final_recovery_wait",
+        "parked_lock",
     ];
 
     /// Stable wire name.
@@ -167,6 +174,7 @@ impl AttentionKind {
             Self::HeldReady => "held_ready",
             Self::ProviderLimitWait => "provider_limit_wait",
             Self::FinalRecoveryWait => "final_recovery_wait",
+            Self::ParkedLock => "parked_lock",
         }
     }
 }

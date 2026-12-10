@@ -12,6 +12,7 @@ use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use super::held_ready::{DependencyReadiness, held_ready_item};
+use super::parked_lock::read_parked_locks;
 use super::provider_limit_wait::read_provider_limit_waits;
 use super::stalled_review::read_stalled_reviews;
 use super::subject::{self, Subject};
@@ -353,6 +354,9 @@ fn prepare_task_candidates<'a>(
     }
     if filter.selected(K::ProviderLimitWait) {
         read_provider_limit_waits(context, tasks, result);
+    }
+    if filter.selected(K::ParkedLock) {
+        read_parked_locks(context, tasks, result);
     }
     let wants_decisions = filter.selected(K::DecisionOpen);
     // `held_ready` reads the dependency projection admission reads, once.
