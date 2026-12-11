@@ -60,7 +60,10 @@ impl HeadObservedEvidence {
             .filter_map(|note| serde_json::from_str::<Self>(note).ok())
             .filter(|bound| {
                 bound.merge_commit.is_some()
-                    && bound.evidence.kind == PostHandoffEvidence::RequiredChecks
+                    && matches!(
+                        bound.evidence.kind,
+                        PostHandoffEvidence::RequiredChecks | PostHandoffEvidence::BubblewrapTests
+                    )
             })
             .collect()
     }

@@ -23,6 +23,7 @@ const OTHER_MERGE_COMMIT: &str = "2222222222222222222222222222222222222222";
 
 crate::scenario_table!(
     owed_evidence,
+    land_requires_exact_head_coverage_for_each_bubblewrap_criterion,
     land_merges_a_task_whose_only_partial_is_owed_to_required_checks,
     land_still_refuses_a_partial_with_no_evidence_kind_before_merging,
     landing_refuses_an_open_pr_when_a_sibling_criterion_is_not_owed_to_the_landing,
@@ -36,6 +37,98 @@ crate::scenario_table!(
     land_holds_when_merged_pr_identity_disagrees_with_checked_head,
     a_retry_settles_a_native_merge_whose_first_settlement_read_failed
 );
+
+fn land_requires_exact_head_coverage_for_each_bubblewrap_criterion() {
+    let first = "orbit-core::runtime boundary::first";
+    let second = "orbit-core::runtime boundary::second";
+    for case in [
+        "green",
+        "auto",
+        "missing coverage",
+        "missing test",
+        "stale head",
+        "red",
+        "missing check",
+        "inconclusive check",
+        "non-sandbox",
+    ] {
+        let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        let state = if case == "auto" {
+            JobRunState::Success
+        } else {
+            JobRunState::Held
+        };
+        auto_landing::delivery_run(&fx, &task, "done", state, None);
+        let sibling = if case == "non-sandbox" {
+            json!({"criterion": 2, "status": "partial", "reason": "manual QA remains"})
+        } else {
+            json!({"criterion": 2, "status": "partial", "reason": "namespace refused",
+                   "owed_to": "bubblewrap_tests", "bubblewrap_tests": [second]})
+        };
+        fx.report_unmet_criteria(
+            &task,
+            &json!({
+                "run_id": "jrun-impl",
+                "criteria": [
+                    {"criterion": 1, "status": "partial", "reason": "namespace refused",
+                     "owed_to": "bubblewrap_tests", "bubblewrap_tests": [first]},
+                    sibling
+                ]
+            })
+            .to_string(),
+        );
+        {
+            let mut state = forge.0.lock().unwrap();
+            let head = if case == "stale head" {
+                OTHER_HEAD
+            } else {
+                LAND_HEAD
+            };
+            let tests = if case == "missing test" {
+                vec![first]
+            } else {
+                vec![first, second]
+            };
+            state.requires_status_checks = Some(true);
+            if case != "missing coverage" {
+                state.coverage =
+                    Some((head.into(), tests.into_iter().map(str::to_owned).collect()));
+            }
+            if case == "red" {
+                state.failed_checks.push("Check".into());
+            }
+            if case == "missing check" {
+                state.missing_checks.push("Check".into());
+            }
+            if case == "inconclusive check" {
+                state.inconclusive_checks.push("Test".into());
+            }
+        }
+        if case == "auto" {
+            auto_landing::observe_passed(&fx, &task);
+            task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+        } else {
+            let result = task::land_task_pull_request(&fx.runtime, &task, Some("operator"));
+            assert_eq!(result.is_ok(), case == "green", "{case}: {result:?}");
+        }
+        if matches!(case, "green" | "auto") {
+            assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.into())], "{case}");
+            fx.assert_done(&task, case);
+            let entries = met_entries(&fx, &task);
+            assert_eq!(entries.len(), 1, "{case}");
+            let record: Value = serde_json::from_str(entries[0].note.as_deref().unwrap()).unwrap();
+            assert_eq!(record["criteria"].as_array().unwrap().len(), 2, "{case}");
+            assert_eq!(
+                record["criteria"][0]["owed_to"], "bubblewrap_tests",
+                "{case}"
+            );
+        } else {
+            assert!(forge.merges().is_empty(), "{case}");
+            assert!(met_entries(&fx, &task).is_empty(), "{case}");
+            fx.assert_status(&task, TaskStatus::Review, case);
+        }
+    }
+}
 
 fn report_owed(fx: &Fixture, task: &str, owed_to: Option<&str>) {
     let mut criterion =

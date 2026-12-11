@@ -25,6 +25,17 @@ impl RuntimeHostRunSettings for EngineHost<'_> {
 }
 
 impl HostEnvironment for EngineHost<'_> {
+    fn hosted_bubblewrap_tests(
+        &self,
+        repo: &std::path::Path,
+        number: u64,
+        head: &str,
+    ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
+        self.runtime
+            .task_pr_forge()
+            .hosted_bubblewrap_tests(repo, number, head)
+    }
+
     fn admit_owed_criteria(
         &self,
         task_id: &str,

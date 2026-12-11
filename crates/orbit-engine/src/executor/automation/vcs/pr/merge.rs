@@ -316,6 +316,18 @@ pub(super) fn merge_batch_pr<
 
     let merge_strategy =
         resolve_merge_strategy(host, &workspace_path.to_string_lossy(), &pr_number)?;
+    let task_ids = batch_tasks
+        .iter()
+        .map(|task| task.id.clone())
+        .collect::<Vec<_>>();
+    let bubblewrap =
+        crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge(
+            host,
+            &workspace_path,
+            &pr_number,
+            Some(&reviewed_head_sha),
+            &task_ids,
+        )?;
     let mut request = json!({
         "pr": pr_number,
         "strategy": merge_strategy.as_str(),
@@ -361,11 +373,17 @@ pub(super) fn merge_batch_pr<
     // and an implementer's unmet-criteria report keeps the task in review.
     // The merge request succeeded at the reviewed head, or a read confirmed
     // the in-flight merge landed it: a partial owed to the merge is met.
-    // Required checks and base CI are not read here.
-    let observed = [orbit_types::workflow::ObservedEvidence::new(
+    let mut observed = vec![orbit_types::workflow::ObservedEvidence::new(
         orbit_types::workflow::PostHandoffEvidence::Merged,
         format!("pull request #{pr_number} merged head {reviewed_head_sha}"),
     )];
+    if let Some(coverage) = bubblewrap {
+        observed.push(orbit_types::workflow::ObservedEvidence::new(
+            orbit_types::workflow::PostHandoffEvidence::RequiredChecks,
+            format!("pull request #{pr_number} required checks passed on head {reviewed_head_sha}"),
+        ));
+        observed.push(coverage);
+    }
     for task in &batch_tasks {
         let mut completes = task.status == TaskStatus::Review
             && host.outstanding_owed_criteria(&task.id, None)?.is_empty();

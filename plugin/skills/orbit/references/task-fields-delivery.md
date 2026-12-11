@@ -235,6 +235,9 @@ when only the pipeline can prove the rest of the criterion after the handoff:
   merged head. `orbit.workflow` action `land` and owner auto-landing check them before
   merging and record them with that merge, so retries after a failed
   settlement read count them only for that merge.
+- `bubblewrap_tests`: hosted Linux CI passed the verified deferred tests
+  listed as `"bubblewrap_tests": ["binary-id module::test"]`. The listed tests
+  and all required checks must pass on the PR head.
 - `merged`: the verified PR head merged into its target. Observed by
   `pr_complete`, confirmed batch PR merge (`git_merge` `pr_merge`), claimed
   PR owner landing (ordinary and intent reconciliation), `orbit.workflow`
@@ -248,8 +251,8 @@ Non-PR and unverified paths observe none of these: local fast-forward delivery
 landings (`LocalCandidate`, `NoDiff`, `AlreadyLanded`), and external-merge
 settlement of a stopped or revoked `handed_off` claim.
 
-Batch PR merge and ordinary external-merge settlement observe `merged`, never
-`required_checks` on their own.
+Batch PR merge also reads CI for Bubblewrap partials. External-merge settlement
+observes `merged` from the forge.
 
 External settlement can also reuse required-check evidence already recorded
 for a matching native `orbit.workflow` action `land` or auto-landing merge.

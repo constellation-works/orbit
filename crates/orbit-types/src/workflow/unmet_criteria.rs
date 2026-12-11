@@ -70,6 +70,8 @@ pub enum PostHandoffEvidence {
     /// Every check branch protection requires passed on the pull request head
     /// that landed.
     RequiredChecks,
+    /// Hosted Linux CI actually ran the named Bubblewrap tests on the PR head.
+    BubblewrapTests,
     /// The delivery merged into its target branch at the handed-off head.
     Merged,
     /// The base branch's CI passed on the commit the delivery landed as.
@@ -78,11 +80,17 @@ pub enum PostHandoffEvidence {
 
 impl PostHandoffEvidence {
     /// Every kind, in a fixed order.
-    pub const ALL: [Self; 3] = [Self::RequiredChecks, Self::Merged, Self::BaseCi];
+    pub const ALL: [Self; 4] = [
+        Self::RequiredChecks,
+        Self::BubblewrapTests,
+        Self::Merged,
+        Self::BaseCi,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::RequiredChecks => "required_checks",
+            Self::BubblewrapTests => "bubblewrap_tests",
             Self::Merged => "merged",
             Self::BaseCi => "base_ci",
         }
@@ -97,6 +105,9 @@ pub struct ObservedEvidence {
     pub kind: PostHandoffEvidence,
     /// What was observed, such as `pull request #42 merged as <sha>`.
     pub detail: String,
+    /// Exact nextest test identities for a hosted Linux observation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bubblewrap_tests: Vec<String>,
 }
 
 impl ObservedEvidence {
@@ -115,6 +126,7 @@ impl ObservedEvidence {
         Self {
             kind,
             detail: detail.into(),
+            bubblewrap_tests: Vec::new(),
         }
     }
 }
@@ -153,6 +165,9 @@ pub struct UnmetCriterion {
     /// of holding the task. Never set on an `unmet` criterion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owed_to: Option<PostHandoffEvidence>,
+    /// The deferred tests that must all pass for this criterion.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bubblewrap_tests: Vec<String>,
 }
 
 impl UnmetCriterion {
@@ -167,7 +182,7 @@ impl UnmetCriterion {
             format!(
                 "`{UNMET_CRITERIA_FIELD}` must be `[{{\"criterion\": N, \"status\": \
                  \"unmet\"|\"partial\", \"reason\": ..., \"owed_to\": \
-                 \"required_checks\"|\"merged\"|\"base_ci\" (optional, partial only)}}]`: \
+                 \"required_checks\"|\"bubblewrap_tests\"|\"merged\"|\"base_ci\" (optional, partial only)}}]`: \
                  {error}"
             )
         })?;
@@ -202,6 +217,19 @@ impl UnmetCriterion {
                 return Err(format!(
                     "`{UNMET_CRITERIA_FIELD}` names criterion {} twice",
                     entry.criterion
+                ));
+            }
+            if (entry.owed_to == Some(PostHandoffEvidence::BubblewrapTests))
+                == entry.bubblewrap_tests.is_empty()
+                || entry
+                    .bubblewrap_tests
+                    .iter()
+                    .any(|test| !is_nextest_identity(test))
+            {
+                return Err(format!(
+                    "`{UNMET_CRITERIA_FIELD}` criterion {} must name exact `binary-id test` \
+                     identities in `bubblewrap_tests` only when owed to `bubblewrap_tests`",
+                    entry.criterion,
                 ));
             }
             seen.push(entry.criterion);
@@ -347,12 +375,30 @@ impl UnmetCriteriaReport {
             let evidence = entry
                 .owed_to
                 .filter(|_| entry.status == CriterionShortfall::Partial)
-                .and_then(|kind| observed.iter().find(|seen| seen.kind == kind));
+                .and_then(|kind| {
+                    observed.iter().find(|seen| {
+                        seen.kind == kind
+                            && (kind != PostHandoffEvidence::BubblewrapTests
+                                || (!entry.bubblewrap_tests.is_empty()
+                                    && entry
+                                        .bubblewrap_tests
+                                        .iter()
+                                        .all(|test| seen.bubblewrap_tests.contains(test))))
+                    })
+                });
             match evidence {
                 Some(evidence) => met.push(MetCriterion {
                     criterion: entry.criterion,
                     owed_to: evidence.kind,
-                    evidence: evidence.detail.clone(),
+                    evidence: if evidence.kind == PostHandoffEvidence::BubblewrapTests {
+                        format!(
+                            "{} ({})",
+                            evidence.detail,
+                            entry.bubblewrap_tests.join(", ")
+                        )
+                    } else {
+                        evidence.detail.clone()
+                    },
                 }),
                 None => remaining.push(entry.clone()),
             }
@@ -607,6 +653,23 @@ impl ShortfallAcceptedNote {
             self.action_key, self.landed_commit, self.report_run_id
         )
     }
+}
+
+/// An exact nextest binary ID and Rust test path, in nextest's display format.
+pub fn is_nextest_identity(identity: &str) -> bool {
+    let Some((binary, test)) = identity.split_once(' ') else {
+        return false;
+    };
+    !binary.is_empty()
+        && binary.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':' | b'.' | b'/')
+        })
+        && test.split("::").all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
 }
 
 /// The note of an [`UNMET_CRITERIA_HELD_EVENT`]: the hold's `reason` and the

@@ -197,6 +197,16 @@ class WorkflowHelperRevisionTests(unittest.TestCase):
             with self.subTest(workflow=path.name):
                 self.assertEqual(helper_revision_errors(yaml.safe_load(path.read_text())), [])
 
+    def test_linux_coverage_helper_is_in_the_workflow_checkout(self):
+        for job_name in ("test-1", "test-2", "test-3"):
+            steps = self.document["jobs"][job_name]["steps"]
+            checkout = next(step for step in steps
+                            if step.get("with", {}).get("path") == ".orbit/tmp/workflow-ci")
+            self.assertIn("/scripts/ci/ci-bubblewrap-coverage.py",
+                          checkout["with"]["sparse-checkout"].splitlines())
+            record = next(step for step in steps if step.get("name") == "Record Linux test execution")
+            self.assertIn(".orbit/tmp/workflow-ci/scripts/ci/ci-bubblewrap-coverage.py", record["run"])
+
     def test_macos_uv_installer_uses_the_trusted_workflow_helper(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci-macos.yml").read_text())
         steps = workflow["jobs"]["macos-sandbox"]["steps"]

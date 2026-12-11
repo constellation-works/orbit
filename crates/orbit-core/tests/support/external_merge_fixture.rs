@@ -105,6 +105,10 @@ pub(crate) struct ForgeState {
     pub(crate) no_required_checks: bool,
     /// Required checks the scripted head reports as failed.
     pub(crate) failed_checks: Vec<String>,
+    pub(crate) missing_checks: Vec<String>,
+    pub(crate) inconclusive_checks: Vec<String>,
+    pub(crate) requires_status_checks: Option<bool>,
+    pub(crate) coverage: Option<(String, Vec<String>)>,
     /// Required checks the scripted head reports as pending, and per-read overrides.
     pub(crate) pending_checks: Vec<String>,
     pub(crate) pending_check_answers: VecDeque<Vec<String>>,
@@ -281,6 +285,30 @@ impl FakeForge {
 }
 
 impl TaskPrForge for FakeForge {
+    fn hosted_bubblewrap_tests(
+        &self,
+        _: &Path,
+        number: u64,
+        head: &str,
+    ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
+        assert_eq!(number, LAND_PR);
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .coverage
+            .as_ref()
+            .filter(|(sha, _)| sha == head)
+            .map(|(_, tests)| {
+                let mut evidence = orbit_types::workflow::ObservedEvidence::new(
+                    orbit_types::workflow::PostHandoffEvidence::BubblewrapTests,
+                    format!("hosted Linux CI passed on head {head}"),
+                );
+                evidence.bubblewrap_tests.clone_from(tests);
+                evidence
+            }))
+    }
+
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         let state = self.0.lock().unwrap();
         let mut pulls: Vec<_> = state.open.values().cloned().collect();
@@ -347,6 +375,9 @@ impl TaskPrForge for FakeForge {
             .or_else(|| state.head.clone())
             .unwrap_or_else(|| LAND_HEAD.into());
         blockers.failed_required_checks = state.failed_checks.clone();
+        blockers.unreported_required_checks = state.missing_checks.clone();
+        blockers.inconclusive_required_checks = state.inconclusive_checks.clone();
+        blockers.requires_status_checks = state.requires_status_checks;
         blockers.pending_required_checks = state
             .pending_check_answers
             .pop_front()

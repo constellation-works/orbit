@@ -227,7 +227,7 @@ class AffectedTestGateTests(unittest.TestCase):
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text("fixture\n")
         self.write_executable(self.bin / "cargo", '''#!/usr/bin/env python3
-import json, os, subprocess, sys
+import json, os, subprocess, sys, tomllib
 from pathlib import Path
 arguments = sys.argv[1:]
 
@@ -283,7 +283,8 @@ else:
         # nextest writes the JUnit report the tool config names: one test per package.
         assert "ORBIT_VALIDATION_SUMMARY" not in os.environ
         config = arguments[arguments.index("--tool-config-file") + 1].split(":", 1)[1]
-        junit = json.loads(open(config).read().split("path = ", 1)[1])
+        with open(config, "rb") as config_file:
+            junit = tomllib.load(config_file)["profile"]["default"]["junit"]["path"]
         with open(junit, "w") as report:
             if os.environ.get("GUARD_TEST_JUNIT"):
                 report.write(os.environ["GUARD_TEST_JUNIT"])
@@ -676,7 +677,7 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
         result, summary = self.summarized()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(summary, dict(schema_version=1, tests_run=len(self.core_dependents), executed_tests=[f"{name} a" for name in self.core_dependents], selection=dict(
-            packages=self.core_dependents, target_flags=["--bins", "--tests"]), command=None, base=self.base, exit_code=0, notices=[],
+        packages=self.core_dependents, target_flags=["--bins", "--tests"]), bubblewrap_tests=[], command=None, base=self.base, exit_code=0, notices=[],
             compile_ms=None, test_ms=None, package_timings=None))
         # A failing run still reports what it selected and ran.
         result, failed = self.summarized(GUARD_TEST_EXIT="17")
@@ -810,7 +811,7 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
         result, replay = self.summarized(ORBIT_VALIDATION_SELECTION=json.dumps(handed), GUARD_TEST_EXIT="100")
         self.assertEqual(result.returncode, 100, result.stderr)
         self.assertEqual(replay, dict(schema_version=1, selection=handed, tests_run=2, executed_tests=["orbit-cli a", "orbit-core a"], command=None,
-                                      base=None, exit_code=100, notices=[],
+                                  bubblewrap_tests=[], base=None, exit_code=100, notices=[],
                                       compile_ms=None, test_ms=None, package_timings=None))
         [run] = [call for call in self.calls() if call[:2] == ["nextest", "run"]]
         self.assertEqual([run[index + 1] for index, argument in enumerate(run) if argument == "-p"],
@@ -953,6 +954,7 @@ class NextestOutputTransportTests(unittest.TestCase):
                 output = self.run_gate(f'#[test]\nfn deferred() {{ {stream}!("{self.NOTICE}"); }}\n')
                 self.assertEqual(self.notices(output), [self.NOTICE], output)
                 self.assertEqual(self.summary["notices"], [self.NOTICE], output)
+                self.assertEqual(self.summary["bubblewrap_tests"], ["suite::fixture deferred"], output)
 
     def test_a_passing_child_tests_genuine_skip_notice_is_relayed_and_recorded(self):
         notice = "SKIP: genuine child host capability gap"
@@ -1048,7 +1050,7 @@ fn skipping_child() {{
         handed = dict(self.summary["selection"], failing_tests=["suite::fixture inner::also_broken"])
         output = self.run_gate(body, returncode=100, selection=handed)
         timings = {key: self.summary.pop(key) for key in ("compile_ms", "test_ms", "package_timings")}
-        self.assertEqual(self.summary, dict(schema_version=1, selection=handed, tests_run=1, executed_tests=["suite::fixture inner::also_broken"], command=None,
+        self.assertEqual(self.summary, dict(schema_version=1, selection=handed, tests_run=1, executed_tests=["suite::fixture inner::also_broken"], bubblewrap_tests=[], command=None,
                                             base=None, exit_code=100, notices=[]), output)
         assert_phase_sums(self, timings)
         self.assertIn("suite", {entry["package"] for entry in timings["package_timings"]})

@@ -294,6 +294,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             .candidate_sha()
             .unwrap_or(&candidate.candidate.commit)
             .to_string();
+        crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge(
+            host,
+            &self.workspace,
+            &pr_number,
+            Some(&head),
+            std::slice::from_ref(&context.task_id),
+        )?;
         record(
             host,
             context,
