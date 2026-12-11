@@ -15,10 +15,7 @@ use std::path::Path;
 
 use super::blocking;
 use super::routines::{action_capability, authorization_denied};
-use crate::state::DashboardState;
-
-// Compatibility shim. Retirement: callers import `crate::state::host_error_code`.
-pub(crate) use crate::state::host_error_code;
+use crate::state::{DashboardState, HostApiErrorCode};
 
 #[derive(Debug, Deserialize)]
 pub(super) struct HostListQuery {
@@ -114,11 +111,15 @@ where
                 return Err(authorization_denied(*denial));
             }
             Ok(Err(error)) => {
-                return Err(failure(host_error_code(&error), error.to_string(), None));
+                return Err(failure(
+                    HostApiErrorCode::from_orbit_error(&error),
+                    error.to_string(),
+                    None,
+                ));
             }
             Err(join) => {
                 return Err(failure(
-                    "internal_error",
+                    HostApiErrorCode::InternalError,
                     format!("host admission panicked: {join}"),
                     None,
                 ));
@@ -188,8 +189,12 @@ pub(super) async fn list_hosts(
         let pinned = state.hosts();
         let Some(snapshot) = pinned.snapshot else {
             return Ok(match pinned.load_error {
-                Some(error) => failure(&error.code, error.message, None),
-                None => failure("internal_error", "host file not loaded".into(), None),
+                Some(error) => failure(error.code, error.message, None),
+                None => failure(
+                    HostApiErrorCode::InternalError,
+                    "host file not loaded".into(),
+                    None,
+                ),
             });
         };
         let list = host::list_registered_hosts(
@@ -234,8 +239,12 @@ pub(super) async fn show_host(
         let pinned = state.hosts();
         let Some(snapshot) = pinned.snapshot else {
             return Ok(match pinned.load_error {
-                Some(error) => failure(&error.code, error.message, None),
-                None => failure("internal_error", "host file not loaded".into(), None),
+                Some(error) => failure(error.code, error.message, None),
+                None => failure(
+                    HostApiErrorCode::InternalError,
+                    "host file not loaded".into(),
+                    None,
+                ),
             });
         };
         let detail =
@@ -345,7 +354,7 @@ pub(super) async fn remove_host(
                         .map(|dependents| to_json(&dependents))
                         .transpose()?;
                 Ok(failure(
-                    host_error_code(&error),
+                    HostApiErrorCode::from_orbit_error(&error),
                     error.to_string(),
                     dependents.map(|dependents| ("dependents", dependents)),
                 ))
@@ -356,34 +365,13 @@ pub(super) async fn remove_host(
     .await
 }
 
-pub(super) fn status_for(code: &str) -> StatusCode {
-    match code {
-        "invalid_input" => StatusCode::BAD_REQUEST,
-        "forward_socket_unavailable" => StatusCode::FORBIDDEN,
-        "unknown_host" => StatusCode::NOT_FOUND,
-        "host_exists"
-        | "host_name_conflict"
-        | "task_prefix_conflict"
-        | "host_is_local"
-        | "host_in_use"
-        | "host_file_conflict"
-        | "host_identity_mismatch"
-        | "host_too_old"
-        | "ambiguous_destination" => StatusCode::CONFLICT,
-        "unreachable_destination" | "outcome_unknown" | "process_timeout" => {
-            StatusCode::BAD_GATEWAY
-        }
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
-    }
-}
-
 /// `{error, code}`, the CLI's `--json` error object, with the status its code implies.
-fn failure(code: &str, message: String, extra: Option<(&str, Value)>) -> Response {
-    let mut body = json!({ "error": message, "code": code });
+fn failure(code: HostApiErrorCode, message: String, extra: Option<(&str, Value)>) -> Response {
+    let mut body = json!({ "error": message, "code": code.as_str() });
     if let (Some((key, value)), Some(object)) = (extra, body.as_object_mut()) {
         object.insert(key.to_string(), value);
     }
-    (status_for(code), Json(body)).into_response()
+    (code.http_status(), Json(body)).into_response()
 }
 
 /// The body is deserialized by the extractor straight into the handler's
@@ -394,7 +382,7 @@ pub(super) fn parse_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, B
     match body {
         Ok(Json(body)) => Ok(body),
         Err(rejection @ JsonRejection::JsonDataError(_)) => Err(Box::new(failure(
-            "invalid_input",
+            HostApiErrorCode::InvalidInput,
             format!("invalid request body: {}", rejection.body_text()),
             None,
         ))),
@@ -416,7 +404,15 @@ where
     match tokio::task::spawn_blocking(op).await {
         Ok(Ok(response)) => response,
         Ok(Err(OrbitError::AuthorizationDenied(denial))) => authorization_denied(*denial),
-        Ok(Err(error)) => failure(host_error_code(&error), error.to_string(), None),
-        Err(join) => failure("internal_error", format!("{label} panicked: {join}"), None),
+        Ok(Err(error)) => failure(
+            HostApiErrorCode::from_orbit_error(&error),
+            error.to_string(),
+            None,
+        ),
+        Err(join) => failure(
+            HostApiErrorCode::InternalError,
+            format!("{label} panicked: {join}"),
+            None,
+        ),
     }
 }

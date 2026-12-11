@@ -38,6 +38,7 @@ use tokio::sync::watch;
 
 use crate::connect::DEFAULT_DASHBOARD_PORT;
 use crate::ssh_tunnel::{self, SshTunnel, TunnelOrigin, TunnelSpec, Unattended};
+use crate::state::HostApiErrorCode;
 
 /// `ssh -o ConnectTimeout`: how long the TCP connect to a host may take.
 const CONNECT_TIMEOUT_SECS: u64 = 10;
@@ -147,21 +148,21 @@ pub(crate) enum PrivateWrite {
 /// A typed forward failure in the host registry's vocabulary.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ForwardError {
-    pub(crate) code: String,
+    pub(crate) code: HostApiErrorCode,
     pub(crate) message: String,
 }
 
 impl ForwardError {
     fn unreachable(message: String) -> Self {
         Self {
-            code: "unreachable_destination".to_string(),
+            code: HostApiErrorCode::UnreachableDestination,
             message,
         }
     }
 
     fn registry(code: HostRegistryCode, message: String) -> Self {
         Self {
-            code: code.as_str().to_string(),
+            code: HostApiErrorCode::Registry(code),
             message,
         }
     }
@@ -177,7 +178,7 @@ impl ForwardError {
         let message = format!("host '{}' is unreachable: {reason}", target.name);
         match error {
             OrbitError::ProcessTimeout { .. } => Self {
-                code: "process_timeout".to_string(),
+                code: HostApiErrorCode::ProcessTimeout,
                 message,
             },
             _ => Self::unreachable(message),

@@ -20,10 +20,10 @@ use serde::Deserialize;
 use serde_json::json;
 use std::ffi::OsStr;
 
-use crate::api::host::{parse_body, status_for};
+use crate::api::host::parse_body;
 use crate::api::routines::{authorization_denied, authorized_caller};
 use crate::api::write_caller::WebWriteCaller;
-use crate::state::{DashboardState, host_error_code};
+use crate::state::{DashboardState, HostApiErrorCode};
 
 /// The request. Nothing else is accepted: no `force` and none of init's
 /// extras.
@@ -138,10 +138,10 @@ pub(in crate::api) async fn register_workspace(
             message,
         })) => refusal(kind, message),
         Ok(Err(RegisterReplicaError::Failed(error))) => {
-            let code = host_error_code(&error);
+            let code = HostApiErrorCode::from_orbit_error(&error);
             (
-                status_for(code),
-                Json(json!({"error": error.to_string(), "code": code})),
+                code.http_status(),
+                Json(json!({"error": error.to_string(), "code": code.as_str()})),
             )
                 .into_response()
         }

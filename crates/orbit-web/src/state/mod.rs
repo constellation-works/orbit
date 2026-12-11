@@ -70,7 +70,7 @@ use hosts::HostFileState;
 use registry::{CheckoutFingerprint, RegistryFingerprint, checkout_fingerprints};
 
 pub(crate) use dashboard::DashboardState;
-pub(crate) use hosts::{PinnedHosts, host_error_code};
+pub(crate) use hosts::{HostApiErrorCode, PinnedHosts};
 pub(crate) use registry::RegistrySource;
 pub(crate) use remote_access::{
     ACTIVE_WINDOW_MINUTES, AlreadyRecorded, REFUSAL_WINDOW_HOURS, RefusalReason, RemoteAccess,
