@@ -86,8 +86,9 @@ These actions need operator capability:
 - **Replay run**, and **Resume** of a run that marks tasks done.
 - Task recovery actions, **Run pilot**, **Triage**, **Fix PR**, **Waive readiness**, **Skip pilot**, pilot-admission holds, post-deploy **Mark met**, and distributed-claim actions.
 - Notices, experiments, residents, and decision answers that grant script, resident, or plugin
-  apply authority; answers that approve an `act_request` option act, whose calls then run with
-  operator authority.
+  apply authority.
+- Any answer to an `act_request` decision, including one whose option carries no acts. Approving
+  an option that carries acts runs its calls with operator authority.
 
 Task **ship**, **approve**, **reject**, and **archive**, run **cancel**, **Resume** of a run that stops at review, and starting a window that stops at review do not.
 
