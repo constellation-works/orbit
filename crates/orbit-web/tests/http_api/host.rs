@@ -158,6 +158,45 @@ fn host_edits_are_denied_before_an_incomplete_body_is_read() {
 }
 
 #[test]
+fn denied_host_removals_audit_the_parsed_force_flag() {
+    isolated(
+        "host::denied_host_removals_audit_the_parsed_force_flag",
+        || {
+            for (path, force) in [
+                ("/api/hosts/alpha", false),
+                ("/api/hosts/alpha?force=true", true),
+            ] {
+                let fixture = Fixture::new();
+                write_host_entry(&fixture, "alpha", "hm_alpha", "AA", 0);
+                let before = std::fs::read(fixture.global.join("hosts.toml")).unwrap();
+                let server = fixture.server(false);
+                let response = server
+                    .request("DELETE", path)
+                    .header("origin", &server.origin)
+                    .send()
+                    .unwrap();
+                assert_eq!(response.status().as_u16(), 403);
+                let body: Value = response.json().unwrap();
+                assert_eq!(body["code"], "authorization_denied");
+                assert_eq!(
+                    std::fs::read(fixture.global.join("hosts.toml")).unwrap(),
+                    before
+                );
+                let rows = host_edit_audit_rows(&fixture);
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                let row = &rows[0];
+                assert_eq!(row.command, "dashboard.operations");
+                assert_eq!(row.status, orbit_types::telemetry::AuditEventStatus::Denied);
+                assert_eq!(row.target_id.as_deref(), Some("alpha"));
+                let arguments: Value =
+                    serde_json::from_str(row.arguments_json.as_deref().unwrap()).unwrap();
+                assert_eq!(arguments, json!({"operation": "remove", "force": force}));
+            }
+        },
+    );
+}
+
+#[test]
 fn host_edit_denials_precede_a_rejected_root() {
     isolated("host::host_edit_denials_precede_a_rejected_root", || {
         let fixture = Fixture::new();
@@ -169,7 +208,7 @@ fn host_edit_denials_precede_a_rejected_root() {
         for (method, path, body) in [
             ("POST", "/api/hosts", Some(json!({ "ssh": "beta.example" }))),
             ("PATCH", "/api/hosts/alpha", Some(json!({ "name": "beta" }))),
-            ("DELETE", "/api/hosts/alpha", None),
+            ("DELETE", "/api/hosts/alpha?force=true", None),
         ] {
             let mut request = server
                 .request(method, path)
@@ -195,7 +234,7 @@ fn host_edit_denials_precede_a_rejected_root() {
         for (method, path, body) in [
             ("POST", "/api/hosts", Some(json!({ "ssh": "beta.example" }))),
             ("PATCH", "/api/hosts/alpha", Some(json!({ "name": "beta" }))),
-            ("DELETE", "/api/hosts/alpha", None),
+            ("DELETE", "/api/hosts/alpha?force=true", None),
         ] {
             let mut request = operator
                 .request(method, path)

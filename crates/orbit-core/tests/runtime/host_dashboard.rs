@@ -144,7 +144,7 @@ fn admit_dashboard_edit_enforces_operator_and_audits_only_denials() {
         &env,
         Session::new(true),
         DashboardOrigin::default(),
-        "add",
+        serde_json::json!({"operation": "add"}),
         "unread",
     )
     .expect("operator session should be admitted");
@@ -161,7 +161,7 @@ fn admit_dashboard_edit_enforces_operator_and_audits_only_denials() {
             session: Some("web-session-2".into()),
             ..Default::default()
         },
-        "rename",
+        serde_json::json!({"operation": "rename"}),
         "alpha",
     )
     .expect_err("non-operator session must be denied");
@@ -195,7 +195,7 @@ fn admit_dashboard_edit_denies_without_an_audit_root_and_writes_no_row() {
         &env,
         Session::new(false),
         DashboardOrigin::default(),
-        "add",
+        serde_json::json!({"operation": "add"}),
         "unread",
     )
     .expect_err("non-operator session must be denied");
@@ -207,7 +207,7 @@ fn admit_dashboard_edit_denies_without_an_audit_root_and_writes_no_row() {
         &env,
         Session::new(true),
         DashboardOrigin::default(),
-        "add",
+        serde_json::json!({"operation": "add"}),
         "unread",
     )
     .expect("operator session is admitted regardless of the root");

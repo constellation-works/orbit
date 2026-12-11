@@ -91,7 +91,7 @@ where
         let request = Request::from_parts(parts, body);
         let state_cloned = state.clone();
         let admitted = tokio::task::spawn_blocking(move || {
-            admitted_host_root(&state_cloned, T::OPERATION, &target).map(drop)
+            admitted_host_root(&state_cloned, json!({"operation": T::OPERATION}), &target).map(drop)
         })
         .await;
         match admitted {
@@ -263,7 +263,7 @@ fn host_origin(state: &DashboardState) -> DashboardOrigin {
 /// validation rejects never reaches a write for an admitted session.
 fn admitted_host_root(
     state: &DashboardState,
-    operation: &str,
+    arguments: Value,
     target: &str,
 ) -> Result<PathBuf, OrbitError> {
     let root = validated_host_root(state.global_root());
@@ -272,7 +272,7 @@ fn admitted_host_root(
         state.env(),
         state.session(),
         host_origin(state),
-        operation,
+        arguments,
         target,
     )?;
     root
@@ -300,7 +300,7 @@ pub(super) async fn add_host(
     AuthorizedHostJson(body): AuthorizedHostJson<HostAddBody>,
 ) -> Response {
     host_blocking("host add", move || {
-        let root = admitted_host_root(&state, "add", "unread")?;
+        let root = admitted_host_root(&state, json!({"operation": "add"}), "unread")?;
         let name = body
             .name
             .as_deref()
@@ -326,7 +326,7 @@ pub(super) async fn rename_host(
     AuthorizedHostJson(body): AuthorizedHostJson<HostRenameBody>,
 ) -> Response {
     host_blocking("host rename", move || {
-        let root = admitted_host_root(&state, "rename", &host)?;
+        let root = admitted_host_root(&state, json!({"operation": "rename"}), &host)?;
         let change = audited_edit(
             &state,
             &root,
@@ -349,7 +349,11 @@ pub(super) async fn remove_host(
     Query(query): Query<HostRemoveQuery>,
 ) -> Response {
     host_blocking("host remove", move || {
-        let root = admitted_host_root(&state, "remove", &host)?;
+        let root = admitted_host_root(
+            &state,
+            json!({"operation": "remove", "force": query.force}),
+            &host,
+        )?;
         let edit = DashboardHostEdit::Remove {
             host: &host,
             force: query.force,
