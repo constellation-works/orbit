@@ -215,9 +215,9 @@ const RAISE_PARAMS: &[ParamSpec] = &[
     required(both(
         "options",
         ParamType::Array,
-        "2-4 {label, consequence, recommended, risk_tier?, acts?} objects (risk_tier: routine|reversible|irreversible|authority|spend; acts: 1-8 {kind, tool, input, reason}).",
+        "2-4 {label, consequence, recommended, risk_tier?, acts?} (risk_tier: routine|reversible|irreversible|authority|spend; acts: 1-8 {kind, tool or script, input, reason}).",
         CliArgKind::flag("options"),
-        "The options as a JSON array of {label, consequence, recommended, risk_tier?, acts?} objects\n\nrisk_tier may be routine, reversible, irreversible, authority or spend; omitted means unknown, and any other value is refused.\n\nacts is one to eight {kind, tool, input, reason} objects: the calls Orbit makes, in order, when the operator approves the option. kind is orbit, tool is a registered tool that writes, and input is its input object.",
+        "The options as a JSON array of {label, consequence, recommended, risk_tier?, acts?} objects\n\nrisk_tier may be routine, reversible, irreversible, authority or spend; omitted means unknown, and any other value is refused.\n\nacts is one to eight {kind, tool or script, input, reason} objects: the calls Orbit makes, in order, when the operator approves the option. kind orbit names a registered tool that writes, and input is its input object. kind script names a workspace script, and input is the input its manifest takes; it runs once as its own run and must be the option's last act.",
     )),
     both(
         "topic",

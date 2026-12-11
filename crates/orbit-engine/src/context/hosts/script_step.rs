@@ -80,3 +80,37 @@ pub enum ScriptStepRun {
     },
     Ran(Box<ScriptStepRan>),
 }
+
+/// The approved `script` act a `decision-act:script` step runs: what the
+/// host loaded from the decision request, never from the run's input.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptActLoaded {
+    /// The script's name in the catalogue.
+    pub script: String,
+    /// The input the act was approved with.
+    pub input: Value,
+}
+
+/// Why the host would not hand the step an act. Nothing ran.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptActRefusal {
+    /// One of `orbit_types::workflow::activity_job::script_refusal`.
+    pub code: &'static str,
+    pub message: String,
+    /// The act's script, when the refusal came after it was found.
+    pub script: Option<String>,
+}
+
+/// How an act's run ended, for the act's row on its request.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScriptActEnd {
+    /// Exit 0 with output the step accepted.
+    Applied { output: Value },
+    /// The step refused or the script failed: `code` is the step's
+    /// refusal or failure code, and `output` the step's output, if any.
+    Failed {
+        code: String,
+        message: String,
+        output: Option<Value>,
+    },
+}

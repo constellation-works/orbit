@@ -37,6 +37,11 @@ pub mod script_refusal {
     /// tree and the granted read roots, overlaps a masked tree or a
     /// credential path, or cannot be read to record its digest.
     pub const FILE_INPUT_UNAVAILABLE: &str = "script_file_input_unavailable";
+
+    /// A `decision-act:script` step whose run is not the one an approval
+    /// started for a pending `script` act, or whose act no longer matches
+    /// its digest.
+    pub const ACT_UNAVAILABLE: &str = "script_act_unavailable";
 }
 
 /// Failure codes for a script that ran.
@@ -63,6 +68,13 @@ pub mod script_failure {
     /// The output set could not be stored, or a resumed run's recorded set
     /// no longer matches its producer record or bytes.
     pub const OUTPUTS_UNAVAILABLE: &str = "script_outputs_unavailable";
+
+    /// The script exited non-zero. A step retries it per its `retry`; a
+    /// `script` act's row records it as its `failed` code.
+    pub const EXITED: &str = "script_exited";
+
+    /// The script was killed by a signal; recorded as [`EXITED`] is.
+    pub const SIGNALED: &str = "script_signaled";
 }
 
 use serde::{Deserialize, Serialize};

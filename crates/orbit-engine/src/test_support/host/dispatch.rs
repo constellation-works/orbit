@@ -35,6 +35,22 @@ macro_rules! __orbit_test_host_dispatch {
                 fixture::refuse_script_step(request)
             }
 
+            fn load_script_act(
+                &self,
+                _run_id: &str,
+                _request_id: &str,
+            ) -> Result<$crate::ScriptActLoaded, $crate::ScriptActRefusal> {
+                Err(fixture::refuse_script_act())
+            }
+
+            fn record_script_act(
+                &self,
+                _run_id: &str,
+                _request_id: &str,
+                _end: &$crate::ScriptActEnd,
+            ) {
+            }
+
             fn verify_script_output_set(
                 &self,
                 _consumer_run_id: &str,

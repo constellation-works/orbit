@@ -60,6 +60,24 @@ pub trait Dispatch: Send + Sync {
         request: &crate::context::ScriptStepRequest,
     ) -> crate::context::ScriptStepRun;
 
+    /// Load the approved `script` act of decision request `request_id` that
+    /// run `run_id` was started for, for a `decision-act:script` step. The
+    /// act comes from the request an approval recorded, never from the
+    /// run's input: a run no approval started for a pending act, an act
+    /// whose digest no longer matches, or a script whose bytes changed since
+    /// the raise (`grant_stale`) is refused, and nothing runs. A host
+    /// without decision requests refuses every step.
+    fn load_script_act(
+        &self,
+        run_id: &str,
+        request_id: &str,
+    ) -> Result<crate::context::ScriptActLoaded, crate::context::ScriptActRefusal>;
+
+    /// Record on request `request_id` how the act run `run_id` was started
+    /// for ended. Best effort: a row that cannot be written reads `unknown`
+    /// once the run is over.
+    fn record_script_act(&self, run_id: &str, request_id: &str, end: &crate::context::ScriptActEnd);
+
     /// Check a script output set a resumed run's checkpoint names against
     /// the producer record the host stored beside the files, and re-hash
     /// every file. `Err` names what is missing or differs; the engine

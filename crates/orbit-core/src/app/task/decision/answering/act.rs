@@ -4,8 +4,10 @@
 //! read again, and the answer is recorded with one `pending` row for each
 //! act; the decision is then final. With the lock released each act's tool
 //! is called once, in order, through the audited tool dispatch, and the
-//! rows are recorded as `decision_applied`. The holder completes only when
-//! every act applied. Nothing retries an act.
+//! rows are recorded as `decision_applied`. A `script` act, always the
+//! option's last, starts one run instead; its row stays `pending` with the
+//! run's id until the run records the outcome ([`record_act_row`]). The
+//! holder completes only when every act applied. Nothing retries an act.
 //!
 //! The answer flow (`record`) owns the two writes that need the whole
 //! runtime, the holder's update and the tool call, and passes the call in.
@@ -15,14 +17,15 @@ use orbit_common::security::redaction::redact_sensitive_env_text;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
     DECISION_APPLIED_EVENT, DecisionAct, DecisionActApply, DecisionActRow, DecisionActState,
-    DecisionApplied, DecisionApplyOutcome, DecisionRequest, OrbitAct, TaskHistoryEntry, TaskStatus,
-    TaskWriteSurface,
+    DecisionApplied, DecisionRequest, TaskHistoryEntry, TaskStatus, TaskWriteSurface,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use std::cell::Cell;
 
 use super::{DecisionAnswerEffects, decision_comment};
+use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::ActFailure;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
@@ -39,21 +42,18 @@ pub(super) struct ActApplyCall {
     /// The `pending` rows the answer records.
     pub(super) record: DecisionActApply,
     /// The approver, who completes the holder when every act applied.
-    approver: String,
+    pub(super) approver: String,
 }
 
-/// How phase 2 ended.
-pub(super) enum ActApplyEnd {
-    /// Every act applied and the rows are recorded: this approver completes
-    /// the holder.
-    Applied {
-        /// The approver's writer label.
-        approver: String,
+/// What calling one act came to.
+pub(super) enum ActCalled {
+    /// The call applied.
+    Applied,
+    /// A `script` act's run started; the run records the act's outcome.
+    Started {
+        /// The run the approval started.
+        run_id: String,
     },
-    /// An act was refused and the rows are recorded: the holder stays open.
-    Stopped,
-    /// The rows could not be recorded, so they cannot say whether they ran.
-    Unrecorded,
 }
 
 thread_local! {
@@ -111,7 +111,7 @@ pub(super) fn admit_act_answer(
         consequence.push_str(&format!(
             "\nAct {}: `{}` ({})",
             index + 1,
-            act.tool(),
+            act.target(),
             act.digest()
         ));
     }
@@ -191,20 +191,23 @@ fn ensure_operator_approver(rt: &Base, request: &DecisionRequest) -> Result<(), 
     Ok(())
 }
 
-/// Phase 2, with the holder's lock released: call each act's tool once, in
+/// Phase 2, with the holder's lock released: call each act once, in
 /// order, through `invoke`, stopping at the first that does not apply, then
-/// append the rows as `decision_applied`. The answer stands however it ends.
+/// append the rows as `decision_applied`. A `script` act, always the last,
+/// leaves its row `pending` with the run it started, which records the
+/// outcome when it ends. The answer stands however it ends. Returns whether
+/// the rows were recorded.
 pub(super) fn run_act_apply(
     rt: &Stored,
     call: ActApplyCall,
-    invoke: &mut dyn FnMut(&OrbitAct) -> Result<(), OrbitError>,
-) -> ActApplyEnd {
+    invoke: &mut dyn FnMut(&DecisionAct) -> Result<ActCalled, ActFailure>,
+) -> bool {
     let ActApplyCall {
         task_id,
         request_id,
         acts,
         record,
-        approver,
+        approver: _,
     } = call;
     let mut rows = record.rows;
     let mut stopped = false;
@@ -213,47 +216,126 @@ pub(super) fn run_act_apply(
             row.state = DecisionActState::NotRun;
             continue;
         }
-        let DecisionAct::Orbit(orbit) = act;
-        let result = invoke(orbit);
-        row.finished_at = Some(chrono::Utc::now());
-        match result {
-            Ok(()) => row.state = DecisionActState::Applied,
-            Err(error) => {
+        match invoke(act) {
+            Ok(ActCalled::Applied) => {
+                row.state = DecisionActState::Applied;
+                row.finished_at = Some(chrono::Utc::now());
+            }
+            Ok(ActCalled::Started { run_id }) => row.run_id = Some(run_id),
+            Err(failure) => {
                 tracing::warn!(
                     request = %request_id,
-                    tool = %orbit.tool,
-                    "an approved act was refused by its tool; later acts are not run"
+                    act = %act.target(),
+                    "an approved act was refused; later acts are not run"
                 );
                 row.state = DecisionActState::Failed;
-                row.code = Some(error.wire_code().to_string());
-                row.message = Some(redact_sensitive_env_text(&error.to_string()));
+                row.finished_at = Some(chrono::Utc::now());
+                row.code = Some(failure.code);
+                row.message = Some(redact_sensitive_env_text(&failure.message));
                 stopped = true;
             }
         }
     }
-    let every_act_applied = !stopped;
-    let finished_at = chrono::Utc::now();
-    let failed = rows
+    let applied = DecisionApplied::of_act_rows(request_id.clone(), chrono::Utc::now(), rows);
+    if let Err(error) = append_applied(rt, &task_id, &applied) {
+        tracing::warn!(
+            request = %request_id,
+            "could not record the outcome of the approved acts: {error}"
+        );
+        return false;
+    }
+    true
+}
+
+/// Record `row`, one act's settled row, on the approved act request
+/// `request` held by `task_id`: the run a `script` act started records its
+/// outcome here when it ends. The other rows are written `pending`, so they
+/// settle nothing. The caller then completes the holder with
+/// [`complete_when_every_act_applied`].
+pub(crate) fn record_act_row(
+    rt: &Stored,
+    task_id: &str,
+    request: &DecisionRequest,
+    row: DecisionActRow,
+) -> Result<(), OrbitError> {
+    let request_id = request.id.as_str();
+    let acts = request
+        .resolution
+        .as_ref()
+        .and_then(|resolution| request.answer(&resolution.answer_id))
+        .map(|answer| answer.acts.clone())
+        .unwrap_or_default();
+    if !acts.iter().any(|act| act.digest() == row.digest) {
+        return Err(OrbitError::Execution(format!(
+            "the approved answer of decision request `{request_id}` has no act {}",
+            row.digest
+        )));
+    }
+    let rows = acts
         .iter()
-        .find(|row| row.state == DecisionActState::Failed);
-    let applied = DecisionApplied {
-        request_id: request_id.clone(),
-        outcome: if every_act_applied {
-            DecisionApplyOutcome::Applied
-        } else {
-            DecisionApplyOutcome::Failed
-        },
-        code: failed.and_then(|row| row.code.clone()),
-        summary: Some(act_summary(&rows)),
-        finished_at,
-        acts: rows,
+        .map(|act| {
+            if act.digest() == row.digest {
+                row.clone()
+            } else {
+                DecisionActRow::pending(act)
+            }
+        })
+        .collect();
+    let applied = DecisionApplied::of_act_rows(request_id.to_string(), chrono::Utc::now(), rows);
+    append_applied(rt, task_id, &applied)
+}
+
+/// Complete the task holding `request_id`, as its approver, once every act
+/// of the approved option applied. Whichever write settles the last act
+/// does it: the approval, or the run of its `script` act.
+pub(crate) fn complete_when_every_act_applied(rt: &OrbitRuntime, task_id: &str, request_id: &str) {
+    let request = match task::get_task_decision_requests(rt, task_id) {
+        Ok(requests) => requests
+            .into_iter()
+            .find(|request| request.id == request_id),
+        Err(error) => {
+            tracing::warn!(request = %request_id, "could not read the approved acts: {error}");
+            return;
+        }
     };
-    let entry = TaskHistoryEntry::new(finished_at, SYSTEM_ACTOR_LABEL, DECISION_APPLIED_EVENT)
-        .with_note(serde_json::to_string(&applied).ok())
-        .with_operation_id(Some(request_id.clone()));
-    let written = rt.stores().tasks().with_task_write_lock(&task_id, &mut || {
+    let Some(resolution) = request.and_then(|request| request.resolution) else {
+        return;
+    };
+    if !resolution
+        .act_apply
+        .as_ref()
+        .is_some_and(DecisionActApply::all_applied)
+    {
+        return;
+    }
+    if task::get_task(rt.stored(), task_id).is_ok_and(|task| task.status == TaskStatus::Done) {
+        return;
+    }
+    let done = TaskUpdateParams {
+        status: Some(TaskStatus::Done),
+        ..Default::default()
+    };
+    if let Err(error) = task::update_task_as_human(rt, task_id, done, resolution.answered_by) {
+        tracing::warn!(
+            request = %request_id,
+            task = %task_id,
+            "every approved act applied, but the task holding the request could not be completed: {error}"
+        );
+    }
+}
+
+/// Append `applied` to the holder's history under its write lock.
+fn append_applied(rt: &Stored, task_id: &str, applied: &DecisionApplied) -> Result<(), OrbitError> {
+    let entry = TaskHistoryEntry::new(
+        applied.finished_at,
+        SYSTEM_ACTOR_LABEL,
+        DECISION_APPLIED_EVENT,
+    )
+    .with_note(serde_json::to_string(applied).ok())
+    .with_operation_id(Some(applied.request_id.clone()));
+    rt.stores().tasks().with_task_write_lock(task_id, &mut || {
         rt.stores().task_records().update(
-            &task_id,
+            task_id,
             TaskRecordUpdateParams {
                 actor: SYSTEM_ACTOR_LABEL.to_string(),
                 append_history: vec![entry.clone()],
@@ -261,38 +343,5 @@ pub(super) fn run_act_apply(
             },
         )?;
         Ok(())
-    });
-    if let Err(error) = written {
-        tracing::warn!(
-            request = %request_id,
-            "could not record the outcome of the approved acts: {error}"
-        );
-        return ActApplyEnd::Unrecorded;
-    }
-    if every_act_applied {
-        ActApplyEnd::Applied { approver }
-    } else {
-        ActApplyEnd::Stopped
-    }
-}
-
-/// One line saying how the acts ended, for readers that show an apply
-/// outcome as a sentence.
-fn act_summary(rows: &[DecisionActRow]) -> String {
-    let applied = rows
-        .iter()
-        .filter(|row| row.state == DecisionActState::Applied)
-        .count();
-    match rows
-        .iter()
-        .position(|row| row.state == DecisionActState::Failed)
-    {
-        None => format!("{applied} of {} acts applied", rows.len()),
-        Some(index) => format!(
-            "{applied} of {} acts applied; act {} (`{}`) was refused and the acts after it were not run",
-            rows.len(),
-            index + 1,
-            rows[index].tool
-        ),
-    }
+    })
 }

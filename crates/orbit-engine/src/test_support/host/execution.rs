@@ -4,7 +4,9 @@ use orbit_types::workflow::{DeferralProbe, NamespaceProbe};
 use serde_json::Value;
 
 use crate::context::dispatch_contract::DispatchError;
-use crate::{CrewConfig, ResolvedActivityTools, ScriptStepRequest, ScriptStepRun};
+use crate::{
+    CrewConfig, ResolvedActivityTools, ScriptActRefusal, ScriptStepRequest, ScriptStepRun,
+};
 
 /// The `run_script_step` answer of a host that runs no scripts: a refusal
 /// for the unavailable sandbox that records the requested script.
@@ -21,6 +23,16 @@ pub fn refuse_script_step(request: &ScriptStepRequest) -> ScriptStepRun {
             ),
             ..Default::default()
         }),
+    }
+}
+
+/// The `load_script_act` answer of a host that holds no decision requests:
+/// the act is unavailable, so nothing runs.
+pub fn refuse_script_act() -> ScriptActRefusal {
+    ScriptActRefusal {
+        code: orbit_types::workflow::activity_job::script_refusal::ACT_UNAVAILABLE,
+        message: "this host holds no decision requests".to_string(),
+        script: None,
     }
 }
 

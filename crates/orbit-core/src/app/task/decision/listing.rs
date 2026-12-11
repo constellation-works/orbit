@@ -407,10 +407,16 @@ pub fn decision_request_shown(
             .find(|request| request.id == request_id)
             .map(|request| {
                 let mut value = decision_request_json(&request);
-                super::act::attach_act_cards(rt.host(), &request, &mut value, &|act| {
-                    let session = super::act::operator_session(rt.base());
-                    rt.dry_run_tool(&act.tool, &act.input, session)
-                });
+                super::act::attach_act_cards(
+                    rt.host(),
+                    &crate::app::port::TaskJob(rt),
+                    &request,
+                    &mut value,
+                    &|act| {
+                        let session = super::act::operator_session(rt.base());
+                        rt.dry_run_tool(&act.tool, &act.input, session)
+                    },
+                );
                 value
             })
             .ok_or_else(|| decision_request_not_found(request_id)),

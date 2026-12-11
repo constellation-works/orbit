@@ -154,14 +154,23 @@ pub fn decision_requests_from_history(
         {
             withdrawn.insert(id);
         }
-        // Only the first outcome counts: an apply runs once.
+        // Only the first outcome counts: an apply runs once. A later outcome
+        // may only settle an act row the first left `pending`, as a script
+        // act's run does when it ends.
         if entry.event == DECISION_APPLIED_EVENT
             && let Some(outcome) = entry
                 .note
                 .as_deref()
                 .and_then(|note| serde_json::from_str::<DecisionApplied>(note).ok())
         {
-            applied.entry(outcome.request_id.clone()).or_insert(outcome);
+            match applied.entry(outcome.request_id.clone()) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(outcome);
+                }
+                std::collections::btree_map::Entry::Occupied(mut slot) => {
+                    slot.get_mut().settle_pending_acts(outcome);
+                }
+            }
         }
         if entry.event == DECISION_SUPERSEDED_EVENT
             && let Some(id) = entry.note.as_deref()

@@ -618,7 +618,9 @@ fn acts_by_label(request: &DecisionRequest) -> Vec<(String, String, serde_json::
         .iter()
         .flat_map(|answer| {
             answer.acts.iter().map(|act| {
-                let orbit_types::task::DecisionAct::Orbit(call) = act;
+                let orbit_types::task::DecisionAct::Orbit(call) = act else {
+                    panic!("landing-stop options carry only Orbit acts");
+                };
                 (answer.label.clone(), call.tool.clone(), call.input.clone())
             })
         })

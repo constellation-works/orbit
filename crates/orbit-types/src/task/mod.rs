@@ -76,11 +76,11 @@ pub use decision::{
     PublicationPushPerformed, PublicationPushProof, PublicationSettlingDecision,
     PublicationSettlingObservation, RESIDENT_AUTHORITY_GRANT, RESIDENT_AUTHORITY_REJECT,
     REVIEW_SETTLED_EVENT, RecordedCrewAssignment, RecordedFinalRecovery, RecordedReviewFinding,
-    RecordedReviewSettlement, ReviewSettlementGate, SCRIPT_GRANT_GRANT, SCRIPT_GRANT_REJECT,
-    TaskDecision, agent_decision_answers, agent_decision_options_in_answer_order,
-    current_candidate_identity, decision_answer_line, decision_option_answers,
-    decision_requests_from_history, is_precedent_bookkeeping, normalize_agent_decision_topic,
-    recorded_review_settlements,
+    RecordedReviewSettlement, ReviewSettlementGate, SCRIPT_ACT_KIND, SCRIPT_GRANT_GRANT,
+    SCRIPT_GRANT_REJECT, ScriptAct, TaskDecision, agent_decision_answers,
+    agent_decision_options_in_answer_order, current_candidate_identity, decision_answer_line,
+    decision_option_answers, decision_requests_from_history, is_precedent_bookkeeping,
+    normalize_agent_decision_topic, recorded_review_settlements,
 };
 pub use epic::{EPIC_TAG, EpicHierarchyNode, has_epic_tag, inherited_only_epic_roots};
 pub use error::TaskError;

@@ -4,7 +4,12 @@
 // registry declares about its tool, its targets as they read now, a preview,
 // and whether a dry run would admit it. The raiser's question, labels,
 // consequences and reasons come last, marked as the raiser's. Nothing is cut
-// or folded. After the press, each act's row says how its call ended.
+// or folded. A `script` act shows the script, its grant's state, the input
+// field by field and the rendered arguments; when its grant is missing,
+// stale or short it also shows the diff and the requested against the
+// granted capabilities, and the press reads "Grant and run". After the
+// press, each act's row says how its call ended, with a script act's run
+// and output.
 
 import { el } from './common.js';
 
@@ -60,18 +65,112 @@ function dryRunLine(admission) {
   return parts.join(" — ");
 }
 
+function isScript(act) {
+  return act?.kind === "script";
+}
+
+// What the act runs: the tool it calls, or `script:<name>`.
+function actTarget(act) {
+  return isScript(act) ? `script:${act.script || ""}` : act?.tool || "";
+}
+
+// The act's input, field by field.
+function inputRow(act) {
+  const input = act.input && typeof act.input === "object" && !Array.isArray(act.input) ? act.input : {};
+  const fields = Object.entries(input);
+  const inputList = el("dl", { class: "act-input-fields" });
+  for (const [field, value] of fields) inputList.append(...row(field, jsonText(value), { mono: true }));
+  return row("Input", fields.length ? inputList : "No fields");
+}
+
+function capabilityText(caps) {
+  if (!caps) return "none";
+  const parts = [`network ${caps.network || "none"}`, `host ${caps.host_role || "owner"}`];
+  if (caps.read_roots?.length) parts.push(`read ${caps.read_roots.join(", ")}`);
+  if (caps.write_roots?.length) parts.push(`write ${caps.write_roots.join(", ")}`);
+  if (caps.env_pass?.length) parts.push(`env ${caps.env_pass.join(", ")}`);
+  if (caps.timeout_seconds != null) parts.push(`timeout ${caps.timeout_seconds}s`);
+  if (caps.output_max_files != null) parts.push(`≤${caps.output_max_files} outputs`);
+  if (caps.output_max_file_bytes != null) parts.push(`≤${caps.output_max_file_bytes} B/output`);
+  return parts.join(" · ");
+}
+
+function diffNode(card) {
+  const lines = String(card.diff).split("\n").map((line) => {
+    const kind = line.startsWith("+++") || line.startsWith("---") ? "head"
+      : line.startsWith("+") ? "add"
+      : line.startsWith("-") ? "del"
+      : line.startsWith("@@") ? "hunk" : "ctx";
+    return el("span", { class: `script-diff-${kind}`, text: `${line}\n` });
+  });
+  if (card.diff_truncated) lines.push(el("span", { class: "script-diff-hunk", text: "(truncated)\n" }));
+  const details = el("details", { class: "script-diff" }, [
+    el("summary", { text: card.granted ? "Diff since the granted bytes" : "Files to grant" }),
+    el("pre", {}, lines),
+  ]);
+  details.open = true;
+  return details;
+}
+
+function grantLine(grant) {
+  const parts = [grant?.detail || grant?.state || ""];
+  if (grant?.grantor) parts.push(`by ${grant.grantor} at ${grant.granted_at || "-"} (${grant.provenance || "-"})`);
+  return parts.join(" · ");
+}
+
+// A `script` act's card: the script, its grant, the input and arguments.
+function scriptFields(list, act, card) {
+  list.append(...row("Script", act.script || "", { mono: true }));
+  if (card?.description) list.append(...row("Description", card.description));
+  if (card?.entry) list.append(...row("Entry", card.entry, { mono: true }));
+  list.append(...inputRow(act));
+  if (!card) return;
+  if (card.unavailable) {
+    const unavailable = row("Script", `${card.unavailable.code}: ${card.unavailable.message}`);
+    unavailable[1].classList.add("act-refused");
+    list.append(...unavailable);
+    return;
+  }
+  const args = Array.isArray(card.args) ? card.args : null;
+  const argsRow = row("Arguments", args
+    ? (args.length ? args.join(" ") : "None")
+    : card.args?.error || "", { mono: Boolean(args?.length) });
+  if (!args) argsRow[1].classList.add("act-refused");
+  list.append(...argsRow);
+  const grant = row("Grant", grantLine(card.grant));
+  if (card.grant_and_run) grant[1].classList.add("act-refused");
+  list.append(...grant);
+  if (card.bytes_changed) {
+    const changed = row("Script bytes", "Changed since the act was raised: approving it fails as grant_stale and runs nothing");
+    changed[1].classList.add("act-refused");
+    list.append(...changed);
+  }
+  if (!card.grant_and_run) {
+    list.append(...row("Capabilities", capabilityText(card.granted)));
+    return;
+  }
+  list.append(...row("Grant and run", "Approving grants the script first, with you as grantor, then runs it once"));
+  list.append(...row("Requested", capabilityText(card.requested)));
+  list.append(...row("Granted", capabilityText(card.granted)));
+  if (card.diff) list.append(...row("Diff", diffNode(card)));
+}
+
 // One call as Orbit reads it. An answered request's acts carry no card, so
 // they show the call alone.
 function callNode(act, position, count) {
   const card = act.card && typeof act.card === "object" ? act.card : null;
   const list = el("dl", { class: "act-call-fields" });
+  if (isScript(act)) {
+    scriptFields(list, act, card);
+    list.append(...row("Digest", act.digest || "", { mono: true }));
+    return el("div", { class: "act-call" }, [
+      el("div", { class: "act-call-head", text: count > 1 ? `Call ${position} of ${count} · script run` : "Script run" }),
+      list,
+    ]);
+  }
   list.append(...row("Tool", act.tool || "", { mono: true }));
   if (card?.command) list.append(...row("Command", card.command, { mono: true }));
-  const input = act.input && typeof act.input === "object" && !Array.isArray(act.input) ? act.input : {};
-  const fields = Object.entries(input);
-  const inputList = el("dl", { class: "act-input-fields" });
-  for (const [field, value] of fields) inputList.append(...row(field, jsonText(value), { mono: true }));
-  list.append(...row("Input", fields.length ? inputList : "No fields"));
+  list.append(...inputRow(act));
   if (card) {
     const registry = card.registry || {};
     list.append(...row("Tool declares", registryLine(registry)));
@@ -150,11 +249,14 @@ export function buildActAccount(request) {
 export function actAnswerLabel(request, answer) {
   const index = answers(request).findIndex((candidate) => candidate.id === answer.id);
   const name = `option ${index + 1}`;
-  return actsOf(answers(request)[index]).length ? `Approve ${name}` : `Choose ${name}`;
+  const acts = actsOf(answers(request)[index]);
+  if (acts.some((act) => isScript(act) && act.card?.grant_and_run)) return `Grant and run ${name}`;
+  return acts.length ? `Approve ${name}` : `Choose ${name}`;
 }
 
 const ROW_TEXT = {
   pending: "Pending",
+  running: "Running",
   applied: "Applied",
   failed: "Failed",
   not_run: "Not run: an earlier call did not apply",
@@ -174,15 +276,21 @@ export function buildActRows(request) {
   if (!Array.isArray(rows) || !rows.length) return null;
   const acts = answeredActs(request);
   return el("ol", { class: "act-rows" }, rows.map((actRow, index) => {
-    const state = String(actRow.state || "pending");
+    let state = String(actRow.state || "pending");
+    // A started script act's row stays pending until its run records it.
+    if (state === "pending" && actRow.run_id) state = "running";
     const act = acts[index];
     const outcome = [ROW_TEXT[state] || state];
     if (actRow.code) outcome.push(`(${actRow.code})`);
     const body = el("div", { class: "act-row-body" }, [
-      el("span", { class: "act-row-call mono", text: `${actRow.tool || act?.tool || ""} ${act ? JSON.stringify(act.input ?? {}) : ""}`.trim() }),
+      el("span", { class: "act-row-call mono", text: `${actRow.tool || actTarget(act)} ${act ? JSON.stringify(act.input ?? {}) : ""}`.trim() }),
       el("span", { class: `act-row-state act-row-${state}`, text: outcome.join(" ") }),
     ]);
+    if (actRow.run_id) body.appendChild(el("span", { class: "act-row-run mono", text: `run ${actRow.run_id}` }));
     if (actRow.message) body.appendChild(el("span", { class: "act-row-message", text: actRow.message }));
+    if (actRow.output !== undefined && actRow.output !== null) {
+      body.appendChild(el("span", { class: "act-row-message mono", text: jsonText(actRow.output) }));
+    }
     return el("li", { class: "act-row" }, [body]);
   }));
 }
@@ -194,6 +302,8 @@ export function actOutcomeNotice(request) {
   const applied = rows.filter((actRow) => actRow.state === "applied").length;
   const failed = rows.findIndex((actRow) => actRow.state === "failed");
   if (failed >= 0) return `${applied} of ${rows.length} calls applied; call ${failed + 1} failed`;
+  const running = rows.find((actRow) => actRow.state === "pending" && actRow.run_id);
+  if (running) return `${applied} of ${rows.length} calls applied; script running as ${running.run_id}`;
   const unknown = rows.filter((actRow) => actRow.state === "unknown").length;
   if (unknown) return `${applied} of ${rows.length} calls applied; ${unknown} unknown`;
   return `${applied} of ${rows.length} calls applied`;

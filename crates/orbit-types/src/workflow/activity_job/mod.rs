@@ -86,6 +86,23 @@ pub const SCRIPT_REF_PREFIX: &str = script::SCRIPT_REF_PREFIX;
 /// defined and explained; no binary runs them yet.
 pub const AUTO_TASK_REF_PREFIX: &str = "auto-task:";
 
+/// `decision-act:` prefix for the `target:` field on a TargetRef: a step
+/// that loads one approved act from the decision request its run input
+/// names. The act's own record decides what runs, never the run's input.
+pub const DECISION_ACT_REF_PREFIX: &str = "decision-act:";
+
+/// The one `decision-act:` target: run an approved `script` act through the
+/// script step's executor.
+pub const DECISION_ACT_SCRIPT_TARGET: &str = "decision-act:script";
+
+/// The shipped job an approved `script` act starts: one
+/// [`DECISION_ACT_SCRIPT_TARGET`] step, whose input is the request id.
+pub const DECISION_ACT_JOB: &str = "decision_act_pipeline";
+
+/// The one input key of a [`DECISION_ACT_JOB`] run: the approved request's
+/// id.
+pub const DECISION_ACT_REQUEST_KEY: &str = "request_id";
+
 /// The `schemaVersion` every activity and every job without the auto-task
 /// step extension declares.
 pub const ASSET_SCHEMA_VERSION: u32 = 2;

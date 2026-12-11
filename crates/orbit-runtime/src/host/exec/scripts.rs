@@ -184,27 +184,17 @@ impl RuntimeKernel {
         self.stored().script_status(name)
     }
 
-    /// The grant a script name currently holds, verified against its
-    /// witness and the supported timeout range. A row without a matching
-    /// witness or with an invalid timeout ceiling is refused, never
-    /// returned as authority, including grants stored by older versions.
+    /// [`Stored::verified_script_grant`].
     pub fn verified_script_grant(&self, name: &str) -> Result<Option<ScriptGrant>, OrbitError> {
-        Ok(self
-            .verified_script_grant_snapshot(name)?
-            .map(|(grant, _)| grant))
+        self.stored().verified_script_grant(name)
     }
 
-    /// The manifest and entry bytes the current grant's witness recorded,
-    /// for the diff a re-grant shows. `None` when the script has no
-    /// verified grant. The bytes come from the same no-follow witness read
-    /// that verified the grant.
+    /// [`Stored::granted_script_bytes`].
     pub fn granted_script_bytes(
         &self,
         name: &str,
     ) -> Result<Option<GrantedScriptBytes>, OrbitError> {
-        self.verified_script_grant_snapshot(name)?
-            .map(|(_, witness)| witness.granted_bytes())
-            .transpose()
+        self.stored().granted_script_bytes(name)
     }
 
     pub fn grant_script(
@@ -230,34 +220,6 @@ impl RuntimeKernel {
         forget_script_grant_witness(&self.global_root(), &workspace_id, name);
         Ok(deleted)
     }
-
-    /// The verified grant together with the witness snapshot that matched
-    /// it, so a caller needing the witness's bytes reads them from the
-    /// verified read and never from a second open.
-    fn verified_script_grant_snapshot(
-        &self,
-        name: &str,
-    ) -> Result<Option<(ScriptGrant, ScriptGrantWitness)>, OrbitError> {
-        let workspace_id = self.workspace_id()?;
-        let Some(grant) = self
-            .sqlite_store()?
-            .read()
-            .and_then(|snapshot| snapshot.script_grant().get(&workspace_id, name))?
-        else {
-            return Ok(None);
-        };
-        let witness = read_verified_script_grant_witness(&self.global_root(), &grant)
-            .map_err(OrbitError::Execution)?;
-        let seconds = grant.limits.timeout_max_seconds;
-        if !(1..=SCRIPT_GRANT_TIMEOUT_HARD_MAX_SECONDS).contains(&seconds) {
-            return Err(OrbitError::Execution(script_grant_timeout_refusal(
-                name,
-                &grant.grant_id,
-                seconds,
-            )));
-        }
-        Ok(Some((grant, witness)))
-    }
 }
 
 impl Base {
@@ -274,6 +236,29 @@ impl Base {
 }
 
 impl Stored {
+    /// The grant a script name currently holds, verified against its
+    /// witness and the supported timeout range. A row without a matching
+    /// witness or with an invalid timeout ceiling is refused, never
+    /// returned as authority, including grants stored by older versions.
+    pub fn verified_script_grant(&self, name: &str) -> Result<Option<ScriptGrant>, OrbitError> {
+        Ok(self
+            .verified_script_grant_snapshot(name)?
+            .map(|(grant, _)| grant))
+    }
+
+    /// The manifest and entry bytes the current grant's witness recorded,
+    /// for the diff a re-grant shows. `None` when the script has no
+    /// verified grant. The bytes come from the same no-follow witness read
+    /// that verified the grant.
+    pub fn granted_script_bytes(
+        &self,
+        name: &str,
+    ) -> Result<Option<GrantedScriptBytes>, OrbitError> {
+        self.verified_script_grant_snapshot(name)?
+            .map(|(_, witness)| witness.granted_bytes())
+            .transpose()
+    }
+
     /// Every script this workspace declares or holds a grant for, with its
     /// grant standing.
     pub fn script_statuses(&self) -> Result<Vec<ScriptStatus>, OrbitError> {
@@ -513,6 +498,34 @@ impl Stored {
             &entry_bytes,
         )?;
         Ok(grant)
+    }
+
+    /// The verified grant together with the witness snapshot that matched
+    /// it, so a caller needing the witness's bytes reads them from the
+    /// verified read and never from a second open.
+    fn verified_script_grant_snapshot(
+        &self,
+        name: &str,
+    ) -> Result<Option<(ScriptGrant, ScriptGrantWitness)>, OrbitError> {
+        let workspace_id = self.base().workspace_id()?;
+        let Some(grant) = self
+            .sqlite_store()?
+            .read()
+            .and_then(|snapshot| snapshot.script_grant().get(&workspace_id, name))?
+        else {
+            return Ok(None);
+        };
+        let witness = read_verified_script_grant_witness(&self.base().global_root(), &grant)
+            .map_err(OrbitError::Execution)?;
+        let seconds = grant.limits.timeout_max_seconds;
+        if !(1..=SCRIPT_GRANT_TIMEOUT_HARD_MAX_SECONDS).contains(&seconds) {
+            return Err(OrbitError::Execution(script_grant_timeout_refusal(
+                name,
+                &grant.grant_id,
+                seconds,
+            )));
+        }
+        Ok(Some((grant, witness)))
     }
 }
 

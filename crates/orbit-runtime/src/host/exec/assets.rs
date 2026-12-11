@@ -329,6 +329,10 @@ pub const DEFAULT_JOB_FILES: &[(&str, &str)] = &[
         include_str!("../../../../orbit-core/assets/jobs/ci_failure_sweep_pipeline.yaml"),
     ),
     (
+        "decision_act_pipeline",
+        include_str!("../../../../orbit-core/assets/jobs/decision_act_pipeline.yaml"),
+    ),
+    (
         "dependabot_alert_sweep_pipeline",
         include_str!("../../../../orbit-core/assets/jobs/dependabot_alert_sweep_pipeline.yaml"),
     ),
