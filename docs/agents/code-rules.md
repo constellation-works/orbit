@@ -150,6 +150,23 @@ No declaration comes from these alone:
 A plan that edits a facade without declaring it widens onto the `mod.rs`
 mid-run, as `app/resident/mod.rs` has repeatedly. Declare it up front.
 
+## RuntimeHost capability triples
+
+When a plan adds a required method to, or changes a required method signature on, a `RuntimeHost` capability trait, declare three `file:` selectors with the same `<trait>` name (`dispatch`, `environment`, `lifecycle`, `recovery`, `review`):
+
+- `crates/orbit-engine/src/context/hosts/runtime_host/<trait>.rs` (trait definition, e.g. `Dispatch`)
+- `crates/orbit-core/src/adapter/engine_host/runtime_host/host/<trait>.rs` (`impl <Trait> for EngineHost`)
+- `crates/orbit-engine/src/test_support/host/<trait>.rs` (`__orbit_test_host_<trait>` defaults via `test_support::impl_test_host!`)
+
+The environment triple covers `HostEnvironment` and its `RuntimeHostRunSettings` supertrait in the same `environment.rs` files (`__orbit_test_host_environment` plus `__orbit_test_host_run_settings`).
+
+No companion comes from these alone:
+
+- a trait method with a default body;
+- a body-only adapter edit that keeps the trait surface unchanged.
+
+A plan that changes the trait surface without declaring all three widens mid-run, as recent `Dispatch` additions (`run_script_line`, `load_script_act`/`record_script_act`, `record_resident_conversation_ref`) have repeatedly. Declare them up front.
+
 ## CodeQL helper selection
 
 Before prescribing helper filenames, check them against exclusions in
