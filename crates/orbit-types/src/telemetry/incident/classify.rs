@@ -6,7 +6,7 @@ use super::types::{
     RUN_DEFERRED_SURFACE,
 };
 use crate::telemetry::{AuditEvent, AuditEventStatus};
-use crate::workflow::PROVIDER_LIMIT_MARKER;
+use crate::workflow::{BASELINE_RED_MARKER, PROVIDER_LIMIT_MARKER};
 
 /// Message fragments that mark a documented negative path. Most mirror an
 /// `OrbitError` variant's `Display` rendering in `orbit-common`; the
@@ -116,6 +116,9 @@ pub fn classify_failure(
     if is_footprint_unavailable_hold(&message) {
         return FailureClass::Expected;
     }
+    if is_baseline_red_hold(&message) {
+        return FailureClass::Expected;
+    }
     if DENIAL_MARKERS.iter().any(|marker| message.contains(marker)) {
         return FailureClass::Denied;
     }
@@ -217,11 +220,7 @@ fn is_completion_deadline_hold(message: &str) -> bool {
         return false;
     };
     let action = action.trim_matches('`');
-    let is_action_name = !action.is_empty()
-        && action
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
-    is_action_name
+    is_action_name(action)
         && reason
             .strip_prefix(COMPLETION_DEADLINE_REASON)
             .is_some_and(|tail| {
@@ -243,6 +242,47 @@ fn is_footprint_unavailable_hold(message: &str) -> bool {
         .unwrap_or(message)
         .trim_start();
     message.starts_with("footprint_unavailable:")
+}
+
+/// True when the `[baseline_red]` hold leads the failure: a required command
+/// red on the candidate and on its pinned base alike. The marker must lead once
+/// the wrappers the dispatcher adds around the validation action's error are
+/// stripped (`execution failed: v2 job dispatch: deterministic action <name>
+/// failed: execution failed: [baseline_red] {...}`), so a marker quoted after
+/// any other text, such as a plugin's stderr, is not the hold. The shared
+/// `is_baseline_red_failure` predicate matches anywhere in the text, so the
+/// anchor lives here.
+fn is_baseline_red_hold(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    while !rest.starts_with(BASELINE_RED_MARKER) {
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
+    true
+}
+
+/// The text after one wrapper the job dispatcher adds around an action's error,
+/// or `None` when the text leads with no such wrapper.
+fn strip_dispatch_wrapper(message: &str) -> Option<&str> {
+    if let Some(tail) = message
+        .strip_prefix("execution failed: ")
+        .or_else(|| message.strip_prefix("v2 job dispatch: "))
+    {
+        return Some(tail);
+    }
+    let refusal = message.strip_prefix("deterministic action ")?;
+    let (action, tail) = refusal.split_once(" failed: ")?;
+    is_action_name(action.trim_matches('`')).then_some(tail)
+}
+
+/// True for a deterministic action's name: lowercase letters, digits and `_`.
+fn is_action_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
 fn is_conformance_failure_summary(message: &str) -> bool {
