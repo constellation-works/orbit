@@ -162,7 +162,8 @@ A failed required check that no failed job answers—such as a provider app's ag
 - It is **candidate** only when every annotated source file is one the candidate changed from its base.
 - Annotations on other files, or annotations that cannot be read or validated, are **inconclusive**.
 - A failed optional check that no job answers keeps its previous handling.
-- An unclassified set (no readable job decided, including a failed required check whose log could not be read), an inconclusive set, and a transient set that already used its one rerun (`failed again after its one rerun`) hold the landing run as `delivery_check_evidence_inconclusive`, keeping the candidate in `review`.
+- When every failed job's log is unreadable, landing retries after 5, 10 and 20 seconds while its deadline permits. If logs remain unreadable, it holds in `review` as `delivery_forge_observation_unavailable` and records a `job_logs_unavailable` waiting gate. The owner resumes classification through that gate once logs are readable, even if CI stays red; each sweep bounds reads to 60 seconds.
+- `delivery_check_evidence_inconclusive` applies to other unclassified evidence and to readable evidence that still cannot decide the failure. It also covers a transient set that already used its one rerun (`failed again after its one rerun`). These cases keep the candidate in `review`.
 
 After a rerun or branch update, a stale failure for a job already acted on waits while replacement jobs register. That wait does not hide a separately failed required aggregate: it is classified on the next poll, even when every workflow job now passes.
 
