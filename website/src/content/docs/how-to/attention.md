@@ -28,7 +28,7 @@ An open decision may be folded into its hold, block or review.
 | `pilot_hold` | Task-pilot admission is holding a task. |
 | `blocked` | An untriaged automation block waiting on operator triage; excludes human-set or already-triaged blocks. |
 | `decision_open` | A decision request is waiting on a human answer. |
-| `review_waiting` | A `review` task waiting on an operator: human approval of a settled review, an exhausted review budget, or a delivery/completion hold. |
+| `review_waiting` | A `review` task waiting on an operator: human approval of a settled review, an exhausted review budget, a delivery/completion hold, or an unmet-criteria hold. |
 | `review_delivery_stalled` | A review task's PR stopped landing, or its current head conflicts or fails a required check for 30 minutes without a delivery run or repair. |
 | `run_failed` | A recent job run failed. |
 | `run_stuck` | A job run has stalled without progress. |
