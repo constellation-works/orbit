@@ -396,6 +396,19 @@ fn prepare_and_run(
     line: &ScriptStepLine,
     record: &mut ScriptExecutionRecord,
 ) -> Result<ScriptStepRan, Refusal> {
+    let base = rt.base();
+    let env = base.env();
+    // Keep the command identifiable in every refusal record, including a
+    // binding or env-pass refusal. Redact it before persisting the audit label.
+    let composed = line_env(env, &line.env);
+    let secrets: Vec<String> = composed
+        .passed
+        .iter()
+        .map(|(_, value)| value.clone())
+        .collect();
+    let shown_line = redact_secret_values_with_redactor(&line.command, &secrets, argv_redactor());
+    record.entry = shown_line.clone();
+
     // The one-run grant: this run is the one the approval started for this
     // act, or nothing runs. A catalogue script's step never gets here.
     let key = script_act_key(&line.request_id, &line.digest);
@@ -417,14 +430,11 @@ fn prepare_and_run(
     record.grant_id = Some(key);
     record.grantor = Some(line.grantor.clone());
     record.grant_provenance = Some("act_request".to_string());
-    record.capabilities = vec![SCRIPT_CAPABILITY_HOST.to_string()];
     record.interpreter_paths = vec![PathBuf::from(FREE_FORM_SHELL)];
     record.cwd_mode = Some(SCRIPT_CAPABILITY_HOST.to_string());
     // No profile confines the line's network.
     record.network = ScriptNetwork::Any;
 
-    let base = rt.base();
-    let env = base.env();
     if let Some(name) = env_name_not_passed(base, &line.env)
         .map_err(|message| refuse(script_refusal::ACT_UNAVAILABLE, message))?
     {
@@ -433,20 +443,12 @@ fn prepare_and_run(
             format!("`{name}` is no longer in this host's `acts.env_pass`; nothing was run"),
         ));
     }
-    let composed = line_env(env, &line.env);
-    let secrets: Vec<String> = composed
-        .passed
-        .iter()
-        .map(|(_, value)| value.clone())
-        .collect();
     record.env_pass = composed
         .passed
         .iter()
         .map(|(name, _)| name.clone())
         .collect();
     record.env_pass_unset = composed.unset.clone();
-    let shown_line = redact_secret_values_with_redactor(&line.command, &secrets, argv_redactor());
-    record.entry = shown_line.clone();
 
     let cwd = registered_cwd(base, &line.cwd).map_err(|message| {
         refuse(
@@ -480,7 +482,6 @@ fn prepare_and_run(
         ));
     }
 
-    record.argv = vec![FREE_FORM_SHELL.to_string(), "-c".to_string(), shown_line];
     let run = orbit_exec::run_host_line(HostLineRequest {
         line: &line.command,
         cwd: &cwd.path,
@@ -493,6 +494,10 @@ fn prepare_and_run(
             format!("the line's shell could not be started or supervised: {error}"),
         )
     })?;
+    // These describe a shell that actually started. A refused attempt keeps
+    // the redacted `entry` above, but has no argv or host capability.
+    record.argv = vec![FREE_FORM_SHELL.to_string(), "-c".to_string(), shown_line];
+    record.capabilities = vec![SCRIPT_CAPABILITY_HOST.to_string()];
     record.duration_ms = Some(u64::try_from(run.duration.as_millis()).unwrap_or(u64::MAX));
     // Passed values first, so their placeholder wins over the generic
     // environment redaction of the same text.
