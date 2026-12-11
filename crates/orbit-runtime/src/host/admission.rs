@@ -91,14 +91,6 @@ impl RuntimeKernel {
         self.refresh_workflow_policy().resident_seats.clone()
     }
 
-    fn current_admission_policy(&self) -> Arc<AdmissionPolicy> {
-        self.host().current_admission_policy()
-    }
-
-    fn refresh_workflow_policy(&self) -> Arc<AdmissionPolicy> {
-        self.host().refresh_workflow_policy()
-    }
-
     pub fn mid_run_steering(&self) -> MidRunSteeringSettings {
         self.host().mid_run_steering()
     }
@@ -129,6 +121,14 @@ impl RuntimeKernel {
 
     pub fn admission_crew_settings(&self) -> Arc<AdmissionCrewSettings> {
         self.host().admission_crew_settings()
+    }
+
+    fn current_admission_policy(&self) -> Arc<AdmissionPolicy> {
+        self.host().current_admission_policy()
+    }
+
+    fn refresh_workflow_policy(&self) -> Arc<AdmissionPolicy> {
+        self.host().refresh_workflow_policy()
     }
 }
 
