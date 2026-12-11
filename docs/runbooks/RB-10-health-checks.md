@@ -524,7 +524,7 @@ Example detailed response:
   "status": "ok",
   "workspaces_open": 1,
   "checks": [
-    {"name": "sqlite_writable", "status": "ok",   "detail": "store database accepts writes", "workspace": "default"},
+    {"name": "sqlite_writable", "status": "ok",   "detail": "store database accepts writes", "workspace": "ws_orbit"},
     {"name": "log_sink",        "status": "ok",   "detail": "~/.orbit/state/logs/orbit.jsonl accepts appends"}
   ]
 }
@@ -532,7 +532,7 @@ Example detailed response:
 
 Each detailed check has a two-second timeout. The checks have two scopes:
 
-- **Per workspace:** `sqlite_writable` runs once for each open workspace, tagged with that workspace's name. It runs `BEGIN IMMEDIATE; ROLLBACK` without mutating data. With no open workspace, the response has no `sqlite_writable` rows and `workspaces_open` is `0`.
+- **Per workspace:** `sqlite_writable` runs once for each open workspace, tagged with that workspace's ID (for example, `ws_orbit`; embedded single-workspace mode uses `default`). It runs `BEGIN IMMEDIATE; ROLLBACK` without mutating data. With no open workspace, the response has no `sqlite_writable` rows and `workspaces_open` is `0`.
 - **Host-wide:** `log_sink` runs once per response, with no `workspace` field, even when no workspace is open. It checks the one shared JSONL log sink, so its row describes the host, not any one workspace, and it never repeats per workspace.
 
 Point uptime monitoring at `/healthz?detailed=true`.
