@@ -54,11 +54,23 @@ Installed plugins add command groups under `Plugins:` in `orbit --help`.
 
 ### Tasks
 
-A [task](/concepts/tasks/) ID's prefix names the host that holds it, and a
-command given a task ID routes to that host. Pass `--workspace` to read that
-workspace instead, with `--host <host>` when it lives on another host. An
-unknown prefix fails with `unknown_task_prefix`; an unreachable holder fails
-with `owner_unreachable`.
+A [task](/concepts/tasks/) ID's prefix names the host that holds it. These
+verbs address one task by ID and route by that prefix: `show`, `update`,
+`artifact get` and `put`, `review-reset`, `reconcile-review`, `repilot` and
+`requeue`. Given only the ID, each runs on the holder, and `orbit tool run`
+routes the same task tools by their `id` input. Two options change where a
+routed verb runs: `--workspace <name or ws_*>` reads that workspace on this
+host, and `--host <host>` with `--workspace` reads a workspace on another
+host. Without `--workspace`, `--root` or `ORBIT_ROOT` keeps the call on this
+machine. An unknown prefix fails with `unknown_task_prefix`; an unreachable
+holder fails with `owner_unreachable`.
+
+Other ID-taking verbs, such as `task archive`, `task lint` and
+`task settle-merged`, do not route by prefix and take no `--host`. They act on
+this machine's store, so run them on the holder over SSH, as in
+`ssh <target> orbit task archive <id>`. The
+[multi-host guide](/how-to/multi-host/#route-a-task-by-its-prefix) covers
+routing across hosts in full.
 
 | Command | Purpose |
 |---|---|
