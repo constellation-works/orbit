@@ -419,11 +419,11 @@ one with its defaults:
 ```
 
 This form takes exactly `workspace`, `job_name`, and `default_input`; omit
-`input` and `priority`. A managed run is refused this form, except a resident
-cycle that holds the [`jobs` right](/reference/resident-authority/#invoke-or-cancel-a-job)
-for the workspace. That cycle submits through the resident route and cannot
-submit a drain or resident cycle job. Subroutines, disabled jobs, and
-task-delivery jobs are not eligible: ship tasks with the delivery tools.
+`input` and `priority`. This form requires the `operator` capability. A
+resident cycle's [`jobs` right](/reference/resident-authority/#invoke-or-cancel-a-job)
+does not grant it; resident job invocations must pass an explicit `input`
+object instead. Subroutines, disabled jobs, and task-delivery jobs are not
+eligible for the resident route: ship tasks with the delivery tools.
 
 ### Observe the run
 
