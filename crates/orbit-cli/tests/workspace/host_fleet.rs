@@ -13,7 +13,7 @@ use orbit_common::test_env;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tempfile::{TempDir, tempdir};
+use tempfile::{Builder, TempDir};
 
 use crate::git_repo;
 
@@ -40,7 +40,7 @@ pub(crate) struct Fleet {
 
 impl Fleet {
     pub(crate) fn new() -> Self {
-        let temp = tempdir().expect("tempdir");
+        let temp = short_fleet_dir();
         let bin = temp.path().join("bin");
         fs::create_dir_all(&bin).expect("create stub bin");
         let routes = temp.path().join("ssh-routes.json");
@@ -374,6 +374,54 @@ sys.exit(child.wait())
     fs::write(bin.join("ssh"), script).expect("write fake ssh");
     fs::set_permissions(bin.join("ssh"), fs::Permissions::from_mode(0o755))
         .expect("make fake ssh executable");
+}
+
+/// A fleet root whose `local-home/.orbit/run/fw-<8 hex>/s` forward socket
+/// fits inside `sockaddr_un.sun_path`.
+///
+/// Uses the process temp dir when it fits, otherwise `/dev/shm` on Linux (or
+/// `/var/tmp` on macOS where `/dev/shm` is absent), and never falls back to `/tmp`.
+fn short_fleet_dir() -> TempDir {
+    // SAFETY: an all-zero sockaddr_un is a valid empty Unix address buffer.
+    let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    let capacity = address.sun_path.len();
+    const LONGEST_RELATIVE: &str = "local-home/.orbit/run/fw-00000000/s";
+    let parents = [
+        std::env::temp_dir(),
+        PathBuf::from("/dev/shm"),
+        #[cfg(target_os = "macos")]
+        PathBuf::from("/var/tmp"),
+    ];
+    for parent in parents {
+        let Ok(canonical) = fs::canonicalize(&parent) else {
+            continue;
+        };
+        let estimate = canonical.as_os_str().len().max(parent.as_os_str().len())
+            + 1
+            + 8
+            + 1
+            + LONGEST_RELATIVE.len();
+        if estimate >= capacity {
+            continue;
+        }
+        let Ok(temp) = Builder::new()
+            .prefix("ohf")
+            .rand_bytes(5)
+            .tempdir_in(&parent)
+        else {
+            continue;
+        };
+        let spelled = temp.path().join(LONGEST_RELATIVE);
+        let resolved = temp
+            .path()
+            .canonicalize()
+            .unwrap_or_else(|_| temp.path().to_path_buf())
+            .join(LONGEST_RELATIVE);
+        if spelled.as_os_str().len() < capacity && resolved.as_os_str().len() < capacity {
+            return temp;
+        }
+    }
+    panic!("no directory short enough for a fleet Unix socket path");
 }
 
 pub(crate) fn host_row<'a>(list: &'a Value, name: &str) -> &'a Value {
