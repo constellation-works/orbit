@@ -355,7 +355,7 @@ Losing candidates are not a regression record and not an escaped defect. They ar
 **Priority below delivery.** Within one workspace a `low` task sorts last (`automatic_dispatch_cmp_with_affinity`, `crates/orbit-types/src/task/model/task.rs:848-912`), but no slots are reserved and nothing relates two workspaces' drains. Orbit has no job class or lane below delivery. So for replay, "below delivery" is achieved by three existing limits, and one honest gap:
 
 - the evaluation drain's concurrency is small (default 2) and it runs in an operator-chosen window (`--for`), by default at night;
-- the host resource throttle zeroes free slots under CPU, memory, disk or I/O pressure for every drain on the host ([configuration reference](../../config/03-workflow.md#workflowresource_throttle--host-pressure));
+- the host resource throttle zeroes free slots under CPU, memory, disk or I/O pressure for every drain on the host ([configuration reference](../../config/22-workflow-concurrency.md#hold-work-while-the-host-is-busy));
 - builds from both workspaces queue in the one host-wide build budget, which also runs them at low CPU and I/O priority ([build-budget runbook](../../runbooks/RB-02-build-budget.md));
 - **gap:** when both drains want capacity at once, neither yields. If measurement shows replay slowing delivery, the generic fix is a drain option that admits only while the host's other drains have free slots; §14 Q5.
 

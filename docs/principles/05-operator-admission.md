@@ -26,7 +26,7 @@ delegated within boundaries they choose.
   [optimistic merging](03-optimistic-merging.md#where-the-operator-stays-in-control) explain
   its place in delivery. The [auto-tasks design](../design/auto-tasks/2_design.md) describes
   the exceptions for configured initial statuses and no-diff tasks. The operator can opt
-  into a [drain that approves qualifying pilot-assessed proposals](../config/03-workflow.md#workflowstanding_drain--the-opt-in-drain-keeper),
+  into a [drain that approves qualifying pilot-assessed proposals](../config/22-workflow-concurrency.md#let-the-clock-start-drains),
   subject to holds and opt-outs; this is delegated admission, not self-approval. The config
   layer does not enforce operator-only settings, so that boundary also depends on workspace rules.
 - Forced lifecycle transitions belong to the operator; the agent tool surface has no force

@@ -15,7 +15,10 @@ For an ordinary key, a workspace value overrides the global one, and built-in de
 | [Overview](config/README.md) | Where config lives, how layers merge, and the `orbit config` commands |
 | [Environment variables](config/01-environment.md) | Variables Orbit reads, and the ones launchers set for runs |
 | [Machine](config/02-machine.md) | `[machine]`: identity, dashboard, MCP roles, labels, GitHub quota, worker containment |
-| [Workflow](config/03-workflow.md#path-leases) | `[workflow]`: base branch, crew defaults, locks, throttles, pilot freshness, timeouts, retired path-lease settings |
+| [Workflow](config/03-workflow.md) | `[workflow]`: base branch, crew defaults, task types, merge gates, `orbit init` defaults and retired keys |
+| [Workflow concurrency](config/22-workflow-concurrency.md) | File overlap, host resource throttling and clock-started drains |
+| [Workflow light delivery](config/23-workflow-light-delivery.md) | Light-delivery exemptions, landed line classification and regression fix layers |
+| [Workflow budgets and pilot](config/24-workflow-budgets-and-pilot.md) | Agent time budgets, task-pilot freshness, mid-run steering and riskiness scores |
 | [Workflow tags](config/04-workflow-tags.md) | Task tags that change delivery, review and pilot behaviour |
 | [Workflow validation](config/05-workflow-validation.md) | Required validation, its toolchain, and how failures are held |
 | [Crews](config/06-crews.md) | `[crews.<name>]`, which crew runs a task and how to change that |

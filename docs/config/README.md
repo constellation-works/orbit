@@ -33,7 +33,10 @@ Pick the subject, then open its page. Every page in this folder is listed once.
 |---|---|---|
 | Environment | [Environment variables](01-environment.md) | The variables Orbit reads, and the ones launchers set for runs |
 | This machine | [Machine configuration](02-machine.md) | `[machine]`: identity, dashboard, MCP roles, capability labels, GitHub quota and worker containment |
-| Delivery defaults | [Workflow configuration](03-workflow.md) | `[workflow]`: base branch, crew defaults, locks, throttles, pilot freshness and timeouts |
+| Delivery defaults | [Workflow configuration](03-workflow.md) | `[workflow]`: base branch, crew defaults, task types, merge gates, `orbit init` defaults and removed keys |
+| Delivery defaults | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) | File overlap (`unlocked_context_paths`, `lock_modes`, `generated_paths`), `[workflow.resource_throttle]` and `[workflow.standing_drain]` |
+| Delivery defaults | [Light delivery and diff classification](23-workflow-light-delivery.md) | `light_delivery_paths`, `review_skip_tags`, `test_paths`, `non_code_paths`, `non_reviewable_paths` and `regression_layers` |
+| Delivery defaults | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) | `[workflow.task_pilot_freshness]`, `[workflow.activity_timeouts]`, `[workflow.mid_run_steering]` and riskiness scores |
 | Delivery defaults | [Workflow tags](04-workflow-tags.md) | Task tags that change how a task is delivered, reviewed or piloted |
 | Delivery defaults | [Workflow validation](05-workflow-validation.md) | Required validation, the toolchain it runs with, and how its failures are held |
 | Delivery defaults | [Review and completion](11-review.md) | Automatic review before landing (`[review]`, `[operation]`) and completion holds |

@@ -149,7 +149,7 @@ Two slices. The second depends on the first.
    footprint rule and the complexity gate reading the one waiver predicate, the backlog
    forecast, the two gap messages with `waived_by`, the task write warning and the
    `admitted_unprepared` history entry. The same change updates
-   [workflow configuration](../../../config/03-workflow.md),
+   [workflow configuration](../../../config/24-workflow-budgets-and-pilot.md#backlog-work-with-no-footprint),
    [Declared footprints](../../../principles/04-declared-footprints.md),
    [Pilot before promote](../../../principles/06-pilot-before-promote.md), this feature's design
    and the distributed-drain design.

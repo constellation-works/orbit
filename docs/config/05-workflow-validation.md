@@ -213,7 +213,7 @@ Validation runs it after the required commands, outside the agent sandbox (a cla
 
 ### Criteria checked after deployment
 
-An implementer may hand off a criterion the [task pilot](03-workflow.md#workflowtask_pilot_freshness--when-a-task-is-piloted-again) typed `post_deploy` (evidence only the deployed build on a named host can produce) as `owed_criteria`, naming the host, measurement command and target, instead of failing. The implement step admits each against the pilot's finding and refuses any other owed criterion; a claimed handoff carries the list, and the owner admits it again on acceptance.
+An implementer may hand off a criterion the [task pilot](24-workflow-budgets-and-pilot.md#set-when-a-task-is-piloted-again) typed `post_deploy` (evidence only the deployed build on a named host can produce) as `owed_criteria`, naming the host, measurement command and target, instead of failing. The implement step admits each against the pilot's finding and refuses any other owed criterion; a claimed handoff carries the list, and the owner admits it again on acceptance.
 
 The delivery runs these commands, review and landing as usual, then settles in `review` even under `--complete` or `workflow.distributed_completion = "done"`, until an operator records every outstanding criterion met with a `post-deploy: met <N>` comment (a `post-deploy: failed <N>` measurement keeps it outstanding). The newest owed declaration is authoritative; missing or unreadable contents, or a non-automation writer, refuse completion, landing, post-deploy recording and task show rather than reuse an older declaration.
 
