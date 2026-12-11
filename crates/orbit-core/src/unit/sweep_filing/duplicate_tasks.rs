@@ -680,6 +680,10 @@ fn confirmed_duplicate_match<L>(
 where
     L: DuplicateTaskLookup + ?Sized,
 {
+    if rejected.is_empty() {
+        return Ok(None);
+    }
+    let metadata = lookup.list_task_metadata()?;
     for rejected_owner in rejected {
         let task = rejected_owner.task;
         let (owner_id, evidence_name) = match &rejected_owner.ownership {
@@ -687,6 +691,14 @@ where
             RejectedTaskOwnership::LegacyCoveredBy(id) => (id, "rejected_duplicate_comment"),
             RejectedTaskOwnership::OwnRejection => continue,
         };
+        // Terminal owners cannot cover a duplicate. Their history or artifact
+        // payloads need not be readable to make that envelope-only decision.
+        if metadata
+            .iter()
+            .any(|owner| owner.id == *owner_id && owner.status.is_terminal())
+        {
+            continue;
+        }
         match lookup.get_task(owner_id) {
             Ok(owner) if !owner.status.is_terminal() => {
                 return Ok(Some(DuplicateTaskMatch {
