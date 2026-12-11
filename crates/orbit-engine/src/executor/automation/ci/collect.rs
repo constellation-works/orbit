@@ -367,7 +367,7 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         &mut notes,
     );
     let mut current = held.current;
-    let pending_supersession = held.pending;
+    let mut pending_supersession = held.pending;
     let mut reproduced_jobs = held.reproduced_jobs;
 
     for failure in &mut deferred {
@@ -523,6 +523,29 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         if is_actionable_current_failure(&finding) {
             remaining.push(finding);
         }
+    }
+    // A partially reproduced run is held per job before its cancellation
+    // annotations are screened. Remove only jobs actually emitted as
+    // inconclusive; whole-run holds and unclassified jobs remain pending.
+    let inconclusive_jobs: std::collections::BTreeSet<_> = inconclusive
+        .iter()
+        .filter_map(|finding| Some((finding.run.run_id.as_u64()?, finding.job_id.as_u64()?)))
+        .collect();
+    pending_supersession.retain(
+        |entry| match (entry.run.run_id.as_u64(), entry.job_id.as_u64()) {
+            (Some(run_id), Some(job_id)) => !inconclusive_jobs.contains(&(run_id, job_id)),
+            _ => true,
+        },
+    );
+    if !pending_supersession.is_empty() {
+        notes.push(format!(
+            "{} current failure(s) are held in pending_supersession because a newer push run of \
+             the same workflow on the same branch is still running at a descendant commit and \
+             the failure has not reproduced on a previous completed run; each is filed once it \
+             reproduces or after {} minutes",
+            pending_supersession.len(),
+            bounds.pending_supersession_window_minutes
+        ));
     }
     current = supersede_older_when_cancelled_run_is_actionable(remaining, &mut stale);
     let observed = history.observe(retryable_errors, sweep_id);

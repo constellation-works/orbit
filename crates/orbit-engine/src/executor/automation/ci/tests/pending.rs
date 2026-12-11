@@ -444,6 +444,187 @@ fn job_step_log(job: &str, step: &str, at: &str, diagnostic: &str, location: &st
     .collect()
 }
 
+#[cfg(all(unix, feature = "test-support"))]
+#[test]
+fn partially_reproduced_cancelled_run_separates_concurrency_cancellation_from_pending() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const MARKER: &str = "ORBIT_CI_PENDING_CHILD";
+    let test = concat!(
+        module_path!(),
+        "::partially_reproduced_cancelled_run_separates_concurrency_cancellation_from_pending"
+    );
+    let test = test.split_once("::").expect("qualified test").1;
+    if std::env::var(MARKER).as_deref() != Ok(test) {
+        let root = tempfile::tempdir().expect("fixture root");
+        let bin = root.path().join("bin");
+        std::fs::create_dir(&bin).expect("fixture bin");
+        for (name, script) in [
+            (
+                "git",
+                r#"#!/bin/sh
+while [ "${1:-}" = "-c" ]; do shift 2; done
+case "$1" in
+  ls-remote) printf 'cccccccccccccccccccccccccccccccccccccccc\trefs/heads/topic\n' ;;
+  cat-file|merge-base) exit 0 ;;
+  *) exit 2 ;;
+esac
+"#,
+            ),
+            (
+                "gh",
+                r#"#!/bin/sh
+case "$1 ${2:-}" in
+  "auth status") exit 0 ;;
+  "repo view") echo '{"name":"orbit","nameWithOwner":"acme/orbit",
+"defaultBranchRef":{"name":"topic"}}' ;;
+  "pr list") echo '[]' ;;
+  "run list") cat runs.json ;;
+  "run view")
+    case "$*" in
+      *--log*) cat log.txt ;;
+      *) cat "view-$3.json" ;;
+    esac ;;
+  "api --method")
+    case "$*" in
+      *annotations*) echo '[{"message":
+"Canceling since a higher priority waiting request exists"}]' ;;
+      *) echo '{"jobs":[]}' ;;
+    esac ;;
+  *) exit 2 ;;
+esac
+"#,
+            ),
+        ] {
+            let path = bin.join(name);
+            std::fs::write(&path, script).expect("fixture executable");
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+                .expect("fixture permissions");
+        }
+        let mut paths = vec![bin];
+        paths.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"));
+        orbit_common::test_env::clear_inherited_authority(|key| {
+            child.env_remove(key);
+        });
+        child
+            .args(["--exact", test, "--nocapture", "--test-threads=1"])
+            .env(MARKER, test)
+            .env("PATH", std::env::join_paths(paths).expect("fixture PATH"))
+            .env("HOME", root.path())
+            .env("USERPROFILE", root.path())
+            .current_dir(root.path());
+        let output = orbit_common::test_env::run_child_test(&mut child, test, root.path());
+        orbit_common::test_env::assert_child_test_passed(
+            test,
+            output.status,
+            output.stdout,
+            output.stderr,
+        );
+        return;
+    }
+
+    struct Host;
+    crate::impl_test_host! { impl HostEnvironment for Host {} }
+    crate::impl_test_host! { impl RuntimeHostRunSettings for Host {} }
+    crate::impl_test_host! { impl RunLifecycle for Host {} }
+    crate::impl_test_host! { impl RuntimeHostProcessEnvironment for Host {} }
+
+    let now = Utc::now();
+    let time = |minutes| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+    let run = |id, sha, status, conclusion, created, updated| {
+        json!({
+            "databaseId": id, "workflowName": "CI", "status": status,
+            "conclusion": conclusion, "event": "push", "headBranch": "topic",
+            "headSha": sha, "createdAt": created, "updatedAt": updated,
+            "url": format!("https://github.com/acme/orbit/actions/runs/{id}"),
+        })
+    };
+    let newest = run(202, LATER, "in_progress", None::<&str>, time(2), time(1));
+    let held = run(
+        201,
+        REPAIRED,
+        "completed",
+        Some("cancelled"),
+        time(10),
+        time(3),
+    );
+    let previous = run(
+        200,
+        FAILING,
+        "completed",
+        Some("failure"),
+        time(20),
+        time(15),
+    );
+    std::fs::write("runs.json", json!([newest, held, previous]).to_string()).expect("runs");
+    let job = |id, name, conclusion, step| {
+        json!({
+            "databaseId": id, "name": name, "status": "completed", "conclusion": conclusion,
+            "steps": [{"name": step, "status": "completed", "conclusion": "failure"}],
+        })
+    };
+    let mut held_view = held;
+    held_view["jobs"] = json!([
+        job(9201, "reproduced", "failure", "check"),
+        job(9202, "unrelated", "failure", "test"),
+        job(9203, "cancelled", "cancelled", "interrupted"),
+    ]);
+    let mut previous_view = previous;
+    previous_view["jobs"] = json!([job(9200, "reproduced", "failure", "check")]);
+    for (id, view) in [(201, held_view), (200, previous_view)] {
+        std::fs::write(format!("view-{id}.json"), view.to_string()).expect("view");
+    }
+    std::fs::write(
+        "view-202.json",
+        json!({"databaseId":202,"jobs":[]}).to_string(),
+    )
+    .expect("view");
+    let log = job_step_log(
+        "reproduced",
+        "check",
+        "2026-10-07T02:54:00Z",
+        "error: broken",
+        "src/lib.rs:1",
+    );
+    std::fs::write(
+        "log.txt",
+        format!("{log}HEAD is now at {REPAIRED} workflow checkout\n"),
+    )
+    .expect("log");
+    let input = json!({
+        "integration_branch": "topic",
+        "workspace_path": std::env::current_dir().expect("cwd"),
+    });
+    let output = crate::executor::automation::ci::collect_ci_evidence(&Host, &input)
+        .expect("collect action");
+    let evidence = &output["ci_evidence"];
+    for (section, expected) in [
+        ("current_failures", 9201),
+        ("pending_supersession", 9202),
+        ("inconclusive", 9203),
+    ] {
+        let entries: Vec<_> = evidence[section]
+            .as_array()
+            .expect("section")
+            .iter()
+            .filter(|entry| entry["run_id"] == json!(201))
+            .collect();
+        assert_eq!(entries.len(), 1, "{section}: {evidence:#}");
+        assert_eq!(
+            entries[0]["job_id"],
+            json!(expected),
+            "{section}: {evidence:#}"
+        );
+    }
+    assert_eq!(
+        evidence["inconclusive"][0]["inconclusive_reason"],
+        json!("concurrency_cancelled")
+    );
+}
+
 #[test]
 fn multi_job_run_keeps_only_reproduced_job_current_and_holds_unrelated_job() {
     const CLIPPY_JOB: &str = "macOS Clippy (informational)";

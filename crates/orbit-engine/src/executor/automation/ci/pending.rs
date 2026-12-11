@@ -254,16 +254,6 @@ pub(super) fn hold_for_in_flight_descendants<Q: CiQueries + ?Sized>(
             supersession.window_minutes
         ));
     }
-    if !held.pending.is_empty() {
-        notes.push(format!(
-            "{} current failure(s) are held in pending_supersession because a newer push run of \
-             the same workflow on the same branch is still running at a descendant commit and \
-             the failure has not reproduced on a previous completed run; each is filed once it \
-             reproduces or after {} minutes",
-            held.pending.len(),
-            supersession.window_minutes
-        ));
-    }
     held
 }
 
