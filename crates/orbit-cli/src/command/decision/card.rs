@@ -40,6 +40,10 @@ pub(super) fn calls_section(out: &mut String, request: &Value) {
         for (position, act) in acts.iter().enumerate() {
             let _ = write!(out, "\n  Call {} of {}", position + 1, acts.len());
             call_lines(out, act);
+            let approval = &act["card"]["approval"];
+            if let Some(who) = approval["approval"].as_str() {
+                let _ = write!(out, "\n    approval: {who} — {}", text(&approval["reason"]));
+            }
         }
     }
 }

@@ -1,0 +1,153 @@
+//! The `[acts]` approval table (operator acts §5): its defaults, the check
+//! across keys, and the file it may live in.
+
+use orbit_config::{ConfigRoots, ResolvedConfig};
+use orbit_types::task::{ActApproval, CouncilRuns, MachineApproval};
+use orbit_types::workflow::activity_job::ScriptNetwork;
+use std::fs;
+use std::path::{Path, PathBuf};
+use tempfile::tempdir;
+
+const CREWS: &str = "[crews.sol]\nmodel = \"gpt-5.5\"\nprovider = \"codex\"\n\n\
+                     [crews.opus]\nprovider = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n";
+
+fn load_global(text: &str) -> Result<ResolvedConfig, orbit_common::OrbitError> {
+    let global = tempdir().expect("global tempdir");
+    fs::write(global.path().join("config.toml"), text).expect("write global config");
+    ResolvedConfig::load(
+        &orbit_common::Env::capture(),
+        &ConfigRoots::global_only(global.path()),
+    )
+}
+
+#[test]
+fn unset_table_leaves_every_act_to_the_operator() {
+    let acts = load_global("").expect("empty config loads").snapshot.acts();
+    assert_eq!(acts.machine_approval, MachineApproval::Off);
+    assert_eq!(acts.orbit, ActApproval::Single);
+    assert_eq!(acts.script, ActApproval::Single);
+    assert_eq!(acts.free_form, ActApproval::All);
+    assert!(acts.council.is_empty());
+    assert_eq!(acts.council_runs, CouncilRuns::Sandbox);
+    assert!(acts.council_ceiling.write_roots.is_empty());
+    assert_eq!(acts.council_ceiling.network, ScriptNetwork::None);
+    assert!(acts.council_ceiling.env_pass.is_empty());
+    for kind in ["orbit", "script", "free_form"] {
+        assert_eq!(acts.table_entry(kind), None, "{kind} is not read while off");
+    }
+}
+
+#[test]
+fn a_filled_table_is_read_only_while_machine_approval_is_shadow_or_on() {
+    let table = "[acts]\norbit = \"quorum\"\nscript = \"all\"\nfree_form = \"single\"\n\
+                 council = [\"sol\", \"opus\"]\ncouncil_runs = \"host\"\n\n\
+                 [acts.council_ceiling]\nwrite_roots = [\"/srv/out\", \"/srv/out\"]\n\
+                 network = \"https\"\nenv_pass = [\"GH_TOKEN\"]\n";
+    let off = load_global(&format!("{CREWS}{table}"))
+        .expect("a filled table with machine approval off loads")
+        .snapshot
+        .acts();
+    assert_eq!(off.council, ["sol", "opus"]);
+    assert_eq!(off.council_runs, CouncilRuns::Host);
+    assert_eq!(off.council_ceiling.write_roots, [PathBuf::from("/srv/out")]);
+    assert_eq!(off.council_ceiling.network, ScriptNetwork::Https);
+    assert_eq!(off.council_ceiling.env_pass, ["GH_TOKEN"]);
+    assert_eq!(off.table_entry("orbit"), None);
+
+    for mode in ["shadow", "on"] {
+        let acts = load_global(&format!(
+            "{CREWS}{}",
+            table.replace(
+                "[acts]\n",
+                &format!("[acts]\nmachine_approval = \"{mode}\"\n")
+            )
+        ))
+        .unwrap_or_else(|error| panic!("{mode} with a council loads: {error}"))
+        .snapshot
+        .acts();
+        assert_eq!(acts.table_entry("orbit"), Some(ActApproval::Quorum));
+        assert_eq!(acts.table_entry("script"), Some(ActApproval::All));
+        assert_eq!(acts.table_entry("free_form"), Some(ActApproval::Single));
+    }
+}
+
+#[test]
+fn machine_approval_without_a_council_fails_the_load() {
+    for mode in ["shadow", "on"] {
+        for council in ["", "council = []\n"] {
+            let error = load_global(&format!("[acts]\nmachine_approval = \"{mode}\"\n{council}"))
+                .expect_err("machine approval with nobody to approve must fail")
+                .to_string();
+            assert!(
+                error.contains("acts.machine_approval") && error.contains("acts.council is empty"),
+                "{mode}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn table_values_outside_their_vocabulary_fail_the_load() {
+    for (entry, named) in [
+        ("machine_approval = \"maybe\"", "acts.machine_approval"),
+        ("orbit = \"operator\"", "acts.orbit"),
+        ("script = \"none\"", "acts.script"),
+        ("free_form = \"most\"", "acts.free_form"),
+        ("council_runs = \"anywhere\"", "acts.council_runs"),
+        ("council = [\"nobody\"]", "acts.council"),
+        ("council = [\"sol\", \"sol\"]", "acts.council"),
+        ("council = [\" \"]", "acts.council"),
+    ] {
+        let error = load_global(&format!("{CREWS}[acts]\n{entry}\n"))
+            .expect_err(entry)
+            .to_string();
+        assert!(error.contains(named), "{entry}: {error}");
+    }
+    for (entry, named) in [
+        (
+            "write_roots = [\"relative/out\"]",
+            "acts.council_ceiling.write_roots",
+        ),
+        (
+            "write_roots = [\"/srv/../etc\"]",
+            "acts.council_ceiling.write_roots",
+        ),
+        ("network = \"lan\"", "acts.council_ceiling.network"),
+        (
+            "env_pass = [\"ORBIT_OPERATOR\"]",
+            "acts.council_ceiling.env_pass",
+        ),
+    ] {
+        let error = load_global(&format!("[acts.council_ceiling]\n{entry}\n"))
+            .expect_err(entry)
+            .to_string();
+        assert!(error.contains(named), "{entry}: {error}");
+    }
+}
+
+#[test]
+fn an_acts_table_in_a_workspace_file_fails_the_load() {
+    let global = tempdir().expect("global tempdir");
+    let workspace = tempdir().expect("workspace tempdir");
+    fs::write(
+        global.path().join("config.toml"),
+        format!("{CREWS}[acts]\nmachine_approval = \"on\"\ncouncil = [\"sol\"]\n"),
+    )
+    .expect("write global config");
+    let roots = ConfigRoots::new(global.path(), workspace.path());
+    let workspace_file: &Path = &workspace.path().join("config.toml");
+    for section in [
+        "[acts]\nmachine_approval = \"off\"\n",
+        "[acts]\ncouncil = [\"sol\"]\n",
+        "[acts.council_ceiling]\nnetwork = \"any\"\n",
+    ] {
+        fs::write(workspace_file, section).expect("write workspace config");
+        let error = ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+            .expect_err(section)
+            .to_string();
+        assert!(
+            error.contains("[acts] is not a workspace setting"),
+            "{section}: {error}"
+        );
+    }
+}

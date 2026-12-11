@@ -171,10 +171,10 @@ pub use provider_limit::{
 pub use registry::{
     AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT, AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES,
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,
-    AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, CONFIG_KEY_REGISTRY,
+    AUTO_CONCURRENCY_PROFILE_WINDOW, ActsSettings, AutoConcurrencySettings, CONFIG_KEY_REGISTRY,
     ConfigAllowedValues, ConfigKeyDescriptor, ConfigKeyTier, ConfigSection, ConfigSnapshot,
-    ExperimentSettings, MachineSettings, MachineWebSettings, MidRunSteeringSettings,
-    ResidentSeatSettings, ResourceThrottleSettings, StandingDrainSettings,
+    CouncilCeiling, ExperimentSettings, MachineSettings, MachineWebSettings,
+    MidRunSteeringSettings, ResidentSeatSettings, ResourceThrottleSettings, StandingDrainSettings,
     WorkerContainmentSettings, admit_config_key, admit_settable_config_key, config_key_options,
     describe as describe_config_key, immutable_key_note, is_global_only_key,
     parse_resident_shift_start,

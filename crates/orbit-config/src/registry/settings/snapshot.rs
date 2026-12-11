@@ -219,6 +219,7 @@ impl ConfigSnapshot {
             env_default,
             require_default_crew,
         )?;
+        self.admit_acts(crews)?;
         for (seat, crew_ref) in &mut self.resident_seats {
             let resolved =
                 orbit_types::identity::resolve_crew(crew_ref, crews).map_err(|error| {

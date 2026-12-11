@@ -693,6 +693,89 @@ fn unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises() {
     assert_eq!(status(&fx, &first_holder_id), TaskStatus::Archived);
 }
 
+/// Who releases each act of an open request, as its card reads now.
+fn approvals(fx: &Fixture, request_id: &str) -> Vec<(String, String)> {
+    task::decision_request_shown(&fx.runtime, request_id, None).unwrap()["answers"][0]["acts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|act| {
+            let approval = &act["card"]["approval"];
+            (
+                approval["approval"].as_str().unwrap().to_string(),
+                approval["reason"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+fn the_table_decides_who_approves_and_the_floor_stays_the_operators() {
+    let fx = Fixture::new();
+    let holder = fx.task("Withdraw and stand down", "dk");
+    let target = fx.task("Design part", "sol");
+    let raised = raise_acts(
+        &fx,
+        &holder,
+        json!([
+            rejects(&target),
+            act(
+                "orbit.config.set",
+                json!({
+                    "key": "acts.machine_approval",
+                    "value": "\"on\"",
+                    "old_value": "\"off\"",
+                }),
+            ),
+        ]),
+    )
+    .unwrap();
+    let request_id = raised["id"].as_str().unwrap();
+
+    // Off by default: every act waits for the operator.
+    for (approval, reason) in approvals(&fx, request_id) {
+        assert_eq!(approval, "operator");
+        assert_eq!(reason, "acts.machine_approval is off");
+    }
+
+    let table = |mode: &str| {
+        std::fs::write(
+            fx.global.join("config.toml"),
+            format!(
+                "[workflow]\ndefault_crew = \"sol\"\n\n\
+                 [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
+                 [acts]\nmachine_approval = \"{mode}\"\norbit = \"quorum\"\ncouncil = [\"sol\"]\n"
+            ),
+        )
+        .unwrap();
+    };
+    table("on");
+    let on = approvals(&fx, request_id);
+    assert_eq!(on[0], ("quorum".into(), "acts.orbit = \"quorum\"".into()));
+    // A call that changes the act configuration is on the floor.
+    assert_eq!(on[1].0, "operator", "{on:?}");
+    assert!(
+        on[1].1.contains("changing the operator act configuration"),
+        "{on:?}"
+    );
+
+    table("shadow");
+    let shadow = approvals(&fx, request_id);
+    assert_eq!(shadow[0].0, "operator", "{shadow:?}");
+    assert!(shadow[0].1.contains("shadow"), "{shadow:?}");
+    assert_eq!(shadow[1].0, "operator", "{shadow:?}");
+
+    // A table that cannot be read leaves every act to the operator.
+    std::fs::write(
+        fx.global.join("config.toml"),
+        "[acts]\nmachine_approval = \"on\"\n",
+    )
+    .unwrap();
+    for (approval, reason) in approvals(&fx, request_id) {
+        assert_eq!(approval, "operator");
+        assert!(reason.contains("could not be read"), "{reason}");
+    }
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     four_approved_acts_run_in_order_and_complete_the_holder,
@@ -703,6 +786,7 @@ crate::scenario_table!(
     a_raise_rejects_hidden_transport_and_invalid_task_inputs,
     a_no_task_single_option_raise_files_holder_adds_leave_it_deduplicates_and_completes,
     unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises,
+    the_table_decides_who_approves_and_the_floor_stays_the_operators,
 );
 
 #[cfg(unix)]
