@@ -444,7 +444,7 @@ Grants and build consent are per invocation, never config:
 
 | Rule | Behavior |
 |---|---|
-| Open schemas | `orbit config get`/`set`/`unset plugins.<ns>.<key>` admits additional keys when open (including omitted `additionalProperties`) or matching `patternProperties` |
+| Open schemas | `orbit config get`/`set plugins.<ns>.<key>` admits additional keys when open (including omitted `additionalProperties`) or matching `patternProperties` |
 | Closed schemas | Unconditional `additionalProperties: false` (including through `$ref` and `allOf`) refuses unmatched keys and suggests named properties or defaults |
 | Cross-field rules | Value-dependent and alternative-branch constraints check writes against the full effective section, including defaults |
 | Invalid or inactive | An invalid value disables only that plugin. A section for a plugin not installed and enabled on this host warns and is ignored |
