@@ -76,6 +76,77 @@ pub mod test_support {
     pub use crate::repository::recovery_authority::seed_legacy_authority_certificate;
     pub use crate::repository::task_bundle::lock_timeout_hook::with_task_commit_lock_timeout;
 
+    /// Snapshot of thread-local store diagnostic counters on one thread, used
+    /// to carry worker-thread counts back to a calling thread.
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct DiagnosticCounters {
+        canonical_bundle_reads: u64,
+        lightweight_bundle_reads: u64,
+        listing_bundle_reads: u64,
+        job_run_full_step_reads: u64,
+        job_run_rows_hydrated: u64,
+        retention_payload_scans: u64,
+    }
+
+    impl DiagnosticCounters {
+        /// Capture the current thread's diagnostic counters.
+        pub fn capture() -> Self {
+            Self {
+                canonical_bundle_reads: canonical_bundle_reads(),
+                lightweight_bundle_reads: lightweight_bundle_reads(),
+                listing_bundle_reads: listing_bundle_reads(),
+                job_run_full_step_reads: job_run_full_step_reads(),
+                job_run_rows_hydrated: job_run_rows_hydrated(),
+                retention_payload_scans: retention_payload_scans(),
+            }
+        }
+
+        /// Compute the per-counter increment from `self` to `after`.
+        pub fn delta_to(self, after: Self) -> Self {
+            Self {
+                canonical_bundle_reads: after
+                    .canonical_bundle_reads
+                    .saturating_sub(self.canonical_bundle_reads),
+                lightweight_bundle_reads: after
+                    .lightweight_bundle_reads
+                    .saturating_sub(self.lightweight_bundle_reads),
+                listing_bundle_reads: after
+                    .listing_bundle_reads
+                    .saturating_sub(self.listing_bundle_reads),
+                job_run_full_step_reads: after
+                    .job_run_full_step_reads
+                    .saturating_sub(self.job_run_full_step_reads),
+                job_run_rows_hydrated: after
+                    .job_run_rows_hydrated
+                    .saturating_sub(self.job_run_rows_hydrated),
+                retention_payload_scans: after
+                    .retention_payload_scans
+                    .saturating_sub(self.retention_payload_scans),
+            }
+        }
+
+        /// Add this counter snapshot onto the current thread's counters.
+        pub fn apply(self) {
+            fn add(cell: &std::cell::Cell<u64>, delta: u64) {
+                if delta > 0 {
+                    cell.set(cell.get().saturating_add(delta));
+                }
+            }
+            crate::repository::task_bundle::CANONICAL_BUNDLE_READS
+                .with(|cell| add(cell, self.canonical_bundle_reads));
+            crate::repository::task_bundle::LIGHTWEIGHT_BUNDLE_READS
+                .with(|cell| add(cell, self.lightweight_bundle_reads));
+            crate::repository::task_bundle::LISTING_BUNDLE_READS
+                .with(|cell| add(cell, self.listing_bundle_reads));
+            crate::repository::job_run::add_job_run_diagnostic_deltas(
+                self.job_run_full_step_reads,
+                self.job_run_rows_hydrated,
+            );
+            crate::repository::retention::RETENTION_PAYLOAD_SCANS
+                .with(|cell| add(cell, self.retention_payload_scans));
+        }
+    }
+
     /// Target path used to lock a task bundle directory.
     pub fn bundle_lock_target(bundle_dir: &std::path::Path) -> std::path::PathBuf {
         crate::driver::file::task_bundle::bundle_lock_target(bundle_dir)

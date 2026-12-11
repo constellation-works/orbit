@@ -30,4 +30,4 @@ pub(crate) use observation::{
 pub use observation::{observe_run_delivery, observe_task_delivery};
 
 #[cfg(feature = "test-support")]
-pub(crate) use observation::delivery_repository_reads;
+pub(crate) use observation::{add_delivery_repository_reads, delivery_repository_reads};

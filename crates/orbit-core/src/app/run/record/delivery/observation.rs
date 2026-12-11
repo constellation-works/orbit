@@ -519,6 +519,13 @@ pub(crate) fn delivery_repository_reads() -> u64 {
     DELIVERY_REPOSITORY_READS.with(std::cell::Cell::get)
 }
 
+#[cfg(feature = "test-support")]
+pub(crate) fn add_delivery_repository_reads(delta: u64) {
+    if delta > 0 {
+        DELIVERY_REPOSITORY_READS.with(|reads| reads.set(reads.get().saturating_add(delta)));
+    }
+}
+
 pub(super) fn delivery_repository(rt: &OrbitRuntime) -> Result<String, String> {
     rt.delivery_repository
         .get_or_init(|| {

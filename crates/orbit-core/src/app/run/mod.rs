@@ -388,9 +388,9 @@ pub use pilot_submit::submit_explicit_task_pilot;
 #[doc(hidden)]
 pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 #[cfg(feature = "test-support")]
-pub(crate) use record::delivery_repository_reads;
-#[cfg(feature = "test-support")]
 pub use record::with_run_root_cause_write_hook;
+#[cfg(feature = "test-support")]
+pub(crate) use record::{add_delivery_repository_reads, delivery_repository_reads};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use reliability::pipeline_reliability;

@@ -311,20 +311,12 @@ impl AttentionQueryExec<'_> {
             provider_read,
         });
         let deadline = Instant::now() + workspace_read_timeout;
-        let reads = if targets.len() == 1 {
-            // Preserve the old single-item inline path so caller-scoped
-            // tracing and thread-local diagnostics stay in scope. There is no
-            // sibling result to preserve while a lone workspace read stalls.
-            let read = reader.read(&targets[0]);
-            vec![(Instant::now() < deadline).then_some(read)]
-        } else {
-            crate::fan_out::fan_out_until_with_workers(
-                targets.clone(),
-                ATTENTION_WORKSPACE_READ_WORKERS,
-                deadline,
-                move |target| reader.read(&target),
-            )
-        };
+        let reads = crate::fan_out::fan_out_until_with_workers(
+            targets.clone(),
+            ATTENTION_WORKSPACE_READ_WORKERS,
+            deadline,
+            move |target| reader.read(&target),
+        );
         let mut host_health_withheld = false;
         let mut seen_notice_items = BTreeSet::new();
         for (target, read) in targets.iter().zip(reads) {

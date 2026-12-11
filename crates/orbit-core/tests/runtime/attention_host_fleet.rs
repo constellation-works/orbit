@@ -13,7 +13,7 @@ use orbit_types::task::TaskStatus;
 use orbit_types::tool::{AttentionHealthCheck, McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -387,4 +387,158 @@ fn a_stale_selector_in_a_candidate_batch_preserves_available_workspace() {
         error.to_string().contains("unknown_workspace"),
         "unexpected error: {error}"
     );
+}
+
+#[test]
+fn a_stalled_singleton_workspace_times_out_at_the_deadline_before_open_releases() {
+    let (root, home) = setup_flagged_home();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let done = Arc::new((Mutex::new(false), Condvar::new()));
+    let released_by_watchdog = Arc::new(AtomicBool::new(false));
+    let catalog = Arc::new(HostFleet {
+        targets: vec![FederatedWorkspaceTarget {
+            workspace_id: "ws_stalled".into(),
+            name: "stalled".into(),
+            repo_root: root.path().join("repo"),
+        }],
+        runtime: home.clone(),
+        cost_ms: AtomicU64::new(0),
+        stalled: Some(StalledWorkspace {
+            selector: "ws_stalled".into(),
+            gate: Arc::clone(&gate),
+        }),
+        fail_selector: None,
+    });
+    let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+
+    // Release the stalled open after 1.5s only if the query fails to return at
+    // its 150ms deadline, so an unfixed synchronous read fails instead of hanging.
+    let watchdog = {
+        let gate = Arc::clone(&gate);
+        let done = Arc::clone(&done);
+        let released_by_watchdog = Arc::clone(&released_by_watchdog);
+        std::thread::spawn(move || {
+            let (lock, cvar) = &*done;
+            let (finished, _) = cvar
+                .wait_timeout_while(
+                    lock.lock().unwrap(),
+                    Duration::from_millis(1500),
+                    |finished| !*finished,
+                )
+                .unwrap();
+            if !*finished {
+                released_by_watchdog.store(true, Ordering::Release);
+                let (gate_lock, gate_cvar) = &*gate;
+                *gate_lock.lock().unwrap() = true;
+                gate_cvar.notify_all();
+            }
+        })
+    };
+
+    let started = Instant::now();
+    let response = orbit_core::app::attention::query_with_workspace_timeout_for_test(
+        runtime,
+        json!({"workspace": ["ws_stalled"], "candidate_read": true}),
+        &session,
+        Duration::from_millis(150),
+    )
+    .expect("stalled singleton workspace must degrade instead of failing");
+    let elapsed = started.elapsed();
+
+    let timed_out_before_release = !released_by_watchdog.load(Ordering::Acquire);
+    {
+        let (done_lock, done_cvar) = &*done;
+        *done_lock.lock().unwrap() = true;
+        done_cvar.notify_all();
+    }
+    {
+        let (gate_lock, gate_cvar) = &*gate;
+        *gate_lock.lock().unwrap() = true;
+        gate_cvar.notify_all();
+    }
+    watchdog.join().unwrap();
+
+    assert!(
+        timed_out_before_release,
+        "one-target attention read must return at the deadline before the stalled open is released (elapsed: {elapsed:?})"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "stalled singleton workspace held query for {elapsed:?}"
+    );
+    assert!(
+        response["items"].as_array().unwrap().is_empty(),
+        "timed out singleton workspace must not return items: {response}"
+    );
+    let degraded = response["degraded"].as_array().unwrap();
+    assert!(
+        degraded.iter().any(|entry| {
+            entry["scope"] == "workspace:ws_stalled" && entry["code"] == "source_timeout"
+        }),
+        "stalled singleton workspace must be reported as source_timeout: {response}"
+    );
+    assert!(
+        response["filters"]["workspace"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "timed out singleton workspace must not be echoed as read: {response}"
+    );
+}
+
+#[test]
+fn a_completed_singleton_workspace_within_deadline_returns_items_and_degradation() {
+    let (root, home) = setup_flagged_home();
+    let catalog = Arc::new(HostFleet {
+        targets: vec![FederatedWorkspaceTarget {
+            workspace_id: "ws_fast".into(),
+            name: "fast".into(),
+            repo_root: root.path().join("repo"),
+        }],
+        runtime: home.clone(),
+        cost_ms: AtomicU64::new(20),
+        stalled: None,
+        fail_selector: None,
+    });
+    let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Agent].into(),
+        ..Default::default()
+    };
+
+    let response = orbit_core::app::attention::query_with_workspace_timeout_for_test(
+        runtime,
+        json!({"workspace": ["ws_fast"], "candidate_read": true}),
+        &session,
+        Duration::from_secs(2),
+    )
+    .expect("in-deadline singleton read must succeed");
+
+    let items = response["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|item| item["kind"] == "pilot_warning" && item["workspace"]["id"] == "ws_fast"),
+        "completed singleton workspace warning must be preserved: {response}"
+    );
+    let degraded = response["degraded"].as_array().unwrap();
+    assert!(
+        degraded
+            .iter()
+            .any(|entry| entry["scope"] == "workspace:ws_fast" && entry["code"] == "capability"),
+        "completed singleton workspace degradation must be preserved: {response}"
+    );
+    assert!(
+        !degraded
+            .iter()
+            .any(|entry| entry["code"] == "source_timeout"),
+        "completed singleton workspace must not report source_timeout: {response}"
+    );
+    let echoed = response["filters"]["workspace"].as_array().unwrap();
+    assert_eq!(echoed.len(), 1, "{response}");
+    assert_eq!(echoed[0]["id"], "ws_fast", "{response}");
 }
