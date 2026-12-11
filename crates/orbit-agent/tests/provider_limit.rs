@@ -419,7 +419,6 @@ fn antigravity_quota_command_ignores_unknown_and_invalid_control_data() {
         ("remaining_fraction", json!(1.1)),
         ("remaining_fraction", Value::Null),
         ("reset_time", json!("invalid")),
-        ("reset_time", Value::Null),
         ("disabled", json!(true)),
         ("disabled", json!("false")),
     ] {
@@ -448,8 +447,30 @@ fn antigravity_quota_command_ignores_unknown_and_invalid_control_data() {
             now,
         )
     };
+    let body = json!({
+        "status":"SUCCESS",
+        "command":{"name":"usage", "data":{"groups":[{"buckets":[
+            {"id":"3p-weekly", "window":"weekly", "remaining_fraction":1.0},
+            {"id":"3p-5h", "window":"5h", "remaining_fraction":1.0, "reset_time":null},
+            {"id":"gemini-5h", "window":"5h", "remaining_fraction":1.0, "reset_time":""}
+        ]}]}}
+    });
+    let no_reset_snapshot = provider_usage_snapshot(
+        Provider::Antigravity,
+        body.to_string().as_bytes(),
+        None,
+        now,
+    );
+    assert!(no_reset_snapshot.complete);
+    assert_eq!(no_reset_snapshot.observations.len(), 5);
+    assert!(no_reset_snapshot.observations.iter().all(|reading| {
+        !reading.exhausted && reading.used_percent == Some(0.0) && reading.resets_at.is_none()
+    }));
     let mut unreadable = bucket.clone();
     unreadable["reset_time"] = json!("invalid");
+    assert!(!snapshot(unreadable).complete);
+    let mut unreadable = bucket.clone();
+    unreadable["reset_time"] = json!(42);
     assert!(!snapshot(unreadable).complete);
     assert!(snapshot(bucket.clone()).complete);
     let mut other = bucket.clone();

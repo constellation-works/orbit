@@ -25,7 +25,13 @@ const KNOWN_BUCKET_IDS: &[&str] = &[
 /// also gate Argon. [ORB-25818] [ORB-25944]
 const SHARED_GEMINI_SCOPES: &[&str] = &["flash", "pro", "neon", "carbon", "hydrogen"];
 
-type Reading<'a> = (&'a str, &'static [&'static str], u32, f64, DateTime<Utc>);
+type Reading<'a> = (
+    &'a str,
+    &'static [&'static str],
+    u32,
+    f64,
+    Option<DateTime<Utc>>,
+);
 
 /// Read provider control data only; the human-readable `response` is ignored.
 /// The second value is whether every known, enabled bucket was readable: only
@@ -63,7 +69,7 @@ pub(crate) fn antigravity_usage_windows(
                 window: Some(id.to_string()),
                 exhausted: used >= 100.0,
                 source: ProviderLimitSource::Event,
-                resets_at: Some(reset),
+                resets_at: reset,
                 used_percent: Some(used),
                 window_minutes: Some(minutes),
                 gating: true,
@@ -144,12 +150,21 @@ fn reading(bucket: &Value, separate_argon: bool) -> Option<Reading<'_>> {
     if !remaining.is_finite() || !(0.0..=1.0).contains(&remaining) {
         return None;
     }
-    let reset = DateTime::parse_from_rfc3339(bucket.get("reset_time")?.as_str()?).ok()?;
+    let reset = match bucket.get("reset_time") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(reset)) if reset.is_empty() => None,
+        Some(Value::String(reset)) => Some(
+            DateTime::parse_from_rfc3339(reset)
+                .ok()?
+                .with_timezone(&Utc),
+        ),
+        Some(_) => return None,
+    };
     Some((
         id,
         scopes,
         minutes,
         percent((1.0 - remaining) * 100.0),
-        reset.with_timezone(&Utc),
+        reset,
     ))
 }
