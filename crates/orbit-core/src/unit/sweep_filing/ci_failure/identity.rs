@@ -149,6 +149,10 @@ impl<L: DuplicateTaskLookup + ?Sized> DuplicateTaskLookup for CauseCheckedLookup
         self.inner.get_task(id)
     }
 
+    fn get_listed_task(&self, id: &str) -> Result<Task, OrbitError> {
+        self.inner.get_listed_task(id)
+    }
+
     fn get_task_comments(&self, id: &str) -> Result<Rc<[TaskComment]>, OrbitError> {
         self.inner.get_task_comments(id)
     }
