@@ -714,6 +714,68 @@ fn a_hop_hitting_the_deadline_on_its_final_batch_reports_reachable() {
     );
 }
 
+/// One destination whose successful batches fill the per-hop progress channel
+/// must still complete and return every batch's items while the injected clock
+/// stays before the deadline [ORB-35523].
+#[test]
+fn one_destination_with_many_batches_completes_under_test_clock() {
+    const BATCH_COUNT: usize = 33;
+    let workspaces: Vec<String> = (0..(BATCH_COUNT - 1) * WORKSPACES_PER_READ + 1)
+        .map(|index| format!("ws_{index:03}"))
+        .collect();
+    let start = Instant::now();
+    let clock = Arc::new(move || start);
+    let fleet = Fleet::default();
+    fleet.set(
+        OWNER_MACHINE,
+        Behaviour::ScriptedBatches {
+            workspaces: Some(workspaces),
+            handler: Arc::new(|batch| {
+                candidate_read(vec![item(
+                    "pilot_warning",
+                    OWNER_MACHINE,
+                    &format!("ORB-{batch}"),
+                    &format!("fp_{batch}"),
+                )])
+            }),
+        },
+    );
+
+    let host = FederatedMcpHost::new(
+        vec![Destination::ssh("owner.example", OWNER_MACHINE)],
+        Arc::new(fleet.clone()),
+    )
+    .with_attention_fanout(AttentionFanout {
+        budget: Duration::from_secs(20),
+        host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "dk-server-2".to_string())]),
+        host_registry_root: None,
+    })
+    .with_attention_fanout_clock_for_test(clock);
+
+    let response = attention(&host, json!({"all": true}));
+    assert_eq!(response["degraded"], json!([]), "{response}");
+    assert_eq!(
+        response["hosts"][0]["reachability"], "reachable",
+        "{response}"
+    );
+    assert_eq!(fleet.hops.lock().unwrap().len(), BATCH_COUNT, "{response}");
+    assert_eq!(response["counts"]["matching"], BATCH_COUNT, "{response}");
+    assert_eq!(response["counts"]["returned"], BATCH_COUNT, "{response}");
+    let items = response["items"].as_array().unwrap();
+    assert_eq!(items.len(), BATCH_COUNT, "{response}");
+    let expected_tasks: Vec<String> = (1..=BATCH_COUNT)
+        .map(|batch| format!("ORB-{batch}"))
+        .collect();
+    let mut returned_tasks: Vec<String> = items
+        .iter()
+        .map(|entry| entry["refs"]["task_id"].as_str().unwrap().to_string())
+        .collect();
+    returned_tasks.sort();
+    let mut sorted_expected = expected_tasks;
+    sorted_expected.sort();
+    assert_eq!(returned_tasks, sorted_expected, "{response}");
+}
+
 #[test]
 fn selector_refusals_are_distinct_from_unreachable_attention_destinations() {
     let fleet = Fleet::default();
