@@ -61,9 +61,11 @@ scope ─▶ select kinds ─▶ read sources ─▶ derive items ─▶ fold �
   surface already uses (`held_pilot_warnings`, `pilot_admission_hold`, `triage_candidacy`,
   `decision_requests_from_history`, the claim inspection, the friction store). The adapters
   call these; they do not re-implement them, so `orbit attention --kind pilot_warning` and
-  `orbit task list --pilot-warnings` can never disagree. Where a source has to be made
-  reusable (some are `pub(crate)` or `pub(super)`), the slice widens it minimally and adds
-  the shared predicate's regression check at the public boundary.
+  `orbit task list --pilot-warnings` agree on every task except one assigned to a configured
+  human crew: `derive_pilot_warning` emits no attention item for it, while
+  `held_pilot_warnings` (`orbit task list --pilot-warnings`) still lists it. Where a source has
+  to be made reusable (some are `pub(crate)` or `pub(super)`), the slice widens it minimally
+  and adds the shared predicate's regression check at the public boundary.
 - **Fold** merges decision requests into subject items (one pass over the derived list).
 - **Severity** applies the per-kind rule table; **fingerprint** hashes the per-kind state.
 - Task-level adapters share one pass over the task index: a single task-envelope read gives
