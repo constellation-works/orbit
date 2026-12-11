@@ -168,7 +168,7 @@ Both ship modes also get `review.minutes = 30`, an explicit 30-minute budget. Ea
 | `orbit config show` | Shows the effective merged view. See [What `orbit config show` prints](#what-orbit-config-show-prints). |
 | `orbit config get <key>` | Prints one value. |
 | `orbit config set <key> <value>` | Writes the workspace file, or the global one with `--global`. The value parses as a TOML literal, else a string. |
-| `orbit config keys` | Lists every fixed settable key with type, section, description and allowed values (a fifth, last column). `--json` adds `detail` (longer guidance, or `null`) and `allowed`. |
+| `orbit config keys` | Lists every fixed settable key with type, section, description and allowed values (a fifth, last column). `--json` adds `tier` (`standard` or `advanced`), `detail` (longer guidance, or `null`) and `allowed`. |
 | `orbit config path` | Prints the resolved `config.toml` path. |
 
 `orbit config keys` lists the fixed registry, including the read-only `machine.id` and `machine.task_prefix`. It is not everything `config set` accepts:

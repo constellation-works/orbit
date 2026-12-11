@@ -969,6 +969,10 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
     let key_count = keys.len();
     assert!(keys[0].get("key").is_some());
     assert!(keys[0].get("type").is_some());
+    assert!(matches!(
+        keys[0]["tier"].as_str(),
+        Some("standard" | "advanced")
+    ));
     assert!(keys[0].get("section").is_some());
     assert!(keys[0].get("description").is_some());
     assert!(keys[0].get("detail").is_some());
@@ -1073,6 +1077,10 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
         assert!(doc.is_object());
         assert!(doc.get("key").is_some());
         assert!(doc.get("type").is_some());
+        assert!(matches!(
+            doc["tier"].as_str(),
+            Some("standard" | "advanced")
+        ));
         assert!(doc.get("section").is_some());
         assert!(doc.get("description").is_some());
         assert!(doc.get("detail").is_some());

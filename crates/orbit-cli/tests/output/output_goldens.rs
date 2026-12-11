@@ -34,7 +34,7 @@ use orbit_tools::ToolRegistry;
 use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use tempfile::{TempDir, tempdir_in};
@@ -1191,12 +1191,21 @@ fn config_reference_lists_every_registry_key() {
         &fixture.run(&["config", "keys", "--json"], &[]),
         "config keys",
     );
-    let registry: std::collections::BTreeSet<String> = listed["keys"]
+    let registry_tiers: BTreeMap<String, bool> = listed["keys"]
         .as_array()
         .expect("keys array")
         .iter()
-        .map(|entry| entry["key"].as_str().expect("key name").to_string())
+        .map(|entry| {
+            let key = entry["key"].as_str().expect("key name").to_string();
+            let tier = entry["tier"].as_str().expect("key tier");
+            assert!(
+                matches!(tier, "standard" | "advanced"),
+                "key {key} has tier {tier}"
+            );
+            (key, tier == "advanced")
+        })
         .collect();
+    let registry: BTreeSet<String> = registry_tiers.keys().cloned().collect();
 
     let page = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../website/src/content/docs/reference/config.md");
@@ -1209,11 +1218,17 @@ fn config_reference_lists_every_registry_key() {
         .split("\n## ")
         .next()
         .expect("section body");
-    let row_key = Regex::new(r"(?m)^\| `([^`]+)` \|").expect("row regex");
-    let documented: std::collections::BTreeSet<String> = row_key
+    let row = Regex::new(r"(?m)^\| `([^`]+)` \|([^\n]*)$").expect("row regex");
+    let documented_tiers: BTreeMap<String, bool> = row
         .captures_iter(table)
-        .map(|captures| captures[1].to_string())
+        .map(|captures| {
+            (
+                captures[1].to_string(),
+                captures[2].contains("**Advanced.**"),
+            )
+        })
         .collect();
+    let documented: BTreeSet<String> = documented_tiers.keys().cloned().collect();
 
     let missing: Vec<_> = registry.difference(&documented).collect();
     let stale: Vec<_> = documented.difference(&registry).collect();
@@ -1221,6 +1236,16 @@ fn config_reference_lists_every_registry_key() {
         missing.is_empty() && stale.is_empty(),
         "reference/config.md `Settable keys` table diverges from `orbit config keys`: \
          keys missing from the page {missing:?}; page rows with no registry key {stale:?}"
+    );
+
+    let tier_mismatches: Vec<_> = registry_tiers
+        .iter()
+        .filter_map(|(key, advanced)| (documented_tiers.get(key) != Some(advanced)).then_some(key))
+        .collect();
+    assert!(
+        tier_mismatches.is_empty(),
+        "reference/config.md `Settable keys` rows disagree with `orbit config keys` on \
+         the Advanced marker for {tier_mismatches:?}"
     );
 }
 

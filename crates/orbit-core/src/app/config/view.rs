@@ -1,9 +1,9 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
-    CONFIG_KEY_REGISTRY, ConfigKeyDescriptor, ConfigScope, ConfigSnapshot, ConfigStore,
-    ConfigValueSourceKind, EffectiveConfigValue, admit_settable_config_key, config_key_options,
-    load_effective_config,
+    CONFIG_KEY_REGISTRY, ConfigKeyDescriptor, ConfigKeyTier, ConfigScope, ConfigSnapshot,
+    ConfigStore, ConfigValueSourceKind, EffectiveConfigValue, admit_settable_config_key,
+    config_key_options, load_effective_config,
 };
 use serde_json::{Map, Value as JsonValue, json};
 use std::path::{Path, PathBuf};
@@ -52,7 +52,7 @@ struct FileViewResolution {
 /// Surface profile for projecting [`ConfigKeyCatalog`] into JSON.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigKeysProfile {
-    /// Compact `orbit config keys` CLI shape (`{ "keys": [...] }` with `"type"`).
+    /// Compact `orbit config keys` CLI shape (`{ "keys": [...] }` with `"type"` and `"tier"`).
     Cli,
     /// Full HTTP/dashboard shape (`{ "keys": [...], "sections": [...], "crew_fields": [...] }`
     /// with `"value_type"`, `"options"`, `"section_title"`, and `"settable"`).
@@ -66,6 +66,8 @@ pub struct ConfigKeyCatalogEntry {
     pub key: &'static str,
     /// Value type label (`string`, `integer`, `boolean`, ...).
     pub value_type: &'static str,
+    /// Whether this key is standard or advanced in the configuration overview.
+    pub tier: ConfigKeyTier,
     /// Valid choices for enum keys; empty otherwise.
     pub options: Vec<&'static str>,
     /// Section token (`machine`, `delivery`, ...).
@@ -89,6 +91,7 @@ impl ConfigKeyCatalogEntry {
         Self {
             key: descriptor.key,
             value_type: descriptor.value_type,
+            tier: descriptor.tier,
             options: config_key_options(descriptor.key),
             section: descriptor.section.token(),
             section_title: descriptor.section.title(),
@@ -107,6 +110,7 @@ impl ConfigKeyCatalogEntry {
         match profile {
             ConfigKeysProfile::Cli => {
                 entry.insert("type".to_string(), json!(self.value_type));
+                entry.insert("tier".to_string(), json!(self.tier.token()));
             }
             ConfigKeysProfile::Http => {
                 entry.insert("value_type".to_string(), json!(self.value_type));
