@@ -42,10 +42,20 @@ impl Fixture {
     fn new() -> Self {
         crate::scenarios::require_isolated_mutable_fixture("decision_raise::Fixture::new");
         let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-        Self::with_root(root)
+        Self::with_root(root, true)
     }
 
-    fn with_root(root: TempDir) -> Self {
+    /// As [`Fixture::new`], in a workspace that is no Git checkout.
+    fn new_outside_git() -> Self {
+        crate::scenarios::require_isolated_mutable_fixture(
+            "decision_raise::Fixture::new_outside_git",
+        );
+        let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        Self::with_root(root, false)
+    }
+
+    /// The workspace under `root`: a Git checkout of its one commit when `git`.
+    fn with_root(root: TempDir, git: bool) -> Self {
         let global = root.path().join("global");
         let repo = root.path().join("repo");
         let workspace = repo.join(".orbit");
@@ -55,20 +65,22 @@ impl Fixture {
         std::fs::write(workspace.join("config.toml"), CONFIG).unwrap();
         std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
         std::fs::write(repo.join("src/lib.rs"), "pub fn price() {}\n").unwrap();
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.email", "fixture@example.com"],
-            &["config", "user.name", "Fixture"],
-            &["config", "commit.gpgsign", "false"],
-            &["add", "-A"],
-            &["commit", "-q", "-m", "fixture"],
-        ] {
-            let status = git_test_support::command()
-                .args(args)
-                .current_dir(&repo)
-                .status()
-                .unwrap();
-            assert!(status.success(), "git {args:?}");
+        if git {
+            for args in [
+                &["init", "-q", "-b", "main"][..],
+                &["config", "user.email", "fixture@example.com"],
+                &["config", "user.name", "Fixture"],
+                &["config", "commit.gpgsign", "false"],
+                &["add", "-A"],
+                &["commit", "-q", "-m", "fixture"],
+            ] {
+                let status = git_test_support::command()
+                    .args(args)
+                    .current_dir(&repo)
+                    .status()
+                    .unwrap();
+                assert!(status.success(), "git {args:?}");
+            }
         }
         let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         Self {
@@ -179,7 +191,7 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
     }
     // Bubblewrap replaces /tmp; keep the fixture and executable visible.
     let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
-    let fx = Fixture::with_root(root);
+    let fx = Fixture::with_root(root, true);
     let task = fx.task("Sandboxed owner decision", "dk");
     let worktree = fx.repo.join(".orbit/state/worktrees/orbit-jrun-decision");
     std::fs::create_dir_all(&worktree).unwrap();
