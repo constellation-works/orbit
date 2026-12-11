@@ -99,7 +99,7 @@ Profile `ci` starts measured long tests first using nextest's per-test priority 
 
 Each test job uploads `target/nextest/ci/junit.xml` as `nextest-junit-k` (`Test shard k/3`), `nextest-junit-extra`, or `nextest-junit-partition-k` to record per-test durations.
 
-Shard 1 also runs six targeted capability and permission-denial gates from the same extraction without extracting the archive again:
+Shard 1 also runs seven targeted capability and permission-denial gates from the same extraction without extracting the archive again:
 
 | Shard-1 gate | Runs when scope includes | What it enforces |
 |---|---|---|
@@ -109,6 +109,7 @@ Shard 1 also runs six targeted capability and permission-denial gates from the s
 | `Unreadable search index gate` | Full or `orbit-cli` | Non-root search-index permission regression with no skip/deferral |
 | `Git metadata denial gate` | Full or `orbit-engine` | Non-root worktree Git metadata denial contract with no skip/deferral |
 | `Distributed drain Git metadata denial gate` | Full or `orbit-core` | Non-root distributed-drain Git metadata denial test with no skip/deferral |
+| `Unreadable artifact source gate` | Full or `orbit-tools` | Non-root mode-000 artifact source denial test with no skip/deferral |
 
 All test jobs are separate literal jobs with no matrix, gated on `Live PR state` like the other jobs. Orbit's PR-landing recovery certifies a rerun after a failed gate only for literal jobs in this shape.
 

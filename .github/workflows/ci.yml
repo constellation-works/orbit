@@ -1583,6 +1583,33 @@ jobs:
             exit 1
           fi
 
+      # Require the unreadable artifact source denial on an ordinary user: with
+      # DAC override the test reports a SKIP notice instead of asserting denial.
+      - name: Unreadable artifact source gate
+        if: ${{ env.SHARD == '1' && (!contains(needs.scope.outputs.mode, ':') || contains(needs.scope.outputs.mode, 'orbit-tools')) }}
+        run: |
+          set -euo pipefail
+          if [[ $(id -u) -eq 0 ]]; then
+            echo "Unreadable artifact source gate requires a non-root user" >&2
+            exit 1
+          fi
+          reuse=(--binaries-metadata target/nextest/binaries-metadata.json
+            --cargo-metadata target/nextest/cargo-metadata.json
+            --workspace-remap "$PWD" --target-dir-remap "$PWD/target")
+          filter='package(orbit-tools) & binary(tools) & test(=artifact_admission::an_unreadable_source_keeps_its_io_error_and_is_not_a_missing_file_refusal)'
+          selected=$(cargo nextest list "${reuse[@]}" -E "$filter" --message-format json |
+            jq '[."rust-suites"[].testcases[] | select(."filter-match".status == "matches")] | length')
+          if [[ "$selected" -ne 1 ]]; then
+            echo "Unreadable artifact source gate expected one test, selected $selected" >&2
+            exit 1
+          fi
+          cargo nextest run --profile ci --success-output immediate "${reuse[@]}" -E "$filter" 2>&1 |
+            tee "$RUNNER_TEMP/unreadable-artifact-source-gate.log"
+          if grep -Eq '(^|[[:space:]])(SKIP:|DEFERRED:)' "$RUNNER_TEMP/unreadable-artifact-source-gate.log"; then
+            echo "Unreadable artifact source gate skipped or deferred coverage" >&2
+            exit 1
+          fi
+
   test-2:
     needs: [pr-state, scope, test-build]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.pr-state.outputs.state == 'open' || needs.pr-state.outputs.state == 'unknown')) && needs.scope.outputs.mode != 'docs' && needs.scope.outputs.mode != 'skip' }}
