@@ -140,7 +140,7 @@ fn admit_dashboard_edit_enforces_operator_and_audits_only_denials() {
     let env = Env::default();
 
     admit_dashboard_edit(
-        global_root,
+        Some(global_root),
         &env,
         Session::new(true),
         DashboardOrigin::default(),
@@ -154,7 +154,7 @@ fn admit_dashboard_edit_enforces_operator_and_audits_only_denials() {
     );
 
     let err = admit_dashboard_edit(
-        global_root,
+        Some(global_root),
         &env,
         Session::new(false),
         DashboardOrigin {
@@ -182,6 +182,35 @@ fn admit_dashboard_edit_enforces_operator_and_audits_only_denials() {
         serde_json::from_str(rows[0].arguments_json.as_deref().expect("arguments_json"))
             .expect("valid json");
     assert_eq!(args["operation"], "rename");
+}
+
+#[test]
+fn admit_dashboard_edit_denies_without_an_audit_root_and_writes_no_row() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let global_root = temp.path();
+    let env = Env::default();
+
+    let err = admit_dashboard_edit(
+        None,
+        &env,
+        Session::new(false),
+        DashboardOrigin::default(),
+        "add",
+        "unread",
+    )
+    .expect_err("non-operator session must be denied");
+    assert!(matches!(err, OrbitError::AuthorizationDenied(_)), "{err:?}");
+    assert!(host_edit_audits(global_root, &env).is_empty());
+
+    admit_dashboard_edit(
+        None,
+        &env,
+        Session::new(true),
+        DashboardOrigin::default(),
+        "add",
+        "unread",
+    )
+    .expect("operator session is admitted regardless of the root");
 }
 
 #[test]

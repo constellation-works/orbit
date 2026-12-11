@@ -158,6 +158,66 @@ fn host_edits_are_denied_before_an_incomplete_body_is_read() {
 }
 
 #[test]
+fn host_edit_denials_precede_a_rejected_root() {
+    isolated("host::host_edit_denials_precede_a_rejected_root", || {
+        let fixture = Fixture::new();
+        write_host_entry(&fixture, "alpha", "hm_alpha", "AA", 0);
+        let hosts_before = std::fs::read(fixture.global.join("hosts.toml")).unwrap();
+
+        let detour = std::ffi::OsStr::new("1");
+        let server = fixture.server_with_envs(false, &[("ORBIT_HTTP_GLOBAL_DETOUR", detour)]);
+        for (method, path, body) in [
+            ("POST", "/api/hosts", Some(json!({ "ssh": "beta.example" }))),
+            ("PATCH", "/api/hosts/alpha", Some(json!({ "name": "beta" }))),
+            ("DELETE", "/api/hosts/alpha", None),
+        ] {
+            let mut request = server
+                .request(method, path)
+                .header("origin", &server.origin);
+            if let Some(body) = &body {
+                request = request.json(body);
+            }
+            let response = request.send().unwrap();
+            assert_eq!(response.status().as_u16(), 403, "{method} {path}");
+            let body: Value = response.json().unwrap();
+            assert_eq!(body["code"], "authorization_denied", "{method} {path}");
+        }
+        drop(server);
+        assert_eq!(
+            std::fs::read(fixture.global.join("hosts.toml")).unwrap(),
+            hosts_before
+        );
+        let rows = host_edit_audit_rows(&fixture);
+        assert!(rows.is_empty(), "{rows:?}");
+
+        // An admitted session still cannot write through the rejected root.
+        let operator = fixture.server_with_envs(true, &[("ORBIT_HTTP_GLOBAL_DETOUR", detour)]);
+        for (method, path, body) in [
+            ("POST", "/api/hosts", Some(json!({ "ssh": "beta.example" }))),
+            ("PATCH", "/api/hosts/alpha", Some(json!({ "name": "beta" }))),
+            ("DELETE", "/api/hosts/alpha", None),
+        ] {
+            let mut request = operator
+                .request(method, path)
+                .header("origin", &operator.origin);
+            if let Some(body) = &body {
+                request = request.json(body);
+            }
+            let response = request.send().unwrap();
+            assert_eq!(response.status().as_u16(), 400, "{method} {path}");
+            let body: Value = response.json().unwrap();
+            assert_eq!(body["code"], "invalid_input", "{method} {path}");
+        }
+        drop(operator);
+        assert_eq!(
+            std::fs::read(fixture.global.join("hosts.toml")).unwrap(),
+            hosts_before
+        );
+        assert!(host_edit_audit_rows(&fixture).is_empty());
+    });
+}
+
+#[test]
 fn host_rename_denial_audits_decoded_percent_encoded_host_before_body_is_read() {
     isolated(
         "host::host_rename_denial_audits_decoded_percent_encoded_host_before_body_is_read",

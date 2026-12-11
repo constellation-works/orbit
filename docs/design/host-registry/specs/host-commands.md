@@ -299,9 +299,11 @@ Status: implemented ([ORB-14451], on the [ORB-14448] operations).
   `DELETE`. That row is the only durable record of the denial; there is no separate
   authorization-decision record. Like the other rows it is best effort: a failed write is logged,
   and the 403 is still returned. Rejections before admission write no row. These are origin guard
-  refusals, request extraction failures such as an unreadable path or query, and failure to
-  validate the global host root, which every edit checks first, so a non-operator session gets
-  that error rather than a 403. For an operator session, a missing or invalid JSON body is refused
+  refusals and request extraction failures such as an unreadable path or query. Admission decides
+  the capability before it validates the global host root, so a non-operator session gets the 403
+  whatever the root. A root host-edit validation rejects (not absolute, or carrying a `.` or `..`
+  component) writes no denied row, so it cannot choose where audit storage lives. An operator
+  session on such a root gets `invalid_input` and no write. For an operator session, a missing or invalid JSON body is refused
   before the edit and writes no row. A valid body whose edit is refused, including an invalid SSH
   target, reaches the edit and triggers an audit write attempt.
 - The `ssh` value is checked by the host-file `ssh` validator before any process starts: a
