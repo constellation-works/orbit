@@ -80,6 +80,7 @@ impl OrbitError {
             }
             OrbitError::ForceOverridable(_) => "force_overridable",
             OrbitError::InvalidInput(_)
+            | OrbitError::InspectionCrewUnavailable(_)
             | OrbitError::UnknownWorkspaceSelector(_)
             | OrbitError::TaskDeliveryUnavailable(_)
             | OrbitError::RequeueReasonRequired
@@ -320,6 +321,9 @@ impl OrbitError {
             }
             Self::FootprintUnavailable(_) => {
                 Some(orbit_types::workflow::StepFailureCode::FootprintUnavailable)
+            }
+            Self::InspectionCrewUnavailable(_) => {
+                Some(orbit_types::workflow::StepFailureCode::InspectionCrewUnavailable)
             }
             Self::RemoteTool { code, .. } => {
                 Some(orbit_types::workflow::StepFailureCode::parse(code.as_str()))

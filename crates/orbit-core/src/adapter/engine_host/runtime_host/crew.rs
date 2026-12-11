@@ -68,10 +68,11 @@ pub(super) fn agent_crew_config_for_input(
         (None, Some(orbit_types::workflow::FINAL_RECOVERY_CREWS_KEY)) => {
             crew_pool::final_recovery_crew(runtime, input, &mut random_crew_ticket).map_err(
                 |error| {
-                    DispatchError::JobValidation(format!(
+                    crew_unresolved(
                         "activity crew drawn from `workflow.purpose_crews.final_recovery` cannot \
-                         be resolved or used: {error}"
-                    ))
+                         be resolved or used",
+                        error,
+                    )
                 },
             )?
         }
@@ -79,9 +80,10 @@ pub(super) fn agent_crew_config_for_input(
             Some(purpose) => {
                 crew_pool::purpose_activity_crew(runtime, input, purpose, &mut random_crew_ticket)
                     .map_err(|error| {
-                    DispatchError::JobValidation(format!(
-                        "activity crew drawn from `{key}` cannot be resolved or used: {error}"
-                    ))
+                    crew_unresolved(
+                        format!("activity crew drawn from `{key}` cannot be resolved or used"),
+                        error,
+                    )
                 })?
             }
             None => {
@@ -97,9 +99,10 @@ pub(super) fn agent_crew_config_for_input(
                     &mut random_crew_ticket,
                 )
                 .map_err(|error| {
-                    DispatchError::JobValidation(format!(
-                        "activity crew drawn from `{key}` cannot be resolved or used: {error}"
-                    ))
+                    crew_unresolved(
+                        format!("activity crew drawn from `{key}` cannot be resolved or used"),
+                        error,
+                    )
                 })?
             }
         },
@@ -134,6 +137,22 @@ pub(super) fn agent_crew_config_for_input(
     Ok(Some(
         crate::runtime::engine::environment_host::typed_crew_config(&crew),
     ))
+}
+
+/// The dispatch error for an activity crew `context` could not resolve.
+///
+/// An inspection-crew refusal stays typed across this boundary as
+/// [`DispatchError::InspectionCrewUnavailable`], so its step records the
+/// `inspection_crew_unavailable` code; every other failure is a plain
+/// [`DispatchError::JobValidation`]. Both display `context: error`.
+fn crew_unresolved(context: impl std::fmt::Display, error: OrbitError) -> DispatchError {
+    let message = format!("{context}: {error}");
+    match error {
+        OrbitError::InspectionCrewUnavailable(_) => {
+            DispatchError::InspectionCrewUnavailable(message)
+        }
+        _ => DispatchError::JobValidation(message),
+    }
 }
 
 pub(super) fn resolved_crew_model(

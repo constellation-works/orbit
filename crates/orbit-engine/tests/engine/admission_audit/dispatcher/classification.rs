@@ -14,6 +14,7 @@ fn dispatch_error_retryability_classification_table() {
         },
         DispatchError::DeterministicActionNotRegistered("nope".into()),
         DispatchError::JobValidation("bad".into()),
+        DispatchError::InspectionCrewUnavailable("no crew can inspect".into()),
         DispatchError::RetryConfigInvalid {
             step_id: "s".into(),
             field: "max_attempts",
@@ -59,4 +60,29 @@ fn dispatch_error_retryability_classification_table() {
     for err in &transient {
         assert!(!err.is_non_retryable(), "expected retryable: {err:?}");
     }
+}
+
+#[test]
+fn inspection_crew_unavailable_carries_its_typed_code_and_reads_as_job_validation() {
+    use orbit_engine::DispatchError;
+    use orbit_types::workflow::{INSPECTION_CREW_UNAVAILABLE_ERROR_CODE, StepFailureCode};
+
+    let message = "activity crew drawn from `workflow.purpose_crews.task_pilot` cannot be \
+                   resolved or used: invalid input: inspection_crew_unavailable: no crew can inspect";
+    let typed = DispatchError::InspectionCrewUnavailable(message.into());
+    let untyped = DispatchError::JobValidation(message.into());
+
+    assert_eq!(typed.to_string(), untyped.to_string());
+    assert_eq!(typed.failure_code(), INSPECTION_CREW_UNAVAILABLE_ERROR_CODE);
+    assert_eq!(
+        typed.step_failure_code(),
+        Some(StepFailureCode::InspectionCrewUnavailable)
+    );
+    assert_eq!(untyped.failure_code(), "pipeline_step_failed");
+    assert_eq!(untyped.step_failure_code(), None);
+    let crossed = orbit_engine::dispatch_error_to_orbit(typed);
+    assert_eq!(
+        crossed.to_string(),
+        orbit_engine::dispatch_error_to_orbit(untyped).to_string()
+    );
 }

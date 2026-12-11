@@ -135,6 +135,20 @@ pub(in crate::workflow::run) const OWNER_SIGNOFF_REQUIRED_DIAGNOSTIC_TOKEN: &str
 /// and cancellation is never a hold.
 pub const FOOTPRINT_UNAVAILABLE_ERROR_CODE: &str = "footprint_unavailable";
 
+/// Token a step failure carries when an activity that inspects pinned source
+/// natively (the task pilot) found no crew it may draw that can inspect:
+/// no inspection-capable member in its pool or a higher tier, and a
+/// `workflow.default_crew` that cannot inspect either [ORB-15792]. The
+/// failure is configuration's, never the task's, so a pilot that ends on it
+/// leaves its tasks unheld.
+pub const INSPECTION_CREW_UNAVAILABLE_ERROR_CODE: &str = "inspection_crew_unavailable";
+
+/// The generic code a failed step carries when no typed code names its
+/// failure. Legacy inspection-crew failures were recorded with it (or with
+/// no code at all), so [`is_inspection_crew_unavailable`] reads their
+/// message text.
+const PIPELINE_STEP_FAILED_ERROR_CODE: &str = "pipeline_step_failed";
+
 /// The claimed leaf held after a disjoint primary checkout move.
 pub const CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE: &str = "claimed_primary_checkout_moved";
 
@@ -199,6 +213,9 @@ pub enum StepFailureCode {
     ClaimedPrimaryCheckoutMoved,
     /// Muse's failed terminal refused access to the invoked model.
     MuseModelAccessRefused,
+    /// No crew an inspection-requiring activity may draw can inspect
+    /// ([`INSPECTION_CREW_UNAVAILABLE_ERROR_CODE`]).
+    InspectionCrewUnavailable,
     /// The host verified that a finished image-input turn did not return
     /// its canary code ([`IMAGE_NOT_SEEN_ERROR_CODE`]). Only the runner's
     /// canary check assigns it; a child's declaration of the same code is
@@ -221,6 +238,7 @@ impl StepFailureCode {
             CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE => Self::ClaimedPrimaryCheckoutMoved,
             MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE => Self::MuseModelAccessRefused,
             IMAGE_NOT_SEEN_ERROR_CODE => Self::ImageNotSeen,
+            INSPECTION_CREW_UNAVAILABLE_ERROR_CODE => Self::InspectionCrewUnavailable,
             other => Self::Other(other.to_string()),
         }
     }
@@ -236,6 +254,7 @@ impl StepFailureCode {
             Self::ClaimedPrimaryCheckoutMoved => CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE,
             Self::MuseModelAccessRefused => MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE,
             Self::ImageNotSeen => IMAGE_NOT_SEEN_ERROR_CODE,
+            Self::InspectionCrewUnavailable => INSPECTION_CREW_UNAVAILABLE_ERROR_CODE,
             Self::Other(code) => code,
         }
     }
@@ -269,6 +288,7 @@ impl From<String> for StepFailureCode {
             CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE => Self::ClaimedPrimaryCheckoutMoved,
             MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE => Self::MuseModelAccessRefused,
             IMAGE_NOT_SEEN_ERROR_CODE => Self::ImageNotSeen,
+            INSPECTION_CREW_UNAVAILABLE_ERROR_CODE => Self::InspectionCrewUnavailable,
             _ => Self::Other(code),
         }
     }
@@ -557,6 +577,26 @@ pub fn is_owner_route_unavailable(
         None => message.is_some_and(|message| {
             failure_classification_text(message).contains(OWNER_ROUTE_UNAVAILABLE_MARKER)
         }),
+    }
+}
+
+/// Whether a step failure says no crew its inspection-requiring activity
+/// may draw can inspect ([`INSPECTION_CREW_UNAVAILABLE_ERROR_CODE`]).
+///
+/// A typed code decides alone. The message-token check is the documented
+/// legacy fallback for a record written before the typed code existed: it
+/// applies only when the record carries no code or the generic
+/// `pipeline_step_failed`, and it lives only here.
+#[must_use]
+pub fn is_inspection_crew_unavailable(
+    error_code: Option<&str>,
+    error_message: Option<&str>,
+) -> bool {
+    match error_code {
+        Some(INSPECTION_CREW_UNAVAILABLE_ERROR_CODE) => true,
+        None | Some(PIPELINE_STEP_FAILED_ERROR_CODE) => error_message
+            .is_some_and(|message| message.contains(INSPECTION_CREW_UNAVAILABLE_ERROR_CODE)),
+        Some(_) => false,
     }
 }
 

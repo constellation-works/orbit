@@ -9,10 +9,6 @@ use orbit_types::identity::{
 use orbit_types::task::{CrewSource, TaskComplexity};
 use orbit_types::workflow::{ActivityCrewDraw, ActivityCrewPoolMember, ActivityDrawSource};
 
-/// The reason an inspection-requiring activity names when no crew it may
-/// draw can inspect [ORB-15792].
-pub(crate) const INSPECTION_CREW_UNAVAILABLE: &str = "inspection_crew_unavailable";
-
 /// Prefix of the task comment that records a provider-limit reassignment of
 /// an auto-task's explicit crew [ORB-17638].
 pub(crate) const PROVIDER_LIMIT_REASSIGNMENT_PREFIX: &str = "Provider-limit reassignment:";

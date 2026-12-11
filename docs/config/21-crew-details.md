@@ -368,6 +368,9 @@ runtime, and whose executor declares
 A pool with no such member passes to the next tier up, then to `workflow.default_crew`.
 When that cannot inspect either, the activity fails with `inspection_crew_unavailable`,
 before a provider launches. The recorded draw names the filter and the crews it skipped.
+The failed step records `inspection_crew_unavailable` as its error code. A pilot that
+fails this way says nothing about its tasks, so they are not held and a later drain
+pilots them again.
 
 Trust in an inspection still comes from its result. Each result reports the `HEAD` and
 tree it observed in its checkout. The apply step refuses a result whose proof is missing

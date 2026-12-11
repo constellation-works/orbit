@@ -157,6 +157,9 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
             message: redact(&message),
         },
         OrbitError::InvalidInput(m) => OrbitError::InvalidInput(redact(&m)),
+        OrbitError::InspectionCrewUnavailable(m) => {
+            OrbitError::InspectionCrewUnavailable(redact(&m))
+        }
         OrbitError::UnknownWorkspaceSelector(mut unknown) => {
             unknown.selector = redact(&unknown.selector);
             if let Some(bound) = unknown.bound.as_mut() {

@@ -405,7 +405,12 @@ shipped default's declaration of the same name. Inspection draws keep only
 crews whose provider has a CLI runtime and whose executor declares the field
 [ORB-15792], passing to the next tier and then the default crew, and the
 frozen draw names the filter and the crews it skipped; with no such crew the
-activity fails with `inspection_crew_unavailable` before dispatch. An explicit
+activity fails with `inspection_crew_unavailable` before dispatch. That refusal
+is typed end to end (`OrbitError::InspectionCrewUnavailable`,
+`DispatchError::InspectionCrewUnavailable`,
+`StepFailureCode::InspectionCrewUnavailable`), so the failed step records the
+code and the pilot's failure classification reads it; a step recorded before
+the code existed is still read from its message. An explicit
 or run crew that still reaches dispatch with no declaration, a provider with
 no CLI runtime, or a profile other than `reviewer` fails before allocating the
 inspection checkout or starting a provider session with the non-retryable
