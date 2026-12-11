@@ -297,8 +297,14 @@ fn capabilities(set: &Value) -> String {
     if let Some(names) = list("env_pass") {
         parts.push(format!("env {names}"));
     }
-    if let Some(seconds) = set["timeout_seconds"].as_u64() {
+    if let Some(seconds) = set.get("timeout_seconds").and_then(Value::as_u64) {
         parts.push(format!("timeout {seconds}s"));
+    }
+    if let Some(max_files) = set.get("output_max_files").and_then(Value::as_u64) {
+        parts.push(format!("≤{max_files} outputs"));
+    }
+    if let Some(max_file_bytes) = set.get("output_max_file_bytes").and_then(Value::as_u64) {
+        parts.push(format!("≤{max_file_bytes} B/output"));
     }
     parts.push(format!("host role {}", text(&set["host_role"])));
     parts.join(" · ")
