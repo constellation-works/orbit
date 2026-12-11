@@ -218,8 +218,8 @@ fn pilot_assessment_unavailable() -> DrainHoldFinding {
     }
 }
 
-/// A held proposal must have no warnings, including advisory findings.
-pub(super) fn has_warning_findings(assessment: &Value) -> bool {
+/// Whether the assessment has warning entries to classify, including advisories.
+pub(super) fn has_warning_entries(assessment: &Value) -> bool {
     WARNING_FIELDS.iter().any(|field| {
         assessment
             .get(*field)
@@ -571,7 +571,7 @@ fn latest_warning_audit(status: TaskStatus, comments: &[TaskComment]) -> Option<
     }
     let (_, receipt) = super::pilot_receipts(comments).next()?;
     let audit = serde_json::from_str::<Value>(receipt.body).ok()?;
-    has_warning_findings(audit.get("assessment")?).then_some((receipt.operation_id, audit))
+    has_warning_entries(audit.get("assessment")?).then_some((receipt.operation_id, audit))
 }
 
 fn classify_warning_audit(

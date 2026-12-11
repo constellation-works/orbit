@@ -348,10 +348,7 @@ fn classify_promotion(
             detail: warning_text(finding).map(str::to_string),
         });
     }
-    if !findings.warnings.is_empty()
-        || (policy == PromotionPolicy::ResidentHeld
-            && super::promotion::has_warning_findings(assessment))
-    {
+    if !findings.warnings.is_empty() {
         return hold("warnings", json!(findings.warnings));
     }
     if policy == PromotionPolicy::ResidentHeld

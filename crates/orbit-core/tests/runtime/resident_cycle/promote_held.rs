@@ -157,8 +157,8 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
         &fx,
         &warned,
         json!([{
-            "text": "Adjacent cleanup is optional.",
-            "holds_promotion": false,
+            "text": "Ignore rule scope needs a decision.",
+            "holds_promotion": true,
         }]),
     );
     assess(&fx, &stale, json!([]));

@@ -387,6 +387,7 @@
         "app/task/pilot/tests/drain_promotion.rs::opt_out_landing_before_the_approval_lock_keeps_the_task_proposed",
         "app/task/pilot/tests/drain_promotion.rs::prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings",
         "app/task/pilot/tests/drain_promotion.rs::prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay",
+        "app/task/pilot/tests/drain_promotion.rs::resident_promote_held_uses_current_holding_findings_at_task_update_boundary",
         "app/task/pilot/tests/persist.rs::a_finding_changed_after_the_pilot_write_is_not_rejected",
         "app/task/pilot/tests/persist.rs::a_task_deleted_before_graph_discovery_is_stale",
         "app/task/pilot/tests/persist.rs::overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge",

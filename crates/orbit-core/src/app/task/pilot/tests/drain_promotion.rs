@@ -135,6 +135,178 @@ fn pilot_with_findings(
     race: Option<Hook>,
     findings: Value,
 ) -> Value {
+    pilot_with_findings_authority(workspace, task, pilot, race, Some(drain), findings)
+}
+
+/// Apply a current assessment without asking the drain to promote it.
+fn pilot_without_promotion(workspace: &Workspace, task: &Task, findings: Value) -> Value {
+    let runtime = &workspace.runtime;
+    let pilot = running(
+        runtime,
+        "task_pilot_pipeline",
+        json!({"task_ids": [task.id]}),
+    );
+    let applied = pilot_with_findings_authority(workspace, task, &pilot, None, None, findings);
+    runtime
+        .stores()
+        .jobs()
+        .finalize_job_run(&pilot, JobRunState::Success, Utc::now(), None)
+        .expect("finish pilot");
+    applied
+}
+
+fn task_with_unliftable_tool_requirement(runtime: &OrbitRuntime) -> Task {
+    let params: orbit_store::contract::TaskCreateParams = serde_json::from_value(json!({
+        "actor": "test",
+        "title": "Stored disallowed requirement",
+        "description": "Filed before the requirement was refused.",
+        "acceptance_criteria": ["The stored requirement is reported before dispatch."],
+        "dependencies": [],
+        "relations": [],
+        "tags": [],
+        "required_tools": ["orbit.auto_task:update"],
+        "plan": "Report the requirement.",
+        "execution_summary": "",
+        "context_files": ["file:README.md"],
+        "created_by": "test",
+        "status": TaskStatus::Proposed,
+        "priority": "medium",
+        "task_type": "chore",
+        "external_refs": [],
+        "comments": [],
+    }))
+    .expect("task create fixture");
+    use crate::app::task::TaskRecords;
+    runtime
+        .stores()
+        .task_records()
+        .create(params)
+        .expect("store a requirement filing would now refuse")
+}
+
+fn seed_implementation_activity(workspace: &Workspace) {
+    let activities = workspace.runtime.global_root().join("resources/activities");
+    std::fs::create_dir_all(&activities).expect("activity dir");
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/activities/agent_implement.yaml"),
+        activities.join("agent_implement.yaml"),
+    )
+    .expect("seed agent_implement");
+}
+
+fn resident_promotion_tool_host(
+    workspace: &Workspace,
+) -> std::sync::Arc<dyn orbit_tools::OrbitToolHost> {
+    use orbit_types::task::TaskArtifact;
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+
+    let runtime = &workspace.runtime;
+    let mandate = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: "resident promotion test mandate".into(),
+            tags: vec!["resident".into()],
+            ..Default::default()
+        },
+    )
+    .expect("assignment")
+    .id
+    .to_string();
+    let workspace_id = runtime.workspace_id().expect("workspace id");
+    let mandate_body = json!({
+        "schema": "resident.mandate/v1",
+        "goal": "Promote held proposals after a current pilot.",
+        "exit_criteria": ["A verified proposal is promoted."],
+        "workspaces": [workspace_id],
+        "watch": {"tasks": [], "tags": []},
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
+    });
+    task::update_task_as_human(
+        runtime,
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                mandate_body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .expect("mandate");
+    crate::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        "orbit.resident.grant",
+        json!({"task_id": mandate, "add": ["promote_held"], "workspaces": [workspace_id]}),
+        None,
+        None,
+        crate::adapter::command::ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        },
+    )
+    .expect("grant");
+
+    let jobs = orbit_runtime::JobRuns::shared(
+        runtime.sqlite_store().expect("store"),
+        workspace_id.clone(),
+    );
+    let orbit_store::contract::KeyedJobRunAdmission::Admitted(job_run) = jobs
+        .insert_automation_job_run(
+            "resident_cycle_pipeline",
+            json!({"task_ids": [mandate]}),
+            "resident-promotion-test",
+        )
+        .expect("cycle run")
+    else {
+        panic!("a fresh run key admits its run");
+    };
+    crate::app::resident::begin_resident_cycle(runtime, &job_run.run_id, chrono::Utc::now())
+        .expect("begin cycle");
+
+    let activity = orbit_tools::ActivityBinding {
+        job_run_id: job_run.run_id,
+        task_id: Some(mandate.clone()),
+    };
+    crate::adapter::tool_host::build_orbit_tool_host(
+        crate::Core::within_tool_entry(runtime.clone()),
+        Some(mandate),
+        crate::adapter::tool_host::ToolHostRun::InProcess(Some(activity)),
+        ToolSessionContext {
+            workspace_id: Some(workspace_id),
+            effective_capabilities: [McpCapability::Agent].into(),
+            ..Default::default()
+        },
+    )
+}
+
+fn resident_task_update(
+    tool_host: &dyn orbit_tools::OrbitToolHost,
+    task_id: &str,
+) -> Result<Value, orbit_common::OrbitError> {
+    use orbit_common::governance::task::TaskVerb;
+    use orbit_tools::OrbitBuiltinAction;
+
+    tool_host.execute(
+        OrbitBuiltinAction::Task(TaskVerb::Update),
+        json!({"id": task_id, "status": "backlog"}),
+        Some("codex".into()),
+        None,
+        None,
+    )
+}
+
+fn pilot_with_findings_authority(
+    workspace: &Workspace,
+    task: &Task,
+    pilot: &str,
+    race: Option<Hook>,
+    drain: Option<&str>,
+    findings: Value,
+) -> Value {
     let runtime = &workspace.runtime;
     let prepared = action(
         runtime,
@@ -157,21 +329,24 @@ fn pilot_with_findings(
         assessment[field] = value.clone();
     }
     let (revision, tree) = proof(&prepared);
+    let mut input = json!({
+        "run_id": pilot,
+        "workspace_path": workspace.repo,
+        "prepared": prepared,
+        "results": [{
+            "partition_index": 0, "observed_revision": revision, "observed_tree": tree,
+            "task_ids": [task.id], "tasks": [assessment],
+        }],
+    });
+    if let Some(drain) = drain {
+        input["promotion_authorized"] = json!(true);
+        input["drain_promotion"] = json!({"run_id": drain});
+    }
     approval_hook::set_before_lock(race);
     let applied = runtime.engine_host().run_deterministic(
         "apply_task_pilot_results",
         &json!({}),
-        &json!({
-            "run_id": pilot,
-            "workspace_path": workspace.repo,
-            "prepared": prepared,
-            "results": [{
-                "partition_index": 0, "observed_revision": revision, "observed_tree": tree,
-                "task_ids": [task.id], "tasks": [assessment],
-            }],
-            "promotion_authorized": true,
-            "drain_promotion": {"run_id": drain},
-        }),
+        &input,
         ToolContext::default(),
     );
     approval_hook::set_before_lock(None);
@@ -901,6 +1076,150 @@ fn contract_conflict_holds_promotion_and_advisory_matching_criterion_does_not() 
         TaskStatus::Backlog
     );
     assert_eq!(approvals(runtime, &task), 1);
+}
+
+#[test]
+fn resident_promote_held_uses_current_holding_findings_at_task_update_boundary() {
+    let workspace = workspace(None);
+    let runtime = &workspace.runtime;
+    let tool_host = resident_promotion_tool_host(&workspace);
+
+    let advisory = qualifying_task(runtime);
+    task::update_task(
+        runtime,
+        &advisory.id,
+        TaskUpdateParams {
+            tags: Some(vec![NO_AUTO_APPROVE_TAG.to_string()]),
+            ..Default::default()
+        },
+    )
+    .expect("mark proposal as held");
+    let applied = pilot_without_promotion(
+        &workspace,
+        &advisory,
+        json!({
+            "utility_warnings": [{
+                "text": "An optional check may be useful.",
+                "holds_promotion": false,
+            }],
+            "surface_warnings": [{
+                "text": "A related surface could be reviewed later.",
+                "holds_promotion": false,
+            }],
+        }),
+    );
+    assert_eq!(applied["status"], "succeeded", "{applied}");
+    let response = resident_task_update(tool_host.as_ref(), &advisory.id)
+        .expect("advisory-only assessment allows promote_held");
+    assert_eq!(response["status"], "backlog", "{response}");
+    assert_eq!(
+        task::get_task(runtime.stored(), &advisory.id)
+            .expect("task")
+            .status,
+        TaskStatus::Backlog
+    );
+
+    let cases = [
+        (
+            "holds_promotion",
+            json!({
+                "utility_warnings": [{
+                    "text": "This warning blocks promotion.",
+                    "holds_promotion": true,
+                }],
+            }),
+        ),
+        (
+            "contract_conflicts",
+            json!({
+                "contract_conflicts": [{
+                    "criterion": 1,
+                    "evidence": "The pinned contract contradicts the criterion.",
+                }],
+            }),
+        ),
+        (
+            "footprint_unresolved",
+            json!({
+                "confidence": "medium",
+                "evidence_gaps": ["contracts/required.md"],
+                "utility_warnings": [{
+                    "text": "The required source is unreadable.",
+                    "holds_promotion": true,
+                }],
+            }),
+        ),
+    ];
+
+    for (case, findings) in cases {
+        let held = qualifying_task(runtime);
+        task::update_task(
+            runtime,
+            &held.id,
+            TaskUpdateParams {
+                tags: Some(vec![NO_AUTO_APPROVE_TAG.to_string()]),
+                ..Default::default()
+            },
+        )
+        .expect("mark proposal as held");
+        let applied = pilot_without_promotion(&workspace, &held, findings);
+        assert_eq!(applied["status"], "succeeded", "{case}: {applied}");
+        let error = resident_task_update(tool_host.as_ref(), &held.id)
+            .expect_err("holding finding refuses promote_held");
+        assert!(
+            error
+                .to_string()
+                .contains("resident_held_promotion_refused"),
+            "{case}: {error}"
+        );
+        if case == "footprint_unresolved" {
+            assert!(error.to_string().contains(case), "{case}: {error}");
+        }
+        assert_eq!(
+            task::get_task(runtime.stored(), &held.id)
+                .expect("task")
+                .status,
+            TaskStatus::Proposed,
+            "{case} must remain proposed"
+        );
+    }
+
+    seed_implementation_activity(&workspace);
+    let validation_held = task_with_unliftable_tool_requirement(runtime);
+    task::update_task(
+        runtime,
+        &validation_held.id,
+        TaskUpdateParams {
+            tags: Some(vec![NO_AUTO_APPROVE_TAG.to_string()]),
+            ..Default::default()
+        },
+    )
+    .expect("mark validation-held proposal as held");
+    let applied = pilot_without_promotion(&workspace, &validation_held, json!({}));
+    assert_eq!(applied["status"], "succeeded", "{applied}");
+    let comments =
+        crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &validation_held.id)
+            .expect("pilot comments");
+    let warnings = crate::app::task::pilot::promotion::task_pilot_warnings(
+        TaskStatus::Proposed,
+        &comments,
+        &[],
+        &|_| false,
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.kind == "validation_tool_warnings"),
+        "{warnings:?}"
+    );
+    let error = resident_task_update(tool_host.as_ref(), &validation_held.id)
+        .expect_err("validation tool finding refuses promote_held");
+    assert!(
+        error
+            .to_string()
+            .contains("resident_held_promotion_refused"),
+        "validation_tool_warnings: {error}"
+    );
 }
 
 #[test]
