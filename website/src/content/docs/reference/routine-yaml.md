@@ -78,15 +78,17 @@ A state trigger watches for members of its `kind` (tasks, resident mandates or w
 | `branch` | Required. No leading `-` and no spaces. Init writes the registered base branch. |
 | `debounce_minutes` | Greater than 0. A member is due once it has stayed unchanged this long. |
 | `max_wait_minutes` | At least `debounce_minutes`. A member that keeps changing is due once it has waited this long. |
-| `max_items` | How many members are remembered, 1 through 50. |
-| `batch_size` | How many due members one run takes, 1 through `max_items`. Default 5. |
+| `max_items` | Candidates considered for admission per evaluation, 1 through 50. The oldest due members up to this count are considered; the rest wait for a later evaluation. |
+| `batch_size` | Members admitted to one attempt, 1 through `max_items`. Default 5, capped by `max_items`: with `max_items: 3`, an omitted value admits 3. |
 | `retries` | Extra attempts after one that closed without accepted evidence, 0 through 5. Each retry waits 5 minutes. `policy.retries.max` caps it. |
 | `deadline_minutes` | 1 through 1440. The retry budget ends this long after admission. |
+
+`max_items` does not limit memory. Each state routine keeps at most 1,000 distinct members in its working set (pending, assessed and withheld, each counted once) and at most 1,000 failed records. Those limits are fixed. At capacity, a member not yet in the set waits in the source until room opens, and members already in it keep updating.
 
 | `kind` | Required `target` | What it watches |
 |---|---|---|
 | `preparation_eligible` | `job:task_pilot_pipeline` | Proposed or backlog tasks that need a task-pilot assessment. |
-| `resident_due` | `job:resident_cycle_pipeline` | Resident mandates that are due. `batch_size` must be 1. |
+| `resident_due` | `job:resident_cycle_pipeline` | Resident mandates that are due. `batch_size` is optional; if set it must be 1, and omitted it admits one mandate per cycle. |
 | `decision_requested` | `job:decision_request_pipeline` (not shipped) | Tasks with an open decision request that has not been notified. |
 | `notice_standing` | `job:notice_standing_pipeline` (not shipped) | Warn notices that an operator did not post and that have stood for `decision_channel.notice_after`. One member per notice. |
 | `finding_unverified`, `pilot_warnings_held`, `block_escalated`, `execution_failed` | Retired | An old file still loads, and the routine is skipped as retired. |
