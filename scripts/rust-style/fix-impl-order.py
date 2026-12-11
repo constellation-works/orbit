@@ -263,15 +263,17 @@ def fix_file(path, dry_run):
     return True, left
 
 
-def resolve(operands, sources):
+def resolve(operands, sources, invoked_from):
+    """The repository paths of `operands`, each named relative to the directory the command ran in."""
     paths = []
     for operand in operands:
-        relative = os.path.relpath(os.path.abspath(operand), ROOT)
+        named = os.path.join(invoked_from, operand)
+        relative = os.path.relpath(named, ROOT)
         if relative.startswith(".."):
             return None, operand
-        if os.path.isfile(operand) and operand.endswith(".rs"):
+        if os.path.isfile(named) and operand.endswith(".rs"):
             paths.append(relative)
-        elif os.path.isdir(operand):
+        elif os.path.isdir(named):
             prefix = relative.rstrip("/") + "/" if relative != "." else ""
             paths.extend(path for path in sources if path.startswith(prefix))
         else:
@@ -286,9 +288,10 @@ def main():
     if any(arg.startswith("--") for arg in operands):
         print("fix-impl-order: the one option is --dry-run", file=sys.stderr)
         return 2
+    invoked_from = os.getcwd()
     os.chdir(ROOT)
     sources = tracked_sources()
-    paths, stray = resolve(operands, sources) if operands else (sources, None)
+    paths, stray = resolve(operands, sources, invoked_from) if operands else (sources, None)
     if stray is not None:
         print(f"fix-impl-order: not a Rust file or a directory in the repository: {stray}", file=sys.stderr)
         return 2
