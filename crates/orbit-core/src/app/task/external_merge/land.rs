@@ -614,6 +614,7 @@ fn required_checks_evidence(
     (blockers.failed_required_checks.is_empty()
         && blockers.pending_required_checks.is_empty()
         && blockers.unreported_required_checks.is_empty()
+        && blockers.inconclusive_required_checks.is_empty()
         && !blockers.passed_required_checks.is_empty())
     .then(|| {
         HeadObservedEvidence::new(
