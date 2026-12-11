@@ -1179,58 +1179,200 @@ jobs:
 
       - *workflow-ci
 
-      # A pattern downloads every matching artifact concurrently, one stream
-      # each, and verifies each artifact's digest. Of 285 first attempts in 22
-      # full-scope runs (2026-12-07), every one took 1.64-50.7 s (median 5.6,
-      # p90 14.2, p99 25.0; 8 over 20 s, 1 over 30 s) and ended within 0.2 s of
-      # the action's own "Download artifact has finished successfully" line;
-      # none needed attempt 2. The slowest kept all four streams alive, with
-      # parts ending at 9, 15, 41 and 51 s. A bound that cuts such a transfer
-      # is not a stall guard: every retry downloads the same bytes at the same
-      # speed and times out too, so all three attempts fail together. Each
-      # attempt therefore has two minutes, about twice that maximum, and a
-      # stalled one (run 44227650517 held one part for 647 s; run 44317809505
-      # sat 167 s after the success line) costs at most 120 s. The three
-      # attempts together wait at most 360 s, well inside the shard's 45
-      # minutes (docs/design-patterns/test_strategy.md). Retry failures and
-      # timeouts up to twice, using a fresh directory each time so extraction
-      # cannot pick up a part from a failed attempt. `digest-mismatch: error`
-      # is the action's rule that a part whose digest differs fails the
-      # attempt; it is pinned on every attempt, and the `digest-mismatch:
-      # error` line each log prints is that input echoed, not a mismatch.
-      - name: Download nextest archive
-        id: nextest-archive-download
+      # One download step per part, each artifact fetched by its exact name
+      # (`nextest-archive-N`, this run's upload; no `run-id`, token, pattern or
+      # artifact-id input can reach another run's artifact). Each part has up to
+      # three attempts. An attempt runs only if every earlier attempt of the
+      # same part failed, so a part that arrived and passed the action's digest
+      # check is never fetched again, and a retry downloads only what is still
+      # missing. Every attempt writes to its own directory, so bytes a timed-out
+      # or digest-failed attempt left behind sit where nothing reads them:
+      # "Gather verified nextest archive parts" takes a part only from the
+      # directory of an attempt whose outcome is `success`, which is the one
+      # the action finished after verifying the digest.
+      #
+      # Timing. Run 48707197536 (PR #14171) stalled different parts in each of
+      # three all-parts attempts although every part arrived within 6 s at least
+      # once, so the whole-archive retries failed together; six PRs between
+      # 2026-12-08 and 2026-12-11 lost a job that way. Earlier measurement (285
+      # first attempts in 22 full-scope runs, 2026-12-07): all four parts
+      # together took 1.64-50.7 s (median 5.6), and a stall can last minutes
+      # (run 44227650517 held a part 647 s). A part now streams alone, so each
+      # attempt keeps two minutes, as the whole archive had, and a stalled
+      # attempt costs at most 120 s of that one part. The twelve attempts add
+      # up to 24 minutes only if every attempt of every part hangs, well inside
+      # the shard's 45 minutes (docs/design-patterns/test_strategy.md); the
+      # job fails at the first part whose third attempt fails, before
+      # extraction. `digest-mismatch: error` is the action's rule that a part
+      # whose digest differs fails the attempt; it is pinned on every attempt,
+      # and the `digest-mismatch: error` line each log prints is that input
+      # echoed, not a mismatch.
+      - name: Download nextest archive part 1
+        id: nextest-part-1
         timeout-minutes: 2
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: nextest-archive-*
-          merge-multiple: true
+          name: nextest-archive-1
           digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-1
+          path: ${{ runner.temp }}/nextest-archive-parts/1-attempt-1
 
-      - name: Download nextest archive attempt 2
-        id: nextest-archive-download-2
-        if: ${{ steps.nextest-archive-download.outcome == 'failure' }}
+      - name: Download nextest archive part 1 attempt 2
+        id: nextest-part-1-attempt-2
+        if: ${{ steps.nextest-part-1.outcome == 'failure' }}
         timeout-minutes: 2
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: nextest-archive-*
-          merge-multiple: true
+          name: nextest-archive-1
           digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-2
+          path: ${{ runner.temp }}/nextest-archive-parts/1-attempt-2
 
-      - name: Download nextest archive attempt 3
-        id: nextest-archive-download-3
-        if: ${{ steps.nextest-archive-download.outcome == 'failure' && steps.nextest-archive-download-2.outcome == 'failure' }}
+      - name: Download nextest archive part 1 attempt 3
+        id: nextest-part-1-attempt-3
+        if: ${{ steps.nextest-part-1.outcome == 'failure' && steps.nextest-part-1-attempt-2.outcome == 'failure' }}
         timeout-minutes: 2
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: nextest-archive-*
-          merge-multiple: true
+          name: nextest-archive-1
           digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-3
+          path: ${{ runner.temp }}/nextest-archive-parts/1-attempt-3
+
+      - name: Download nextest archive part 2
+        id: nextest-part-2
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nextest-archive-2
+          digest-mismatch: error
+          path: ${{ runner.temp }}/nextest-archive-parts/2-attempt-1
+
+      - name: Download nextest archive part 2 attempt 2
+        id: nextest-part-2-attempt-2
+        if: ${{ steps.nextest-part-2.outcome == 'failure' }}
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nextest-archive-2
+          digest-mismatch: error
+          path: ${{ runner.temp }}/nextest-archive-parts/2-attempt-2
+
+      - name: Download nextest archive part 2 attempt 3
+        id: nextest-part-2-attempt-3
+        if: ${{ steps.nextest-part-2.outcome == 'failure' && steps.nextest-part-2-attempt-2.outcome == 'failure' }}
+        timeout-minutes: 2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nextest-archive-2
+          digest-mismatch: error
+          path: ${{ runner.temp }}/nextest-archive-parts/2-attempt-3
+
+      - name: Download nextest archive part 3
+        id: nextest-part-3
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nextest-archive-3
+          digest-mismatch: error
+          path: ${{ runner.temp }}/nextest-archive-parts/3-attempt-1
+
+      - name: Download nextest archive part 3 attempt 2
+        id: nextest-part-3-attempt-2
+        if: ${{ steps.nextest-part-3.outcome == 'failure' }}
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nextest-archive-3
+          digest-mismatch: error
+          path: ${{ runner.temp }}/nextest-archive-parts/3-attempt-2
+
+      - name: Download nextest archive part 3 attempt 3
+        id: nextest-part-3-attempt-3
+        if: ${{ steps.nextest-part-3.outcome == 'failure' && steps.nextest-part-3-attempt-2.outcome == 'failure' }}
+        timeout-minutes: 2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nextest-archive-3
+          digest-mismatch: error
+          path: ${{ runner.temp }}/nextest-archive-parts/3-attempt-3
+
+      - name: Download nextest archive part 4
+        id: nextest-part-4
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nextest-archive-4
+          digest-mismatch: error
+          path: ${{ runner.temp }}/nextest-archive-parts/4-attempt-1
+
+      - name: Download nextest archive part 4 attempt 2
+        id: nextest-part-4-attempt-2
+        if: ${{ steps.nextest-part-4.outcome == 'failure' }}
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nextest-archive-4
+          digest-mismatch: error
+          path: ${{ runner.temp }}/nextest-archive-parts/4-attempt-2
+
+      - name: Download nextest archive part 4 attempt 3
+        id: nextest-part-4-attempt-3
+        if: ${{ steps.nextest-part-4.outcome == 'failure' && steps.nextest-part-4-attempt-2.outcome == 'failure' }}
+        timeout-minutes: 2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nextest-archive-4
+          digest-mismatch: error
+          path: ${{ runner.temp }}/nextest-archive-parts/4-attempt-3
+
+      # Collect each part from the attempt that verified it into one directory
+      # for extraction. A part with no successful attempt stops the job here (the
+      # last attempt of each part already failed it), so nothing extracts or runs
+      # on a partial archive. A part is moved, not copied: a directory holds it
+      # once, and a leftover from a failed attempt stays unread.
+      - name: Gather verified nextest archive parts
+        env:
+          NEXTEST_PART_1_DIR: >-
+            ${{ steps.nextest-part-1-attempt-3.outcome == 'success' && steps.nextest-part-1-attempt-3.outputs.download-path
+                || steps.nextest-part-1-attempt-2.outcome == 'success' && steps.nextest-part-1-attempt-2.outputs.download-path
+                || steps.nextest-part-1.outcome == 'success' && steps.nextest-part-1.outputs.download-path
+                || '' }}
+          NEXTEST_PART_2_DIR: >-
+            ${{ steps.nextest-part-2-attempt-3.outcome == 'success' && steps.nextest-part-2-attempt-3.outputs.download-path
+                || steps.nextest-part-2-attempt-2.outcome == 'success' && steps.nextest-part-2-attempt-2.outputs.download-path
+                || steps.nextest-part-2.outcome == 'success' && steps.nextest-part-2.outputs.download-path
+                || '' }}
+          NEXTEST_PART_3_DIR: >-
+            ${{ steps.nextest-part-3-attempt-3.outcome == 'success' && steps.nextest-part-3-attempt-3.outputs.download-path
+                || steps.nextest-part-3-attempt-2.outcome == 'success' && steps.nextest-part-3-attempt-2.outputs.download-path
+                || steps.nextest-part-3.outcome == 'success' && steps.nextest-part-3.outputs.download-path
+                || '' }}
+          NEXTEST_PART_4_DIR: >-
+            ${{ steps.nextest-part-4-attempt-3.outcome == 'success' && steps.nextest-part-4-attempt-3.outputs.download-path
+                || steps.nextest-part-4-attempt-2.outcome == 'success' && steps.nextest-part-4-attempt-2.outputs.download-path
+                || steps.nextest-part-4.outcome == 'success' && steps.nextest-part-4.outputs.download-path
+                || '' }}
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/nextest-archive"
+          mkdir "$dest"
+          for ((part = 1; part <= NEXTEST_ARCHIVE_PARTS; part++)); do
+            variable="NEXTEST_PART_${part}_DIR"
+            directory="${!variable:-}"
+            file="nextest-transfer.tar.zst.$part"
+            if [[ -z "$directory" || ! -f "$directory/$file" ]]; then
+              echo "nextest archive part $part has no verified download" >&2
+              exit 1
+            fi
+            mv "$directory/$file" "$dest/$file"
+          done
+          ls -l "$dest"
 
       # [ORB-28514] The toolchain finished installing while the checkout and the
       # archive download ran. Everything below that needs `cargo` follows this
@@ -1332,9 +1474,9 @@ jobs:
           key: orbit-tool-uv-${{ runner.os }}-linux-x86_64-${{ env.UV_VERSION }}-${{ env.UV_LINUX_SHA256 }}
       - *bubblewrap-probe
 
-      # An unsuccessful last attempt fails the job before extraction. The
-      # action reports download-path after it verifies the downloaded parts.
-      # Native nextest decoders cap their history below the transfer window.
+      # The gather step above fails the job before this one unless it holds
+      # every part, each verified by the attempt that downloaded it. Native
+      # nextest decoders cap their history below the transfer window.
       # [ORB-24987] Decode every part in order (a missing or truncated part
       # fails) and extract the tar stream once, under this checkout's target/,
       # instead of re-encoding it for nextest and having nextest decode and
@@ -1342,12 +1484,7 @@ jobs:
       # Only regular files and directories under target/ pass tarfile's
       # `data` filter.
       - name: Extract nextest archive
-        env:
-          NEXTEST_ARCHIVE_DIR: >-
-            ${{ steps.nextest-archive-download-3.outputs.download-path
-                || steps.nextest-archive-download-2.outputs.download-path
-                || steps.nextest-archive-download.outputs.download-path }}
-        run: python3 .orbit/tmp/workflow-ci/scripts/ci/ci-repack-nextest.py extract "${NEXTEST_ARCHIVE_DIR:?Missing nextest archive download path}/nextest-transfer.tar.zst" "$PWD" --parts "$NEXTEST_ARCHIVE_PARTS"
+        run: python3 .orbit/tmp/workflow-ci/scripts/ci/ci-repack-nextest.py extract "$RUNNER_TEMP/nextest-archive/nextest-transfer.tar.zst" "$PWD" --parts "$NEXTEST_ARCHIVE_PARTS"
 
       # The archive extracts to target/ under this checkout, the path the test
       # build compiled against, so `env!("CARGO_BIN_EXE_orbit")` and fixture

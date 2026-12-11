@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Execute PR-state and CI cache workflow controls offline."""
 
+import copy
 import http.server
 import json
 import os
@@ -950,19 +951,37 @@ class NextestShardWorkflowTests(unittest.TestCase):
                 self.assertFalse(released_early, "start released uploads before the proof acquired its lock")
 
     @staticmethod
-    def resolve_download_path(expression, download_outputs):
-        """Evaluate `${{ a || b }}` over download-path outputs: the first nonempty output wins."""
-        assert expression.startswith("${{") and expression.endswith("}}"), expression
-        terms = [term.strip() for term in expression[3:-2].split("||")]
-        return next((download_outputs[term] for term in terms if download_outputs.get(term)), "")
+    def resolve_gathered_directory(expression, step_results):
+        """Evaluate a gather step's `${{ a.outcome == 'success' && a.outputs.download-path || ... || '' }}`.
 
-    def run_step(self, job, name, expected_status=0, *, download_outputs=None):
+        `step_results` maps a step id to `(outcome, download-path)`. A term counts only when
+        every `outcome == 'success'` condition holds and its output is nonempty; the first
+        such term wins, and a step the fixture does not list has not run.
+        """
+        assert expression.startswith("${{") and expression.endswith("}}"), expression
+        for term in (term.strip() for term in expression[3:-2].split("||")):
+            if term == "''":
+                return ""
+            *conditions, output = (operand.strip() for operand in term.split("&&"))
+            holds = True
+            for condition in conditions:
+                match = re.fullmatch(r"steps\.([\w-]+)\.outcome == '(\w+)'", condition)
+                assert match, f"unsupported condition {condition!r}"
+                holds = holds and step_results.get(match.group(1), ("skipped", ""))[0] == match.group(2)
+            match = re.fullmatch(r"steps\.([\w-]+)\.outputs\.download-path", output)
+            assert match, f"unsupported operand {output!r}"
+            path = step_results.get(match.group(1), ("skipped", ""))[1]
+            if holds and path:
+                return path
+        return ""
+
+    def run_step(self, job, name, expected_status=0, *, step_results=None):
         step = next(step for step in job["steps"] if step.get("name") == name)
         self.calls.write_text("")
         env = dict(PATH=f"{self.root / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(self.root),
                    SHARD_FIXTURE_EXIT=str(expected_status),
                    **self.document["env"], **job.get("env", {}))
-        env.update({key: self.resolve_download_path(value, download_outputs or {})
+        env.update({key: self.resolve_gathered_directory(value, step_results or {})
                     if "outputs.download-path" in str(value) else value
                     for key, value in step.get("env", {}).items()})
         cwd = self.root / step.get("working-directory", ".")
@@ -1003,31 +1022,201 @@ class NextestShardWorkflowTests(unittest.TestCase):
         self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
         return [json.loads(line) for line in self.calls.read_text().splitlines()]
 
-    def test_extraction_reads_the_download_attempt_that_succeeded(self):
-        # Each attempt downloads into its own directory, and extraction must read
-        # the one that passed. Run 44227650517 held a shard in one unbounded download.
-        job = self.document["jobs"]["test-1"]
-        attempts = ["nextest-archive-download", "nextest-archive-download-2", "nextest-archive-download-3"]
-        extract = next(step for step in job["steps"] if step.get("name") == "Extract nextest archive")
-        self.assertEqual(
-            [term.strip() for term in extract["env"]["NEXTEST_ARCHIVE_DIR"][3:-2].split("||")],
-            [f"steps.{step_id}.outputs.download-path" for step_id in reversed(attempts)],
-            "extraction must prefer the latest attempt; a later attempt runs only after an earlier one failed")
-        for succeeded, step_id in enumerate(attempts, 1):
-            with self.subTest(attempt=succeeded):
-                directory = self.root / f"attempt-{succeeded}"
-                [extract_call] = self.run_step(
-                    job, "Extract nextest archive",
-                    download_outputs={f"steps.{step_id}.outputs.download-path": str(directory)})
-                self.assertEqual(Path(extract_call[2]).parent, directory)
+    ARCHIVE_PARTS = 4
 
-    def test_extraction_uses_fallback_when_later_output_is_empty(self):
-        directory = self.root / "fallback"
-        [extract] = self.run_step(
-            self.document["jobs"]["test-1"], "Extract nextest archive",
-            download_outputs={"steps.nextest-archive-download-3.outputs.download-path": "",
-                              "steps.nextest-archive-download-2.outputs.download-path": str(directory)})
-        self.assertEqual(Path(extract[2]).parent, directory)
+    def part_attempt_ids(self, part):
+        return [f"nextest-part-{part}", f"nextest-part-{part}-attempt-2", f"nextest-part-{part}-attempt-3"]
+
+    def check_archive_download(self, job, job_timeout=None):
+        """Assert the retry shape of a test job's archive download; the variants test feeds it mutations."""
+        steps = job["steps"]
+        names = [step.get("name") for step in steps]
+        uploaded = {step["with"]["name"] for other in self.document["jobs"].values() for step in other["steps"]
+                    if step.get("uses", "").startswith("actions/upload-artifact@")
+                    and str(step["with"]["name"]).startswith("nextest-archive-")}
+        self.assertEqual(len(uploaded), self.ARCHIVE_PARTS)
+        downloads = [step for step in steps if str(step.get("uses", "")).startswith("actions/download-artifact@")]
+        expected_names = [f"Download nextest archive part {part}" + ("" if attempt == 1 else f" attempt {attempt}")
+                          for part in range(1, self.ARCHIVE_PARTS + 1) for attempt in (1, 2, 3)]
+        self.assertEqual([step.get("name") for step in downloads], expected_names,
+                         "one step per part and attempt; a retry fetches only its own part")
+        self.assertEqual({step["uses"] for step in downloads}, {downloads[0]["uses"]})
+        self.assertEqual(len({step["with"]["path"] for step in downloads}), len(downloads),
+                         "every attempt writes its own directory, so a failed attempt's bytes are never reused")
+        for part in range(1, self.ARCHIVE_PARTS + 1):
+            ids = self.part_attempt_ids(part)
+            attempts = downloads[(part - 1) * 3:part * 3]
+            self.assertEqual([step.get("id") for step in attempts], ids)
+            for number, step in enumerate(attempts, 1):
+                self.assertEqual(
+                    set(step["with"]), {"name", "digest-mismatch", "path"},
+                    "a download names only its own part: no pattern, run-id, token or artifact ids")
+                self.assertEqual(step["with"]["name"], f"nextest-archive-{part}")
+                self.assertIn(step["with"]["name"], uploaded)
+                self.assertEqual(step["with"]["digest-mismatch"], "error",
+                                 "an attempt must fail, not accept, a part whose digest differs")
+                self.assertTrue(step["with"]["path"].startswith("${{ runner.temp }}/"))
+                self.assertGreaterEqual(
+                    step.get("timeout-minutes", 0), 2,
+                    "the slowest of 285 first attempts took 50.7 s; a one-minute bound failed "
+                    "all three attempts of a slow transfer (F2026-12-127)")
+                if number == 1:
+                    self.assertNotIn("if", step, "the first attempt always runs")
+                else:
+                    earlier = " && ".join(f"steps.{earlier_id}.outcome == 'failure'" for earlier_id in ids[:number - 1])
+                    self.assertEqual(step.get("if"), "${{ " + earlier + " }}",
+                                     "a retry runs only when every earlier attempt of its part failed")
+                if number < 3:
+                    self.assertIs(step.get("continue-on-error"), True)
+                else:
+                    self.assertNotIn(
+                        "continue-on-error", step,
+                        "a part still missing after its last attempt must fail the job before extraction")
+        self.assertEqual({step["with"]["name"] for step in downloads}, uploaded,
+                         "every shard downloads every part and nothing else")
+        self.assertLess(
+            sum(step["timeout-minutes"] for step in downloads),
+            job_timeout if job_timeout is not None else job["timeout-minutes"],
+            "the download attempts must fit the shard's job timeout, or the job timeout cancels "
+            "a stalled shard before its last attempt fails the gate")
+        # Extraction reads only the gathered directory, filled from verified attempts.
+        gather_name = "Gather verified nextest archive parts"
+        self.assertEqual(names.count(gather_name), 1)
+        gather = steps[names.index(gather_name)]
+        self.assertLess(names.index(downloads[-1]["name"]), names.index(gather_name))
+        self.assertLess(names.index(gather_name), names.index("Extract nextest archive"))
+        self.assertLess(names.index("Extract nextest archive"), names.index("Run nextest shard"))
+        self.assertEqual(set(gather["env"]),
+                         {f"NEXTEST_PART_{part}_DIR" for part in range(1, self.ARCHIVE_PARTS + 1)})
+        for part in range(1, self.ARCHIVE_PARTS + 1):
+            terms = [term.strip() for term in gather["env"][f"NEXTEST_PART_{part}_DIR"][3:-2].split("||")]
+            self.assertEqual(terms.pop(), "''")
+            used = []
+            for term in terms:
+                match = re.fullmatch(r"steps\.([\w-]+)\.outcome == 'success' && steps\.([\w-]+)\.outputs\.download-path", term)
+                self.assertTrue(match, f"part {part} takes a directory only from a successful attempt: {term}")
+                self.assertEqual(match.group(1), match.group(2))
+                used.append(match.group(1))
+            self.assertEqual(sorted(used), sorted(self.part_attempt_ids(part)),
+                             f"part {part} comes from one of its own attempts")
+        for name in (gather_name, "Extract nextest archive", "Run nextest shard"):
+            step = steps[names.index(name)]
+            self.assertIsNone(re.search(r"always\(\)|failure\(\)|cancelled\(\)", str(step.get("if", ""))),
+                              f"{name} must not run after a failed gather or download")
+        self.assertIn('"$RUNNER_TEMP/nextest-archive/nextest-transfer.tar.zst"',
+                      steps[names.index("Extract nextest archive")]["run"])
+
+    def gather_results(self, outcomes):
+        """Step results for a gather run. `outcomes` maps a part to its attempts' outcomes, in order;
+        every attempt gets a directory, and a `success` one holds the whole part while another
+        leaves partial bytes."""
+        results = {}
+        for part, attempts in outcomes.items():
+            for attempt, (step_id, outcome) in enumerate(zip(self.part_attempt_ids(part), attempts), 1):
+                directory = self.root / f"download-{part}-{attempt}"
+                directory.mkdir()
+                (directory / f"nextest-transfer.tar.zst.{part}").write_text(
+                    f"part {part} attempt {attempt}" if outcome == "success" else "partial")
+                results[step_id] = (outcome, str(directory) if outcome == "success" else "")
+        return results
+
+    def test_a_retry_downloads_only_the_parts_still_missing_and_gathers_the_verified_ones(self):
+        for job_id in ("test-1", "test-partition-11"):
+            with self.subTest(job=job_id):
+                self.check_archive_download(self.document["jobs"][job_id])
+
+    def test_gather_collects_each_part_from_the_attempt_that_verified_it(self):
+        job = self.document["jobs"]["test-1"]
+        # Run 48707197536: different parts stall in different attempts. A timed-out
+        # attempt (failure) leaves partial bytes that must never be gathered.
+        results = self.gather_results({1: ["failure", "success"], 2: ["success"],
+                                       3: ["failure", "failure", "success"], 4: ["success"]})
+        self.run_step(job, "Gather verified nextest archive parts", step_results=results)
+        gathered = self.root / "nextest-archive"
+        self.assertEqual({path.name: path.read_text() for path in gathered.iterdir()},
+                         {"nextest-transfer.tar.zst.1": "part 1 attempt 2",
+                          "nextest-transfer.tar.zst.2": "part 2 attempt 1",
+                          "nextest-transfer.tar.zst.3": "part 3 attempt 3",
+                          "nextest-transfer.tar.zst.4": "part 4 attempt 1"})
+        [extract] = self.run_step(job, "Extract nextest archive")
+        self.assertEqual(extract[2:], [str(gathered / "nextest-transfer.tar.zst"), str(self.root),
+                                       "--parts", str(self.ARCHIVE_PARTS)])
+
+    def test_gather_refuses_a_part_no_attempt_verified(self):
+        job = self.document["jobs"]["test-1"]
+        for missing, outcomes in ((2, ["failure", "failure", "failure"]), (4, ["failure", "skipped"])):
+            with self.subTest(part=missing):
+                results = self.gather_results({
+                    **{part: ["success"] for part in range(1, self.ARCHIVE_PARTS + 1) if part != missing},
+                    missing: outcomes})
+                self.run_step(job, "Gather verified nextest archive parts", expected_status=1,
+                              step_results=results)
+                shutil.rmtree(self.root / "nextest-archive")
+                for directory in self.root.glob("download-*"):
+                    shutil.rmtree(directory)
+
+    def test_the_archive_check_rejects_a_retry_that_downloads_every_part_again(self):
+        job = self.document["jobs"]["test-1"]
+        self.check_archive_download(job)
+
+        def mutate(change):
+            variant = copy.deepcopy(job)
+            change(variant["steps"])
+            return variant
+
+        def by_name(steps, name):
+            return next(step for step in steps if step.get("name") == name)
+
+        def whole_archive_retry(steps):
+            # The shipped shape before this change: a retry fetches every part into one directory.
+            for step in steps:
+                if str(step.get("name", "")).endswith(("attempt 2", "attempt 3")):
+                    step["with"] = {"pattern": "nextest-archive-*", "merge-multiple": True,
+                                    "digest-mismatch": "error",
+                                    "path": "${{ runner.temp }}/nextest-archive-2"}
+
+        def no_digest(steps):
+            del by_name(steps, "Download nextest archive part 3 attempt 2")["with"]["digest-mismatch"]
+
+        def last_attempt_continues(steps):
+            by_name(steps, "Download nextest archive part 4 attempt 3")["continue-on-error"] = True
+
+        def retry_discards_verified_part(steps):
+            del by_name(steps, "Download nextest archive part 2 attempt 2")["if"]
+
+        def retry_reuses_directory(steps):
+            by_name(steps, "Download nextest archive part 1 attempt 2")["with"]["path"] = \
+                by_name(steps, "Download nextest archive part 1")["with"]["path"]
+
+        def gather_ignores_outcome(steps):
+            gather = by_name(steps, "Gather verified nextest archive parts")
+            gather["env"] = {key: value.replace(".outcome == 'success' && ", "").replace(
+                "steps.nextest-part-1-attempt-2.outputs.download-path", "steps.nextest-part-1.outputs.download-path")
+                for key, value in gather["env"].items()}
+
+        def gather_missing(steps):
+            steps.remove(by_name(steps, "Gather verified nextest archive parts"))
+
+        def extraction_after_failure(steps):
+            by_name(steps, "Extract nextest archive")["if"] = "${{ always() }}"
+
+        def other_run(steps):
+            by_name(steps, "Download nextest archive part 1")["with"]["run-id"] = "${{ github.run_id }}"
+
+        def unknown_artifact(steps):
+            by_name(steps, "Download nextest archive part 2")["with"]["name"] = "nextest-archive-other"
+
+        def forever(steps):
+            for step in steps:
+                if str(step.get("name", "")).startswith("Download nextest archive part 1"):
+                    step["timeout-minutes"] = 45
+
+        for change in (whole_archive_retry, no_digest, last_attempt_continues, retry_discards_verified_part,
+                       retry_reuses_directory, gather_ignores_outcome, gather_missing,
+                       extraction_after_failure, other_run, unknown_artifact, forever):
+            with self.subTest(variant=change.__name__):
+                with self.assertRaises(AssertionError):
+                    self.check_archive_download(mutate(change))
 
     def test_shard_jobs_partition_once_each_and_the_check_job_awaits_all_of_them(self):
         shards = int(self.document["env"]["NEXTEST_SHARDS"])
@@ -1049,74 +1238,22 @@ class NextestShardWorkflowTests(unittest.TestCase):
         [pack] = self.run_step(jobs["test-build"], "Pack nextest archive for transfer")
         self.assertEqual(pack[1], "pack")
         self.assertEqual(pack[4:], ["--parts", str(parts)])
-        names = set()
         for k, name in enumerate(uploads, 1):
             upload_step = next(step for step in jobs["test-build"]["steps"] if step.get("name") == name)
             self.assertEqual(upload_step["with"]["path"].replace("${{ runner.temp }}", str(self.root)),
                              f"{pack[3]}.{k}")
-            names.add(upload_step["with"]["name"])
         partitions = {}
         for job_id, job in shard_jobs.items():
             with self.subTest(job=job_id):
                 self.assertNotIn("strategy", job, "Orbit's rerun certification needs literal shard jobs")
                 self.assertEqual(job["steps"], shard_jobs["test-1"]["steps"], "every shard runs the same steps")
                 [nextest] = self.run_step(job, "Run nextest shard")
-                download_directory = self.root / "verified-download"
-                [extract] = self.run_step(
-                    job, "Extract nextest archive",
-                    download_outputs={"steps.nextest-archive-download.outputs.download-path": str(download_directory)})
+                [extract] = self.run_step(job, "Extract nextest archive")
                 self.assertEqual(extract[:2], [pack[0], "extract"])
-                self.assertEqual(extract[2:], [str(download_directory / Path(pack[3]).name),
+                self.assertEqual(extract[2:], [str(self.root / "nextest-archive" / Path(pack[3]).name),
                                                str(self.root), "--parts", str(parts)])
-                downloads = [step for step in job["steps"]
-                             if str(step.get("name", "")).startswith("Download nextest archive")]
-                self.assertEqual(
-                    [step["name"] for step in downloads],
-                    ["Download nextest archive",
-                     "Download nextest archive attempt 2",
-                     "Download nextest archive attempt 3"],
-                    "run 42657013708 failed GetSignedArtifactURL with ECONNRESET and had no retry")
-                uploaded = {step["with"]["name"] for other in jobs.values() for step in other["steps"]
-                            if step.get("uses", "").startswith("actions/upload-artifact@")}
-                download_paths = {download["with"]["path"] for download in downloads}
-                self.assertEqual(len(download_paths), len(downloads),
-                                 "extraction cannot reuse parts from a timed-out download")
-                for download in downloads:
-                    self.assertTrue(download["with"]["merge-multiple"])
-                    self.assertTrue(download["with"]["path"].startswith("${{ runner.temp }}/"))
-                    self.assertGreater(
-                        download.get("timeout-minutes", 0), 0,
-                        "run 44227650517 held the required Check job in a single unbounded download")
-                    self.assertTrue(str(download.get("uses", "")).startswith("actions/download-artifact@"))
-                    self.assertEqual(
-                        {name for name in uploaded if fnmatch.fnmatchcase(name, download["with"]["pattern"])},
-                        names, "every shard downloads every part and nothing else")
-                self.assertLess(
-                    sum(download["timeout-minutes"] for download in downloads), job["timeout-minutes"],
-                    "the download attempts must fit the shard's job timeout, or the job timeout cancels "
-                    "a stalled shard before its last attempt fails the gate")
-                self.assertEqual({step["uses"] for step in downloads}, {downloads[0]["uses"]})
-                for download in downloads:
-                    self.assertEqual(
-                        download["with"].get("digest-mismatch"), "error",
-                        "an attempt must fail, not accept, a part whose digest differs")
-                    self.assertGreaterEqual(
-                        download["timeout-minutes"], 2,
-                        "the slowest of 285 first attempts took 50.7 s; a one-minute bound failed "
-                        "all three attempts of a slow transfer (F2026-12-127)")
-                self.assertLessEqual(
-                    sum(download["timeout-minutes"] for download in downloads), 6,
-                    "the step comment states at most 360 s of total archive wait")
-                self.assertIs(downloads[0].get("continue-on-error"), True)
-                self.assertIs(downloads[1].get("continue-on-error"), True)
-                self.assertNotIn(
-                    "continue-on-error", downloads[2],
-                    "the last download attempt must fail the job so nextest does not run without the archive")
-                self.assertEqual(downloads[0].get("id"), "nextest-archive-download")
-                self.assertEqual(downloads[1].get("id"), "nextest-archive-download-2")
-                self.assertIn("steps.nextest-archive-download.outcome == 'failure'", downloads[1]["if"])
-                self.assertIn("steps.nextest-archive-download.outcome == 'failure'", downloads[2]["if"])
-                self.assertIn("steps.nextest-archive-download-2.outcome == 'failure'", downloads[2]["if"])
+                self.assertEqual(parts, self.ARCHIVE_PARTS)
+                self.check_archive_download(job)
                 # Orbit's emission proof admits one sibling need only behind
                 # the same full scope gate, with the sibling needing exactly
                 # the gate jobs; the deployed engine refuses any other shape.
@@ -1145,7 +1282,7 @@ class NextestShardWorkflowTests(unittest.TestCase):
                              "GITHUB_REPOSITORY": "fixture/repository", "GITHUB_RUN_ID": "7"})
                     self.assertEqual((completed.returncode, completed.stdout, completed.stderr),
                                      (status, "", stderr))
-                self.assertLess(step_names.index("Download nextest archive attempt 3"),
+                self.assertLess(step_names.index("Gather verified nextest archive parts"),
                                 step_names.index("Extract nextest archive"))
                 # nextest runs the tests the extraction wrote, from its metadata.
                 self.assertNotIn("--archive-file", nextest)
@@ -1195,7 +1332,7 @@ class NextestShardWorkflowTests(unittest.TestCase):
             start = names.index("Start the pinned toolchain install")
             finish = names.index("Finish the pinned toolchain install")
             self.assertEqual(start, 1, "the install starts right after the build gate")
-            for overlapped in ("Download nextest archive", "Download nextest archive attempt 3"):
+            for overlapped in ("Download nextest archive part 1", "Download nextest archive part 4 attempt 3"):
                 self.assertLess(start, names.index(overlapped))
                 self.assertLess(names.index(overlapped), finish)
             for needs_cargo in ("Install cargo-nextest", "Extract nextest archive", "Run nextest shard",
@@ -1268,9 +1405,7 @@ class NextestShardWorkflowTests(unittest.TestCase):
                           ("test-1", "Extract nextest archive"),
                           ("test-1", "Run nextest shard")):
             with self.subTest(step=step):
-                self.run_step(self.document["jobs"][job], step, expected_status=7,
-                              download_outputs={"steps.nextest-archive-download.outputs.download-path":
-                                                str(self.root / "verified-download")})
+                self.run_step(self.document["jobs"][job], step, expected_status=7)
 
     def test_an_affected_crates_archive_passes_empty_partitions_and_gates_only_orbit_exec(self):
         jobs = self.document["jobs"]
