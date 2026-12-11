@@ -9,6 +9,10 @@ use crate::output::common::payload::Block;
 
 pub(super) fn render(outcome: Outcome) -> CommandOut {
     let value = outcome.into_answer()?;
+    render_value(value)
+}
+
+pub(crate) fn render_value(value: Value) -> CommandOut {
     let rendered = show_blocks(&value);
     Ok(Payload::blocks(value, rendered).into())
 }

@@ -53,9 +53,13 @@ fn raise_acts(fx: &Fixture, holder: &str, acts: Value) -> Result<Value, OrbitErr
     )
 }
 
-/// The operator's `orbit decision answer <id> 1`, as the command line sends it.
-fn approve(fx: &Fixture, request_id: &str) -> Result<DecisionRequest, OrbitError> {
-    let fields = json!({"id": request_id, "answer": "1"})
+/// The operator's `orbit decision answer <id> <answer>`, as the command line sends it.
+fn answer_as_operator(
+    fx: &Fixture,
+    request_id: &str,
+    answer: &str,
+) -> Result<DecisionRequest, OrbitError> {
+    let fields = json!({"id": request_id, "answer": answer})
         .as_object()
         .unwrap()
         .clone();
@@ -65,6 +69,11 @@ fn approve(fx: &Fixture, request_id: &str) -> Result<DecisionRequest, OrbitError
     )
     .and_then(|outcome| outcome.into_decision_request())
     .map(|request| *request)
+}
+
+/// The operator's `orbit decision answer <id> 1`, as the command line sends it.
+fn approve(fx: &Fixture, request_id: &str) -> Result<DecisionRequest, OrbitError> {
+    answer_as_operator(fx, request_id, "1")
 }
 
 /// A dashboard press on option 1, from a session that holds the operator
@@ -494,6 +503,196 @@ fn a_cached_pending_act_reads_unknown_once_its_writer_is_gone() {
     assert_eq!(row_state(), DecisionActState::Unknown);
 }
 
+fn a_no_task_single_option_raise_files_holder_adds_leave_it_deduplicates_and_completes() {
+    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    let fx = Fixture::new();
+    let target = fx.task("Design part to withdraw", "sol");
+
+    // Single option carrying an `orbit` act and no `task_id`: Orbit adds
+    // "Leave it" beside it and files an `act-request` human-crew holder related
+    // to the target task.
+    let single_option_raise = |question: &str| {
+        json!({
+            "question": question,
+            "options": [
+                {
+                    "label": LABEL,
+                    "consequence": "The design is withdrawn.",
+                    "acts": [rejects(&target)],
+                }
+            ],
+        })
+    };
+    let raised = fx
+        .raise("claude", single_option_raise("Withdraw the design task?"))
+        .unwrap();
+    assert_eq!(raised["gate"], "act_request", "{raised}");
+    assert_eq!(raised["deduplicated"], false, "{raised}");
+    assert_eq!(raised["recommended"], "1", "{raised}");
+    let answers = raised["answers"].as_array().unwrap();
+    assert_eq!(answers.len(), 2, "{raised}");
+    assert_eq!(answers[0]["label"], LABEL);
+    assert_eq!(answers[1]["label"], "Leave it");
+    assert_eq!(answers[1]["consequence"], "Nothing changes.");
+    assert_eq!(answers[1]["risk_tier"], "routine");
+    assert!(
+        answers[1]["acts"]
+            .as_array()
+            .is_none_or(|acts| acts.is_empty()),
+        "{raised}"
+    );
+
+    let holder_id = raised["task_id"].as_str().unwrap().to_string();
+    let holder = task::get_task(fx.runtime.stored(), &holder_id).unwrap();
+    assert_eq!(holder.crew.as_deref(), Some("dk"));
+    assert_eq!(holder.status, TaskStatus::Backlog);
+    assert!(holder.tags.iter().any(|tag| tag == "act-request"));
+    assert!(holder.relations.iter().any(|rel| {
+        rel.relation_type == orbit_types::task::TaskRelationType::RelatedTo && rel.target == target
+    }));
+
+    // Same acts from the same filer return the open request without filing a second holder.
+    let task_count_before = task::list_task_metadata(fx.runtime.stored()).unwrap().len();
+    let duplicate = fx
+        .raise("claude", single_option_raise("Should we withdraw it now?"))
+        .unwrap();
+    assert_eq!(duplicate["deduplicated"], true, "{duplicate}");
+    assert_eq!(duplicate["id"], raised["id"]);
+    assert_eq!(duplicate["task_id"], raised["task_id"]);
+    assert_eq!(
+        task::list_task_metadata(fx.runtime.stored()).unwrap().len(),
+        task_count_before
+    );
+
+    // A different filer raising the same acts gets its own open request and holder.
+    let other_filer = fx
+        .raise("codex", single_option_raise("Withdraw the design task?"))
+        .unwrap();
+    assert_eq!(other_filer["deduplicated"], false, "{other_filer}");
+    assert_ne!(other_filer["id"], raised["id"]);
+    let other_holder_id = other_filer["task_id"].as_str().unwrap().to_string();
+    assert_ne!(other_holder_id, holder_id);
+
+    // Pressing "Leave it" (answer 2) on the second filer's request runs nothing
+    // and completes its holder.
+    answer_as_operator(&fx, other_filer["id"].as_str().unwrap(), "2").unwrap();
+    assert_eq!(status(&fx, &target), TaskStatus::Backlog);
+    assert_eq!(status(&fx, &other_holder_id), TaskStatus::Done);
+
+    // Pressing option 1 on the first request runs the act and completes the auto-filed holder.
+    let answered = press(&fx, raised["id"].as_str().unwrap(), true).unwrap();
+    assert_eq!(answered.state, DecisionRequestState::Answered);
+    assert_eq!(status(&fx, &target), TaskStatus::Rejected);
+    assert_eq!(status(&fx, &holder_id), TaskStatus::Done);
+}
+
+fn unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises() {
+    use orbit_core::adapter::command::{
+        ToolEntryPoint, execute_tool_command_dispatch_with_session_context,
+    };
+    use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
+    use orbit_engine::RunLifecycle;
+    use orbit_types::task::{DECISION_SUPERSEDED_EVENT, TaskHistoryEntry};
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+
+    let _clean_env = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied()
+            .chain(["CLAUDECODE", "CODEX_CI", "ANTIGRAVITY_CLI"]),
+    );
+    let fx = Fixture::new();
+    let targets: Vec<String> = (0..7)
+        .map(|index| fx.task(&format!("Target {index}"), "sol"))
+        .collect();
+
+    let call_with_session = |session_id: &str, model: Option<&str>, target_id: &str| {
+        let mut session_context = ToolSessionContext {
+            origin_session_id: Some(session_id.to_string()),
+            ..ToolSessionContext::default()
+        };
+        session_context
+            .effective_capabilities
+            .insert(McpCapability::Agent);
+        let mut input = json!({
+            "action": "raise",
+            "question": format!("Reject {target_id}?"),
+            "options": [
+                {
+                    "label": LABEL,
+                    "consequence": "Task is rejected.",
+                    "acts": [rejects(target_id)],
+                }
+            ],
+        });
+        if let Some(model) = model {
+            input["model"] = json!(model);
+        }
+        execute_tool_command_dispatch_with_session_context(
+            &fx.runtime,
+            "orbit.decision",
+            input,
+            None,
+            model.map(str::to_string),
+            ToolEntryPoint::Mcp,
+            session_context,
+        )
+        .map(|outcome| outcome.value)
+    };
+
+    // An unidentified MCP session (no client family, no model) resolves to
+    // `unknown` and is refused.
+    let anon_err = call_with_session("mcp-anon", None, &targets[0]).unwrap_err();
+    assert!(
+        anon_err.to_string().contains("identified filer"),
+        "{anon_err}"
+    );
+
+    // One MCP session cannot exceed 5 open requests even across distinct `model` claims.
+    let models = ["claude", "codex", "gemini", "grok", "muse"];
+    let mut first_holder_id = String::new();
+    let mut first_request_id = String::new();
+    for (index, model) in models.iter().enumerate() {
+        let raised = call_with_session("mcp-session-a", Some(model), &targets[index]).unwrap();
+        if index == 0 {
+            first_holder_id = raised["task_id"].as_str().unwrap().to_string();
+            first_request_id = raised["id"].as_str().unwrap().to_string();
+        }
+    }
+    let task_count_at_cap = task::list_task_metadata(fx.runtime.stored()).unwrap().len();
+    let session_capped = call_with_session("mcp-session-a", Some("muse"), &targets[5]).unwrap_err();
+    assert!(
+        session_capped.to_string().contains("MCP session"),
+        "{session_capped}"
+    );
+    assert_eq!(
+        task::list_task_metadata(fx.runtime.stored()).unwrap().len(),
+        task_count_at_cap,
+        "a session-capped raise must not leave an orphan holder task"
+    );
+
+    // Another MCP session has its own session cap.
+    let other_session = call_with_session("mcp-session-b", Some("muse"), &targets[5]).unwrap();
+    assert_eq!(other_session["deduplicated"], false);
+
+    // Superseding an auto-filed holder's request causes the next raise to archive that holder
+    // and free the session slot.
+    let supersede = TaskHistoryEntry::new(chrono::Utc::now(), "system", DECISION_SUPERSEDED_EVENT)
+        .with_note(Some(first_request_id));
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &first_holder_id,
+            TaskAutomationUpdate {
+                append_history: vec![supersede],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let reopened = call_with_session("mcp-session-a", Some("claude"), &targets[6]).unwrap();
+    assert_eq!(reopened["deduplicated"], false);
+    assert_eq!(status(&fx, &first_holder_id), TaskStatus::Archived);
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     four_approved_acts_run_in_order_and_complete_the_holder,
@@ -502,6 +701,8 @@ crate::scenario_table!(
     a_dashboard_press_approves_only_with_the_operator_session,
     a_raise_refuses_an_act_that_cannot_run_as_written,
     a_raise_rejects_hidden_transport_and_invalid_task_inputs,
+    a_no_task_single_option_raise_files_holder_adds_leave_it_deduplicates_and_completes,
+    unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises,
 );
 
 #[cfg(unix)]

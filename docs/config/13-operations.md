@@ -1,14 +1,14 @@
 ---
 type: context
-summary: "Operational settings and fixed limits: store retention, worktree reclamation, CI retries, residents, consensus lists, failing-job warnings, fleet notices, the GitHub run-log cache and the security alert sweep."
+summary: "Operational settings and fixed limits: store retention, worktree reclamation, operator acts, CI retries, residents, consensus lists, failing-job warnings, fleet notices, the GitHub run-log cache and the security alert sweep."
 created_date: 2026-12-10
-reader: "an operator configuring housekeeping, residents, consensus or CI retries, or checking fixed operational limits"
+reader: "an operator configuring housekeeping, operator acts, residents, consensus or CI retries, or checking fixed operational limits"
 question: "what operational settings can I change, and what limits are fixed?"
 ---
 
 # Operational settings and limits
 
-This page lists the operational settings you can change in `config.toml` and the fixed limits Orbit enforces for housekeeping, failing-job warnings, fleet notices, the GitHub run-log cache, the security alert sweep and resident consensus.
+This page lists the operational settings you can change in `config.toml` and the fixed limits Orbit enforces for housekeeping, operator acts, failing-job warnings, fleet notices, the GitHub run-log cache, the security alert sweep and resident consensus.
 
 A *workspace* is a repository registered with Orbit. A *crew* is a named provider and model; see [Crews and crew selection](06-crews.md). *Admission* is when a drain (`orbit run auto`) or `orbit run ship` takes a task and starts a run. A *routine* or *auto-task* is scheduled work Orbit starts for you.
 
@@ -18,6 +18,7 @@ A *resident* is a long-running agent mandate that oversees a workspace in schedu
 
 - [Configure store retention](#configure-store-retention)
 - [Reclaim worktrees and set task IDs, seeding and decision notices](#reclaim-worktrees-and-set-task-ids-seeding-and-decision-notices)
+- [Configure operator acts](#configure-operator-acts)
 - [Retry CI infrastructure failures and auto-archive sweep tasks](#retry-ci-infrastructure-failures-and-auto-archive-sweep-tasks)
 - [Configure resident seats and default rights](#configure-resident-seats-and-default-rights)
 - [Control resident actions with consensus lists](#control-resident-actions-with-consensus-lists)
@@ -137,6 +138,25 @@ See [worktree reclamation](../runbooks/RB-24-worktree-reclaim.md).
 
 - Full seeding rules and preset behavior are under [Choose which shipped defaults a workspace seeds](14-extensions.md#choose-which-shipped-defaults-a-workspace-seeds).
 - `decision_channel.notice_after` accepts a duration from `1m` to `30d` (such as `60m`), or `"off"` to observe none.
+
+## Configure operator acts
+
+The `[acts]` section configures host-level settings for operator act requests (`act_request` decisions whose options carry `orbit` or `script` acts).
+
+```toml
+[acts]
+host_workspace = "ws_01abc..."
+```
+
+| Key | Default | Allowed | What it sets |
+|---|---|---|---|
+| `acts.host_workspace` | unset | Owned workspace name or `ws_*` ID | Workspace this machine owns that holds act requests about the machine itself or raised from a replica checkout |
+
+- `[acts]` is read from the host's global `~/.orbit/config.toml` only. A workspace `config.toml` that sets `[acts]` is refused at load, and `orbit config set` requires `--global` (`orbit config set --global acts.host_workspace <workspace>`).
+- An act request targeting a task lives in that task's workspace on the host that owns it, and an act request raised inside an owned workspace lives there.
+- A raise with no task and no owned workspace — such as an unbound MCP session raising a host-level act, a raise from a replica checkout, or a call naming `host` without `workspace` or a target task — lives in `acts.host_workspace`.
+- Without `acts.host_workspace`, a raise that needs it is refused, naming `acts.host_workspace`. Setting it to a missing workspace or a replica checkout this machine does not own is also refused.
+- Every `[acts]` key sits on the resident configuration floor: a resident agent's write is refused.
 
 ## Retry CI infrastructure failures and auto-archive sweep tasks
 
@@ -322,8 +342,8 @@ A tool selector is an operation ID plus optional `name=value` pairs matched agai
 
 Some calls stay `operator_only` no matter what `[consensus]` lists say:
 
-- **Consensus-table floor:** granting or widening resident rights, a configuration write to a `consensus` key, and answering a `resident_authority` decision request. A selector placing any of these on a weaker list loads with a warning, repeated by `orbit consensus show`.
-- **Resident config floor:** when a resident calls `orbit.config.set`, Orbit always refuses writes to `consensus.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*`, and credential keys (`execution.env.login_auth` or any key with a segment containing `token`, `secret`, `credential`, `password` or `api_key`), whatever its rights or lists say.
+- **Consensus-table floor:** granting or widening resident rights, a configuration write to an `acts` or `consensus` key, and answering a `resident_authority` decision request. A selector placing any of these on a weaker list loads with a warning, repeated by `orbit consensus show`.
+- **Resident config floor:** when a resident calls `orbit.config.set`, Orbit always refuses writes to `acts.*`, `consensus.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*`, and credential keys (`execution.env.login_auth` or any key with a segment containing `token`, `secret`, `credential`, `password` or `api_key`), whatever its rights or lists say.
 
 ### Inspect consensus and name a leader
 

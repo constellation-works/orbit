@@ -18,7 +18,10 @@ use std::sync::Arc;
 use super::config::{Destination, MachineQualifiedSelector};
 use super::descriptor::WorkspaceDescriptor;
 use super::probe::{DestinationProbe, DestinationSnapshot, RoutedSession};
-use super::task_route::id_only_task_target;
+use super::task_route::{
+    decision_raise_has_proposed_acts, decision_raise_requested_host, decision_raise_task_targets,
+    id_only_task_target, is_decision_raise_call,
+};
 
 /// Federated discovery stays session-unbound and is answered by the mux.
 ///
@@ -496,6 +499,197 @@ impl FederatedMcpHost {
         session.call_tool(name, input, session_context)
     }
 
+    /// Resolve a `host` name or `machine_id` against configured destinations.
+    fn resolve_named_destination(&self, requested_host: &str) -> Result<&Destination, OrbitError> {
+        let wanted = requested_host.trim();
+        let settings = self.attention_fanout();
+        let live_names = settings
+            .host_registry_root
+            .as_ref()
+            .and_then(|root| orbit_registry::hosts::load_host_registry(root).ok());
+        let matches_destination = |destination: &Destination| -> bool {
+            if destination.machine_id.eq_ignore_ascii_case(wanted)
+                || destination
+                    .machine_name_display()
+                    .eq_ignore_ascii_case(wanted)
+            {
+                return true;
+            }
+            if settings
+                .host_names
+                .get(&destination.machine_id)
+                .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
+            {
+                return true;
+            }
+            if let Some(registry) = &live_names {
+                if destination.is_local()
+                    && registry
+                        .local()
+                        .is_some_and(|local| local.name.eq_ignore_ascii_case(wanted))
+                {
+                    return true;
+                }
+                if registry.hosts().entries().iter().any(|entry| {
+                    entry.machine_id == destination.machine_id
+                        && entry.name.eq_ignore_ascii_case(wanted)
+                }) {
+                    return true;
+                }
+            }
+            false
+        };
+        self.destinations
+            .iter()
+            .find(|destination| matches_destination(destination))
+            .ok_or_else(|| {
+                OrbitError::host_registry(
+                    HostRegistryCode::UnknownHost,
+                    format!("'{wanted}' is not a registered host; run `orbit host list`"),
+                )
+            })
+    }
+
+    /// Route `orbit.decision.raise` when called without an explicit `workspace`
+    /// selector, or validate `host` when combined with `workspace`.
+    fn route_decision_raise_call(
+        &self,
+        name: &str,
+        input: Value,
+        session_context: ToolSessionContext,
+    ) -> Option<Result<Value, OrbitError>> {
+        if !is_decision_raise_call(name, &input) || session_context.worker_invocation.is_some() {
+            return None;
+        }
+        let explicit_workspace = match input.get("workspace") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(selector)) if selector.trim().is_empty() => None,
+            Some(Value::String(selector)) => Some(selector.trim()),
+            Some(_) => return None,
+        };
+        let requested_host = decision_raise_requested_host(&input);
+        if let Some(selector) = explicit_workspace {
+            if let Some(host) = requested_host {
+                let target_dest = match self.resolve_named_destination(host) {
+                    Ok(destination) => destination,
+                    Err(error) => return Some(Err(error)),
+                };
+                if let Ok(parsed) = MachineQualifiedSelector::from_str(selector)
+                    && parsed.machine_id() != target_dest.machine_id
+                {
+                    return Some(Err(OrbitError::InvalidInput(format!(
+                        "`workspace` '{selector}' belongs to machine '{}', which does not match \
+                         `host` '{host}' ('{}')",
+                        parsed.machine_id(),
+                        target_dest.machine_id
+                    ))));
+                }
+            }
+            return None;
+        }
+
+        let targets = decision_raise_task_targets(&input);
+        if !targets.is_empty()
+            && let Some(table) = self.task_prefixes.as_ref()
+        {
+            let resolve_machine = |task_id: &str| -> Result<Option<String>, OrbitError> {
+                match table.route(task_id) {
+                    TaskPrefixRoute::Local => Ok(self
+                        .destinations
+                        .iter()
+                        .find(|destination| destination.is_local())
+                        .map(|destination| destination.machine_id.clone())),
+                    TaskPrefixRoute::Host(entry) => Ok(Some(entry.machine_id)),
+                    TaskPrefixRoute::Unregistered { prefix } => {
+                        Err(unknown_task_prefix(task_id, &prefix))
+                    }
+                }
+            };
+            let primary_machine = match resolve_machine(&targets[0]) {
+                Ok(machine) => machine,
+                Err(error) => return Some(Err(error)),
+            };
+            for other in &targets[1..] {
+                match resolve_machine(other) {
+                    Ok(other_machine) if other_machine != primary_machine => {
+                        return Some(Err(OrbitError::InvalidInput(format!(
+                            "an act request runs on one host, and its tasks span '{}' ({}) and \
+                             '{}' ({other})",
+                            primary_machine.as_deref().unwrap_or("local"),
+                            targets[0],
+                            other_machine.as_deref().unwrap_or("local"),
+                        ))));
+                    }
+                    Ok(_) => {}
+                    Err(error) => return Some(Err(error)),
+                }
+            }
+            if let Some(host) = requested_host {
+                let target_dest = match self.resolve_named_destination(host) {
+                    Ok(destination) => destination,
+                    Err(error) => return Some(Err(error)),
+                };
+                if primary_machine.as_deref() != Some(target_dest.machine_id.as_str()) {
+                    return Some(Err(OrbitError::InvalidInput(format!(
+                        "task {} is held by machine '{}', not `host` '{host}' ('{}')",
+                        targets[0],
+                        primary_machine.as_deref().unwrap_or("local"),
+                        target_dest.machine_id
+                    ))));
+                }
+            }
+            return Some(self.route_task_call(name, &targets[0], input, session_context));
+        }
+
+        if let Some(host) = requested_host {
+            let destination = match self.resolve_named_destination(host) {
+                Ok(destination) => destination,
+                Err(error) => return Some(Err(error)),
+            };
+            let mut session =
+                match self.open_task_route(destination, name, &input, &session_context) {
+                    Ok(session) => session,
+                    Err(error) => return Some(Err(error)),
+                };
+            tracing::info!(
+                machine_id = %destination.machine_id,
+                host,
+                tool = name,
+                "federated mux delivering decision raise by host"
+            );
+            return Some(session.call_tool(name, input, session_context));
+        }
+
+        if session_context
+            .workspace
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|selector| !selector.is_empty())
+        {
+            return None;
+        }
+        if !decision_raise_has_proposed_acts(&input) {
+            return Some(Err(OrbitError::InvalidInput(
+                "`task_id` is required when raising a decision without `acts`".into(),
+            )));
+        }
+        let Some(local) = self
+            .destinations
+            .iter()
+            .find(|destination| destination.is_local())
+        else {
+            return Some(Err(OrbitError::InvalidInput(
+                "this mux has no local destination to run the call on; pass `host` or `workspace`"
+                    .into(),
+            )));
+        };
+        let mut session = match self.open_task_route(local, name, &input, &session_context) {
+            Ok(session) => session,
+            Err(error) => return Some(Err(error)),
+        };
+        Some(session.call_tool(name, input, session_context))
+    }
+
     /// Open and classify the route for an id-only call: identity, then the
     /// destination's own surface.
     fn open_task_route(
@@ -593,6 +787,11 @@ impl crate::McpHost for FederatedMcpHost {
             .map(str::to_string)
         {
             return self.route_task_call(name, &task_id, input, session_context);
+        }
+        if let Some(raised) =
+            self.route_decision_raise_call(name, input.clone(), session_context.clone())
+        {
+            return raised;
         }
         // The named fan-out read. `host`, `all`, and a workspace — including a
         // host-qualified selector — read every in-scope destination. Only a

@@ -516,6 +516,9 @@ impl ServerMcpHost {
         let explicit = call_workspace_selector(input)?;
         let operation = tool_operation_name(name, input);
         let operation_routed = tool_family(name).is_none() || operation != name;
+        if operation_routed && federated::is_decision_raise_call(name, input) {
+            return self.decision_raise_workspace_selection(explicit, input, context);
+        }
         if explicit.is_none() && operation_routed && federated::is_id_routed_tool(operation) {
             let task_id = orbit_common::governance::task::resolve_task_id_alias(input)?;
             // A v1 server does not relay [ORB-14449]: an id another
@@ -566,6 +569,110 @@ impl ServerMcpHost {
         Err(self.workspace_required(name))
     }
 
+    /// Workspace resolution for `orbit.decision.raise`: validates any explicit
+    /// `host`, routes task-targeted raises by task owner, and routes non-task
+    /// act raises that name `host`, run in an unbound session, or run from a
+    /// replica binding to `acts.host_workspace`.
+    fn decision_raise_workspace_selection(
+        &self,
+        explicit: Option<&str>,
+        input: &Value,
+        context: &ToolSessionContext,
+    ) -> Result<ResolvedWorkspaceSelection, OrbitError> {
+        let requested_host = federated::decision_raise_requested_host(input);
+        if let Some(host) = requested_host {
+            let registry = orbit_registry::hosts::load_host_registry(&self.global_root)?;
+            match registry.resolve(host) {
+                Ok(orbit_registry::hosts::ResolvedHost::Local(_)) => {}
+                Ok(orbit_registry::hosts::ResolvedHost::Entry(holder)) => {
+                    return Err(OrbitError::host_registry(
+                        orbit_common::HostRegistryCode::TaskPrefixRemote,
+                        format!(
+                            "host '{}' ({}) is another registered host. This MCP server does not \
+                             relay: use the federated server (`orbit mcp serve --mode federated`), \
+                             or pass a `workspace` selector that host lists",
+                            holder.name, holder.machine_id
+                        ),
+                    ));
+                }
+                Err(error) => {
+                    if !host.eq_ignore_ascii_case(&self.process_machine_id)
+                        && !host.eq_ignore_ascii_case(&self.process_machine_name)
+                    {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        if let Some(selector) = explicit {
+            return RegisteredRuntimeFactory::resolve_workspace_selector(
+                &self.global_root,
+                selector,
+            )
+            .map_err(|error| {
+                if error.unknown_workspace_selector_details().is_some()
+                    && let Some(bound) = Self::workspace_selector(None, context)
+                    && let Ok(workspace) = RegisteredRuntimeFactory::resolve_workspace_selector(
+                        &self.global_root,
+                        bound,
+                    )
+                {
+                    return error.with_bound_workspace(
+                        workspace.workspace.name,
+                        BoundWorkspaceRemedy::OmitSelector,
+                    );
+                }
+                error
+            });
+        }
+        let targets = federated::decision_raise_task_targets(input);
+        if !targets.is_empty() {
+            for task_id in &targets {
+                if let Some(holder) =
+                    orbit_cmd::hosts::remote_task_holder(&self.global_root, task_id)?
+                {
+                    return Err(orbit_cmd::hosts::task_prefix_remote(task_id, &holder));
+                }
+            }
+            match self.task_owners.resolve(&self.global_root, &targets[0]) {
+                Ok(selected) => return Ok(selected),
+                Err(error)
+                    if matches!(error, OrbitError::NotFound { .. })
+                        && Self::workspace_selector(None, context).is_some() =>
+                {
+                    if let Some(bound) = Self::workspace_selector(None, context) {
+                        return RegisteredRuntimeFactory::resolve_workspace_selector(
+                            &self.global_root,
+                            bound,
+                        );
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if !federated::decision_raise_has_proposed_acts(input) {
+            if let Some(bound) = Self::workspace_selector(None, context) {
+                return RegisteredRuntimeFactory::resolve_workspace_selector(
+                    &self.global_root,
+                    bound,
+                );
+            }
+            return Err(OrbitError::InvalidInput(
+                "`task_id` is required when raising a decision without `acts`".into(),
+            ));
+        }
+        if requested_host.is_none()
+            && let Some(bound) = Self::workspace_selector(None, context)
+        {
+            let selected =
+                RegisteredRuntimeFactory::resolve_workspace_selector(&self.global_root, bound)?;
+            if orbit_cmd::hosts::checkout_owned_by_local_host(&self.global_root, &selected)? {
+                return Ok(selected);
+            }
+        }
+        orbit_cmd::hosts::resolve_acts_host_workspace(&self.env, &self.global_root)
+    }
+
     /// A workspace-optional tool called with no selector at all: the
     /// answering host reads every workspace homed on it, which the caller
     /// of [`Self::call_workspace_tool`] requests by stamping `all: true`.
@@ -577,7 +684,8 @@ impl ServerMcpHost {
         context: &ToolSessionContext,
         definition: Option<&McpToolDefinition>,
     ) -> bool {
-        context.worker_invocation.is_none()
+        matches!(name, "orbit.notice.list" | "orbit.attention")
+            && context.worker_invocation.is_none()
             && call_workspace_selector(input)
                 .ok()
                 .flatten()

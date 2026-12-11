@@ -72,3 +72,78 @@ pub fn id_only_task_target<'a>(name: &str, input: &'a Value) -> Option<&'a str> 
     }
     task_id_alias_str(input)
 }
+
+/// Whether `(name, input)` resolves to `orbit.decision.raise`.
+pub fn is_decision_raise_call(name: &str, input: &Value) -> bool {
+    resolved_operation_name(name, input) == Some("orbit.decision.raise")
+}
+
+/// Non-empty `host` requested on `orbit.decision.raise`, if any.
+pub fn decision_raise_requested_host(input: &Value) -> Option<&str> {
+    input
+        .get("host")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+}
+
+/// Whether any option in `orbit.decision.raise` carries at least one act.
+pub fn decision_raise_has_proposed_acts(input: &Value) -> bool {
+    input
+        .get("options")
+        .and_then(Value::as_array)
+        .is_some_and(|options| {
+            options.iter().any(|option| {
+                option
+                    .get("acts")
+                    .and_then(Value::as_array)
+                    .is_some_and(|acts| !acts.is_empty())
+            })
+        })
+}
+
+/// Distinct task IDs addressed by an `orbit.decision.raise` call: its own
+/// `task_id` first, followed by any task IDs named in `orbit` acts whose tool
+/// routes by task ID.
+pub fn decision_raise_task_targets(input: &Value) -> Vec<String> {
+    let mut targets = Vec::new();
+    let mut push = |candidate: &str| {
+        let trimmed = candidate.trim();
+        if !trimmed.is_empty() && !targets.iter().any(|existing| existing == trimmed) {
+            targets.push(trimmed.to_string());
+        }
+    };
+    if let Some(task_id) = input.get("task_id").and_then(Value::as_str) {
+        push(task_id);
+    }
+    if let Some(options) = input.get("options").and_then(Value::as_array) {
+        for option in options {
+            let Some(acts) = option.get("acts").and_then(Value::as_array) else {
+                continue;
+            };
+            for act in acts {
+                if act.get("kind").and_then(Value::as_str).map(str::trim) != Some("orbit") {
+                    continue;
+                }
+                let Some(tool) = act
+                    .get("tool")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|tool| !tool.is_empty())
+                else {
+                    continue;
+                };
+                let Some(act_input) = act.get("input").filter(|value| value.is_object()) else {
+                    continue;
+                };
+                let operation = tool_operation_name(tool, act_input);
+                if is_id_routed_tool(operation)
+                    && let Some(id) = task_id_alias_str(act_input)
+                {
+                    push(id);
+                }
+            }
+        }
+    }
+    targets
+}
