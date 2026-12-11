@@ -12,6 +12,31 @@ pub(super) use validation_repair::ValidationEvidence;
 /// handoff preserves by pushing the reviewer's commit.
 const LANDING_SETTLE: &str = "landing_review_gate_settle";
 
+/// The decision `candidate_validate` records when the workspace requires no
+/// command: nothing ran, so it is never a pass.
+const SKIPPED_NO_REQUIRED_COMMANDS: &str = "skipped_no_required_commands";
+
+/// The publication a settled reviewer correction must bind, and whether the
+/// workspace's required validation names any command it would owe.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ReviewBinding<'b> {
+    pub(super) branch: &'b str,
+    pub(super) base: &'b str,
+    pub(super) owes_validation: bool,
+}
+
+impl<'b> ReviewBinding<'b> {
+    /// Bind `branch` and `base` under `required`, the validation commands this
+    /// host's reviewer revalidation would run now.
+    pub(super) fn new(branch: &'b str, base: &'b str, required: &[String]) -> Self {
+        Self {
+            branch,
+            base,
+            owes_validation: !required.is_empty(),
+        }
+    }
+}
+
 /// Preserved non-accept before-landing reviewer commit `R` on a durable
 /// candidate ref (`refs/orbit/candidates/<task>/<run>`), leaving `origin`
 /// PR branch and PR head at `published`.
@@ -126,16 +151,20 @@ fn correction_definition(job: &JobV2, landing: bool) -> Result<(), OrbitError> {
 
 /// A host settlement authorizes an advancing reviewer head only after the host
 /// validated that exact head and attributed its changes to the implementation.
+///
+/// [ORB-35393] A workspace that requires no command validates nothing: its
+/// revalidation records `skipped_no_required_commands`, which is accepted
+/// only through [`unvalidated_correction`].
 pub(super) fn reviewed_head<'a>(
     job: &JobV2,
     state: &'a PipelineState,
     checkpoint: &impl Fn(&str, &str) -> Result<&'a Value, OrbitError>,
     landing: bool,
     implementation: &'a str,
-    identity: (&str, &str),
+    binding: ReviewBinding<'_>,
     repo: &std::path::Path,
 ) -> Result<&'a str, OrbitError> {
-    let (branch, base) = identity;
+    let ReviewBinding { branch, base, .. } = binding;
     let (_, validate_id, _) = review_steps(landing);
     let Some(reviewed) =
         settled_correction(state, checkpoint, landing, implementation, base, repo)?
@@ -148,6 +177,19 @@ pub(super) fn reviewed_head<'a>(
             "reviewer validation evidence for expected published head {reviewed} could not be authenticated ({error}); {next}"
         ))
     })?;
+    let decision = validation.get("decision").and_then(Value::as_str);
+    if validation.get("phase").and_then(Value::as_str) == Some("validate")
+        && decision == Some(SKIPPED_NO_REQUIRED_COMMANDS)
+    {
+        unvalidated_correction(validation, binding, (implementation, reviewed), repo)
+            .map_err(|what| {
+                refuse(format!(
+                    "reviewer validation ran no command and {what}; expected published head {reviewed}; {next}"
+                ))
+            })?;
+        correction_definition(job, landing)?;
+        return Ok(reviewed);
+    }
     let tested = validation.get("tested_head").and_then(Value::as_str);
     let tested_description = match tested {
         Some(head) if observation::is_exact_sha(head) => head,
@@ -155,7 +197,7 @@ pub(super) fn reviewed_head<'a>(
     };
     if validation.get("phase").and_then(Value::as_str) != Some("validate")
         || !matches!(
-            validation.get("decision").and_then(Value::as_str),
+            decision,
             Some("passed" | "passed_with_known_red" | "passed_with_flaky_tests")
         )
         || tested != Some(reviewed)
@@ -167,6 +209,98 @@ pub(super) fn reviewed_head<'a>(
     }
     correction_definition(job, landing)?;
     Ok(reviewed)
+}
+
+/// The paths `descendant` changes from `ancestor`, without rename detection,
+/// as `git diff --name-only --no-renames` names them. Read by object id, so no
+/// worktree, index or replacement ref takes part.
+fn changed_paths(
+    repo: &std::path::Path,
+    ancestor: &str,
+    descendant: &str,
+) -> Result<BTreeSet<String>, git2::Error> {
+    let repo = git2::Repository::open(repo)?;
+    let tree = |sha: &str| {
+        git2::Oid::from_str(sha)
+            .and_then(|oid| repo.find_commit(oid))
+            .and_then(|commit| commit.tree())
+    };
+    let diff = repo.diff_tree_to_tree(Some(&tree(ancestor)?), Some(&tree(descendant)?), None)?;
+    Ok(diff
+        .deltas()
+        .filter_map(|delta| delta.new_file().path().or(delta.old_file().path()))
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect())
+}
+
+/// [ORB-35393] Accept a reviewer revalidation that ran no command only where
+/// none was owed and the host's own records bind it to the settled correction:
+///
+/// - the workspace's current required validation is empty, and the checkpoint
+///   ran and referenced no command, so no pass is claimed;
+/// - its `owned_paths`, the attribution the host made from the settled
+///   implementation to the head it observed, are exactly the paths
+///   `implementation..reviewed` changes in this repository;
+/// - a recorded `tested_head`, `branch` and `base_sha` name the reviewed head,
+///   the publication branch and the synchronized base, and a recorded head
+///   names its branch.
+///
+/// Output from before the skip recorded its head (the historical shape)
+/// carries neither `tested_head` nor `branch`. Its head and branch identities
+/// rest on the settlement, which this caller has authenticated, and on the
+/// publication checkpoint and pull request, which the caller binds next.
+/// Returns what disagrees.
+fn unvalidated_correction(
+    validation: &Value,
+    binding: ReviewBinding<'_>,
+    (implementation, reviewed): (&str, &str),
+    repo: &std::path::Path,
+) -> Result<(), String> {
+    if binding.owes_validation {
+        return Err(
+            "the workspace now requires validation commands, which never ran on this head"
+                .to_string(),
+        );
+    }
+    if validation.get("commands") != Some(&json!([]))
+        || validation.get("validation") != Some(&json!([]))
+    {
+        return Err("its command record is not empty".to_string());
+    }
+    let recorded = |key: &str| validation.get(key).filter(|value| !value.is_null());
+    match (recorded("tested_head"), recorded("branch")) {
+        (None, None) => {}
+        (Some(head), Some(branch)) => {
+            if head.as_str() != Some(reviewed) || branch.as_str() != Some(binding.branch) {
+                return Err(
+                    "its observed head or branch is not the reviewed publication".to_string(),
+                );
+            }
+        }
+        _ => return Err("it records a head without its branch".to_string()),
+    }
+    if recorded("base_sha").is_some_and(|base| base.as_str() != Some(binding.base)) {
+        return Err("its base is not the synchronized base".to_string());
+    }
+    let owned = validation
+        .get("owned_paths")
+        .and_then(Value::as_array)
+        .map(|paths| {
+            paths
+                .iter()
+                .map(|path| path.as_str().map(str::to_string))
+                .collect::<Option<BTreeSet<_>>>()
+        })
+        .ok_or_else(|| "it records no reviewer path attribution".to_string())?
+        .ok_or_else(|| "its reviewer path attribution is malformed".to_string())?;
+    let changed = changed_paths(repo, implementation, reviewed)
+        .map_err(|error| format!("the correction's changed paths are unreadable ({error})"))?;
+    if changed.is_empty() || owned != changed {
+        return Err(
+            "its reviewer path attribution is not the settled correction's change".to_string(),
+        );
+    }
+    Ok(())
 }
 
 fn require_input(job: &JobV2, id: &str, key: &str, expected: &str) -> Result<(), OrbitError> {
@@ -233,19 +367,12 @@ pub(super) fn published_head<'a>(
     state: &'a PipelineState,
     checkpoint: &impl Fn(&str, &str) -> Result<&'a Value, OrbitError>,
     source_state: JobRunState,
-    (implementation, base, push): (&'a str, &str, &'a Value),
-    branch: &str,
+    (implementation, push): (&'a str, &'a Value),
+    binding: ReviewBinding<'_>,
     repo: &std::path::Path,
 ) -> Result<&'a str, OrbitError> {
-    let initial = reviewed_head(
-        job,
-        state,
-        checkpoint,
-        false,
-        implementation,
-        (branch, base),
-        repo,
-    )?;
+    let ReviewBinding { branch, base, .. } = binding;
+    let initial = reviewed_head(job, state, checkpoint, false, implementation, binding, repo)?;
     if field(push, "local_sha")? != initial {
         // The pushed head is not the reviewed one. The publication stays
         // refused and waits for an operator to inspect explicit source repair
@@ -293,7 +420,7 @@ pub(super) fn published_head<'a>(
         }
         return Ok(initial);
     }
-    let head = reviewed_head(job, state, checkpoint, true, initial, (branch, base), repo)?;
+    let head = reviewed_head(job, state, checkpoint, true, initial, binding, repo)?;
     // A later publication must never be accepted without a settled correction,
     // even if a corrupted output happens to repeat the initial published head.
     if landing_push_done || (head != initial && !failed_landing_push) {

@@ -5317,7 +5317,14 @@ fn required_validation_without_commands_is_a_no_op(sandbox: &Path) {
     fx.write_repo("untracked.txt", "left behind\n");
     let validated = validate_ok(&fx, &host);
     assert_eq!(validated["decision"], "skipped_no_required_commands");
+    assert_eq!(validated["commands"], json!([]));
     assert_eq!(validated["validation"], json!([]));
+    // The skip still names the candidate it observed, for a later reader to
+    // bind; nothing claims a command ran on it.
+    assert_eq!(validated["tested_head"], fx.candidate.as_str());
+    assert_eq!(validated["branch"], BRANCH);
+    assert_eq!(validated["base_sha"], fx.base_sha.as_str());
+    assert!(validated.get("tested_tree").is_none(), "{validated}");
     assert!(locked(&host.artifacts).is_empty());
 }
 

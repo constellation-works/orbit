@@ -101,7 +101,8 @@ const SKIPPED_UNCHANGED_CANDIDATE: &str = "skipped_unchanged_candidate";
 /// selectors with review provenance over any path none of them covers,
 /// whatever the requirement list holds.
 ///
-/// An empty requirement list runs no command. Otherwise the candidate must be
+/// An empty requirement list runs no command; its output still names the
+/// candidate's head, branch and base. Otherwise the candidate must be
 /// a clean checkout of a named branch that contains the `base_sha` this run
 /// synchronized onto, and must stay exactly that while the suite runs. A
 /// failing command fails the step after its log — those of the commands that
@@ -153,6 +154,7 @@ where
         if let Some(owned_paths) = owned_paths {
             output["owned_paths"] = json!(owned_paths);
         }
+        observe_unvalidated_candidate(&env, input, &mut output)?;
         return Ok(output);
     }
     let run_id = required_job_run_id(input, "candidate_validate")?.to_string();
@@ -404,6 +406,32 @@ where
         output["owned_paths"] = json!(owned_paths);
     }
     Ok(output)
+}
+
+/// [ORB-35393] Record the head, named branch and base a run of no command
+/// skipped, so a later reader can bind the skip to the candidate it
+/// published. The decision still says no command ran: `tested_head` names the
+/// observed candidate, never a check. A detached HEAD records no branch, so a
+/// reader that needs one refuses.
+fn observe_unvalidated_candidate(
+    env: &orbit_common::Env,
+    input: &Value,
+    output: &mut Value,
+) -> Result<(), OrbitError> {
+    let Some(workspace_path) = input_string_field(input, "workspace_path") else {
+        return Ok(());
+    };
+    let workspace_path = std::path::Path::new(&workspace_path);
+    let head = git_output(env, workspace_path, &["rev-parse", "HEAD"])?;
+    let branch = git_output(env, workspace_path, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    output["tested_head"] = json!(head);
+    if !branch.trim().is_empty() && branch != "HEAD" {
+        output["branch"] = json!(branch);
+    }
+    if let Some(base_sha) = input_string_field(input, "base_sha") {
+        output["base_sha"] = json!(base_sha);
+    }
+    Ok(())
 }
 
 /// The no-op output for a candidate that is the `ownership_base_sha` head and

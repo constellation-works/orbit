@@ -352,8 +352,14 @@ pub(super) fn authenticate_publication_chain_with(
         state,
         &checkpoint,
         source.state,
-        (implementation, base_sha, push),
-        branch,
+        (implementation, push),
+        publication::ReviewBinding::new(
+            branch,
+            base_sha,
+            &crate::app::run::host_validation_gates(rt)
+                .gates
+                .required_validation_commands,
+        ),
         &rt.paths().repo_root,
     )?;
     let base_branch = field(sync, "base")?;

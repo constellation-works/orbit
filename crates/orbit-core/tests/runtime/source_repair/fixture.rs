@@ -542,6 +542,24 @@ impl Fixture {
         self.reconfigure(|text| format!("{text}\n[crews.dk]\nkind = \"human\"\n"));
     }
 
+    /// Replace the workspace's required validation list with `commands` (a
+    /// TOML array) and reopen the runtime on that configuration.
+    pub(super) fn require_commands(&mut self, commands: &str) {
+        self.reconfigure(|text| {
+            text.lines()
+                .map(|line| {
+                    if line.starts_with("required_validation_commands = ") {
+                        format!("required_validation_commands = {commands}")
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n"
+        });
+    }
+
     /// Replace only isolated fixture evidence, including deliberately inconsistent refs.
     pub(super) fn replace_refs(&self, refs: Vec<ExternalRef>) {
         use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
@@ -590,8 +608,23 @@ impl Fixture {
         };
         self.state.pipeline[settle] = json!({"gate":"passed","reviewer_fixed":true,
             "implementation_head_sha":implementation,"reviewed_head_sha":self.head,"reviewed_base_sha":self.base});
-        self.state.pipeline[validate] = json!({"phase":"validate","decision":"passed",
-            "branch":self.branch,"tested_head":self.head});
+        // A workspace that requires no command keeps the host's own output:
+        // the reviewer revalidation observes and attributes, but runs nothing.
+        self.state.pipeline[validate] = if self
+            .runtime
+            .workflow_required_validation_commands()
+            .is_empty()
+        {
+            self.action(
+                "candidate_validate",
+                json!({"job_run_id":self.source.run_id,"completed_task_ids":[self.task],
+                    "workspace_path":self.repo,"base_sha":self.base,
+                    "ownership_base_sha":implementation}),
+            )
+        } else {
+            json!({"phase":"validate","decision":"passed","branch":self.branch,
+                "tested_head":self.head})
+        };
         if landing {
             self.state.pipeline["landing_push"] = json!({"phase":"push","branch":self.branch,
                 "local_sha":self.head,"remote_sha_before":implementation});
