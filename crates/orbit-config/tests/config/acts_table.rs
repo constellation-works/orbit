@@ -1,7 +1,7 @@
 //! The `[acts]` approval table (operator acts §5): its defaults, the check
 //! across keys, and the file it may live in.
 
-use orbit_config::{ConfigRoots, ResolvedConfig};
+use orbit_config::{ConfigRoots, ConfigScope, ConfigStore, ResolvedConfig};
 use orbit_types::task::{ActApproval, CouncilRuns, MachineApproval};
 use orbit_types::workflow::activity_job::ScriptNetwork;
 use std::fs;
@@ -201,5 +201,142 @@ fn a_council_resolves_against_the_global_crew_a_workspace_overlays() {
     assert_eq!(
         host.snapshot.acts().council,
         layered.snapshot.acts().council
+    );
+}
+
+#[test]
+fn unrelated_crew_layering_succeeds_when_acts_council_is_set() {
+    let env = orbit_common::Env::capture();
+    for (global_patch, workspace_patch) in [
+        (
+            "[crews.patch]\nprovider = \"grok\"\n",
+            "[crews.patch]\nmodel = \"grok-4.7\"\n",
+        ),
+        (
+            "[crews.patch]\nmodel = \"grok-4.7\"\n",
+            "[crews.patch]\nprovider = \"grok\"\n",
+        ),
+    ] {
+        let (global, workspace) = write_layers(
+            &format!(
+                "[workflow]\ndefault_crew = \"sol\"\n\n\
+                 [crews.sol]\nmodel = \"gpt-5.5\"\nprovider = \"codex\"\n\n\
+                 [crews.fast]\nprovider = \"grok\"\nmodel = \"grok-4.7\"\n\n\
+                 {global_patch}\n\
+                 [acts]\ncouncil = [\"fast@xhigh\"]\n"
+            ),
+            workspace_patch,
+        );
+        let layered =
+            ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+                .expect("layered load admits unrelated crew split across global and workspace");
+        assert_eq!(layered.snapshot.acts().council, ["fast@xhigh"]);
+        let patch = layered
+            .crews
+            .get("patch")
+            .expect("layered patch crew is admitted");
+        assert_eq!(patch.assignment.provider, "grok");
+        assert_eq!(patch.assignment.model, "grok-4.7");
+
+        let store = ConfigStore::open(
+            &env,
+            ConfigScope::Workspace,
+            workspace.path().join("config.toml"),
+        )
+        .expect("open workspace store");
+        store
+            .validate_workspace_with_global(global.path())
+            .expect("staged workspace validation admits split crew with council set");
+
+        let host_error = ResolvedConfig::load(&env, &ConfigRoots::global_only(global.path()))
+            .expect_err("host-only load still diagnoses incomplete standalone global crew")
+            .to_string();
+        assert!(host_error.contains("[crews.patch]."), "{host_error}");
+    }
+}
+
+#[test]
+fn council_ignores_workspace_completion_and_uses_global_definition_with_partial_unrelated_crews() {
+    let env = orbit_common::Env::capture();
+
+    // Workspace-only council member is still rejected when an unrelated crew layers.
+    let (global, workspace) = write_layers(
+        "[workflow]\ndefault_crew = \"sol\"\n\n\
+         [crews.sol]\nmodel = \"gpt-5.5\"\nprovider = \"codex\"\n\n\
+         [crews.patch]\nprovider = \"grok\"\n\n\
+         [acts]\ncouncil = [\"local\"]\n",
+        &format!("[crews.patch]\nmodel = \"grok-4.7\"\n\n{WORKSPACE_CREW}"),
+    );
+    let workspace_only_err =
+        ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+            .expect_err("workspace-only crew cannot seat council")
+            .to_string();
+    assert!(
+        workspace_only_err.contains("acts.council") && workspace_only_err.contains("'local'"),
+        "{workspace_only_err}"
+    );
+
+    // A council member incomplete in global is still refused even if the workspace completes it.
+    let (global, workspace) = write_layers(
+        "[workflow]\ndefault_crew = \"sol\"\n\n\
+         [crews.sol]\nmodel = \"gpt-5.5\"\nprovider = \"codex\"\n\n\
+         [crews.patch]\nprovider = \"grok\"\n\n\
+         [acts]\ncouncil = [\"patch\"]\n",
+        "[crews.patch]\nmodel = \"grok-4.7\"\n",
+    );
+    let incomplete_council_err =
+        ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+            .expect_err("council member incomplete in global must not rely on workspace field")
+            .to_string();
+    assert!(
+        incomplete_council_err.contains("[crews.patch].model must not be empty"),
+        "{incomplete_council_err}"
+    );
+
+    // Council still validates against global definition (grok-4.5 rejects xhigh)
+    // even when workspace overlays it to grok-4.7 and completes an unrelated crew.
+    let (global, workspace) = write_layers(
+        "[workflow]\ndefault_crew = \"sol\"\n\n\
+         [crews.sol]\nmodel = \"gpt-5.5\"\nprovider = \"codex\"\n\n\
+         [crews.fast]\nprovider = \"grok\"\nmodel = \"grok-4.5\"\n\n\
+         [crews.patch]\nprovider = \"grok\"\n\n\
+         [acts]\ncouncil = [\"fast@xhigh\"]\n",
+        "[crews.fast]\nmodel = \"grok-4.7\"\n\n[crews.patch]\nmodel = \"grok-4.7\"\n",
+    );
+    let global_def_err =
+        ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+            .expect_err("council uses global fast (grok-4.5), not workspace overlay (grok-4.7)")
+            .to_string();
+    assert!(
+        global_def_err.contains("acts.council") && global_def_err.contains("fast@xhigh"),
+        "{global_def_err}"
+    );
+}
+
+#[test]
+fn human_only_global_crews_keep_builtin_council_while_partial_agent_crew_blocks_builtin_council() {
+    let env = orbit_common::Env::capture();
+
+    // Global defines only a human crew, so built-in agent crews remain available to the council.
+    let (global, workspace) = write_layers(
+        "[crews.dk]\nkind = \"human\"\n\n[acts]\ncouncil = [\"sol\"]\n",
+        &format!("[workflow]\ndefault_crew = \"local\"\n\n{WORKSPACE_CREW}"),
+    );
+    let layered = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+        .expect("human-only global crews retain built-in council crews");
+    assert_eq!(layered.snapshot.acts().council, ["sol"]);
+
+    // Adding an agent crew table in global replaces built-in defaults on host even if partial.
+    let (global, workspace) = write_layers(
+        "[crews.dk]\nkind = \"human\"\n\n[crews.patch]\nprovider = \"grok\"\n\n\
+         [acts]\ncouncil = [\"sol\"]\n",
+        "[workflow]\ndefault_crew = \"patch\"\n\n[crews.patch]\nmodel = \"grok-4.7\"\n",
+    );
+    let err = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+        .expect_err("global agent crew disables built-in crews for acts.council")
+        .to_string();
+    assert!(
+        err.contains("acts.council") && err.contains("'sol'"),
+        "{err}"
     );
 }

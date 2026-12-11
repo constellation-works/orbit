@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::identity::{Crew, HumanCrew};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::compatibility::{
@@ -10,8 +10,8 @@ use super::compatibility::{
     reject_retired_backend_overrides, removed_keys_present,
 };
 use super::crew::{
-    IgnoredCrewProperty, crews_from_raw, explain_human_crew_reference, human_crews_from_raw,
-    reject_human_crew_name_collisions,
+    IgnoredCrewProperty, crews_from_raw, crews_from_raw_filtered, explain_human_crew_reference,
+    human_crews_from_raw, reject_human_crew_name_collisions,
 };
 use super::execution_env::{CodexExecutionPolicy, ExecutionEnvPolicy};
 use crate::config_document;
@@ -415,14 +415,17 @@ impl ResolvedConfig {
         })
     }
 
-    /// The crews a host reading the global file alone would load, for
-    /// resolving `acts.council` in a layered load: the host reads `[acts]`
-    /// from that file only, so a crew only a workspace defines cannot seat
-    /// a council. An absent file or `[crews]` table yields the built-in
-    /// crews, as that host load does.
+    /// The crews a host reading the global file alone would load for the
+    /// references in `council_names`, used to resolve `acts.council` in a
+    /// layered load: the host reads `[acts]` from that file only, so a crew
+    /// only a workspace defines cannot seat a council, while unrelated global
+    /// crews keep their per-field workspace layering. An absent file or
+    /// human-only `[crews]` table yields the built-in crews, as that host load
+    /// does.
     pub(crate) fn global_crews(
         global: Option<&toml::Value>,
         global_path: &Path,
+        council_names: &BTreeSet<&str>,
     ) -> Result<BTreeMap<String, Crew>, OrbitError> {
         let Some(document) = global else {
             return Ok(builtin_default_crews());
@@ -431,9 +434,12 @@ impl ResolvedConfig {
             .clone()
             .try_into::<RawRuntimeConfig>()
             .map_err(|err| config_document::invalid_runtime_config(global_path, err))?;
-        let (crews, _ignored) = crews_from_raw(parsed.crews.as_ref(), global_path, &|_, _| {
-            global_path.to_path_buf()
-        })?;
+        let (crews, _ignored) = crews_from_raw_filtered(
+            parsed.crews.as_ref(),
+            global_path,
+            &|_, _| global_path.to_path_buf(),
+            Some(council_names),
+        )?;
         Ok(crews)
     }
 }

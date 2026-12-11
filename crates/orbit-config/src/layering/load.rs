@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::document::{empty_document, merge_tables, parse_config_document, read_config_document};
@@ -275,17 +275,26 @@ fn load_layered_resolved_with_staged(
     let consensus = resolve_consensus_layers(global.as_ref(), workspace.as_ref())?;
     // The host reads `[acts]` from the global file alone, so the council must
     // resolve against the global crews here too: a crew only the workspace
-    // defines would admit now and fail every host-side read.
-    let council_named = config_document::config_value_at_path(&merged, "acts.council")
+    // defines would admit now and fail every host-side read. Scope the global
+    // resolution to the crews the council names so unrelated global crews keep
+    // their per-field layering across both files.
+    let council_refs = config_document::config_value_at_path(&merged, "acts.council")
         .and_then(toml::Value::as_array)
-        .is_some_and(|council| !council.is_empty());
-    let acts_crews = if council_named {
+        .filter(|council| !council.is_empty());
+    let acts_crews = if let Some(council) = council_refs {
         let global_path = global
             .as_ref()
             .map_or(config_path, |document| document.path.as_path());
+        let council_names = council
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .map(orbit_types::identity::crew_reference_base)
+            .filter(|name| !name.is_empty())
+            .collect::<BTreeSet<_>>();
         Some(ResolvedConfig::global_crews(
             global.as_ref().map(|document| &document.value),
             global_path,
+            &council_names,
         )?)
     } else {
         None
