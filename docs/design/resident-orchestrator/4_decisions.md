@@ -555,6 +555,7 @@ source-repair and review budgets also apply.
 
 ## Recover also repairs a review delivery whose pull request conflicts
 
+**Superseded in part by:** [Conflicting review repair under review timing off](#conflicting-review-repair-under-review-timing-off)
 **Recorded:** 2026-11-28 · [ORB-29981]
 
 ### Context
@@ -577,6 +578,36 @@ refused with nothing written.
 
 - Cost: one more review-state stop leaves the operator queue. Review-state stops
   for any other reason still need the operator.
+
+## Conflicting review repair under review timing off
+
+**Recorded:** 2026-12-10 · [ORB-35422]
+
+**Code anchors:** `crates/orbit-core/src/app/run/resume/source_repair/admission.rs::submit_delivery_recovery`, `crates/orbit-core/src/app/run/resume/source_repair/resident.rs::require_resident_review_conflict`, `crates/orbit-core/tests/runtime/source_repair/held_publication/review_conflict.rs::resident_resumes_conflicting_review_delivery_when_review_timing_is_off`
+
+### Context
+
+The entry above admitted a conflicting review delivery only with before-PR or
+before-landing review policy. A workspace with `review.timing = off` therefore
+stranded an authenticated conflicting review pull request and its footprint
+locks, although the leaf only reconciles that candidate with its base and
+fresh validation and review still run where their gates apply.
+
+### Decision
+
+`resume_delivery` admits a task in `review` whose published pull request the
+forge reports conflicting with its base on exactly the authenticated
+published head under any review policy, including `review.timing = off`. The
+blocked-task route still requires before-PR or before-landing review policy
+(the preflight policy check applies only outside `Review`). The exact-head,
+conflict, `security`/`security-review` exclusion, rolling 24-hour resident
+reservation and pull-request repair-budget requirements still apply: a spent
+budget, a nonconflicting pull request, a moved head and a blocked task without
+a review layer are refused with nothing written.
+
+- Cost: one more timing-off review stop leaves the operator queue for a bounded
+  resident leaf instead of stranding its locks; blocked tasks without a review
+  layer still need the operator.
 
 ## Recover also frees an abandoned drain claim
 

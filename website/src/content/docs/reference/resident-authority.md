@@ -268,7 +268,10 @@ The `recover` right covers four cases. Each starts from `orbit.task.recover`.
 #### Recover a blocked task
 
 For a blocked task, use `orbit.task.recover` with action `resume_delivery`, the
-task ID, the failed or held run ID, and a diagnosis. Orbit verifies the
+task ID, the failed or held run ID, and a diagnosis. Orbit admits it only when
+the review in effect gates merge: `review.timing` is `before_pr` or
+`before_landing`, or the task carries `security-state-review`, which adds
+review before landing even when `review.timing` is `off`. Orbit verifies the
 preserved PR and starts a leaf in the covered workspace. The leaf continues the
 candidate on the current base and submits it through the normal PR pipeline
 with review as its completion target, so the task hands off at review.
@@ -289,10 +292,10 @@ request conflicting with its base can also be repaired, with the same
 `resume_delivery` call, the failed or held run ID and a diagnosis. Orbit admits
 it only when every condition below holds.
 
-- The review in effect holds the pull request before it lands. Either
-  `review.timing` is `before_pr` or `before_landing`, or the task carries
-  `security-state-review`, which adds review before landing even when
-  `review.timing` is `off`. Without either, the call is refused.
+- Review policy gates only the blocked-task route. A task in `review` whose
+  pull request conflicts with its base is admitted under any `review.timing`,
+  including `off`, when the remaining conditions hold; the exact-head,
+  conflict and pull-request repair-budget requirements still apply.
 - The task is not tagged `security` or `security-review`.
 - The pull request is still the one Orbit published: open, not merged, with
   automatic merge off, on the same head and base branches.
