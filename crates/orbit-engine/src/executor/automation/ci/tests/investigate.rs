@@ -1,11 +1,15 @@
 //! Admission: combinatorial attribution/safety checks for the private CI
 //! boundary, which public engine fixtures cannot supply scripted logs to.
 
-use orbit_types::workflow::{BoundCiDiagnosticUnit, CiStepAttribution};
-use serde_json::json;
+use orbit_types::workflow::{BoundCiDiagnosticUnit, CiFailureRow, CiStepAttribution};
+use serde_json::{Value, json};
 
 use crate::executor::automation::ci::investigate::bound_diagnostic;
 use crate::executor::automation::ci::query::bounded_run_log;
+
+fn failure_fixture(value: Value) -> CiFailureRow {
+    serde_json::from_value(value).expect("failure fixture")
+}
 
 #[test]
 fn nextest_regions_bind_only_complete_evidence_to_the_known_failed_step() {
@@ -16,7 +20,9 @@ fn nextest_regions_bind_only_complete_evidence_to_the_known_failed_step() {
         "{prefix}##[group]Run cargo nextest run\n{prefix}##[endgroup]\n{padding}{prefix}FAIL [ 0.123s] suite failing_test\n{prefix}──────── STDERR ────────\n{prefix}thread 'failing_test' panicked at tests/sample.rs:12:3:\n{prefix}expected a completed operation\n{padding}{prefix}##[error]Process completed with exit code 100.\n"
     );
     let log = bounded_run_log(&raw, 128);
-    let failure = json!({"failed_jobs": [{"name": "CI", "failed_steps": [{"name": "Tests"}]}]});
+    let failure = failure_fixture(
+        json!({"failed_jobs": [{"name": "CI", "failed_steps": [{"name": "Tests"}]}]}),
+    );
     let unit =
         bound_diagnostic(&log, &failure, 42).expect("mid-log regions bind to the failed step");
     let regions = unit
@@ -66,47 +72,51 @@ fn nextest_regions_bind_only_complete_evidence_to_the_known_failed_step() {
             "contradictory failure regions ({label}) must not bind"
         );
     }
-    let other = json!({"failed_jobs": [{"name": "Other", "failed_steps": [{"name": "Tests"}]}]});
+    let other = failure_fixture(
+        json!({"failed_jobs": [{"name": "Other", "failed_steps": [{"name": "Tests"}]}]}),
+    );
     assert!(
         bound_diagnostic(&log, &other, 42).is_none(),
         "regions must not borrow another job's identity"
     );
-    let wrong_job_id = json!({
+    let wrong_job_id = failure_fixture(json!({
         "job_id": 99,
         "failed_jobs": [{"job_id": 42, "name": "CI", "failed_steps": [{"name": "Tests"}]}],
-    });
+    }));
     assert!(
         bound_diagnostic(&log, &wrong_job_id, 42).is_none(),
         "mismatched row job_id must not bind"
     );
-    let wrong_entry_job_id = json!({
+    let wrong_entry_job_id = failure_fixture(json!({
         "failed_jobs": [{"job_id": 99, "name": "CI", "failed_steps": [{"name": "Tests"}]}],
-    });
+    }));
     assert!(
         bound_diagnostic(&log, &wrong_entry_job_id, 42).is_none(),
         "mismatched failed_jobs entry job_id must not bind"
     );
-    let two_jobs = json!({
+    let two_jobs = failure_fixture(json!({
         "failed_jobs": [
             {"name": "CI", "failed_steps": [{"name": "Tests"}]},
             {"name": "Lint", "failed_steps": [{"name": "Clippy"}]},
         ],
-    });
+    }));
     assert!(
         bound_diagnostic(&log, &two_jobs, 42).is_none(),
         "multiple failed jobs must not bind one diagnostic unit"
     );
-    let two_steps = json!({
+    let two_steps = failure_fixture(json!({
         "failed_jobs": [{
             "name": "CI",
             "failed_steps": [{"name": "Tests"}, {"name": "Check"}],
         }],
-    });
+    }));
     assert!(
         bound_diagnostic(&log, &two_steps, 42).is_none(),
         "multiple failed steps must not bind one diagnostic unit"
     );
-    let wrong_step = json!({"failed_jobs": [{"name": "CI", "failed_steps": [{"name": "Clippy"}]}]});
+    let wrong_step = failure_fixture(
+        json!({"failed_jobs": [{"name": "CI", "failed_steps": [{"name": "Clippy"}]}]}),
+    );
     assert!(
         bound_diagnostic(&log, &wrong_step, 42).is_none(),
         "mismatched step must not bind"
@@ -145,10 +155,10 @@ fn nextest_regions_bind_only_complete_evidence_to_the_known_failed_step() {
         .iter()
         .map(|line| format!("CI\tTests\t2026-10-10T06:37:01Z {line}\n"))
         .collect::<String>();
-    let cmd_failure = json!({
+    let cmd_failure = failure_fixture(json!({
         "job_id": 42,
         "failed_jobs": [{"job_id": 42, "name": "CI", "failed_steps": [{"name": "Tests"}]}],
-    });
+    }));
     let named_log = bounded_run_log(&named_raw, 4096);
     let named = bound_diagnostic(&named_log, &cmd_failure, 42).expect("complete command binds");
     let BoundCiDiagnosticUnit::RunnerCommand(cmd) = &named else {

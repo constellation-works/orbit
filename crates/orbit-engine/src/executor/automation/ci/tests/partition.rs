@@ -303,8 +303,9 @@ fn landing_checkout_classification_requires_push_identity_or_observed_tip() {
             false,
         ),
     ] {
-        let failure = json!({"event": event, "head_branch": branch,
-            "event_reported_head_sha": old, "actual_checkout_shas": [checkout]});
+        let failure = serde_json::from_value(json!({"event": event, "head_branch": branch,
+            "event_reported_head_sha": old, "actual_checkout_shas": [checkout]}))
+        .expect("failure fixture");
         assert_eq!(
             is_landing_failure(&refs, &failure),
             expected,

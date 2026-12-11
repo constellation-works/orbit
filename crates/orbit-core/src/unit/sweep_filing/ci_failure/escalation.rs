@@ -10,12 +10,14 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
-use orbit_types::workflow::{CiErrorOperation, CiErrorStage, CiRetryableError};
+use orbit_types::workflow::{
+    CiErrorOperation, CiErrorStage, CiEvidenceSnapshot, CiFailureRow, CiRetryableError,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 use super::evidence::retryable_pipeline_error;
-use super::fields::{truncate_bytes, value_string};
+use super::fields::{scalar_text, text, truncate_bytes};
 use super::filing::{
     CI_FAILURE_KEY_TAG_PREFIX, CI_FAILURE_SWEEP_TITLE_PREFIX, DESCRIPTION_LOG_BYTES,
     MAX_LISTED_RUNS,
@@ -37,7 +39,7 @@ const REPAIR_LOOKBACK_DAYS: i64 = 30;
 /// in the group. Returns one entry per identity: `filed`, `existing`, or
 /// `repaired_pending_rerun`.
 pub(super) fn file_landing_evidence_incomplete<L, F>(
-    evidence: &Value,
+    evidence: &CiEvidenceSnapshot,
     lookup: &L,
     audit: &Value,
     add_task: &mut F,
@@ -46,17 +48,16 @@ where
     L: DuplicateTaskLookup + ?Sized,
     F: FnMut(TaskAddParams) -> Result<String, OrbitError>,
 {
-    let mut groups: BTreeMap<(String, String), Vec<&Value>> = BTreeMap::new();
+    let mut groups: BTreeMap<(String, String), Vec<&CiFailureRow>> = BTreeMap::new();
     for failure in evidence
-        .get("landing_evidence_incomplete")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .landing_evidence_incomplete
+        .as_deref()
+        .unwrap_or_default()
     {
         groups
             .entry((
-                value_string(failure, "head_branch"),
-                value_string(failure, "workflow"),
+                text(failure.run.head_branch.as_deref()).to_owned(),
+                text(failure.run.workflow.as_deref()).to_owned(),
             ))
             .or_default()
             .push(failure);
@@ -85,12 +86,20 @@ where
     for ((branch, workflow), failures) in groups {
         let failure_key = digest(&["ci-evidence-incomplete", &branch, &workflow]);
         let key_tag = format!("{CI_FAILURE_KEY_TAG_PREFIX}{failure_key}");
+        let run_ids: Vec<_> = failures
+            .iter()
+            .filter_map(|failure| failure.run.run_id.present())
+            .collect();
+        let run_urls: Vec<_> = failures
+            .iter()
+            .filter_map(|failure| failure.run.url.present())
+            .collect();
         let mut entry = json!({
             "failure_key": failure_key,
             "head_branch": branch,
             "workflow": workflow,
-            "run_ids": failures.iter().filter_map(|failure| failure.get("run_id")).collect::<Vec<_>>(),
-            "run_urls": failures.iter().filter_map(|failure| failure.get("url")).collect::<Vec<_>>(),
+            "run_ids": run_ids,
+            "run_urls": run_urls,
         });
         let existing = tasks.iter().find(|task| {
             is_open_ci_owner_status(task.status)
@@ -163,79 +172,86 @@ where
     Ok(entries)
 }
 
-fn description(branch: &str, workflow: &str, failures: &[&Value]) -> String {
+fn description(branch: &str, workflow: &str, failures: &[&CiFailureRow]) -> String {
     let sweeps = failures
         .iter()
-        .filter_map(|failure| failure["consecutive_sweeps"].as_u64())
+        .filter_map(|failure| failure.consecutive_sweeps)
         .max()
         .unwrap_or_default();
-    let mut text = format!(
+    let mut description = format!(
         "CI on landing branch `{branch}` is red in workflow `{workflow}`, and the CI-failure \
          sweep could not collect evidence complete enough to file a diagnosed repair for \
          {sweeps} consecutive sweeps. Retrying was not closing the gap, so the sweep escalates \
          it here instead of deferring it again.\n\n## Failing runs\n\n"
     );
     for failure in failures.iter().take(MAX_LISTED_RUNS) {
-        let job = failure["failed_jobs"][0]["name"].as_str().unwrap_or("-");
+        let job = failure
+            .failed_jobs
+            .as_deref()
+            .and_then(|jobs| jobs.first())
+            .and_then(|job| job.name.as_deref())
+            .unwrap_or("-");
         let reported_head = {
-            let event_head = value_string(failure, "event_reported_head_sha");
+            let event_head = text(failure.run.event_reported_head_sha.as_deref());
             if event_head.is_empty() {
-                value_string(failure, "reported_head_sha")
+                text(failure.reported_head_sha.as_deref())
             } else {
                 event_head
             }
         };
-        text.push_str(&format!(
+        description.push_str(&format!(
             "- Run `{}`: {} (job `{job}`, event `{}`, reported head `{reported_head}`)\n",
-            value_string(failure, "run_id"),
-            value_string(failure, "url"),
-            value_string(failure, "event"),
+            failure.run.run_id.display(),
+            text(failure.run.url.as_deref()),
+            text(failure.run.event.as_deref()),
         ));
     }
     if failures.len() > MAX_LISTED_RUNS {
-        text.push_str(&format!(
+        description.push_str(&format!(
             "- … and {} more run(s)\n",
             failures.len() - MAX_LISTED_RUNS
         ));
     }
-    text.push_str("\n## Evidence gaps\n\n");
+    description.push_str("\n## Evidence gaps\n\n");
     for failure in failures.iter().take(MAX_LISTED_RUNS) {
-        for gap in failure["evidence_gaps"].as_array().into_iter().flatten() {
-            text.push_str(&format!(
+        for gap in failure.evidence_gaps.iter().flatten() {
+            description.push_str(&format!(
                 "- `{}` (run `{}`, job `{}`, {} consecutive sweeps): {}\n",
-                value_string(gap, "operation"),
-                value_string(gap, "run_id"),
-                value_string(gap, "job_id"),
-                value_string(gap, "consecutive_sweeps"),
-                value_string(gap, "message"),
+                text(gap.operation.as_ref().map(CiErrorOperation::as_str)),
+                scalar_text(gap.run_id.as_ref()),
+                scalar_text(gap.job_id.as_ref()),
+                gap.consecutive_sweeps
+                    .map(|count| count.to_string())
+                    .unwrap_or_default(),
+                text(gap.message.as_deref()),
             ));
         }
     }
     if let Some(excerpt) = failures
         .iter()
-        .map(|failure| value_string(failure, "log_excerpt"))
+        .map(|failure| text(failure.log_excerpt.as_deref()))
         .find(|excerpt| !excerpt.is_empty())
     {
-        text.push_str(&format!(
+        description.push_str(&format!(
             "\n## Partial log excerpt\n\n```\n{}\n```\n",
-            truncate_bytes(&excerpt, DESCRIPTION_LOG_BYTES)
+            truncate_bytes(excerpt, DESCRIPTION_LOG_BYTES)
         ));
     }
-    text.push_str(
+    description.push_str(
         "\n## Next step\n\nOpen the run URL and read the failed job's log to find the failing \
          command, then repair it. If a later sweep files that failure as its own diagnosed task, \
          close this one as covered by it.\n",
     );
-    text
+    description
 }
 
 fn all_runs_strictly_before(
-    failures: &[&Value],
+    failures: &[&CiFailureRow],
     repaired_at: chrono::DateTime<chrono::Utc>,
 ) -> bool {
     !failures.is_empty()
         && failures.iter().all(|failure| {
-            chrono::DateTime::parse_from_rfc3339(&value_string(failure, "created_at"))
+            chrono::DateTime::parse_from_rfc3339(text(failure.run.created_at.as_deref()))
                 .ok()
                 .is_some_and(|created_at| created_at.with_timezone(&chrono::Utc) < repaired_at)
         })

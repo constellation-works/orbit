@@ -10,11 +10,11 @@
 //! hand the task to, and a task no host can claim would be worse than today.
 
 use orbit_types::task::HostOs;
+use orbit_types::workflow::CiFailureRow;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::path::Path;
 
-use super::fields::value_string;
+use super::fields::text;
 
 /// Where a run's runner OS came from.
 ///
@@ -40,9 +40,16 @@ pub(super) struct RunnerOsEvidence {
 }
 
 /// The runner OS of one failure row, parsed once at the failure-row boundary.
-pub(super) fn failure_runner_os(failure: &Value, repo_root: &Path) -> RunnerOsEvidence {
-    let job = &failure["failed_jobs"][0];
-    let labels = string_list(&job["runner_labels"]);
+pub(super) fn failure_runner_os(failure: &CiFailureRow, repo_root: &Path) -> RunnerOsEvidence {
+    let job = failure.failed_jobs.as_ref().and_then(|jobs| jobs.first());
+    let labels: Vec<String> = job
+        .and_then(|job| job.runner_labels.as_deref())
+        .unwrap_or_default()
+        .iter()
+        .map(|label| label.trim())
+        .filter(|label| !label.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
     if !labels.is_empty() {
         return RunnerOsEvidence {
             os: os_from_labels(&labels),
@@ -50,9 +57,9 @@ pub(super) fn failure_runner_os(failure: &Value, repo_root: &Path) -> RunnerOsEv
             labels,
         };
     }
-    let workflow = value_string(failure, "workflow");
-    let job_name = value_string(job, "name");
-    if let Some(labels) = workflow_runs_on(repo_root, &workflow, &job_name) {
+    let workflow = text(failure.run.workflow.as_deref());
+    let job_name = text(job.and_then(|job| job.name.as_deref()));
+    if let Some(labels) = workflow_runs_on(repo_root, workflow, job_name) {
         return RunnerOsEvidence {
             os: os_from_labels(&labels),
             source: RunnerOsSource::WorkflowRunsOn,
@@ -169,16 +176,4 @@ fn yaml_strings(value: &serde_yaml::Value) -> Vec<String> {
             .collect(),
         _ => Vec::new(),
     }
-}
-
-fn string_list(value: &Value) -> Vec<String> {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::trim)
-        .filter(|label| !label.is_empty())
-        .map(ToOwned::to_owned)
-        .collect()
 }

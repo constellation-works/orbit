@@ -3,13 +3,12 @@
 use orbit_engine::ci_log_signature::LineKind;
 use orbit_tools::github_cli::strip_ansi_sequences;
 use orbit_types::task::CiFailureSource;
-use orbit_types::workflow::BoundCiDiagnosticUnit;
-use serde_json::Value;
+use orbit_types::workflow::{BoundCiDiagnosticUnit, CiFailureRow};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::cluster::{FailureCluster, job_log_source};
 use super::evidence::{CapturedFailure, selected_diagnostic, selected_diagnostic_unit};
-use super::fields::value_string;
+use super::fields::text;
 use super::log_signature::{
     classify_log_lines, compiler_cause, error_signature, is_libtest_stdout_header,
     legacy_signature, signature_payload,
@@ -31,16 +30,16 @@ pub(super) fn cluster_failures(failures: &[CapturedFailure]) -> Vec<FailureClust
         // only a run URL. Filing a task from it would produce a task whose
         // evidence section is empty, which is worse than reporting it as an
         // unfiled bound. `truncation` already names how many there were.
-        if row.get("investigated").and_then(Value::as_bool) != Some(true) {
+        if row.run.investigated != Some(true) {
             continue;
         }
-        let workflow = value_string(row, "workflow");
+        let workflow = text(row.run.workflow.as_deref()).to_owned();
         let (job, step) = failing_job_and_step(row);
         let selected = selected_diagnostic_unit(failure);
         let raw_excerpt = selected
-            .map(|unit| unit.text().to_owned())
-            .unwrap_or_else(|| value_string(row, "log_excerpt"));
-        let log_excerpt = strip_ansi_sequences(&raw_excerpt);
+            .map(BoundCiDiagnosticUnit::text)
+            .unwrap_or_else(|| text(row.log_excerpt.as_deref()));
+        let log_excerpt = strip_ansi_sequences(raw_excerpt);
         let signature = error_signature(&log_excerpt, &step);
         let test_names = failure_test_names(failure);
         let test_identity = test_names.join("\u{1f}");
@@ -112,10 +111,7 @@ pub(super) fn cluster_failures(failures: &[CapturedFailure]) -> Vec<FailureClust
                         regions.failure_anchor_count,
                     )
                 }),
-                log_truncated: row
-                    .get("log_truncated")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
+                log_truncated: row.log_truncated.unwrap_or(false),
                 log_source_job: job_log_source(row),
                 runs: Vec::new(),
                 sources: Vec::new(),
@@ -143,32 +139,27 @@ pub(super) fn cluster_failures(failures: &[CapturedFailure]) -> Vec<FailureClust
 }
 
 /// The single job and step whose evidence passed registration.
-fn failing_job_and_step(failure: &Value) -> (String, String) {
-    let Some(job) = failure
-        .get("failed_jobs")
-        .and_then(Value::as_array)
-        .and_then(|jobs| jobs.first())
-    else {
+fn failing_job_and_step(failure: &CiFailureRow) -> (String, String) {
+    let Some(job) = failure.failed_jobs.as_ref().and_then(|jobs| jobs.first()) else {
         return (String::new(), String::new());
     };
     let step = job
-        .get("failed_steps")
-        .and_then(Value::as_array)
+        .failed_steps
+        .as_ref()
         .and_then(|steps| steps.first())
-        .map(|step| value_string(step, "name"))
-        .unwrap_or_default();
-    (value_string(job, "name"), step)
+        .and_then(|step| step.name.as_deref());
+    (text(job.name.as_deref()).to_owned(), text(step).to_owned())
 }
 
 /// The observed checkout, validated before clustering. Event and PR heads
 /// are never substitutes for the commit the supplying job tested.
-pub(super) fn tested_commit(failure: &Value) -> String {
+pub(super) fn tested_commit(failure: &CiFailureRow) -> String {
     failure
-        .get("actual_checkout_shas")
-        .and_then(Value::as_array)
+        .run
+        .actual_checkout_shas
+        .as_ref()
         .and_then(|shas| shas.first())
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
+        .cloned()
         .unwrap_or_default()
 }
 
@@ -179,30 +170,27 @@ pub(super) fn tested_commit(failure: &Value) -> String {
 pub(super) fn failure_test_names(failure: &CapturedFailure) -> Vec<String> {
     let row = &failure.row;
     let mut names = BTreeSet::new();
-    for key in ["test_name", "failing_test", "failed_test"] {
-        if let Some(name) = row.get(key).and_then(Value::as_str)
-            && !name.trim().is_empty()
-        {
-            names.insert(name.trim().to_string());
-        }
-    }
-    for key in ["test_names", "failing_tests", "failed_tests"] {
-        if let Some(values) = row.get(key).and_then(Value::as_array) {
-            names.extend(
-                values
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .map(ToOwned::to_owned),
-            );
-        }
-    }
+    names.extend(
+        [
+            row.test_name.as_ref(),
+            row.failing_test.as_ref(),
+            row.failed_test.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(
+            [&row.test_names, &row.failing_tests, &row.failed_tests]
+                .into_iter()
+                .flatten()
+                .flatten(),
+        )
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .map(ToOwned::to_owned),
+    );
 
-    let log = selected_diagnostic(failure)
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| value_string(row, "log_excerpt"));
-    let log = strip_ansi_sequences(&log);
+    let log = selected_diagnostic(failure).unwrap_or_else(|| text(row.log_excerpt.as_deref()));
+    let log = strip_ansi_sequences(log);
     let mut after_failures_header = false;
     for (kind, line) in classify_log_lines(&log) {
         if matches!(
@@ -265,10 +253,10 @@ pub(super) fn failure_test_names(failure: &CapturedFailure) -> Vec<String> {
 }
 
 /// Parse supplying provenance at the snapshot boundary, before dedupe comparisons.
-fn failure_source(run: &Value) -> CiFailureSource {
+fn failure_source(run: &CiFailureRow) -> CiFailureSource {
     CiFailureSource {
-        run_id: value_string(run, "run_id"),
-        job_id: value_string(run, "job_id"),
+        run_id: run.run.run_id.display(),
+        job_id: run.job_id.display(),
         checkout: tested_commit(run),
     }
 }

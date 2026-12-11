@@ -20,12 +20,17 @@
 use chrono::{DateTime, Utc};
 use orbit_common::security::redaction::redact_all;
 use orbit_types::workflow::{BoundCiDiagnosticUnit, job_is_inconclusive_cancellation};
-use serde_json::{Value, json};
+use orbit_types::workflow::{
+    CiEvidenceId, CiFailedJob, CiFailureRow, CiPendingFailure, CiPendingRun, CiPendingWindow,
+    CiReproducedRun, CiSharedCause,
+};
+use serde::Deserialize;
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::investigate::{bound_diagnostic, log_belongs_to_job};
+use super::investigate::{bound_diagnostic_for_job, log_belongs_to_job};
 use super::log_signature::{ErrorSignature, error_signature};
-use super::partition::{run_is_cancelled, run_is_unsuccessful};
+use super::partition::{provider_text, run_is_cancelled, run_is_unsuccessful};
 use super::query::{CiQueries, LogScope};
 
 /// Why a current failure was deferred rather than filed.
@@ -59,15 +64,15 @@ pub(super) struct Supersession<'a> {
 
 /// Current failures after the hold.
 pub(super) struct Held {
-    pub(super) current: Vec<Value>,
-    pub(super) pending: Vec<Value>,
+    pub(super) current: Vec<CiFailureRow>,
+    pub(super) pending: Vec<CiPendingFailure>,
     /// Run views fetched for a comparison, keyed by run id, so investigation
     /// does not read them again.
     pub(super) views: BTreeMap<u64, Value>,
     /// Reproduced failed jobs per `run_id`, keyed by `job_id`, carrying each
     /// job's `reproduced_on` payload. When present for a run, investigation
     /// keeps only those reproduced jobs in `current_failures`.
-    pub(super) reproduced_jobs: BTreeMap<u64, BTreeMap<u64, Value>>,
+    pub(super) reproduced_jobs: BTreeMap<u64, BTreeMap<u64, CiReproducedRun>>,
 }
 
 #[derive(Default)]
@@ -81,7 +86,7 @@ struct Budget {
 enum RunReproduction {
     None,
     Some {
-        reproduced: BTreeMap<u64, Value>,
+        reproduced: BTreeMap<u64, CiReproducedRun>,
         pending_jobs: Vec<Value>,
     },
 }
@@ -109,7 +114,7 @@ struct JobComparisonState {
 /// established stays current, as before, and a note says why.
 pub(super) fn hold_for_in_flight_descendants<Q: CiQueries + ?Sized>(
     queries: &Q,
-    current: Vec<Value>,
+    current: Vec<CiFailureRow>,
     supersession: &Supersession<'_>,
     notes: &mut Vec<String>,
 ) -> Held {
@@ -124,15 +129,12 @@ pub(super) fn hold_for_in_flight_descendants<Q: CiQueries + ?Sized>(
     let mut reproduced = 0usize;
     let mut expired = 0usize;
     for mut failure in current {
-        let Some(run_id) = failure.get("run_id").and_then(Value::as_u64) else {
+        let Some(run_id) = failure.run.run_id.as_u64() else {
             held.current.push(failure);
             continue;
         };
         let newer = supersession.successors.get(&run_id);
-        let commit = failure
-            .get("event_reported_head_sha")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
+        let commit = failure.run.event_reported_head_sha.as_ref().cloned();
         let (Some(newer), Some(commit)) = (newer, commit) else {
             held.current.push(failure);
             continue;
@@ -158,7 +160,7 @@ pub(super) fn hold_for_in_flight_descendants<Q: CiQueries + ?Sized>(
                     notes.push(format!(
                         "run {} could not be compared with in-flight run {} ({error}); the failure \
                          stays current",
-                        display_id(&failure),
+                        failure.run.run_id.display(),
                         display_id(successor),
                     ));
                 }
@@ -171,10 +173,11 @@ pub(super) fn hold_for_in_flight_descendants<Q: CiQueries + ?Sized>(
         let since = pending_since(&failure);
         let window = chrono::Duration::minutes(supersession.window_minutes as i64);
         if let Some(since) = since.filter(|since| supersession.now - *since >= window) {
-            failure["held_past_window"] = json!({
-                "pending_on": pending_on(successor),
-                "pending_since": since.to_rfc3339(),
-                "window_minutes": supersession.window_minutes,
+            failure.held_past_window = Some(CiPendingWindow {
+                pending_on: Some(pending_on(successor)),
+                pending_since: Some(since.to_rfc3339()).into(),
+                window_minutes: Some(supersession.window_minutes),
+                ..Default::default()
             });
             held.current.push(failure);
             expired += 1;
@@ -195,7 +198,7 @@ pub(super) fn hold_for_in_flight_descendants<Q: CiQueries + ?Sized>(
             } => {
                 let pending_run = pending_on(successor);
                 for previous in jobs.values_mut() {
-                    previous["pending_on"] = pending_run.clone();
+                    previous.pending_on = Some(pending_run.clone());
                 }
                 reproduced += jobs.len();
                 held.reproduced_jobs.insert(run_id, jobs);
@@ -392,7 +395,7 @@ fn job_reproduction<Q: CiQueries + ?Sized>(
     budget: &mut Budget,
     state: &mut JobComparisonState,
     notes: &mut Vec<String>,
-) -> Option<(u64, Value)> {
+) -> Option<(u64, CiReproducedRun)> {
     if held_job.get("conclusion").and_then(Value::as_str) == Some("cancelled") {
         return None;
     }
@@ -454,18 +457,20 @@ fn job_reproduction<Q: CiQueries + ?Sized>(
     }
     Some((
         job_id,
-        json!({
-            "run_id": ctx.previous_id,
-            "url": ctx.previous.get("url"),
-            "created_at": ctx.previous.get("created_at"),
-            "conclusion": ctx.previous.get("conclusion"),
-            "event_reported_head_sha": ctx.previous_commit,
-            "shared_cause": {
-                "job": job_name,
-                "steps": steps,
-                "normalized_error_signature": held.text,
-            },
-        }),
+        CiReproducedRun {
+            run_id: Some(CiEvidenceId::Number(ctx.previous_id.into())).into(),
+            url: provider_text(&ctx.previous["url"]),
+            created_at: provider_text(&ctx.previous["created_at"]),
+            conclusion: provider_text(&ctx.previous["conclusion"]),
+            event_reported_head_sha: Some(ctx.previous_commit.to_owned()),
+            shared_cause: Some(CiSharedCause {
+                job: Some(job_name.to_owned()),
+                steps: Some(steps.into_iter().map(str::to_owned).collect()),
+                normalized_error_signature: Some(held.text),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
     ))
 }
 
@@ -524,7 +529,8 @@ fn job_signature<Q: CiQueries + ?Sized>(
         .and_then(|step| step.get("name"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let diagnostic = bound_diagnostic(&log, &json!({"failed_jobs": [job]}), job_id);
+    let captured_job = CiFailedJob::deserialize(job).ok()?;
+    let diagnostic = bound_diagnostic_for_job(&log, &captured_job, job_id);
     if !log.source_complete || (log.truncated && diagnostic.is_none()) {
         notes.push(format!("the log of run {run_id}, job {job_id} is incomplete; it cannot prove a reproduced cause"));
         return Some(None);
@@ -563,72 +569,72 @@ fn failed_steps(view: &Value) -> BTreeSet<(String, String)> {
 
 /// When the failure became fileable: its run's completion, which GitHub
 /// reports as the run's last update, else its creation.
-fn pending_since(failure: &Value) -> Option<DateTime<Utc>> {
-    ["updated_at", "created_at"].into_iter().find_map(|field| {
-        failure
-            .get(field)
-            .and_then(Value::as_str)
-            .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+fn pending_since(failure: &CiFailureRow) -> Option<DateTime<Utc>> {
+    [
+        failure.run.updated_at.as_deref(),
+        failure.run.created_at.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|text| {
+        DateTime::parse_from_rfc3339(text)
+            .ok()
             .map(|time| time.with_timezone(&Utc))
     })
 }
 
 fn pending_job_entry(
-    failure: Value,
+    failure: CiFailureRow,
     job: &Value,
     successor: &Value,
     commit: &str,
     since: Option<DateTime<Utc>>,
     window_minutes: u64,
-) -> Value {
+) -> CiPendingFailure {
     let mut entry = pending_entry(failure, successor, commit, since, window_minutes);
-    entry["job_id"] = job.get("job_id").cloned().unwrap_or(Value::Null);
-    entry["failed_jobs"] = json!([job]);
+    entry.job_id = CiEvidenceId::from_provider(&job["job_id"]).into();
+    entry.failed_jobs = CiFailedJob::deserialize(job).ok().map(|job| vec![job]);
     entry
 }
 
 fn pending_entry(
-    mut failure: Value,
+    failure: CiFailureRow,
     successor: &Value,
     commit: &str,
     since: Option<DateTime<Utc>>,
     window_minutes: u64,
-) -> Value {
-    failure["reason"] = json!(IN_FLIGHT_DESCENDANT_REASON);
-    failure["evidence"] = json!(format!(
+) -> CiPendingFailure {
+    let evidence = format!(
         "newer push run {} of workflow '{}' on branch '{}' is {} at {}, a descendant of the \
          failing commit {commit}; this failure is filed once it reproduces on a completed run, \
          or after it has been held for {window_minutes} minutes",
         display_id(successor),
-        failure
-            .get("workflow")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown"),
-        failure
-            .get("head_branch")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown"),
-        successor
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("not completed"),
+        failure.run.workflow.as_deref().unwrap_or("unknown"),
+        failure.run.head_branch.as_deref().unwrap_or("unknown"),
+        successor["status"].as_str().unwrap_or("not completed"),
         sha_of(successor),
-    ));
-    failure["pending_on"] = pending_on(successor);
-    failure["pending_since"] = json!(since.map(|since| since.to_rfc3339()));
-    failure["window_minutes"] = json!(window_minutes);
-    failure
+    );
+    CiPendingFailure {
+        run: failure.run,
+        reason: Some(IN_FLIGHT_DESCENDANT_REASON.into()),
+        evidence: Some(evidence),
+        pending_on: Some(pending_on(successor)),
+        pending_since: since.map(|since| since.to_rfc3339()).into(),
+        window_minutes: Some(window_minutes),
+        ..Default::default()
+    }
 }
 
-fn pending_on(successor: &Value) -> Value {
-    json!({
-        "run_id": successor.get("run_id"),
-        "url": successor.get("url"),
-        "created_at": successor.get("created_at"),
-        "status": successor.get("status"),
-        "event": successor.get("event"),
-        "reported_head_sha": sha_of(successor),
-    })
+fn pending_on(successor: &Value) -> CiPendingRun {
+    CiPendingRun {
+        run_id: CiEvidenceId::from_provider(&successor["run_id"]).into(),
+        url: provider_text(&successor["url"]),
+        created_at: provider_text(&successor["created_at"]),
+        status: provider_text(&successor["status"]),
+        event: provider_text(&successor["event"]),
+        reported_head_sha: Some(sha_of(successor).to_owned()),
+        ..Default::default()
+    }
 }
 
 fn sha_of(run: &Value) -> &str {

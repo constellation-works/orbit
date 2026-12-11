@@ -5,6 +5,7 @@
 //! Raw values are retained solely for verbatim serialization and source echoes.
 
 use orbit_engine::DispatchError;
+use orbit_types::workflow::{CiEvidenceId, CiFailureRow};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Number, Value, json};
@@ -20,6 +21,23 @@ pub(crate) struct CiSweepFilingSource {
 }
 
 impl CiSweepFilingSource {
+    /// Project a fresh collected finding into the durable filing receipt.
+    pub(crate) fn from_failure(row: &CiFailureRow) -> Self {
+        Self {
+            run_id: CiSweepFilingScalar::from_id(row.run.run_id.as_ref()),
+            job_id: CiSweepFilingScalar::from_id(row.job_id.as_ref()),
+            workflow: row
+                .run
+                .workflow
+                .as_ref()
+                .map_or(CiSweepFilingScalar::Opaque(Value::Null), |workflow| {
+                    CiSweepFilingScalar::Text(workflow.clone())
+                }),
+            failed_jobs: serde_json::json!(row.failed_jobs),
+            actual_checkout_shas: serde_json::json!(row.run.actual_checkout_shas),
+        }
+    }
+
     /// Project a legacy run snapshot into its fixed filing row, including nulls.
     // compat-until: 2026-11-28 (7fde8f7b3e58, ORB-19994)
     pub(crate) fn decode_legacy(run: &Value) -> Self {
@@ -43,6 +61,14 @@ pub(crate) enum CiSweepFilingScalar {
 }
 
 impl CiSweepFilingScalar {
+    fn from_id(id: Option<&CiEvidenceId>) -> Self {
+        match id {
+            Some(CiEvidenceId::Number(number)) => Self::Number(number.clone()),
+            Some(CiEvidenceId::Text(text)) => Self::Text(text.clone()),
+            None => Self::Opaque(Value::Null),
+        }
+    }
+
     fn decode_legacy(value: &Value) -> Self {
         match value {
             Value::String(text) => Self::Text(text.clone()),

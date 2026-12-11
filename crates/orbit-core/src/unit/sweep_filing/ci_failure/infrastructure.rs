@@ -5,11 +5,11 @@ use orbit_engine::ci_log_signature::{
     LineKind, classify_log_lines, declared_infrastructure_signature, log_payload,
 };
 use orbit_tools::github_cli::strip_ansi_sequences;
-use orbit_types::workflow::CiDependencyEvidenceRecord;
+use orbit_types::workflow::{CiDependencyEvidenceRecord, CiFailureRow};
 use serde_json::{Value, json};
 
 use super::evidence::{CapturedFailure, selected_diagnostic};
-use super::fields::value_string;
+use super::fields::text;
 
 /// Separate the failures a declared signature names. Each keeps only its
 /// identity and the matched signature: the log has no repair to brief.
@@ -30,16 +30,15 @@ pub(super) fn split_declared_infrastructure(
         // clustering) so a truncated display cannot hide a declared
         // signature; fall back to the bounded display otherwise.
         let raw = selected_diagnostic(&failure)
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| value_string(&failure.row, "log_excerpt"));
-        let log = strip_ansi_sequences(&raw);
+            .unwrap_or_else(|| text(failure.row.log_excerpt.as_deref()));
+        let log = strip_ansi_sequences(raw);
         let matched = declared_infrastructure_signature(&log, signatures);
         match matched {
             Some(signature) => infrastructure.push(json!({
-                "run_id": failure.row.get("run_id"),
-                "job_id": failure.row.get("job_id"),
-                "workflow": failure.row.get("workflow"),
-                "url": failure.row.get("url"),
+                "run_id": failure.row.run.run_id,
+                "job_id": failure.row.job_id,
+                "workflow": failure.row.run.workflow,
+                "url": failure.row.run.url,
                 "signature": signature,
             })),
             None => remaining.push((failure, log)),
@@ -60,10 +59,10 @@ pub(super) fn split_declared_infrastructure(
     for (failure, log) in remaining {
         match dependency_fold_signature(&failure.row, &log, &infra_by_job) {
             Some((signature, dependency_ids)) => folded.push(json!({
-                "run_id": failure.row.get("run_id"),
-                "job_id": failure.row.get("job_id"),
-                "workflow": failure.row.get("workflow"),
-                "url": failure.row.get("url"),
+                "run_id": failure.row.run.run_id,
+                "job_id": failure.row.job_id,
+                "workflow": failure.row.run.workflow,
+                "url": failure.row.run.url,
                 "signature": signature,
                 "dependency_job_ids": dependency_ids,
             })),
@@ -85,7 +84,7 @@ pub(super) fn split_declared_infrastructure(
 /// generic process-completed trailer. A specific `##[error]`, a timeout or any
 /// other line keeps the waiter's ordinary filing route.
 fn dependency_fold_signature(
-    failure: &Value,
+    failure: &CiFailureRow,
     log: &str,
     infra_by_job: &std::collections::BTreeMap<u64, String>,
 ) -> Option<(String, Vec<u64>)> {
@@ -126,10 +125,9 @@ fn dependency_fold_signature(
     if !record.is_dependency_failure_v1() {
         return None;
     }
-    if let (Some(record_run), Some(failure_run)) = (
-        record.run_id.value().copied(),
-        failure.get("run_id").and_then(Value::as_u64),
-    ) && record_run != failure_run
+    if let (Some(record_run), Some(failure_run)) =
+        (record.run_id.value().copied(), failure.run.run_id.as_u64())
+        && record_run != failure_run
     {
         return None;
     }

@@ -1,19 +1,24 @@
-use serde_json::json;
+use orbit_types::workflow::CiEvidenceError;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 
 use crate::executor::automation::ci::history::{RetryableHistory, history_path, load, save};
 
+fn error_fixture(value: Value) -> CiEvidenceError {
+    serde_json::from_value(value).expect("error fixture")
+}
+
 #[test]
 fn persisted_retryable_errors_degrade_only_after_three_distinct_sweeps() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let path = history_path(directory.path()).expect("history path");
-    let error = json!({
+    let error = error_fixture(json!({
         "run_id": 42,
         "job_id": 24,
         "operation": "job_log_truncated",
         "retryable": true,
-    });
+    }));
     let mut history = RetryableHistory::default();
 
     for sweep_id in ["scheduled-1", "scheduled-1", "scheduled-2"] {
@@ -27,7 +32,7 @@ fn persisted_retryable_errors_degrade_only_after_three_distinct_sweeps() {
     let observed = history.observe(vec![error], "scheduled-3");
     assert!(observed.retryable.is_empty());
     assert_eq!(observed.persistent.len(), 1);
-    assert_eq!(observed.persistent[0]["consecutive_sweeps"], json!(3));
+    assert_eq!(observed.persistent[0].consecutive_sweeps, Some(3));
 }
 
 #[test]
@@ -81,12 +86,14 @@ fn old_shape_history_keeps_streaks_and_keys_and_round_trips() {
 
     let observed = history.observe(
         vec![
-            json!({"run_id": "run-7", "job_id": "99", "operation": "logs"}),
-            json!({"run_id": 42, "job_id": 24, "operation": "job_log_truncated"}),
-            json!({"run_id": 42, "job_id": 24, "operation": "logs"}),
-            json!({"run_id": 7, "operation": "check"}),
-            json!({"run_id": 8, "job_id": 9}),
-            json!({"run_id": "42", "job_id": "24", "operation": "job_log_truncated"}),
+            error_fixture(json!({"run_id": "run-7", "job_id": "99", "operation": "logs"})),
+            error_fixture(json!({"run_id": 42, "job_id": 24, "operation": "job_log_truncated"})),
+            error_fixture(json!({"run_id": 42, "job_id": 24, "operation": "logs"})),
+            error_fixture(json!({"run_id": 7, "operation": "check"})),
+            error_fixture(json!({"run_id": 8, "job_id": 9})),
+            error_fixture(
+                json!({"run_id": "42", "job_id": "24", "operation": "job_log_truncated"}),
+            ),
         ],
         "sweep-b",
     );
@@ -95,16 +102,16 @@ fn old_shape_history_keeps_streaks_and_keys_and_round_trips() {
         observed
             .persistent
             .iter()
-            .all(|error| error["consecutive_sweeps"] == json!(3))
+            .all(|error| error.consecutive_sweeps == Some(3))
     );
     assert_eq!(observed.retryable.len(), 2);
-    assert_eq!(observed.retryable[0]["run_id"], json!(42));
-    assert_eq!(observed.retryable[0]["operation"], json!("logs"));
-    assert_eq!(observed.retryable[1]["run_id"], json!("42"));
+    assert_eq!(json!(observed.retryable[0].run_id), json!(42));
+    assert_eq!(json!(observed.retryable[0].operation), json!("logs"));
+    assert_eq!(json!(observed.retryable[1].run_id), json!("42"));
     assert!(observed.persistent.iter().any(|error| {
-        error["run_id"] == json!(42)
-            && error["operation"] == json!("job_log_truncated")
-            && error["consecutive_sweeps"] == json!(3)
+        json!(error.run_id) == json!(42)
+            && json!(error.operation) == json!("job_log_truncated")
+            && error.consecutive_sweeps == Some(3)
     }));
 
     save(&path, &history).expect("save observed history");
@@ -145,11 +152,13 @@ fn old_shape_history_keeps_streaks_and_keys_and_round_trips() {
     .expect("write top-level array");
     let mut history = load(&path);
     let observed = history.observe(
-        vec![json!({"run_id": 42, "job_id": 24, "operation": "logs"})],
+        vec![error_fixture(
+            json!({"run_id": 42, "job_id": 24, "operation": "logs"}),
+        )],
         "sweep-c",
     );
     assert_eq!(observed.retryable.len(), 1);
-    assert_eq!(observed.retryable[0]["operation"], json!("logs"));
+    assert_eq!(json!(observed.retryable[0].operation), json!("logs"));
     assert!(observed.persistent.is_empty());
     let streaks = history.observe_landing_gaps(
         &BTreeSet::from(["branch/workflow/job".to_string()]),

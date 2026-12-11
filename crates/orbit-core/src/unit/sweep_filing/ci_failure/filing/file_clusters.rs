@@ -23,10 +23,11 @@ use crate::unit::sweep_filing::ci_failure::dependency_fold;
 use crate::unit::sweep_filing::ci_failure::dependency_fold::{
     DependencyRef, cluster_dependency_refs, folded_cluster_indices, sibling_cluster_index,
 };
+use crate::unit::sweep_filing::ci_failure::evidence::PendingSupersession;
 use crate::unit::sweep_filing::ci_failure::evidence::{
     retryable_pipeline_error, single_retryable_error,
 };
-use crate::unit::sweep_filing::ci_failure::fields::value_string;
+use crate::unit::sweep_filing::ci_failure::fields::text;
 use crate::unit::sweep_filing::ci_failure::log_signature::error_signature;
 use crate::unit::sweep_filing::ci_failure::repair_assessment;
 use crate::unit::sweep_filing::ci_failure::runner_os;
@@ -114,14 +115,14 @@ pub(super) fn file_clusters<F>(
     clusters: &[FailureCluster],
     owners: ClusterOwners,
     fold: &DependencyFold,
-    snapshot: &mut FilingSnapshot<'_>,
+    snapshot: &mut FilingSnapshot,
     deferred_attribution: &mut Vec<Value>,
     add_task: &mut F,
 ) -> Result<FiledClusters, OrbitError>
 where
     F: FnMut(TaskAddParams) -> Result<String, OrbitError>,
 {
-    let evidence = snapshot.evidence;
+    let evidence = &snapshot.evidence;
     let max_tasks = snapshot.max_tasks;
     let audit = &snapshot.audit;
     let pending_supersession = &mut snapshot.pending_supersession;
@@ -238,7 +239,7 @@ where
             continue;
         }
         if let Some(pending) = descendant_landing {
-            pending_supersession.push(pending);
+            pending_supersession.push(PendingSupersession::LandedRepair(pending));
             continue;
         }
         if filed_keys.contains(&cluster.failure_key) {
@@ -309,8 +310,8 @@ where
                     description.push_str(&format!(
                         "- Aggregate job `{}` in run `{}` ({}) failed only on this job.\n",
                         display(&folded_cluster.job),
-                        value_string(&run.row, "run_id"),
-                        display(&value_string(&run.row, "url")),
+                        run.row.run.run_id.display(),
+                        display(text(run.row.run.url.as_deref())),
                     ));
                 }
             }

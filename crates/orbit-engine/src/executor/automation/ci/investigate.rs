@@ -2,10 +2,12 @@
 
 use orbit_tools::github_cli::strip_ansi_sequences;
 use orbit_types::workflow::{
-    BoundCiDiagnosticUnit, CONCURRENCY_CANCELLATION_FIELD, CiErrorGap, CiErrorOperation,
-    CiErrorStage, CiRetryableError, CiStepAttribution, job_concurrency_cancellation,
+    BoundCiDiagnosticUnit, CONCURRENCY_CANCELLATION_FIELD, CiCheckoutIdentity,
+    CiCheckoutProvenance, CiErrorGap, CiErrorOperation, CiErrorStage, CiEvidenceError, CiFailedJob,
+    CiFailureRow, CiLogJob, CiReproducedRun, CiRetryableError, CiStepAttribution,
     job_is_inconclusive_cancellation,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -13,13 +15,12 @@ use super::collect::{
     Bounds, investigation_slots, push_retryable_error, push_typed_retryable_error,
 };
 use super::log_signature::{StepBinding, step_binding};
-use super::partition::run_is_completed;
 use super::query::{CiQueries, LogScope};
 
 /// Pre-collected per-run evidence passed into [`investigate`].
 pub(super) struct PrecollectedRun<'a> {
     pub(super) cached_view: Option<Value>,
-    pub(super) reproduced_jobs: Option<&'a BTreeMap<u64, Value>>,
+    pub(super) reproduced_jobs: Option<&'a BTreeMap<u64, CiReproducedRun>>,
 }
 
 /// The findings for a cancelled run whose expansion has nothing to repair —
@@ -28,18 +29,20 @@ pub(super) struct PrecollectedRun<'a> {
 /// collection classify such a run from its view alone, before any
 /// investigation budget or log read is spent.
 pub(super) fn inconclusive_cancellation_findings(
-    failure: &Value,
+    failure: &CiFailureRow,
     view: &Value,
-) -> Option<Vec<Value>> {
+) -> Option<Vec<CiFailureRow>> {
     let jobs = sorted_failed_jobs(view);
     if jobs.is_empty() {
         return Some(vec![inconclusive_cancellation_finding(failure, None)]);
     }
-    jobs.iter().all(job_is_inconclusive_cancellation).then(|| {
-        jobs.iter()
-            .map(|job| inconclusive_cancellation_finding(failure, Some(job)))
-            .collect()
-    })
+    jobs.iter()
+        .all(CiFailedJob::is_inconclusive_cancellation)
+        .then(|| {
+            jobs.iter()
+                .map(|job| inconclusive_cancellation_finding(failure, Some(job)))
+                .collect()
+        })
 }
 
 /// Record on each cancelled job that still lists a failed step whether a
@@ -88,31 +91,27 @@ pub(super) fn mark_concurrency_cancellations<Q: CiQueries + ?Sized>(
 
 /// Stable numeric identity makes a provider's job ordering irrelevant to
 /// which findings receive the bounded reads on repeated sweeps.
-fn sorted_failed_jobs(view: &Value) -> Vec<Value> {
-    let mut jobs = view
-        .get("failed_jobs")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    jobs.sort_by_key(|job| job.get("job_id").and_then(Value::as_u64));
+fn sorted_failed_jobs(view: &Value) -> Vec<CiFailedJob> {
+    let mut jobs: Vec<_> = view["failed_jobs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|job| CiFailedJob::deserialize(job).ok())
+        .collect();
+    jobs.sort_by_key(|job| job.job_id.as_u64());
     jobs
 }
 
-/// Whether a failed job's failing step is an aggregate wait on sibling jobs
-/// (the CI gate's `Await ...` step), whose log carries no diagnostic of its own.
-fn job_is_aggregate_waiter(job: &Value) -> bool {
-    job.get("failed_steps")
-        .and_then(Value::as_array)
-        .is_some_and(|steps| {
-            !steps.is_empty()
-                && steps.iter().all(|step| {
-                    step.get("name")
-                        .and_then(Value::as_str)
-                        .is_some_and(|name| {
-                            name.trim_start().to_ascii_lowercase().starts_with("await ")
-                        })
+/// A gate's aggregate wait step carries no diagnostic of its own.
+fn job_is_aggregate_waiter(job: &CiFailedJob) -> bool {
+    job.failed_steps.as_ref().is_some_and(|steps| {
+        !steps.is_empty()
+            && steps.iter().all(|step| {
+                step.name.as_deref().is_some_and(|name| {
+                    name.trim_start().to_ascii_lowercase().starts_with("await ")
                 })
-        })
+            })
+    })
 }
 
 /// Inspect each failed job independently. The row keeps run freshness metadata,
@@ -122,18 +121,18 @@ fn job_is_aggregate_waiter(job: &Value) -> bool {
 /// that keeps only those reproduced jobs in `current_failures`.
 pub(super) fn investigate<Q: CiQueries + ?Sized>(
     queries: &Q,
-    failure: &Value,
+    failure: &CiFailureRow,
     precollected: PrecollectedRun<'_>,
     bounds: &Bounds,
     checkout_log_reads: &mut usize,
     job_log_reads: &mut usize,
-    retryable_errors: &mut Vec<Value>,
-) -> Vec<Value> {
+    retryable_errors: &mut Vec<CiEvidenceError>,
+) -> Vec<CiFailureRow> {
     let PrecollectedRun {
         cached_view,
         reproduced_jobs,
     } = precollected;
-    let Some(run_id) = failure.get("run_id").and_then(Value::as_u64) else {
+    let Some(run_id) = failure.run.run_id.as_u64() else {
         push_retryable_error(
             retryable_errors,
             CiErrorStage::Registration,
@@ -150,7 +149,7 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
                 retryable_errors,
                 CiErrorStage::Investigation,
                 CiErrorOperation::RunView,
-                failure.get("run_id"),
+                Some(&failure.run.run_id.to_json()),
                 &error.to_string(),
             );
             return vec![failure.clone()];
@@ -158,12 +157,12 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
     };
     let jobs = sorted_failed_jobs(&view);
     if jobs.is_empty() {
-        if run_is_completed(failure)
-            && failure.get("conclusion").and_then(Value::as_str) == Some("cancelled")
+        if failure.run.status.as_deref() == Some("completed")
+            && failure.run.conclusion.as_deref() == Some("cancelled")
         {
             return vec![inconclusive_cancellation_finding(failure, None)];
         }
-        if run_is_completed(failure) {
+        if failure.run.status.as_deref() == Some("completed") {
             push_typed_retryable_error(
                 retryable_errors,
                 CiRetryableError::new(
@@ -171,7 +170,7 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
                     CiErrorOperation::RunView,
                     "failed run returned no failed jobs",
                 )
-                .with_run_id(failure.get("run_id"))
+                .with_run_id(Some(&failure.run.run_id.to_json()))
                 .with_gap(CiErrorGap::NoFailedJobs),
             );
         }
@@ -179,15 +178,13 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
     }
 
     let mut findings = Vec::new();
-    let mut actionable: Vec<Value> = Vec::new();
+    let mut actionable: Vec<CiFailedJob> = Vec::new();
     for job in jobs {
-        if job_is_inconclusive_cancellation(&job) {
+        if job.is_inconclusive_cancellation() {
             findings.push(inconclusive_cancellation_finding(failure, Some(&job)));
-        } else if reproduced_jobs.is_none_or(|map| {
-            job.get("job_id")
-                .and_then(Value::as_u64)
-                .is_some_and(|id| map.contains_key(&id))
-        }) {
+        } else if reproduced_jobs
+            .is_none_or(|map| job.job_id.as_u64().is_some_and(|id| map.contains_key(&id)))
+        {
             actionable.push(job);
         }
     }
@@ -213,25 +210,22 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
     );
     for (index, job) in actionable.into_iter().enumerate() {
         let mut finding = failure.clone();
-        let job_id_value = job.get("job_id").cloned().unwrap_or(Value::Null);
-        finding["job_id"] = job_id_value.clone();
-        finding["failed_jobs"] = json!([job]);
-        if let Some(reproduced_on) = job_id_value
-            .as_u64()
+        let job_id = job.job_id.as_u64();
+        finding.job_id = job.job_id.as_ref().cloned().into();
+        finding.failed_jobs = Some(vec![job]);
+        finding.reproduced_on = job_id
             .and_then(|id| reproduced_jobs.and_then(|map| map.get(&id)))
-        {
-            finding["reproduced_on"] = reproduced_on.clone();
-        }
+            .cloned();
         let mut errors = Vec::new();
         if !selected.contains(&index) {
             push_retryable_error(
                 &mut errors,
                 CiErrorStage::Investigation,
                 CiErrorOperation::JobLogBudget,
-                failure.get("run_id"),
+                Some(&failure.run.run_id.to_json()),
                 "job evidence was not collected because max_job_log_reads was exhausted",
             );
-        } else if let Some(job_id) = finding["job_id"].as_u64() {
+        } else if let Some(job_id) = job_id {
             *job_log_reads += 1;
             investigate_job(
                 queries,
@@ -247,53 +241,61 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
                 &mut errors,
                 CiErrorStage::Registration,
                 CiErrorOperation::JobIdentity,
-                failure.get("run_id"),
+                Some(&failure.run.run_id.to_json()),
                 "failed job has no numeric job_id",
             );
         }
         for error in &mut errors {
-            error["job_id"] = finding["job_id"].clone();
+            error.job_id = Some(finding.job_id.to_json()).into();
         }
-        finding["investigated"] = json!(errors.is_empty());
-        finding["evidence_state"] = json!(if errors.is_empty() {
-            "complete"
-        } else {
-            "deferred"
-        });
+        finding.run.investigated = Some(errors.is_empty());
+        finding.evidence_state = Some(
+            if errors.is_empty() {
+                "complete"
+            } else {
+                "deferred"
+            }
+            .into(),
+        );
         retryable_errors.extend(errors);
         findings.push(finding);
     }
     findings
 }
 
-fn inconclusive_cancellation_finding(failure: &Value, job: Option<&Value>) -> Value {
+fn inconclusive_cancellation_finding(
+    failure: &CiFailureRow,
+    job: Option<&CiFailedJob>,
+) -> CiFailureRow {
     let mut finding = failure.clone();
     if let Some(job) = job {
-        finding["job_id"] = job.get("job_id").cloned().unwrap_or(Value::Null);
-        finding["failed_jobs"] = json!([job]);
+        finding.job_id = job.job_id.as_ref().cloned().into();
+        finding.failed_jobs = Some(vec![job.clone()]);
+        finding.cancellation_annotation = job.concurrency_cancellation.clone();
     }
-    finding["investigated"] = json!(true);
-    finding["evidence_state"] = json!("inconclusive");
-    finding["inconclusive_reason"] = match job.and_then(job_concurrency_cancellation) {
-        Some(annotation) => {
-            finding["cancellation_annotation"] = json!(annotation);
-            json!("concurrency_cancelled")
+    finding.run.investigated = Some(true);
+    finding.evidence_state = Some("inconclusive".into());
+    finding.inconclusive_reason = Some(
+        if finding.cancellation_annotation.is_some() {
+            "concurrency_cancelled"
+        } else {
+            "cancelled_without_failed_steps"
         }
-        None => json!("cancelled_without_failed_steps"),
-    };
+        .into(),
+    );
     finding
 }
 
 fn investigate_job<Q: CiQueries + ?Sized>(
     queries: &Q,
-    failure: &mut Value,
+    failure: &mut CiFailureRow,
     job_id: u64,
     bounds: &Bounds,
     view: &Value,
     checkout_log_reads: &mut usize,
-    retryable_errors: &mut Vec<Value>,
+    retryable_errors: &mut Vec<CiEvidenceError>,
 ) {
-    let run_id = failure["run_id"].to_string();
+    let run_id = failure.run.run_id.display();
     let mut job_api_log_recovered = false;
     match queries.run_logs(
         &run_id,
@@ -308,45 +310,42 @@ fn investigate_job<Q: CiQueries + ?Sized>(
                     retryable_errors,
                     CiErrorStage::Registration,
                     CiErrorOperation::LogJobIdentity,
-                    failure.get("run_id"),
+                    Some(&failure.run.run_id.to_json()),
                     "log source does not belong to the requested failed job",
                 );
                 return;
             }
             job_api_log_recovered = log.source == orbit_tools::github_cli::SOURCE_JOB_API_LOG;
-            failure["log_job_id"] = json!(job_id);
+            failure.log_job_id = Some(job_id);
             let diagnostic = bound_diagnostic(&log, failure, job_id);
             if !log.source_complete || (log.truncated && diagnostic.is_none()) {
                 push_retryable_error(
                     retryable_errors,
                     CiErrorStage::Investigation,
                     CiErrorOperation::JobLogTruncated,
-                    failure.get("run_id"),
+                    Some(&failure.run.run_id.to_json()),
                     "job log source or display is incomplete and no actionable bound diagnostic evidence is available",
                 );
             }
-            failure["log_source_complete"] = json!(log.source_complete);
-            failure["diagnostic_unit"] = diagnostic
-                .as_ref()
-                .map(BoundCiDiagnosticUnit::to_json)
-                .unwrap_or(Value::Null);
-            failure["log_excerpt"] = json!(strip_ansi_sequences(&log.text));
-            failure["log_truncated"] = json!(log.truncated);
-            failure["log_total_bytes"] = json!(log.total_bytes);
-            failure["log_returned_bytes"] = json!(log.returned_bytes);
-            failure["log_scope"] = json!(LogScope::Failed.as_str());
-            failure["log_source"] = json!(log.source);
-            failure["log_source_jobs"] = json!(log.source_jobs);
-            failure["actual_checkout_shas"] = json!(log.checkout_commits);
-            failure["checkout_evidence"] = json!(log.checkout_evidence);
-            failure["checkout_evidence_scope"] = json!("failed");
+            failure.log_source_complete = Some(log.source_complete);
+            failure.diagnostic_unit = diagnostic.map(Into::into).into();
+            failure.log_excerpt = Some(strip_ansi_sequences(&log.text));
+            failure.log_truncated = Some(log.truncated);
+            failure.log_total_bytes = Some(log.total_bytes);
+            failure.log_returned_bytes = Some(log.returned_bytes);
+            failure.log_scope = Some(LogScope::Failed.as_str().into());
+            failure.log_source = Some(log.source.clone());
+            failure.log_source_jobs = Some(log_jobs(&log));
+            failure.run.actual_checkout_shas = Some(log.checkout_commits.clone());
+            failure.checkout_evidence = Some(log.checkout_evidence.clone());
+            failure.checkout_evidence_scope = Some("failed".into());
             set_checkout_identity(failure, "failed", &log);
             if log.text.trim().is_empty() {
                 push_retryable_error(
                     retryable_errors,
                     CiErrorStage::Investigation,
                     CiErrorOperation::RunLogs,
-                    failure.get("run_id"),
+                    Some(&failure.run.run_id.to_json()),
                     &with_fallback_cause("query returned no failed-step log text", &log),
                 );
             }
@@ -356,7 +355,7 @@ fn investigate_job<Q: CiQueries + ?Sized>(
                 retryable_errors,
                 CiErrorStage::Investigation,
                 CiErrorOperation::RunLogs,
-                failure.get("run_id"),
+                Some(&failure.run.run_id.to_json()),
                 &error.to_string(),
             );
         }
@@ -366,41 +365,39 @@ fn investigate_job<Q: CiQueries + ?Sized>(
     // checkout step normally succeeds and is absent from that log, so fetch
     // all-scope evidence separately only when checkout identity is missing.
     let needs_checkout = failure
-        .get("actual_checkout_shas")
-        .and_then(Value::as_array)
+        .run
+        .actual_checkout_shas
+        .as_ref()
         .is_none_or(Vec::is_empty)
-        || failure
-            .get("checkout_evidence_complete")
-            .and_then(Value::as_bool)
-            != Some(true);
+        || failure.checkout_evidence_complete != Some(true);
     if !needs_checkout {
         return;
     }
     if job_api_log_recovered {
-        failure["checkout_evidence_scope"] = json!("job_api_log");
+        failure.checkout_evidence_scope = Some("job_api_log".into());
         if retryable_errors.is_empty() {
             push_retryable_error(
                 retryable_errors,
                 CiErrorStage::Registration,
                 CiErrorOperation::CheckoutEvidence,
-                failure.get("run_id"),
+                Some(&failure.run.run_id.to_json()),
                 "the complete recovered job log contained no actual checkout SHA; the same job remains eligible for a later sweep",
             );
         }
         return;
     }
     if *checkout_log_reads >= bounds.max_checkout_log_reads {
-        failure["checkout_evidence_scope"] = json!("skipped_budget_exhausted");
+        failure.checkout_evidence_scope = Some("skipped_budget_exhausted".into());
         push_retryable_error(
             retryable_errors,
             CiErrorStage::Investigation,
             CiErrorOperation::CheckoutEvidenceBudget,
-            failure.get("run_id"),
+            Some(&failure.run.run_id.to_json()),
             "actual checkout SHA was not collected because max_checkout_log_reads was exhausted",
         );
         return;
     }
-    let run_id = failure["run_id"].to_string();
+    let run_id = failure.run.run_id.display();
     // Charge only reads that returned a log. A transient failed request must
     // not consume the sweep's chance to collect checkout evidence elsewhere.
     match queries.run_logs(
@@ -417,21 +414,21 @@ fn investigate_job<Q: CiQueries + ?Sized>(
                     retryable_errors,
                     CiErrorStage::Registration,
                     CiErrorOperation::CheckoutJobIdentity,
-                    failure.get("run_id"),
+                    Some(&failure.run.run_id.to_json()),
                     "checkout log source does not belong to the requested failed job",
                 );
                 return;
             }
-            failure["actual_checkout_shas"] = json!(log.checkout_commits);
-            failure["checkout_evidence"] = json!(log.checkout_evidence);
-            failure["checkout_evidence_scope"] = json!("all");
+            failure.run.actual_checkout_shas = Some(log.checkout_commits.clone());
+            failure.checkout_evidence = Some(log.checkout_evidence.clone());
+            failure.checkout_evidence_scope = Some("all".into());
             set_checkout_identity(failure, "all", &log);
             if !log.checkout_evidence_complete {
                 push_retryable_error(
                     retryable_errors,
                     CiErrorStage::Registration,
                     CiErrorOperation::CheckoutEvidence,
-                    failure.get("run_id"),
+                    Some(&failure.run.run_id.to_json()),
                     "checkout evidence scan reached its hard limit; actual checkout identity is incomplete",
                 );
             } else if log.checkout_commits.is_empty() {
@@ -439,18 +436,18 @@ fn investigate_job<Q: CiQueries + ?Sized>(
                     retryable_errors,
                     CiErrorStage::Registration,
                     CiErrorOperation::CheckoutEvidence,
-                    failure.get("run_id"),
+                    Some(&failure.run.run_id.to_json()),
                     &with_fallback_cause("run logs contained no actual checkout SHA", &log),
                 );
             }
         }
         Err(error) => {
-            failure["checkout_evidence_scope"] = json!("unavailable");
+            failure.checkout_evidence_scope = Some("unavailable".into());
             push_retryable_error(
                 retryable_errors,
                 CiErrorStage::Investigation,
                 CiErrorOperation::RunLogsAll,
-                failure.get("run_id"),
+                Some(&failure.run.run_id.to_json()),
                 &error.to_string(),
             );
         }
@@ -482,7 +479,7 @@ fn with_fallback_cause(gap: &str, log: &super::query::RunLog) -> String {
     }
 }
 
-fn set_checkout_identity(failure: &mut Value, scope: &str, log: &super::query::RunLog) {
+fn set_checkout_identity(failure: &mut CiFailureRow, scope: &str, log: &super::query::RunLog) {
     let state = if !log.checkout_evidence_complete {
         "incomplete"
     } else {
@@ -492,30 +489,34 @@ fn set_checkout_identity(failure: &mut Value, scope: &str, log: &super::query::R
             _ => "ambiguous",
         }
     };
-    failure["checkout_evidence_complete"] = json!(log.checkout_evidence_complete);
-    failure["checkout_evidence_scanned_bytes"] = json!(log.checkout_evidence_scanned_bytes);
-    failure["checkout_evidence_source_truncated"] = json!(log.checkout_evidence_source_truncated);
-    failure["checkout_evidence_display_truncated"] = json!(log.checkout_evidence_display_truncated);
-    failure["checkout_identity"] = json!({
-        "state": state,
-        "observed_shas": log.checkout_commits,
-        "provenance": {
-            "source": "runner_log",
-            "job_id": failure.get("job_id"),
-            // Which query the runner log was read through, and the job whose
-            // own log supplied it when the run-scoped read returned nothing.
-            "read_via": log.source,
-            "jobs": log.source_jobs,
-            "scope": scope,
-            "complete": log.checkout_evidence_complete,
-            "scanned_bytes": log.checkout_evidence_scanned_bytes,
-            "source_truncated": log.checkout_evidence_source_truncated,
-            // Display caps (evidence line/commit count, or an unrelated
-            // overlong line) reduce what is reported without bearing on
-            // whether identity itself was captured; see `complete` for that.
-            "display_truncated": log.checkout_evidence_display_truncated,
-        },
+    failure.checkout_evidence_complete = Some(log.checkout_evidence_complete);
+    failure.checkout_evidence_scanned_bytes = Some(log.checkout_evidence_scanned_bytes);
+    failure.checkout_evidence_source_truncated = Some(log.checkout_evidence_source_truncated);
+    failure.checkout_evidence_display_truncated = Some(log.checkout_evidence_display_truncated);
+    failure.checkout_identity = Some(CiCheckoutIdentity {
+        state: Some(state.into()),
+        observed_shas: Some(log.checkout_commits.clone()),
+        provenance: Some(CiCheckoutProvenance {
+            source: Some("runner_log".into()),
+            job_id: failure.job_id.clone(),
+            read_via: Some(log.source.clone()),
+            jobs: Some(log_jobs(log)),
+            scope: Some(scope.into()),
+            complete: Some(log.checkout_evidence_complete),
+            scanned_bytes: Some(log.checkout_evidence_scanned_bytes),
+            source_truncated: Some(log.checkout_evidence_source_truncated),
+            display_truncated: Some(log.checkout_evidence_display_truncated),
+            ..Default::default()
+        }),
+        ..Default::default()
     });
+}
+
+fn log_jobs(log: &super::query::RunLog) -> Vec<CiLogJob> {
+    log.source_jobs
+        .iter()
+        .filter_map(|job| CiLogJob::deserialize(job).ok())
+        .collect()
 }
 
 /// A unique runner failure unit can only name a unique failed step. Primary
@@ -529,29 +530,37 @@ fn set_checkout_identity(failure: &mut Value, scope: &str, log: &super::query::R
 /// the unit records `step_attribution: "unattributed"`.
 pub(super) fn bound_diagnostic(
     log: &super::query::RunLog,
-    failure: &Value,
+    failure: &CiFailureRow,
     job_id: u64,
 ) -> Option<BoundCiDiagnosticUnit> {
     if !log.source_complete {
         return None;
     }
-    if !failure["job_id"].is_null() && failure["job_id"].as_u64() != Some(job_id) {
+    if failure.job_id.as_ref().is_some() && failure.job_id.as_u64() != Some(job_id) {
         return None;
     }
-    let jobs = failure["failed_jobs"].as_array()?;
-    if jobs.len() != 1 {
+    let [job] = failure.failed_jobs.as_deref()? else {
+        return None;
+    };
+    bound_diagnostic_for_job(log, job, job_id)
+}
+
+pub(super) fn bound_diagnostic_for_job(
+    log: &super::query::RunLog,
+    job: &CiFailedJob,
+    job_id: u64,
+) -> Option<BoundCiDiagnosticUnit> {
+    if !log.source_complete
+        || (job.job_id.as_ref().is_some() && job.job_id.as_u64() != Some(job_id))
+    {
         return None;
     }
-    let job = jobs.first()?;
-    if !job["job_id"].is_null() && job["job_id"].as_u64() != Some(job_id) {
+    let [step] = job.failed_steps.as_deref()? else {
         return None;
-    }
-    let steps = job["failed_steps"].as_array()?;
-    if steps.len() != 1 {
-        return None;
-    }
-    let step = steps[0]["name"]
-        .as_str()
+    };
+    let step = step
+        .name
+        .as_deref()
         .filter(|name| !name.trim().is_empty())?;
     let mut unit = if let Some(text) = &log.diagnostic {
         let clean = strip_ansi_sequences(text);
@@ -561,7 +570,7 @@ pub(super) fn bound_diagnostic(
         BoundCiDiagnosticUnit::from_raw_failure_regions(regions, job_id, step)?
     };
     if log.source == orbit_tools::github_cli::SOURCE_RUN_LOG {
-        let job_name = job["name"].as_str()?;
+        let job_name = job.name.as_deref()?;
         match step_binding(unit.text(), job_name, step) {
             Some(StepBinding::Unattributed) => {
                 unit = unit.with_step_attribution(CiStepAttribution::Unattributed);

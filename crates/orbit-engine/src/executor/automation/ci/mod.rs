@@ -41,6 +41,7 @@ mod resolution;
 pub mod run_event;
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::CiEvidenceCapability;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -114,11 +115,12 @@ pub fn collect_ci_evidence<
         .as_deref()
         .and_then(|path| rate_limit::pending_rate_limit(path, now_ms))
     {
-        let capability = serde_json::json!({
-            "available": serde_json::Value::Null,
-            "authenticated": serde_json::Value::Null,
-            "detail": "not checked: the sweep waits for GitHub's rate-limit reset",
-        });
+        let capability = CiEvidenceCapability {
+            available: None.into(),
+            authenticated: None.into(),
+            detail: Some("not checked: the sweep waits for GitHub's rate-limit reset".into()),
+            ..Default::default()
+        };
         return Ok(serde_json::json!({
             "phase": "collect_ci_evidence",
             "ci_evidence": rate_limit::rate_limited_snapshot(
@@ -136,10 +138,10 @@ pub fn collect_ci_evidence<
         .unwrap_or_default();
     let sweep_id = retryable_history_sweep_id(host, input);
     let evidence = collect::collect_for_sweep(&queries, input, &mut history, &sweep_id)?;
-    if evidence["outcome_hint"] == rate_limit::OUTCOME_RATE_LIMITED
+    if let Some(limit) = evidence.rate_limit.as_ref()
         && let Some(path) = rate_limit_path.as_deref()
     {
-        rate_limit::save_rate_limit(path, &evidence["rate_limit"]);
+        rate_limit::save_rate_limit(path, limit);
     }
     if let Some(path) = history_path
         && let Err(error) = history::save(&path, &history)

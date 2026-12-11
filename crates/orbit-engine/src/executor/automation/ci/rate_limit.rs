@@ -14,7 +14,8 @@
 //! starts before it reads nothing from GitHub and defers again.
 
 use orbit_common::{OrbitError, ProviderReadThrottle};
-use serde_json::{Value, json};
+use orbit_types::workflow::{CiEvidenceCapability, CiEvidenceRateLimit, CiEvidenceSnapshot};
+use serde_json::Value;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
@@ -143,46 +144,55 @@ pub(super) fn rate_limit_record(
     throttle: &ProviderReadThrottle,
     reason: &str,
     now_ms: u64,
-) -> Value {
+) -> CiEvidenceRateLimit {
     let not_before = read_not_before(throttle, now_ms, 1);
     let reason: String = orbit_common::security::redaction::redact_all(reason)
         .chars()
         .take(MAX_REASON_CHARS)
         .collect();
-    json!({
-        "not_before_ms": not_before.at_ms,
-        "not_before": rfc3339_ms(not_before.at_ms),
-        "reset": if not_before.provider_named { "provider" } else { "unknown" },
-        "retry_after_seconds": throttle.retry_after_seconds,
-        "reset_epoch_seconds": throttle.reset_epoch_seconds,
-        "resource": throttle.resource,
-        "principal": throttle.principal,
-        "observed_at_ms": now_ms,
-        "reason": reason,
-    })
+    CiEvidenceRateLimit {
+        not_before_ms: Some(not_before.at_ms),
+        not_before: Some(rfc3339_ms(not_before.at_ms)),
+        reset: Some(
+            if not_before.provider_named {
+                "provider"
+            } else {
+                "unknown"
+            }
+            .into(),
+        ),
+        retry_after_seconds: throttle.retry_after_seconds.into(),
+        reset_epoch_seconds: throttle.reset_epoch_seconds.into(),
+        resource: throttle.resource.clone().into(),
+        principal: throttle.principal.clone().into(),
+        observed_at_ms: Some(now_ms),
+        reason: Some(reason),
+        ..Default::default()
+    }
 }
 
 /// The snapshot of a sweep deferred to `rate_limit`'s not-before.
 pub(super) fn rate_limited_snapshot(
     schema_version: u64,
-    capability: Value,
-    rate_limit: Value,
+    capability: CiEvidenceCapability,
+    rate_limit: CiEvidenceRateLimit,
     collected_at: &str,
-) -> Value {
+) -> CiEvidenceSnapshot {
     let detail = format!(
         "GitHub rate-limited this host's reads, so the sweep is deferred until {}; nothing \
          was collected and nothing here is a CI pass",
-        rate_limit["not_before"].as_str().unwrap_or("the reset")
+        rate_limit.not_before.as_deref().unwrap_or("the reset")
     );
-    json!({
-        "schema_version": schema_version,
-        "collected": false,
-        "outcome_hint": OUTCOME_RATE_LIMITED,
-        "capability": capability,
-        "rate_limit": rate_limit,
-        "detail": detail,
-        "collected_at": collected_at,
-    })
+    CiEvidenceSnapshot {
+        schema_version,
+        collected: false,
+        outcome_hint: Some(OUTCOME_RATE_LIMITED.into()),
+        capability: Some(capability).into(),
+        rate_limit: Some(rate_limit).into(),
+        detail: Some(detail),
+        collected_at: Some(collected_at.to_owned()),
+        ..Default::default()
+    }
 }
 
 pub(super) fn rate_limit_path(data_root: &Path) -> Option<PathBuf> {
@@ -195,19 +205,22 @@ pub(super) fn rate_limit_path(data_root: &Path) -> Option<PathBuf> {
 }
 
 /// The recorded rate limit whose not-before is still after `now_ms`.
-pub(super) fn pending_rate_limit(path: &Path, now_ms: u64) -> Option<Value> {
-    let record: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    let not_before = record.get("not_before_ms")?.as_u64()?;
+pub(super) fn pending_rate_limit(path: &Path, now_ms: u64) -> Option<CiEvidenceRateLimit> {
+    let record: CiEvidenceRateLimit = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let not_before = record.not_before_ms?;
     (not_before > now_ms).then_some(record)
 }
 
 /// Keep `record` for the next sweep; a failure only costs that sweep its
 /// reads, so it is logged and otherwise ignored.
-pub(super) fn save_rate_limit(path: &Path, record: &Value) {
-    let saved = path
-        .parent()
-        .map_or(Ok(()), orbit_common::fs::io::create_private_dir_all)
-        .and_then(|()| orbit_common::fs::io::atomic_write_text(path, &record.to_string()));
+pub(super) fn save_rate_limit(path: &Path, record: &CiEvidenceRateLimit) {
+    let saved = serde_json::to_string(record)
+        .map_err(std::io::Error::other)
+        .and_then(|encoded| {
+            path.parent()
+                .map_or(Ok(()), orbit_common::fs::io::create_private_dir_all)
+                .and_then(|()| orbit_common::fs::io::atomic_write_text(path, &encoded))
+        });
     if let Err(error) = saved {
         tracing::warn!(path = %path.display(), %error, "could not save the CI sweep rate limit");
     }

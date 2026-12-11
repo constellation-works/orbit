@@ -1,22 +1,31 @@
 //! Snapshot field readers shared across CI failure filing.
 
 use orbit_common::text::floor_char_boundary;
+use orbit_types::workflow::CiRunSummary;
 use serde_json::Value;
 
-/// Read a snapshot field as a display string, accepting the numeric spellings
-/// `gh` uses for run and job identifiers.
+/// Display a known text field using the same trimming as the legacy receipts.
+pub(super) fn text(value: Option<&str>) -> &str {
+    value.unwrap_or_default().trim()
+}
+
+/// Display a scalar from legacy errors or a generated filing report.
 pub(super) fn value_string(value: &Value, key: &str) -> String {
-    match value.get(key) {
+    scalar_text(value.get(key))
+}
+
+pub(super) fn scalar_text(value: Option<&Value>) -> String {
+    match value {
         Some(Value::String(text)) => text.trim().to_string(),
         Some(Value::Number(number)) => number.to_string(),
         _ => String::new(),
     }
 }
 
-pub(super) fn run_order(run: &Value) -> (String, u64) {
+pub(super) fn run_order(run: &CiRunSummary) -> (&str, u64) {
     (
-        value_string(run, "created_at"),
-        run.get("run_id").and_then(Value::as_u64).unwrap_or(0),
+        text(run.created_at.as_deref()),
+        run.run_id.as_u64().unwrap_or_default(),
     )
 }
 
