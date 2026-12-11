@@ -886,6 +886,16 @@ impl DecisionRequest {
         self.resolution.as_ref()?.apply.as_ref()
     }
 
+    /// Whether an answered act request still has a row awaiting its outcome.
+    /// Such a row reads `unknown` once its writer or script run is gone, with
+    /// no bundle write, so a stored read of it cannot stand in for a fresh one.
+    pub fn has_pending_act(&self) -> bool {
+        self.resolution
+            .as_ref()
+            .and_then(|resolution| resolution.act_apply.as_ref())
+            .is_some_and(super::act::DecisionActApply::is_pending)
+    }
+
     /// Whether `answer_id` is one of this request's allowed answers.
     pub fn allows(&self, answer_id: &str) -> bool {
         self.answers.iter().any(|answer| answer.id == answer_id)

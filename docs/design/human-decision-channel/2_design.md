@@ -431,10 +431,10 @@ token fingerprint.
   and `truncated`. The closed projection carries each request's summary row and
   searchable text. An unscoped listing (no `task_id`) serves a task from that projection,
   without reading its bundle, only while the bundle's stamp and projection context hold, every
-  request on it is closed and none is a `plugin_request`. A task-scoped read, a claimed worker
-  (whose task records the drain owner holds, with no local stamp), and a task with an open or
-  `plugin_request` record read the bundle each time; a corrupt bundle never yields a
-  projection.
+  request on it is closed, none is a `plugin_request` and none is an `act_request` with an act
+  still `pending`. A task-scoped read, a claimed worker (whose task records the drain owner
+  holds, with no local stamp), and a task with an open, `plugin_request` or pending-act record
+  read the bundle each time; a corrupt bundle never yields a projection.
   `GET /api/decisions/{id}` serves the `show` form read-only. Built ([ORB-30029]): the
   dashboard's Knowledge › Decisions view on top of it, read-only. Built ([ORB-30030]):
   `orbit.search` kind `decision`, a read-only scan of those projections.

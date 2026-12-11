@@ -343,6 +343,92 @@ fn a_raise_refuses_an_act_that_cannot_run_as_written() {
     }
 }
 
+/// Record `request`'s first answer as approved, its acts `pending` and
+/// written by `writer_pid`: the state a phase-1 writer leaves behind.
+#[cfg(unix)]
+fn seed_pending_acts(fx: &Fixture, request: &DecisionRequest, writer_pid: u32) {
+    use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
+    use orbit_engine::RunLifecycle;
+    use orbit_types::task::{
+        DecisionActApply, DecisionActRow, DecisionResolution, TaskHistoryEntry,
+    };
+
+    let answer = &request.answers[0];
+    let resolution = DecisionResolution {
+        actor: None,
+        request_id: request.id.clone(),
+        answer_id: answer.id.clone(),
+        answered_by: "human:operator".into(),
+        provenance: None,
+        consensus_source: None,
+        note: None,
+        answered_at: chrono::Utc::now(),
+        precedent: None,
+        model: None,
+        confirmation: None,
+        apply: None,
+        act_apply: Some(DecisionActApply {
+            writer_pid: Some(writer_pid),
+            rows: answer.acts.iter().map(DecisionActRow::pending).collect(),
+        }),
+    };
+    let entry = TaskHistoryEntry::new(
+        resolution.answered_at,
+        "human:operator",
+        DECISION_ANSWERED_EVENT,
+    )
+    .with_note(serde_json::to_string(&resolution).ok())
+    .with_operation_id(Some(request.id.clone()));
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &request.task_id,
+            TaskAutomationUpdate {
+                append_history: vec![entry],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+/// A workspace scan caches an answered act request while its writer is
+/// alive. When the writer dies without an outcome, the bundle stamp does not
+/// move, so the next scan must read the row `unknown`, not the cached `pending`.
+/// Unix only: the PID-presence probe is a stub that reports every writer gone
+/// on other platforms.
+#[cfg(unix)]
+fn a_cached_pending_act_reads_unknown_once_its_writer_is_gone() {
+    let fx = Fixture::new();
+    let holder = fx.task("Withdraw the design", "dk");
+    let target = fx.task("Design part 1", "sol");
+    let raised = raise_acts(&fx, &holder, json!([rejects(&target)])).unwrap();
+    let request_id = raised["id"].as_str().unwrap().to_string();
+    let request = holder_request(&fx, &holder);
+    // A live writer: `git hash-object --stdin` blocks until its stdin closes.
+    let mut writer = crate::git_test_support::command()
+        .args(["hash-object", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    seed_pending_acts(&fx, &request, writer.id());
+
+    let row_state = || {
+        let listed = task::list_decision_requests(&fx.runtime, None, None, true).unwrap();
+        listed
+            .into_iter()
+            .find(|listed| listed.id == request_id)
+            .and_then(|listed| listed.resolution)
+            .and_then(|resolution| resolution.act_apply)
+            .unwrap()
+            .rows[0]
+            .state
+    };
+    assert_eq!(row_state(), DecisionActState::Pending);
+    writer.kill().unwrap();
+    writer.wait().unwrap();
+    assert_eq!(row_state(), DecisionActState::Unknown);
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     four_approved_acts_run_in_order_and_complete_the_holder,
@@ -350,4 +436,10 @@ crate::scenario_table!(
     a_refused_call_fails_its_row_and_stops_the_acts_after_it,
     a_dashboard_press_approves_only_with_the_operator_session,
     a_raise_refuses_an_act_that_cannot_run_as_written,
+);
+
+#[cfg(unix)]
+crate::scenario_table!(
+    unix_scenarios,
+    a_cached_pending_act_reads_unknown_once_its_writer_is_gone,
 );
