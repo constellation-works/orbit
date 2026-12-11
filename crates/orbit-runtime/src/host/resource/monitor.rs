@@ -9,7 +9,6 @@ use orbit_config::ResourceThrottleSettings;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -19,7 +18,27 @@ use super::{
 };
 
 /// Background sampling stops once admission has not been consulted this long.
-const RESOURCE_TICK_IDLE: Duration = Duration::from_secs(300);
+pub(super) const RESOURCE_TICK_IDLE: Duration = Duration::from_secs(300);
+
+#[derive(Default)]
+pub(super) struct SamplingState {
+    pub(super) demand: Option<Instant>,
+    pub(super) sampling: bool,
+}
+
+impl SamplingState {
+    pub(super) fn retire_if_idle(&mut self, now: Instant) -> bool {
+        if self
+            .demand
+            .is_none_or(|at| now.duration_since(at) > RESOURCE_TICK_IDLE)
+        {
+            self.sampling = false;
+            true
+        } else {
+            false
+        }
+    }
+}
 
 /// Shared probe and evaluator for one runtime or serving host.
 pub struct HostResourceMonitor {
@@ -30,9 +49,8 @@ pub struct HostResourceMonitor {
     /// Whether admission checks keep the evaluator fed between drain passes.
     /// Off for injected probes, whose fixtures drive every sample themselves.
     background: bool,
-    /// Last admission consult, read by the background sampler to retire.
-    demand: Mutex<Option<Instant>>,
-    sampling: AtomicBool,
+    /// Demand and sampler ownership change together, including spawn failures.
+    pub(super) sampling: Mutex<SamplingState>,
     /// The last reported admission, so each transition is logged once.
     reported: Mutex<ResourceAdmission>,
     /// The sample (identity and path set) last synced through the shared
@@ -50,8 +68,7 @@ impl HostResourceMonitor {
             evaluator: Mutex::new(ResourcePressureEvaluator::default()),
             history_path: None,
             background: false,
-            demand: Mutex::new(None),
-            sampling: AtomicBool::new(false),
+            sampling: Mutex::new(SamplingState::default()),
             reported: Mutex::new(ResourceAdmission::default()),
             shared_synced: Mutex::new(None),
         }
@@ -195,10 +212,12 @@ impl HostResourceMonitor {
         if !self.background {
             return;
         }
-        *self.demand.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
-        if self.sampling.swap(true, Ordering::AcqRel) {
+        let mut sampling = self.sampling.lock().unwrap_or_else(PoisonError::into_inner);
+        sampling.demand = Some(Instant::now());
+        if sampling.sampling {
             return;
         }
+        sampling.sampling = true;
         let monitor: Weak<Self> = Arc::downgrade(self);
         let paths = paths.to_vec();
         let spawned = std::thread::Builder::new()
@@ -210,19 +229,18 @@ impl HostResourceMonitor {
                         return;
                     };
                     let idle = monitor
-                        .demand
+                        .sampling
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .is_none_or(|at| at.elapsed() > RESOURCE_TICK_IDLE);
+                        .retire_if_idle(Instant::now());
                     if idle {
-                        monitor.sampling.store(false, Ordering::Release);
                         return;
                     }
                     monitor.snapshot(&paths);
                 }
             });
         if let Err(error) = spawned {
-            self.sampling.store(false, Ordering::Release);
+            sampling.sampling = false;
             tracing::warn!(
                 target: "orbit.core.host_resource",
                 %error,
