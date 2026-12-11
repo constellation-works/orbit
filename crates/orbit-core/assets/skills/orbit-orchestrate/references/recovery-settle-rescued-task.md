@@ -59,11 +59,14 @@ refuses with an unreadability reason instead, naming the report — not the
 criteria.
 
 Run `orbit task settle-merged <task-id>` to see the reason on a held task.
-Owner auto-landing (and `orbit workflow land`) anticipates `required_checks`
-and `merged` before merging — so a task whose only partials are owed to them
-is not skipped — then settles after merge using only the evidence actually
-observed; a task with any other criterion, unobserved evidence or an
-unreadable report is skipped without recording a new `landing_follow_up`.
+
+Owner auto-landing and `orbit.workflow` action `land` (operator authority, or
+a resident cycle holding `merge`; MCP and `orbit tool run` only) anticipate
+`required_checks` and `merged` before merging — so a task whose only partials
+are owed to them is not skipped — then settle after merge using only the
+evidence actually observed; a task with any other criterion, unobserved
+evidence or an unreadable report is skipped without recording a new
+`landing_follow_up`.
 
 Approving an unclaimed `review` task (`orbit task update <task-id> --approve`)
 releases the hold, subject to the usual completion gates (an owed post-deploy
