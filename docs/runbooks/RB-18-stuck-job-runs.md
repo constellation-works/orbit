@@ -243,7 +243,7 @@ For `owner_busy_backoff`, no claim is requested for 5 minutes from when the rele
 
 `.pipeline_state.drain_pass_counters` (the `Admission passes:` line) counts what limited every admission pass of a drain's lineage, local or pull, since `since`:
 
-- `passes`, and `outcomes` with exactly one per pass, the first that applies of `admitted`, `failed`, `held`, `throttle`, `no_candidate`, `ceiling_full`, `gap_fit_held`, and `deferred`.
+- `passes`, and `outcomes` with exactly one per pass, the first that applies in that drain's own order. A local pass records the first that applies of `admitted`, `failed`, `held`, `throttle`, `no_candidate`, `ceiling_full`, `gap_fit_held`, and `deferred`. A pull pass records the first that applies of `admitted`, `failed`, `held`, `throttle`, `gap_fit_held`, `ceiling_full`, and `no_candidate` (a stopped or otherwise unadvanced pull pass records `held` rather than `deferred`). The forecast is judged before a slot is allocated, so a pull pass with a full ceiling and no forecast room counts as `gap_fit_held`, and one whose ceiling is full never asks the owner, so it cannot record `no_candidate`.
 - `held_by_reason` and `throttle_by_resource` split those two.
 - `waiting_by_reason` counts the passes in which a reason kept at least one task waiting, so its entries overlap.
 
