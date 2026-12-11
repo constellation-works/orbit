@@ -430,10 +430,6 @@ fn measure_interventions(
             Vec::new()
         };
         for comment in comments_read {
-            // An agent session's comment is not a human's, whatever its label.
-            if window::is_agent_session_actor(comment.actor.as_deref()) {
-                continue;
-            }
             match ResidentComment::parse(&comment.message) {
                 // An unprompted relay is an intervention whoever relayed
                 // it; an answer to a request is not.
@@ -453,7 +449,11 @@ fn measure_interventions(
                 Err(_) => {
                     // The comment an answer to a decision request posts is
                     // part of the answer, not a separate intervention.
-                    if window::is_human_writer(&comment.by) && !answers.is_answer_comment(&comment)
+                    // Agent-session comments remain excluded even when the
+                    // session writes under the operator's human: label.
+                    if !window::is_agent_session_actor(comment.actor.as_deref())
+                        && window::is_human_writer(&comment.by)
+                        && !answers.is_answer_comment(&comment)
                     {
                         record_intervention(
                             watched_id,
