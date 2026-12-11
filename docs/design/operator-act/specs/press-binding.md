@@ -60,7 +60,7 @@ Read from the two running hosts on 2026-12-10.
 | Path | What it is |
 |---|---|
 | Laptop | `orbit web serve --operator --global` started in a terminal, a browser on `127.0.0.1` |
-| Server host | A long-running `orbit web serve --no-open --operator`, with `machine.web.trusted_hosts` and `trusted_logins` set, so a phone or laptop browser reaches it by its Tailscale Serve name |
+| Server host | A long-running `orbit web serve --no-open --operator`, with `machine.web.trusted_hosts` and `trusted_logins` set, so a phone or laptop browser reaches it by its Tailscale Serve name ([ORB-28627]) |
 | Another host through this one | `/api/on/<host>/...`. A write travels over SSH to the remote's owner-only Unix socket (`send_forwarded`, `crates/orbit-web/src/api/forward.rs`; `OwnerListener`, `crates/orbit-web/src/forward_socket.rs`) |
 | `orbit web connect` | A browser here, through an SSH local forward, on the remote's own server |
 | Desktop app | Its own `orbit web serve`, shown in the app's window (`desktop/src/sidecar.rs`) |
@@ -192,7 +192,7 @@ guard exists.
 | 3 | "Add a browser" for a phone; the desktop app; then the gate refuses, with its typed refusal. Built ([ORB-34964]) |
 
 The gate started refusing only with stage 3, as its last change, so no browser the operator
-uses lost its buttons on the way. Stage 4 of the acts design waits for stages 1 to 3.
+uses lost its buttons on the way. Stage 4 of the acts design ([ORB-34865]) waits for stages 1 to 3.
 
 ## Not checked
 

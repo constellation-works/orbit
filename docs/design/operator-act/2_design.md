@@ -62,7 +62,7 @@ An option of an agent request gains `acts`: one to eight entries, run in order.
   "recommended": true,
   "acts": [
     { "kind": "orbit", "tool": "orbit.task.update",
-      "input": { "id": "ORB-1234", "status": "rejected" },
+      "input": { "id": "<task-id>", "status": "rejected" },
       "reason": "Withdrawn after review of the expectations proposal." } ] }
 
 { "label": "Merge and remove the old tree", "consequence": "The branch is merged locally.",
@@ -117,9 +117,9 @@ everything the registry declares about it. The card shows, in this order:
    and `open_world` (`crates/orbit-tools/src/mcp/annotations.rs`), whether it is operator-only
    and why (the `rationale` of its `GovernedOperation` row), and whether it is a plugin's.
 3. **The targets, read now.** Each input the spec routes by id is loaded and shown with its
-   current title and status: "ORB-1234 (proposed): the task's title".
+   current title and status: "<task-id> (proposed): the task's title".
 4. **A preview, where the operation has one.** An operation may implement `preview(input)`,
-   which returns one sentence and writes nothing: "Rejects ORB-1234". The task status moves get
+   which returns one sentence and writes nothing: "Rejects <task-id>". The task status moves get
    one first. A tool without one shows "No preview. Orbit shows the call, not its effect."
 5. **Whether it would be admitted.** The existing dry run reports policy and missing inputs
    without running the tool (`run_tool_dry_run_with_session_context`,
@@ -627,14 +627,14 @@ tagged `operator-act`.
 
 | # | Stage | Shows |
 |---|---|---|
-| 1 | **An `orbit` act, the operator's press.** `acts` on an option, the gate, the raise checks, the digest and bindings, the two-phase apply, the card on the command line and the dashboard, the operator-session check on the dashboard's answer | The measured cases done with one press: four rejections, four plugin filings |
-| 2 | **Raise without a task.** The auto-filed holder, `host` and `acts.host_workspace`, an `act_open` attention item, and the skill and refusal text that name the raise | An interactive session raises one and the operator presses |
-| 3 | **A `script` act, the operator's press.** The act job and its step over the script step's executor, the card with the grant's state, "Grant and run" | A granted script runs with new input on one press, with no new confinement to build |
-| 4 | **A `free_form` act, the operator's press.** The unsaved script, the `host` capability on a one-run grant, `acts.env_pass`, the card. The human-task copy panel goes | A command that was pasted is pressed |
-| 5 | **Pre-approved lines.** `[[acts.allow]]`, the word reader and matcher, the run with no shell, `orbit act check`, the settled record | A resident installs a build and tags a release with no press |
-| 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one | `orbit attention` stops being a list of things to type |
-| 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report | Shadow first: what the council would have approved beside what the operator did |
-| 8 | **Landing stops and doctor remediations** gain acts. Landing stops are built ([ORB-34936]); doctor remediations that are one call run from the Doctor page ([ORB-34940]) | Two more surfaces stop handing over commands |
+| 1 | **An `orbit` act, the operator's press.** `acts` on an option, the gate, the raise checks, the digest and bindings, the two-phase apply, the card on the command line and the dashboard, the operator-session check on the dashboard's answer. Core/CLI and dashboard built ([ORB-34921], [ORB-34926]); raise-time input checks have an open fix ([ORB-35478]) | The measured cases done with one press: four rejections, four plugin filings |
+| 2 | **Raise without a task.** The auto-filed holder, `host` and `acts.host_workspace`, an `act_open` attention item, and the skill and refusal text that name the raise. Filed ([ORB-34927], [ORB-34928]) | An interactive session raises one and the operator presses |
+| 3 | **A `script` act, the operator's press.** The act job and its step over the script step's executor, the card with the grant's state, "Grant and run". Built ([ORB-34929]) | A granted script runs with new input on one press, with no new confinement to build |
+| 4 | **A `free_form` act, the operator's press.** The unsaved script, the `host` capability on a one-run grant, `acts.env_pass`, the card. The human-task copy panel goes. Filed ([ORB-34930], [ORB-34931]) | A command that was pasted is pressed |
+| 5 | **Pre-approved lines.** `[[acts.allow]]`, the word reader and matcher, the run with no shell, `orbit act check`, the settled record. Filed ([ORB-34932], [ORB-34933]) | A resident installs a build and tags a release with no press |
+| 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one. Data and the "why stuck" buttons built ([ORB-34935], [ORB-34939]); the attention page is filed ([ORB-34941]) | `orbit attention` stops being a list of things to type |
+| 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report. Filed ([ORB-34937], [ORB-34938]) | Shadow first: what the council would have approved beside what the operator did |
+| 8 | **Landing stops and doctor remediations** gain acts. Built ([ORB-34936], [ORB-34940]) | Two more surfaces stop handing over commands |
 
 **Built.** Stage 1 in core and on the command line ([ORB-34921]): `acts` on an option, the
 `act_request` gate and its `authority` tier, the raise checks, the digest and bindings, the
@@ -642,8 +642,9 @@ two-phase apply, `preview` on the task status moves and the card in `orbit decis
 the dashboard ([ORB-34926]): the same card in the decision view, one press per option, the apply
 rows after the press and in the decision history, and the operator-session check on the answer
 route, a governed dashboard operation `decision.act_approve`. A press on another host's request
-is forwarded through that host's dashboard, which checks its own session. Five points stand
-short of the text above:
+is forwarded through that host's dashboard, which checks its own session. [ORB-35478] is fixing
+stage 1 to reject `cli_options` and run the task tool's full input checks at raise time. Five
+other points stand short of the text above:
 
 - **No `request_id` is passed (§3.4).** Every tool that takes one today gives it another
   meaning: on `orbit.task.add` and `orbit.task.update` it selects the guarded write, which also
@@ -854,12 +855,23 @@ operator sets `machine_approval` to `on`.
 - [ORB-22824] — designed plugin requests and the apply step this design generalises.
 - [ORB-34235] — built landing stop requests, whose answers applied nothing until [ORB-34936].
 - [ORB-34936] — gave landing stop requests their repair and discard acts.
-- [ORB-34921] — builds stage 1 in core and on the command line.
-- [ORB-34926] — builds stage 1 on the dashboard.
-- [ORB-34935] — builds stage 6 data (tool and input on attention writes and `BlockedNextStep`).
-- [ORB-34939] — builds stage 6 buttons on the dashboard's "why stuck" panel.
-- [ORB-34941] — builds stage 6 attention page and buttons on the dashboard.
-- [ORB-34940] — builds stage 8 buttons on the dashboard's Doctor page.
+- [ORB-34921] — built stage 1 in core and on the command line.
+- [ORB-34926] — built stage 1 on the dashboard.
+- [ORB-34927] — filed stage 2 no-task raises.
+- [ORB-34928] — filed stage 2 attention items and raise guidance.
+- [ORB-34929] — built stage 3 script acts.
+- [ORB-34930] — filed stage 4 free-form execution.
+- [ORB-34931] — filed stage 4 dashboard support.
+- [ORB-34932] — filed stage 5 allowlist entries and matching.
+- [ORB-34933] — filed stage 5 pre-approved execution.
+- [ORB-34935] — built stage 6 tool and input data.
+- [ORB-34936] — built stage 8 landing-stop acts.
+- [ORB-34937] — filed stage 7 approval table and floor.
+- [ORB-34938] — filed stage 7 council execution.
+- [ORB-34939] — built stage 6 buttons on the dashboard's "why stuck" panel.
+- [ORB-34940] — built stage 8 buttons on the dashboard's Doctor page.
+- [ORB-34941] — filed stage 6 attention page and buttons on the dashboard.
+- [ORB-35478] — is fixing stage 1 raise-time input validation.
 - [ORB-35161] — asks the operator what an approved act passes as `request_id`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
