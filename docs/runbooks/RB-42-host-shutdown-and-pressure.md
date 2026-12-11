@@ -34,7 +34,7 @@ In a distributed drain, an *owner* holds the backlog while a *follower* runs a *
 
 ## Scheduled host shutdown or reboot
 
-When the host has a shutdown or reboot pending (such as `unattended-upgrades` running `shutdown -r 04:00`), Orbit holds new unattended work within a fixed 180-minute horizon. See `[workflow.resource_throttle]` in the [configuration reference](../config/03-workflow.md#workflowresource_throttle--host-pressure).
+When the host has a shutdown or reboot pending (such as `unattended-upgrades` running `shutdown -r 04:00`), Orbit holds new unattended work within a fixed 180-minute horizon. See `[workflow.resource_throttle]` in the [configuration reference](../config/22-workflow-concurrency.md#hold-work-while-the-host-is-busy).
 
 A reboot set further ahead is still reported. Routines, auto-tasks, and drain waves admit as usual, so the host is not idle for the whole lead time.
 
@@ -62,7 +62,7 @@ cat /run/systemd/shutdown/scheduled   # USEC= / MODE= written by logind
 
 Orbit throttles admission when CPU, memory, Linux disk I/O stall, or a watched filesystem stays at or above its high mark for ten seconds. Watched filesystems cover the checkout, its worktree directory, and the global root (`~/.orbit` or the serving root override).
 
-Admissions stay held until every held resource falls below its resume mark (`[workflow.resource_throttle]` in the [configuration reference](../config/03-workflow.md#workflowresource_throttle--host-pressure)). **Running work is never cancelled, paused, or killed.**
+Admissions stay held until every held resource falls below its resume mark (`[workflow.resource_throttle]` in the [configuration reference](../config/22-workflow-concurrency.md#hold-work-while-the-host-is-busy)). **Running work is never cancelled, paused, or killed.**
 
 ```bash
 orbit run readiness          # "Admissions throttled: memory 93% (throttled at ≥ 90% since …"

@@ -81,7 +81,7 @@ The figure counts every `backlog` and `proposed` task as waiting, including thos
 
 ## Understand the standing drain keeper
 
-The keeper is off by default on every workspace and host. Keys and defaults are in the [configuration reference](../config/03-workflow.md#workflowstanding_drain--the-opt-in-drain-keeper).
+The keeper is off by default on every workspace and host. Keys and defaults are in the [configuration reference](../config/22-workflow-concurrency.md#let-the-clock-start-drains).
 
 ### Who may turn it on
 

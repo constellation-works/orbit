@@ -66,7 +66,7 @@ A comment that *asks* for any of those things is legitimate steering text for th
 
 ## 5. Configuration
 
-Two additive keys in the existing `workflow.*` namespace, documented in [configuration reference](../../config/03-workflow.md#workflowmid_run_steering--operator-comments-after-dispatch):
+Two additive keys in the existing `workflow.*` namespace, documented in [configuration reference](../../config/24-workflow-budgets-and-pilot.md#deliver-operator-comments-mid-run):
 
 | Key | Built-in default | Meaning |
 |-----|------------------|---------|

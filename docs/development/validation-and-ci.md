@@ -321,7 +321,7 @@ A repair that changed only `workflow.unlocked_context_paths` since that pass rer
 
 When `sync_base` rewrote the candidate, the applicable `workflow.post_sync_check_commands` run first, ahead of `make ci-fast`. A candidate that was not rewritten runs only `make ci-fast`.
 
-This repository's required list is currently empty, so narrowing applies here only through a deferred-sandbox replay. A conflict on `docs/INDEX.md` or `docs/design/FEATURES.md` is resolved by regenerating it ([generated paths](../config/03-workflow.md#generated-paths-are-regenerated-not-merged)).
+This repository's required list is currently empty, so narrowing applies here only through a deferred-sandbox replay. A conflict on `docs/INDEX.md` or `docs/design/FEATURES.md` is resolved by regenerating it ([generated paths](../config/22-workflow-concurrency.md#generated-paths-are-regenerated-not-merged)).
 
 ### Conflict recovery uses the same list
 

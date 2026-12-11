@@ -103,7 +103,7 @@ The flags are authority: `approve_proposed` lets the drain approve work, and `en
 keeper start drains with nobody present.
 
 - Setting `enabled` and `approve_proposed` is Daniel's, as creating a routine is. The
-  [configuration reference](../../config/03-workflow.md#workflowstanding_drain--the-opt-in-drain-keeper) has no operator-only class of config key, so this is a rule, not something code enforces.
+  [configuration reference](../../config/22-workflow-concurrency.md#let-the-clock-start-drains) has no operator-only class of config key, so this is a rule, not something code enforces.
 - No session sets `enabled = true` on a live host, for a test or for any other reason. QA runs
   under a disposable home.
 - A keeper-submitted drain is recorded as submitted by the keeper, not by a person.
