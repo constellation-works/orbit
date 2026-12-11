@@ -1582,13 +1582,13 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         """Every Markdown path ci-guardrails.sh runs its self-tests for stays
         out of docs mode, so the two path lists cannot drift apart.
 
-        The guardrails list is the `case "$path"` arm that sets
-        run_self_tests=true. An exact `.md` entry is probed as written; a glob
+        The guardrails classifier lists its inputs in one case arm.
+        An exact `.md` entry is probed as written. A glob
         over a content tree (docs/standards/*, npm/*, plugin/*) is probed with a
         Markdown file beneath it. Globs over code and tooling trees hold no
         self-test Markdown input and are not probed.
         """
-        text = (ROOT / "scripts/ci/ci-guardrails.sh").read_text()
+        text = (ROOT / "scripts/ci/ci-self-test-inputs.sh").read_text()
         start = text.index("scripts/* | .github/*")
         arm = text[start:text.index(")", start)]
         patterns = [item.strip() for item in arm.replace("\\\n", " ").split("|")]

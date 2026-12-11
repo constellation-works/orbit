@@ -19,8 +19,8 @@
 #             ci-guardrails.sh selects its self-tests for docs/standards/*,
 #             AGENTS.md and CLAUDE.md (the vendored-standards guard); none of
 #             these are FILE_READERS entries, so each is not a docs-only run
-#             either. Every Markdown self-test input in ci-guardrails.sh's
-#             run_self_tests path list must appear below or in FILE_READERS;
+#             either. Every Markdown path selected by ci-self-test-inputs.sh
+#             must appear below or in FILE_READERS;
 #             test-pr-state-workflows.py fails when one is missing. A push also requires a successful
 #             completed full check on BEFORE; a previous push may have been
 #             replaced while pending. That check is `Check / Clippy / Test`

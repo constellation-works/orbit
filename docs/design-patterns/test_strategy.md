@@ -2027,6 +2027,44 @@ runs carry the merged revision, the operator measures compliance under the
 python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400
 ```
 
+### Pass 20 — Guardrail phase timing and changed-input fixtures
+
+The 2026-12-05 watch measured a nearest-rank Check p90 of 921 s against the
+400 s budget. Seventeen of the latest 20 completed PR runs executed Check,
+and 16 exceeded the budget. CI guardrails finished last in all seven runs
+that selected the self-tests. In those runs the guardrails job took
+608–923 s. Across the full cohort, the test lane alone had a p90 of 588 s.
+
+The retained logs of the three slowest runs left about 300 s without a phase
+attribution. The workers now record their own completion times. The
+repository-guards record reports the whole guard window and the tail added by the waiting
+verified-download fixture after both lanes finish. This separates worker
+completion from the parent joins that previously obscured attribution.
+
+The fast guard fixture classifies its 17 changed-path rows in one Bash
+invocation. It still runs the full guard with representative untracked,
+staged, and committed changes and checks the full self-test inventory.
+
+The local diagnostic ran once per state on the same shared Linux checkout
+with Bash 5.3.9 and the host's default CPU affinity. Both runs used
+`ORBIT_COMPILER_CACHE=0 CI_SELF_TESTS=all scripts/ci/ci-guardrails.sh --guards`,
+Rust and Cargo 1.98.1, ripgrep 16.0.0, and `/usr/bin/python3` 3.14.4. The
+starting revision is `1b01e36751eafb62be9cc5a5f40ee7be18a3d033`.
+
+| Checkout | Whole run | Guard pool | Exclusive self-tests | Repository guards | Repository tail | Fast-guard self-test |
+|---|---:|---:|---:|---:|---:|---:|
+| Starting checkout | 500.511 | 500 | 500 | 500 | Unavailable | 95.025 |
+| Candidate | 387.865 | 371 | 387 | 387 | 0 | 61.503 |
+
+All durations are in seconds. The starting checkout reported the parent's
+join times, so its three phase values cannot distinguish the worker walls.
+Other self-test durations also changed between the samples. This diagnostic
+pair cannot isolate the patch's effect on elapsed wall.
+
+Hosted compliance with the 400 s budget remains unverified. Follow the
+[hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff)
+after merge.
+
 ## Why
 
 On 2026-10-03, unit tests under `crates/*/src/**` were about 295k lines and 7,675 test functions, more lines than the production code they covered. Crate-root integration tests were 37k lines. Most unit tests pinned internals, so a refactor that kept behaviour unchanged still broke dozens of them, and each break cost an agent tokens to repair a test rather than find a bug. A review of all of them kept 180 (2.3%).
