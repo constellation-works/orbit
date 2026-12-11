@@ -722,7 +722,7 @@ the historical template, and ambiguous shell composition.
 #### Which workflows the adapter reads
 
 - The adapter accepts literal job names and a bounded single-axis literal matrix: at most
-  100 jobs and 64 KiB of workflow source.
+  100 jobs and 256 KiB of workflow source.
 - A global cycle check visits each node once and each edge twice, including unrelated
   dependencies, so converging paths cannot multiply work.
 - Cyclic, unresolved, dynamic or ambiguous dependencies hold.
