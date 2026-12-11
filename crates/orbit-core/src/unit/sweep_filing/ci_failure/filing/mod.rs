@@ -63,9 +63,6 @@ const OUTCOME_DEFERRED: &str = "deferred";
 /// `rate_limit` with the not-before, and filing reports [`OUTCOME_DEFERRED`].
 const OUTCOME_HINT_RATE_LIMITED: &str = "rate_limited";
 
-/// Snapshot schema this step knows how to read.
-const SUPPORTED_SCHEMA_VERSION: u64 = 2;
-
 /// Title prefix on every task this step files, so a sweep-filed task is
 /// identifiable in a backlog listing without reading its tags.
 pub(super) const CI_FAILURE_SWEEP_TITLE_PREFIX: &str = "[ci-failure-sweep] ";

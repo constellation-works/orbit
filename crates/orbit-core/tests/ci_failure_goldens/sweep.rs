@@ -384,6 +384,95 @@ fn admission_archives_repair_only_after_consecutive_passing_base_jobs() {
 }
 
 #[test]
+fn newer_ci_evidence_cannot_resolve_backlog_repairs() {
+    if !isolated_with_fake_gh("sweep::newer_ci_evidence_cannot_resolve_backlog_repairs") {
+        return;
+    }
+    let mut workspace = Workspace::with_config(
+        "[workflow]\nbase_branch = \"agent-main\"\nci_sweep_resolution_runs = 3\n",
+    );
+    let log = [
+        "HEAD is now at {checkout} Merge into agent-main",
+        "##[group]Run cargo test",
+        "##[endgroup]",
+        "error[E0063]: missing field `actor`",
+        "   --> src/lib.rs:9:5",
+        "##[error]Process completed with exit code 101.",
+    ]
+    .map(|line| format!("{JOB_NAME}\t{FAILED_STEP}\t2026-10-10T06:37:01Z {line}\n"))
+    .concat();
+    workspace.push_red_run(8100, 9200, &log);
+    let (_, filed) = workspace.sweep();
+    let filed = filed.unwrap();
+    let id = super::filed_id(&filed, 0);
+    super::set_status(&workspace.runtime, id, TaskStatus::Backlog);
+    for run in 8101..=8103 {
+        workspace.push_job_result(run, "success");
+    }
+    let (mut evidence, filed) = workspace.sweep();
+    filed.unwrap();
+    assert_eq!(evidence["schema_version"], 2);
+    assert_eq!(evidence["collected"], true);
+    assert!(
+        !evidence["base_job_runs"]["workflows"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
+
+    let persist = |evidence: &Value| {
+        let job = orbit_core::test_support::EngineHost::new(&workspace.runtime)
+            .insert_job_run(
+                "ci_failure_sweep_pipeline",
+                1,
+                chrono::Utc::now(),
+                Some(json!({"integration_branch": "agent-main"})),
+                None,
+            )
+            .unwrap();
+        let mut state = PipelineState::new(job.run_id.clone(), job.job_id, job.input.unwrap());
+        state.record_pipeline_output("collect", json!({"ci_evidence": evidence}));
+        orbit_core::app::run::write_run_state(workspace.runtime.stored(), &job.run_id, &state)
+            .unwrap();
+    };
+    evidence["schema_version"] = json!(3);
+    persist(&evidence);
+    let candidate = super::get_task(&workspace.runtime, id);
+    assert!(
+        !orbit_core::test_support::has_ci_sweep_resolution(workspace.runtime.stored()).unwrap()
+    );
+    assert!(
+        orbit_core::test_support::ci_sweep_resolution(workspace.runtime.stored(), &candidate)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        orbit_core::test_support::refuse_resolved_ci_repair(workspace.runtime.stored(), id).is_ok()
+    );
+    assert_eq!(
+        super::task_status(&workspace.runtime, id),
+        TaskStatus::Backlog
+    );
+
+    evidence["schema_version"] = json!(2);
+    persist(&evidence);
+    assert!(orbit_core::test_support::has_ci_sweep_resolution(workspace.runtime.stored()).unwrap());
+    assert!(
+        orbit_core::test_support::ci_sweep_resolution(workspace.runtime.stored(), &candidate)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        super::task_status(&workspace.runtime, id),
+        TaskStatus::Archived
+    );
+    assert!(
+        orbit_core::test_support::refuse_resolved_ci_repair(workspace.runtime.stored(), id)
+            .is_err()
+    );
+}
+
+#[test]
 fn missing_failed_jobs_are_held_then_escalated_or_filed_when_available() {
     if !isolated_with_fake_gh(
         "sweep::missing_failed_jobs_are_held_then_escalated_or_filed_when_available",

@@ -215,6 +215,32 @@ pub mod test_support {
     /// the `Core` its server is given.
     pub type FixtureRuntime = crate::OrbitRuntime;
 
+    /// Whether a persisted CI sweep provides resolution evidence.
+    pub fn has_ci_sweep_resolution(
+        runtime: &crate::runtime::Stored,
+    ) -> Result<bool, orbit_common::OrbitError> {
+        Ok(crate::app::task::ci_sweep_resolution::CiSweepResolution::load(runtime)?.is_some())
+    }
+
+    /// Exercise the persisted CI sweep resolution used by admission.
+    pub fn ci_sweep_resolution(
+        runtime: &crate::runtime::Stored,
+        candidate: &orbit_types::task::Task,
+    ) -> Result<Option<orbit_types::task::Task>, orbit_common::OrbitError> {
+        match crate::app::task::ci_sweep_resolution::CiSweepResolution::load(runtime)? {
+            Some(resolution) => resolution.archive_if_green(runtime, candidate, None),
+            None => Ok(None),
+        }
+    }
+
+    /// Exercise the singular ship admission refusal for a CI repair.
+    pub fn refuse_resolved_ci_repair(
+        runtime: &crate::runtime::Stored,
+        id: &str,
+    ) -> Result<(), orbit_common::OrbitError> {
+        crate::app::task::ci_sweep_resolution::refuse_resolved_repair(runtime, id)
+    }
+
     /// Delivery repository identity reads on this thread.
     pub fn delivery_repository_reads() -> u64 {
         crate::app::run::delivery_repository_reads()
