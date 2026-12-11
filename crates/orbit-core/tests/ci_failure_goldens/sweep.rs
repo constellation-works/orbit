@@ -2585,21 +2585,7 @@ fn landing_evidence_incomplete_ignores_expired_done_task_with_unreadable_history
     let done_task = super::get_task(&runtime, &escalation_id);
 
     // Corrupt the expired repair's event log while leaving its metadata readable.
-    let events_path = find_task_events_log(&runtime.global_root(), &escalation_id);
-    let mut damaged = b"{not valid jsonl\n".to_vec();
-    damaged.extend_from_slice(&std::fs::read(&events_path).unwrap());
-    std::fs::write(&events_path, damaged).unwrap();
-    assert!(
-        task::get_task_history(runtime.stored(), &escalation_id).is_err(),
-        "damaged events.jsonl must fail history reads"
-    );
-    let metadata = task::list_task_metadata(runtime.stored()).expect("metadata remains readable");
-    assert!(
-        metadata
-            .iter()
-            .any(|row| row.id == escalation_id && row.status == TaskStatus::Done),
-        "metadata listing must retain the Done row"
-    );
+    corrupt_task_events_log(&runtime, &escalation_id);
 
     let now = done_task.updated_at + chrono::Duration::days(30) + chrono::Duration::seconds(1);
     let timed_rt = orbit_core::runtime::with_ci_failure_time(runtime.clone(), now);
@@ -2657,5 +2643,177 @@ fn landing_evidence_incomplete_ignores_expired_done_task_with_unreadable_history
     assert_eq!(
         super::get_task(&runtime, &diagnosed_id).status,
         TaskStatus::Proposed
+    );
+}
+
+fn corrupt_task_events_log(runtime: &OrbitRuntime, task_id: &str) {
+    let events_path = find_task_events_log(&runtime.global_root(), task_id);
+    let mut damaged = b"{not valid jsonl\n".to_vec();
+    damaged.extend_from_slice(&std::fs::read(&events_path).unwrap());
+    std::fs::write(&events_path, damaged).unwrap();
+    assert!(
+        task::get_task_history(runtime.stored(), task_id).is_err(),
+        "damaged events.jsonl must fail history reads"
+    );
+    let metadata = task::list_task_metadata(runtime.stored()).expect("metadata remains readable");
+    assert!(
+        metadata
+            .iter()
+            .any(|row| row.id == task_id && row.status == TaskStatus::Done),
+        "metadata listing must retain the Done row"
+    );
+}
+
+#[test]
+fn ci_filing_ignores_expired_done_task_with_exact_or_legacy_key_and_unreadable_history() {
+    if !super::isolated(
+        "sweep::ci_filing_ignores_expired_done_task_with_exact_or_legacy_key_and_unreadable_history",
+    ) {
+        return;
+    }
+
+    // 1. Exact-key case: an expired Done compiler repair sharing the same
+    // failure_key has readable metadata and unreadable events.jsonl.
+    let (_root, runtime, commits) = super::operator_commits("", 1);
+    let log = super::sandbox_at(277, 25);
+    let first = super::file_one(&runtime, &log, 0, &commits[0]);
+    super::assert_filed(&first, 1, "exact_key_initial");
+    let expired_exact_id = super::filed_id(&first, 0).to_string();
+    let exact_key = super::filed_key(&first, 0).to_string();
+    super::set_status(&runtime, &expired_exact_id, TaskStatus::Done);
+    let expired_exact = super::get_task(&runtime, &expired_exact_id);
+    corrupt_task_events_log(&runtime, &expired_exact_id);
+
+    let now = expired_exact.updated_at + chrono::Duration::days(30) + chrono::Duration::seconds(1);
+    let timed_rt = orbit_core::runtime::with_ci_failure_time(runtime.clone(), now);
+    let exact_out = super::file_one(&timed_rt, &log, 1, &commits[0]);
+    super::assert_filed(&exact_out, 1, "exact_key_expired_done");
+    assert_eq!(exact_out["filed"][0]["failure_key"], json!(exact_key));
+    let new_exact_id = super::filed_id(&exact_out, 0);
+    assert_ne!(new_exact_id, expired_exact_id);
+    assert_eq!(
+        super::get_task(&runtime, new_exact_id).status,
+        TaskStatus::Proposed
+    );
+
+    // 2. Legacy-key case: an expired Done task carries the failure's per-job
+    // legacy key while the new snapshot carries a distinct test-scoped failure_key.
+    let (_root2, runtime2, commits2) = super::operator_commits("", 1);
+    let legacy_log = "assertion failed: a == b\n";
+    let legacy_first = super::file_one(&runtime2, legacy_log, 0, &commits2[0]);
+    super::assert_filed(&legacy_first, 1, "legacy_key_initial");
+    let expired_legacy_id = super::filed_id(&legacy_first, 0).to_string();
+    let legacy_key = super::filed_key(&legacy_first, 0).to_string();
+    super::set_status(&runtime2, &expired_legacy_id, TaskStatus::Done);
+    let expired_legacy = super::get_task(&runtime2, &expired_legacy_id);
+    corrupt_task_events_log(&runtime2, &expired_legacy_id);
+
+    let now2 =
+        expired_legacy.updated_at + chrono::Duration::days(30) + chrono::Duration::seconds(1);
+    let timed_rt2 = orbit_core::runtime::with_ci_failure_time(runtime2.clone(), now2);
+    let mut test_run = super::failure(legacy_log, 1, &commits2[0]);
+    test_run["failed_tests"] = json!(["legacy_key_case"]);
+    let legacy_out = super::file(&timed_rt2, vec![test_run]);
+    super::assert_filed(&legacy_out, 1, "legacy_key_expired_done");
+    assert_ne!(legacy_out["filed"][0]["failure_key"], json!(legacy_key));
+    let new_legacy_id = super::filed_id(&legacy_out, 0);
+    assert_ne!(new_legacy_id, expired_legacy_id);
+    assert_eq!(
+        super::get_task(&runtime2, new_legacy_id).status,
+        TaskStatus::Proposed
+    );
+}
+
+#[test]
+fn large_set_material_coverage_ignores_unrelated_expired_done_task_with_unreadable_history() {
+    if !super::isolated(
+        "sweep::large_set_material_coverage_ignores_unrelated_expired_done_task_with_unreadable_history",
+    ) {
+        return;
+    }
+
+    let (_root, runtime, commits) = super::operator_commits("", 3);
+    let expired = super::add_titled(&runtime, "Unrelated expired repair");
+    super::set_status(&runtime, &expired.id, TaskStatus::Done);
+    let expired = super::get_task(&runtime, &expired.id);
+
+    // Push the live/recent selection past the 2,048 boundary while also seeding
+    // an eligible open material-coverage owner (without the exact-key tag).
+    for i in 0..2_048 {
+        super::add_titled(&runtime, &format!("Live backlog item {i}"));
+    }
+    let material_owner = super::add_task(
+        &runtime,
+        "Existing build assertion owner",
+        "Covered in workflow CI failing job build failing step Run CI with normalized_error_signature assertion failed large set probe",
+        "",
+        vec![],
+        false,
+    );
+    let recent_done_log = "error: recently repaired large-set failure";
+    let mut recent_run = super::failure(recent_done_log, 0, &commits[0]);
+    recent_run["current_ref_head_sha"] = json!(super::sha('2'));
+    let recent_filed = super::file(&runtime, vec![recent_run]);
+    super::assert_filed(&recent_filed, 1, "recent_done_initial");
+    let recent_done_id = super::filed_id(&recent_filed, 0).to_string();
+    super::set_status(&runtime, &recent_done_id, TaskStatus::Done);
+    super::record_landing(&runtime, &recent_done_id, &commits[0], &commits[1]);
+    let recent_done = super::get_task(&runtime, &recent_done_id);
+
+    // Corrupt the expired task only after seeding the eligible recent repair,
+    // then advance the sweep clock so `expired` is outside the 30-day window
+    // while `recent_done` remains inside it.
+    corrupt_task_events_log(&runtime, &expired.id);
+    let now = expired.updated_at + chrono::Duration::days(30) + chrono::Duration::nanoseconds(1);
+    assert!(recent_done.updated_at >= now - chrono::Duration::days(30));
+    let timed_rt = orbit_core::runtime::with_ci_failure_time(runtime.clone(), now);
+
+    // 1. A brand-new diagnosed failure must file without failing on the
+    // excluded expired Done task's unreadable history.
+    let fresh_out = super::file_one(&timed_rt, &super::sandbox_at(277, 25), 1, &commits[2]);
+    super::assert_filed(&fresh_out, 1, "large_set_fresh_failure");
+    let fresh_id = super::filed_id(&fresh_out, 0);
+    assert_ne!(fresh_id, expired.id);
+
+    // 2. An eligible open task still matches via material coverage across > 2,048 tasks.
+    let material_out = super::file_one(
+        &timed_rt,
+        "assertion failed: large set probe\n",
+        2,
+        &commits[2],
+    );
+    super::assert_filed(&material_out, 0, "large_set_material_coverage");
+    assert_eq!(
+        material_out["skipped_existing"][0]["task_id"],
+        json!(material_owner.id)
+    );
+    assert_eq!(
+        material_out["skipped_existing"][0]["match_kind"],
+        json!("material_coverage")
+    );
+
+    // 3. An eligible recent Done repair still holds pre-fix failures via
+    // completed-fingerprint material coverage and LandedRepairs.
+    let mut completed_run = super::failure(recent_done_log, 3, &commits[0]);
+    completed_run["current_ref_head_sha"] = json!(super::sha('3'));
+    let completed_out = super::file(&timed_rt, vec![completed_run]);
+    super::assert_filed(&completed_out, 0, "large_set_recent_completed_coverage");
+    assert_eq!(
+        completed_out["skipped_existing"][0]["task_id"],
+        json!(recent_done_id)
+    );
+    assert_eq!(
+        completed_out["skipped_existing"][0]["match_kind"],
+        json!("material_coverage")
+    );
+
+    let mut repair_run =
+        super::with_job(super::failure(recent_done_log, 4, &commits[0]), "Coverage");
+    repair_run["current_ref_head_sha"] = json!(super::sha('4'));
+    let repair_out = super::file(&timed_rt, vec![repair_run]);
+    super::assert_filed(&repair_out, 0, "large_set_recent_repair");
+    assert_eq!(
+        repair_out["pending_supersession"][0]["task_id"],
+        json!(recent_done_id)
     );
 }

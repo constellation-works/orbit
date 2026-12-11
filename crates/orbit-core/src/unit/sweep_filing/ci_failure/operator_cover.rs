@@ -103,10 +103,13 @@ impl<'a> OperatorCovers<'a> {
     ) -> Result<OperatorAssessment, OrbitError> {
         let mut owners = BTreeMap::new();
         for key in std::iter::once(&cluster.failure_key).chain(&cluster.legacy_keys) {
-            for task in lookup.list_tasks_by_tags(&[format!("{CI_FAILURE_KEY_TAG_PREFIX}{key}")])? {
+            for task in
+                lookup.list_task_metadata_by_tags(&[format!("{CI_FAILURE_KEY_TAG_PREFIX}{key}")])?
+            {
                 if matches!(task.status, TaskStatus::Archived | TaskStatus::Rejected)
                     && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
                 {
+                    let task = lookup.get_listed_task(&task.id)?;
                     if cluster.compiler_cause.is_none()
                         && !cluster.signature_is_step_fallback
                         && identities.for_task(&task)?.is_some_and(|record| {
