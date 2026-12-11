@@ -147,19 +147,30 @@ On `orbit task update`, `--dependencies` replaces the whole list, and an
 empty string clears it. Orbit refuses a self-dependency and a cycle.
 Dependencies resolve across workspaces registered on this machine. A
 prerequisite in another registered workspace satisfies the dependency when
-it reaches `done`. An ID missing from the registered workspaces here cannot
-satisfy it; if its host prefix is unregistered, Orbit cannot verify it.
+it reaches `done`.
+
+A missing prerequisite falls into one of two cases. A **verifiable**
+missing ID — one whose host prefix is yours or is otherwise represented in
+this machine's registry, but which names no task here — resolves as
+`missing` and holds automatic dispatch: it is a dead end, reported as
+`task.dependencies.unsatisfiable`. An ID whose host prefix is absent from
+this machine's registry is **`not verifiable here`**: it is marked
+`not verifiable here` in `resolved_dependencies` and does **not** hold
+automatic dispatch — dispatch lets the task through, and the edge appears
+in neither the unmet list nor the dead-end list.
 
 ### When a task starts
 
-Dispatch starts a task only when every dependency is `done`. Until then it
-waits in the backlog, and `orbit run readiness <task-id>` says what it is
-waiting for.
+Dispatch starts a task only when every verifiable dependency is `done`. A
+`not verifiable here` edge never holds dispatch. Until the verifiable
+edges are satisfied the task waits in the backlog, and
+`orbit run readiness <task-id>` says what it is waiting for.
 
-A dependency that can never reach `done` (a missing task, a rejected one, or
-one archived before it completed) is reported as
+A dependency that can never reach `done` (a verifiably missing task, a
+rejected one, or one archived before it completed) is reported as
 `task.dependencies.unsatisfiable`. Restore or reopen the target, or remove it
-from `--dependencies`.
+from `--dependencies`. A prerequisite that reached `done` before it was
+archived keeps satisfying the edge: its status is projected as `done`.
 
 Three more things affect a start:
 
