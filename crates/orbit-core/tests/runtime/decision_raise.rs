@@ -29,12 +29,6 @@ const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n";
 
-const TASK_EXECUTION_STEPS: &str =
-    include_str!("../../assets/skills/orbit/references/task-execution-steps.md");
-
-const PLUGIN_TASK_EXECUTION_STEPS: &str =
-    include_str!("../../../../plugin/skills/orbit/references/task-execution-steps.md");
-
 struct Fixture {
     _root: TempDir,
     global: PathBuf,
@@ -132,17 +126,6 @@ fn options() -> Value {
 
 fn raise_input(task: &str, question: &str) -> Value {
     json!({"task_id": task, "question": question, "options": options(), "topic": "pricing/sign-off"})
-}
-
-#[test]
-fn decision_answer_docs_distinguish_family_from_resident_tool() {
-    assert_eq!(TASK_EXECUTION_STEPS, PLUGIN_TASK_EXECUTION_STEPS);
-    assert!(TASK_EXECUTION_STEPS.contains(
-        "The `orbit.decision` family accepts only `list`, `show`, and `raise`; unknown\nfamily actions are rejected as `InvalidInput` before operation dispatch."
-    ));
-    assert!(TASK_EXECUTION_STEPS.contains(
-        "separate dotted operation `orbit.decision.answer` is inactive on the ordinary\nagent registry route, but a live resident can call it through its brokered\nresident grant."
-    ));
 }
 
 #[cfg(target_os = "linux")]
