@@ -186,7 +186,7 @@ Advisory `review.before_landing_hosts` entries (naming this owner or repeating w
 
 On macOS, `claude-worker-token` checks routed `claude` crews. Shared-login crews need `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`) in effective `execution.env.pass`. When the sweep clock is installed, `~/.orbit/clock.env` must hold one that `pass` admits (`clock.env` holding only an omitted name warns as a mismatch).
 
-A routed Claude crew whose `env` maps its own credential needs neither shared setting. Doctor checks that `clock.env` holds its source instead.
+A routed Claude crew whose `env` maps its own credential needs neither shared setting. For a variable source (`NAME=SOURCE`), when the sweep clock is installed, doctor checks that `clock.env` holds `SOURCE`. A `file:` source (`NAME=file:PATH`) is read by the host at spawn, so `clock.env` never needs it and this check does not cover it; its file must be owner-only ([file source rules](../config/19-crew-accounts.md#a-file-source-must-be-private)).
 
 Without a worker token on macOS, `claude` falls back to the Claude Desktop login, which the Desktop revokes mid-run. Orbit refuses such activities, and a drain started without the token excludes Claude crews from its window rather than claim them. Add the name to `pass` and `clock.env` (mode 600); see the `orbit-setup` macOS reference.
 
