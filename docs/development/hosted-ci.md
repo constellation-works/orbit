@@ -87,11 +87,13 @@ Every test job specifies `needs: [pr-state, scope, test-build]`, so it starts on
 
 Each test job installs the pinned Rust toolchain in the background (`Start the pinned toolchain install`) while checkout and archive download run. It uses the same exclusive lock pattern, and `Finish the pinned toolchain install` waits on that lock before any step invokes `cargo`. Keep that toolchain version aligned with `rust-toolchain.toml`.
 
-Each test job downloads all archive parts concurrently, using one stream per artifact (a single stream ran at 3–10 MB/s on some runners). It makes at most three attempts of two minutes each. In 285 measured transfers, the slowest took 50.7 s.
+Each test job downloads the archive parts one at a time, each by its own step (`Download nextest archive part N`, `name: nextest-archive-N`, so only this run's parts are fetched). Each part makes at most three attempts of two minutes each. An attempt runs only if every earlier attempt of that part failed, so a part that arrived and passed its digest check is never downloaded again. In 285 measured transfers of all four parts together, the slowest took 50.7 s.
 
-Each download attempt writes to its own directory and verifies artifact digests. A failure or timeout on attempts 1 or 2 triggers the next attempt; a failure or timeout on attempt 3 fails the job before extraction.
+Each download attempt writes to its own directory and verifies the artifact digest (`digest-mismatch: error`). A failure or timeout on attempts 1 or 2 triggers the next attempt of that part; a failure or timeout on attempt 3 fails the job before extraction.
 
-The job reads every required part from the successful attempt's directory and runs `ci-repack-nextest.py extract SOURCE DESTINATION --parts N`. Extraction decodes the concatenated parts once under the checkout's `target/`, admitting only regular files and directories under `target/` through tarfile's `data` filter. Nextest's own decoder cannot accept the 512 MiB transfer window directly.
+`Gather verified nextest archive parts` moves each part from the directory of the attempt that succeeded into one directory, never from a failed or timed-out attempt's partial output, and fails the job if any part has no successful attempt.
+
+The job then reads the gathered parts and runs `ci-repack-nextest.py extract SOURCE DESTINATION --parts N`. Extraction decodes the concatenated parts once under the checkout's `target/`, admitting only regular files and directories under `target/` through tarfile's `data` filter. Nextest's own decoder cannot accept the 512 MiB transfer window directly.
 
 Extracting into the checkout places `target/debug/orbit` and the test binaries at the paths they were built for. Nextest then runs `cargo nextest run --profile ci --partition count:k/N` from `target/nextest/binaries-metadata.json` and `cargo-metadata.json`, where `N` is `NEXTEST_PARTITIONS` and `k` is the job's `PARTITION`.
 

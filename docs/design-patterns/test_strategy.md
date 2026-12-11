@@ -1404,13 +1404,42 @@ is set explicitly on every attempt so no attempt can accept an archive whose dig
 differs, and `test-pr-state-workflows.py` asserts it. The step comment states that the
 log line of that name is the input echoed.
 
-**Not changed.** The download is still four streams of 185 MB per job, so a runner
-at about 1.5 MB/s per stream can still exceed two minutes (185 MB / 120 s is about
-1.54 MB/s before overhead; about 62 s at 3 MB/s, so 3 MB/s passes on its first attempt).
-Such a slow runner would fail all three attempts and the job; shrinking the transfer or a
-progress-based stall guard is a separate change. The hosted check owed: after the
-change lands, a first attempt over 120 s, or any job reaching attempt 3, is read
-against the 50.7 s maximum above.
+**Not changed.** A runner at about 1.5 MB/s per stream can still exceed two minutes
+on one part (185 MB / 120 s is about 1.54 MB/s before overhead; about 62 s at 3 MB/s,
+so 3 MB/s passes on its first attempt). Such a part fails all three of its attempts
+and the job; shrinking the transfer or a progress-based stall guard is a separate
+change. A stall on one part is a different case, and a retry now keeps what already
+arrived (see the next section). The hosted check owed: a first attempt over 120 s, or
+any part reaching attempt 3, is read against the 50.7 s maximum above.
+
+### Shard download retries only the missing parts (2026-12-11)
+
+Friction F2026-12-166. A part-level stall, not the slow runner above, failed six
+`Test partition` jobs between 2026-12-08 and 2026-12-11 (PR #13691 run 48094681783,
+#13847 run 48331753373, #14042 run 48518913103, #14055, #14145 run 48606735685 and
+#14171 run 48707197536). In run 48707197536 (job 149723752920) three whole-archive
+attempts each finished some parts in seconds (each 191 MB, 30 MB/s or more) and
+stalled on others until the two-minute bound, and every part arrived at least once.
+A retry that kept the verified parts would have had all four by attempt 3.
+
+Each part now has its own download step (`name: nextest-archive-N`) with up to three
+attempts. An attempt runs only if every earlier attempt of that part failed, and each
+writes to its own directory. `Gather verified nextest archive parts` moves each part
+from the directory of an attempt that finished successfully (the action's digest
+check passed; `digest-mismatch: error` stays on every attempt) into one directory,
+and fails the job if any part has none, before `Extract nextest archive`. Bytes a
+timed-out attempt left behind are never read, only this run's `nextest-archive-N`
+names are fetched, and `test-pr-state-workflows.py` rejects a variant that downloads
+every part again or reads a failed attempt's directory. The attempts still add up to
+less than the shard timeout: 12 attempts of two minutes, 24 minutes if every attempt
+of every part hung, while a single stall costs 120 s.
+
+**Residual risk.** A part streams alone, where the four parts used to stream
+concurrently, so a healthy first pass is no longer limited by the slowest of four
+parallel streams but adds the parts' times: about 6 s per 191 MB part at 30 MB/s,
+and about 64 s per part on a runner whose single stream runs at 3 MB/s. The hosted
+check owed: read the first-attempt download time of a few jobs against the 5.6 s
+median measured for all four parts together.
 
 ### Thirteenth count partition (2026-11-20)
 

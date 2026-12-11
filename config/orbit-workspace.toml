@@ -20,7 +20,7 @@ unlocked_path_validation_commands = ["make ci-fast"]
 [workflow.ci_infrastructure_retry]
 handoff_steps = [
   "Require a successful test build",
-  "Download nextest archive",
+  "Download nextest archive part *",
   "Await the test build and nextest shards",
 ]
 

@@ -150,7 +150,7 @@ ci_sweep_resolution_runs = 2
 [workflow.ci_infrastructure_retry]
 max_attempts = 3
 backoff_seconds = 60
-handoff_steps = ["Download nextest archive", "Await the *"]
+handoff_steps = ["Download nextest archive part *", "Await the *"]
 ```
 
 | Key | Default | Allowed | What it sets |
