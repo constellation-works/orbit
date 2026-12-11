@@ -13,7 +13,7 @@ last_validated: 2026-11-29
 
 # Start and Run a Follower's Pull Drain
 
-Start a follower's pull drain and read what it claims, runs and settles with the owner. First read [Prerequisites and safety](./RB-07-distributed-drain.md#prerequisites-and-safety) and finish [owner and follower setup](./RB-35-distributed-drain-setup.md#procedure-owner-and-follower-setup) steps 1 to 7: matching binaries, a replica role, a working probe and, when the owner uses `review.timing` `before_pr`, its review crew on this host are installation; starting a drain is the explicit rollout, so run this command on the follower from its replica checkout.
+Start a follower's pull drain and read what it claims, runs and settles with the owner. First read [Prerequisites and safety](./RB-07-distributed-drain.md#prerequisites-and-safety) and finish [owner and follower setup](./RB-35-distributed-drain-setup.md#procedure-owner-and-follower-setup) steps 1 to 7: matching binaries, a replica role, a working probe and, when the owner uses `review.timing` `before_pr` or `before_landing`, an installed review crew on this host; starting a drain is the explicit rollout, so run this command on the follower from its replica checkout.
 
 ```bash
 orbit run auto --pull <selector> --for 8h --concurrency 3
@@ -102,7 +102,7 @@ submitted, the command refuses unless:
 |---|---|
 | Replica | This checkout is a **replica**, and the selector names **its** owner machine and **its** logical workspace. |
 | Owner probe | The owner answers the probe **as that machine** and would admit this executor now (binary, protocol schema, before-PR review, ship mode). |
-| Review crew | This host can resolve the owner's before-PR review crew when `review.timing` is `before_pr` (`before_pr_reviewer_unavailable` otherwise). |
+| Review crew | When `review.timing` is `before_pr` or `before_landing`, this host can resolve the owner's review crew; if it cannot, admission is refused with `before_pr_reviewer_unavailable`. |
 | Allowed crews | Every `--allow-crew` name is a crew this host configures (none blank). |
 
 
@@ -123,8 +123,8 @@ other tasks stay in its backlog on their own crews.
 It changes no configuration, task crew
 or owner pool.
 
-The owner's before-PR review crew is not restricted by it but
-must still run here.
+The owner's review crew for `review.timing` `before_pr` or `before_landing` is
+not restricted by this flag but must still run here.
 
 If nothing allowed is runnable, each pass reports
 `no_runnable_crew` and requests nothing; restart without the flag or with a
