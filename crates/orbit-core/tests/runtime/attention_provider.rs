@@ -533,6 +533,156 @@ fn ci_red_folds_into_existing_repair_task() {
     assert_eq!(items[0]["severity"], "high");
 }
 
+/// The `os:` tag no host of this test's platform serves, and the one it serves.
+fn foreign_and_local_os_tags() -> (&'static str, &'static str) {
+    if cfg!(target_os = "macos") {
+        ("os:linux", "os:macos")
+    } else {
+        ("os:macos", "os:linux")
+    }
+}
+
+/// A backlog `ci-failure-sweep` repair whose immutable creation identity
+/// records only `recorded_run` of workflow `CI` on `main`, created `age` ago.
+fn add_sweep_repair(
+    fixture: &Fixture,
+    os_tag: &str,
+    recorded_run: u64,
+    age: chrono::Duration,
+) -> orbit_types::task::Task {
+    let task = task::add_task(
+        &fixture.runtime,
+        orbit_core::app::task::TaskAddParams {
+            title: "Repair CI".into(),
+            description: "Repair.".into(),
+            acceptance_criteria: vec!["CI green.".into()],
+            status: Some(orbit_types::task::TaskStatus::Backlog),
+            tags: vec!["ci-failure-sweep".into(), os_tag.into()],
+            creation_decision: Some(orbit_types::task::TaskDecision::CiFailureIdentity(
+                orbit_types::task::CiFailureIdentity {
+                    failure_key: "key".into(),
+                    compiler_cause_digest: None,
+                    open_compiler_set: None,
+                    checks: vec![orbit_types::task::CiFailureCheck {
+                        branch: "main".into(),
+                        workflow: "CI".into(),
+                        job: "build".into(),
+                        run_id: recorded_run,
+                        job_id: 1,
+                        created_at: chrono::Utc::now() - age,
+                    }],
+                    signature: None,
+                    excerpt_signature: None,
+                    tested_commit: fixture.head.clone(),
+                    sources: vec![orbit_types::task::CiFailureSource {
+                        run_id: recorded_run.to_string(),
+                        job_id: "1".into(),
+                        checkout: fixture.head.clone(),
+                    }],
+                },
+            )),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let global = fixture.runtime.global_root();
+    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+        &orbit_store::maintenance::task_registry::task_registry_path(&global),
+    )
+    .unwrap();
+    let path = registry
+        .canonical_task_bundle_path(&fixture.runtime.workspace_id().unwrap(), &task.id)
+        .unwrap()
+        .join(orbit_types::task::TASK_ENVELOPE_FILE_NAME);
+    let mut envelope: orbit_types::task::TaskEnvelopeV2 =
+        serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    envelope.created_at = chrono::Utc::now() - age;
+    let replacement = path.with_extension("test-aging");
+    std::fs::write(&replacement, serde_yaml::to_string(&envelope).unwrap()).unwrap();
+    std::fs::rename(replacement, path).unwrap();
+    task
+}
+
+fn only_ci_red_item(fixture: &Fixture) -> Value {
+    let response = call(&fixture.runtime, json!({"kind": "ci_red"}));
+    let items = response["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{response}");
+    items[0].clone()
+}
+
+/// The repair's creation identity names run 41; the base now fails under run
+/// 42 of the same workflow on the same branch. An aged `os:` repair that no
+/// live host of its OS can start stays visible on the newer run.
+fn ci_red_keeps_stranded_repair_visible_on_a_newer_run() {
+    let fixture = Fixture::new(true);
+    let now = chrono::Utc::now().to_rfc3339();
+    fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
+    let (foreign, _) = foreign_and_local_os_tags();
+    let task = add_sweep_repair(&fixture, foreign, 41, chrono::Duration::hours(2));
+    let item = only_ci_red_item(&fixture);
+    assert_eq!(item["refs"]["run_id"], "42", "{item}");
+    assert_eq!(item["refs"]["task_id"], task.id, "{item}");
+    let stranded = &item["detail"]["os_stranded_repair"];
+    assert_eq!(stranded["task_id"], task.id, "{item}");
+    assert_eq!(stranded["required_os"], json!([&foreign[3..]]), "{item}");
+    assert!(
+        item["reason"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("repair {} waits for", task.id)),
+        "{item}"
+    );
+    assert_eq!(item["next"]["tool"], "orbit.workflow", "{item}");
+    assert_eq!(item["next"]["also"][0]["tool"], "orbit.task.show", "{item}");
+    assert!(!item["fingerprint"].as_str().unwrap().is_empty(), "{item}");
+}
+
+/// The newer-run association must not invent a stranded repair: a live host
+/// of the task's OS, or a task younger than the wait, leaves the item without
+/// `os_stranded_repair`, yet still names the task.
+fn ci_red_omits_stranded_repair_when_matching_host_is_live_or_task_is_young() {
+    // (name, os tag is the local host's, age)
+    let cases = [
+        ("live matching-OS host", false, chrono::Duration::hours(2)),
+        ("not yet stranded", true, chrono::Duration::minutes(5)),
+    ];
+    for (name, tag_is_foreign, age) in cases {
+        let fixture = Fixture::new(true);
+        let now = chrono::Utc::now().to_rfc3339();
+        fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
+        let (foreign, local) = foreign_and_local_os_tags();
+        let tag = if tag_is_foreign { foreign } else { local };
+        let task = add_sweep_repair(&fixture, tag, 41, age);
+        let item = only_ci_red_item(&fixture);
+        assert_eq!(item["refs"]["task_id"], task.id, "{name}: {item}");
+        assert!(
+            item["detail"].get("os_stranded_repair").is_none(),
+            "{name}: {item}"
+        );
+        assert_eq!(item["next"]["tool"], "orbit.task.show", "{name}: {item}");
+        assert!(
+            !item["reason"].as_str().unwrap().contains("waits for"),
+            "{name}: {item}"
+        );
+    }
+}
+
+/// A repair recorded against a different workflow is not attached to a newer
+/// failure of this one.
+fn ci_red_does_not_attach_a_repair_for_another_workflow() {
+    let fixture = Fixture::new(true);
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut other = fixture.run(42, "failure", &now, &fixture.head);
+    other["workflowName"] = json!("Other");
+    fixture.set_runs(json!([other]));
+    let (foreign, _) = foreign_and_local_os_tags();
+    add_sweep_repair(&fixture, foreign, 41, chrono::Duration::hours(2));
+    let item = only_ci_red_item(&fixture);
+    assert!(item["refs"].get("task_id").is_none(), "{item}");
+    assert!(item["detail"].get("os_stranded_repair").is_none(), "{item}");
+    assert_eq!(item["next"]["tool"], "github.run.view", "{item}");
+}
+
 fn friction_untriaged_lists_only_open() {
     crate::scenarios::require_isolated_mutable_fixture(
         "attention_provider::friction_untriaged_lists_only_open",
@@ -1432,5 +1582,8 @@ crate::scenario_table!(
     ci_red_wait_wakes_when_degraded_workflow_membership_changes,
     ci_red_wait_keeps_polling_when_provider_diagnostic_changes,
     ci_red_wait_wakes_when_same_named_degraded_workflows_swap,
+    ci_red_keeps_stranded_repair_visible_on_a_newer_run,
+    ci_red_omits_stranded_repair_when_matching_host_is_live_or_task_is_young,
+    ci_red_does_not_attach_a_repair_for_another_workflow,
     friction_untriaged_lists_only_open,
 );

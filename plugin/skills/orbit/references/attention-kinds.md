@@ -81,7 +81,12 @@ or its `created_at` when the provider supplies no usable update time.
 `detail.since_is_proxy: true` labels it an onset-time proxy, not an exact
 completion timestamp.
 
-When a CI-sweep repair task already exists for the failing run, `refs.task_id` names it and `next` shows that task; otherwise `next` is `github.run.view`. While a task commit is pending, the repair-task lookup is skipped rather than settling the pending commit: the red item still reports the failing run with `github.run.view`, and a `source_unavailable` degraded entry for `ci_red` names the pending commit as the reason the association is unavailable.
+When a CI-sweep repair task already exists for the failing run, `refs.task_id` names it and `next` shows that task.
+
+A task recorded against an earlier run of the same workflow on the base branch counts too: later pushes fail under run ids it never recorded.
+Otherwise `next` is `github.run.view`.
+
+While a task commit is pending, the repair-task lookup is skipped rather than settling the pending commit: the red item still reports the failing run with `github.run.view`, and a `source_unavailable` degraded entry for `ci_red` names the pending commit as the reason the association is unavailable.
 
 When that repair task is still in `backlog` more than an hour after it was
 filed, carries an `os:<platform>` tag, and no live host of that OS is serving
