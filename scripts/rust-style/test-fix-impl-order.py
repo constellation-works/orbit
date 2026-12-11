@@ -181,6 +181,64 @@ impl Watch {
 }
 """
 
+MULTI_OWNER_UNCHANGED = """\
+trait Combine<L, R> {}
+
+struct Left;
+
+impl Combine<Left, Right> for String {}
+
+struct Right;
+"""
+
+MULTI_OWNER_DETACHED = """\
+trait Combine<L, R> {}
+
+struct Left;
+
+struct Right;
+
+fn between() {}
+
+impl Combine<Left, Right> for String {}
+"""
+
+MACRO_WITH_MOVABLE = """\
+struct Loud;
+
+macro_rules! shout {
+    () => {};
+}
+
+impl Loud {
+    fn a(&self) {
+        shout!();
+    }
+}
+
+impl Loud {
+    fn b(&self) {}
+}
+"""
+
+MACRO_WITH_MOVABLE_FIXED = """\
+struct Loud;
+
+impl Loud {
+    fn b(&self) {}
+}
+
+macro_rules! shout {
+    () => {};
+}
+
+impl Loud {
+    fn a(&self) {
+        shout!();
+    }
+}
+"""
+
 
 class FixImplOrder(unittest.TestCase):
     def setUp(self):
@@ -300,6 +358,46 @@ class FixImplOrder(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((sub / "sample.rs").read_text(), FIXED)
         self.assertEqual((self.root / "sample.rs").read_text(), SOURCE)
+
+    def test_unchanged_multi_owner_impl_reports_remaining_r21_finding(self):
+        (self.root / "src/multi_owner.rs").write_text(MULTI_OWNER_UNCHANGED)
+        for flags, verb in ((("--dry-run",), "would rewrite"), ((), "rewrote")):
+            with self.subTest(flags=flags):
+                result = self.run_fixer(*flags, "src/multi_owner.rs")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("src/multi_owner.rs:5: left in place: R21:", result.stderr)
+                self.assertIn("Right", result.stderr)
+                self.assertIn(f"{verb} 0 file(s); 1 impl(s) or file(s) left in place", result.stdout)
+                self.assertEqual(self.read("src/multi_owner.rs"), MULTI_OWNER_UNCHANGED)
+
+    def test_rewritten_multi_owner_impl_refuses_write_and_reports_r21_finding(self):
+        (self.root / "src/multi_owner_detached.rs").write_text(MULTI_OWNER_DETACHED)
+        result = self.run_fixer("src/multi_owner_detached.rs")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/multi_owner_detached.rs: not fixed: an R21 finding remains after the rewrite", result.stderr)
+        self.assertIn("Right", result.stderr)
+        self.assertIn("rewrote 0 file(s); 1 impl(s) or file(s) left in place", result.stdout)
+        self.assertEqual(self.read("src/multi_owner_detached.rs"), MULTI_OWNER_DETACHED)
+
+    def test_unchanged_file_with_macro_pinned_and_remaining_r21_reports_both(self):
+        mixed = MACRO + "\n" + MULTI_OWNER_UNCHANGED
+        (self.root / "src/mixed.rs").write_text(mixed)
+        result = self.run_fixer("src/mixed.rs")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/mixed.rs:7: left in place: uses a macro_rules! macro defined above it", result.stderr)
+        self.assertIn("src/mixed.rs:17: left in place: R21:", result.stderr)
+        self.assertIn("Right", result.stderr)
+        self.assertIn("rewrote 0 file(s); 2 impl(s) or file(s) left in place", result.stdout)
+        self.assertEqual(self.read("src/mixed.rs"), mixed)
+
+    def test_macro_pinned_impl_allows_rewriting_unpinned_impl_in_same_file(self):
+        (self.root / "src/macro_movable.rs").write_text(MACRO_WITH_MOVABLE)
+        result = self.run_fixer("src/macro_movable.rs")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/macro_movable.rs:7: left in place: uses a macro_rules! macro defined above it", result.stderr)
+        self.assertNotIn("R21:", result.stderr)
+        self.assertIn("rewrote 1 file(s); 1 impl(s) or file(s) left in place", result.stdout)
+        self.assertEqual(self.read("src/macro_movable.rs"), MACRO_WITH_MOVABLE_FIXED)
 
 
 if __name__ == "__main__":

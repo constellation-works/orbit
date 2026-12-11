@@ -195,45 +195,61 @@ def plan(lines, items):
 
 
 def rewrite_scope(lines, begin, end, depth, notes):
-    """The new text rows for lines[begin:end], with inner `mod` scopes rewritten first."""
+    """The new text rows for lines[begin:end] and 1-based rows of pinned impls in those rows."""
     items = CHECKER.parse_items(lines, begin, end, depth)
     if not items:
-        return [line.text for line in lines[begin:end]]
+        return [line.text for line in lines[begin:end]], set()
     blocks = []
-    for item in items:
+    inner_pinned = {}
+    for index, item in enumerate(items):
         block = [line.text for line in lines[item.start : item.end + 1]]
         if item.kind == "mod":
             rows = CHECKER.body_rows(lines, item, depth)
             if rows is not None:
-                inner = rewrite_scope(lines, rows[0], rows[1], depth + 1, notes)
+                inner, mod_pinned = rewrite_scope(lines, rows[0], rows[1], depth + 1, notes)
                 block = (
                     [line.text for line in lines[item.start : rows[0]]]
                     + inner
                     + [line.text for line in lines[rows[1] : item.end + 1]]
                 )
+                if mod_pinned:
+                    prefix = rows[0] - item.start
+                    inner_pinned[index] = {prefix + offset for offset in mod_pinned}
         blocks.append(block)
     gaps = [[line.text for line in lines[items[i - 1].end + 1 : items[i].start]] for i in range(1, len(items))]
     order, pinned = plan(lines, items)
     for index in sorted(pinned):
         notes.append((items[index].head_row + 1, "uses a macro_rules! macro defined above it"))
     out = [line.text for line in lines[begin : items[0].start]]
+    pinned_rows = set()
     previous = None
     for index in order:
         if previous is not None:
             out.extend(gaps[index - 1] if index == previous + 1 else [""])
+        base = len(out)
+        if index in pinned:
+            pinned_rows.add(base + (items[index].head_row - items[index].start) + 1)
+        if index in inner_pinned:
+            pinned_rows.update(base + offset for offset in inner_pinned[index])
         out.extend(blocks[index])
         previous = index
     out.extend(line.text for line in lines[items[-1].end + 1 : end])
-    return out
+    return out, pinned_rows
 
 
-def r21_count(path, text):
+def r21_findings(path, text):
+    """(row, message) pairs for every R21 finding the checker reports on `text`."""
     lines, _ = CHECKER.lex(text[:-1] if text.endswith("\n") else text)
     found = []
     CHECKER.check_item_order(
-        path, lines, 0, len(lines), 0, lambda p, row, rule, msg: found.append(rule) if rule == "R21" else None
+        path,
+        lines,
+        0,
+        len(lines),
+        0,
+        lambda _path, row, rule, message: found.append((row, message)) if rule == "R21" else None,
     )
-    return len(found)
+    return found
 
 
 def fix_file(path, dry_run):
@@ -244,19 +260,32 @@ def fix_file(path, dry_run):
     if CHECKER.leading_comments_say_generated(lines):
         return False, []
     notes = []
-    rows = rewrite_scope(lines, 0, len(lines), 0, notes)
+    rows, pinned_rows = rewrite_scope(lines, 0, len(lines), 0, notes)
     new_text = "\n".join(rows) + ("\n" if text.endswith("\n") else "")
     left = [(path, row, why) for row, why in notes]
     if new_text == text:
-        return False, left
+        remaining = [
+            (path, row, f"R21: {message}")
+            for row, message in r21_findings(path, text)
+            if row not in pinned_rows
+        ]
+        return False, left + remaining
     before = sorted(line for line in text.split("\n") if line.strip())
     after = sorted(line for line in new_text.split("\n") if line.strip())
     if before != after:
         print(f"{path}: not fixed: the rewrite would change a line", file=sys.stderr)
         return False, left + [(path, 0, "rewrite refused")]
-    if not left and r21_count(path, new_text):
+    remaining = [
+        (row, message)
+        for row, message in r21_findings(path, new_text)
+        if row not in pinned_rows
+    ]
+    if remaining:
         print(f"{path}: not fixed: an R21 finding remains after the rewrite", file=sys.stderr)
-        return False, [(path, 0, "R21 remains")]
+        return False, left + [
+            (path, 0, f"R21 remains (line {row}: {message})" if row else f"R21 remains ({message})")
+            for row, message in remaining
+        ]
     if not dry_run:
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(new_text)
