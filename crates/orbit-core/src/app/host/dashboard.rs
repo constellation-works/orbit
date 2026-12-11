@@ -3,7 +3,7 @@
 
 use orbit_common::governance::authorization::DASHBOARD_HOST_EDIT;
 use orbit_common::{Env, OrbitError};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::Path;
 
 use super::{HostChange, Ports, add_host, remove_host, rename_host};
@@ -67,7 +67,7 @@ pub fn admit_dashboard_edit(
     env: &Env,
     session: Session,
     origin: DashboardOrigin,
-    operation: &str,
+    arguments: Value,
     target: &str,
 ) -> Result<(), OrbitError> {
     match crate::app::exec::authorize_session(session, &DASHBOARD_HOST_EDIT) {
@@ -78,7 +78,7 @@ pub fn admit_dashboard_edit(
                     session,
                     &DASHBOARD_HOST_EDIT,
                     target.to_string(),
-                    json!({ "operation": operation }),
+                    arguments,
                     origin,
                 )
                 .deny(global_root, env, &denial);
