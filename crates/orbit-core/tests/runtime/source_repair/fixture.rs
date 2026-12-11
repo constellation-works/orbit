@@ -23,6 +23,24 @@ use tempfile::TempDir;
 
 use crate::fixture_template::TreeTemplate;
 
+/// Gives a terminal run the duration that finalization writes beside
+/// `finished_at`. A run saved with `finished_at` alone is repaired by the next
+/// history read, and that write changes its evidence digest under a binding
+/// already taken, so the scenario would test a state finalization does not write.
+pub(super) fn complete_terminal_timing(run: &mut JobRun) {
+    if !run.state.is_terminal() || run.duration_ms.is_some() {
+        return;
+    }
+    if let (Some(finished), Some(started)) = (run.finished_at, run.started_at) {
+        run.duration_ms = Some(
+            finished
+                .signed_duration_since(started)
+                .num_milliseconds()
+                .max(0) as u64,
+        );
+    }
+}
+
 pub(super) fn git(repo: &Path, args: &[&str]) -> String {
     let output = crate::git_test_support::command()
         .current_dir(repo)
@@ -381,6 +399,7 @@ impl Fixture {
             .unwrap();
         source.state = JobRunState::Cancelled;
         source.finished_at = Some(Utc::now());
+        complete_terminal_timing(&mut source);
         let mut state = PipelineState::new(
             source.run_id.clone(),
             source.job_id.clone(),

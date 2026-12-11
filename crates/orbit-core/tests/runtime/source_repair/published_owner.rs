@@ -10,12 +10,14 @@ use std::path::Path;
 use super::*;
 
 pub(super) fn save_run(f: &Fixture, run: &JobRun) {
+    let mut run = run.clone();
+    super::fixture::complete_terminal_timing(&mut run);
     f.runtime
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&f.runtime.workspace_id().unwrap(), run, None)
+                .put(&f.runtime.workspace_id().unwrap(), &run, None)
         })
         .unwrap();
 }
