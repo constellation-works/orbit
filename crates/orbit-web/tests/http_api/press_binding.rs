@@ -857,12 +857,27 @@ fn long_home_refuses_private_forwarding_with_actionable_error() {
             // SAFETY: zero is a valid empty Unix address buffer.
             let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
             let capacity = address.sun_path.len();
-            let home_for = |fixture: &Fixture, socket_len: usize| {
-                let root = fixture.path("");
+            let mut extra_roots = Vec::new();
+            let mut home_for = |fixture: &Fixture, socket_len: usize| {
                 let suffix_len = "/.orbit/run/fw-00000000/s".len();
-                let prefix_len = root.join("x").to_str().unwrap().len() - 1;
-                let padding = socket_len - suffix_len - prefix_len;
-                let home = root.join("x".repeat(padding));
+                let pad_under = |root: &Path| -> Option<PathBuf> {
+                    let prefix_len = root.join("x").to_str()?.len().checked_sub(1)?;
+                    let padding = socket_len.checked_sub(suffix_len + prefix_len)?;
+                    // `root.join("")` keeps a trailing slash that `Path::join`
+                    // collapses, making the socket path one byte shorter.
+                    (padding > 0).then(|| root.join("x".repeat(padding)))
+                };
+                let home = pad_under(&fixture.path("")).unwrap_or_else(|| {
+                    let short_root = super::support::short_fixture_dir();
+                    let home = pad_under(short_root.path())
+                        .expect("short fixture root fits padded forward socket");
+                    extra_roots.push(short_root);
+                    home
+                });
+                assert_eq!(
+                    home.join(".orbit/run/fw-00000000/s").as_os_str().len(),
+                    socket_len
+                );
                 fs::create_dir_all(&home).unwrap();
                 home
             };

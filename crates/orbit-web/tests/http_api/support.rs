@@ -226,7 +226,7 @@ impl Fixture {
             std::env::var_os(CHILD_TEST).is_some(),
             "mutable fixture must be isolated"
         );
-        let temp = tempfile::tempdir().unwrap();
+        let temp = short_fixture_dir();
         let global = temp.path().join("global");
         let repo = temp.path().join("repo");
         let work = repo.join(".orbit");
@@ -1524,4 +1524,59 @@ pub(super) fn persist_admission(
         "UPDATE local_pull_admissions SET leaf_run_id=?1, record_json=?2 WHERE workspace_id=?3 AND request_id=?4",
         (admission.leaf_run_id.as_deref(), serde_json::to_string(admission).unwrap(), workspace, request_id),
     ).unwrap();
+}
+
+/// A fixture root whose `~/.orbit/run/fw-<8 hex>/s` forward socket (with at
+/// least one byte of padding for `long_home_refuses_private_forwarding_with_actionable_error`)
+/// fits inside `sockaddr_un.sun_path`.
+///
+/// Uses the process temp dir when it fits, otherwise `/dev/shm` on Linux (or
+/// `/var/tmp` on macOS where `/dev/shm` is absent), and never falls back to `/tmp`.
+#[cfg(unix)]
+pub(super) fn short_fixture_dir() -> tempfile::TempDir {
+    // SAFETY: an all-zero sockaddr_un is a valid empty Unix address buffer.
+    let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    let capacity = address.sun_path.len();
+    const LONGEST_RELATIVE: &str = "x/.orbit/run/fw-00000000/s";
+    let parents = [
+        std::env::temp_dir(),
+        PathBuf::from("/dev/shm"),
+        #[cfg(target_os = "macos")]
+        PathBuf::from("/var/tmp"),
+    ];
+    for parent in parents {
+        let Ok(canonical) = std::fs::canonicalize(&parent) else {
+            continue;
+        };
+        let estimate = canonical.as_os_str().len().max(parent.as_os_str().len())
+            + 1
+            + 8
+            + 1
+            + LONGEST_RELATIVE.len();
+        if estimate >= capacity {
+            continue;
+        }
+        let Ok(temp) = tempfile::Builder::new()
+            .prefix("ohf")
+            .rand_bytes(5)
+            .tempdir_in(&parent)
+        else {
+            continue;
+        };
+        let spelled = temp.path().join(LONGEST_RELATIVE);
+        let resolved = temp
+            .path()
+            .canonicalize()
+            .unwrap_or_else(|_| temp.path().to_path_buf())
+            .join(LONGEST_RELATIVE);
+        if spelled.as_os_str().len() < capacity && resolved.as_os_str().len() < capacity {
+            return temp;
+        }
+    }
+    panic!("no directory short enough for an HTTP fixture Unix socket path");
+}
+
+#[cfg(not(unix))]
+pub(super) fn short_fixture_dir() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
 }
