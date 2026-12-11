@@ -422,10 +422,10 @@ impl RuntimeKernel {
     /// Provider subprocesses recorded for a run, oldest first, each with a
     /// liveness verdict for the ones that have not reported an exit.
     ///
-    /// This is the only observability channel for ship-pipeline
-    /// (`workflow_ship`) implementation agents: they are children of the
-    /// pipeline worker, not of the Worker daemon, so they never appear in the
-    /// Worker run store that `agent_run_list` reads.
+    /// Ship-pipeline (`workflow_ship`) implementation agents run as children of
+    /// the pipeline worker; observe them through the paired process/finish
+    /// events surfaced here and `orbit run show`, which prints one `Agent:`
+    /// line per still-open child.
     pub fn collect_run_provider_processes(
         &self,
         run_id: &str,
