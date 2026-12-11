@@ -356,10 +356,22 @@ fn an_unreadable_source_keeps_its_io_error_and_is_not_a_missing_file_refusal() {
     let source = workspace.path().join("locked.json");
     std::fs::write(&source, "{}\n").expect("write source");
     std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o000)).expect("chmod");
-    assert!(
-        std::fs::File::open(&source).is_err(),
-        "this fixture needs a non-root user: a 0o000 file stays readable for root"
-    );
+    if std::fs::File::open(&source).is_ok() {
+        // Root, or a process with CAP_DAC_OVERRIDE, reads a mode-000 file, so
+        // this host cannot produce the permission denial. The CI gate "Unreadable
+        // artifact source gate" runs this test as a non-root user and fails on
+        // this notice.
+        #[allow(
+            clippy::print_stderr,
+            reason = "the CI gate must see when this host skips the denial case"
+        )]
+        {
+            eprintln!(
+                "SKIP: unreadable artifact source denial requires no effective DAC override (CAP_DAC_OVERRIDE)"
+            );
+        }
+        return;
+    }
 
     let error = orbit_tools::prepare_remote_task_artifact_put(
         json!({"id": "ORB-00001", "source_path": source, "path": "locked.json"}),
