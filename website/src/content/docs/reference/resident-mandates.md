@@ -92,9 +92,9 @@ brief instead when it cannot, and its checkpoint says why in
 
 | `continuity_reason` | Why the cycle rebuilt |
 |---|---|
-| `no_saved_conversation` | No earlier cycle left a conversation: the first cycle, or earlier runs that ended in failure, a timeout or a provider that reports no id. |
+| `no_saved_conversation` | The crew can resume conversations, but none is saved: the first cycle, or earlier runs that ended in failure, a timeout or a provider that reports no id. |
 | `crew_changed` | The saved conversation belongs to another crew than the mandate's now. |
-| `provider_cannot_resume` | The crew's provider adapter cannot resume a conversation. |
+| `provider_cannot_resume` | The crew's provider adapter cannot resume a conversation, even on its first cycle when no saved conversation exists. |
 | `resume_failed` | The provider refused the saved conversation, such as an expired or unknown session. The cycle ran again from the brief. |
 
 `off` never resumes and records no reason.
