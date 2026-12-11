@@ -16,6 +16,42 @@ use std::process::Command;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::time::Duration;
 
+/// What a crew-source diagnosis could and could not establish. A name in
+/// `unverified` is evidence about nothing: the evaluating process cannot see
+/// the environment the drain will launch from. Names and status only.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CrewSourceWarnings {
+    /// Sources verified absent for the environment they were checked in: the
+    /// evaluating shell when it can see its launch scope, a managed service's
+    /// own environment, or an unusable `file:` source.
+    pub verified: Vec<String>,
+    /// Sources this process could not check: a sandbox hides its launch
+    /// scope, or a service's live environment or `clock.env` is unreadable.
+    pub unverified: Vec<String>,
+}
+
+impl CrewSourceWarnings {
+    /// Whether nothing was found wrong or unverifiable.
+    pub fn is_empty(&self) -> bool {
+        self.verified.is_empty() && self.unverified.is_empty()
+    }
+
+    /// Every message, verified first, for a surface that does not distinguish.
+    pub fn into_messages(self) -> Vec<String> {
+        let mut all = self.verified;
+        all.extend(self.unverified);
+        all
+    }
+}
+
+/// Whether this process runs inside an agent sandbox that hides the host's
+/// launch scope (service environments, `clock.env`) from it, so an unset
+/// variable here says nothing about what a drain launches with.
+pub fn evaluating_scope_hidden(global_root: &Path) -> bool {
+    super::plugin::sandbox_mask::plugin_trees_masked(global_root)
+        || super::plugin::sandbox_mask::decision_channel_store_masked(global_root)
+}
+
 /// Diagnose a successful `crews.<crew>.env` write against the host's global
 /// Orbit root, without holding a runtime handle.
 pub fn crew_env_config_write_warnings_for_root(
@@ -38,37 +74,51 @@ pub fn crew_env_config_write_warnings_for_root(
         .filter_map(|entry| CrewEnvVar::parse(entry).ok())
         .collect();
     crew_source_environment_warnings(global_root, &[(name.to_string(), entries)], env)
+        .into_messages()
 }
 
 /// Warnings for declared crew sources missing from the current shell or a
-/// managed service. Probe failures are reported as unknown, never as success.
-/// A `file:` source is read by the host itself whatever launches it, so it is
-/// reported by the file's own state and no launcher is asked about it.
+/// managed service. Probe failures are reported as unverified, never as
+/// success and never as absence. A `file:` source is read by the host itself
+/// whatever launches it, so it is reported by the file's own state and no
+/// launcher is asked about it.
+///
+/// A variable missing from a sandboxed evaluating process is unverified: the
+/// sandbox hides the launch scope, so the miss is evidence about this process
+/// only.
 pub fn crew_source_environment_warnings(
     global_root: &Path,
     crews: &[(String, Vec<CrewEnvVar>)],
     env: &Env,
-) -> Vec<String> {
+) -> CrewSourceWarnings {
     if crews.iter().all(|(_, entries)| entries.is_empty()) {
-        return Vec::new();
+        return CrewSourceWarnings::default();
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let _ = global_root;
-    let mut warnings = Vec::new();
+    let hidden = evaluating_scope_hidden(global_root);
+    let mut warnings = CrewSourceWarnings::default();
     for (crew, entries) in crews {
         for entry in entries {
             match &entry.source {
                 CrewEnvSource::Variable(source) => {
                     if env.var(source).is_none_or(OsStr::is_empty) {
-                        warnings.push(format!(
-                            "crew `{crew}` env source {source} is unset or empty in the current \
-                             shell"
-                        ));
+                        if hidden {
+                            warnings.unverified.push(format!(
+                                "crew `{crew}` env source {source} is absent from this sandboxed \
+                                 process; its launch environment is not visible from here"
+                            ));
+                        } else {
+                            warnings.verified.push(format!(
+                                "crew `{crew}` env source {source} is unset or empty in the \
+                                 current shell"
+                            ));
+                        }
                     }
                 }
                 CrewEnvSource::File(_) => {
                     if let Some(problem) = crew_env_file_problem(env, entry) {
-                        warnings.push(format!(
+                        warnings.verified.push(format!(
                             "crew `{crew}` env source {} (for {}) is unusable: {problem}; the \
                              crew is unavailable until the file is fixed",
                             entry.source, entry.name
@@ -103,10 +153,10 @@ pub fn crew_source_environment_warnings(
             "{unit} (systemd user manager, {} and its Environment=/EnvironmentFile= drop-ins)",
             path.display()
         );
-        let clock = if unit == "orbit-sweep.service" {
+        let (clock, clock_readable) = if unit == "orbit-sweep.service" {
             clock_source_names(global_root, crews, &mut warnings)
         } else {
-            BTreeSet::new()
+            (BTreeSet::new(), true)
         };
         let sources = source_names(crews);
         let held = if sources.iter().all(|source| clock.contains(source)) {
@@ -117,18 +167,25 @@ pub fn crew_source_environment_warnings(
                 held
             })
         };
-        match held {
-            Some(held) => {
-                for (crew, entries) in crews {
-                    for source in entries.iter().filter_map(|entry| entry.source.variable()) {
-                        if !held.contains(source) {
-                            warnings.push(format!("crew `{crew}` env source {source} is unset or empty in the managed service environment: {location}; export it in the service environment and restart the service before starting a new drain"));
-                        }
-                    }
-                }
-            }
-            None => warnings.push(format!("cannot verify crew env sources {} in the managed service environment: {location}; service is stopped or its live environment is unreadable; a login shell export does not supply a service", source_names(crews).join(", "))),
-        }
+        report_service(
+            &mut warnings,
+            crews,
+            held,
+            clock_readable,
+            |crew, source| {
+                format!(
+                    "crew `{crew}` env source {source} is unset or empty in the managed service \
+                     environment: {location}; export it in the service environment and restart \
+                     the service before starting a new drain"
+                )
+            },
+            format!(
+                "cannot verify crew env sources {} in the managed service environment: \
+                 {location}; service is stopped or its live environment is unreadable; a login \
+                 shell export does not supply a service",
+                sources.join(", ")
+            ),
+        );
     }
     #[cfg(target_os = "macos")]
     for label in ["com.orbit.web", "com.orbit.sweep"] {
@@ -138,10 +195,10 @@ pub fn crew_source_environment_warnings(
         if !path.is_file() {
             continue;
         }
-        let clock = if label == "com.orbit.sweep" {
+        let (clock, clock_readable) = if label == "com.orbit.sweep" {
             clock_source_names(global_root, crews, &mut warnings)
         } else {
-            BTreeSet::new()
+            (BTreeSet::new(), true)
         };
         let sources = source_names(crews);
         let held = if sources.iter().all(|source| clock.contains(source)) {
@@ -152,18 +209,64 @@ pub fn crew_source_environment_warnings(
                 held
             })
         };
-        match held {
-            Some(held) => for (crew, entries) in crews {
-                for source in entries.iter().filter_map(|entry| entry.source.variable()) {
-                    if !held.contains(source) {
-                        warnings.push(format!("crew `{crew}` env source {source} is unset or empty in the managed service environment: {label} (launchd, {} EnvironmentVariables; clock runs also read {}/clock.env); provide the source there and reload the LaunchAgent before starting a new drain", path.display(), global_root.display()));
-                    }
-                }
+        let root = global_root.display();
+        report_service(
+            &mut warnings,
+            crews,
+            held,
+            clock_readable,
+            |crew, source| {
+                format!(
+                    "crew `{crew}` env source {source} is unset or empty in the managed service \
+                     environment: {label} (launchd, {} EnvironmentVariables; clock runs also \
+                     read {root}/clock.env); provide the source there and reload the LaunchAgent \
+                     before starting a new drain",
+                    path.display()
+                )
             },
-            None => warnings.push(format!("cannot verify crew env sources {} in {label}'s managed launchd environment ({} EnvironmentVariables; clock runs also read {}/clock.env); a login shell export does not supply a LaunchAgent", sources.join(", "), path.display(), global_root.display())),
-        }
+            format!(
+                "cannot verify crew env sources {} in {label}'s managed launchd environment ({} \
+                 EnvironmentVariables; clock runs also read {root}/clock.env); a login shell \
+                 export does not supply a LaunchAgent",
+                sources.join(", "),
+                path.display()
+            ),
+        );
     }
     warnings
+}
+
+/// Sort one managed service's findings: a source its environment lacks is
+/// verified absent, unless an unreadable `clock.env` may hold it; a service
+/// that could not be read leaves every source unverified.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn report_service(
+    warnings: &mut CrewSourceWarnings,
+    crews: &[(String, Vec<CrewEnvVar>)],
+    held: Option<BTreeSet<String>>,
+    clock_readable: bool,
+    missing: impl Fn(&str, &str) -> String,
+    unreadable: String,
+) {
+    let Some(held) = held else {
+        warnings.unverified.push(unreadable);
+        return;
+    };
+    for (crew, entries) in crews {
+        for source in entries.iter().filter_map(|entry| entry.source.variable()) {
+            if held.contains(source) {
+                continue;
+            }
+            let message = missing(crew, source);
+            if clock_readable {
+                warnings.verified.push(message);
+            } else {
+                warnings
+                    .unverified
+                    .push(message.replace("is unset or empty in", "is not held by"));
+            }
+        }
+    }
 }
 
 /// The source variables the crews read, which a launcher's environment must
@@ -229,16 +332,20 @@ fn linux_service_names(unit: &str, path: &Path) -> Option<BTreeSet<String>> {
 fn clock_source_names(
     global_root: &Path,
     crews: &[(String, Vec<CrewEnvVar>)],
-    warnings: &mut Vec<String>,
-) -> BTreeSet<String> {
+    warnings: &mut CrewSourceWarnings,
+) -> (BTreeSet<String>, bool) {
     match orbit_common::security::operator_env::clock_env_file_names(
         global_root,
         &source_names(crews),
     ) {
-        Ok(names) => names.unwrap_or_default().into_iter().collect(),
+        Ok(names) => (names.unwrap_or_default().into_iter().collect(), true),
         Err(_) => {
-            warnings.push(format!("cannot verify crew sources in {}/clock.env: the file is unreadable or fails owner-only checks; run `orbit doctor` for clock environment diagnostics", global_root.display()));
-            BTreeSet::new()
+            warnings.unverified.push(format!(
+                "cannot verify crew sources in {}/clock.env: the file is unreadable or fails \
+                 owner-only checks; run `orbit doctor` for clock environment diagnostics",
+                global_root.display()
+            ));
+            (BTreeSet::new(), false)
         }
     }
 }

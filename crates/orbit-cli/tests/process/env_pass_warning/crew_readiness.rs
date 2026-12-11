@@ -126,7 +126,8 @@ fn config_and_doctor_check_the_service_even_when_the_shell_holds_the_source() {
         .find(|row| row["check"] == "env-pass")
         .unwrap();
     assert_eq!(row["status"], "ok", "{row}");
-    // A stopped service cannot be inferred from an exported shell source.
+    // A stopped service cannot be inferred from an exported shell source, and
+    // an unreadable one is reported as unverified, not as absent.
     fs::write(&systemctl, script("0")).unwrap();
     let output = fixture
         .command(&set)
@@ -139,7 +140,7 @@ fn config_and_doctor_check_the_service_even_when_the_shell_holds_the_source() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["check"] == "env-pass")
+        .find(|row| row["check"] == "env-pass-unverified")
         .unwrap();
     assert_eq!(row["status"], "warning", "{row}");
     assert!(

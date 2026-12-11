@@ -1,13 +1,18 @@
 //! Environment checks: `execution.env.pass` variables runs do not receive,
-//! judged from this process plus `~/.orbit/clock.env`, and whether required
+//! judged from this process plus `~/.orbit/clock.env` (a sandboxed process
+//! reports what it cannot see separately), and whether required
 //! validation resolves the same toolchain as agents.
 
 use orbit_common::Env;
 use orbit_common::security::operator_env::clock_env_file_names;
+use orbit_runtime::host::service_environment::evaluating_scope_hidden;
 use std::collections::BTreeSet;
 
 use crate::app::doctor::*;
 use crate::runtime::Base;
+
+/// The check name of the row reporting sources this process could not check.
+const ENV_PASS_UNVERIFIED_CHECK: &str = "env-pass-unverified";
 
 /// `execution.env.pass` variables runs do not receive [ORB-14777, ORB-25291].
 ///
@@ -22,11 +27,18 @@ use crate::runtime::Base;
 ///
 /// A crew whose `[crews.<name>] env` reads an unset source is reported in the
 /// same row: drains exclude that crew and its activities are refused.
+///
+/// A process inside an agent sandbox (a resident cycle, say) cannot see the
+/// launch environment: its own miss is evidence about that process only. The
+/// sources it cannot check go to a separate `env-pass-unverified` row, while a
+/// source verified absent for its launch environment, such as one a managed
+/// service's own environment lacks, stays in the `env-pass` warning.
 pub(in crate::app::doctor) fn doctor_check_env_pass(
     runtime: &OrbitRuntime,
     env: &Env,
     host: &dyn Host,
-) -> WorkspaceDoctorResult {
+) -> Vec<WorkspaceDoctorResult> {
+    let hidden = evaluating_scope_hidden(&runtime.global_root());
     let unset = runtime.unset_env_pass_names();
     // Judge the environment runs actually receive: names `clock.env` supplies
     // count as held. Names only; values never leave the file.
@@ -48,59 +60,90 @@ pub(in crate::app::doctor) fn doctor_check_env_pass(
     let service_warnings =
         host.crew_source_environment_warnings(&runtime.global_root(), &crews, env);
     if effective_unset.is_empty() && crew_unset.is_empty() && service_warnings.is_empty() {
-        return check(
+        return vec![check(
             "env-pass",
             WorkspaceDoctorStatus::Ok,
             "every operator-added `execution.env.pass` variable and crew `env` source is set in \
              this process's environment or supplied by ~/.orbit/clock.env for clock-started runs \
              (this row judges the evaluating process plus clock.env, not the drain launcher alone)"
                 .to_string(),
-        );
+        )];
     }
-    let mut problems = service_warnings;
+    let mut problems = service_warnings.verified;
+    let mut unverified = service_warnings.unverified;
     if !effective_unset.is_empty() {
-        problems.push(format!(
-            "`execution.env.pass` names variables unset or empty in this process's environment \
-             and not supplied by ~/.orbit/clock.env: {}; agents started from a process without \
-             them will not receive them (clock-started runs additionally read ~/.orbit/clock.env, \
-             whose names count as held here)",
-            effective_unset.join(", ")
-        ));
+        if hidden {
+            unverified.push(format!(
+                "`execution.env.pass` names {} are absent from this sandboxed process, which \
+                 cannot read the service environment or ~/.orbit/clock.env they would come from",
+                effective_unset.join(", ")
+            ));
+        } else {
+            problems.push(format!(
+                "`execution.env.pass` names variables unset or empty in this process's \
+                 environment and not supplied by ~/.orbit/clock.env: {}; agents started from a \
+                 process without them will not receive them (clock-started runs additionally \
+                 read ~/.orbit/clock.env, whose names count as held here)",
+                effective_unset.join(", ")
+            ));
+        }
     }
     if !crew_unset.is_empty() {
-        problems.push(format!(
-            "{} unset or empty in this environment; drains exclude {} and {} activities are \
-             refused",
-            crew_unset
-                .iter()
-                .map(orbit_types::workflow::CrewEnvUnset::describe)
-                .collect::<Vec<_>>()
-                .join("; "),
-            if crew_unset.len() == 1 {
-                "that crew"
-            } else {
-                "those crews"
-            },
-            if crew_unset.len() == 1 {
-                "its"
-            } else {
-                "their"
-            },
+        let described = crew_unset
+            .iter()
+            .map(orbit_types::workflow::CrewEnvUnset::describe)
+            .collect::<Vec<_>>()
+            .join("; ");
+        if hidden {
+            unverified.push(format!(
+                "{described} are absent from this sandboxed process, which cannot read the \
+                 environment drains launch from"
+            ));
+        } else {
+            problems.push(format!(
+                "{described} unset or empty in this environment; drains exclude {} and {} \
+                 activities are refused",
+                if crew_unset.len() == 1 {
+                    "that crew"
+                } else {
+                    "those crews"
+                },
+                if crew_unset.len() == 1 {
+                    "its"
+                } else {
+                    "their"
+                },
+            ));
+        }
+    }
+    let mut rows = Vec::new();
+    if !problems.is_empty() {
+        rows.push(actionable_check(
+            "env-pass",
+            WorkspaceDoctorStatus::Warning,
+            problems.join("; "),
+            "This row judges the evaluating process's environment plus ~/.orbit/clock.env (names \
+             there count as held for clock-started runs; values are never read). Export the \
+             missing variables before starting the drain or service (clock-started runs also \
+             read them from ~/.orbit/clock.env). Drains inherit their launching process's \
+             environment: use a login shell for CLI starts, or set the variables in the service \
+             environment and restart it, or remove the names from `execution.env.pass` or the \
+             crew's `env`, then rerun `orbit doctor`."
+                .to_string(),
         ));
     }
-    actionable_check(
-        "env-pass",
-        WorkspaceDoctorStatus::Warning,
-        problems.join("; "),
-        "This row judges the evaluating process's environment plus ~/.orbit/clock.env (names \
-         there count as held for clock-started runs; values are never read). Export the missing \
-         variables before starting the drain or service (clock-started runs also read them from \
-         ~/.orbit/clock.env). Drains inherit their launching process's environment: use a login \
-         shell for CLI starts, or set the variables in the service environment and restart it, \
-         or remove the names from `execution.env.pass` or the crew's `env`, then rerun `orbit \
-         doctor`."
-            .to_string(),
-    )
+    if !unverified.is_empty() {
+        rows.push(actionable_check(
+            ENV_PASS_UNVERIFIED_CHECK,
+            WorkspaceDoctorStatus::Warning,
+            format!("unverified, not known absent: {}", unverified.join("; ")),
+            "These sources could not be read from this process, so nothing here says whether \
+             drains, services or clock-started runs hold them. Run `orbit doctor --check \
+             env-pass` from the owner's login shell on the host to verify them."
+                .to_string(),
+        ));
+    }
+    rows
 }
 
 /// Names in `names` that `~/.orbit/clock.env` supplies a non-empty value for.

@@ -153,6 +153,8 @@ All of them record the names on the run: `Unset env:` in `orbit run show`, `run.
 
 `orbit doctor`'s `env-pass` row counts a `pass` name as held when its own environment or a non-empty `~/.orbit/clock.env` value supplies it. So it can report `ok` where a manual start from that shell still warns.
 
+Inside an agent sandbox, which hides the service environment and `clock.env`, the row reports those names as `env-pass-unverified` rather than unset; see [`env-pass`](../runbooks/RB-10-health-checks.md#env-pass-and-claude-worker-token).
+
 It checks [crew sources](19-crew-accounts.md#per-crew-credentials-env) against the shell it runs in, which `clock.env` does not clear. It also checks them against installed managed services, where the sweep service also counts `clock.env`.
 
 ### When a missing name refuses work

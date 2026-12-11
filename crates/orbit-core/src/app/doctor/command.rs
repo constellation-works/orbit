@@ -76,7 +76,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("host-shutdown", |probe| {
         doctor_check_host_shutdown(probe.runtime.host())
     }),
-    DoctorProbe::one("env-pass", |probe| {
+    DoctorProbe::many("env-pass", |probe| {
         doctor_check_env_pass(probe.runtime, probe.env, probe.host)
     }),
     DoctorProbe::one("claude-worker-token", |probe| {

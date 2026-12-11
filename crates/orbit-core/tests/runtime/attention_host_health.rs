@@ -60,8 +60,8 @@ impl Host for NoHost {
         _global_root: &Path,
         _crews: &[(String, Vec<CrewEnvVar>)],
         _env: &Env,
-    ) -> Vec<String> {
-        Vec::new()
+    ) -> orbit_core::app::doctor::CrewSourceWarnings {
+        Default::default()
     }
 
     fn browser_kit(&self, _layout: &KitLayout, _env: &Env) -> BrowserKit {
@@ -89,10 +89,11 @@ impl Host for NoHost {
 
 /// One registered workspace whose host health is the attention doctor read,
 /// as the registry catalog serves it.
-struct DoctoredWorkspace {
-    target: FederatedWorkspaceTarget,
-    runtime: OrbitRuntime,
-    doctor_reads: AtomicUsize,
+pub(super) struct DoctoredWorkspace {
+    pub(super) target: FederatedWorkspaceTarget,
+    pub(super) runtime: OrbitRuntime,
+    pub(super) doctor_reads: AtomicUsize,
+    pub(super) host: Box<dyn Host>,
 }
 
 impl WorkspaceCatalog for DoctoredWorkspace {
@@ -104,7 +105,7 @@ impl WorkspaceCatalog for DoctoredWorkspace {
         let rows = attention_workspace_doctor(
             runtime,
             &Env::from_vars(Vec::<(String, String)>::new()),
-            &NoHost,
+            self.host.as_ref(),
         )?;
         Ok(Some(
             rows.into_iter()
@@ -168,7 +169,7 @@ fn store_retention_scans(runtime: &OrbitRuntime) -> u64 {
     orbit_core::test_support::retention_payload_scans() - before
 }
 
-fn attention_host_health(runtime: &OrbitRuntime) -> (Value, u64) {
+pub(super) fn attention_host_health(runtime: &OrbitRuntime) -> (Value, u64) {
     let session = ToolSessionContext {
         effective_capabilities: [McpCapability::Operator].into(),
         ..Default::default()
@@ -209,6 +210,7 @@ fn attention_host_health_scans_no_store_history_however_many_partitions() {
         },
         runtime: home.clone(),
         doctor_reads: AtomicUsize::new(0),
+        host: Box::new(NoHost),
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog.clone());
 

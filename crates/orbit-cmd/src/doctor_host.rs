@@ -45,7 +45,7 @@ impl Host for DoctorHost {
         global_root: &Path,
         crews: &[(String, Vec<CrewEnvVar>)],
         env: &Env,
-    ) -> Vec<String> {
+    ) -> orbit_core::app::doctor::CrewSourceWarnings {
         orbit_runtime::host::service_environment::crew_source_environment_warnings(
             global_root,
             crews,
