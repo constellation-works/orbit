@@ -43,7 +43,7 @@ about missing predicates or edge state describe the motivation, not current gaps
   unknown fields.
 - **Typed state kinds.** `StateTriggerKind`
   (`crates/orbit-types/src/workflow/automation/members.rs`) has these kinds:
-  `preparation_eligible`, `decision_requested`, `resident_due`, `notice_standing`, and the
+  `preparation_eligible`, `decision_requested`, `act_requested`, `resident_due`, `notice_standing`, and the
   retired `block_escalated`,
   `execution_failed`, `finding_unverified` and `pilot_warnings_held` (the last two retired
   in [ORB-22844]). Each

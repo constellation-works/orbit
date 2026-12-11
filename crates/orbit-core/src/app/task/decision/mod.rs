@@ -27,6 +27,7 @@ mod act;
 mod answering;
 mod approval;
 mod candidate_disposition;
+mod council;
 mod handoff_landing;
 mod listing;
 mod plugin_raise;
@@ -46,6 +47,8 @@ pub(crate) use answering::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
 };
 pub(crate) use answering::{as_dashboard_press, complete_when_every_act_applied, record_act_row};
+pub(crate) use approval::host_acts;
+pub(crate) use council::{ActCouncils, CouncilCaller, act_councils_sit, council_member_read};
 pub(crate) use listing::DecisionHistoryMatches;
 pub use listing::{DecisionListProfile, DecisionListQuery};
 pub(crate) use listing::{DecisionWakeReads, decision_request_json, find_decision_request};

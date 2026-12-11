@@ -206,6 +206,9 @@ pub(super) fn dispatch(
         DecisionVerb::RuleAuto => Err(OrbitError::PolicyDenied(
             "setting auto on a decision rule is the operator's: use `orbit decision rule-auto`".into(),
         )),
+        DecisionVerb::CouncilReport => Err(OrbitError::PolicyDenied(
+            "the act council report is the operator's: use `orbit decision council-report`".into(),
+        )),
         DecisionVerb::ChannelRegister
         | DecisionVerb::ChannelList
         | DecisionVerb::ChannelRevoke

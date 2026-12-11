@@ -16,8 +16,9 @@ use orbit_common::governance::authorization::{CallerCapabilities, CallerEnvelope
 use orbit_common::security::redaction::redact_sensitive_env_text;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
-    DECISION_APPLIED_EVENT, DecisionAct, DecisionActApply, DecisionActRow, DecisionActState,
-    DecisionApplied, DecisionRequest, TaskHistoryEntry, TaskStatus, TaskWriteSurface,
+    ACT_COUNCIL_ACTOR, DECISION_APPLIED_EVENT, DecisionAct, DecisionActApply, DecisionActRow,
+    DecisionActState, DecisionApplied, DecisionRequest, TaskHistoryEntry, TaskStatus,
+    TaskWriteSurface,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use std::cell::Cell;
@@ -31,6 +32,7 @@ use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::decision::act::moved_bindings;
+use crate::app::task::decision::council::ActCouncils;
 use crate::runtime::{Base, Stored};
 
 /// One approved option's acts, admitted under the holder's lock and called
@@ -85,7 +87,12 @@ pub(super) fn admit_act_answer(
     actor_label: &str,
     via: &str,
 ) -> Result<(TaskUpdateParams, DecisionAnswerEffects), OrbitError> {
-    ensure_operator_approver(rt.base(), request)?;
+    // A council's approval was admitted against the host's table by its own
+    // entry, the only caller that writes as `act:council`; every other
+    // approver must be the operator.
+    if actor_label != ACT_COUNCIL_ACTOR {
+        ensure_operator_approver(rt.base(), request)?;
+    }
     let Some(answer) = request.answer(answer_id) else {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::AnswerNotAllowed,
@@ -315,7 +322,12 @@ pub(crate) fn complete_when_every_act_applied(rt: &OrbitRuntime, task_id: &str, 
         status: Some(TaskStatus::Done),
         ..Default::default()
     };
-    if let Err(error) = task::update_task_as_human(rt, task_id, done, resolution.answered_by) {
+    let completed = if resolution.answered_by == ACT_COUNCIL_ACTOR {
+        ActCouncils(rt).write_holder(task_id, done)
+    } else {
+        task::update_task_as_human(rt, task_id, done, resolution.answered_by)
+    };
+    if let Err(error) = completed {
         tracing::warn!(
             request = %request_id,
             task = %task_id,

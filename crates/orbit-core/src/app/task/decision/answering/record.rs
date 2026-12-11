@@ -3,9 +3,10 @@
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
-    DECISION_ANSWERED_EVENT, DecisionAct, DecisionActApply, DecisionActState, DecisionAction,
-    DecisionApplyRecord, DecisionApplyState, DecisionGate, DecisionRequest, DecisionResolution,
-    PilotAdmissionOperatorRecord, PilotAdmissionVerdict, TaskHistoryEntry, TaskStatus,
+    ACT_COUNCIL_ACTOR, ActCouncilState, DECISION_ANSWERED_EVENT, DecisionAct, DecisionActApply,
+    DecisionActState, DecisionAction, DecisionApplyRecord, DecisionApplyState, DecisionGate,
+    DecisionRequest, DecisionResolution, MachineApproval, PilotAdmissionOperatorRecord,
+    PilotAdmissionVerdict, TaskHistoryEntry, TaskStatus,
 };
 
 use super::act::{ActCalled, admit_act_answer, complete_when_every_act_applied, run_act_apply};
@@ -24,6 +25,7 @@ use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::TriageTarget;
 use crate::app::task::decision::act::operator_session;
+use crate::app::task::decision::council::{ActCouncils, council_call_session};
 use crate::app::task::decision::handoff_landing::admit_handoff_landing;
 use crate::app::task::decision::listing::find_decision_request;
 use crate::app::task::decision::query::local_task_decision_requests;
@@ -31,6 +33,92 @@ use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::{TaskDispatchPort, TaskRecords, TaskResidentPort, TaskReviewPort};
 use crate::app::task::{get_decision_request, get_task_decision_requests};
 use crate::app::tool_call::ToolInvocationPort;
+
+impl ActCouncils<'_> {
+    /// Answer the act request `request_id` with `answer_id` as the council of
+    /// run `run_id`, whose ballots reached its threshold. The writer is
+    /// `act:council`, an automation actor, and the provenance names the run.
+    ///
+    /// Under the holder's write lock the approval is judged again as the host's
+    /// `[acts]` table reads now: refused, with nothing applied, unless the
+    /// table is `on` and unchanged since the council sat, and every act of the
+    /// option is still one a council may approve. A refusal leaves the request
+    /// open for the operator.
+    pub(in crate::app::task::decision) fn answer(
+        &self,
+        request_id: &str,
+        answer_id: &str,
+        run_id: &str,
+    ) -> Result<DecisionRequest, OrbitError> {
+        let rt = self.0;
+        rt.ensure_coordination_task_write_permitted()?;
+        let mut write = task::current_task_write_provenance().unwrap_or_default();
+        write.actor = Some(Box::new(crate::runtime::record_actor::actor_for_label(
+            ACT_COUNCIL_ACTOR,
+        )));
+        task::with_task_write_provenance(write, || {
+            answer_decision_request_admitted(
+                rt,
+                request_id,
+                answer_id,
+                None,
+                ACT_COUNCIL_ACTOR.to_string(),
+                Some(format!("council {run_id}")),
+                (
+                    |request| self.approval_admitted(request, answer_id, run_id),
+                    || {},
+                ),
+            )
+        })
+    }
+
+    /// Whether the council of run `run_id` may approve `request` with
+    /// `answer_id` now.
+    fn approval_admitted(
+        &self,
+        request: &DecisionRequest,
+        answer_id: &str,
+        run_id: &str,
+    ) -> Result<(), OrbitError> {
+        let refused = |why: String| {
+            OrbitError::decision_refused(
+                DecisionRefusalCode::CallerNotAllowed,
+                format!(
+                    "decision request `{}` was not approved by its council: {why}. Nothing was applied; it is the operator's",
+                    request.id
+                ),
+            )
+        };
+        let council = request
+            .act_council
+            .as_deref()
+            .filter(|council| council.run_id == run_id)
+            .ok_or_else(|| refused(format!("run `{run_id}` is not its council run")))?;
+        if council.shadow {
+            return Err(refused(
+                "the council sat in shadow, where its ballots are only recorded".to_string(),
+            ));
+        }
+        if council.state != ActCouncilState::Approved || council.answer_id != answer_id {
+            return Err(refused(
+                "its ballots have not reached the threshold for this option".to_string(),
+            ));
+        }
+        let plan = self.plan(request).map_err(&refused)?;
+        if plan.acts.machine_approval != MachineApproval::On {
+            return Err(refused(format!(
+                "acts.machine_approval is {}",
+                plan.acts.machine_approval
+            )));
+        }
+        if plan.table_revision() != council.table_revision || plan.answer_id != answer_id {
+            return Err(refused(
+                "the [acts] table changed since the council sat".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
 
 /// Apply `answer_id` to the open request `request_id` as the human
 /// `actor_label`, returning the request as it then reads (`answered`).
@@ -404,7 +492,20 @@ pub(super) fn answer_decision_request_admitted(
                     message,
                 })?;
                 // The approved bytes, unchanged: the digest binds exactly this call.
-                let session = operator_session(rt.base());
+                // A council's call holds the operator capability by
+                // delegation and writes as `act:council`, under the write
+                // provenance its approval set.
+                let session = if approver == ACT_COUNCIL_ACTOR {
+                    council_call_session(rt.stored(), request_id, act).map_err(|error| ActFailure {
+                        code: error.wire_code().to_string(),
+                        message: format!(
+                            "the council's use of the operator capability could not be audited, \
+                             so the call was not made: {error}"
+                        ),
+                    })?
+                } else {
+                    operator_session(rt.base())
+                };
                 rt.run_tool_command_with_session(&act.tool, act.input.clone(), None, None, session)
                     .map(|_| ActCalled::Applied)
                     .map_err(|error| ActFailure {
@@ -649,7 +750,11 @@ fn apply_decision_answer(
                 };
                 (update, DecisionAnswerEffects::default())
             };
-            task::update_task_as_human(rt, task_id, update, actor_label.to_string())?;
+            if actor_label == ACT_COUNCIL_ACTOR {
+                ActCouncils(rt).write_holder(task_id, update)?;
+            } else {
+                task::update_task_as_human(rt, task_id, update, actor_label.to_string())?;
+            }
             Ok(effects)
         }
         DecisionGate::ProposedApproval | DecisionGate::ReviewApproval => {

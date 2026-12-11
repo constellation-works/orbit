@@ -51,6 +51,16 @@ impl DecisionAct {
         }
     }
 
+    /// The act's kind, as the approval table keys it: `orbit`, `script` or
+    /// `free_form`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Orbit(_) => ORBIT_ACT_KIND,
+            Self::Script(_) => SCRIPT_ACT_KIND,
+            Self::FreeForm(_) => FREE_FORM_ACT_KIND,
+        }
+    }
+
     /// Whether the act runs as its own run after the press, so nothing
     /// waits for it to start an act after it.
     pub fn runs_after_press(&self) -> bool {

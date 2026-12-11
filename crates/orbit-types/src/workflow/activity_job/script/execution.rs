@@ -139,8 +139,11 @@ pub struct ScriptExecutionRecord {
     pub argv: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<PathBuf>,
-    /// `worktree` (read-write), `workspace_root` (read-only) or, for a
-    /// `free_form` line, `host` (whatever the user may write).
+    /// `worktree` (read-write), `read_only_root` (the workspace root,
+    /// read-only) or, for a `free_form` line, `host` (whatever the user may
+    /// write). A line a council approved runs under the profile instead:
+    /// `write_root` when a ceiling write root holds its directory, else
+    /// `read_only_root`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd_mode: Option<String>,
     /// The manifest's requested network until the grant is admitted, then
@@ -162,8 +165,10 @@ pub struct ScriptExecutionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     /// Capabilities the attempt ran with beyond a profile:
-    /// [`SCRIPT_CAPABILITY_HOST`] for an approved `free_form` line, which
-    /// runs under no profile. Empty for a catalogue script.
+    /// [`SCRIPT_CAPABILITY_HOST`] for a `free_form` line that runs under no
+    /// profile (the operator's approval, or a council's on a host with
+    /// `acts.council_runs = "host"`). Empty for a catalogue script and for
+    /// a council-approved line under the profile.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,
     /// The head commit of the cwd's checkout when a `free_form` line was

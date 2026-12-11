@@ -5,6 +5,7 @@ Contents:
 - [Raising](#raising)
 - [What the operator reads](#what-the-operator-reads)
 - [Approval and what it records](#approval-and-what-it-records)
+- [Council approval](#council-approval)
 
 An act is one Orbit tool call, one run of a workspace script, or one command
 line, that an option of a decision request carries. The operator approves the
@@ -137,10 +138,11 @@ Your reason comes last.
 
 ## Approval and what it records
 
-Only the operator approves: with `orbit decision answer <id> <answer>` from
-their own terminal, or with one press on the request's card on a dashboard
-served with `--operator`, which shows the same account. An agent session, or
-a dashboard without the operator session, is refused.
+The operator approves with `orbit decision answer <id> <answer>` from their own
+terminal, or with one press on the request's card on a dashboard served with
+`--operator`, which shows the same account. An agent session, or a dashboard
+without the operator session, is refused. The only other approver is a
+[council](#council-approval), where the host's `[acts]` table gives it the act.
 
 Each act stores a digest of its call and, for a task it names, the task's
 description, acceptance criteria and status at the raise. If any of those has
@@ -184,3 +186,30 @@ have run in part, and nothing runs it again.
 
 The task holding the request completes only when every act applied. Nothing
 retries an act. Read the rows with `orbit.decision` action `show`.
+
+## Council approval
+
+While the host's `acts.machine_approval` is `off`, the default, no council
+exists. Otherwise the `act-council` routine, once enabled, starts one
+`act_council_pipeline` run for each open act request whose recommended option
+carries only acts the `[acts]` table gives to a council:
+
+- One member sits for each crew in `acts.council`, except a crew the raiser
+  runs on. Each reads the request and the checkout with read tools only and
+  casts one ballot: `approve`, `decline` or `pass_up`, each with `checked`.
+- The council judges your recommended option only. Recommend the option whose
+  acts you want run.
+- The threshold (`single`, `quorum` or `all`) is counted against the members
+  who sat. A `pass_up`, a split that cannot reach it, or two hours hands the
+  request to the operator with the tally.
+- Under `shadow` the ballots are only recorded and the operator decides.
+  Under `on`, reaching the threshold answers the request:
+  `resolution.answered_by` reads `act:council` and `provenance` names the
+  council run.
+- A council-approved `free_form` line runs under the script profile at
+  `[acts.council_ceiling]`, not on the host, unless `acts.council_runs` is
+  `host`. A line that asks for an `env` name outside
+  `acts.council_ceiling.env_pass` gets no council.
+
+Ballots stay sealed until the request closes. You cannot vote on, or read the
+ballots of, a request while it is open.

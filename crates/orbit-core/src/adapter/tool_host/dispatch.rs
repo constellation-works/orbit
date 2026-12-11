@@ -230,7 +230,13 @@ pub(super) fn execute(
     provenance.actor = Some(
         task::current_task_write_provenance()
             .and_then(|write| write.actor)
-            .filter(|outer| outer.job_run_id.is_some() && actor.job_run_id.is_none())
+            .filter(|outer| {
+                (outer.job_run_id.is_some() && actor.job_run_id.is_none())
+                    // A council's approved call is written by the council,
+                    // whichever member run's broker carried the ballot that
+                    // reached the threshold.
+                    || outer.label == orbit_types::task::ACT_COUNCIL_ACTOR
+            })
             .unwrap_or_else(|| Box::new(actor)),
     );
     let mut result = with_task_write_provenance(provenance, || {
@@ -249,6 +255,18 @@ pub(super) fn execute(
     }
     if let (Some(projection), Ok(response)) = (resident_response, &mut result) {
         projection.project(action, response)?;
+    }
+    // A council member reads blind: no ballot of its council, and no crew,
+    // model or provider on any record. The run is the host's binding, or
+    // the invocation a member's nested process was dispatched under.
+    if let Ok(response) = &mut result
+        && (task_scope
+            .run_id
+            .as_deref()
+            .is_some_and(|run_id| runtime.is_act_council_run(run_id))
+            || runtime.env_names_act_council(runtime.env()))
+    {
+        task::council_member_read(response);
     }
     result
 }

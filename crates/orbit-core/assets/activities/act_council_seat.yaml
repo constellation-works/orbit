@@ -1,0 +1,69 @@
+schemaVersion: 2
+kind: Activity
+metadata:
+  name: act_council_seat
+spec:
+  type: deterministic
+  description: >
+    Seat the owning run's council on the open act request the task in
+    `task_ids` holds. The council judges the request's recommended option at
+    the strictest approval the host's global `[acts]` table gives that
+    option's acts. One member sits for each crew in `acts.council`; a crew the
+    raiser runs on sits out, and a council with no member left is not seated.
+    Nothing is seated (`seated: false` with the reason, `member_count: 0`)
+    when `acts.machine_approval` is `off`, an act of the option is the
+    operator's under any table, a `free_form` line could only run above
+    `[acts.council_ceiling]` or outside the script sandbox, another live
+    council run is sitting, or a council already settled the request. A
+    council whose run stopped is seated again by the next run. Each returned
+    member carries the brief it reads: Orbit's card of every act, then the
+    raiser's words as quoted data, with the raiser named by role only. In a
+    Git workspace it pins one landing-branch revision for the members without
+    changing the primary HEAD, index or working files.
+  input_schema_json:
+    type: object
+    required: [task_ids]
+    properties:
+      state_automation: {}
+      task_ids:
+        type: array
+        minItems: 1
+        maxItems: 1
+        items:
+          type: string
+      workspace_path:
+        type: string
+      base_branch:
+        type: string
+      source_revision:
+        type: string
+  output_schema_json:
+    type: object
+    required: [seated, member_count, members, workspace_path, source]
+    properties:
+      seated:
+        type: boolean
+      reason:
+        type: string
+      request_id:
+        type: string
+      answer_id:
+        type: string
+      approval:
+        type: string
+        enum: [single, quorum, all]
+      shadow:
+        type: boolean
+      member_count:
+        type: number
+      members:
+        type: array
+        items:
+          type: object
+          required: [member, crew, request_id, brief, partition_index]
+      workspace_path:
+        type: string
+      source:
+        type: object
+  action: act_council_seat
+  config: {}

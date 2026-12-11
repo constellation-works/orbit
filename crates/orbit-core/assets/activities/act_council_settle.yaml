@@ -1,0 +1,55 @@
+schemaVersion: 2
+kind: Activity
+metadata:
+  name: act_council_settle
+spec:
+  type: deterministic
+  description: >
+    Report where the owning run's council stands on the act request the task
+    in `task_ids` holds, after its members ran. `outcome` is `approved` (the
+    council reached its approval and answered the request), `shadow_approved`
+    (it reached it under `acts.machine_approval = "shadow"`, where the
+    operator decides), `to_operator` (a member passed it up, the approval is
+    out of reach or two hours passed, with the reason) or `open` (members may
+    still vote). The tally is included once the request is closed or handed
+    to the operator outside shadow; until then only the number of ballots
+    cast is. Nothing is written.
+  input_schema_json:
+    type: object
+    required: [task_ids]
+    properties:
+      task_ids:
+        type: array
+        minItems: 1
+        maxItems: 1
+        items:
+          type: string
+  output_schema_json:
+    type: object
+    required: [seated]
+    properties:
+      seated:
+        type: boolean
+      reason:
+        type: string
+      request_id:
+        type: string
+      request_state:
+        type: string
+      outcome:
+        type: string
+        enum: [open, approved, shadow_approved, to_operator]
+      shadow:
+        type: boolean
+      approval:
+        type: string
+      members:
+        type: number
+      votes_cast:
+        type: number
+      to_operator:
+        type: string
+      tally:
+        type: object
+  action: act_council_settle
+  config: {}

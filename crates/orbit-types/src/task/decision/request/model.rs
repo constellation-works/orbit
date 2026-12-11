@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::act_council::ActCouncil;
 use super::binding::DecisionBinding;
 use super::gates::{DecisionGate, MODEL_ANSWER_CONFIRM, MODEL_ANSWER_VETO};
 use super::options::{DecisionAction, DecisionAnswer, DecisionRiskTier};
@@ -626,6 +627,11 @@ pub struct DecisionRequest {
     /// Seats directly addressed by this request, independent of its gate.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub addressed_seats: Vec<String>,
+    /// The council seated on a [`DecisionGate::ActRequest`], with its
+    /// ballots and state. Derived: folded from history, never stored on
+    /// the raise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act_council: Option<Box<ActCouncil>>,
 }
 
 impl DecisionRequest {
@@ -719,6 +725,7 @@ impl DecisionRequest {
             consensus_call: None,
             consensus_decision: None,
             addressed_seats: Vec::new(),
+            act_council: None,
         }
     }
 

@@ -22,6 +22,11 @@
 //! names; every `ORBIT_*` name is dropped, so the child holds no Orbit
 //! authority, session or envelope. It has no stdin and no terminal. Passed
 //! values are redacted from the log and the recorded line.
+//!
+//! A line a council approved never gets the `host` capability on the
+//! council's word: it runs under the script profile at the host's
+//! `[acts.council_ceiling]` ([`super::council_line`]), unless the operator
+//! set `acts.council_runs = "host"`.
 
 use orbit_common::fs::git::{CurrentBranchStatus, current_branch, run_git};
 use orbit_common::security::redaction::{
@@ -32,11 +37,11 @@ use orbit_common::{Env, env_vars};
 use orbit_engine::{
     ScriptStepEnd, ScriptStepLine, ScriptStepOutputs, ScriptStepRan, ScriptStepRun,
 };
-use orbit_exec::{HostLineEnd, HostLineRequest};
+use orbit_exec::{HostLineEnd, HostLineRequest, ScriptRunEnd};
 use orbit_registry::workspace_registry::{
     self, WorkspaceListSelection, WorkspaceValidationMode, workspace_list_rows,
 };
-use orbit_types::task::FreeFormAct;
+use orbit_types::task::{ACT_COUNCIL_ACTOR, FreeFormAct};
 use orbit_types::workflow::activity_job::{
     FREE_FORM_SHELL, SCRIPT_CAPABILITY_HOST, ScriptExecutionRecord, ScriptNetwork, script_refusal,
 };
@@ -45,6 +50,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::act::{ScriptActStart, script_act_key};
+use super::council_line::{
+    CouncilLine, CouncilLineRuns, council_line_runs, name_above_ceiling, run_council_line,
+};
 use super::step::{Refusal, refuse};
 use crate::runtime::{Base, Stored};
 
@@ -370,7 +378,7 @@ pub(crate) fn run_script_line(
         platform: Some(std::env::consts::OS.to_string()),
         ..ScriptExecutionRecord::default()
     };
-    match prepare_and_run(rt, run_id, line, &mut record) {
+    match prepare_and_run(rt, run_id, step_id, line, &mut record) {
         Ok(ran) => ScriptStepRun::Ran(Box::new(ran)),
         Err(refusal) => {
             tracing::warn!(
@@ -393,6 +401,7 @@ pub(crate) fn run_script_line(
 fn prepare_and_run(
     rt: &Stored,
     run_id: &str,
+    step_id: &str,
     line: &ScriptStepLine,
     record: &mut ScriptExecutionRecord,
 ) -> Result<ScriptStepRan, Refusal> {
@@ -435,6 +444,30 @@ fn prepare_and_run(
     // No profile confines the line's network.
     record.network = ScriptNetwork::Any;
 
+    // The approver is read from the stored resolution. A council's approval
+    // is not the operator's consent to run code outside the profile.
+    let ceiling = if line.grantor == ACT_COUNCIL_ACTOR {
+        match council_line_runs(base)? {
+            CouncilLineRuns::Host => None,
+            CouncilLineRuns::Sandbox(ceiling) => Some(ceiling),
+        }
+    } else {
+        None
+    };
+    if let Some(ceiling) = &ceiling {
+        record.capabilities = Vec::new();
+        record.cwd_mode = None;
+        record.network = ceiling.network;
+        if let Some(name) = name_above_ceiling(ceiling, &line.env) {
+            return Err(refuse(
+                script_refusal::ACT_UNAVAILABLE,
+                format!(
+                    "`{name}` is not in this host's `acts.council_ceiling.env_pass`, and a \
+                     council-approved line is passed no other name; nothing was run"
+                ),
+            ));
+        }
+    }
     if let Some(name) = env_name_not_passed(base, &line.env)
         .map_err(|message| refuse(script_refusal::ACT_UNAVAILABLE, message))?
     {
@@ -482,11 +515,46 @@ fn prepare_and_run(
         ));
     }
 
+    let timeout = Duration::from_secs(line.timeout_seconds.max(1));
+    if let Some(ceiling) = &ceiling {
+        let run = run_council_line(
+            base,
+            ceiling,
+            &CouncilLine {
+                run_id,
+                step_id,
+                command: &line.command,
+                cwd: &cwd.path,
+                timeout,
+                passed: &composed.passed,
+            },
+            record,
+        )?;
+        // A refused launch has no argv; a completed sandbox run records the
+        // shell that actually started.
+        record.argv = vec![FREE_FORM_SHELL.to_string(), "-c".to_string(), shown_line];
+        record.duration_ms = Some(u64::try_from(run.duration.as_millis()).unwrap_or(u64::MAX));
+        return Ok(ScriptStepRan {
+            end: match run.end {
+                ScriptRunEnd::Exited(code) => ScriptStepEnd::Exited(code),
+                ScriptRunEnd::Signaled(signal) => ScriptStepEnd::Signaled(signal),
+                ScriptRunEnd::TimedOut => ScriptStepEnd::TimedOut,
+                ScriptRunEnd::ScratchCapExceeded => ScriptStepEnd::ScratchCapExceeded,
+            },
+            // A line has no output: both streams are in the log.
+            stdout: Vec::new(),
+            stdout_over_cap: false,
+            output_schema: Value::Null,
+            log: redacted_log(&run.log, &secrets),
+            record: record.clone(),
+            outputs: ScriptStepOutputs::None,
+        });
+    }
     let run = orbit_exec::run_host_line(HostLineRequest {
         line: &line.command,
         cwd: &cwd.path,
         env: &composed.vars,
-        timeout: Duration::from_secs(line.timeout_seconds.max(1)),
+        timeout,
     })
     .map_err(|error| {
         refuse(
@@ -499,13 +567,7 @@ fn prepare_and_run(
     record.argv = vec![FREE_FORM_SHELL.to_string(), "-c".to_string(), shown_line];
     record.capabilities = vec![SCRIPT_CAPABILITY_HOST.to_string()];
     record.duration_ms = Some(u64::try_from(run.duration.as_millis()).unwrap_or(u64::MAX));
-    // Passed values first, so their placeholder wins over the generic
-    // environment redaction of the same text.
-    let log = redact_all_and_home(&redact_secret_values_text(
-        &String::from_utf8_lossy(&run.log),
-        &secrets,
-    ))
-    .into_bytes();
+    let log = redacted_log(&run.log, &secrets);
     Ok(ScriptStepRan {
         end: match run.end {
             HostLineEnd::Exited(code) => ScriptStepEnd::Exited(code),
@@ -520,4 +582,15 @@ fn prepare_and_run(
         record: record.clone(),
         outputs: ScriptStepOutputs::None,
     })
+}
+
+/// A line's log with every passed value and credential pattern redacted.
+/// Passed values go first, so their placeholder wins over the generic
+/// environment redaction of the same text.
+fn redacted_log(log: &[u8], secrets: &[String]) -> Vec<u8> {
+    redact_all_and_home(&redact_secret_values_text(
+        &String::from_utf8_lossy(log),
+        secrets,
+    ))
+    .into_bytes()
 }

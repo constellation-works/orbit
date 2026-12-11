@@ -2,6 +2,7 @@
 
 mod act;
 mod act_approval;
+mod act_council;
 mod binding;
 mod gates;
 mod history;
@@ -11,6 +12,7 @@ mod summary;
 
 pub use act::*;
 pub use act_approval::*;
+pub use act_council::*;
 pub use binding::*;
 pub use gates::*;
 pub use history::*;

@@ -101,6 +101,7 @@ impl Host<'_> {
             | StateTriggerKind::PilotWarningsHeld
             | StateTriggerKind::BlockEscalated
             | StateTriggerKind::DecisionRequested
+            | StateTriggerKind::ActRequested
             | StateTriggerKind::NoticeStanding
             | StateTriggerKind::ResidentDue => BTreeMap::new(),
         };
@@ -115,7 +116,15 @@ impl Host<'_> {
             BTreeSet::new()
         };
 
+        // Read once for the page: while `acts.machine_approval` is off the
+        // act trigger is inert and reads no task.
+        let councils_sit = self.trigger.kind == StateTriggerKind::ActRequested
+            && task::act_councils_sit(self.runtime.base());
+
         for envelope in tasks.items {
+            if self.trigger.kind == StateTriggerKind::ActRequested && !councils_sit {
+                break;
+            }
             let task = match self.inspection_cache {
                 Some(cache) if self.dry_run => cache.task(&workspace_key, &envelope.id, || {
                     task::get_task(self.runtime.stored(), &envelope.id)
@@ -200,6 +209,43 @@ impl Host<'_> {
                                 "request_id": request.id,
                                 "gate": request.gate.as_str(),
                                 "binding": request.binding.key(),
+                            }),
+                            fingerprint: request.id.clone(),
+                            source: source.clone(),
+                            first_seen: now,
+                            changed_at: now,
+                            crew: bundle_crew(task.crew.as_deref()),
+                        });
+                    }
+                }
+                StateTriggerKind::ActRequested => {
+                    // One member per open act request a council may sit on,
+                    // keyed by the task that holds it and fingerprinted by
+                    // the request id, so one request gets one council. A
+                    // request whose approval is `operator`, or whose council
+                    // already settled, is the operator's and no member.
+                    if !self.runtime.is_human_crew(task.crew.as_deref()) {
+                        continue;
+                    }
+                    let requests =
+                        task::local_task_decision_requests(self.runtime, &task.id)?.requests;
+                    for request in requests {
+                        if request.act_council.as_deref().is_some_and(|council| {
+                            council.state != orbit_types::task::ActCouncilState::Open
+                        }) {
+                            continue;
+                        }
+                        let Ok(plan) = task::ActCouncils(self.runtime).plan(&request) else {
+                            continue;
+                        };
+                        candidates.push(StateMember {
+                            key: task.id.clone(),
+                            task_ids: vec![task.id.clone()],
+                            evidence: json!({
+                                "task_id": task.id,
+                                "request_id": request.id,
+                                "gate": request.gate.as_str(),
+                                "approval": plan.approval.as_str(),
                             }),
                             fingerprint: request.id.clone(),
                             source: source.clone(),

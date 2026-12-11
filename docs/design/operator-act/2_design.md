@@ -22,7 +22,7 @@ who may raise one and the build order. It builds on decision requests
 ([human-decision-channel](../human-decision-channel/2_design.md)) and leaves every existing gate
 as it is.
 
-**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), stage 2's no-task raise and `acts.host_workspace` routing are built ([ORB-34927]), stage 3's `script` acts are built ([ORB-34929]), stage 4's `free_form` acts are built in core, on the command line and on the dashboard ([ORB-34930], [ORB-34931]), stage 7's approval table and floor are built ([ORB-34937]), stage 6's "why stuck" buttons are built ([ORB-34939]), and stage 8's Doctor page buttons are built ([ORB-34940]); §9 says what stands and where the build stops short of this text. Code and documents were read at
+**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), stage 2's no-task raise and `acts.host_workspace` routing are built ([ORB-34927]), stage 3's `script` acts are built ([ORB-34929]), stage 4's `free_form` acts are built in core, on the command line and on the dashboard ([ORB-34930], [ORB-34931]), stage 7's approval table and floor ([ORB-34937]) and its council ([ORB-34938]) are built, stage 6's "why stuck" buttons are built ([ORB-34939]), and stage 8's Doctor page buttons are built ([ORB-34940]); §9 says what stands and where the build stops short of this text. Code and documents were read at
 `eb80845ccf` (agent-main, 2026-12-10). Counts come from text searches over non-test Rust and the
 dashboard's JavaScript and are upper bounds within about a tenth. Figures marked as an estimate
 are not measured. §11 lists what was not checked.
@@ -633,7 +633,7 @@ tagged `operator-act`.
 | 4 | **A `free_form` act, the operator's press.** The unsaved script, the `host` capability on a one-run grant, `acts.env_pass`, the card. The human-task copy panel goes. Built: core and command line ([ORB-34930]), the dashboard card and the panel's removal ([ORB-34931]) | A command that was pasted is pressed |
 | 5 | **Pre-approved lines.** `[[acts.allow]]`, the word reader and matcher, the run with no shell, `orbit act check`, the settled record. Filed ([ORB-34932], [ORB-34933]) | A resident installs a build and tags a release with no press |
 | 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one. Data and the "why stuck" buttons built ([ORB-34935], [ORB-34939]); the attention page is filed ([ORB-34941]) | `orbit attention` stops being a list of things to type |
-| 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report. Table and floor built ([ORB-34937]); the council is filed ([ORB-34938]) | Shadow first: what the council would have approved beside what the operator did |
+| 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report. Table and floor built ([ORB-34937]); council built ([ORB-34938]) | Shadow first: what the council would have approved beside what the operator did |
 | 8 | **Landing stops and doctor remediations** gain acts. Built ([ORB-34936], [ORB-34940]) | Two more surfaces stop handing over commands |
 
 **Built.** Stage 1 in core and on the command line ([ORB-34921]): `acts` on an option, the
@@ -740,13 +740,74 @@ for a `free_form` line that names an `ORBIT_*` variable (so no council approves 
 `plugin.enable`; for acts, a setting under `resident.*` or a credential key is on it too. These
 points stand short of the text above:
 
-- **No council runs.** Nothing reads the table to start a run or count a ballot until
-  [ORB-34938]; every act is approved by the operator's press under any value. Rules 2, 3 and 5
-  of §5 bind the council's ballots, writer and run, and are that task's.
 - **Plugin install has no operation to place on the floor.** `orbit plugin add` is an
   ungoverned command, not a registered tool, so no `orbit` act can name it.
 - **`needs` is still refused at the raise**, so rule 4 holds by that refusal.
 - **The dashboard card does not show the approval yet.** The approval is in the card's data.
+
+Stage 7 council ([ORB-34938]): the `act_requested` state trigger yields one member for each
+open act request a council may approve, and the shipped `act-council` routine, seeded disabled,
+targets the shipped `act_council_pipeline`. Its first step (`act_council_seat`) pins the
+revision the members read and seats the council as an `act_council_seated` entry on the task
+that holds the request; one `act_council_member` agent runs for each seated crew, on that crew,
+in a read-only source inspection of the pinned revision; the last step (`act_council_settle`)
+reports where the council stands. A member casts its ballot with `orbit.decision.answer`. The
+broker of its run admits the call only when that run is the request's live council run and its
+authenticated provider and model match a seated member that has not voted; every other caller
+keeps the refusal it had. The ballot rules are `ConsensusPanel`'s (`checked` required, one
+ballot per member, a two-hour close), reused as a type with no seat, lease or election. Under
+`on`, the ballot that reaches the threshold answers the request as `act:council` with
+provenance `council <run id>`, after the approval is judged again under the task's write lock:
+refused unless `machine_approval` is `on`, the table's digest is the one the council sat under
+and no act of the option is the operator's. Each `orbit` call then runs under the operator
+capability with a caller that names the request and the table revision and an audit row of its
+own kind, `act.council_call`, written first; a call that cannot be audited is not made. The
+call's writer and the holder's are `act:council`. A council-approved `free_form` line runs
+through `decision_act_pipeline` under the script profile with `[acts.council_ceiling]` as its
+whole capability set, the workspace's `.orbit/` and the global root masked, or unconfined with
+`council_runs = "host"`. Under `shadow` the ballots are recorded and nothing else changes.
+`orbit decision council-report`, an operator command, compares the council with the operator
+on every request both judged: by request, by act kind, and by ballot split on `same_family`.
+These points are choices the text above left open or stand short of it; the operator is asked
+to confirm them in [ORB-35808]:
+
+- **A council judges the recommended option only (§6.3).** A request that recommends no
+  option, or whose recommended option carries an act that is the operator's, gets no council.
+  The threshold is the strictest among that option's acts.
+- **`single` and a decline.** §5 reads "one member approves and none declines". The first
+  approval releases the act at once; a decline cast before any approval hands the request to
+  the operator. A decline cast after the release changes nothing.
+- **Sealing while open.** Until the request closes, its surfaces show the council's members
+  and the count of ballots cast, not the ballots. The tally shows early only when a council
+  under `on` has handed the request to the operator. In shadow it stays sealed until the
+  operator answers.
+- **Blindness is by projection.** A member's reads of tasks and requests have identity fields
+  replaced and the council removed, its brief names the raiser by role, and a ballot's note
+  and `checked` text pass the seat identity check. Free text the raiser wrote, and Git history
+  in the checkout, can still name a crew or a model.
+- **Members read no runs (§6.3).** Run reads are the operator's today, so a member has task,
+  request, artifact and search reads and the checkout.
+- **A member's ballot is the one write a source inspection makes.** An inspection carries no
+  job-run authority anywhere else. The broker of the member's invocation admits this one tool
+  for the council run it belongs to. The member activity's tool list cannot name it, because
+  the answer stays off the agent surface; being that run's broker is the whole admission.
+- **Member identity is the broker's provider and model.** Two crews of `acts.council` that
+  dispatch the same model on the same provider are one voter to the broker. Either may cast
+  the other's ballot.
+- **No council where its approval could release nothing.** Under `council_runs = "sandbox"`
+  a `free_form` line that asks for a name outside `acts.council_ceiling.env_pass`, or a host
+  that cannot apply the script profile, gets no council in shadow or under `on`, and the step
+  refuses again at run time.
+- **A council run does not hold the task.** The operator's answer completes the holder while
+  the council sits; ballots cast afterwards change nothing. A council whose run stopped is
+  seated again by the next run, and the first council's ballots stay in the history.
+- **A refused approval leaves the request open.** The ballot stands, the member's receipt
+  carries `approval_refused`, and the request waits for the operator.
+- **The cards do not show the council.** `orbit decision show --json` carries `act_council`;
+  the text card and the dashboard card do not render it yet.
+- **The sandboxed line has no test on a host that cannot nest the profile.** The run under
+  the script profile is covered where Bubblewrap can start; the refusal of a name above the
+  ceiling and the `host` run are covered everywhere.
 
 Stage 6 data ([ORB-34935]): every attention `next` write that has a registered tool (`review_waiting` approval and completion hold via `orbit.task.update`, `held_ready` ship via `orbit.workflow`, `run_stuck` cancel via `orbit.pipeline.cancel`, `drain_paused` / `drain_breaker_open` via `orbit.workflow`) and both `BlockedNextStep` steps (`resume` via `orbit.run`, `requeue` via `orbit.task.update`, `orbit.pipeline.cancel` or `orbit.task.recover`) now carry their tool and input, with existing commands unchanged. `routine_tripped`'s `routine breaker reset` and `routine breaker bypass` stay without a tool because no registered tool performs routine breaker writes yet. The dashboard buttons are [ORB-34939] and [ORB-34941].
 
@@ -941,7 +1002,8 @@ operator sets `machine_approval` to `on`.
 - [ORB-34935] — built stage 6 tool and input data.
 - [ORB-34936] — built stage 8 landing-stop acts.
 - [ORB-34937] — built stage 7 approval table and floor.
-- [ORB-34938] — filed stage 7 council execution.
+- [ORB-34938] — built stage 7 council: the trigger, the job, ballots, the delegated capability, the confined line and the report.
+- [ORB-35808] — asks the operator to confirm the council's choices on the points §6.2 to §6.4 leave open.
 - [ORB-34939] — built stage 6 buttons on the dashboard's "why stuck" panel.
 - [ORB-34940] — built stage 8 buttons on the dashboard's Doctor page.
 - [ORB-34941] — filed stage 6 attention page and buttons on the dashboard.

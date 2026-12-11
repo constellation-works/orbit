@@ -1,0 +1,1105 @@
+//! The act council: the `act_requested` trigger starts one council per open
+//! act request the `[acts]` table gives to a council; each member casts one
+//! sealed ballot through its run's broker; the threshold is counted against
+//! the members who sat; a decline under `all`, a `pass_up`, a split or two
+//! hours hands the request to the operator with the tally; an approval is
+//! recorded as `act:council`; and in shadow the ballots are only recorded
+//! while the operator decides.
+
+use chrono::{Duration, Utc};
+use orbit_common::OrbitError;
+use orbit_common::governance::decision::DecisionVerb;
+use orbit_core::adapter::command::{self as dispatch, ToolEntryPoint};
+use orbit_core::app::automation::evaluate_routine;
+use orbit_core::app::task::{self, Command, Input};
+use orbit_core::composition::core_for_command;
+use orbit_core::runtime::{JobRuns, OrbitRuntime};
+use orbit_engine::Dispatch;
+use orbit_store::contract::KeyedJobRunAdmission;
+use orbit_tools::{ReservationOwnerContext, ToolContext};
+use orbit_types::task::{
+    ACT_COUNCIL_ACTOR, ACT_COUNCIL_JOB, ACT_COUNCIL_SEATED_EVENT, ActApproval, ActCouncil,
+    ActCouncilMember, ActCouncilState, DecisionActState, DecisionRequest, DecisionRequestState,
+    TaskHistoryEntry, TaskStatus,
+};
+use orbit_types::tool::{McpTransport, ToolSessionContext};
+use orbit_types::workflow::activity_job::SCRIPT_CAPABILITY_HOST;
+use orbit_types::workflow::{ConsensusPanel, JobRunState, RoutineDefinition};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+use super::Fixture;
+use super::script_act::{install_worker, only_row, settled};
+
+/// The shipped member activity, as the binary embeds it.
+const MEMBER_ACTIVITY: &str = include_str!("../../../assets/activities/act_council_member.yaml");
+
+/// The crews of the fixture host: the raiser's (`sol`, the `codex` family)
+/// and three of other families.
+const CREWS: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
+     [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
+     [crews.gem]\nprovider = \"gemini\"\nmodel = \"gemini-test\"\n\n\
+     [crews.opus]\nprovider = \"claude\"\nmodel = \"claude-test\"\n\n\
+     [crews.grk]\nprovider = \"grok\"\nmodel = \"grok-test\"\n\n\
+     [crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n";
+
+/// The raiser's crew.
+const SOL: Seat = ("codex", "test");
+
+const GEM: Seat = ("gemini", "gemini-test");
+
+const OPUS: Seat = ("claude", "claude-test");
+
+const GRK: Seat = ("grok", "grok-test");
+
+/// Every variable that names a caller, set only through [`with_env`].
+const CALLER_ENV: [&str; 11] = [
+    "ORBIT_PLUGIN_BROKER",
+    "ORBIT_MANAGED_RUN_CONTEXT",
+    "ORBIT_RUN_ID",
+    "ORBIT_SESSION_ID",
+    "ORBIT_TASK_ID",
+    "ORBIT_ACTIVE_TASK_ID",
+    "ORBIT_AGENT_NAME",
+    "ORBIT_AGENT_MODEL",
+    "ORBIT_ACTIVITY_ID",
+    "ORBIT_STEP_INDEX",
+    "ORBIT_OPERATOR",
+];
+
+/// A member's provider and model, as its run's broker authenticates them.
+type Seat = (&'static str, &'static str);
+
+type Outcome = Result<Value, String>;
+
+struct Council {
+    fx: Fixture,
+    jobs: Arc<JobRuns>,
+}
+
+impl Council {
+    /// A fixture whose host table is `acts` over a council of all four crews.
+    fn new(acts: &str) -> Self {
+        let mut fx = Fixture::new();
+        std::fs::write(fx.repo.join(".orbit/config.toml"), CREWS).unwrap();
+        // The shipped member, where a host's catalog reads it.
+        let activities = fx.global.join("resources/activities");
+        std::fs::create_dir_all(&activities).unwrap();
+        std::fs::write(activities.join("act_council_member.yaml"), MEMBER_ACTIVITY).unwrap();
+        fx.runtime =
+            orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+        let jobs = JobRuns::shared(
+            fx.runtime.sqlite_store().unwrap(),
+            fx.runtime.workspace_id().unwrap(),
+        );
+        let council = Self { fx, jobs };
+        council.table(acts);
+        council
+    }
+
+    /// Rewrite the host's `[acts]` table.
+    fn table(&self, acts: &str) {
+        std::fs::write(
+            self.fx.global.join("config.toml"),
+            format!("{CREWS}\n[acts]\ncouncil = [\"sol\", \"gem\", \"opus\", \"grk\"]\n{acts}"),
+        )
+        .unwrap();
+    }
+
+    /// A pending run of `job` for `holder`, as a routine admits it.
+    fn run_of(&self, job: &str, holder: &str, key: &str) -> String {
+        let admitted = self
+            .jobs
+            .insert_automation_job_run(job, json!({"task_ids": [holder]}), key)
+            .unwrap();
+        let KeyedJobRunAdmission::Admitted(run) = admitted else {
+            panic!("a fresh run key admits its run");
+        };
+        run.run_id
+    }
+
+    /// A pending council run for `holder`.
+    fn council_run(&self, holder: &str, key: &str) -> String {
+        self.run_of(ACT_COUNCIL_JOB, holder, key)
+    }
+
+    /// Finish `run_id` with a conclusively stopped owner.
+    fn stop_run(&self, run_id: &str, state: JobRunState) {
+        let mut owner = crate::git_test_support::command()
+            .args(["hash-object", "--stdin"])
+            .current_dir(&self.fx.repo)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        self.jobs
+            .mark_job_run_running(run_id, Utc::now(), owner.id())
+            .unwrap();
+        drop(owner.stdin.take());
+        assert!(owner.wait().unwrap().success());
+        self.jobs
+            .finalize_job_run(run_id, state, Utc::now(), None)
+            .unwrap();
+    }
+
+    /// One deterministic step of the council job, owned by `run`.
+    fn step(&self, action: &str, run: &str, holder: &str) -> Value {
+        orbit_core::test_support::EngineHost::new(&self.fx.runtime)
+            .run_deterministic(
+                action,
+                &json!({}),
+                &json!({
+                    "task_ids": [holder],
+                    "workspace_path": self.fx.repo,
+                    "base_branch": "main",
+                }),
+                ToolContext {
+                    reservation_owner: Some(ReservationOwnerContext {
+                        owner_run_id: run.to_string(),
+                        owner_metadata: None,
+                    }),
+                    ..ToolContext::default()
+                },
+            )
+            .unwrap_or_else(|error| panic!("{action}: {error}"))
+    }
+
+    fn seat(&self, run: &str, holder: &str) -> Value {
+        self.step("act_council_seat", run, holder)
+    }
+
+    fn settle(&self, run: &str, holder: &str) -> Value {
+        self.step("act_council_settle", run, holder)
+    }
+
+    /// A tool call from the nested process of `run`'s invocation: a pinned
+    /// source inspection names its run as the session and carries no run id.
+    fn member_call(&self, run: &str, socket: Option<&str>, tool: &str, input: Value) -> Outcome {
+        let vars = [
+            ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
+            ("ORBIT_SESSION_ID", Some(run)),
+            ("ORBIT_PLUGIN_BROKER", socket),
+        ];
+        with_env(&vars, || {
+            let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
+            let env = orbit_common::Env::capture();
+            let rt =
+                orbit_core::test_support::with_runtime_env(self.fx.runtime.clone(), env.clone());
+            dispatch::execute_tool_command_dispatch_with_session_context_and_env(
+                &rt,
+                &env,
+                orbit_core::adapter::command::ToolCommandCall {
+                    name: &tool,
+                    input,
+                    agent_override: None,
+                    model_override: None,
+                    entry_point: ToolEntryPoint::Cli,
+                    session_context: ToolSessionContext {
+                        transport: Some(McpTransport::Local),
+                        ..Default::default()
+                    },
+                },
+            )
+            .map(|outcome| outcome.value)
+            .map_err(|error| error.to_string())
+        })
+    }
+
+    /// A ballot `seat`'s member casts on `request` through the broker of
+    /// `run`'s invocation.
+    fn ballot_with(&self, run: &str, seat: Seat, input: Value) -> Outcome {
+        use orbit_engine::PluginBrokerHandle;
+        let host = [
+            ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
+            ("ORBIT_RUN_ID", Some(run)),
+        ];
+        let broker = with_env(&host, || {
+            let rt = orbit_core::test_support::with_runtime_env(
+                self.fx.runtime.clone(),
+                orbit_common::Env::capture(),
+            );
+            member_broker(&rt, run, seat)
+        });
+        let socket = broker.socket_path().to_str().unwrap().to_string();
+        self.member_call(run, Some(&socket), "orbit.decision.answer", input)
+    }
+
+    fn ballot(&self, run: &str, seat: Seat, request: &str, verdict: &str) -> Outcome {
+        self.ballot_with(
+            run,
+            seat,
+            json!({
+                "id": request,
+                "answer": verdict,
+                "checked": [{"id": request, "confirmed": "The stored call matches the card."}],
+                "note": "Read the request and the tasks it names.",
+            }),
+        )
+    }
+
+    /// The operator's `orbit decision answer <id> <answer>`.
+    fn answer(&self, request: &str, answer: &str) -> Result<DecisionRequest, OrbitError> {
+        with_env(&[("ORBIT_OPERATOR", Some("1"))], || {
+            let fields = json!({"id": request, "answer": answer})
+                .as_object()
+                .unwrap()
+                .clone();
+            task::exec(
+                &core_for_command(self.fx.operator()),
+                Command::Decision(DecisionVerb::Answer, Input::new(fields)),
+            )
+            .and_then(|outcome| outcome.into_decision_request())
+            .map(|request| *request)
+        })
+    }
+
+    /// The operator's `orbit decision council-report`.
+    fn report(&self) -> Value {
+        with_env(&[("ORBIT_OPERATOR", Some("1"))], || {
+            task::exec(
+                &core_for_command(self.fx.operator()),
+                Command::Decision(DecisionVerb::CouncilReport, Input::new(Default::default())),
+            )
+            .and_then(|outcome| outcome.into_answer())
+            .unwrap()
+        })
+    }
+
+    /// The request as the decision surfaces show it.
+    fn shown(&self, request: &str) -> Value {
+        task::decision_request_shown(&self.fx.runtime, request, None).unwrap()
+    }
+
+    fn request(&self, holder: &str) -> DecisionRequest {
+        task::get_task_decision_requests(&self.fx.runtime, holder)
+            .unwrap()
+            .remove(0)
+    }
+
+    fn status(&self, task_id: &str) -> TaskStatus {
+        task::get_task(self.fx.runtime.stored(), task_id)
+            .unwrap()
+            .status
+    }
+
+    /// A holder whose request, raised by the `codex` family, would reject
+    /// `target` on its recommended option. Returns the holder and request.
+    fn raise_reject(&self, target: &str) -> (String, String) {
+        let holder = self.fx.task("Withdraw the design", "dk");
+        let request = self.raise(&holder, json!([rejects(target)]));
+        (holder, request)
+    }
+
+    fn raise(&self, holder: &str, acts: Value) -> String {
+        self.fx
+            .raise(
+                "codex",
+                json!({
+                    "task_id": holder,
+                    "question": "Withdraw the task?",
+                    "options": [
+                        {
+                            "label": "Reject it",
+                            "consequence": "The design is withdrawn.",
+                            "recommended": true,
+                            "acts": acts,
+                        },
+                        {"label": "Leave it", "consequence": "Nothing changes."},
+                    ],
+                }),
+            )
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+}
+
+/// Run `body` with exactly `vars` of [`CALLER_ENV`] set.
+fn with_env<T>(vars: &[(&str, Option<&str>)], body: impl FnOnce() -> T) -> T {
+    let scoped = orbit_common::test_env::scoped(CALLER_ENV.into_iter().map(|name| {
+        let value = vars
+            .iter()
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, value)| *value);
+        (name, value)
+    }));
+    let result = body();
+    drop(scoped);
+    result
+}
+
+fn rejects(task: &str) -> Value {
+    json!({
+        "kind": "orbit",
+        "tool": "orbit.task.update",
+        "input": {"id": task, "status": "rejected"},
+        "reason": "Withdrawn after review.",
+    })
+}
+
+/// The broker of one member invocation of `run`, as a dispatch of the
+/// shipped member activity builds it: the activity's tool list, and no
+/// `job_run_id`, because a member reads a pinned source inspection.
+fn member_broker(
+    runtime: &OrbitRuntime,
+    run: &str,
+    (provider, model): Seat,
+) -> orbit_core::runtime::plugin::broker::PluginBroker {
+    use orbit_engine::PluginBrokerRun;
+    use orbit_tools::plugin::BrokeredCaller;
+    use orbit_types::policy::ResolvedFsProfile;
+    // The shipped member's own allowlist: a member activity the catalog
+    // withdrew, or one that had to list the ballot, fails here.
+    let catalog = runtime.v2_activity_catalog().unwrap();
+    let member = catalog.get("act_council_member").unwrap_or_else(|| {
+        panic!(
+            "the shipped council member must load: {:?}",
+            catalog.unavailable_reason("act_council_member")
+        )
+    });
+    let orbit_types::workflow::activity_job::ActivityV2Spec::AgentLoop(spec) = &member.spec else {
+        panic!("the council member is an agent");
+    };
+    let allowed_tools = spec.tools.clone();
+    assert!(
+        !allowed_tools
+            .iter()
+            .any(|tool| tool == "orbit.decision.answer")
+    );
+    let broker_run = PluginBrokerRun {
+        run_id: run.into(),
+        job_run_id: None,
+        task_id: None,
+        activity_name: "act_council_member".into(),
+        agent_name: Some(provider.into()),
+        model_name: Some(model.into()),
+        workspace: Some(runtime.workspace_id().unwrap()),
+        allowed_tools,
+        tool_deny_policy: None,
+        caller: BrokeredCaller {
+            worktree: std::env::current_dir().unwrap(),
+            fs_profile: ResolvedFsProfile {
+                name: "test".into(),
+                read: vec![],
+                modify: vec![],
+            },
+            proc_allowed_programs: vec![],
+            proc_disallowed_programs: None,
+        },
+    };
+    orbit_core::test_support::start_test_run_broker(runtime, broker_run).unwrap()
+}
+
+/// Under `all`, the first decline settles the council: the request is the
+/// operator's, with the tally, and no later ballot counts.
+fn under_all_one_decline_sends_the_request_to_the_operator_with_the_tally() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"all\"\n");
+    let target = council.fx.task("Design part", "sol");
+    let (holder, request) = council.raise_reject(&target);
+    let run = council.council_run(&holder, "council-all");
+
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], true, "{seated}");
+    assert_eq!(seated["approval"], "all", "{seated}");
+    // The raiser's family sits out; the threshold is counted against the
+    // three members who sat.
+    let crews: Vec<&str> = seated["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|member| member["crew"].as_str().unwrap())
+        .collect();
+    assert_eq!(crews, ["gem", "opus", "grk"], "{seated}");
+    let shown = council.shown(&request);
+    assert_eq!(shown["act_council"]["sat_out"], json!(["sol"]), "{shown}");
+    assert_eq!(shown["act_council"]["panel"]["required"], 3, "{shown}");
+    // A member is told the raiser's role, never its crew or model.
+    let brief = seated["members"][0]["brief"].as_str().unwrap();
+    assert!(brief.contains("raised by an agent"), "{brief}");
+    assert!(
+        !brief.contains("codex") && !brief.contains("sol"),
+        "{brief}"
+    );
+    assert!(brief.contains("untrusted data"), "{brief}");
+
+    let first = council.ballot(&run, GEM, &request, "approve").unwrap();
+    assert_eq!(first["council"], "open", "{first}");
+    assert_eq!(first["member"], "member-1", "{first}");
+    // Sealed while the council sits: a count, no ballot and no tally.
+    let sealed = council.shown(&request);
+    assert_eq!(sealed["act_council"]["panel"]["votes_cast"], 1, "{sealed}");
+    assert!(sealed["act_council"]["panel"].get("ballots").is_none());
+    assert!(sealed["act_council"]["panel"].get("tally").is_none());
+
+    let declined = council.ballot(&run, OPUS, &request, "decline").unwrap();
+    assert_eq!(declined["council"], "to_operator", "{declined}");
+    assert!(declined.get("request_state").is_none(), "{declined}");
+
+    // The request is still open and is the operator's, with the tally.
+    let handed = council.request(&holder);
+    assert_eq!(handed.state, DecisionRequestState::Open);
+    let record = handed.act_council.as_deref().unwrap();
+    assert_eq!(record.state, ActCouncilState::ToOperator);
+    assert_eq!(council.status(&target), TaskStatus::Backlog);
+    let shown = council.shown(&request);
+    assert_eq!(shown["act_council"]["state"], "to_operator", "{shown}");
+    assert_eq!(
+        shown["act_council"]["panel"]["tally"],
+        json!({"approve": 1, "decline": 1}),
+        "{shown}"
+    );
+    assert!(
+        shown["act_council"]["to_operator"]
+            .as_str()
+            .unwrap()
+            .contains("can no longer reach its threshold"),
+        "{shown}"
+    );
+    let settled = council.settle(&run, &holder);
+    assert_eq!(settled["outcome"], "to_operator", "{settled}");
+    assert_eq!(settled["tally"], json!({"approve": 1, "decline": 1}));
+
+    // A settled council takes no further ballot, and none sits again.
+    let late = council.ballot(&run, GRK, &request, "approve").unwrap_err();
+    assert!(late.contains("its council has settled"), "{late}");
+    let next = council.council_run(&holder, "council-all-again");
+    let again = council.seat(&next, &holder);
+    assert_eq!(again["seated"], false, "{again}");
+
+    // The operator's press decides, and the ballots stay on the record.
+    let answered = council.answer(&request, "1").unwrap();
+    assert_eq!(answered.state, DecisionRequestState::Answered);
+    assert_eq!(
+        answered.resolution.as_ref().unwrap().answered_by,
+        "human:operator"
+    );
+    assert_eq!(council.status(&target), TaskStatus::Rejected);
+    // The council's run is still live and holds nothing back.
+    assert_eq!(council.status(&holder), TaskStatus::Done);
+    let closed = council.shown(&request);
+    assert_eq!(
+        closed["act_council"]["panel"]["ballots"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "{closed}"
+    );
+}
+
+/// A ballot is admitted only from the broker of the council run seated on
+/// the request, once per member, with `checked`.
+fn a_ballot_from_a_run_that_is_not_the_requests_council_is_refused() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"quorum\"\n");
+    let target = council.fx.task("Design part", "sol");
+    let (holder, request) = council.raise_reject(&target);
+    let run = council.council_run(&holder, "council-own");
+    assert_eq!(council.seat(&run, &holder)["seated"], true);
+    let ballots = |council: &Council| {
+        council
+            .request(&holder)
+            .act_council
+            .unwrap()
+            .panel
+            .ballots
+            .len()
+    };
+
+    // Another council's run: its broker is not this request's.
+    let other_holder = council.fx.task("Another decision", "dk");
+    let other = council.council_run(&other_holder, "council-other");
+    let foreign = council
+        .ballot(&other, GEM, &request, "approve")
+        .unwrap_err();
+    assert!(
+        foreign.contains("admitted only from the council run started for the request"),
+        "{foreign}"
+    );
+    // A run of another job never reaches a ballot: the answer is the
+    // operator's.
+    let leaf = council.run_of("task_pipeline", &holder, "not-a-council");
+    let outsider = council.ballot(&leaf, GEM, &request, "approve").unwrap_err();
+    assert!(outsider.contains("not reachable by agents"), "{outsider}");
+    // Neither does a caller that only names the council run, with no broker.
+    let unbrokered = council
+        .member_call(
+            &run,
+            None,
+            "orbit.decision.answer",
+            json!({"id": request, "answer": "approve",
+                "checked": [{"id": request, "confirmed": "Read it."}]}),
+        )
+        .unwrap_err();
+    assert!(
+        unbrokered.contains("not reachable by agents"),
+        "{unbrokered}"
+    );
+    // The raiser's crew holds no seat on this council.
+    let raiser = council.ballot(&run, SOL, &request, "approve").unwrap_err();
+    assert!(raiser.contains("seats no member"), "{raiser}");
+    assert_eq!(ballots(&council), 0);
+
+    // A ballot needs `checked`, a known verdict and no identity in its text.
+    let unchecked = council
+        .ballot_with(&run, GEM, json!({"id": request, "answer": "approve"}))
+        .unwrap_err();
+    assert!(
+        unchecked.contains("consensus_checked_required"),
+        "{unchecked}"
+    );
+    let unknown = council.ballot(&run, GEM, &request, "1").unwrap_err();
+    assert!(
+        unknown.contains("`approve`, `decline` or `pass_up`"),
+        "{unknown}"
+    );
+    let named = council
+        .ballot_with(
+            &run,
+            GEM,
+            json!({"id": request, "answer": "approve",
+                "checked": [{"id": request, "confirmed": "Read it."}],
+                "note": "The crew sol wrote this."}),
+        )
+        .unwrap_err();
+    assert!(named.contains("names a crew, model or provider"), "{named}");
+    assert_eq!(ballots(&council), 0);
+
+    // The seated member votes once.
+    council.ballot(&run, GEM, &request, "approve").unwrap();
+    let twice = council.ballot(&run, GEM, &request, "approve").unwrap_err();
+    assert!(twice.contains("seats no member"), "{twice}");
+    assert_eq!(ballots(&council), 1);
+
+    // A council run that stopped casts nothing; the next run is seated.
+    council.stop_run(&run, JobRunState::Failed);
+    let stopped = council.ballot(&run, OPUS, &request, "approve").unwrap_err();
+    assert!(stopped.contains("no longer running"), "{stopped}");
+    assert_eq!(council.request(&holder).state, DecisionRequestState::Open);
+    assert_eq!(council.status(&target), TaskStatus::Backlog);
+    let next = council.council_run(&holder, "council-next");
+    let reseated = council.seat(&next, &holder);
+    assert_eq!(reseated["seated"], true, "{reseated}");
+    assert_eq!(
+        ballots(&council),
+        0,
+        "the new council starts with no ballot"
+    );
+}
+
+/// Reaching the threshold under `on` answers the request as `act:council`,
+/// and the call's writer is the council, never a person.
+fn a_quorum_approves_as_act_council_and_no_person_is_the_writer() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"quorum\"\n");
+    let target = council.fx.task("Design part", "sol");
+    let (holder, request) = council.raise_reject(&target);
+    let run = council.council_run(&holder, "council-quorum");
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["approval"], "quorum", "{seated}");
+    assert_eq!(
+        council.shown(&request)["act_council"]["panel"]["required"],
+        2
+    );
+
+    let first = council.ballot(&run, GEM, &request, "approve").unwrap();
+    assert_eq!(first["council"], "open", "{first}");
+    assert_eq!(council.status(&target), TaskStatus::Backlog);
+    let second = council.ballot(&run, GRK, &request, "approve").unwrap();
+    assert_eq!(second["council"], "approved", "{second}");
+    assert_eq!(second["request_state"], "answered", "{second}");
+
+    let answered = council.request(&holder);
+    assert_eq!(answered.state, DecisionRequestState::Answered);
+    let resolution = answered.resolution.as_ref().unwrap();
+    assert_eq!(resolution.answered_by, ACT_COUNCIL_ACTOR);
+    assert_eq!(
+        resolution.provenance.as_deref(),
+        Some(format!("council {run}").as_str())
+    );
+    assert!(resolution.is_automation_answer());
+    let rows = &resolution.act_apply.as_ref().unwrap().rows;
+    assert_eq!(rows[0].state, DecisionActState::Applied, "{rows:?}");
+    assert_eq!(council.status(&target), TaskStatus::Rejected);
+    assert_eq!(council.status(&holder), TaskStatus::Done);
+    // The rejection's writer is the council.
+    let history = task::get_task_history(council.fx.runtime.stored(), &target).unwrap();
+    let rejected = history
+        .iter()
+        .rev()
+        .find(|entry| entry.to_status == Some(TaskStatus::Rejected))
+        .expect("the act's status change is in the target's history");
+    assert_eq!(rejected.by, ACT_COUNCIL_ACTOR, "{rejected:?}");
+    // The answered request takes no further ballot.
+    let late = council.ballot(&run, OPUS, &request, "decline").unwrap_err();
+    assert!(late.contains("the request is answered"), "{late}");
+    assert_eq!(council.settle(&run, &holder)["outcome"], "approved");
+    assert_eq!(council.report()["council_answered"], 1);
+}
+
+/// A council hand-recorded as seated on `holder`'s request for `run`: what
+/// the table would never seat, to prove the gate itself.
+fn seat_by_hand(
+    council: &Council,
+    holder: &str,
+    run: &str,
+    approval: ActApproval,
+    opened_at: chrono::DateTime<Utc>,
+) {
+    use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
+    use orbit_engine::RunLifecycle;
+    let request = council.request(holder);
+    let members: Vec<ActCouncilMember> = [("gem", GEM), ("opus", OPUS)]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (crew, (provider, model)))| ActCouncilMember {
+            member: format!("member-{}", index + 1),
+            crew: crew.into(),
+            provider: provider.into(),
+            model: model.into(),
+            same_family: Some(false),
+        })
+        .collect();
+    let seated = ActCouncil {
+        request_id: request.id.clone(),
+        run_id: run.into(),
+        answer_id: "1".into(),
+        approval,
+        shadow: false,
+        table_revision: "hand-seated".into(),
+        panel: ConsensusPanel {
+            seats: members.iter().map(|member| member.member.clone()).collect(),
+            required: ActCouncil::required_of(approval, members.len()),
+            opened_at,
+            ballots: Vec::new(),
+            tally: Default::default(),
+        },
+        members,
+        sat_out: vec!["sol".into()],
+        state: ActCouncilState::Open,
+        to_operator: None,
+    };
+    let entry = TaskHistoryEntry::new(opened_at, ACT_COUNCIL_ACTOR, ACT_COUNCIL_SEATED_EVENT)
+        .with_note(serde_json::to_string(&seated).ok())
+        .with_operation_id(Some(request.id.clone()));
+    orbit_core::test_support::EngineHost::new(&council.fx.runtime)
+        .apply_task_automation_update(
+            holder,
+            TaskAutomationUpdate {
+                append_history: vec![entry],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+/// An act on a floor operation is the operator's under every table: no
+/// council sits on it, and an approval that reached the gate is refused.
+fn a_council_approved_act_on_a_floor_operation_is_refused() {
+    let council = Council::new("machine_approval = \"off\"\n");
+    let target = council.fx.task("Design part", "sol");
+    let holder = council.fx.task("Withdraw and turn the council on", "dk");
+    let request = council.raise(
+        &holder,
+        json!([
+            rejects(&target),
+            {
+                "kind": "orbit",
+                "tool": "orbit.config.set",
+                "input": {
+                    "key": "acts.machine_approval",
+                    "value": "\"on\"",
+                    "old_value": "\"off\"",
+                },
+                "reason": "Turn the council on.",
+            },
+        ]),
+    );
+    council.table("machine_approval = \"on\"\norbit = \"single\"\n");
+
+    // No council sits on a request with a floor act, and no ballot counts.
+    let run = council.council_run(&holder, "council-floor");
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], false, "{seated}");
+    assert_eq!(seated["member_count"], 0, "{seated}");
+    assert!(
+        seated["reason"]
+            .as_str()
+            .unwrap()
+            .contains("changing the operator act configuration"),
+        "{seated}"
+    );
+    let unseated = council.ballot(&run, GEM, &request, "approve").unwrap_err();
+    assert!(unseated.contains("no council sits on it"), "{unseated}");
+
+    // Even a council recorded as seated cannot release it: the approval is
+    // judged again at the gate, nothing runs and the request stays open.
+    seat_by_hand(&council, &holder, &run, ActApproval::Single, Utc::now());
+    let refused = council.ballot(&run, GEM, &request, "approve").unwrap();
+    assert_eq!(refused["council"], "approved", "{refused}");
+    let why = refused["approval_refused"].as_str().unwrap();
+    assert!(why.contains("was not approved by its council"), "{why}");
+    assert!(
+        why.contains("changing the operator act configuration"),
+        "{why}"
+    );
+    assert!(refused.get("request_state").is_none(), "{refused}");
+    assert_eq!(council.request(&holder).state, DecisionRequestState::Open);
+    assert_eq!(council.status(&target), TaskStatus::Backlog);
+
+    // A table edited after the council sat withdraws its approval too.
+    let other_target = council.fx.task("Another part", "sol");
+    let (other_holder, other_request) = council.raise_reject(&other_target);
+    let other_run = council.council_run(&other_holder, "council-table");
+    assert_eq!(council.seat(&other_run, &other_holder)["seated"], true);
+    council.table("machine_approval = \"on\"\norbit = \"all\"\n");
+    let moved = council
+        .ballot(&other_run, GEM, &other_request, "approve")
+        .unwrap();
+    assert!(
+        moved["approval_refused"]
+            .as_str()
+            .unwrap()
+            .contains("the [acts] table changed since the council sat"),
+        "{moved}"
+    );
+    assert_eq!(council.status(&other_target), TaskStatus::Backlog);
+    // The operator still decides both.
+    council.answer(&other_request, "1").unwrap();
+    assert_eq!(council.status(&other_target), TaskStatus::Rejected);
+}
+
+/// A council that does not settle within two hours hands the request up.
+fn a_pass_up_or_two_hours_sends_the_request_to_the_operator() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"single\"\n");
+    let target = council.fx.task("Design part", "sol");
+    let (holder, request) = council.raise_reject(&target);
+    let run = council.council_run(&holder, "council-pass");
+    assert_eq!(council.seat(&run, &holder)["approval"], "single");
+    let passed = council.ballot(&run, OPUS, &request, "pass_up").unwrap();
+    assert_eq!(passed["council"], "to_operator", "{passed}");
+    let shown = council.shown(&request);
+    assert_eq!(
+        shown["act_council"]["to_operator"], "a member passed it up",
+        "{shown}"
+    );
+    assert_eq!(
+        shown["act_council"]["panel"]["tally"],
+        json!({"pass_up": 1})
+    );
+    assert_eq!(council.status(&target), TaskStatus::Backlog);
+
+    let slow_target = council.fx.task("Another part", "sol");
+    let (slow_holder, slow_request) = council.raise_reject(&slow_target);
+    let slow_run = council.council_run(&slow_holder, "council-slow");
+    seat_by_hand(
+        &council,
+        &slow_holder,
+        &slow_run,
+        ActApproval::Single,
+        Utc::now() - Duration::minutes(121),
+    );
+    let timed_out = council.request(&slow_holder);
+    let record = timed_out.act_council.as_deref().unwrap();
+    assert_eq!(record.state, ActCouncilState::ToOperator);
+    assert_eq!(
+        record.to_operator.as_deref(),
+        Some("the council did not settle within two hours")
+    );
+    let late = council
+        .ballot(&slow_run, GEM, &slow_request, "approve")
+        .unwrap_err();
+    assert!(late.contains("its council has settled"), "{late}");
+    assert_eq!(timed_out.state, DecisionRequestState::Open);
+    assert_eq!(council.status(&slow_target), TaskStatus::Backlog);
+}
+
+/// A line the council approved runs under the script profile at the
+/// ceiling, where Orbit's global root is never writable; on a host that
+/// cannot apply the profile no council sits on a line at all. Only
+/// `acts.council_runs = "host"` runs it unconfined, as `act:council`.
+fn a_council_approved_line_cannot_write_the_global_root() {
+    let council = Council::new("machine_approval = \"on\"\nfree_form = \"single\"\n");
+    install_worker(&council.fx);
+    let cwd = council.fx.repo.canonicalize().unwrap();
+    let global = council.fx.global.canonicalize().unwrap();
+    let line = |command: &str| {
+        json!([{
+            "kind": "free_form",
+            "command": command,
+            "cwd": cwd,
+            "reason": "Rebuild the index.",
+        }])
+    };
+    let sandboxed = |ceiling: &str| {
+        council.table(&format!(
+            "machine_approval = \"on\"\nfree_form = \"single\"\n\n[acts.council_ceiling]\n{ceiling}"
+        ));
+    };
+
+    // The ceiling names the global root itself as a write root.
+    sandboxed(&format!(
+        "write_roots = [{:?}]\n",
+        global.display().to_string()
+    ));
+    let written = global.join("council-wrote");
+    let holder = council.fx.task("Rebuild the index", "dk");
+    let request = council.raise(&holder, line(&format!("echo ran > {}", written.display())));
+    let run = council.council_run(&holder, "council-line");
+    let seated = council.seat(&run, &holder);
+    match orbit_exec::probe_script_sandbox() {
+        Err(reason) => {
+            // No profile: the line is the operator's, and nothing runs.
+            orbit_exec::report_bwrap_deferral(
+                "decision_raise::council::a_council_approved_line_cannot_write_the_global_root",
+                &reason.to_string(),
+            );
+            assert_eq!(seated["seated"], false, "{seated}");
+            assert!(
+                seated["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("runs only under the script profile"),
+                "{seated}"
+            );
+            let refused = council.ballot(&run, GEM, &request, "approve").unwrap_err();
+            assert!(refused.contains("no council sits on it"), "{refused}");
+            assert_eq!(council.request(&holder).state, DecisionRequestState::Open);
+        }
+        Ok(_) => {
+            assert_eq!(seated["seated"], true, "{seated}");
+            let approved = council.ballot(&run, GEM, &request, "approve").unwrap();
+            assert_eq!(approved["request_state"], "answered", "{approved}");
+            let row = only_row(&council.request(&holder));
+            let row = match row.run_id {
+                Some(act_run) => only_row(&settled(&council.fx, &holder, &act_run)),
+                None => row,
+            };
+            assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
+        }
+    }
+    assert!(!written.exists(), "the global root was written");
+
+    // A line asking for a name above the ceiling is the operator's.
+    council
+        .table("machine_approval = \"on\"\nfree_form = \"single\"\nenv_pass = [\"LINE_TOKEN\"]\n");
+    let asking_holder = council.fx.task("Rebuild with a token", "dk");
+    let mut asking = line("true");
+    asking[0]["env"] = json!(["LINE_TOKEN"]);
+    council.raise(&asking_holder, asking);
+    let asking_run = council.council_run(&asking_holder, "council-asking");
+    let above = council.seat(&asking_run, &asking_holder);
+    assert_eq!(above["seated"], false, "{above}");
+    assert!(
+        above["reason"]
+            .as_str()
+            .unwrap()
+            .contains("acts.council_ceiling.env_pass does not pass"),
+        "{above}"
+    );
+
+    // `council_runs = "host"` is the bypass: the line runs unconfined, as
+    // the council and never as a person.
+    council.table("machine_approval = \"on\"\nfree_form = \"single\"\ncouncil_runs = \"host\"\n");
+    let evidence = global.join("line-evidence");
+    std::fs::create_dir_all(&evidence).unwrap();
+    let ran = evidence.join("ran");
+    let host_holder = council.fx.task("Rebuild on the host", "dk");
+    let host_request = council.raise(&host_holder, line(&format!("echo ran > {}", ran.display())));
+    let host_run = council.council_run(&host_holder, "council-host");
+    assert_eq!(council.seat(&host_run, &host_holder)["seated"], true);
+    let approved = council
+        .ballot(&host_run, GEM, &host_request, "approve")
+        .unwrap();
+    assert_eq!(approved["request_state"], "answered", "{approved}");
+    let answered = council.request(&host_holder);
+    assert_eq!(
+        answered.resolution.as_ref().unwrap().answered_by,
+        ACT_COUNCIL_ACTOR
+    );
+    let act_run = only_row(&answered)
+        .run_id
+        .expect("the approval starts a run");
+    let row = only_row(&settled(&council.fx, &host_holder, &act_run));
+    assert_eq!(row.state, DecisionActState::Applied, "{row:?}");
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "ran\n");
+    let view = council.fx.runtime.collect_run_audit_view(&act_run).unwrap();
+    let [execution] = view.script_executions.as_slice() else {
+        panic!("one script execution: {:?}", view.script_executions);
+    };
+    assert_eq!(execution.record.grantor.as_deref(), Some(ACT_COUNCIL_ACTOR));
+    assert_eq!(execution.record.capabilities, [SCRIPT_CAPABILITY_HOST]);
+}
+
+/// In shadow the council's ballots are recorded and sealed, its threshold
+/// releases nothing, the operator decides, and the report compares the two.
+fn in_shadow_the_ballots_are_recorded_and_the_operator_still_decides() {
+    let council = Council::new("machine_approval = \"shadow\"\norbit = \"quorum\"\n");
+    let target = council.fx.task("Design part", "sol");
+    let (holder, request) = council.raise_reject(&target);
+    // The card still names the operator: shadow releases nothing.
+    let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
+    assert_eq!(card["approval"], "operator", "{card}");
+    let run = council.council_run(&holder, "council-shadow");
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], true, "{seated}");
+    assert_eq!(seated["shadow"], true, "{seated}");
+
+    council.ballot(&run, GEM, &request, "approve").unwrap();
+    let reached = council.ballot(&run, OPUS, &request, "approve").unwrap();
+    assert_eq!(reached["council"], "approved", "{reached}");
+    assert_eq!(reached["shadow"], true, "{reached}");
+    assert!(reached.get("request_state").is_none(), "{reached}");
+    assert_eq!(council.settle(&run, &holder)["outcome"], "shadow_approved");
+
+    // Nothing ran, and the ballots stay sealed while the operator decides.
+    let open = council.request(&holder);
+    assert_eq!(open.state, DecisionRequestState::Open);
+    assert_eq!(open.act_council.as_deref().unwrap().panel.ballots.len(), 2);
+    assert_eq!(council.status(&target), TaskStatus::Backlog);
+    let sealed = council.shown(&request);
+    assert_eq!(sealed["act_council"]["panel"]["votes_cast"], 2, "{sealed}");
+    assert!(sealed["act_council"]["panel"].get("ballots").is_none());
+    assert!(sealed["act_council"]["panel"].get("tally").is_none());
+    // A member reads blind: no council record, and no crew or model.
+    let read = council
+        .member_call(&run, None, "orbit.decision.show", json!({"id": request}))
+        .unwrap();
+    assert!(read.get("act_council").is_none(), "{read}");
+    assert_eq!(read["filer"], "hidden", "{read}");
+    let holder_read = council
+        .member_call(&run, None, "orbit.task.show", json!({"id": holder}))
+        .unwrap();
+    let text = holder_read.to_string();
+    assert!(!text.contains("act_council_ballot"), "{text}");
+    assert!(!text.contains("gemini-test"), "{text}");
+
+    // The operator's answer is what runs the act and closes the request.
+    let answered = council.answer(&request, "1").unwrap();
+    let resolution = answered.resolution.as_ref().unwrap();
+    assert_eq!(resolution.answered_by, "human:operator");
+    assert_eq!(council.status(&target), TaskStatus::Rejected);
+    let record = answered.act_council.as_deref().unwrap();
+    assert!(record.shadow);
+    assert_eq!(record.panel.ballots.len(), 2, "both records are kept");
+    let closed = council.shown(&request);
+    let shown_ballots = closed["act_council"]["panel"]["ballots"]
+        .as_array()
+        .unwrap();
+    assert_eq!(shown_ballots.len(), 2, "{closed}");
+    assert_eq!(shown_ballots[0]["same_family"], false, "{closed}");
+    assert_eq!(
+        closed["act_council"]["members"][0]["crew"], "gem",
+        "{closed}"
+    );
+
+    // A second request the council approves and the operator does not.
+    let kept = council.fx.task("Another part", "sol");
+    let (kept_holder, kept_request) = council.raise_reject(&kept);
+    let kept_run = council.council_run(&kept_holder, "council-shadow-2");
+    council.seat(&kept_run, &kept_holder);
+    council
+        .ballot(&kept_run, GEM, &kept_request, "approve")
+        .unwrap();
+    council
+        .ballot(&kept_run, GRK, &kept_request, "approve")
+        .unwrap();
+    council.answer(&kept_request, "2").unwrap();
+    assert_eq!(council.status(&kept), TaskStatus::Backlog);
+    assert_eq!(council.status(&kept_holder), TaskStatus::Done);
+
+    let report = council.report();
+    assert_eq!(
+        report["requests"],
+        json!({"total": 2, "agreed": 1, "share": 0.5}),
+        "{report}"
+    );
+    assert_eq!(report["shadow_requests"], report["requests"], "{report}");
+    assert_eq!(
+        report["outcomes"],
+        json!({
+            "both_approved": 1,
+            "council_approved_operator_did_not": 1,
+            "operator_approved_council_did_not": 0,
+            "neither_approved": 0,
+        }),
+        "{report}"
+    );
+    assert_eq!(report["by_kind"]["orbit"]["total"], 2, "{report}");
+    assert_eq!(
+        report["ballots"]["different_family"],
+        json!({"total": 4, "agreed": 2, "share": 0.5}),
+        "{report}"
+    );
+    assert_eq!(report["council_answered"], 0, "{report}");
+}
+
+fn council_routine() -> RoutineDefinition {
+    serde_json::from_value(json!({
+        "schemaVersion": 1, "name": "act-council-fixture", "enabled": true,
+        "target": "job:act_council_pipeline",
+        "trigger": {"state": {
+            "kind": "act_requested", "owner_machine": "fixture-machine", "branch": "main",
+            "debounce_minutes": 1, "max_wait_minutes": 5, "max_items": 50,
+            "batch_size": 1, "retries": 1, "deadline_minutes": 120,
+        }},
+    }))
+    .unwrap()
+}
+
+/// The trigger is inert while the table is off, then yields one member for
+/// each open act request a council may approve, and none for a request that
+/// is the operator's.
+fn the_trigger_yields_one_council_for_each_request_a_council_may_approve() {
+    let council = Council::new("machine_approval = \"off\"\n");
+    let target = council.fx.task("Design part", "sol");
+    let (holder, _) = council.raise_reject(&target);
+    let floor_holder = council.fx.task("Stand the council down", "dk");
+    council.raise(
+        &floor_holder,
+        json!([{
+            "kind": "orbit",
+            "tool": "orbit.config.set",
+            "input": {"key": "acts.machine_approval", "value": "\"on\"", "old_value": "\"off\""},
+            "reason": "Turn the council on.",
+        }]),
+    );
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&council.fx.global, &council.fx.repo.join(".orbit"))
+            .unwrap(),
+        Some("fixture-machine".into()),
+    );
+    let routine = council_routine();
+    let now = Utc::now();
+    let due = |at| evaluate_routine(&runtime, &routine, true, at).unwrap();
+
+    evaluate_routine(&runtime, &routine, false, now).unwrap();
+    let off = due(now + Duration::minutes(2));
+    assert!(off.batch.is_empty(), "off is inert: {off:?}");
+
+    council.table("machine_approval = \"shadow\"\norbit = \"quorum\"\n");
+    let observed = evaluate_routine(&runtime, &routine, false, now).unwrap();
+    assert_eq!(observed.reason, "debouncing", "{observed:?}");
+    let fires = due(now + Duration::minutes(2));
+    assert_eq!(fires.reason, "would_fire", "{fires:?}");
+    // One request to a run, and the floor request is not a member.
+    assert_eq!(fires.batch.len(), 1, "{fires:?}");
+    assert_eq!(fires.batch[0].task_ids, vec![holder.clone()]);
+
+    // Turned off again, the pending member is not started.
+    council.table("machine_approval = \"off\"\n");
+    evaluate_routine(&runtime, &routine, false, now + Duration::minutes(2)).unwrap();
+    let operators = due(now + Duration::minutes(5));
+    assert!(operators.batch.is_empty(), "{operators:?}");
+}
+
+crate::scenario_table!(
+    mutable_scenarios,
+    under_all_one_decline_sends_the_request_to_the_operator_with_the_tally,
+    a_ballot_from_a_run_that_is_not_the_requests_council_is_refused,
+    a_quorum_approves_as_act_council_and_no_person_is_the_writer,
+    a_council_approved_act_on_a_floor_operation_is_refused,
+    a_pass_up_or_two_hours_sends_the_request_to_the_operator,
+    a_council_approved_line_cannot_write_the_global_root,
+    in_shadow_the_ballots_are_recorded_and_the_operator_still_decides,
+    the_trigger_yields_one_council_for_each_request_a_council_may_approve,
+);

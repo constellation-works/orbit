@@ -57,6 +57,13 @@ pub enum StateTriggerKind {
     /// or a corroboration does not notify again. The member settles when
     /// the notice leaves open or its notification is assessed.
     NoticeStanding,
+    /// An open act request a council may approve under the host's `[acts]`
+    /// table: one member per request, admitted one at a time, keyed by the
+    /// task that holds it and fingerprinted by the request. Inert while
+    /// `acts.machine_approval` is `off`. The member settles when the
+    /// request leaves `open`, its council approved it or its council handed
+    /// it to the operator.
+    ActRequested,
 }
 
 impl StateTriggerKind {
@@ -83,6 +90,7 @@ impl StateTriggerKind {
             // later slice.
             StateTriggerKind::NoticeStanding => "notice_standing_pipeline",
             StateTriggerKind::ResidentDue => "resident_cycle_pipeline",
+            StateTriggerKind::ActRequested => crate::task::ACT_COUNCIL_JOB,
         }
     }
 }
@@ -138,6 +146,14 @@ impl StateTrigger {
                     .into(),
             ));
         }
+        if self.kind == StateTriggerKind::ActRequested
+            && self.batch_size.is_some_and(|size| size != 1)
+        {
+            return Err(crate::workflow::error::WorkflowError::Invalid(
+                "state trigger kind act_requested runs one council per request: batch_size must be 1"
+                    .into(),
+            ));
+        }
         if self
             .batch_size
             .is_some_and(|size| !(1..=MAX_BATCH_SIZE.min(self.max_items)).contains(&size))
@@ -169,7 +185,10 @@ impl StateTrigger {
     /// Members one admission batches into a single attempt: the configured
     /// size, or the default, never above `max_items`.
     pub fn effective_batch_size(&self) -> usize {
-        if self.kind == StateTriggerKind::ResidentDue {
+        if matches!(
+            self.kind,
+            StateTriggerKind::ResidentDue | StateTriggerKind::ActRequested
+        ) {
             return 1;
         }
         self.batch_size

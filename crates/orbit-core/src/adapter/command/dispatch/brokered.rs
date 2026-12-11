@@ -318,6 +318,37 @@ impl BrokerDispatch for RunDispatch {
                             session_context,
                         );
                     }
+                    // An act council member's ballot. Only a run the host
+                    // dispatched as a council gets here, and the run and the
+                    // provider and model it dispatched are what this broker
+                    // authenticated, never what the request names. Whether
+                    // that run is the request's council, and which member
+                    // it seats, is the ballot's own admission. The run is
+                    // the one this broker serves: a member reads a pinned
+                    // source inspection, which carries no `job_run_id`, and
+                    // the ballot is the one write it has. The answer stays
+                    // inactive on the agent surface, so no activity
+                    // allowlist can name it: being the council run's broker
+                    // is what admits it.
+                    if tool == BROKERED_RESIDENT_ANSWER_TOOL
+                        && self.runtime.is_act_council_run(&run.run_id)
+                    {
+                        let run_id = run.run_id.as_str();
+                        self.runtime.check_tool_enabled(&tool)?;
+                        if let Some(policy) = &run.tool_deny_policy
+                            && policy.denies(&tool)
+                        {
+                            return Err(OrbitError::PolicyDenied(policy.denial_message(&tool)));
+                        }
+                        return crate::app::task::ActCouncils(&self.runtime).cast_ballot(
+                            &crate::app::task::CouncilCaller {
+                                run_id,
+                                provider: run.agent_name.as_deref(),
+                                model: run.model_name.as_deref(),
+                            },
+                            &input,
+                        );
+                    }
                     // A resident cycle's leaf runs start on the host, its
                     // decision raise locks and writes there, and its landing
                     // and move to `done` read the forge there. Only a run the

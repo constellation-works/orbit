@@ -584,6 +584,25 @@ const CHANNEL_LIST: OperationSpec<DecisionVerb> = OperationSpec {
     id_route: McpIdRouteDeclaration::Unspecified,
 };
 
+const COUNCIL_REPORT: OperationSpec<DecisionVerb> = OperationSpec {
+    verb: DecisionVerb::CouncilReport,
+    cli_path: &["council-report"],
+    tool_name: "orbit.decision.council_report",
+    tool_description: "Report how often an act council agreed with the operator on the act \
+        requests both judged: by request, by act kind, and by ballot split on whether the member \
+        shares the raiser's model family. Operator CLI only: this operation has no MCP scope and \
+        is registered inactive as a tool.",
+    cli_about: "Show how often the act council agreed with the operator",
+    cli_help: CliHelp::NONE,
+    effect: Effect::Read,
+    params: &[],
+    at_least_one_of: &[],
+    retired_fields: &[],
+    unknown_fields: UnknownFields::Refuse,
+    mcp_scope: None,
+    id_route: McpIdRouteDeclaration::Unspecified,
+};
+
 const CHANNEL_REVOKE: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::ChannelRevoke,
     cli_path: &["channel", "revoke"],
@@ -713,6 +732,8 @@ operation_registry! {
         ChannelRegister => CHANNEL_REGISTER,
         /// List this host's decision channels (operator CLI only).
         ChannelList => CHANNEL_LIST,
+        /// Report act council agreement with the operator (operator CLI only).
+        CouncilReport => COUNCIL_REPORT,
         /// Revoke a decision channel on this host (operator CLI only).
         ChannelRevoke => CHANNEL_REVOKE,
         /// Rotate a decision channel's token key (operator CLI only).

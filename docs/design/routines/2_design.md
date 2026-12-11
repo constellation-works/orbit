@@ -2,7 +2,7 @@
 title: Routines — Design
 owner: claude
 created_date: 2026-07-03
-updated_date: 2026-11-25
+updated_date: 2026-12-11
 last_validated: 2026-11-25
 status: Implemented
 feature: routines
@@ -331,6 +331,9 @@ are retired [ORB-22844]: they still parse, observe nothing, and a routine on eit
 retired.
 `resident_due` targets `job:resident_cycle_pipeline`, takes `batch_size: 1` only and uses the
 [resident cycle rule](../resident-orchestrator/2_design.md#51-slice-3-as-implemented).
+`act_requested` ([ORB-34938]) targets `job:act_council_pipeline`, takes `batch_size: 1` only
+and yields one member per open act request a council may approve
+([operator acts](../operator-act/2_design.md#63-the-council)).
 `block_escalated` is retired: [ORB-17744] moved blocked-task triage from an
 auto-task to a state routine, and [ORB-20629] retired that routine because final
 recovery now decides blocked tasks. The loader skips a routine on that trigger
@@ -420,7 +423,7 @@ under `schedule.deliveries_landed`, creating tasks instead of submitting jobs.
 ### Seeded defaults and ownership
 
 `orbit workspace init` seeds `ci_failure_sweep.yaml`, `dependabot_alert_sweep.yaml`,
-`task_pilot.yaml`, `resident_cycle.yaml`, `worktree_gc.yaml`, `store_gc.yaml`
+`task_pilot.yaml`, `resident_cycle.yaml`, `act_council.yaml`, `worktree_gc.yaml`, `store_gc.yaml`
 and `task_publication.yaml` with workspace-unique names. Two ship
 `enabled: true`: `task_pilot.yaml` and `worktree_gc.yaml` [ORB-22802].
 The others ship `enabled: false`.
@@ -440,7 +443,7 @@ definitions [ORB-12236]. `task_pilot.yaml` is a `preparation_eligible` state rou
 [ORB-12745]; a state trigger names the one machine that evaluates it, so its
 `owner_machine` renders this host's registered machine id and its `branch` the workspace's
 registered base branch — the only host-dependent bytes a seed writes. `resident_cycle.yaml`
-renders the same owner and branch placeholders. The
+and `act_council.yaml` ([ORB-34938]) render the same owner and branch placeholders. The
 prepare/apply drift contract is `[workflow.task_pilot_freshness]` in `config.toml`
 (default: title, description, criteria, plan and selectors; head moves ignored),
 overridable by the routine's optional `trigger.state.freshness` block [ORB-13638].
@@ -1254,5 +1257,6 @@ on each owner; delivery/state admission still requires the consumer's owner mach
 - [ORB-27908] kept Residents routine rows in sync with host-wide routine name collisions.
 - [ORB-28162] rejected host routine name collisions during workspace-scoped clock ticks.
 - [ORB-28185] kept workspace-scoped tick peer collision discovery observational and write-free.
+- [ORB-34938] added the `act_requested` state trigger and the seeded, disabled `act_council` routine.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -42,9 +42,14 @@ impl Host<'_> {
             return self.escalation_outcome(attempt, id, stopped);
         }
 
-        if self.trigger.kind
-            == orbit_types::workflow::automation::members::StateTriggerKind::DecisionRequested
-        {
+        // A council run settles as a decision notification does: applied once
+        // it completed (the council sat, whatever it came to), superseded
+        // once the request left open, failed when it stopped short.
+        if matches!(
+            self.trigger.kind,
+            orbit_types::workflow::automation::members::StateTriggerKind::DecisionRequested
+                | orbit_types::workflow::automation::members::StateTriggerKind::ActRequested
+        ) {
             return self.decision_outcome(attempt, id, stopped, run.state);
         }
 

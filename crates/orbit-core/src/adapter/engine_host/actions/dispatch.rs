@@ -283,6 +283,15 @@ pub(crate) fn run_deterministic(
             resident::begin_resident_cycle(runtime, run_id, chrono::Utc::now())
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))
         }
+        // The act council's first and last steps. The run is the council's
+        // identity, never step input; the request is the open act request
+        // of the one task the trigger admitted.
+        CoreDeterministicAction::ActCouncilSeat => {
+            task::ActCouncils(runtime).seat_step(action, input, owner_run_id(&tool_context))
+        }
+        CoreDeterministicAction::ActCouncilSettle => {
+            task::ActCouncils(runtime).settle_step(action, input, owner_run_id(&tool_context))
+        }
         CoreDeterministicAction::ResidentFinalize => {
             let run_id = owner_run_id(&tool_context).ok_or_else(|| {
                 DispatchError::action_failed(action, "resident_finalize needs its owning run")

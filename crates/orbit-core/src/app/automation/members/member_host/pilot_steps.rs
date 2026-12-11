@@ -49,6 +49,7 @@ impl PilotSteps {
             | StateTriggerKind::PilotWarningsHeld
             | StateTriggerKind::BlockEscalated
             | StateTriggerKind::DecisionRequested
+            | StateTriggerKind::ActRequested
             | StateTriggerKind::NoticeStanding
             | StateTriggerKind::ResidentDue => {
                 return Ok(Self {

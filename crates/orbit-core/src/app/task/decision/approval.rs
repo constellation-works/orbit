@@ -3,18 +3,16 @@
 //!
 //! While `acts.machine_approval` is `off`, the default, every act is the
 //! operator's and the table is not read. Under `shadow` the operator still
-//! decides; a council's ballots would only be recorded. Under `on` the
-//! act's kind sets the council's threshold. A call on the floor, a press
-//! that would grant a script, and a host whose table cannot be read stay
-//! the operator's whatever the table says. The operator's own press is
-//! accepted under every value.
+//! decides; a council sits at the kind's threshold and its ballots are only
+//! recorded. Under `on` the act's kind sets the threshold that releases it.
+//! A call on the floor, a press that would grant a script, and a host whose
+//! table cannot be read stay the operator's whatever the table says. The
+//! operator's own press is accepted under every value.
 
 use orbit_common::OrbitError;
 use orbit_common::governance::consensus_policy::{act_floor_reason, call_inputs};
 use orbit_config::{ActsSettings, ConfigRoots, ResolvedConfig};
-use orbit_types::task::{
-    ActApproval, DecisionAct, FREE_FORM_ACT_KIND, MachineApproval, ORBIT_ACT_KIND, SCRIPT_ACT_KIND,
-};
+use orbit_types::task::{ActApproval, DecisionAct, MachineApproval};
 
 use crate::runtime::{Base, Host};
 
@@ -58,6 +56,28 @@ pub(crate) fn act_release(
     act: &DecisionAct,
     grants_script: bool,
 ) -> ActRelease {
+    let release = council_release(rt, acts, act, grants_script);
+    let shadow = acts.is_ok_and(|acts| acts.machine_approval == MachineApproval::Shadow);
+    if shadow && release.approval != ActApproval::Operator {
+        return ActRelease::operator(format!(
+            "acts.machine_approval is shadow: a council's ballots at `{}` are only recorded",
+            release.approval
+        ));
+    }
+    release
+}
+
+/// The threshold a council sits at for `act`: the table's entry for its
+/// kind under `shadow` as under `on`, and the operator wherever no council
+/// may approve (the table is off or unreadable, or the act is on the
+/// floor). Under `shadow` the council's approval releases nothing;
+/// [`act_release`] says who does.
+pub(crate) fn council_release(
+    rt: &Host,
+    acts: Result<&ActsSettings, &OrbitError>,
+    act: &DecisionAct,
+    grants_script: bool,
+) -> ActRelease {
     let acts = match acts {
         Ok(acts) => acts,
         Err(error) => {
@@ -74,22 +94,13 @@ pub(crate) fn act_release(
             "{reason} stays the operator's under any [acts] table"
         ));
     }
-    let kind = match act {
-        DecisionAct::Orbit(_) => ORBIT_ACT_KIND,
-        DecisionAct::Script(_) => SCRIPT_ACT_KIND,
-        DecisionAct::FreeForm(_) => FREE_FORM_ACT_KIND,
-    };
-    let Some(entry) = acts.table_entry(kind) else {
-        return ActRelease::operator("acts.machine_approval is off");
-    };
-    match acts.machine_approval {
-        MachineApproval::On => ActRelease {
+    let kind = act.kind();
+    match acts.table_entry(kind) {
+        Some(entry) => ActRelease {
             approval: entry,
             reason: format!("acts.{kind} = \"{entry}\""),
         },
-        MachineApproval::Shadow | MachineApproval::Off => ActRelease::operator(format!(
-            "acts.machine_approval is shadow: a council's ballots at `{entry}` are only recorded"
-        )),
+        None => ActRelease::operator("acts.machine_approval is off"),
     }
 }
 

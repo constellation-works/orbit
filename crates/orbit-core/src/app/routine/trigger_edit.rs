@@ -19,10 +19,11 @@ use super::template::is_seeded_routine_file;
 use crate::OrbitRuntime;
 
 /// Every state-trigger kind; [`trigger_options`] filters it per definition.
-const STATE_TRIGGER_KINDS: [StateTriggerKind; 5] = [
+const STATE_TRIGGER_KINDS: [StateTriggerKind; 6] = [
     StateTriggerKind::PreparationEligible,
     StateTriggerKind::ExecutionFailed,
     StateTriggerKind::DecisionRequested,
+    StateTriggerKind::ActRequested,
     StateTriggerKind::NoticeStanding,
     StateTriggerKind::ResidentDue,
 ];
