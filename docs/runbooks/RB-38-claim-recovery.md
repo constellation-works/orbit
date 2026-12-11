@@ -57,9 +57,11 @@ Each settlement entry in this listing holds these fields (the persisted claim re
 | typed failure class | The failure class the leaf recorded. |
 | crew | The crew. When the settlement names none, it comes from the follower's late effort report, if that report names one [ORB-24206]. |
 | `crew_model` | The model the crew resolved to. Absent from a follower that predates it. |
-| `branch`, `worktree_path` | Not returned by this listing. The follower persists them on the claim's settlement record when it reports them (absent from a follower that predates them). Read them in task detail instead: `orbit task show <task-id> --json` under `job_run_worktree`, or the dashboard task detail panel. |
+| `branch`, `worktree_path` | Not returned by this listing. The owner persists these values on the claim's settlement record when the follower reports them (older followers may omit them). |
 | `reasoning_effort` | A wire name, or `null` for the provider default. Present only when the follower reported it. Absent when unknown or from an older follower. |
 | failed step, reason | The step the leaf stopped at and a bounded reason. |
+
+To inspect the recorded worktree for a task's current linked run, open its dashboard task detail or request `GET /api/tasks/<task-id>` on the owner. The dashboard-only `job_run_worktree` field follows that run; for a remote run, it reads the claim settlement bound to that run and execution machine. It does not search every older settlement. `orbit task show <task-id> --json` returns the task CLI's task-show JSON, which does not include `job_run_worktree`. The `orbit run settlements` listing also omits `branch` and `worktree_path`.
 
 ### Count a settlement as held or failed
 
