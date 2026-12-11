@@ -170,7 +170,7 @@
     "parameters": [
       {
         "name": "run",
-        "description": "Numeric workflow-run ID",
+        "description": "Numeric workflow-run ID; pass the `run_id` returned by `github.run.list` or `github.run.view` as `run`",
         "param_type": "string",
         "required": true
       },
@@ -241,7 +241,7 @@
     "parameters": [
       {
         "name": "run",
-        "description": "Numeric workflow-run ID",
+        "description": "Numeric workflow-run ID; pass the `run_id` returned by `github.run.list` or `github.run.view` as `run`",
         "param_type": "string",
         "required": true
       },
