@@ -205,10 +205,10 @@ class FixImplOrder(unittest.TestCase):
     def tearDown(self):
         self.directory.cleanup()
 
-    def run_fixer(self, *args):
+    def run_fixer(self, *args, cwd=None):
         return subprocess.run(
             [sys.executable, str(self.root / "scripts/rust-style/fix-impl-order.py"), *args],
-            cwd=self.root, capture_output=True, text=True,
+            cwd=cwd or self.root, capture_output=True, text=True,
         )
 
     def read(self, name):
@@ -258,6 +258,48 @@ class FixImplOrder(unittest.TestCase):
         result = self.run_fixer("/nonexistent/file.rs")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(self.read("src/moved.rs"), SOURCE)
+
+    def test_operand_outside_the_repository_exits_2_from_a_subdirectory(self):
+        sub = self.root / "src/sub"
+        sub.mkdir()
+        result = self.run_fixer("../../../outside.rs", cwd=sub)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(self.read("src/moved.rs"), SOURCE)
+
+    def test_parent_operand_from_a_subdirectory_rewrites_the_named_file(self):
+        sub = self.root / "src/sub"
+        sub.mkdir()
+        result = self.run_fixer("../moved.rs", cwd=sub)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read("src/moved.rs"), FIXED)
+
+    def test_subdirectory_operands_select_the_same_sources_as_absolute_paths(self):
+        sub = self.root / "src/sub"
+        sub.mkdir()
+        (sub / "sample.rs").write_text(SOURCE)
+        for operand, absolute in (
+            ("../moved.rs", self.root / "src/moved.rs"),
+            ("..", self.root / "src"),
+            (".", sub),
+        ):
+            with self.subTest(operand=operand):
+                relative = self.run_fixer("--dry-run", operand, cwd=sub)
+                expected = self.run_fixer("--dry-run", str(absolute), cwd=sub)
+                self.assertEqual(relative.returncode, expected.returncode, relative.stderr)
+                self.assertEqual(relative.stdout, expected.stdout)
+                self.assertEqual(relative.stderr, expected.stderr)
+        result = self.run_fixer("--dry-run", "..", cwd=sub)
+        self.assertIn("would rewrite 3 file(s); 2 impl(s) or file(s) left in place", result.stdout)
+
+    def test_operand_never_rewrites_a_different_file_in_the_repository(self):
+        sub = self.root / "src/sub"
+        sub.mkdir()
+        (self.root / "sample.rs").write_text(SOURCE)
+        (sub / "sample.rs").write_text(SOURCE)
+        result = self.run_fixer("sample.rs", cwd=sub)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((sub / "sample.rs").read_text(), FIXED)
+        self.assertEqual((self.root / "sample.rs").read_text(), SOURCE)
 
 
 if __name__ == "__main__":
