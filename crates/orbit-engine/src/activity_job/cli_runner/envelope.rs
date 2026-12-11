@@ -1,7 +1,9 @@
 use orbit_agent::{AgentResponseStatus, ParsedStdout};
 use orbit_common::governance::authorization::governed_tool;
 use orbit_types::telemetry::InvocationTrace;
-use orbit_types::tool::{ExecutionResult, McpCapability, tool_policy_operations};
+use orbit_types::tool::{
+    ExecutionResult, McpCapability, tool_family_action, tool_policy_operations,
+};
 use orbit_types::workflow::activity_job::AgentLoopSpec;
 use serde_json::Value;
 
@@ -61,17 +63,30 @@ pub(super) fn cli_agent_envelope_json(
 /// keys on, so resolve through [`tool_policy_operations`] first: a tool is
 /// hidden when any operation it covers is governed without the agent
 /// capability.
+///
+/// A visible `family:action` entry is advertised as its family name, once:
+/// the registry refuses a `family:action` name as a tool, while the family
+/// call reaches the action. The action stays checked per call against the
+/// activity policy, so a disallowed sibling is still denied.
 pub(super) fn agent_visible_tools(effective_tools: &[String]) -> Vec<&str> {
-    effective_tools
-        .iter()
-        .filter(|tool| {
-            tool_policy_operations(tool).iter().all(|operation| {
-                governed_tool(operation)
-                    .is_none_or(|governed| governed.allowed.contains(&McpCapability::Agent))
-            })
-        })
-        .map(String::as_str)
-        .collect()
+    let mut visible: Vec<&str> = Vec::new();
+    for tool in effective_tools {
+        let agent_callable = tool_policy_operations(tool).iter().all(|operation| {
+            governed_tool(operation)
+                .is_none_or(|governed| governed.allowed.contains(&McpCapability::Agent))
+        });
+        if !agent_callable {
+            continue;
+        }
+        let callable = match tool_family_action(tool) {
+            Some((family, _)) => family.name,
+            None => tool.as_str(),
+        };
+        if !visible.contains(&callable) {
+            visible.push(callable);
+        }
+    }
+    visible
 }
 
 /// The invocation trace of a finished provider process, or `None` when neither
