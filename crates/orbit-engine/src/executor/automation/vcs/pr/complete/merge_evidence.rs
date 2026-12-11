@@ -43,6 +43,16 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
             .requested_landed_commit
             .as_deref()
             .is_some_and(|requested| Some(requested) == landed_commit);
+        let preflight_bubblewrap = self
+            .merge
+            .preflight_bubblewrap
+            .as_ref()
+            .filter(|preflight| {
+                evidence
+                    .head_sha()
+                    .is_some_and(|head| preflight.matches(scope.pr_number, head))
+            })
+            .cloned();
         Ok(Delivery::Merged(DeliveredMerge {
             outcome: json!({
                 "merged": true,
@@ -60,6 +70,7 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
                 "delivery_evidence": evidence.as_json(),
             }),
             evidence,
+            preflight_bubblewrap,
         }))
     }
 

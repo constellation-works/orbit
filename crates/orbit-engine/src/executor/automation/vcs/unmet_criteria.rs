@@ -16,10 +16,12 @@ use orbit_common::OrbitError;
 use orbit_types::task::{TaskComment, TaskHistoryEntry};
 use orbit_types::workflow::{
     CONTRACT_REFUSAL_MARKER, CriteriaSettlement, DeferredSandboxValidation, MetByPipelineRecord,
-    ObservedEvidence, PostHandoffEvidence, UNMET_CRITERIA_FIELD, UNMET_CRITERIA_HELD_EVENT,
+    ObservedEvidence, POST_HANDOFF_EVIDENCE_FIELD, PR_COMPLETION_MUTATION_STARTED_EVENT,
+    PostHandoffEvidence, UNMET_CRITERIA_FIELD, UNMET_CRITERIA_HELD_EVENT,
     UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT, UnmetCriteriaReport,
     UnmetCriterion, unmet_criteria_hold_comment, unmet_criteria_hold_note,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
 
@@ -28,6 +30,38 @@ use crate::executor::automation::vcs::pr_answers::answers::read_required_checks_
 use crate::executor::automation::vcs::pr_answers::{CheckState, DeliveryEvidence};
 
 const SYSTEM_ACTOR: &str = "system";
+
+/// Hosted Bubblewrap test coverage verified on a pull request head before a
+/// merge request was sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::executor::automation::vcs) struct PreflightBubblewrap {
+    pub(in crate::executor::automation::vcs) pr_number: String,
+    pub(in crate::executor::automation::vcs) head_sha: String,
+    pub(in crate::executor::automation::vcs) evidence: ObservedEvidence,
+}
+
+impl PreflightBubblewrap {
+    pub(in crate::executor::automation::vcs) fn new(
+        pr_number: impl Into<String>,
+        head_sha: impl Into<String>,
+        evidence: ObservedEvidence,
+    ) -> Self {
+        Self {
+            pr_number: pr_number.into(),
+            head_sha: head_sha.into(),
+            evidence,
+        }
+    }
+
+    pub(in crate::executor::automation::vcs) fn matches(
+        &self,
+        pr_number: &str,
+        head_sha: &str,
+    ) -> bool {
+        self.pr_number == pr_number && self.head_sha.eq_ignore_ascii_case(head_sha)
+    }
+}
 
 /// Record a successful implementer step's unmet criteria as the task's
 /// current report. `Ok(Some)` is the recorded, non-empty list, which replaces
@@ -220,6 +254,116 @@ pub(crate) fn record_unmet_criteria_hold<H: RunLifecycle + ?Sized>(
     )
 }
 
+/// Recover preflight Bubblewrap coverage persisted on `PR_COMPLETION_MUTATION_STARTED_EVENT`
+/// when a completion invocation recovers an uncertain merge at the exact verified head.
+pub(in crate::executor::automation::vcs) fn completion_preflight_bubblewrap<
+    H: RunLifecycle + ?Sized,
+>(
+    host: &H,
+    task_ids: &[String],
+    pr_number: &str,
+    head_sha: Option<&str>,
+) -> Option<PreflightBubblewrap> {
+    let head_sha = head_sha?;
+    task_ids.iter().find_map(|task_id| {
+        let history = host.get_task_history(task_id).ok()?;
+        history.iter().rev().find_map(|entry| {
+            if entry.event != PR_COMPLETION_MUTATION_STARTED_EVENT || entry.by != SYSTEM_ACTOR {
+                return None;
+            }
+            let note: Value = serde_json::from_str(entry.note.as_deref()?).ok()?;
+            if note.get("pr_number").and_then(Value::as_str) != Some(pr_number)
+                || !note
+                    .get("head_sha")
+                    .and_then(Value::as_str)
+                    .is_some_and(|sha| sha.eq_ignore_ascii_case(head_sha))
+            {
+                return None;
+            }
+            extract_bubblewrap_evidence(&note, pr_number, head_sha)
+        })
+    })
+}
+
+/// Recover preflight Bubblewrap coverage persisted on `intent_id`'s `claim_merge_intent`
+/// entry when landing recovers an uncertain merge at the exact verified head.
+pub(in crate::executor::automation::vcs) fn intent_preflight_bubblewrap<
+    H: RunLifecycle + ?Sized,
+>(
+    host: &H,
+    task_id: &str,
+    intent_id: &str,
+    pr_number: &str,
+    head_sha: Option<&str>,
+) -> Option<PreflightBubblewrap> {
+    find_claim_merge_intent_bubblewrap(host, task_id, pr_number, head_sha, |recorded_id| {
+        recorded_id == intent_id
+    })
+}
+
+/// Recover preflight Bubblewrap coverage persisted on any `claim_merge_intent`
+/// entry of `handoff_id` matching `(pr_number, head_sha)`.
+pub(in crate::executor::automation::vcs) fn landing_preflight_bubblewrap<
+    H: RunLifecycle + ?Sized,
+>(
+    host: &H,
+    task_id: &str,
+    handoff_id: &str,
+    pr_number: &str,
+    head_sha: Option<&str>,
+) -> Option<PreflightBubblewrap> {
+    let base_intent = format!("{handoff_id}:{pr_number}");
+    let retry_prefix = format!("{base_intent}:");
+    find_claim_merge_intent_bubblewrap(host, task_id, pr_number, head_sha, |recorded_id| {
+        recorded_id == base_intent || recorded_id.starts_with(&retry_prefix)
+    })
+}
+
+fn find_claim_merge_intent_bubblewrap<H: RunLifecycle + ?Sized>(
+    host: &H,
+    task_id: &str,
+    pr_number: &str,
+    head_sha: Option<&str>,
+    matches_intent: impl Fn(&str) -> bool,
+) -> Option<PreflightBubblewrap> {
+    let head_sha = head_sha?;
+    let history = host.get_task_history(task_id).ok()?;
+    history.iter().rev().find_map(|entry| {
+        if entry.event != "claim_merge_intent" {
+            return None;
+        }
+        let (recorded_intent_id, resolved, proof): (String, bool, String) =
+            serde_json::from_str(entry.note.as_deref()?).ok()?;
+        if resolved || !matches_intent(&recorded_intent_id) {
+            return None;
+        }
+        let value: Value = serde_json::from_str(&proof).ok()?;
+        let recorded_pr = value.get("pull_request").and_then(|v| {
+            v.as_u64()
+                .map(|n| n.to_string())
+                .or_else(|| v.as_str().map(ToOwned::to_owned))
+        })?;
+        let recorded_head = value.get("head").and_then(Value::as_str)?;
+        if recorded_pr != pr_number || !recorded_head.eq_ignore_ascii_case(head_sha) {
+            return None;
+        }
+        extract_bubblewrap_evidence(&value, pr_number, head_sha)
+    })
+}
+
+fn extract_bubblewrap_evidence(
+    value: &Value,
+    pr_number: &str,
+    head_sha: &str,
+) -> Option<PreflightBubblewrap> {
+    let list: Vec<ObservedEvidence> =
+        serde_json::from_value(value.get(POST_HANDOFF_EVIDENCE_FIELD)?.clone()).ok()?;
+    let evidence = list
+        .into_iter()
+        .find(|item| item.kind == PostHandoffEvidence::BubblewrapTests)?;
+    Some(PreflightBubblewrap::new(pr_number, head_sha, evidence))
+}
+
 /// The post-handoff evidence a step observed by verifying pull request
 /// `delivered` merged: always [`PostHandoffEvidence::Merged`], and
 /// [`PostHandoffEvidence::RequiredChecks`] when a report of `task_ids` is owed
@@ -232,6 +376,7 @@ pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
     workspace_path: &Path,
     delivered: &DeliveryEvidence,
     task_ids: &[String],
+    preflight: Option<&PreflightBubblewrap>,
 ) -> Vec<ObservedEvidence> {
     let pr_number = delivered.pr_number();
     let head = delivered.head_sha();
@@ -250,16 +395,34 @@ pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
     )];
     if let Some(head) = head {
         let owed = owed_evidence_kinds(host, task_ids);
-        if owed.contains(&PostHandoffEvidence::RequiredChecks)
-            && let Some(checks) =
-                required_checks_evidence(host, workspace_path, pr_number, head, false)
-        {
-            observed.push(checks);
+        let matching_preflight = preflight
+            .filter(|seen| {
+                seen.matches(pr_number, head)
+                    && seen.evidence.kind == PostHandoffEvidence::BubblewrapTests
+            })
+            .map(|seen| seen.evidence.clone());
+        if owed.contains(&PostHandoffEvidence::RequiredChecks) {
+            let checks = required_checks_evidence(host, workspace_path, pr_number, head, false)
+                .or_else(|| {
+                    matching_preflight.as_ref().map(|_| {
+                        ObservedEvidence::new(
+                            PostHandoffEvidence::RequiredChecks,
+                            format!(
+                                "pull request #{pr_number} required checks passed on head {head}"
+                            ),
+                        )
+                    })
+                });
+            if let Some(checks) = checks {
+                observed.push(checks);
+            }
         }
-        if owed.contains(&PostHandoffEvidence::BubblewrapTests)
-            && let Some(coverage) = bubblewrap_evidence(host, workspace_path, pr_number, head)
-        {
-            observed.push(coverage);
+        if owed.contains(&PostHandoffEvidence::BubblewrapTests) {
+            let coverage = matching_preflight
+                .or_else(|| bubblewrap_evidence(host, workspace_path, pr_number, head));
+            if let Some(coverage) = coverage {
+                observed.push(coverage);
+            }
         }
     }
     observed

@@ -445,7 +445,7 @@ fn land<H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvir
     // about an external write. Nothing else may happen until real state says
     // what became of it.
     if let Some(intent_id) = context.unresolved_merge_intent.clone()
-        && let Some(landed) = reconcile_intent(host, context, &intent_id, &view)?
+        && let Some(landed) = reconcile_intent(host, context, &intent_id, &view, None)?
     {
         return Ok(landed);
     }

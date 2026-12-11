@@ -512,10 +512,22 @@ impl TaskCoordination {
         params.status_note = Some(evidence.into());
         params.status_event = Some(LANDING_COMPLETED_EVENT.into());
         if let Some(met) = met {
-            params.append_history.push(
-                TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
-                    .with_note(Some(met.note())),
-            );
+            let note = met.note();
+            let already_recorded = history
+                .iter()
+                .rev()
+                .find(|entry| entry.event == UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
+                .is_some_and(|entry| entry.note.as_deref() == Some(note.as_str()));
+            if !already_recorded {
+                params.append_history.push(
+                    TaskHistoryEntry::new(
+                        Utc::now(),
+                        "system",
+                        UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
+                    )
+                    .with_note(Some(note)),
+                );
+            }
         }
         Ok(unmet.map(|reason| {
             params.append_history.push(

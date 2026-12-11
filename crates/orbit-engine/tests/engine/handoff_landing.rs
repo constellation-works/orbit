@@ -428,6 +428,9 @@ struct ForgeState {
     required_check_transients: u32,
     /// Scripted transient `pr.merge_capabilities` read failures remaining.
     merge_capabilities_transients: u32,
+    bubblewrap: VecDeque<Result<Option<orbit_types::workflow::ObservedEvidence>, String>>,
+    bubblewrap_calls: Vec<(u64, String)>,
+    merge_errors: VecDeque<(bool, String)>,
 }
 
 /// PR #42 fake forge with one `CI / clippy` check per commit and real Git updates.
@@ -569,6 +572,21 @@ impl FakeForge {
 
 impl_test_host! {
     impl HostEnvironment for FakeForge {
+        fn hosted_bubblewrap_tests(
+            &self,
+            _: &Path,
+            number: u64,
+            head: &str,
+        ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
+            let mut s = self.state.lock().unwrap();
+            s.bubblewrap_calls.push((number, head.to_string()));
+            match s.bubblewrap.pop_front() {
+                Some(Ok(coverage)) => Ok(coverage),
+                Some(Err(message)) => Err(OrbitError::Execution(message)),
+                None => Ok(None),
+            }
+        }
+
         fn run_private_vcs_operation(&self, op: &str, input: Value) -> Result<Value, OrbitError> {
             self.ops
                 .lock()
@@ -889,6 +907,12 @@ impl_test_host! {
                 }
                 "pr.merge" => {
                     assert_eq!(input["reviewed_head_sha"], s.head.as_str());
+                    if let Some((merged, message)) = s.merge_errors.pop_front() {
+                        if merged {
+                            s.merged = true;
+                        }
+                        return Err(OrbitError::Execution(message));
+                    }
                     if let Some(merged) = s.merge_in_progress {
                         s.saw_in_progress_merge = true;
                         if let Some((clock, now_ms)) = &s.in_progress_clock {
@@ -989,6 +1013,16 @@ impl_test_host! {
         }
 
         fn record_handoff_landing(&self, update: &HandoffLandingUpdate) -> Result<(), OrbitError> {
+            let record_intent = |intent_id: &str, resolved: bool| {
+                let note = serde_json::to_string(&(intent_id, resolved, &update.evidence))
+                    .expect("serialize claim_merge_intent note");
+                self.push_history(history_row("owner-landing", "claim_merge_intent", Some(note)));
+            };
+            match &update.step {
+                PublishIntent { intent_id } => record_intent(intent_id, false),
+                ResolveIntent { intent_id, .. } => record_intent(intent_id, true),
+                _ => {}
+            }
             self.updates.lock().unwrap().push(update.clone());
             Ok(())
         }
@@ -3500,6 +3534,8 @@ scenario_family! {
         handoff_merge_in_progress_contracts,
         recovered_merge_intent_carries_post_handoff_evidence,
         approved_handoff_with_bubblewrap_partial_lands,
+        bubblewrap_partial_lands_when_second_artifact_read_fails,
+        uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head,
 }
 
 #[cfg(unix)]
@@ -3780,6 +3816,220 @@ fn approved_handoff_with_bubblewrap_partial_lands() {
             );
             forge.assert_none(&["pr.merge"], "landing must not bypass its gates");
         }
+    }
+}
+
+fn bubblewrap_partial_report(test: &str) -> TaskHistoryEntry {
+    let report = json!({"run_id": "run-1", "criteria": [
+        {"criterion": 1, "status": "partial", "reason": "deferred",
+         "owed_to": "bubblewrap_tests", "bubblewrap_tests": [test]}
+    ]});
+    history_row(
+        "system",
+        UNMET_CRITERIA_REPORTED_EVENT,
+        Some(report.to_string()),
+    )
+}
+
+fn bubblewrap_coverage_evidence(
+    head: &str,
+    tests: &[&str],
+) -> orbit_types::workflow::ObservedEvidence {
+    let mut coverage = orbit_types::workflow::ObservedEvidence::new(
+        orbit_types::workflow::PostHandoffEvidence::BubblewrapTests,
+        format!("hosted Linux CI passed on head {head}"),
+    );
+    coverage.bubblewrap_tests = tests.iter().map(|test| (*test).to_string()).collect();
+    coverage
+}
+
+fn bubblewrap_partial_lands_when_second_artifact_read_fails() {
+    let test_id = "orbit-engine example::test";
+    for case in ["synchronous", "in_progress"] {
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        forge.job(&head, passed(1, 11));
+        forge.push_history(bubblewrap_partial_report(test_id));
+        forge.with_state(|s| {
+            s.policies = vec![completed_check_policy(&head, "SUCCESS", Some(&[]))].into();
+            if case == "in_progress" {
+                s.merge_in_progress = Some(true);
+            }
+            s.bubblewrap = vec![
+                Ok(Some(bubblewrap_coverage_evidence(&head, &[test_id]))),
+                Err("transient artifact read failure".into()),
+            ]
+            .into();
+        });
+        assert_landed(
+            land_with(
+                &forge,
+                json!({"max_wait_seconds": 30, "poll_interval_seconds": 5}),
+            ),
+            case,
+        );
+        forge.assert_sent("pr.merge", 1, case);
+        let updates = forge.updates.lock().unwrap().clone();
+        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
+        let seen =
+            orbit_types::workflow::ObservedEvidence::from_completion_evidence(&complete.evidence);
+        let settlement = orbit_types::workflow::UnmetCriteriaReport::settle(
+            &forge.history.lock().unwrap(),
+            &seen,
+        );
+        assert!(settlement.hold.is_none(), "{case}: {settlement:?}");
+        let met = settlement.met.expect("criterion met by pipeline");
+        assert_eq!(met.criteria.len(), 1, "{case}: {met:?}");
+        assert_eq!(met.criteria[0].criterion, 1, "{case}");
+        assert_eq!(
+            met.criteria[0].owed_to,
+            orbit_types::workflow::PostHandoffEvidence::BubblewrapTests,
+            "{case}"
+        );
+        assert_eq!(
+            forge.state.lock().unwrap().bubblewrap_calls,
+            vec![(42, head)],
+            "{case}: verified preflight head once without failing on second read"
+        );
+    }
+}
+
+fn uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head() {
+    let test_id = "orbit-engine example::test";
+
+    // Matching verified head: Attempt 1 fails uncertainly after PublishIntent and
+    // remote merge; Attempt 2 reconciles with a failing second artifact read and
+    // settles the Bubblewrap partial once.
+    {
+        let (_sb, mut forge, head, _) = forge_fixture(false, false);
+        forge.job(&head, passed(1, 11));
+        forge.push_history(bubblewrap_partial_report(test_id));
+        forge.with_state(|s| {
+            s.policies = vec![completed_check_policy(&head, "SUCCESS", Some(&[]))].into();
+            s.bubblewrap = vec![
+                Ok(Some(bubblewrap_coverage_evidence(&head, &[test_id]))),
+                Err("transient artifact read failure".into()),
+            ]
+            .into();
+            s.merge_errors = vec![(true, "connection reset after merge".into())].into();
+        });
+
+        let first_err = land_now(&forge).expect_err("first attempt stops on uncertain merge");
+        assert!(
+            first_err
+                .to_string()
+                .contains("connection reset after merge"),
+            "{first_err}"
+        );
+        let intent_id = forge
+            .updates
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|u| match &u.step {
+                PublishIntent { intent_id } => Some(intent_id.clone()),
+                _ => None,
+            })
+            .expect("publish intent recorded before merge");
+        forge.updates.lock().unwrap().clear();
+        forge.context.unresolved_merge_intent = Some(intent_id.clone());
+
+        assert_landed(
+            land_now(&forge),
+            "uncertain merge recovery at verified head",
+        );
+        forge.assert_sent("pr.merge", 1, "reconciliation never sends another merge");
+        let updates = forge.updates.lock().unwrap().clone();
+        assert!(
+            matches!(updates[0].step, ResolveIntent { merged: true, .. }),
+            "reconciled intent resolved merged first"
+        );
+        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
+        let seen =
+            orbit_types::workflow::ObservedEvidence::from_completion_evidence(&complete.evidence);
+        let settlement = orbit_types::workflow::UnmetCriteriaReport::settle(
+            &forge.history.lock().unwrap(),
+            &seen,
+        );
+        assert!(settlement.hold.is_none(), "{settlement:?}");
+        let met = settlement.met.expect("criterion met once");
+        assert_eq!(met.criteria.len(), 1, "{met:?}");
+        assert_eq!(met.criteria[0].criterion, 1);
+        assert_eq!(
+            met.criteria[0].owed_to,
+            orbit_types::workflow::PostHandoffEvidence::BubblewrapTests
+        );
+        assert_eq!(
+            forge.state.lock().unwrap().bubblewrap_calls,
+            vec![(42, head)],
+            "recovery consumes persisted preflight for matching head"
+        );
+    }
+
+    // Head mismatch: Attempt 1 verified `cand` in PublishIntent, then a clean
+    // base update moved the PR to `new_head` and merged `new_head` while
+    // hosted_bubblewrap_tests fails. Preflight for `cand` must not settle `new_head`.
+    {
+        let (remote, _sb, mut forge, cand, _) = published_forge(false, false);
+        let new_head = provider_update(remote.path(), &cand, UpdateShape::CleanMerge);
+        let tree = git_rev(remote.path(), &format!("{new_head}^{{tree}}"));
+        let merged = commit_tree(remote.path(), &tree, &["main"], "merged updated head");
+        git(remote.path(), &["update-ref", "refs/heads/main", &merged]);
+        git(
+            remote.path(),
+            &["update-ref", "refs/pull/42/head", &new_head],
+        );
+
+        forge.push_history(bubblewrap_partial_report(test_id));
+        let intent_id = "handoff-1:42".to_string();
+        let proof = json!({
+            "sending": "pull_request_merge",
+            "pull_request": 42,
+            "strategy": "squash",
+            "candidate": cand,
+            "head": cand,
+            "post_handoff_evidence": [bubblewrap_coverage_evidence(&cand, &[test_id])],
+        })
+        .to_string();
+        forge.push_history(history_row(
+            "owner-landing",
+            "claim_merge_intent",
+            Some(serde_json::to_string(&(&intent_id, false, proof)).unwrap()),
+        ));
+        forge.context.unresolved_merge_intent = Some(intent_id);
+        forge.with_state(|s| {
+            s.head = new_head.clone();
+            s.merged = true;
+            s.merge_commit = Some(merged);
+            s.policies = vec![completed_check_policy(&new_head, "SUCCESS", Some(&[]))].into();
+            s.bubblewrap = vec![Err("transient artifact read failure".into())].into();
+        });
+
+        assert_landed(land_now(&forge), "head mismatch reconciliation");
+        forge.assert_none(&["pr.merge"], "no merge sent during reconciliation");
+        let updates = forge.updates.lock().unwrap().clone();
+        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
+        let seen =
+            orbit_types::workflow::ObservedEvidence::from_completion_evidence(&complete.evidence);
+        assert!(
+            !seen.iter().any(|ev| {
+                ev.kind == orbit_types::workflow::PostHandoffEvidence::BubblewrapTests
+            }),
+            "preflight for old head must not apply to new_head: {seen:?}"
+        );
+        let settlement = orbit_types::workflow::UnmetCriteriaReport::settle(
+            &forge.history.lock().unwrap(),
+            &seen,
+        );
+        assert!(
+            settlement.hold.is_some(),
+            "missing coverage for new_head keeps criterion held: {settlement:?}"
+        );
+        assert!(settlement.met.is_none(), "{settlement:?}");
+        assert_eq!(
+            forge.state.lock().unwrap().bubblewrap_calls,
+            vec![(42, new_head)],
+            "mismatch falls back to fresh lookup for the merged head"
+        );
     }
 }
 

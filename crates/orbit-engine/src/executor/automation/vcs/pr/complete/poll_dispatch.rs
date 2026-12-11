@@ -469,7 +469,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             &self.pin,
         )
         .map(ToOwned::to_owned);
-        let outcome = request_merge(
+        let requested = request_merge(
             scope.host,
             scope.input,
             scope.workspace_path,
@@ -487,7 +487,8 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 ),
             )
         })?;
-        match outcome {
+        self.merge.preflight_bubblewrap = requested.preflight_bubblewrap;
+        match requested.outcome {
             ReviewedMergeOutcome::InProgress { diagnostic } => {
                 self.poll_in_progress_merge(&status, &diagnostic)
             }
@@ -651,7 +652,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         if capabilities.auto_merge_allowed {
             let scope = &self.scope;
             let pr_number = scope.pr_number;
-            request_merge(
+            let requested = request_merge(
                 scope.host,
                 scope.input,
                 scope.workspace_path,
@@ -669,6 +670,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                     ),
                 )
             })?;
+            self.merge.preflight_bubblewrap = requested.preflight_bubblewrap;
             self.merge.auto_merge_requested = true;
         }
         Ok(DispatchFlow::WaitPoll(None))

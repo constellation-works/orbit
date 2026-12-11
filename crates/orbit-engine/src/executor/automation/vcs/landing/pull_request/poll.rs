@@ -29,6 +29,7 @@ use crate::executor::automation::vcs::pr_answers::{
     DeliveryPin, PrMergeState, classify_pr_state, diagnostics,
 };
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
+use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// What a landing phase tells the poll loop to do next. Errors stay `Err`.
 pub(super) enum Step {
@@ -67,6 +68,7 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     // Merge requests the provider refused because the base moved, against the
     // same ceiling pr_complete uses.
     pub(super) base_modified_refusals: u32,
+    pub(super) preflight_bubblewrap: Option<PreflightBubblewrap>,
     pub(super) diagnostic: Value,
 }
 
@@ -111,6 +113,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             waiting_for_checks: false,
             completion_hold_checked: false,
             base_modified_refusals: 0,
+            preflight_bubblewrap: None,
             diagnostic: json!({"pr":{"state":"not_collected"},
                 "required_checks":{"state":"not_collected"}, "status_observations":0,
                 "classification":{"state":"not_collected"}}),
