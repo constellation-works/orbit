@@ -11,6 +11,14 @@ use super::request::{self, ValidatedPost};
 use crate::app::notice::authority::NoticePoster;
 use crate::app::notice::{LinkedDone, limit as limits, notice_row, parse_notice_row, refuse};
 
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum ResidentAsk<'a> {
+    /// A key unrelated to the documented standing-warn escalation pair.
+    Key(&'a str),
+    /// The standing warn and escalated incident for one resident ask.
+    EscalationPair { mandate: &'a str, ask: &'a str },
+}
+
 /// What a post's decision reads inside the posting transaction.
 #[derive(Debug, Clone, Default)]
 pub(super) struct NoticePostSnapshot {
@@ -54,20 +62,24 @@ fn effective_open(row: &NoticeRow, now: DateTime<Utc>, linked_done: &LinkedDone)
                 .is_some_and(|task| linked_done.contains_key(task)))
 }
 
-/// The ask a dedupe key speaks for. A resident's warn and the incident it
-/// escalated into, `resident:<mandate>:warn:<blocker>` and
-/// `resident:<mandate>:escalated:<blocker>`, name the same ask, so both key
-/// forms resolve to `<blocker>`. Any other key is its own ask.
-fn resident_ask(key: &str) -> &str {
-    let Some((_, rest)) = key
+/// The ask a dedupe key speaks for. Only a resident's standing warn and the
+/// incident it escalated into, `resident:<mandate>:warn:<blocker>` and
+/// `resident:<mandate>:escalated:<blocker>`, share an identity. Other keys
+/// keep their full identity, including their resident namespace.
+fn resident_ask(key: &str) -> ResidentAsk<'_> {
+    let Some((mandate, rest)) = key
         .strip_prefix(RESIDENT_NOTICE_KEY_PREFIX)
         .and_then(|rest| rest.split_once(':'))
     else {
-        return key;
+        return ResidentAsk::Key(key);
     };
-    rest.strip_prefix("escalated:")
+    let Some(ask) = rest
+        .strip_prefix("escalated:")
         .or_else(|| rest.strip_prefix("warn:"))
-        .unwrap_or(rest)
+    else {
+        return ResidentAsk::Key(key);
+    };
+    ResidentAsk::EscalationPair { mandate, ask }
 }
 
 fn new_notice_id() -> Result<String, OrbitError> {
@@ -210,10 +222,10 @@ pub(super) fn decide_post(
                     // A warn and the incident it escalated into are one ask and
                     // hold one slot between them. A post for an ask already
                     // held takes no new slot, so it is never refused here.
-                    let asks: BTreeSet<&str> =
+                    let asks: BTreeSet<ResidentAsk<'_>> =
                         held.map(|row| resident_ask(&row.dedupe_key)).collect();
                     let full = asks.len() >= limits::MAX_OPEN_PER_RESIDENT as usize
-                        && !asks.contains(resident_ask(&post.dedupe_key));
+                        && !asks.contains(&resident_ask(&post.dedupe_key));
                     ("max_open_per_resident", limits::MAX_OPEN_PER_RESIDENT, full)
                 }
                 None => {

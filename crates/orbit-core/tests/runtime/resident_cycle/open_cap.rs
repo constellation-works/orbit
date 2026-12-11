@@ -23,12 +23,94 @@ fn post_blocker(
     )
 }
 
+/// Posts a blocker notice using the default key derived from its linked task.
+fn post_default_blocker(
+    fx: &Fixture,
+    kind: &str,
+    title: &str,
+    watched: &str,
+) -> Result<Value, String> {
+    fx.agent_call(
+        "orbit.notice.post",
+        json!({
+            "kind": kind,
+            "title": title,
+            "linked_task": watched,
+        }),
+    )
+}
+
 fn assert_resident_cap_refusal(refused: Result<Value, String>, what: &str) {
     let error = refused.expect_err(what);
     assert!(
         error.starts_with("notice_limit_exceeded") && error.contains("max_open_per_resident"),
         "expected max_open_per_resident refusal for {what}, got: {error}"
     );
+}
+
+#[test]
+fn overlapping_default_incident_and_warn_keys_consume_separate_slots() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::open_cap::overlapping_default_incident_and_warn_keys_consume_separate_slots",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (watched, mandate) = fx.watched_mandate("Resident overlapping default notice keys");
+    fx.grant(&mandate, &["dispatch"]);
+    let run = fx.cycle_run(&mandate, "resident-notice-overlapping-default-keys");
+    let now = Utc::now();
+    let brief = fx.begin_cycle(&run, now);
+    assert_eq!(brief["cycle_count"], 1, "{brief}");
+
+    let prefix = orbit_types::record::resident_notice_key_prefix(&mandate);
+    let (incident, warning, fillers, over_cap) =
+        orbit_core::test_support::with_notice_post_time(now, || {
+            fx.as_cycle_agent(&run, || {
+                let incident =
+                    post_default_blocker(&fx, "incident", "Ordinary linked incident", &watched)
+                        .unwrap();
+                let warning =
+                    post_default_blocker(&fx, "warn", "Standalone linked warning", &watched)
+                        .unwrap();
+                let fillers = (0..8)
+                    .map(|index| {
+                        post_blocker(
+                            &fx,
+                            "warn",
+                            format!("{prefix}warn:filler-{index}"),
+                            &watched,
+                            index,
+                        )
+                        .unwrap()
+                    })
+                    .collect::<Vec<_>>();
+                let over_cap =
+                    post_blocker(&fx, "warn", format!("{prefix}warn:filler-8"), &watched, 8);
+                (incident, warning, fillers, over_cap)
+            })
+        });
+
+    assert_eq!(incident["outcome"], "created", "{incident}");
+    assert_eq!(warning["outcome"], "created", "{warning}");
+    let incident_key = incident["notice"]["dedupe_key"]
+        .as_str()
+        .expect("default incident key is returned");
+    let warning_key = warning["notice"]["dedupe_key"]
+        .as_str()
+        .expect("default warning key is returned");
+    assert_eq!(
+        incident_key,
+        format!("task:{}", watched.to_ascii_lowercase())
+    );
+    assert_eq!(warning_key, format!("{prefix}{incident_key}"));
+    for post in fillers {
+        assert_eq!(post["outcome"], "created", "{post}");
+    }
+    assert_resident_cap_refusal(over_cap, "an eleventh distinct resident ask");
+
+    fx.checkpoint(&brief, &run);
+    fx.finish_cycle(&run);
 }
 
 #[test]
