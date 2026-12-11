@@ -420,8 +420,11 @@ fn observe_publication_checkpoints_with(
                 task,
                 state,
                 definition,
-                history,
-                observational,
+                HandoffReads {
+                    history,
+                    observational,
+                    allow_adoption_conflict: true,
+                },
             );
         }
     }

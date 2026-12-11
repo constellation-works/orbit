@@ -57,9 +57,12 @@ pub(crate) use commit::{
     RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,
     persist_uncommitted_diff_artifact,
 };
-pub use commit::{compose_squash_merge_message, validate_claim_new_paths};
+pub use commit::{
+    capture_uncommitted_diff, compose_squash_merge_message, validate_claim_new_paths,
+};
 pub use deferral_probe::run_deferral_probe;
 pub(crate) use deferred_sandbox::{ImplementerLane, accept_implementer_deferral};
+pub use failure::paths_have_unresolved_adoption_conflicts;
 pub(super) use failure::pr_failure_handoff;
 pub(crate) use freshness::refreshed_input;
 pub(super) use freshness::{prepare_pr_handoff, rebase_pr_branch};

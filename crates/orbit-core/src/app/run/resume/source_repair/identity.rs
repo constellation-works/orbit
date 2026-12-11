@@ -67,6 +67,21 @@ pub(super) fn bind_source_publication_with(
             held_commit_explains_tip_with(rt.host(), &task.id, &source.run_id, tip, observational)
                 .unwrap_or(false)
         });
+    let adoption_conflict_tip = !held_same_tree_tip
+        && raw_tip
+            .as_deref()
+            .filter(|tip| *tip != head)
+            .is_some_and(|tip| {
+                super::adoption_conflict::adoption_conflict_explains_tip_with(
+                    rt.host(),
+                    &task,
+                    &source,
+                    branch,
+                    head,
+                    tip,
+                )
+                .unwrap_or(false)
+            });
     let read_remote_head = || -> Result<Option<String>, OrbitError> {
         Ok(observation::read_git_observation(
             repo,
@@ -89,8 +104,11 @@ pub(super) fn bind_source_publication_with(
     // source proves the tip with its own `commit` checkpoint; the remote
     // and PR stay bound to P below. Anything else keeps the refusal, so an
     // empty or divergent commit still refuses.
+    // A `blocked_adoption_conflict` successor likewise moved the local branch
+    // onto its immutable worktree base and left conflict markers uncommitted
+    // without advancing `origin` or the open PR.
     let (candidate_head, completion_repair, preserved_review, pre_authenticated_merge) =
-        if held_same_tree_tip {
+        if held_same_tree_tip || adoption_conflict_tip {
             (None, None, None, None)
         } else {
             match &local_lookup {

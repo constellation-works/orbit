@@ -397,8 +397,11 @@ pub(crate) fn failure_handoff_requeue_record_with(
         task.clone(),
         state,
         definition,
-        history,
-        observational,
+        HandoffReads {
+            history,
+            observational,
+            allow_adoption_conflict: false,
+        },
     )?;
     let record = PreservedPublication {
         schema_version: 1,

@@ -44,6 +44,28 @@ pub(super) fn adopt_published_branch(
     candidate: &Candidate,
     published_head: &str,
 ) -> Result<Adoption, OrbitError> {
+    adopt_published_branch_with_conflict_tips(
+        process_env,
+        workspace_path,
+        task_id,
+        candidate,
+        published_head,
+        &[],
+    )
+}
+
+/// [`adopt_published_branch`], also recognizing local branch tips left at the
+/// immutable worktree base of an authenticated `blocked_adoption_conflict`
+/// successor on the same branch (moving that held branch aside so its conflict
+/// worktree stays untouched).
+pub(super) fn adopt_published_branch_with_conflict_tips(
+    process_env: &orbit_common::Env,
+    workspace_path: &Path,
+    task_id: &str,
+    candidate: &Candidate,
+    published_head: &str,
+    allowed_conflict_tips: &[String],
+) -> Result<Adoption, OrbitError> {
     let branch = candidate.branch.as_str();
     let Ok(ours) = git_output(
         process_env,
@@ -87,21 +109,30 @@ pub(super) fn adopt_published_branch(
             workspace_path,
             &["rev-parse", "--verify", &format!("{local_ref}^{{commit}}")],
         )?;
+        let tip_trimmed = tip.trim();
+        let conflict_tip = allowed_conflict_tips
+            .iter()
+            .any(|allowed| allowed == tip_trimmed);
         // [ORB-24993] A footprint-held resume recommits the published patch on
         // its adopted branch: the retained tip may be a different commit with
         // the identical tree (same content, different timestamp). That is not
         // a divergence; the next adoption re-applies the published head.
-        if tip.trim() != candidate.head_sha
-            && tip.trim() != published_head
-            && !same_tree(process_env, workspace_path, tip.trim(), &candidate.head_sha)?
+        if !conflict_tip
+            && tip_trimmed != candidate.head_sha
+            && tip_trimmed != published_head
+            && !same_tree(
+                process_env,
+                workspace_path,
+                tip_trimmed,
+                &candidate.head_sha,
+            )?
         {
             return Ok(Adoption::Refused(format!(
-                "this host's branch '{branch}' is at {}, not the candidate head {}",
-                tip.trim(),
+                "this host's branch '{branch}' is at {tip_trimmed}, not the candidate head {}",
                 candidate.head_sha
             )));
         }
-        if (tip.trim() != published_head && candidate.head_sha != published_head)
+        if (tip_trimmed != published_head && candidate.head_sha != published_head)
             || held_by_worktree(process_env, workspace_path, &local_ref)?
         {
             let suffix = ours.rsplit('-').next().unwrap_or(ours.as_str());

@@ -259,6 +259,18 @@ pub(super) fn observe_successor_member(
     }
     let state = crate::app::run::read_run_state(rt.stored(), id)?
         .ok_or_else(|| refuse("newer checkpoints missing"))?;
+    if failed && super::adoption_conflict::is_blocked_adoption_conflict_handoff(&state) {
+        let definition = source_repair_definition(rt.host(), successor)?;
+        super::adoption_conflict::authenticate_blocked_adoption_conflict(
+            rt.host(),
+            successor,
+            task,
+            &state,
+            &definition,
+            false,
+        )?;
+        return Ok(json!({"run":successor,"checkpoints":state,"definition":definition}));
+    }
     // No candidate produced by another attempt may be discarded to select an
     // older head. Even failed/partial publication is an unknown outcome.
     if state.run_id != id

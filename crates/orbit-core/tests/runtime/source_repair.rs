@@ -1,6 +1,8 @@
 //! Cancelled owner-local source recovery through the public tool/runtime carrier.
 #![cfg(unix)]
 
+#[path = "source_repair/adoption_conflict.rs"]
+mod adoption_conflict;
 #[path = "source_repair/association.rs"]
 mod association;
 #[path = "source_repair/base_only_merge.rs"]
