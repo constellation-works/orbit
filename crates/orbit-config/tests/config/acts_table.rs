@@ -557,9 +557,9 @@ fn a_global_human_crew_named_for_a_builtin_crew_is_refused_with_workspace_agent_
     ] {
         let (global, workspace) = write_layers(
             &format!(
-                "[crews.{human_crew}]\nkind = \"human\"\n\n[acts]\ncouncil = [\"{human_crew}\"]\n"
+                "[crews.{human_crew}]\nkind = \"human\"\n\n[acts]\ncouncil = [\"{human_crew}\"]\n{extra_acts}"
             ),
-            &workspace,
+            workspace,
         );
         let host = ResolvedConfig::load(&env, &ConfigRoots::global_only(global.path()))
             .expect_err("the host load refuses the colliding human crew")
