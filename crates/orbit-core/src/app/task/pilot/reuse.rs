@@ -78,9 +78,9 @@ pub(crate) fn task_pilot_scheduling_assessment(
     task_pilot_assessment_from_comments(rt, task_id, resolved_comments, false)
 }
 
-/// Reuse applied evidence for preparation unless edited requirements need
-/// another pilot. Unresolved pilots keep their holds; the preparation host
-/// withholds live execution claims before consulting this evidence.
+/// Reuse applied evidence for preparation unless requirements or feasibility
+/// rules need another pilot. Unresolved pilots keep their holds, and the
+/// preparation host withholds live execution claims before consulting this evidence.
 /// Unrelated material or consumer-policy changes never queue a repilot.
 pub(crate) fn task_pilot_preparation_assessment(
     rt: &Stored,
@@ -95,7 +95,7 @@ fn task_pilot_assessment_from_comments(
     rt: &Stored,
     task_id: &str,
     comments: &[TaskComment],
-    reassess_requirements: bool,
+    allow_reassessment: bool,
 ) -> Result<Option<bool>, OrbitError> {
     for (_, receipt) in super::pilot_receipts(comments) {
         if !orbit_types::identity::is_sha256_hex(receipt.operation_id) {
@@ -111,13 +111,14 @@ fn task_pilot_assessment_from_comments(
         let Some(assessment) = audit.get("assessment").filter(|value| value.is_object()) else {
             return Ok(None);
         };
-        if reassess_requirements
-            && pilot_requirements_stale(
-                &task::get_task(rt, task_id)?,
-                &audit,
-                receipt.operation_id,
-                &|| task::get_task_history(rt, task_id),
-            )?
+        if allow_reassessment
+            && (!super::feasibility::feasibility_rules_current(&audit)
+                || pilot_requirements_stale(
+                    &task::get_task(rt, task_id)?,
+                    &audit,
+                    receipt.operation_id,
+                    &|| task::get_task_history(rt, task_id),
+                )?)
         {
             let history = task::get_task_history(rt, task_id)?;
             let latest_applied = history

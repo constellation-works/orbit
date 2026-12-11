@@ -192,6 +192,9 @@ pub(super) fn plan(
     let Some(prior) = audit.get("assessment").filter(|value| value.is_object()) else {
         return Ok(RecheckPlan::full("prior_assessment_unreadable", prior_id));
     };
+    if !super::feasibility::feasibility_rules_current(&audit) {
+        return Ok(RecheckPlan::full("feasibility_rules_changed", prior_id));
+    }
     let holding = holding_findings(prior);
     if holding.is_empty() {
         return Ok(RecheckPlan::full("prior_not_held", prior_id));

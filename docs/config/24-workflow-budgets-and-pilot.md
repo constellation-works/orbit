@@ -59,7 +59,9 @@ Name at least one of these in `material_fields`.
 
 ### What queues a fresh pilot
 
-For an applied assessment, an edit to the description or criteria queues a fresh pilot through the task-pilot routine. That happens when the routine admits the task and no live execution claim or unresolved failed pilot holds it.
+For an applied assessment, an edit to the description or criteria queues a fresh pilot through the task-pilot routine. A change to Orbit's shipped pilot feasibility rules also queues a fresh assessment and holds dispatch while the latest receipt lacks the current rules. This includes receipts written before Orbit recorded the rules. Feasibility rules apply independently of the configured material fields and source sensitivity. Changes outside the marked feasibility section of the pilot prompt leave its digest unchanged.
+
+The routine queues these assessments when it admits the task and no live execution claim or unresolved failed pilot holds it. A fresh assessment that finds an instruction to write the managed checkout's Git metadata holds for operator action. For a rebase, remove the instruction and let the delivery pipeline synchronize the base.
 
 Edits to the other fields never queue one on their own.
 
@@ -76,7 +78,7 @@ A live pilot run withholds preparation across consumers. During that hold:
 
 An `--approve-proposed` drain queues a fresh pilot automatically when no live execution claim holds the task, and its certified description or criteria changed, or other material did. Other material means selectors, complexity, crew or provenance, relations, or a configured material field. It pilots the task the way it pilots a new proposal.
 
-Scheduled discovery does so only when the certified description or criteria changed, and no live execution claim holds the task.
+Scheduled discovery does so when the certified description, criteria or shipped feasibility rules changed, and no live execution claim holds the task.
 
 A failed repilot holds the task until its meaning changes again or an operator acts.
 

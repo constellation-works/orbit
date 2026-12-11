@@ -125,7 +125,7 @@ pub(super) fn left_automatic_selection(
 }
 
 /// Whether `task_id`'s latest applied assessment no longer certifies its
-/// current meaning (description or acceptance criteria changed after it, or
+/// current meaning (requirements or feasibility rules changed after it, or
 /// `context_files` changed after it while the assessment holds a warning),
 /// no live execution claim holds the task, and no failed repilot holds its
 /// current requirements:
@@ -196,13 +196,14 @@ pub(super) fn stale_repilot_candidate(
         return Ok(Some(false));
     };
     let failed = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
-    if crate::app::task::pilot::reuse::pilot_requirements_stale(
-        &task,
-        &audit,
-        receipt.operation_id,
-        &|| Ok(history.clone()),
-    )
-    .map_err(failed)?
+    if !crate::app::task::pilot::feasibility::feasibility_rules_current(&audit)
+        || crate::app::task::pilot::reuse::pilot_requirements_stale(
+            &task,
+            &audit,
+            receipt.operation_id,
+            &|| Ok(history.clone()),
+        )
+        .map_err(failed)?
     {
         return Ok(Some(true));
     }

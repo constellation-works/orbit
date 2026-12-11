@@ -221,6 +221,8 @@ pub(super) struct ImplementationLane {
     /// The implementing activity these findings name, read from the job port
     /// so it stays the activity admission checks.
     activity: String,
+    /// Feasibility rules in the resolved pilot activity, when present.
+    pilot_rules: Option<String>,
 }
 
 impl ImplementationLane {
@@ -240,20 +242,33 @@ impl ImplementationLane {
                     .collect()
             });
 
-        let policy = runtime.v2_activity_catalog().ok().and_then(|catalog| {
-            match &catalog.get(activity.as_str())?.spec {
-                ActivityV2Spec::AgentLoop(spec) => Some(match &spec.tool_disallow_list {
-                    Some(disallow_list) => (
-                        tools_allowed_by_disallow_list(
-                            disallow_list,
-                            registered.iter().map(String::as_str),
-                        ),
-                        disallow_list.clone(),
-                    ),
-                    None => (spec.tools.clone(), Vec::new()),
-                }),
+        let catalog = runtime.v2_activity_catalog().ok();
+        let pilot_rules = match catalog
+            .as_ref()
+            .and_then(|catalog| catalog.get("task_pilot"))
+        {
+            Some(activity) => match &activity.spec {
+                ActivityV2Spec::AgentLoop(spec) => {
+                    super::feasibility::instruction_digest(&spec.instruction)
+                }
                 ActivityV2Spec::Deterministic(_) => None,
-            }
+            },
+            // Native prepare/apply callers may have no pilot activity in the
+            // catalog. A managed pilot cannot dispatch in that case.
+            None => Some(super::feasibility_rules_digest().to_string()),
+        };
+        let policy = catalog.and_then(|catalog| match &catalog.get(activity.as_str())?.spec {
+            ActivityV2Spec::AgentLoop(spec) => Some(match &spec.tool_disallow_list {
+                Some(disallow_list) => (
+                    tools_allowed_by_disallow_list(
+                        disallow_list,
+                        registered.iter().map(String::as_str),
+                    ),
+                    disallow_list.clone(),
+                ),
+                None => (spec.tools.clone(), Vec::new()),
+            }),
+            ActivityV2Spec::Deterministic(_) => None,
         });
         let (baseline, disallow_list) = match policy {
             Some((baseline, disallow_list)) => (Some(baseline), disallow_list),
@@ -266,7 +281,12 @@ impl ImplementationLane {
             baseline,
             disallow_list,
             activity,
+            pilot_rules,
         }
+    }
+
+    pub(super) fn pilot_rules(&self) -> Option<&str> {
+        self.pilot_rules.as_deref()
     }
 
     /// The lane description the task-pilot prompt reads.

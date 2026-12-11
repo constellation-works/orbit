@@ -20,6 +20,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use super::drain_promotion::{ExplicitAssessmentReuse, PromotionPolicy, classify_reuse};
+use super::feasibility::SANDBOXED_GIT_METADATA;
 use super::{CONTRACT_CONFLICTS, VALIDATION_TOOL_WARNINGS};
 
 /// Warning-shaped findings. `validation_tool_warnings` is the deterministic
@@ -286,12 +287,17 @@ fn declares_unresolved_footprint(finding: &Value, gaps: &[String]) -> bool {
 /// strings and malformed findings hold by default; prerequisite, conflict and
 /// deterministic validation findings cannot opt out through this flag.
 pub(super) fn finding_holds_promotion(field: &str, finding: &Value) -> bool {
-    !(matches!(field, "surface_warnings" | "utility_warnings")
-        && finding.get("holds_promotion").and_then(Value::as_bool) == Some(false)
-        && finding
-            .get("text")
-            .and_then(Value::as_str)
-            .is_some_and(|text| !text.trim().is_empty()))
+    declares_sandboxed_git_metadata(field, finding)
+        || !(matches!(field, "surface_warnings" | "utility_warnings")
+            && finding.get("holds_promotion").and_then(Value::as_bool) == Some(false)
+            && finding
+                .get("text")
+                .and_then(Value::as_str)
+                .is_some_and(|text| !text.trim().is_empty()))
+}
+
+fn declares_sandboxed_git_metadata(field: &str, finding: &Value) -> bool {
+    field == "utility_warnings" && finding["hold"] == SANDBOXED_GIT_METADATA
 }
 
 /// Plain or structured finding text, shared with warning normalization.
@@ -410,6 +416,7 @@ fn holds_promotion(
         && (!PREREQUISITE_FIELDS.contains(&field)
             || declares_unresolved_footprint(finding, gaps)
             || declares_undecided_consequential(finding)
+            || declares_sandboxed_git_metadata(field, finding)
             || blocked_by_holds_promotion(finding, dependencies, is_done))
 }
 

@@ -53,6 +53,7 @@ mod comment_hygiene;
 mod consequential;
 mod corpus_mapping;
 mod drain_promotion;
+mod feasibility;
 mod gate_source;
 mod guide_gate;
 mod input;
@@ -122,6 +123,7 @@ pub(crate) use drain_promotion::{
     classify_explicit_assessment_reuse, held_classification, live_execution_claim_tasks,
     promote_reusable_assessment,
 };
+pub(crate) use feasibility::feasibility_rules_digest;
 pub(crate) use input::{
     bounded_usize, requested_workspace_root, required_string, required_string_array, string_array,
 };

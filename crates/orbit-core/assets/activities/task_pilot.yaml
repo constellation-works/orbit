@@ -398,6 +398,8 @@ spec:
                         minLength: 1
                       holds_promotion:
                         type: boolean
+                      hold:
+                        enum: [sandboxed_git_metadata]
             surface_warnings:
               description: >
                 Findings with explicit admission severity. Advisory observations
@@ -875,6 +877,7 @@ spec:
     another OS's admission refusal requires no particular host: report it in
     none of `required_os`, `required_machine` or `utility_warnings`.
 
+    <!-- pilot-feasibility-rules:begin -->
     - **Sandboxed Git metadata writes.** Inspect the description and acceptance
       criteria for instructions that require the implementing agent to mutate
       the current checkout's Git metadata, including `git rebase`, index or
@@ -884,7 +887,8 @@ spec:
       `sync_base` step owns rebasing onto the integration branch.
       When a task instructs the implementer to perform one of these writes in
       the task checkout, return a `utility_warnings` object with
-      `holds_promotion: true`. Quote the instruction, explain that the managed
+      `hold: sandboxed_git_metadata` and `holds_promotion: true`. In
+      its `text`, quote the instruction, explain that the managed
       `.git` mount cannot accept it, and ask the author to remove the in-agent
       Git-write step and rely on `sync_base` for rebasing. For another required
       metadata write, ask for a supported pipeline/host route or a criterion
@@ -903,6 +907,7 @@ spec:
       - Title: `Test Orbit's git_rebase recovery`; criteria: `Add regression
         coverage using a disposable repository.` This is about Orbit's own
         `git_rebase` tests; do not emit a holding finding for those references.
+    <!-- pilot-feasibility-rules:end -->
 
     - **Tool feasibility.** A criterion is infeasible when it needs a tool over
       a transport that does not advertise it (an MCP session reaches only

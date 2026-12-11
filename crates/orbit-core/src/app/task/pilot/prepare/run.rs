@@ -11,6 +11,7 @@ use super::exclusion::ExcludedEvidence;
 use super::{exclusion, repilot};
 use crate::OrbitRuntime;
 use crate::app::task::PilotTaskReservation;
+use crate::app::task::pilot::feasibility::FEASIBILITY_RULES;
 use crate::app::task::pilot::input::{bounded_usize, requested_workspace_root, string_array};
 use crate::app::task::pilot::persist::source_superseded;
 use crate::app::task::pilot::recheck::{RECHECK, RECHECKS, RecheckRequest};
@@ -308,6 +309,7 @@ impl<'a> Prep<'a> {
             // Callable tools of the activity that will implement the task, plus
             // both artifact-attachment paths. Null when that activity cannot be read.
             "implementation_lane": lane.prompt_input(),
+            FEASIBILITY_RULES: lane.pilot_rules(),
             // Results of this run must carry the observed-revision proof.
             crate::app::task::pilot::source::INSPECTION_PROOF_KEY: true,
             "source": source.map(SourceSnapshot::to_json).unwrap_or_else(|| {

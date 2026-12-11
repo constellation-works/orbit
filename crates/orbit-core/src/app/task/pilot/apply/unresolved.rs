@@ -112,12 +112,14 @@ pub(super) fn record_failed_repilots(
                         let Ok(audit) = serde_json::from_str::<Value>(receipt.body) else {
                             return Ok(());
                         };
-                        if !crate::app::task::pilot::reuse::pilot_requirements_stale(
-                            &current,
-                            &audit,
-                            receipt.operation_id,
-                            &|| Ok(history.clone()),
-                        )? {
+                        if crate::app::task::pilot::feasibility::feasibility_rules_current(&audit)
+                            && !crate::app::task::pilot::reuse::pilot_requirements_stale(
+                                &current,
+                                &audit,
+                                receipt.operation_id,
+                                &|| Ok(history.clone()),
+                            )?
+                        {
                             return Ok(());
                         }
                         runtime.stores().task_records().update(

@@ -462,7 +462,10 @@ fn evidence(
     policy: &PreparationPolicy,
 ) -> Result<MaterialEvidence, AutomationError> {
     let freshness = &policy.freshness;
-    let mut evidence = MaterialEvidence::default();
+    let mut evidence = MaterialEvidence {
+        pilot_feasibility_rules: Some(task::pilot::feasibility_rules_digest()),
+        ..MaterialEvidence::default()
+    };
     if freshness.includes(MaterialField::Dependencies) {
         evidence.dependencies = Value::Array(dependency_evidence(runtime.stored(), task)?);
     }

@@ -25,6 +25,9 @@ pub struct MaterialEvidence {
     pub assignment: Value,
     /// Pinned repository instruction bytes (`instructions`).
     pub instructions: Value,
+    /// The shipped rules for implementation feasibility. They apply
+    /// independently of the consumer's optional freshness fields.
+    pub pilot_feasibility_rules: Option<&'static str>,
 }
 
 /// Only unstarted work carries material worth fingerprinting, and an explicit
@@ -56,6 +59,9 @@ pub fn fingerprint(
     for field in &freshness.material_fields {
         let (key, value) = field_value(field, task, evidence);
         material[key] = value;
+    }
+    if let Some(digest) = evidence.pilot_feasibility_rules {
+        material["pilot_feasibility_rules"] = json!(digest);
     }
     match freshness.source_sensitivity {
         SourceSensitivity::Ignore => {}
@@ -120,6 +126,9 @@ pub fn component_digests(
             "source".to_string(),
             json_definition_epoch(evidence.source.clone())?,
         );
+    }
+    if let Some(digest) = evidence.pilot_feasibility_rules {
+        components.insert("pilot_feasibility_rules".to_string(), digest.to_string());
     }
     Ok(components)
 }

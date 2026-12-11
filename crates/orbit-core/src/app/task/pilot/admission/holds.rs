@@ -17,7 +17,7 @@ pub(super) const OPERATOR_VALIDATION_HELD: &str = "operator_validation_held";
 
 /// A finding in the latest applied assessment that requires an operator decision.
 pub(crate) enum PilotAdmissionHold {
-    /// Edited description/criteria need an explicitly requested new assessment.
+    /// Changed task requirements or pilot rules require a new assessment.
     StaleAssessment(String),
     Duplicate,
     AlreadyLanded,
@@ -114,7 +114,7 @@ impl HostOperationalHold {
 
     pub(crate) fn detail(&self) -> String {
         format!(
-            "Operator handoff: the latest task-pilot disposition is `host_operational`. Pilot evidence: {}. Re-scope the work, or record an operator decision with evidence using `task-pilot-admission: evaluated`, `clear`, or `approve-anyway` as the comment's first line. A newer assessment supersedes the decision. This decision does not grant tools.",
+            "Operator handoff: the latest task pilot recorded a `host_operational` hold. Pilot evidence: {}. Re-scope the work, or record an operator decision with evidence using `task-pilot-admission: evaluated`, `clear`, or `approve-anyway` as the comment's first line. A newer assessment supersedes the decision. This decision does not grant tools.",
             self.evidence
         )
     }

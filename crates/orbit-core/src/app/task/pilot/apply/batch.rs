@@ -9,6 +9,7 @@ use super::partition::settle_partition;
 use super::report::Report;
 use super::{Applied, ApplyContext, selection, unresolved};
 use crate::OrbitRuntime;
+use crate::app::task::pilot::feasibility::feasibility_rules_current;
 use crate::app::task::pilot::requested_workspace_root;
 use crate::app::task::pilot::source::SourceSnapshot;
 use crate::app::task::{TaskAutomationPort, TaskRunReadPort};
@@ -20,6 +21,12 @@ pub(crate) fn apply(
 ) -> Result<Value, DispatchError> {
     let workspace_root = requested_workspace_root(runtime.base(), action, input)?;
     let mut envelope = ApplyInput::parse(action, input)?.envelope(action, &workspace_root)?;
+    if !feasibility_rules_current(&envelope.prepared) {
+        return Err(DispatchError::action_failed(
+            action,
+            "The prepared assessment does not cover the current task-pilot feasibility rules. Verify that the task-pilot activity is current, then start a fresh pilot.",
+        ));
+    }
     let claim = crate::app::port::TaskAutomation(runtime)
         .state_claim(&envelope.prepared)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
