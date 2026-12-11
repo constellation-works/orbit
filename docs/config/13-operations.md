@@ -216,12 +216,12 @@ orbit config set --global acts.machine_approval shadow
 orbit routine enable act-council
 ```
 
-Each council crew must also be dispatchable in the workspace that holds the request: enabled (`enabled = true`), and, in a Git workspace, on an executor that declares `inspection_args` (members read a pinned checkout; shipped `codex` and `claude` do, `gemini`, `grok`, `antigravity` and `copilot` do not). A council that lists a crew that fails either is not seated and the request stays yours, and the run's seat step reports the reason.
+Each council crew must also be dispatchable in the workspace that holds the request: enabled (`enabled = true`), and, on a provider with a CLI runtime, an executor that declares `inspection_args`. This holds whether or not the workspace is a Git checkout, because members read the source with native tools (a pinned checkout in a Git workspace). Only the shipped `codex` and `claude` executors declare `inspection_args`. A council refuses to seat when a listed crew is unknown or disabled, or when it cannot inspect and the raiser does not run on it. The request then stays yours, and the run's seat step reports the reason.
 
 | Step | What happens |
 |---|---|
 | Start | One run for each open act request whose recommended option carries only acts the table gives to a council. A request with no recommended option, or with one act on the floor, stays yours |
-| Members | One for each crew in `acts.council`, on that crew, with read tools only: tasks, artifacts, requests, search and a read-only checkout. A crew the raiser runs on sits out |
+| Members | One for each crew in `acts.council`, on that crew, with read tools only: tasks, artifacts, requests, search and read-only access to the source (a pinned checkout in a Git workspace). A crew the raiser runs on sits out |
 | Ballot | `approve`, `decline` or `pass_up`, each with `checked`: the records the member opened and what each confirmed. Admitted only from the member's own council run |
 | Threshold | The strictest value among the option's acts, counted against the members who sat |
 | To you | Any `pass_up`, a decline under `all` or `single`, a split that cannot reach the threshold, or two hours. The request stays open with the tally |

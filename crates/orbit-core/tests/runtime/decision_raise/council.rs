@@ -85,20 +85,22 @@ impl Council {
     /// each of whose executors can inspect a pinned source.
     fn new(acts: &str) -> Self {
         let council = Self::bare(acts);
-        for provider in ["gemini", "grok"] {
-            council
-                .fx
-                .runtime
-                .upsert_executor_def(&inspecting_executor(provider))
-                .unwrap();
-        }
+        council.declare_inspection();
         council
     }
 
     /// As [`Council::new`], with the shipped executors alone: `gemini` and
     /// `grok` declare no `inspection_args`.
     fn bare(acts: &str) -> Self {
-        let mut fx = Fixture::new();
+        Self::bare_in(Fixture::new(), acts)
+    }
+
+    /// As [`Council::bare`], in a workspace that is no Git checkout.
+    fn bare_outside_git(acts: &str) -> Self {
+        Self::bare_in(Fixture::new_outside_git(), acts)
+    }
+
+    fn bare_in(mut fx: Fixture, acts: &str) -> Self {
         std::fs::write(fx.repo.join(".orbit/config.toml"), CREWS).unwrap();
         // The shipped member, where a host's catalog reads it.
         let activities = fx.global.join("resources/activities");
@@ -113,6 +115,17 @@ impl Council {
         let council = Self { fx, jobs };
         council.table(acts);
         council
+    }
+
+    /// Declare `inspection_args` on the executors of `gemini` and `grok`, which
+    /// the shipped executors of those names lack.
+    fn declare_inspection(&self) {
+        for provider in ["gemini", "grok"] {
+            self.fx
+                .runtime
+                .upsert_executor_def(&inspecting_executor(provider))
+                .unwrap();
+        }
     }
 
     /// Rewrite the host's `[acts]` table.
@@ -708,6 +721,43 @@ fn a_crew_that_would_fail_at_launch_is_never_seated() {
         .unwrap()
         .to_string();
     assert!(reason.contains("`grk`"), "{reason}");
+}
+
+/// Outside a Git checkout a member still reads the workspace with native tools,
+/// so seating refuses a council with a crew that cannot inspect, as in a Git
+/// workspace, and seats it once that crew can.
+fn a_crew_that_cannot_inspect_is_never_seated_outside_git() {
+    // `gem` and `grk` run on executors that declare no `inspection_args`.
+    let council = Council::bare_outside_git("machine_approval = \"on\"\norbit = \"all\"\n");
+    let target = council.fx.task("Design part", "sol");
+    let (holder, request) = council.raise_reject(&target);
+    let run = council.council_run(&holder, "council-outside-git");
+
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], false, "{seated}");
+    assert_eq!(seated["member_count"], 0, "{seated}");
+    assert_eq!(seated["members"], json!([]), "{seated}");
+    let reason = seated["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("`gem`") && reason.contains("inspection_args"),
+        "{reason}"
+    );
+    assert!(council.request(&holder).act_council.is_none());
+    assert_eq!(council.shown(&request)["state"], "open");
+    assert_eq!(council.status(&target), TaskStatus::Backlog);
+
+    // Once its executors declare the arguments, the same council sits.
+    council.declare_inspection();
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], true, "{seated}");
+    let crews: Vec<&str> = seated["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|member| member["crew"].as_str().unwrap())
+        .collect();
+    assert_eq!(crews, ["gem", "opus", "grk"], "{seated}");
+    assert!(council.request(&holder).act_council.is_some());
 }
 
 fn a_disabled_crew_is_never_seated() {
@@ -1431,6 +1481,7 @@ crate::scenario_table!(
     a_member_reads_no_identity_through_a_task_show,
     the_trigger_yields_one_council_for_each_request_a_council_may_approve,
     a_crew_that_would_fail_at_launch_is_never_seated,
+    a_crew_that_cannot_inspect_is_never_seated_outside_git,
     a_disabled_crew_is_never_seated,
     an_effort_qualified_crew_is_seated_under_its_base_crew,
     an_effort_the_workspace_crew_cannot_run_is_never_seated,
