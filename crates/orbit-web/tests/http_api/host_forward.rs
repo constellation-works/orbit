@@ -199,6 +199,28 @@ pub(super) fn write_hosts(fixture: &Fixture, entries: &[(&str, &str, &str, &str)
     fs::write(fixture.global.join("hosts.toml"), text).unwrap();
 }
 
+/// Register the standard remote host in an isolated local fixture.
+fn local_for(remote: &Fixture) -> Fixture {
+    let local = Fixture::new();
+    write_hosts(
+        &local,
+        &[("hostb", &remote.machine_id(), "hostb-ssh", "HB")],
+    );
+    local
+}
+
+/// Start a local dashboard with an attached tunnel to the given host.
+fn attached_dashboard(
+    remote: &Fixture,
+    remote_port: u16,
+    operator: bool,
+) -> (Fixture, StubSsh, Server) {
+    let local = local_for(remote);
+    let stub = StubSsh::new(json!({"hostb-ssh": {"attach": remote_port, "spawn": null}}));
+    let server = local.server_with_path(operator, stub.bin());
+    (local, stub, server)
+}
+
 /// A dashboard from before `/api/hosts`: healthy, and 404 for everything else.
 fn old_dashboard() -> u16 {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -235,6 +257,17 @@ fn serve_dashboard(listener: TcpListener, identity: Option<Value>) -> Arc<Atomic
         }
     });
     connections
+}
+
+/// A graceful shutdown must stop every SSH child owned by the dashboard.
+fn assert_shutdown(server: &mut Server, calls: &[Value]) {
+    assert!(server.terminate().success());
+    for call in calls {
+        assert!(
+            !alive(call),
+            "graceful shutdown stops every owned ssh child"
+        );
+    }
 }
 
 /// The local port a stub call was told to forward (`-L 127.0.0.1:<port>:…`).
@@ -321,11 +354,7 @@ fn proposed_creation_forward_preserves_frozen_owner_target_and_receipt() {
         || {
             let owner = Fixture::host("hostb", "HB");
             let owner_server = owner.server(true);
-            let local = Fixture::new();
-            write_hosts(&local, &[("hostb", &owner.machine_id(), "hostb-ssh", "HB")]);
-            let stub =
-                StubSsh::new(json!({"hostb-ssh": {"attach": port(&owner_server), "spawn": null}}));
-            let server = local.server_with_path(true, stub.bin());
+            let (local, stub, server) = attached_dashboard(&owner, port(&owner_server), true);
             let rows = json_ok(server.get("/api/on/hostb/workspaces"));
             let body = json!({
                 "request_id": "forwarded-proposal", "binding": rows[0]["creation_binding"],
@@ -444,10 +473,7 @@ fn gzip_forward_negotiates_upstream_and_preserves_encoding_and_vary() {
             // must not take the remote stub down before the real requests.
             drop(TcpStream::connect((Ipv4Addr::LOCALHOST, remote_port)).unwrap());
             drop(TcpStream::connect((Ipv4Addr::LOCALHOST, remote_port)).unwrap());
-            let a = Fixture::new();
-            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
-            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": remote_port, "spawn": null}}));
-            let a_server = a.server_with_path(false, stub.bin());
+            let (_a, _stub, a_server) = attached_dashboard(&b, remote_port, false);
             for route in ["encoded", "legacy"] {
                 let response = a_server
                     .request("GET", &format!("/api/on/hostb/{route}{WS}"))
@@ -494,11 +520,7 @@ fn reads_through_the_forward_match_the_remote_dashboard() {
             b.job("remote-job");
             let run = b.seed_run("jrun-remote", "remote-job", JobRunState::Success);
             let b_server = b.server(false);
-            let a = Fixture::new();
-            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
-            let stub =
-                StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_server), "spawn": null}}));
-            let a_server = a.server_with_path(false, stub.bin());
+            let (_a, stub, a_server) = attached_dashboard(&b, port(&b_server), false);
 
             for path in [
                 "/workspaces".to_string(),
@@ -702,11 +724,7 @@ fn fetch_metadata_blocks_cross_site_gets_before_host_side_effects() {
         || {
             let b = Fixture::host("hostb", "HB");
             let b_server = b.server(false);
-            let a = Fixture::new();
-            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
-            let stub =
-                StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_server), "spawn": null}}));
-            let server = a.server_with_path(false, stub.bin());
+            let (_a, stub, server) = attached_dashboard(&b, port(&b_server), false);
 
             for path in [format!("/api/on/hostb/tasks{WS}"), "/api/hosts".to_string()] {
                 let response = server
@@ -745,8 +763,7 @@ fn forwarded_writes_need_the_operator_session() {
             let b = Fixture::host("hostb", "HB");
             let task = seed_task(&b);
             let b_server = b.server(false);
-            let a = Fixture::new();
-            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let a = local_for(&b);
             let stub =
                 StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_server), "spawn": null}}));
             let comment = format!("/api/on/hostb/tasks/{task}/comments{WS}");
@@ -830,11 +847,7 @@ fn read_only_forward_refuses_each_friction_edit() {
                 json!({"body": "Remote friction", "tags": ["docs"]}),
             ));
             let id = created["id"].as_str().unwrap().to_string();
-            let a = Fixture::new();
-            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
-            let stub =
-                StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_server), "spawn": null}}));
-            let agent = a.server_with_path(false, stub.bin());
+            let (_a, stub, agent) = attached_dashboard(&b, port(&b_server), false);
 
             let path = format!("/api/on/hostb/frictions/{id}{WS}");
             let resolve = format!("/api/on/hostb/frictions/{id}/resolve{WS}");
@@ -1530,8 +1543,7 @@ fn a_spawned_remote_is_operator_matched_and_stopped_on_shutdown() {
         || {
             let b = Fixture::host("hostb", "HB");
             let b_server = b.server(true);
-            let a = Fixture::new();
-            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let a = local_for(&b);
             for operator in [false, true] {
                 // F363: hold the initial child after allocation, take its port,
                 // then let its real bind fail. A fresh allocation must still
@@ -1701,13 +1713,7 @@ fn a_spawned_remote_is_operator_matched_and_stopped_on_shutdown() {
                     alive(&pids[spawn_index]),
                     "only the owned spawn child serves the verified tunnel"
                 );
-                assert!(a_server.terminate().success());
-                for call in &pids {
-                    assert!(
-                        !alive(call),
-                        "graceful shutdown stops every owned ssh child"
-                    );
-                }
+                assert_shutdown(&mut a_server, &pids);
             }
         },
     );
@@ -1724,8 +1730,7 @@ fn a_spawn_bind_collision_reallocates_on_a_fresh_port() {
         || {
             let b = Fixture::host("hostb", "HB");
             let b_server = b.server(true);
-            let a = Fixture::new();
-            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let a = local_for(&b);
             let stub = StubSsh::new(json!({"hostb-ssh": {
                 "attach": null, "spawn": port(&b_server),
                 "fail_first_spawn_bind": true,
@@ -1819,13 +1824,7 @@ fn a_spawn_bind_collision_reallocates_on_a_fresh_port() {
                 }
             }
             assert!(alive(final_spawn), "the final spawn serves the tunnel");
-            assert!(a_server.terminate().success());
-            for call in &calls {
-                assert!(
-                    !alive(call),
-                    "graceful shutdown stops every owned ssh child"
-                );
-            }
+            assert_shutdown(&mut a_server, &calls);
         },
     );
 }
@@ -1868,11 +1867,7 @@ fn forwarded_audit_cursor_walks_the_remote_window_page_by_page() {
                 seeded.push((id, status));
             }
             let b_server = b.server(false);
-            let a = Fixture::new();
-            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
-            let stub =
-                StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_server), "spawn": null}}));
-            let a_server = a.server_with_path(false, stub.bin());
+            let (_a, _stub, a_server) = attached_dashboard(&b, port(&b_server), false);
 
             // The unfiltered SQL window, a Rust-side needle that pages through the
             // scan, and a SQL status filter whose three matches span two pages.
@@ -1987,11 +1982,7 @@ fn forwarded_audit_cursor_survives_a_capped_short_page() {
                 .unwrap();
             }
             let b_server = b.server(false);
-            let a = Fixture::new();
-            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
-            let stub =
-                StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_server), "spawn": null}}));
-            let a_server = a.server_with_path(false, stub.bin());
+            let (_a, _stub, a_server) = attached_dashboard(&b, port(&b_server), false);
 
             let query = "q=no-such-needle";
             let direct = walk_audit_pages(|path| b_server.get(path), "/api/audit", query, 50);
@@ -2050,78 +2041,53 @@ fn forwarded_active_content_is_isolated_by_the_serving_dashboard() {
             let b = Fixture::host("hostb", "HB");
             let b_server = b.server(false);
             let identity = json_ok(b_server.get("/api/hosts?probe=false")).to_string();
-            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-            let remote_port = listener.local_addr().unwrap().port();
-            thread::spawn(move || {
-                for stream in listener.incoming() {
-                    let Ok(mut stream) = stream else { continue };
-                    if stream
-                        .set_read_timeout(Some(Duration::from_secs(10)))
-                        .is_err()
-                    {
-                        continue;
-                    }
-                    let Ok(clone) = stream.try_clone() else {
-                        continue;
-                    };
-                    let mut reader = BufReader::new(clone);
-                    let mut first = String::new();
-                    if !matches!(reader.read_line(&mut first), Ok(1..)) {
-                        continue;
-                    }
-                    loop {
-                        let mut line = String::new();
-                        match reader.read_line(&mut line) {
-                            Ok(0) | Err(_) => break,
-                            Ok(_) => {}
-                        }
-                        if line == "\r\n" || line.is_empty() {
-                            break;
-                        }
-                    }
-                    let path = first.split_whitespace().nth(1).unwrap_or_default();
-                    let path = path.split('?').next().unwrap_or_default();
-                    let (headers, body): (&str, &str) = match path {
-                        "/healthz" => ("", ""),
-                        "/api/hosts" => ("Content-Type: application/json\r\n", identity.as_str()),
-                        // Active types the remote declares inline with a
-                        // permissive or absent policy.
-                        "/api/html" => {
-                            ("Content-Type: text/html; charset=utf-8\r\n", "<p>inert</p>")
-                        }
-                        "/api/html-inline" => (
-                            "Content-Type: TEXT/HTML\r\nContent-Disposition: inline\r\nContent-Security-Policy: default-src *\r\n",
-                            "<p>inert</p>",
-                        ),
-                        "/api/svg" => (
-                            "Content-Type: image/svg+xml\r\nContent-Disposition: inline\r\n",
-                            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
-                        ),
-                        "/api/xhtml" => ("Content-Type: application/xhtml+xml\r\n", "<html/>"),
-                        "/api/untyped" => ("", "inert"),
-                        // Inert types keep their own media type.
-                        "/api/json" => (
-                            "Content-Type: application/json; charset=utf-8\r\n",
-                            "{\"ok\":true}",
-                        ),
-                        "/api/text" => ("Content-Type: text/plain\r\n", "inert"),
-                        "/api/download" => (
-                            "Content-Type: application/octet-stream\r\nContent-Disposition: attachment\r\n",
-                            "inert",
-                        ),
-                        _ => ("Content-Type: application/json\r\n", "{}"),
-                    };
-                    let _ = write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                }
-            });
-            let a = Fixture::new();
-            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
-            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": remote_port, "spawn": null}}));
-            let a_server = a.server_with_path(false, stub.bin());
+            let routes = [
+                (
+                    "html",
+                    "Content-Type: text/html; charset=utf-8\r\n",
+                    "<p>inert</p>",
+                ),
+                (
+                    "html-inline",
+                    concat!(
+                        "Content-Type: TEXT/HTML\r\nContent-Disposition: inline\r\n",
+                        "Content-Security-Policy: default-src *\r\n"
+                    ),
+                    "<p>inert</p>",
+                ),
+                (
+                    "svg",
+                    "Content-Type: image/svg+xml\r\nContent-Disposition: inline\r\n",
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+                ),
+                (
+                    "xhtml",
+                    "Content-Type: application/xhtml+xml\r\n",
+                    "<html/>",
+                ),
+                ("untyped", "", "inert"),
+                (
+                    "json",
+                    "Content-Type: application/json; charset=utf-8\r\n",
+                    "{\"ok\":true}",
+                ),
+                ("text", "Content-Type: text/plain\r\n", "inert"),
+                (
+                    "download",
+                    "Content-Type: application/octet-stream\r\nContent-Disposition: attachment\r\n",
+                    "inert",
+                ),
+            ]
+            .into_iter()
+            .map(|(path, headers, body)| {
+                (
+                    format!("/api/{path}"),
+                    (200, headers.to_string(), body.to_string()),
+                )
+            })
+            .collect();
+            let remote_port = serve_routes(identity, routes);
+            let (_a, _stub, a_server) = attached_dashboard(&b, remote_port, false);
 
             for route in ["html", "html-inline", "svg", "xhtml", "untyped"] {
                 let response = a_server.get(&format!("/api/on/hostb/{route}{WS}"));
@@ -2366,10 +2332,7 @@ fn a_remote_page_is_written_here_from_its_checked_parts() {
                 ));
             }
             let remote_port = serve_routes(identity, routes);
-            let a = Fixture::new();
-            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
-            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": remote_port, "spawn": null}}));
-            let a_server = a.server_with_path(false, stub.bin());
+            let (_a, _stub, a_server) = attached_dashboard(&b, remote_port, false);
             let page = |id: &str| format!("/api/on/hostb/plugins/remote/pages/{id}/{WS}");
 
             let response = get_frame(&a_server, &page("overview"));
@@ -2548,11 +2511,7 @@ fn a_valid_remote_page_with_many_files_exceeding_former_allowance_renders() {
                 direct_parts_bytes.len()
             );
 
-            let a = Fixture::new();
-            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
-            let stub =
-                StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_server), "spawn": null}}));
-            let a_server = a.server_with_path(false, stub.bin());
+            let (a, _stub, a_server) = attached_dashboard(&b, port(&b_server), false);
             let response = get_frame(
                 &a_server,
                 &format!("/api/on/hostb/plugins/many/pages/overview/{WS}"),
