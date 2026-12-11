@@ -315,23 +315,6 @@ impl<'a> TaskAccess<'a> {
         }
     }
 
-    fn visible_read(&self) -> Option<Chosen<'a>> {
-        match &self.stored.task_route {
-            TaskRoute::Local => Some(Chosen::Local(&self.stored.stores)),
-            TaskRoute::Replica(_) => None,
-            TaskRoute::Claimed(route) => Some(Chosen::Owner(OwnerRead {
-                route,
-                checkout: &self.stored.base.paths().repo_root,
-            })),
-        }
-    }
-
-    /// Direct task and history reads also use the local store on a replica.
-    fn chosen(&self) -> Chosen<'a> {
-        self.visible_read()
-            .unwrap_or(Chosen::Local(&self.stored.stores))
-    }
-
     /// One task. Local: the store's `get_task`. Owner: the `task` projection.
     pub fn get(&self, id: &str) -> Result<Task, OrbitError> {
         match self.chosen() {
@@ -891,6 +874,23 @@ impl<'a> TaskAccess<'a> {
             }
             Chosen::Local(_) => Err(worker_binding_missing()),
         }
+    }
+
+    fn visible_read(&self) -> Option<Chosen<'a>> {
+        match &self.stored.task_route {
+            TaskRoute::Local => Some(Chosen::Local(&self.stored.stores)),
+            TaskRoute::Replica(_) => None,
+            TaskRoute::Claimed(route) => Some(Chosen::Owner(OwnerRead {
+                route,
+                checkout: &self.stored.base.paths().repo_root,
+            })),
+        }
+    }
+
+    /// Direct task and history reads also use the local store on a replica.
+    fn chosen(&self) -> Chosen<'a> {
+        self.visible_read()
+            .unwrap_or(Chosen::Local(&self.stored.stores))
     }
 }
 

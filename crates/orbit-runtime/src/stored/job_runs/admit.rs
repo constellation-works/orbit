@@ -31,40 +31,6 @@ struct NewRun {
 }
 
 impl JobRuns {
-    fn initial_submission_state(&self, run: &JobRun) -> Option<PipelineState> {
-        let mut state = PipelineState::new(
-            run.run_id.clone(),
-            run.job_id.clone(),
-            run.input.clone().unwrap_or_else(|| serde_json::json!({})),
-        );
-        state.trigger = Some(self.submission_trigger.clone()?);
-        Some(state)
-    }
-
-    fn pending_run(&self, new: NewRun) -> JobRun {
-        JobRun {
-            build: Some(current_orbit_build()),
-            executed_on: self.executed_on.clone(),
-            run_id: new.run_id,
-            job_id: new.job_id,
-            attempt: new.attempt,
-            state: JobRunState::Pending,
-            scheduled_at: new.scheduled_at,
-            started_at: None,
-            finished_at: None,
-            duration_ms: None,
-            created_at: new.created_at,
-            pid: None,
-            pid_start_time: None,
-            input: new.input,
-            retry_source_run_id: new.retry_source_run_id,
-            knowledge_metrics: None,
-            resolved_crew: None,
-            crew_model: None,
-            steps: Vec::new(),
-        }
-    }
-
     pub fn insert_job_run(
         &self,
         job_id: &str,
@@ -331,5 +297,39 @@ impl JobRuns {
             )?;
             Ok(ChildJobRunAdmissionOutcome::Admitted(Box::new(run)))
         })
+    }
+
+    fn initial_submission_state(&self, run: &JobRun) -> Option<PipelineState> {
+        let mut state = PipelineState::new(
+            run.run_id.clone(),
+            run.job_id.clone(),
+            run.input.clone().unwrap_or_else(|| serde_json::json!({})),
+        );
+        state.trigger = Some(self.submission_trigger.clone()?);
+        Some(state)
+    }
+
+    fn pending_run(&self, new: NewRun) -> JobRun {
+        JobRun {
+            build: Some(current_orbit_build()),
+            executed_on: self.executed_on.clone(),
+            run_id: new.run_id,
+            job_id: new.job_id,
+            attempt: new.attempt,
+            state: JobRunState::Pending,
+            scheduled_at: new.scheduled_at,
+            started_at: None,
+            finished_at: None,
+            duration_ms: None,
+            created_at: new.created_at,
+            pid: None,
+            pid_start_time: None,
+            input: new.input,
+            retry_source_run_id: new.retry_source_run_id,
+            knowledge_metrics: None,
+            resolved_crew: None,
+            crew_model: None,
+            steps: Vec::new(),
+        }
     }
 }

@@ -88,84 +88,6 @@ impl WorkspaceFrictions {
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::Friction, id))
     }
 
-    /// Apply `params` to `id` unless `keep` accepts the record as it stands
-    /// under the write lock, in which case it is returned untouched.
-    /// `Ok(None)` means no such record exists. The check and the write share
-    /// one `BEGIN IMMEDIATE` transaction, so no other writer can land between
-    /// them.
-    fn update_unless(
-        &self,
-        id: &str,
-        params: FrictionUpdateParams,
-        applicability: Option<Vec<String>>,
-        keep: impl FnOnce(&StoredFrictionRecord) -> bool,
-    ) -> Result<Option<StoredFrictionRecord>, OrbitError> {
-        validate_friction_id(id)?;
-        let taxonomy = match params.tags {
-            Some(_) => Some(load_tag_taxonomy(&self.files_root)?),
-            None => None,
-        };
-        let (month, seq) = split_friction_id(id)
-            .ok_or_else(|| OrbitError::InvalidInput(format!("malformed friction id: {id}")))?;
-
-        self.store.write(|tx| {
-            let records = tx.friction();
-            let Some(mut stored) = records.get(&self.workspace_id, id)? else {
-                return Ok(None);
-            };
-            if keep(&stored) {
-                return Ok(Some(stored));
-            }
-            if let (Some(tags), Some(taxonomy)) = (params.tags.clone(), taxonomy.as_ref()) {
-                stored.record.tags = normalize_and_validate_tags(tags, taxonomy)?;
-            }
-            if let Some(title) = params.title.clone() {
-                stored.record.title = title;
-            }
-            if let Some(body) = params.body.clone() {
-                stored.record.body = body;
-            }
-            if let Some(status) = params.status {
-                stored.record.status = status;
-                stored.record.resolved_at = match status {
-                    FrictionStatus::Resolved => {
-                        Some(stored.record.resolved_at.unwrap_or(params.updated_at))
-                    }
-                    FrictionStatus::Open | FrictionStatus::Triaged => {
-                        stored.record.resolved_by_task = None;
-                        None
-                    }
-                };
-            }
-            // Unlike `resolved_at`, which keeps the first resolution
-            // instant, the resolving task is whatever the caller names:
-            // re-resolving against a corrected task must not silently
-            // keep the wrong one.
-            if let Some(resolved_by_task) = params.resolved_by_task.clone() {
-                stored.record.resolved_by_task = Some(resolved_by_task);
-            }
-            if let Some(rehome_to) = params.rehome_to.clone() {
-                stored.record.rehome_to = rehome_to;
-            }
-            records.put(
-                &self.workspace_id,
-                &stored.record,
-                &month,
-                seq,
-                stored
-                    .path
-                    .as_ref()
-                    .map(|path| path.to_string_lossy())
-                    .as_deref(),
-            )?;
-            if let Some(applicability) = applicability {
-                records.set_applicability(&self.workspace_id, id, &applicability)?;
-                stored.applicable_workspace_ids = applicability;
-            }
-            Ok(Some(stored))
-        })
-    }
-
     /// Refuse, without writing, every re-home refusal that does not depend on
     /// the write lock: a malformed id, a target that is this workspace, an
     /// unreadable target taxonomy, and a tag set the target taxonomy rejects.
@@ -192,27 +114,6 @@ impl WorkspaceFrictions {
         let (kept, _) = partition_tags_by_taxonomy(tags, &target_taxonomy);
         normalize_and_validate_tags(kept, &target_taxonomy)?;
         Ok(())
-    }
-
-    /// The id and target checks shared by [`Self::preflight_rehome`] and
-    /// [`Self::rehome`]; returns the target workspace's tag taxonomy.
-    fn rehome_target_taxonomy(
-        &self,
-        id: &str,
-        params: &FrictionRehomeParams,
-    ) -> Result<BTreeSet<String>, OrbitError> {
-        validate_friction_id(id)?;
-        validate_workspace_id(&params.target_workspace_id)?;
-        if params.target_workspace_id == self.workspace_id {
-            return Err(OrbitError::InvalidInput(format!(
-                "friction {id} already belongs to workspace '{}'; re-home needs another workspace",
-                params.target_label
-            )));
-        }
-        split_friction_id(id)
-            .ok_or_else(|| OrbitError::InvalidInput(format!("malformed friction id: {id}")))?;
-        // Taxonomy load is file I/O; keep it outside the write transaction.
-        load_tag_taxonomy(&params.target_files_root)
     }
 
     /// Move `id` into the workspace that owns it.
@@ -413,6 +314,105 @@ impl WorkspaceFrictions {
             )?;
             Ok(FrictionLandingOutcome::Resolved)
         })
+    }
+
+    /// Apply `params` to `id` unless `keep` accepts the record as it stands
+    /// under the write lock, in which case it is returned untouched.
+    /// `Ok(None)` means no such record exists. The check and the write share
+    /// one `BEGIN IMMEDIATE` transaction, so no other writer can land between
+    /// them.
+    fn update_unless(
+        &self,
+        id: &str,
+        params: FrictionUpdateParams,
+        applicability: Option<Vec<String>>,
+        keep: impl FnOnce(&StoredFrictionRecord) -> bool,
+    ) -> Result<Option<StoredFrictionRecord>, OrbitError> {
+        validate_friction_id(id)?;
+        let taxonomy = match params.tags {
+            Some(_) => Some(load_tag_taxonomy(&self.files_root)?),
+            None => None,
+        };
+        let (month, seq) = split_friction_id(id)
+            .ok_or_else(|| OrbitError::InvalidInput(format!("malformed friction id: {id}")))?;
+
+        self.store.write(|tx| {
+            let records = tx.friction();
+            let Some(mut stored) = records.get(&self.workspace_id, id)? else {
+                return Ok(None);
+            };
+            if keep(&stored) {
+                return Ok(Some(stored));
+            }
+            if let (Some(tags), Some(taxonomy)) = (params.tags.clone(), taxonomy.as_ref()) {
+                stored.record.tags = normalize_and_validate_tags(tags, taxonomy)?;
+            }
+            if let Some(title) = params.title.clone() {
+                stored.record.title = title;
+            }
+            if let Some(body) = params.body.clone() {
+                stored.record.body = body;
+            }
+            if let Some(status) = params.status {
+                stored.record.status = status;
+                stored.record.resolved_at = match status {
+                    FrictionStatus::Resolved => {
+                        Some(stored.record.resolved_at.unwrap_or(params.updated_at))
+                    }
+                    FrictionStatus::Open | FrictionStatus::Triaged => {
+                        stored.record.resolved_by_task = None;
+                        None
+                    }
+                };
+            }
+            // Unlike `resolved_at`, which keeps the first resolution
+            // instant, the resolving task is whatever the caller names:
+            // re-resolving against a corrected task must not silently
+            // keep the wrong one.
+            if let Some(resolved_by_task) = params.resolved_by_task.clone() {
+                stored.record.resolved_by_task = Some(resolved_by_task);
+            }
+            if let Some(rehome_to) = params.rehome_to.clone() {
+                stored.record.rehome_to = rehome_to;
+            }
+            records.put(
+                &self.workspace_id,
+                &stored.record,
+                &month,
+                seq,
+                stored
+                    .path
+                    .as_ref()
+                    .map(|path| path.to_string_lossy())
+                    .as_deref(),
+            )?;
+            if let Some(applicability) = applicability {
+                records.set_applicability(&self.workspace_id, id, &applicability)?;
+                stored.applicable_workspace_ids = applicability;
+            }
+            Ok(Some(stored))
+        })
+    }
+
+    /// The id and target checks shared by [`Self::preflight_rehome`] and
+    /// [`Self::rehome`]; returns the target workspace's tag taxonomy.
+    fn rehome_target_taxonomy(
+        &self,
+        id: &str,
+        params: &FrictionRehomeParams,
+    ) -> Result<BTreeSet<String>, OrbitError> {
+        validate_friction_id(id)?;
+        validate_workspace_id(&params.target_workspace_id)?;
+        if params.target_workspace_id == self.workspace_id {
+            return Err(OrbitError::InvalidInput(format!(
+                "friction {id} already belongs to workspace '{}'; re-home needs another workspace",
+                params.target_label
+            )));
+        }
+        split_friction_id(id)
+            .ok_or_else(|| OrbitError::InvalidInput(format!("malformed friction id: {id}")))?;
+        // Taxonomy load is file I/O; keep it outside the write transaction.
+        load_tag_taxonomy(&params.target_files_root)
     }
 }
 

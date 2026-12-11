@@ -31,11 +31,6 @@ pub enum WorkspaceScope {
 }
 
 impl WorkspaceScope {
-    /// Whether this scope needs a catalog to answer.
-    pub fn is_federated(&self) -> bool {
-        !matches!(self, Self::Current)
-    }
-
     /// Build a scope from the two independent inputs every surface collects:
     /// a list of selectors and an "everything registered" switch.
     ///
@@ -52,6 +47,11 @@ impl WorkspaceScope {
             (true, false) => Self::Current,
             (false, false) => Self::Selectors(selectors),
         }
+    }
+
+    /// Whether this scope needs a catalog to answer.
+    pub fn is_federated(&self) -> bool {
+        !matches!(self, Self::Current)
     }
 }
 
