@@ -1,9 +1,11 @@
 //! Operator authoring on Analytics › Experiments: `POST /diagnostics/experiments`
 //! defines a draft, `PATCH /diagnostics/experiments/{id}` edits one and
 //! `POST /diagnostics/experiments/{id}/start` starts it, and `.../pause` and
-//! `.../resume` pause and resume it. Each authorizes its dashboard operation
-//! before reading the body, then calls the same core lifecycle function as
-//! `orbit.experiment.create`, `update`, `start`, `pause` and `resume`, so
+//! `.../resume` pause and resume it. The experiment app authorizes and audits
+//! each write; a malformed body is first admitted through the app so a
+//! non-operator is refused before it is called bad. Each calls the same core
+//! lifecycle function as `orbit.experiment.create`, `update`, `start`, `pause`
+//! and `resume`, so
 //! core's validation, refusals and the event it records (actor `dashboard`,
 //! with the submitted reason) are the CLI's.
 
@@ -16,8 +18,9 @@ use orbit_common::governance::authorization::{
     DASHBOARD_EXPERIMENT_START, DASHBOARD_EXPERIMENT_UPDATE, GovernedOperation,
 };
 use orbit_core::Core;
+use orbit_core::app::DashboardOrigin;
 use orbit_core::app::experiment::{
-    self, Command, EXPERIMENT_COMPLEXITIES, ExperimentActor, ExperimentChange,
+    self, Command, DashboardChange, DashboardOperation, EXPERIMENT_COMPLEXITIES, ExperimentActor,
     ExperimentDefinitionInput, ExperimentView, Outcome, experiment_metric_names,
     step_local_metric_names,
 };
@@ -26,7 +29,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::api::OptionalJson;
-use crate::state::{DashboardState, Ws};
+use crate::api::routines::dashboard_caller;
+use crate::state::{DashboardState, WsCore};
 
 /// The actor every dashboard experiment event records, as conclude does.
 const DASHBOARD_ACTOR: &str = "dashboard";
@@ -132,21 +136,28 @@ fn dashboard_actor(reason: Option<String>) -> ExperimentActor {
 /// `create_experiment`.
 pub(in crate::api) async fn diagnostics_experiment_create(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    WsCore(core): WsCore,
     body: Result<Json<ExperimentDefinitionBody>, JsonRejection>,
 ) -> Response {
-    if let Some(denied) = refuse_unauthorized(&DASHBOARD_EXPERIMENT_CREATE, &state) {
-        return denied;
-    }
+    let origin = dashboard_caller(&state, None, "");
     let Json(mut body) = match body {
         Ok(body) => body,
-        Err(rejection) => return rejection.into_response(),
+        Err(rejection) => {
+            return governed_bad_request(
+                &core,
+                DashboardOperation::Create,
+                String::new(),
+                origin,
+                rejection.into_response(),
+            )
+            .await;
+        }
     };
     // Core validates the name, so a missing one is its refusal, not ours.
     let name = body.name.take().unwrap_or_default();
     let (input, by) = body.into_input(None);
-    experiment_write(runtime, "experiment create", move |runtime| {
-        experiment::exec(runtime, Command::create_experiment(&name, input, by))
+    experiment_write(core, "experiment create", move |core| {
+        experiment::exec(core, Command::create_experiment(&name, input, by, origin))
             .map(Outcome::into_value)
     })
     .await
@@ -156,21 +167,28 @@ pub(in crate::api) async fn diagnostics_experiment_create(
 /// `update_experiment`, which refuses a started experiment.
 pub(in crate::api) async fn diagnostics_experiment_update(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    WsCore(core): WsCore,
     Path(id): Path<String>,
     body: Result<Json<ExperimentDefinitionBody>, JsonRejection>,
 ) -> Response {
-    if let Some(denied) = refuse_unauthorized(&DASHBOARD_EXPERIMENT_UPDATE, &state) {
-        return denied;
-    }
+    let origin = dashboard_caller(&state, None, "");
     let Json(mut body) = match body {
         Ok(body) => body,
-        Err(rejection) => return rejection.into_response(),
+        Err(rejection) => {
+            return governed_bad_request(
+                &core,
+                DashboardOperation::Update,
+                id,
+                origin,
+                rejection.into_response(),
+            )
+            .await;
+        }
     };
     let name = body.name.take();
     let (input, by) = body.into_input(name);
-    experiment_write(runtime, "experiment update", move |runtime| {
-        experiment::exec(runtime, Command::update_experiment(&id, input, by))
+    experiment_write(core, "experiment update", move |core| {
+        experiment::exec(core, Command::update_experiment(&id, input, by, origin))
             .map(Outcome::into_value)
     })
     .await
@@ -180,18 +198,17 @@ pub(in crate::api) async fn diagnostics_experiment_update(
 /// `change_experiment`.
 pub(in crate::api) async fn diagnostics_experiment_start(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    WsCore(core): WsCore,
     Path(id): Path<String>,
     body: Result<OptionalJson<ExperimentReasonBody>, Response>,
 ) -> Response {
     experiment_lifecycle(
         &state,
-        runtime,
+        core,
         id,
         body,
-        &DASHBOARD_EXPERIMENT_START,
         "experiment start",
-        ExperimentChange::Start,
+        DashboardChange::Start,
     )
     .await
 }
@@ -200,18 +217,17 @@ pub(in crate::api) async fn diagnostics_experiment_start(
 /// through `change_experiment`, as `orbit experiment pause` does.
 pub(in crate::api) async fn diagnostics_experiment_pause(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    WsCore(core): WsCore,
     Path(id): Path<String>,
     body: Result<OptionalJson<ExperimentReasonBody>, Response>,
 ) -> Response {
     experiment_lifecycle(
         &state,
-        runtime,
+        core,
         id,
         body,
-        &DASHBOARD_EXPERIMENT_PAUSE,
         "experiment pause",
-        ExperimentChange::Pause,
+        DashboardChange::Pause,
     )
     .await
 }
@@ -220,56 +236,67 @@ pub(in crate::api) async fn diagnostics_experiment_pause(
 /// through `change_experiment`, as `orbit experiment resume` does.
 pub(in crate::api) async fn diagnostics_experiment_resume(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    WsCore(core): WsCore,
     Path(id): Path<String>,
     body: Result<OptionalJson<ExperimentReasonBody>, Response>,
 ) -> Response {
     experiment_lifecycle(
         &state,
-        runtime,
+        core,
         id,
         body,
-        &DASHBOARD_EXPERIMENT_RESUME,
         "experiment resume",
-        ExperimentChange::Resume,
+        DashboardChange::Resume,
     )
     .await
 }
 
-/// One lifecycle change: authorize the operation before the body is read,
-/// then run `change_experiment` with the dashboard actor and the body's
-/// reason. The body may be empty.
+/// One lifecycle change: `change_experiment` with the dashboard actor and the
+/// body's reason. The body may be empty. The experiment app authorizes the
+/// write; a malformed body is refused to a non-operator first.
 async fn experiment_lifecycle(
     state: &DashboardState,
-    runtime: Arc<Core>,
+    core: Arc<Core>,
     id: String,
     body: Result<OptionalJson<ExperimentReasonBody>, Response>,
-    operation: &'static GovernedOperation,
     label: &'static str,
-    change: ExperimentChange,
+    change: DashboardChange,
 ) -> Response {
-    if let Some(denied) = refuse_unauthorized(operation, state) {
-        return denied;
-    }
+    let origin = dashboard_caller(state, None, "");
     let OptionalJson(body) = match body {
         Ok(body) => body,
-        Err(rejection) => return rejection,
+        Err(rejection) => {
+            return governed_bad_request(&core, change.operation(), id, origin, rejection).await;
+        }
     };
     let by = dashboard_actor(body.reason);
-    experiment_write(runtime, label, move |runtime| {
-        experiment::exec(runtime, Command::change_experiment(&id, change, by))
+    experiment_write(core, label, move |core| {
+        experiment::exec(core, Command::change_experiment(&id, change, by, origin))
             .map(Outcome::into_value)
     })
     .await
 }
 
-fn refuse_unauthorized(
-    operation: &'static GovernedOperation,
-    state: &DashboardState,
-) -> Option<Response> {
-    crate::api::routines::authorized_caller(operation, state.operator_session())
-        .err()
-        .map(crate::api::routines::authorization_denied)
+/// Refuse a malformed request to a governed experiment route: the experiment
+/// app's early session admission runs first, so a non-operator gets 403 (and a
+/// denied audit row) before 400.
+pub(super) async fn governed_bad_request(
+    core: &Arc<Core>,
+    operation: DashboardOperation,
+    target: String,
+    origin: DashboardOrigin,
+    response: Response,
+) -> Response {
+    let core = Arc::clone(core);
+    match crate::api::helpers::blocking_join("experiment malformed request admission", move || {
+        experiment::admit_malformed_dashboard(&core, operation, target, origin)
+    })
+    .await
+    {
+        Ok(Ok(())) => response,
+        Ok(Err(error)) => crate::api::map_runtime_error(error),
+        Err(error) => *error,
+    }
 }
 
 /// Run one core write and answer its view. A workspace policy refusal

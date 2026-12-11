@@ -5,10 +5,11 @@
 
 use orbit_core::app::experiment;
 use orbit_core::app::task;
+use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 use std::fs;
 
-use super::support::{Fixture, error_code, isolated, json_ok};
+use super::support::{Fixture, error_code, isolated, json_ok, sent};
 
 const LIST: &str = "/api/diagnostics/experiments?workspace=ws_http_fixture";
 
@@ -523,6 +524,154 @@ fn experiment_pause_and_resume_routes_are_operator_only_and_record_core_events()
                 ],
                 "one event per accepted change, refusals record none: {shown}"
             );
+        },
+    );
+}
+
+fn dashboard_rows(
+    fixture: &Fixture,
+    operation: &str,
+    status: AuditEventStatus,
+) -> Vec<orbit_types::telemetry::AuditEvent> {
+    orbit_core::app::audit::list_audit_events_with_kind(
+        fixture.runtime.stored(),
+        None,
+        None,
+        Some(operation.into()),
+        Some(status),
+        None,
+        50,
+    )
+    .unwrap()
+    .into_iter()
+    .filter(|event| event.command == "dashboard.operations")
+    .collect()
+}
+
+fn send_raw(
+    server: &super::support::Server,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> reqwest::blocking::Response {
+    sent(
+        method,
+        path,
+        server
+            .request(method, path)
+            .header("origin", &server.origin)
+            .header("content-type", "application/json")
+            .body(body.to_string()),
+    )
+}
+
+/// Every experiment write is authorized and audited by the experiment app:
+/// an operator's write succeeds and records one `dashboard.operations` row;
+/// a session without operator authority is refused with a Denied row whether
+/// its body is valid or malformed, and the 403 comes before the 400.
+#[test]
+fn experiment_dashboard_writes_are_authorized_and_audited_by_the_app() {
+    isolated(
+        "experiments::experiment_dashboard_writes_are_authorized_and_audited_by_the_app",
+        || {
+            let fixture = Fixture::new();
+            let config = fixture.work.join("config.toml");
+            let mut text = fs::read_to_string(&config).unwrap_or_default();
+            text.push_str("\n[experiments]\nenabled = true\n");
+            fs::write(&config, text).unwrap();
+
+            let operator = fixture.server(true);
+            let mut body = draft();
+            body["primary_metric"] = json!("first_pass_acceptance");
+            let created = json_ok(operator.send("POST", &route(""), body));
+            let id = created["id"].as_str().expect("experiment id").to_string();
+            let one = route(&format!("/{id}"));
+            let lifecycle = |verb: &str| route(&format!("/{id}/{verb}"));
+            json_ok(operator.send("PATCH", &one, json!({ "reason": "tune" })));
+            json_ok(operator.send("POST", &lifecycle("start"), json!({ "reason": "go" })));
+            json_ok(operator.send("POST", &lifecycle("pause"), json!({ "reason": "hold" })));
+            json_ok(operator.send("POST", &lifecycle("resume"), json!({ "reason": "again" })));
+            let concluded =
+                json_ok(operator.send("POST", &lifecycle("conclude"), json!({ "reason": "done" })));
+            assert_eq!(concluded["status"], json!("concluded"), "{concluded}");
+
+            let operations = [
+                "experiment.create",
+                "experiment.update",
+                "experiment.start",
+                "experiment.pause",
+                "experiment.resume",
+                "experiment.conclude",
+            ];
+            for operation in operations {
+                assert_eq!(
+                    dashboard_rows(&fixture, operation, AuditEventStatus::Success).len(),
+                    1,
+                    "operator {operation} records one admitted row"
+                );
+                assert!(
+                    dashboard_rows(&fixture, operation, AuditEventStatus::Denied).is_empty(),
+                    "operator {operation} records no denial"
+                );
+            }
+            // A malformed operator body is the request's fault: no row.
+            let malformed = send_raw(&operator, "POST", &lifecycle("conclude"), "{");
+            assert_eq!(malformed.status().as_u16(), 400);
+            assert_eq!(
+                refusal(
+                    operator.send("POST", &lifecycle("conclude"), json!({ "reason": " " })),
+                    400
+                ),
+                "conclude needs a reason; it is recorded with the decision"
+            );
+            for operation in operations {
+                assert!(
+                    dashboard_rows(&fixture, operation, AuditEventStatus::Denied).is_empty(),
+                    "operator {operation} bad bodies record no denial"
+                );
+            }
+
+            let agent = fixture.server(false);
+            let routes = [
+                ("POST", route(""), "experiment.create"),
+                ("PATCH", one.clone(), "experiment.update"),
+                ("POST", lifecycle("start"), "experiment.start"),
+                ("POST", lifecycle("pause"), "experiment.pause"),
+                ("POST", lifecycle("resume"), "experiment.resume"),
+                ("POST", lifecycle("conclude"), "experiment.conclude"),
+            ];
+            for (method, path, operation) in &routes {
+                // A valid body: refused by the app, one Denied row.
+                let denied = error_code(
+                    agent.send(method, path, json!({ "reason": "sneak" })),
+                    403,
+                    "authorization_denied",
+                );
+                assert_eq!(denied["operation"], json!(operation), "{path}: {denied}");
+                assert_eq!(
+                    dashboard_rows(&fixture, operation, AuditEventStatus::Denied).len(),
+                    1,
+                    "{operation} valid body"
+                );
+                // Malformed JSON: 403 before 400, a second Denied row.
+                let malformed = send_raw(&agent, method, path, "{");
+                assert_eq!(malformed.status().as_u16(), 403, "{operation} malformed");
+                assert_eq!(
+                    dashboard_rows(&fixture, operation, AuditEventStatus::Denied).len(),
+                    2,
+                    "{operation} malformed body"
+                );
+            }
+            // A conclude without a reason is also refused before it is bad.
+            let blank = agent.send("POST", &lifecycle("conclude"), json!({ "reason": " " }));
+            assert_eq!(blank.status().as_u16(), 403);
+            assert_eq!(
+                dashboard_rows(&fixture, "experiment.conclude", AuditEventStatus::Denied).len(),
+                3
+            );
+            // Nothing the refused sessions sent changed the experiment.
+            let shown = json_ok(operator.get(&one));
+            assert_eq!(shown["status"], json!("concluded"), "{shown}");
         },
     );
 }
