@@ -48,7 +48,9 @@
 //!
 //! A `DIRTY` pull request takes the existing conflict path (pinned rebase,
 //! `pr_conflict_recovery`, lease-checked push, or a re-review round for a
-//! reviewed head).
+//! reviewed head). Without `--complete`, the conflict attempt this run
+//! recorded on that head ([`admitted_conflict_repair`]) is what lets the
+//! recovery leaf resolve the rebase.
 //!
 //! Every repair is admitted by the host first ([`admit`]): the run's crew is
 //! drawn once from `workflow.purpose_crews.auto_fix` (the low complexity
@@ -102,7 +104,7 @@ pub(super) use ledger::{
 pub(super) use publication::{LocalRepair, publish_local_repair};
 pub(super) use published_head::adopt_published_repairs;
 pub(crate) use published_head::{
-    AUTHENTICATED_PUBLISHED_HEAD_SHA, apply_authenticated_published_head,
+    AUTHENTICATED_PUBLISHED_HEAD_SHA, admitted_conflict_repair, apply_authenticated_published_head,
     provider_authenticated_published_head, recovery_published_head,
 };
 pub(super) use read_deferral::{defer_throttled_read, owed_read_wait};

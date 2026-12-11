@@ -1,5 +1,5 @@
 use orbit_common::OrbitError;
-use orbit_types::workflow::pr_auto_fix_pushes;
+use orbit_types::workflow::{PrAutoFixBlocker, pr_auto_fix_attempts, pr_auto_fix_pushes};
 use serde_json::Value;
 
 use super::admission;
@@ -55,6 +55,32 @@ pub(crate) fn recovery_published_head(
         }
     }
     Ok(head)
+}
+
+/// Whether the host's auto-fix ledger records a conflict repair that this
+/// run admitted for `pr_number` on exactly `head_sha`.
+///
+/// This is the authority a review-only (`--auto-fix` without `--complete`)
+/// completion holds over its conflicting pull request: the watcher records
+/// the attempt before it rebases, so the conflict-recovery leaf it reaches
+/// may resolve that rebase. A rendered `auto_fix` flag, another run's
+/// attempt, another head or a check repair grants nothing. It never grants
+/// merge or completion authority.
+pub(crate) fn admitted_conflict_repair(
+    host: &(impl RunLifecycle + ?Sized),
+    run_id: &str,
+    task_id: &str,
+    pr_number: &str,
+    head_sha: &str,
+) -> Result<bool, OrbitError> {
+    let history = host.get_task_history(task_id)?;
+    Ok(pr_auto_fix_attempts(&history, pr_number)
+        .iter()
+        .any(|attempt| {
+            attempt.blocker == PrAutoFixBlocker::Conflict
+                && attempt.run_id == run_id
+                && attempt.head_sha == head_sha
+        }))
 }
 
 /// The publication pin a conflict-recovery provider may trust.

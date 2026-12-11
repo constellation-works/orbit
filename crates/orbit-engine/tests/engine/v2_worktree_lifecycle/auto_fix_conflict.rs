@@ -1,25 +1,51 @@
 //! A published check repair can conflict with the base on completion's retry.
 
-use orbit_types::workflow::{PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixBlocker, PrAutoFixPush};
+use orbit_types::workflow::{
+    PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt,
+    PrAutoFixBlocker, PrAutoFixPush,
+};
 
 use super::*;
 
 fn pushed(pr: &str, run: &str, from: &str, to: &str) -> TaskHistoryEntry {
+    ledger_entry(
+        PR_AUTO_FIX_PUSHED_EVENT,
+        serde_json::to_string(&PrAutoFixPush {
+            pr_number: pr.into(),
+            run_id: run.into(),
+            from_head_sha: from.into(),
+            to_head_sha: to.into(),
+            blocker: PrAutoFixBlocker::FailedChecks,
+        })
+        .unwrap(),
+    )
+}
+
+/// The ledger record of a repair the auto-fix watcher admitted.
+fn admitted(pr: &str, run: &str, head: &str, blocker: PrAutoFixBlocker) -> TaskHistoryEntry {
+    ledger_entry(
+        PR_AUTO_FIX_ADMITTED_EVENT,
+        serde_json::to_string(&PrAutoFixAttempt {
+            pr_number: pr.into(),
+            head_sha: head.into(),
+            blocker,
+            attempt: 1,
+            budget: PR_AUTO_FIX_BUDGET,
+            run_id: run.into(),
+            crew: "fixture".into(),
+            crew_source: "fixture".into(),
+        })
+        .unwrap(),
+    )
+}
+
+fn ledger_entry(event: &str, note: String) -> TaskHistoryEntry {
     TaskHistoryEntry {
         actor: None,
         at: Utc::now(),
         by: "system".into(),
-        event: PR_AUTO_FIX_PUSHED_EVENT.into(),
-        note: Some(
-            serde_json::to_string(&PrAutoFixPush {
-                pr_number: pr.into(),
-                run_id: run.into(),
-                from_head_sha: from.into(),
-                to_head_sha: to.into(),
-                blocker: PrAutoFixBlocker::FailedChecks,
-            })
-            .unwrap(),
-        ),
+        event: event.into(),
+        note: Some(note),
         from_status: None,
         to_status: None,
         operation_id: None,
@@ -170,6 +196,145 @@ fn completion_conflict_follows_only_recorded_auto_fix_pushes() {
             assert_eq!(checkpoints[0].2["head_sha_before"], latest);
             assert_eq!(checkpoints[0].2["remote_sha_before"], latest);
             assert_eq!(git(checkout, &["status", "--porcelain"]), "");
+        },
+    );
+}
+
+/// [ORB-35410] A review-only `--auto-fix` completion (`completion: review`)
+/// whose pinned rebase stopped on a real conflict is resolved by the
+/// conflict-recovery leaf under the auto-fix conflict repair the watcher
+/// recorded for this run and head, not refused as lacking `completion: done`
+/// after the ledger attempt is spent. Any other ledger record refuses before
+/// dispatch and leaves the stopped rebase, branch and history as they were.
+/// The recovery leaves completion authority untouched.
+#[test]
+fn review_only_auto_fix_recovery_requires_this_runs_admitted_conflict_repair() {
+    isolated_in(
+        module_path!(),
+        "review_only_auto_fix_recovery_requires_this_runs_admitted_conflict_repair",
+        || {
+            let prepared =
+                PreparedRebase::new("jrun-review-only-conflict", "README.md", "README.md");
+            let checkout = &prepared.checkout.path;
+            let branch_ref = format!("refs/heads/{}", prepared.prepared["head"].as_str().unwrap());
+            let conflict = stopped_conflict(&prepared);
+            let mut input = conflict_recovery_input(&prepared, &conflict);
+            input["failed_step_id"] = json!("complete_pr");
+            input["activity_name"] = json!("pr_complete");
+            input["failed_step_input"]["completion"] = json!("review");
+            input["failed_step_input"]["auto_fix"] = json!(true);
+            input["failed_step_input"]["pr_number"] = json!("42");
+            input["failed_step_input"]["published_head_sha"] = json!(prepared.candidate);
+            let provider = prepared.fixture.root.path().join("codex");
+            let launched = prepared.fixture.root.path().join("launched");
+            write_executable(
+                &provider,
+                &publication_pin_provider(&launched, &prepared.candidate),
+            );
+            let host = prepared.host.with_provider(&provider);
+            let (run, candidate) = (prepared.run_id.as_str(), prepared.candidate.as_str());
+            let readme = fs::read(checkout.join("README.md")).unwrap();
+
+            let mut not_auto_fix = input.clone();
+            not_auto_fix["failed_step_input"]["auto_fix"] = json!(false);
+            let conflict_repair =
+                |pr, run, head| admitted(pr, run, head, PrAutoFixBlocker::Conflict);
+            for (case, entries, case_input, needle) in [
+                (
+                    "review-only without auto_fix",
+                    vec![conflict_repair("42", run, candidate)],
+                    not_auto_fix,
+                    "requires prepared completion == 'done' or an --auto-fix conflict repair",
+                ),
+                (
+                    "no admitted repair",
+                    vec![],
+                    input.clone(),
+                    "without completion == 'done'",
+                ),
+                (
+                    "another run's repair",
+                    vec![conflict_repair("42", "jrun-unrelated", candidate)],
+                    input.clone(),
+                    "without completion == 'done'",
+                ),
+                (
+                    "another head's repair",
+                    vec![conflict_repair("42", run, &prepared.base_sha)],
+                    input.clone(),
+                    "without completion == 'done'",
+                ),
+                (
+                    "another pull request's repair",
+                    vec![conflict_repair("43", run, candidate)],
+                    input.clone(),
+                    "without completion == 'done'",
+                ),
+                (
+                    "a check repair",
+                    vec![admitted(
+                        "42",
+                        run,
+                        candidate,
+                        PrAutoFixBlocker::FailedChecks,
+                    )],
+                    input.clone(),
+                    "without completion == 'done'",
+                ),
+            ] {
+                host.clear_history("T-REBASE");
+                for entry in entries {
+                    host.record_history("T-REBASE", entry);
+                }
+                let history = host.history("T-REBASE");
+                let status = git(checkout, &["status", "--porcelain"]);
+                let error = recover(&host, run, case_input)
+                    .expect_err("an unadmitted review-only recovery refuses before dispatch");
+                assert!(error.to_string().contains(needle), "{case}: {error}");
+                assert!(!launched.exists(), "{case}: no provider dispatch");
+                assert!(rebase_in_progress(checkout), "{case}: stopped rebase kept");
+                assert_eq!(git(checkout, &["status", "--porcelain"]), status, "{case}");
+                assert_eq!(
+                    fs::read(checkout.join("README.md")).unwrap(),
+                    readme,
+                    "{case}"
+                );
+                assert_eq!(
+                    git(checkout, &["rev-parse", &branch_ref]),
+                    candidate,
+                    "{case}: branch preserved"
+                );
+                assert!(host.checkpoints().is_empty(), "{case}: no certificate");
+                assert_eq!(
+                    host.history("T-REBASE"),
+                    history,
+                    "{case}: ledger untouched"
+                );
+            }
+
+            host.clear_history("T-REBASE");
+            host.record_history("T-REBASE", conflict_repair("42", run, candidate));
+            let outcome = recover(&host, run, input.clone())
+                .expect("the watcher's admitted conflict repair authorizes the leaf");
+            assert!(outcome.success, "{:?}", outcome.message);
+            assert!(launched.exists());
+            assert!(!rebase_in_progress(checkout));
+            assert!(is_ancestor(checkout, &prepared.target, "HEAD"));
+            assert_eq!(
+                git(checkout, &["show", "HEAD:README.md"]),
+                "candidate and target"
+            );
+            let checkpoints = host.checkpoints();
+            assert_eq!(checkpoints.len(), 1);
+            assert_eq!(checkpoints[0].1, "complete_pr");
+            assert_eq!(checkpoints[0].2["head_sha_before"], candidate);
+            assert_eq!(checkpoints[0].2["remote_sha_before"], candidate);
+            assert_eq!(
+                orbit_types::workflow::pr_auto_fix_attempts(&host.history("T-REBASE"), "42").len(),
+                1,
+                "recovery spends no further repair attempt"
+            );
+            assert_eq!(input["failed_step_input"]["completion"], "review");
         },
     );
 }

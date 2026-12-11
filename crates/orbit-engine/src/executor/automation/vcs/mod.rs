@@ -74,7 +74,7 @@ pub use operations::process::{bind_completion_core_hold, completion_core_capacit
 pub(crate) use owed_criteria::accept_implementer_owed_criteria;
 pub(crate) use pr::forge_observation_hold_message;
 pub(crate) use pr::{
-    AUTHENTICATED_PUBLISHED_HEAD_SHA, apply_authenticated_published_head,
+    AUTHENTICATED_PUBLISHED_HEAD_SHA, admitted_conflict_repair, apply_authenticated_published_head,
     provider_authenticated_published_head, recovery_published_head,
 };
 pub(crate) use pr::{CompletionRecoveryChecks, completion_recovery_checks};

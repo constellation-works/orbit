@@ -27,7 +27,7 @@ mod workflow_failure;
 
 pub(in crate::executor::automation) use attribution::ship_done_attribution;
 pub(crate) use auto_fix::{
-    AUTHENTICATED_PUBLISHED_HEAD_SHA, apply_authenticated_published_head,
+    AUTHENTICATED_PUBLISHED_HEAD_SHA, admitted_conflict_repair, apply_authenticated_published_head,
     provider_authenticated_published_head, recovery_published_head,
 };
 pub(crate) use complete::forge_observation_hold_message;
