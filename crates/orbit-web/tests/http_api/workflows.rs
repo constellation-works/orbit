@@ -505,20 +505,33 @@ wf_test!(
         .unwrap();
         fixture.job("task_auto_pipeline");
         struct OwnerProcess(std::process::Child);
+        impl OwnerProcess {
+            fn spawn() -> Self {
+                let mut command = std::process::Command::new("cat");
+                command
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::CommandExt;
+                    command.process_group(0);
+                }
+                Self(command.spawn().unwrap())
+            }
+
+            fn is_live(&mut self) -> bool {
+                self.0.try_wait().unwrap().is_none()
+            }
+        }
         impl Drop for OwnerProcess {
             fn drop(&mut self) {
+                let _ = self.0.stdin.take();
                 let _ = self.0.kill();
                 let _ = self.0.wait();
             }
         }
-        let mut owner_command = std::process::Command::new("sleep");
-        owner_command.arg("60");
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            owner_command.process_group(0);
-        }
-        let owner = OwnerProcess(owner_command.spawn().unwrap());
+        let mut owner = OwnerProcess::spawn();
         let mut cancel_target =
             fixture.seed_run("jrun-cancel-target", "task_auto_pipeline", Running);
         stamp_live_run_owner(&mut cancel_target, owner.0.id());
@@ -588,13 +601,49 @@ wf_test!(
         let patch_body: Value = patched.json().unwrap();
         assert_eq!(patch_status, 400, "{patch_body}");
         eq!(patch_body["error"] => "request body must include `status`, `tags`, or `title`");
+        chk!(owner.is_live() => "seeded owner must stay live through earlier requests");
         let cancelled = json_ok(no_body(
             &server,
             "POST",
             &format!("/api/runs/{}/cancel{ws}", cancel_target.run_id),
         ));
-        chk!(cancelled["outcome"].as_str().is_some() => "empty cancel body is the graceful default: {cancelled}");
-        ne!(run_state(&fixture, &cancel_target.run_id) => Running, "an empty cancel body still cancels gracefully: {cancelled}");
+        eq!(
+            cancelled["outcome"] => "cancelled",
+            "empty cancel body is the graceful default: {cancelled}"
+        );
+        eq!(
+            cancelled["previous_state"] => "running",
+            "empty cancel body cancels the running target: {cancelled}"
+        );
+        eq!(
+            cancelled["final_state"] => "cancelled",
+            "empty cancel body transitions the target to cancelled: {cancelled}"
+        );
+        eq!(
+            cancelled["signal_attempted"] => true,
+            "empty cancel body must signal the live owner: {cancelled}"
+        );
+        let signal_outcome = cancelled["signal_outcome"].as_str();
+        chk!(
+            matches!(
+                signal_outcome,
+                Some(
+                    "terminated_process_group"
+                        | "killed_process_group"
+                        | "terminated_owner"
+                        | "killed_owner"
+                )
+            ) => "empty cancel body must stop its live owner, not {signal_outcome:?}: {cancelled}"
+        );
+        let owner_exit = owner.0.try_wait().unwrap();
+        chk!(
+            owner_exit.is_some_and(|status| !status.success()) =>
+            "empty cancel body must terminate and reap the live owner: {cancelled}"
+        );
+        eq!(
+            run_state(&fixture, &cancel_target.run_id) => Cancelled,
+            "an empty cancel body still cancels gracefully: {cancelled}"
+        );
         assert_no_new_runs(&fixture, &before, "defaults must not add a run here");
         // Missing ?workspace refuses before any drain starts, even with a server default.
         ecode!(server.send("POST", "/api/workflows/auto", json!({"for_duration":"1m"})) => 400, "workspace_required");
