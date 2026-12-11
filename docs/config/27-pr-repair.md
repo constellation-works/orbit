@@ -97,7 +97,13 @@ An `--auto-fix` drain also repairs Orbit pull requests that no run is watching a
 A task qualifies when its newest delivery leaf ended in one of these ways:
 
 - `failed`, `timeout` or `interrupted`;
-- `held`, because the host manager stopped it.
+- `held`, because the host manager stopped it;
+- `success` without `--complete`, which left its pull request in `review` with no run
+  watching it (as a dashboard ship or `orbit run ship` does).
+
+A leaf that succeeded without `--complete` is adopted only while the pull request still
+carries the head that leaf published, or an Orbit-audited clean base refresh of it. Any
+other head is listed as `publication_identity_changed` and left alone.
 
 The task must also wait in `review`, or have been blocked or requeued by that leaf's own
 delivery or final recovery.
@@ -207,8 +213,11 @@ for the reasons.
 
 ### Watch a delivery that did not merge
 
-Unlike a drain pass, Fix PR also hands back a delivery that succeeded without `--complete`
-and left its pull request in review, as a dashboard ship or `orbit run ship` does.
+Like a drain pass, Fix PR hands back a delivery that succeeded without `--complete`
+and left its pull request in review, as a dashboard ship or `orbit run ship` does. The
+difference is the head check: a drain pass adopts such a delivery only while the pull
+request still carries the leaf's published head or an Orbit-audited clean base refresh
+of it (else `publication_identity_changed`), whereas Fix PR takes the head as it is.
 
 Such a delivery's own run ends at once. So a detached `task_pr_watch_pipeline` watches the
 pull request's checks for up to an hour.

@@ -278,6 +278,6 @@ A refused start (`POST /api/tasks/<task>/auto-fix`) answers `409` with `code: "t
 | `claimed_execution` | The task is bound to another machine's run (a follower). |
 | `resource_throttled` | Host resource pressure holds new runs. |
 
-**`leaf_not_stopped` note:** Unlike a drain pass, Fix PR also hands back a delivery that succeeded without `--complete`, and so left its pull request in review (a dashboard ship or `orbit run ship`). It resumes at the completion step under the delivery's own `completion`.
+**`leaf_not_stopped` note:** Both a drain pass and Fix PR hand back a delivery that succeeded without `--complete`, and so left its pull request in review (a dashboard ship or `orbit run ship`). The difference is the head check: a drain pass adopts it only while the pull request still carries the leaf's published head or an Orbit-audited clean base refresh of it (else `publication_identity_changed`), whereas Fix PR takes the head as it is. It resumes at the completion step under the delivery's own `completion`.
 
 A session without the operator capability gets `403` `authorization_denied`, naming `auto_drain.auto_fix`. An unknown task gets `404`.
