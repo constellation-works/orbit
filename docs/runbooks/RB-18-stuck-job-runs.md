@@ -223,17 +223,7 @@ That deferred pass admits nothing and keeps the previous pass's waiting backlog 
 
 If SQLite also holds out the deferral or orphan-adoption diagnostic write, the worker warns and retries on the next iteration within the same drain window. The last durable diagnostic can be stale while writes are unavailable; an unsaved pass does not increment the durable counter.
 
-### Admission pass counters (`.pipeline_state.drain_pass_counters`)
-
-`.pipeline_state.drain_pass_counters` (the `Admission passes:` line) counts what limited every admission pass of a drain's lineage, local or pull, since `since`:
-
-- `passes`, and `outcomes` with exactly one per pass, the first that applies of `admitted`, `failed`, `held`, `throttle`, `no_candidate`, `ceiling_full`, `gap_fit_held`, and `deferred`.
-- `held_by_reason` and `throttle_by_resource` split those two.
-- `waiting_by_reason` counts the passes in which a reason kept at least one task waiting, so its entries overlap.
-
-The counters survive terminalization and resume. A pull pass whose window has closed only settles and is not counted.
-
-Its `admission_refusal` (the `Requests held:` line) says why the last pass requested no claim although the window was open:
+Its `admission_refusal` (`.pipeline_state.drain_last_pass.admission_refusal`, the `Requests held:` line) says why the last pass requested no claim although the window was open:
 
 | `admission_refusal` | Meaning |
 | --- | --- |
@@ -248,6 +238,16 @@ Its `admission_refusal` (the `Requests held:` line) says why the last pass reque
 | `before_pr_reviewer_unavailable` | Names review timing (before-PR or before-landing) and, for capacity backoff, when it lifts to resume requests. |
 
 For `owner_busy_backoff`, no claim is requested for 5 minutes from when the release ended, and `.crew_window.owner_busy_backoff` names `until`. A third such episode in the window suppresses the host with `.crew_window.host_suppressed_by_busy_owner` set, whose remedy is on the owner.
+
+### Admission pass counters (`.pipeline_state.drain_pass_counters`)
+
+`.pipeline_state.drain_pass_counters` (the `Admission passes:` line) counts what limited every admission pass of a drain's lineage, local or pull, since `since`:
+
+- `passes`, and `outcomes` with exactly one per pass, the first that applies of `admitted`, `failed`, `held`, `throttle`, `no_candidate`, `ceiling_full`, `gap_fit_held`, and `deferred`.
+- `held_by_reason` and `throttle_by_resource` split those two.
+- `waiting_by_reason` counts the passes in which a reason kept at least one task waiting, so its entries overlap.
+
+The counters survive terminalization and resume. A pull pass whose window has closed only settles and is not counted.
 
 ### Pull breaker, claimed leaves, refused settlements, and crew window
 
