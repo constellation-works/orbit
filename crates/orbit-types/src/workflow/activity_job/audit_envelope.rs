@@ -492,9 +492,9 @@ pub enum V2AuditEventKind {
     /// Pairs with `cli.invocation.finished` within the same step: an unpaired
     /// process event means the child had not exited when the trail was last
     /// written, and `pid` (guarded against PID reuse by `pid_start_time`) can be
-    /// probed for liveness. This is the only channel that sees ship-pipeline
-    /// `agent_implement` agents — the Worker-daemon run store behind
-    /// `agent_run_list` does not observe them.
+    /// probed for liveness. Ship-pipeline `agent_implement` agents run as
+    /// children of the pipeline worker; the paired process/finish events are
+    /// the supported liveness source for them.
     CliInvocationProcess {
         provider: String,
         pid: u32,
