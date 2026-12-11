@@ -46,7 +46,9 @@ impl Drop for SshStubCleanup {
 /// A read whose request this test wrote itself, so its socket can be found in
 /// the kernel's TCP table and the server's consumption of the request seen.
 struct RawRemoteAccessRead {
+    #[cfg(target_os = "linux")]
     client_port: u16,
+    #[cfg(target_os = "linux")]
     server_port: u16,
     reply: thread::JoinHandle<Value>,
 }
@@ -839,11 +841,13 @@ fn spawn_remote_access_read(origin: &str) -> thread::JoinHandle<Response> {
 
 fn spawn_raw_remote_access_read(origin: &str) -> RawRemoteAccessRead {
     let authority = origin.trim_start_matches("http://");
+    #[cfg(target_os = "linux")]
     let server_port: u16 = authority.rsplit(':').next().unwrap().parse().unwrap();
     let mut stream = TcpStream::connect(authority).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(20)))
         .unwrap();
+    #[cfg(target_os = "linux")]
     let client_port = stream.local_addr().unwrap().port();
     write!(
         stream,
@@ -859,7 +863,9 @@ fn spawn_raw_remote_access_read(origin: &str) -> RawRemoteAccessRead {
         serde_json::from_str(body).unwrap_or_else(|error| panic!("{error}: {body}"))
     });
     RawRemoteAccessRead {
+        #[cfg(target_os = "linux")]
         client_port,
+        #[cfg(target_os = "linux")]
         server_port,
         reply,
     }
