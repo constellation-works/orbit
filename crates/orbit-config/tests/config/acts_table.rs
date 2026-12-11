@@ -260,6 +260,83 @@ fn unrelated_crew_layering_succeeds_when_acts_council_is_set() {
 }
 
 #[test]
+fn council_preflight_layers_overwritten_unrelated_invalid_fields() {
+    let env = orbit_common::Env::capture();
+    for (global_fields, workspace_fields, invalid_field) in [
+        ("model = 7\n", "model = \"grok-4.7\"\n", "model"),
+        (
+            "model = \"grok-4.7\"\nkind = \"legacy\"\n",
+            "kind = \"agent\"\n",
+            "kind",
+        ),
+    ] {
+        let (global, workspace) = write_layers(
+            &format!(
+                "[workflow]\ndefault_crew = \"sol\"\n\n\
+                 [crews.sol]\nprovider = \"codex\"\nmodel = \"gpt-5.5\"\n\n\
+                 [crews.fast]\nprovider = \"grok\"\nmodel = \"grok-4.7\"\n\n\
+                 [crews.patch]\nprovider = \"grok\"\n{global_fields}\n\
+                 [acts]\ncouncil = [\"fast@xhigh\"]\n"
+            ),
+            &format!("[crews.patch]\n{workspace_fields}"),
+        );
+        let layered =
+            ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+                .expect("workspace overrides invalid unrelated global field");
+        assert_eq!(layered.crews["patch"].assignment.model, "grok-4.7");
+        assert_eq!(layered.snapshot.acts().council, ["fast@xhigh"]);
+        ConfigStore::open(
+            &env,
+            ConfigScope::Workspace,
+            workspace.path().join("config.toml"),
+        )
+        .expect("open workspace store")
+        .validate_workspace_with_global(global.path())
+        .expect("staged workspace overrides invalid unrelated global field");
+        let error = ResolvedConfig::load(&env, &ConfigRoots::global_only(global.path()))
+            .expect_err("standalone global config remains invalid")
+            .to_string();
+        assert!(error.contains(invalid_field), "{error}");
+    }
+}
+
+#[test]
+fn council_preflight_rejects_invalid_selected_global_fields_despite_workspace_overrides() {
+    let env = orbit_common::Env::capture();
+    for (global_fields, workspace_fields, invalid_field) in [
+        ("model = 7\n", "model = \"grok-4.7\"\n", "model"),
+        (
+            "model = \"grok-4.7\"\nkind = \"legacy\"\n",
+            "kind = \"agent\"\n",
+            "kind",
+        ),
+    ] {
+        let (global, workspace) = write_layers(
+            &format!(
+                "[workflow]\ndefault_crew = \"fast\"\n\n\
+                 [crews.fast]\nprovider = \"grok\"\n{global_fields}\n\
+                 [acts]\ncouncil = [\"fast\"]\n"
+            ),
+            &format!("[crews.fast]\n{workspace_fields}"),
+        );
+        let error = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+            .expect_err("invalid global council member must be refused")
+            .to_string();
+        assert!(error.contains(invalid_field), "{error}");
+        let error = ConfigStore::open(
+            &env,
+            ConfigScope::Workspace,
+            workspace.path().join("config.toml"),
+        )
+        .expect("open workspace store")
+        .validate_workspace_with_global(global.path())
+        .expect_err("staged validation must refuse invalid global council member")
+        .to_string();
+        assert!(error.contains(invalid_field), "{error}");
+    }
+}
+
+#[test]
 fn council_ignores_workspace_completion_and_uses_global_definition_with_partial_unrelated_crews() {
     let env = orbit_common::Env::capture();
 
