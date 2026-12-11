@@ -41,9 +41,11 @@ impl PullPass<'_> {
     /// owner's idle answer adds its waiting reasons when the pass is recorded.
     ///
     /// The forecast is judged before a slot is allocated, so a pass with a
-    /// full ceiling and no forecast room counts as `gap_fit_held`, and one
-    /// whose ceiling is full never asks the owner, so it cannot tell whether
-    /// the backlog had a candidate.
+    /// full local ceiling and no forecast room counts as `gap_fit_held`. A
+    /// full local ceiling blocks allocating a fresh pull request, so such a
+    /// pass sends none. A pass that admits still probes the owner for the ship
+    /// contract and reconciles existing requests before it checks the ceiling,
+    /// so only an idle answer to a reconciled request can record `no_candidate`.
     pub(super) fn observe(&self) -> DrainPassObservation {
         let mut observation = DrainPassObservation::default();
         let refusal = self.refusal.map(refusal_code);
