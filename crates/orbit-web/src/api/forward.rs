@@ -697,7 +697,8 @@ async fn send_forwarded(
                     message: format!(
                         "refusing to forward a write to host '{}': its dashboard advertises no \
                          private forward socket (start it with `orbit web serve --operator` on a \
-                         current build)",
+                         current build; if it is already running as an operator, check its logs for a \
+                         private socket path error and restart it with a shorter HOME)",
                         target.name
                     ),
                 });

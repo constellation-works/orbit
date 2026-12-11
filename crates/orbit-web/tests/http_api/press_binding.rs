@@ -744,3 +744,112 @@ fn enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one() {
         },
     );
 }
+
+#[test]
+fn long_home_refuses_private_forwarding_with_actionable_error() {
+    isolated(
+        "press_binding::long_home_refuses_private_forwarding_with_actionable_error",
+        || {
+            // Build homes whose final socket addresses straddle this OS's actual limit.
+            // SAFETY: zero is a valid empty Unix address buffer.
+            let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+            let capacity = address.sun_path.len();
+            let home_for = |fixture: &Fixture, socket_len: usize| {
+                let root = fixture.path("");
+                let suffix_len = "/.orbit/run/fw-00000000/s".len();
+                let prefix_len = root.join("x").to_str().unwrap().len() - 1;
+                let padding = socket_len - suffix_len - prefix_len;
+                let home = root.join("x".repeat(padding));
+                fs::create_dir_all(&home).unwrap();
+                home
+            };
+            let short = Fixture::host("short", "SH");
+            let short_home = home_for(&short, capacity - 1);
+            let short_server = short.server_with_envs(true, &[("HOME", short_home.as_os_str())]);
+            assert!(advertised_write_socket(&short_server).exists());
+
+            let remote = Fixture::host("remote", "RE");
+            let remote_home = home_for(&remote, capacity);
+            let remote_server = remote.server_with_envs(
+                true,
+                &[
+                    ("HOME", remote_home.as_os_str()),
+                    ("ORBIT_HTTP_CAPTURE_WARNINGS", std::ffi::OsStr::new("1")),
+                ],
+            );
+            let identity: serde_json::Value =
+                remote_server.get("/api/hosts?probe=false").json().unwrap();
+            assert!(
+                identity["hosts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["local"] == true)
+                    .unwrap()
+                    .get("write_socket")
+                    .is_none_or(serde_json::Value::is_null)
+            );
+            let log = remote_server.output();
+            assert!(
+                log.contains("socket path is too long") && log.contains("shorter"),
+                "{log}"
+            );
+
+            let sender = Fixture::new();
+            let sender_home = home_for(&sender, capacity);
+            write_hosts(
+                &sender,
+                &[
+                    ("short", &short.machine_id(), "short-ssh", "SH"),
+                    ("remote", &remote.machine_id(), "remote-ssh", "RE"),
+                ],
+            );
+            let stub = StubSsh::new(json!({
+                "short-ssh": {"attach": port(&short_server), "spawn": null},
+                "remote-ssh": {"attach": port(&remote_server), "spawn": null},
+            }));
+            let server = sender.server_with_path_envs(
+                true,
+                stub.bin(),
+                &[("HOME", sender_home.as_os_str())],
+            );
+            for host in ["short", "remote"] {
+                let path = format!("/api/on/{host}/tasks?workspace=ws_http_fixture");
+                assert!(server.get(&path).status().is_success());
+                let response = server.send(
+                    "POST",
+                    &path,
+                    json!({
+                        "title": "refused",
+                        "description": "must stay private",
+                        "acceptance_criteria": ["no TCP write"],
+                        "complexity": "low",
+                    }),
+                );
+                let body: serde_json::Value = response.json().unwrap();
+                let message = body["error"].as_str().unwrap();
+                assert!(
+                    message.contains("shorter") && message.contains("HOME"),
+                    "{body}"
+                );
+            }
+            assert!(!stub.calls().iter().any(|call| {
+                call["argv"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|arg| arg.as_str().is_some_and(|arg| arg.contains("/.orbit/run/")))
+            }));
+            assert!(
+                orbit_core::app::task::list_tasks(short.runtime.stored())
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(
+                orbit_core::app::task::list_tasks(remote.runtime.stored())
+                    .unwrap()
+                    .is_empty()
+            );
+        },
+    );
+}

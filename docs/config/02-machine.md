@@ -527,6 +527,8 @@ task_prefix = "BOX"
 
 Orbit also writes two fields itself: `host_os`, the remote's operating system read at registration, and `offline`, an operator's offline mark.
 
+Private dashboard write forwarding uses Unix sockets under `~/.orbit/run`. If the home path makes the socket address exceed the host's Unix socket limit, the operator dashboard logs an error and continues serving reads, but cannot accept forwarded writes. A sender with the same problem refuses forwarded writes with an error. Restart the affected dashboard with `HOME` set to a shorter absolute path containing its Orbit state; ensure the state and its owner-only protections are preserved. Forwarded writes never fall back to TCP.
+
 ### What makes the file fail to load
 
 Each entry must be unique:
