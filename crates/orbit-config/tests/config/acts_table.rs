@@ -542,3 +542,60 @@ fn a_workspace_default_crew_naming_a_human_crew_keeps_the_workspace_diagnosis() 
         "{error}"
     );
 }
+
+#[test]
+fn a_global_human_crew_named_for_a_builtin_crew_is_refused_with_workspace_agent_crews() {
+    let env = orbit_common::Env::capture();
+    let local = format!("[workflow]\ndefault_crew = \"local\"\n\n{WORKSPACE_CREW}");
+    let overlay = "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nkind = \"agent\"\n\
+                   provider = \"claude\"\nmodel = \"claude-opus-5-5\"\n";
+    for (human_crew, extra_acts, workspace) in [
+        ("sol", "", local.as_str()),
+        ("opus", "", local.as_str()),
+        ("sol", "", overlay),
+        ("sol", "machine_approval = \"on\"\n", local.as_str()),
+    ] {
+        let (global, workspace) = write_layers(
+            &format!(
+                "[crews.{human_crew}]\nkind = \"human\"\n\n[acts]\ncouncil = [\"{human_crew}\"]\n"
+            ),
+            &workspace,
+        );
+        let host = ResolvedConfig::load(&env, &ConfigRoots::global_only(global.path()))
+            .expect_err("the host load refuses the colliding human crew")
+            .to_string();
+        assert!(host.contains("is also a built-in agent crew"), "{host}");
+        let layered =
+            ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+                .expect_err("the layered load refuses what the host load refuses")
+                .to_string();
+        assert_eq!(layered, host);
+        let staged = ConfigStore::open(
+            &env,
+            ConfigScope::Workspace,
+            workspace.path().join("config.toml"),
+        )
+        .expect("open workspace store")
+        .validate_workspace_with_global(global.path())
+        .expect_err("staged validation refuses what the host load refuses")
+        .to_string();
+        assert_eq!(staged, host);
+    }
+}
+
+#[test]
+fn a_non_colliding_global_human_crew_keeps_builtin_council_crews_in_staged_validation() {
+    let env = orbit_common::Env::capture();
+    let (global, workspace) = write_layers(
+        "[crews.dk]\nkind = \"human\"\n\n[acts]\ncouncil = [\"sol\"]\n",
+        &format!("[workflow]\ndefault_crew = \"local\"\n\n{WORKSPACE_CREW}"),
+    );
+    ConfigStore::open(
+        &env,
+        ConfigScope::Workspace,
+        workspace.path().join("config.toml"),
+    )
+    .expect("open workspace store")
+    .validate_workspace_with_global(global.path())
+    .expect("a human crew sharing no built-in name keeps the built-in council crews");
+}
