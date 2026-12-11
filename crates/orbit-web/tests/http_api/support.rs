@@ -66,6 +66,10 @@ impl Server {
             .collect()
     }
 
+    pub(super) fn output(&self) -> String {
+        fs::read_to_string(self.log.path()).unwrap()
+    }
+
     pub(super) fn pid(&self) -> u32 {
         self.process.0.id()
     }
@@ -740,7 +744,12 @@ fn spawn_server_from(
                 .is_ok_and(|response| response.status().is_success())
         {
             if operator {
-                server.press_token = Some(enrol(&server, root));
+                let home = env
+                    .iter()
+                    .rev()
+                    .find(|(key, _)| *key == "HOME")
+                    .map_or(root, |(_, value)| Path::new(value));
+                server.press_token = Some(enrol(&server, home));
             }
             return server;
         }
@@ -869,7 +878,11 @@ pub(super) fn serve_fixture() {
         std::env::var_os("ORBIT_HTTP_PAGE_CALL_TRACE")
             .map(|path| (path, &["orbit.web.plugin_page"][..]))
     });
-    if let Some((path, targets)) = trace {
+    if std::env::var_os("ORBIT_HTTP_CAPTURE_WARNINGS").is_some() {
+        tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .init();
+    } else if let Some((path, targets)) = trace {
         // Count task-store operations (with the codebase scan's per-task
         // computes and landed diffs) or stale-run scans across blocking threads.
         tracing_subscriber::registry()

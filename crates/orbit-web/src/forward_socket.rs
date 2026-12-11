@@ -5,6 +5,7 @@ use orbit_common::fs::io::create_private_dir;
 use orbit_common::security::token::random_hex;
 use orbit_common::{Env, OrbitError};
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ use crate::press_binding::{prepare_dir, press_dir};
 const RUN_SUBPATH: &str = "/.orbit/run/";
 
 /// Compact per-socket directory prefix inside `~/.orbit/run`, keeping
-/// `<home>/.orbit/run/fw-<8 hex>/s` within macOS and Linux `SUN_LEN` bounds.
+/// `<home>/.orbit/run/fw-<8 hex>/s` compact.
 const SOCKET_SUBDIR_PREFIX: &str = "fw-";
 
 /// Random bytes (rendered as 8 lowercase hex digits) per socket directory.
@@ -34,6 +35,13 @@ pub(crate) struct PrivateSocketDirectory(PathBuf);
 impl PrivateSocketDirectory {
     fn create(env: &Env) -> Result<Self, OrbitError> {
         let run = press_dir(env)?;
+        let candidate = run
+            .join(format!(
+                "{SOCKET_SUBDIR_PREFIX}{}",
+                "0".repeat(SOCKET_ID_BYTES * 2)
+            ))
+            .join(SOCKET_FILE_NAME);
+        check_socket_length(&candidate)?;
         prepare_dir(&run)?;
         let mut last_error = None;
         for _ in 0..8 {
@@ -108,6 +116,21 @@ impl Drop for WriteTunnel {
         // shutdown. Tokio reaps dropped children on its process driver.
         let _ = self.ssh.start_kill();
     }
+}
+
+// A pathname socket needs a trailing NUL in the platform's sun_path buffer.
+fn check_socket_length(path: &Path) -> Result<(), OrbitError> {
+    // SAFETY: an all-zero sockaddr_un is a valid uninitialized address buffer.
+    let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    let capacity = address.sun_path.len();
+    let length = path.as_os_str().as_bytes().len();
+    if length >= capacity {
+        return Err(OrbitError::InvalidInput(format!(
+            "private dashboard forward socket path is too long ({length} bytes; maximum {}); restart the dashboard with HOME set to a shorter absolute path containing its Orbit state",
+            capacity - 1
+        )));
+    }
+    Ok(())
 }
 
 pub(crate) fn bind(
