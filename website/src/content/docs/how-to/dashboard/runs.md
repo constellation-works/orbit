@@ -40,12 +40,18 @@ landing** switch is on and locked. It is refused when no reviewer crew is
 configured and for local-only delivery.
 
 **Mark shipped tasks done** grants completion authority; it does not make every
-shipped task `done`. A landed task with an active completion hold stays in
-`review`. Two sources set a hold: the implementer reported an acceptance
-criterion unmet or partly met and the pipeline did not confirm it, or a
-[`completion.hold`](/reference/config/) rule matches the change, which leaves
-its pull request open and unmerged. Decide a held task from **Tasks**, as for
-any task in `review`.
+shipped task `done`. An authorized run can still leave the task in `review`
+when completion is held. Two sources keep a shipped task in `review`: a
+matching [`completion.hold`](/reference/config/) rule holds it before anything
+lands, or the implementer reported an acceptance criterion unmet or partly met
+and the pipeline did not confirm it, which keeps it in `review` after its
+change has landed, with the reason recorded.
+
+A matching hold leaves each delivery route as a run without `--complete`
+leaves it: on a pull-request delivery the pull request stays open and ready;
+on a local delivery the candidate stays on its branch, unmerged and unpushed;
+on a no-diff delivery there is nothing to merge and the task simply stays in
+`review`. Decide a held task from **Tasks**, as for any task in `review`.
 
 **Mark shipped tasks done**, **Approve qualifying proposals**, **Auto-fix PR
 blockers**, and **Stop** need an [operator session](/how-to/dashboard/access/#authorization). Without
