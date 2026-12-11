@@ -235,9 +235,12 @@ that metric; the verdict is still read on the primary metric and the
 guardrails.
 
 Per arm and per segment you get `n`, the mean and median with 95% intervals,
-the number of outcomes still open, and the crew mix. Each treatment's
-difference from control is adjusted for complexity, so an arm that drew harder
-tasks is compared on like work.
+the number of outcomes still open, and the crew mix. For mean and rate
+metrics, each treatment's difference from control is post-stratified by
+complexity, so an arm that drew harder tasks is compared on like work. Ratio
+(per-line) metrics (`cost_per_line`, `lead_time_per_line`) instead compare
+the pooled per-arm ratios across all included task pairs, ignoring complexity
+weights.
 
 Some tasks are left out of every estimate and counted separately:
 
@@ -247,8 +250,11 @@ Some tasks are left out of every estimate and counted separately:
 | `interactive_excluded` | Tasks worked in an interactive session. Only a job applies an overlay, so these were never treated. |
 
 Surface-conflict exclusions are counted too. A complexity level that only one
-side has values in is left out of the overall difference and named in
-`cells_dropped`.
+side has values in is left out of the mean and rate overall difference and
+named in `cells_dropped`. The ratio (per-line) overall difference still covers
+all included task pairs even when no complexity cell is shared; single-arm
+cells are still named in `cells_dropped` and have no per-complexity interval
+without two included pairs on each side of that cell.
 
 ### The verdict
 
