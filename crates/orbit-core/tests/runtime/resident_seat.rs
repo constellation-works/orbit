@@ -1547,6 +1547,64 @@ fn seat_pause_and_resume_keep_the_live_mandate_consistent() {
     assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
 }
 
+fn read_only_seat_recovery_and_control() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RestorePermissions(PathBuf, std::fs::Permissions);
+        impl Drop for RestorePermissions {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, self.1.clone());
+            }
+        }
+
+        let (_temp, runtime) = keeper_shift_fixture();
+        let task_id = open_shift(&runtime);
+        let state = runtime.shared_root().join("state");
+        let lock = state.join(".resident-seats.json.lock");
+        std::fs::remove_file(&lock).unwrap();
+        let original = std::fs::metadata(&state).unwrap().permissions();
+        let guard = RestorePermissions(state.clone(), original);
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(std::fs::write(state.join("permission-probe"), "").is_err());
+
+        let shown = resident::show_resident_mandate(&runtime, &task_id).unwrap();
+        assert_eq!(shown["state"], "active");
+        let cards = resident::list_resident_mandate_cards(&runtime, true).unwrap();
+        assert!(cards.iter().any(|card| card["task_id"] == task_id));
+        assert!(!lock.exists());
+        assert!(seat_control(&runtime, "pause").is_err());
+        assert!(!lock.exists());
+        drop(guard);
+
+        // A committed but unapplied pause must not be exposed as active.
+        strand_seat_control(&runtime, "pause");
+        std::fs::remove_file(&lock).unwrap();
+        let original = std::fs::metadata(&state).unwrap().permissions();
+        let guard = RestorePermissions(state.clone(), original);
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o555)).unwrap();
+        for error in [
+            resident::show_resident_mandate(&runtime, &task_id).unwrap_err(),
+            resident::list_resident_mandate_cards(&runtime, true).unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, orbit_common::OrbitError::StorageAccessDenied { .. }),
+                "{error:?}"
+            );
+        }
+        assert!(seat_control_decision_exists(&runtime));
+        assert!(!lock.exists());
+        drop(guard);
+
+        let shown = resident::show_resident_mandate(&runtime, &task_id).unwrap();
+        assert_eq!(shown["state"], "paused");
+        assert!(persisted_seat_paused(&runtime));
+        assert!(!seat_control_decision_exists(&runtime));
+        assert!(lock.exists(), "recovery must take the seat lock");
+    }
+}
+
 /// Failing `resident-seats.json` after the mandate stage must not leave a
 /// readable split. Pause completes on retry. Resume stays paused for a due
 /// cycle until a read finishes the same decision once.
@@ -2048,6 +2106,7 @@ crate::scenario_table!(
     interrupted_opening_survives_a_deadline_narrowing,
     narrowed_hand_opened_mandate_is_not_a_keeper_opening,
     seat_pause_and_resume_keep_the_live_mandate_consistent,
+    read_only_seat_recovery_and_control,
     failed_seat_publication_keeps_seat_and_mandate_together,
     superseded_seat_decisions_do_not_block_recovery,
     same_action_retry_after_direct_controls_applies_fresh_action,
