@@ -49,12 +49,8 @@ impl Forge {
                     },
                     head_sha: f.head.clone(),
                     conflicting: false,
-                    failed_required_checks: vec![],
-                    pending_required_checks: vec![],
                     passed_required_checks: vec!["Check".into()],
-                    inconclusive_required_checks: Vec::new(),
-                    unreported_required_checks: Vec::new(),
-                    requires_status_checks: None,
+                    ..PullRequestBlockers::default()
                 },
                 base_branch: "main".into(),
                 draft: false,

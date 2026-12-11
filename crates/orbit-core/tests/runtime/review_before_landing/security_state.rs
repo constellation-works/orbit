@@ -40,12 +40,9 @@ impl TaskPrForge for SecurityReviewForge {
             pull: self.pull.clone(),
             head_sha: self.head.clone(),
             conflicting: false,
-            failed_required_checks: Vec::new(),
-            pending_required_checks: Vec::new(),
             passed_required_checks: vec!["fixture check".into()],
-            inconclusive_required_checks: Vec::new(),
-            unreported_required_checks: Vec::new(),
             requires_status_checks: Some(true),
+            ..PullRequestBlockers::default()
         }))
     }
 

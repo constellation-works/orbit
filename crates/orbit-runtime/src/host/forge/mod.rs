@@ -41,7 +41,7 @@ pub(super) const FORGE_QUOTA_CALLER: orbit_tools::github_quota::GithubCaller =
     orbit_tools::github_quota::GithubCaller::Delivery;
 
 /// One open pull request as the closure policy matches it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ForgePullRequest {
     /// Provider PR number.
     pub number: u64,
@@ -80,7 +80,7 @@ pub struct LeasePullRequest {
 
 /// What holds an open pull request back from merging, as an out-of-run
 /// auto-fix repair reads it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestBlockers {
     /// The fields an Orbit pull request is matched by.
     pub pull: ForgePullRequest,

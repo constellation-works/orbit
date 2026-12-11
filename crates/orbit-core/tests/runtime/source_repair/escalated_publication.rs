@@ -97,12 +97,9 @@ pub(super) fn green_forge(f: &mut Fixture) -> ChecksForge {
         },
         head_sha: f.head.clone(),
         conflicting: false,
-        failed_required_checks: Vec::new(),
-        pending_required_checks: Vec::new(),
         passed_required_checks: vec!["Check".into(), "Test".into()],
-        inconclusive_required_checks: Vec::new(),
-        unreported_required_checks: Vec::new(),
         requires_status_checks: Some(true),
+        ..PullRequestBlockers::default()
     })));
     f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     forge
