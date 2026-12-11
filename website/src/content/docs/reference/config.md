@@ -320,7 +320,7 @@ seeding is in
 | `acts.orbit` | string · **Default:** `"single"`<br>Global config only. Council approval an `orbit` act needs while `acts.machine_approval` is `shadow` or `on`: `single`, `quorum` or `all`. |
 | `acts.script` | string · **Default:** `"single"`<br>Global config only. The same for a `script` act. |
 | `acts.free_form` | string · **Default:** `"all"`<br>Global config only. The same for a `free_form` act. |
-| `acts.council` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Crews whose runs approve acts, one member per crew, each defined in the global config. |
+| `acts.council` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Crews whose runs approve acts, one member per crew. Each is admitted by the host-global crew registry: the global config's agent crews, or the built-in crews when the global config has no `[crews]` table or only human crews. Admission is not dispatch: the workspace holding the request must still have each crew enabled, or the council is not seated. |
 | `acts.council_runs` | string · **Default:** `"sandbox"`<br>Global config only. What a council-approved `free_form` act runs with: the script sandbox at `[acts.council_ceiling]`, or `host`, unconfined. |
 | `acts.council_ceiling.write_roots` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Absolute directories a council-approved `free_form` act may write in the script sandbox. |
 | `acts.council_ceiling.network` | string · **Default:** `"none"`<br>Global config only. Network it may reach there: `none`, `https` or `any`. |
