@@ -109,7 +109,9 @@ is refused and the task stays blocked. The bound has no configuration key.
 
 Before it escalates, final recovery runs bounded mechanical steps: resume the run, rerun
 CI, requeue. A deterministic recheck settles a block whose pull request merged outside
-Orbit, whose base check went green, or whose infrastructure cleared.
+Orbit, whose base check went green, or whose infrastructure cleared. It also archives a
+blocked delivery-automation attempt superseded by a scheduled or minted retry, or by a
+settled coverage receipt.
 
 What remains waits in `blocked` behind a decision card. The card has a summary, two or
 three options with consequences, and a recommendation. An operator answers it. The answer
