@@ -399,3 +399,221 @@ fn replica_delivery_stale_base_stays_silent_on_candidate_read() {
         "{merged}"
     );
 }
+
+#[test]
+fn federated_read_with_stale_selector_via_registry_preserves_available_workspace() {
+    if crate::isolated_test::run_in_child(
+        "attention_replica::federated_read_with_stale_selector_via_registry_preserves_available_workspace",
+    ) {
+        return;
+    }
+    use chrono::Utc;
+    use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
+    use orbit_common::OrbitError;
+    use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
+    use orbit_mcp::McpHost;
+    use orbit_mcp::federated::{
+        Destination, DestinationProbe, DestinationSnapshot, FederatedMcpHost, RoutedSession,
+    };
+    use orbit_registry::workspace_registry::{
+        register_checkout, register_workspace, registry_path_for, save_registry_to,
+    };
+    use orbit_types::task::TaskStatus;
+    use orbit_types::workspace::{
+        Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry, WorkspaceStatus,
+    };
+    use std::sync::Arc;
+
+    struct LiveRoute {
+        core: Arc<orbit_core::Core>,
+        snapshot: DestinationSnapshot,
+    }
+    #[derive(Clone)]
+    struct LiveProbe {
+        core: Arc<orbit_core::Core>,
+        snapshot: DestinationSnapshot,
+    }
+    impl DestinationProbe for LiveProbe {
+        fn probe(&self, _: &Destination) -> Result<DestinationSnapshot, OrbitError> {
+            Ok(self.snapshot.clone())
+        }
+        fn open_route(&self, _: &Destination) -> Result<Box<dyn RoutedSession>, OrbitError> {
+            Ok(Box::new(LiveRoute {
+                core: Arc::clone(&self.core),
+                snapshot: self.snapshot.clone(),
+            }))
+        }
+    }
+    impl RoutedSession for LiveRoute {
+        fn snapshot(&mut self) -> Result<DestinationSnapshot, OrbitError> {
+            Ok(self.snapshot.clone())
+        }
+        fn advertised_tools(&mut self) -> Result<Vec<String>, OrbitError> {
+            Ok(vec!["orbit_attention".into()])
+        }
+        fn supports_tool_argument(&mut self, name: &str, arg: &str) -> Result<bool, OrbitError> {
+            Ok(name == "orbit.attention" && arg == "candidate_read")
+        }
+        fn call_tool(
+            &mut self,
+            name: &str,
+            arguments: Value,
+            session_context: ToolSessionContext,
+        ) -> Result<Value, OrbitError> {
+            orbit_core::app::tool::exec(
+                &self.core,
+                orbit_core::app::tool::Command::Run {
+                    name: name.to_string(),
+                    input: arguments,
+                    agent: None,
+                    model: None,
+                    entry_point: ToolEntryPoint::Mcp,
+                    session: session_context,
+                },
+            )?
+            .into_value()
+        }
+    }
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let alpha_repo = root.path().join("alpha");
+    let beta_repo = root.path().join("beta");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(alpha_repo.join(".orbit")).unwrap();
+    std::fs::create_dir_all(beta_repo.join(".orbit")).unwrap();
+    std::fs::write(
+        global.join("config.toml"),
+        "[machine]\nid = \"hm_owner\"\nname = \"owner\"\ntask_prefix = \"ORB\"\n",
+    )
+    .unwrap();
+    std::fs::write(alpha_repo.join(".orbit/config.toml"), CONFIG).unwrap();
+    std::fs::write(beta_repo.join(".orbit/config.toml"), CONFIG).unwrap();
+
+    let alpha_rt =
+        orbit_core::composition::from_roots(&global, &alpha_repo.join(".orbit")).unwrap();
+    let beta_rt = orbit_core::composition::from_roots(&global, &beta_repo.join(".orbit")).unwrap();
+    let proposal = task::add_task(
+        &alpha_rt,
+        TaskAddParams {
+            title: "Alpha warning".into(),
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    task::update_task_as_human(
+        &alpha_rt,
+        &proposal.id,
+        TaskUpdateParams {
+            comment: Some(format!(
+                "operation_id={}\n{}",
+                "a".repeat(64),
+                json!({"assessment": {"contract_conflicts": [{
+                    "criterion": 1, "evidence": "Conflicting requirement"
+                }]}}),
+            )),
+            ..Default::default()
+        },
+        "task-pilot".into(),
+    )
+    .unwrap();
+
+    let now = Utc::now();
+    let ws_alpha = Workspace {
+        id: alpha_rt.workspace_id().unwrap(),
+        name: "alpha".into(),
+        retired_names: Vec::new(),
+        owner_machine_id: Some("hm_owner".into()),
+        git_remote: None,
+        ship_mode: None,
+        base_branch: "main".into(),
+        status: WorkspaceStatus::Active,
+        created_at: now,
+        updated_at: now,
+    };
+    let ws_beta = Workspace {
+        id: beta_rt.workspace_id().unwrap(),
+        name: "beta".into(),
+        retired_names: Vec::new(),
+        owner_machine_id: Some("hm_owner".into()),
+        git_remote: None,
+        ship_mode: None,
+        base_branch: "main".into(),
+        status: WorkspaceStatus::Active,
+        created_at: now,
+        updated_at: now,
+    };
+    let checkout_alpha = WorkspaceCheckout {
+        workspace_id: ws_alpha.id.clone(),
+        repo_root: alpha_repo.clone(),
+        orbit_dir: alpha_repo.join(".orbit"),
+        role: Some(WorkspaceCheckoutRole::Owner),
+        owner_machine_id: None,
+        path_overrides: Vec::new(),
+    };
+    let checkout_beta = WorkspaceCheckout {
+        workspace_id: ws_beta.id.clone(),
+        repo_root: beta_repo.clone(),
+        orbit_dir: beta_repo.join(".orbit"),
+        role: Some(WorkspaceCheckoutRole::Owner),
+        owner_machine_id: None,
+        path_overrides: Vec::new(),
+    };
+
+    // Register only alpha in workspaces.json after discovery listed both,
+    // simulating beta being retired between discovery and the candidate read.
+    let mut registry = WorkspaceRegistry::default();
+    register_workspace(&mut registry, ws_alpha.clone()).unwrap();
+    register_checkout(&mut registry, checkout_alpha.clone()).unwrap();
+    save_registry_to(&registry, &registry_path_for(&global)).unwrap();
+
+    let core = RegisteredRuntimeFactory::open_registered_checkout_observational_core(
+        &global,
+        &ws_alpha,
+        &checkout_alpha,
+    )
+    .unwrap();
+    let core = Arc::new(core);
+    let _ = checkout_beta;
+
+    for listed in [
+        vec![ws_alpha.clone(), ws_beta.clone()],
+        vec![ws_beta.clone(), ws_alpha.clone()],
+    ] {
+        let snapshot = DestinationSnapshot {
+            machine_id: "hm_owner".into(),
+            workspaces: listed,
+            ..Default::default()
+        };
+        let mux = FederatedMcpHost::new(
+            vec![Destination::local("hm_owner", "owner")],
+            Arc::new(LiveProbe {
+                core: Arc::clone(&core),
+                snapshot,
+            }),
+        );
+        let merged = mux
+            .call_tool(
+                "orbit_attention",
+                json!({"all": true, "kind": "pilot_warning"}),
+                session(McpCapability::Operator),
+            )
+            .unwrap();
+        let items = merged["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{merged}");
+        assert_eq!(items[0]["refs"]["task_id"], proposal.id, "{merged}");
+        assert_eq!(
+            items[0]["workspace"]["id"], ws_alpha.id,
+            "available workspace warning must survive stale sibling: {merged}"
+        );
+        let degraded = merged["degraded"].as_array().unwrap();
+        assert!(
+            degraded.iter().any(|entry| {
+                entry["scope"] == format!("workspace:{}", ws_beta.id)
+                    && entry["code"] == "source_unavailable"
+            }),
+            "retired sibling must be diagnosed as source_unavailable: {merged}"
+        );
+    }
+}

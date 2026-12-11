@@ -866,7 +866,28 @@ impl ServerMcpHost {
         } else {
             context.workspace_id = None;
             context.workspace = None;
-            if let Some(selector) = selectors.first() {
+            let candidate_read = input.get("candidate_read") == Some(&Value::Bool(true))
+                && context.mcp_client_name.as_deref()
+                    == Some(orbit_common::governance::attention::ATTENTION_AGGREGATOR_CLIENT);
+            if candidate_read && !selectors.is_empty() {
+                if let Some(selected) = selectors.iter().find_map(|selector| {
+                    RegisteredRuntimeFactory::resolve_workspace_selector(
+                        &self.global_root,
+                        selector,
+                    )
+                    .ok()
+                }) {
+                    if let Some(warning) = selected.forward_warning() {
+                        forward_warnings.push(warning);
+                    }
+                    selected
+                } else {
+                    self.local_aggregate_selection(
+                        "orbit.attention",
+                        federated::McpToolClass::Unclassified,
+                    )?
+                }
+            } else if let Some(selector) = selectors.first() {
                 let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
                     &self.global_root,
                     selector,

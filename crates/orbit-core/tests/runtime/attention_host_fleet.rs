@@ -13,8 +13,8 @@ use orbit_types::task::TaskStatus;
 use orbit_types::tool::{AttentionHealthCheck, McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const CONFIG: &str =
@@ -26,12 +26,19 @@ const FLEET: usize = 16;
 /// What one workspace's attention read cost on that host, measured live.
 const MEASURED_READ_COST: Duration = Duration::from_secs(3);
 
+struct StalledWorkspace {
+    selector: String,
+    gate: Arc<(Mutex<bool>, Condvar)>,
+}
+
 /// A host's registered workspaces, each opening onto the fixture's store and
 /// charging the measured read cost while `cost_ms` is set.
 struct HostFleet {
     targets: Vec<FederatedWorkspaceTarget>,
     runtime: OrbitRuntime,
     cost_ms: AtomicU64,
+    stalled: Option<StalledWorkspace>,
+    fail_selector: Option<String>,
 }
 
 impl WorkspaceCatalog for HostFleet {
@@ -51,21 +58,37 @@ impl WorkspaceCatalog for HostFleet {
         &self,
         scope: &WorkspaceScope,
     ) -> Result<Vec<FederatedWorkspaceTarget>, OrbitError> {
-        Ok(match scope {
-            WorkspaceScope::Selectors(selectors) => self
-                .targets
-                .iter()
-                .filter(|target| selectors.contains(&target.workspace_id))
-                .cloned()
-                .collect(),
-            _ => self.targets.clone(),
-        })
+        match scope {
+            WorkspaceScope::Selectors(selectors) => {
+                if let Some(missing) = &self.fail_selector
+                    && selectors.iter().any(|selector| selector == missing)
+                {
+                    return Err(OrbitError::unknown_workspace_selector(missing));
+                }
+                Ok(self
+                    .targets
+                    .iter()
+                    .filter(|target| selectors.contains(&target.workspace_id))
+                    .cloned()
+                    .collect())
+            }
+            _ => Ok(self.targets.clone()),
+        }
     }
 
     fn open(
         &self,
-        _target: &FederatedWorkspaceTarget,
+        target: &FederatedWorkspaceTarget,
     ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
+        if let Some(stalled) = &self.stalled
+            && target.workspace_id == stalled.selector
+        {
+            let (lock, cvar) = &*stalled.gate;
+            let mut released = lock.lock().unwrap();
+            while !*released {
+                released = cvar.wait(released).unwrap();
+            }
+        }
         std::thread::sleep(Duration::from_millis(self.cost_ms.load(Ordering::Relaxed)));
         Ok(orbit_core::runtime::into_kernel(self.runtime.clone()))
     }
@@ -149,6 +172,8 @@ fn a_host_fleet_reads_within_the_budget_and_matches_each_workspace_alone() {
             .collect(),
         runtime: home.clone(),
         cost_ms: AtomicU64::new(MEASURED_READ_COST.as_millis() as u64),
+        stalled: None,
+        fail_selector: None,
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog.clone());
 
@@ -182,5 +207,184 @@ fn a_host_fleet_reads_within_the_budget_and_matches_each_workspace_alone() {
         items(&fleet),
         alone,
         "the fleet read returns what each workspace returns alone"
+    );
+}
+
+fn setup_flagged_home() -> (tempfile::TempDir, OrbitRuntime) {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let orbit = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&orbit).unwrap();
+    std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
+    let home = orbit_core::composition::from_roots(&global, &orbit).unwrap();
+    let proposal = task::add_task(
+        &home,
+        TaskAddParams {
+            title: "Proposed warning".into(),
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    task::update_task_as_human(
+        &home,
+        &proposal.id,
+        TaskUpdateParams {
+            comment: Some(format!(
+                "operation_id={}\n{}",
+                "a".repeat(64),
+                json!({"assessment": {"contract_conflicts": [{
+                    "criterion": 1, "evidence": "Conflicting requirement"
+                }]}}),
+            )),
+            ..Default::default()
+        },
+        "task-pilot".into(),
+    )
+    .unwrap();
+    (root, home)
+}
+
+#[test]
+fn a_stalled_workspace_in_a_batch_preserves_completed_items_and_degrades() {
+    let (root, home) = setup_flagged_home();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let catalog = Arc::new(HostFleet {
+        targets: vec![
+            FederatedWorkspaceTarget {
+                workspace_id: "ws_fast".into(),
+                name: "fast".into(),
+                repo_root: root.path().join("repo"),
+            },
+            FederatedWorkspaceTarget {
+                workspace_id: "ws_stalled".into(),
+                name: "stalled".into(),
+                repo_root: root.path().join("repo"),
+            },
+        ],
+        runtime: home.clone(),
+        cost_ms: AtomicU64::new(0),
+        stalled: Some(StalledWorkspace {
+            selector: "ws_stalled".into(),
+            gate: Arc::clone(&gate),
+        }),
+        fail_selector: None,
+    });
+    let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+
+    let started = Instant::now();
+    let response = orbit_core::app::attention::query_with_workspace_timeout_for_test(
+        runtime.clone(),
+        json!({"workspace": ["ws_fast", "ws_stalled"], "candidate_read": true}),
+        &session,
+        Duration::from_millis(150),
+    )
+    .expect("stalled sibling must not abort completed workspace");
+    let elapsed = started.elapsed();
+
+    {
+        let (lock, cvar) = &*gate;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "stalled workspace held query for {elapsed:?}"
+    );
+    let items = response["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|item| item["kind"] == "pilot_warning" && item["workspace"]["id"] == "ws_fast"),
+        "completed workspace warning must be preserved: {response}"
+    );
+    let degraded = response["degraded"].as_array().unwrap();
+    assert!(
+        degraded.iter().any(|entry| {
+            entry["scope"] == "workspace:ws_stalled" && entry["code"] == "source_timeout"
+        }),
+        "stalled workspace must be reported as source_timeout: {response}"
+    );
+    let echoed = response["filters"]["workspace"].as_array().unwrap();
+    assert_eq!(echoed.len(), 1, "{response}");
+    assert_eq!(echoed[0]["id"], "ws_fast", "{response}");
+}
+
+#[test]
+fn a_stale_selector_in_a_candidate_batch_preserves_available_workspace() {
+    let (root, home) = setup_flagged_home();
+    let catalog = Arc::new(HostFleet {
+        targets: vec![FederatedWorkspaceTarget {
+            workspace_id: "ws_fast".into(),
+            name: "fast".into(),
+            repo_root: root.path().join("repo"),
+        }],
+        runtime: home.clone(),
+        cost_ms: AtomicU64::new(0),
+        stalled: None,
+        fail_selector: Some("ws_stale".into()),
+    });
+    let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
+
+    let candidate_session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        mcp_client_name: Some("orbit-federated-mux".into()),
+        ..Default::default()
+    };
+    let candidate =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            &runtime,
+            "orbit.attention",
+            json!({"workspace": ["ws_fast", "ws_stale"], "candidate_read": true}),
+            None,
+            None,
+            orbit_core::adapter::command::ToolEntryPoint::Mcp,
+            candidate_session,
+        )
+        .expect("candidate read must degrade stale selector instead of aborting")
+        .value;
+    assert!(
+        candidate["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "pilot_warning" && item["workspace"]["id"] == "ws_fast"),
+        "available workspace warning must be preserved: {candidate}"
+    );
+    assert!(
+        candidate["degraded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry["scope"] == "workspace:ws_stale" && entry["code"] == "source_unavailable"
+            }),
+        "stale selector must be reported in degraded: {candidate}"
+    );
+
+    // Public (non-candidate) reads must continue failing closed on unknown selectors.
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+    let error = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        &runtime,
+        "orbit.attention",
+        json!({"workspace": ["ws_fast", "ws_stale"]}),
+        None,
+        None,
+        orbit_core::adapter::command::ToolEntryPoint::Mcp,
+        session,
+    )
+    .expect_err("public read must still reject unknown workspace selectors");
+    assert!(
+        error.to_string().contains("unknown_workspace"),
+        "unexpected error: {error}"
     );
 }

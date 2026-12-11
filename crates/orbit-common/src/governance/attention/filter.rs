@@ -11,6 +11,7 @@ use crate::governance::operation::OperationVerb;
 use crate::protocol::tool_input::parse_duration_seconds;
 
 /// A validated attention input: selected kinds and the item filters.
+#[derive(Clone)]
 pub struct AttentionFilter {
     /// The admitted input, as the operation spec normalized it.
     pub input: Value,

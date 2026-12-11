@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use super::attention_aggregate::{ATTENTION_TOOL, in_scope};
 use super::config::Destination;
 use super::host::{confirm_pinned_identity, tool_on_surface, unsupported_arguments};
-use super::probe::{DestinationProbe, DestinationSnapshot};
+use super::probe::{DestinationProbe, DestinationSnapshot, RoutedSession};
 
 /// Routing identity of a destination that did not answer, timed out, or
 /// answered under another `machine_id` than its pin.
@@ -31,7 +31,7 @@ pub(super) const READ_REFUSED: &str = "attention_read_refused";
 /// Progress messages each hop may have in flight before the fan-out takes
 /// them, per destination. A full channel only makes a hop wait for the
 /// fan-out, which keeps receiving until the deadline and then drops it.
-const PROGRESS_PER_HOP: usize = 4;
+const PROGRESS_PER_HOP: usize = 32;
 
 /// Workspaces one candidate read carries.
 ///
@@ -78,6 +78,10 @@ enum HopProgress {
         body: Value,
         workspaces: usize,
     },
+    /// One or more planned workspaces whose read was refused individually.
+    Refused {
+        workspaces: usize,
+    },
     Done(HopOutcome),
 }
 
@@ -88,6 +92,8 @@ struct HopSlot {
     delivered: Vec<Value>,
     /// Planned workspaces the delivered reads covered.
     read: usize,
+    /// Planned workspaces already read or refused in plan order.
+    covered: usize,
     done: Option<HopOutcome>,
 }
 
@@ -101,7 +107,7 @@ impl HopSlot {
         );
         let (message, snapshot) = match self.planned {
             Some((snapshot, workspaces)) => (
-                format_unread_tail(base, self.read, &workspaces),
+                format_unread_tail(base, self.read, self.covered, &workspaces),
                 Some(snapshot),
             ),
             None => (base, None),
@@ -115,14 +121,113 @@ impl HopSlot {
     }
 }
 
-fn format_unread_tail(mut message: String, read: usize, workspaces: &[String]) -> String {
+#[derive(Default)]
+struct BatchReadState {
+    bodies: Vec<Value>,
+    read: usize,
+    covered: usize,
+    refused: Vec<(String, String)>,
+}
+
+enum BatchControl {
+    Continue,
+    Fatal {
+        cause: &'static str,
+        message: String,
+    },
+    DeadlineExpired,
+}
+
+struct BatchReader<'a> {
+    session: &'a mut dyn RoutedSession,
+    hop: &'a Value,
+    context: &'a ToolSessionContext,
+    still_listening: &'a dyn Fn() -> bool,
+    report: &'a dyn Fn(HopProgress) -> bool,
+}
+
+impl BatchReader<'_> {
+    /// Read `batch` in one RPC, splitting a refused multi-workspace batch so an
+    /// available member still delivers alongside the refused scope diagnostic.
+    fn read_batch(
+        &mut self,
+        batch: &[String],
+        has_more_after: bool,
+        state: &mut BatchReadState,
+    ) -> BatchControl {
+        let mut call = self.hop.clone();
+        if let Some(object) = call.as_object_mut() {
+            object.insert("workspace".into(), json!(batch));
+        }
+        match self
+            .session
+            .call_tool(ATTENTION_TOOL, call, self.context.clone())
+        {
+            Ok(body) => {
+                let listening = (self.report)(HopProgress::Read {
+                    body: body.clone(),
+                    workspaces: batch.len(),
+                });
+                state.bodies.push(body);
+                state.read += batch.len();
+                state.covered += batch.len();
+                if !listening && has_more_after {
+                    BatchControl::DeadlineExpired
+                } else {
+                    BatchControl::Continue
+                }
+            }
+            Err(error) if is_read_refusal(&error) && batch.len() > 1 => {
+                let mid = batch.len() / 2;
+                let (left, right) = batch.split_at(mid);
+                if !(self.still_listening)() {
+                    return BatchControl::DeadlineExpired;
+                }
+                match self.read_batch(left, true, state) {
+                    BatchControl::Continue => {}
+                    other => return other,
+                }
+                if !(self.still_listening)() {
+                    return BatchControl::DeadlineExpired;
+                }
+                self.read_batch(right, has_more_after, state)
+            }
+            Err(error) if is_read_refusal(&error) => {
+                if let Some(ws) = batch.first() {
+                    state.refused.push((ws.clone(), error.to_string()));
+                }
+                let listening = (self.report)(HopProgress::Refused {
+                    workspaces: batch.len(),
+                });
+                state.covered += batch.len();
+                if !listening && has_more_after {
+                    BatchControl::DeadlineExpired
+                } else {
+                    BatchControl::Continue
+                }
+            }
+            Err(error) => BatchControl::Fatal {
+                cause: failure_cause(&error),
+                message: error.to_string(),
+            },
+        }
+    }
+}
+
+fn format_unread_tail(
+    mut message: String,
+    read: usize,
+    covered: usize,
+    workspaces: &[String],
+) -> String {
     if !workspaces.is_empty() {
         // Reads run in plan order, so the unread ones are the tail.
         let read = read.min(workspaces.len());
+        let covered = covered.min(workspaces.len());
         message.push_str(&format!(
             "; read {read} of {} workspaces, not {}",
             workspaces.len(),
-            workspaces[read..].join(", ")
+            workspaces[covered..].join(", ")
         ));
     }
     message
@@ -197,14 +302,16 @@ fn fan_out_with_clock_opt(
                 // The receiver is gone once the deadline passed; a send then
                 // fails at once instead of waiting. A hop reads on only while
                 // its report still lands before the deadline.
+                let still_listening = || hop_now() < deadline;
                 let report =
-                    |progress| hop_sender.send((index, progress)).is_ok() && hop_now() < deadline;
+                    |progress| hop_sender.send((index, progress)).is_ok() && still_listening();
                 let outcome = read_destination(
                     probe.as_ref(),
                     &destination,
                     hop,
                     &selectors,
                     context,
+                    &still_listening,
                     &report,
                 );
                 report(HopProgress::Done(outcome));
@@ -253,6 +360,10 @@ fn fan_out_with_clock_opt(
             Ok((index, HopProgress::Read { body, workspaces })) => {
                 slots[index].delivered.push(body);
                 slots[index].read += workspaces;
+                slots[index].covered += workspaces;
+            }
+            Ok((index, HopProgress::Refused { workspaces })) => {
+                slots[index].covered += workspaces;
             }
             Ok((index, HopProgress::Done(outcome))) => {
                 if slots[index].done.is_none() {
@@ -285,6 +396,7 @@ fn read_destination(
     hop: Value,
     selectors: &[String],
     context: ToolSessionContext,
+    still_listening: &dyn Fn() -> bool,
     report: &dyn Fn(HopProgress) -> bool,
 ) -> HopOutcome {
     let failed = |cause, error: &dyn std::fmt::Display, snapshot, delivered| HopOutcome::Failed {
@@ -344,57 +456,109 @@ fn read_destination(
         workspaces: workspaces.clone(),
     });
     if !listening {
-        let message = format_unread_tail("attention fan-out ended".to_string(), 0, &workspaces);
+        let message = format_unread_tail("attention fan-out ended".to_string(), 0, 0, &workspaces);
         return failed(UNREACHABLE, &message, Some(snapshot), Vec::new());
     }
-    let scopes = if workspaces.is_empty() {
-        vec![("all", json!(true), 0)]
-    } else {
-        workspaces
-            .chunks(WORKSPACES_PER_READ)
-            .map(|batch| ("workspace", json!(batch), batch.len()))
-            .collect()
-    };
-    let total_batches = scopes.len();
-    let mut bodies = Vec::new();
-    let mut read = 0usize;
-    for (batch_index, (key, scope, covered)) in scopes.into_iter().enumerate() {
-        let mut call = hop.clone();
+    if workspaces.is_empty() {
+        let mut call = hop;
         if let Some(object) = call.as_object_mut() {
-            object.insert(key.into(), scope);
+            object.insert("all".into(), json!(true));
         }
-        match session.call_tool(ATTENTION_TOOL, call, context.clone()) {
+        return match session.call_tool(ATTENTION_TOOL, call, context) {
             Ok(body) => {
-                let listening = report(HopProgress::Read {
+                report(HopProgress::Read {
                     body: body.clone(),
-                    workspaces: covered,
+                    workspaces: 0,
                 });
-                bodies.push(body);
-                read += covered;
-                if !listening && batch_index + 1 < total_batches {
-                    // Nobody is waiting and planned workspaces remain unread:
-                    // fail the hop while keeping what it already delivered.
-                    let message = format_unread_tail(
-                        "attention fan-out ended".to_string(),
-                        read,
-                        &workspaces,
-                    );
-                    return failed(UNREACHABLE, &message, Some(snapshot), bodies);
+                HopOutcome::Answered {
+                    snapshot,
+                    bodies: vec![body],
                 }
             }
-            Err(error @ OrbitError::ToolNotOnThisHost(_)) => {
-                return failed(TOOL_MISSING, &error, Some(snapshot), bodies);
+            Err(error) => failed(failure_cause(&error), &error, Some(snapshot), Vec::new()),
+        };
+    }
+
+    let batches = workspaces.chunks(WORKSPACES_PER_READ).collect::<Vec<_>>();
+    let total_batches = batches.len();
+    let mut state = BatchReadState::default();
+    let mut reader = BatchReader {
+        session: session.as_mut(),
+        hop: &hop,
+        context: &context,
+        still_listening,
+        report,
+    };
+    for (batch_index, batch) in batches.into_iter().enumerate() {
+        let has_more_after = batch_index + 1 < total_batches;
+        match reader.read_batch(batch, has_more_after, &mut state) {
+            BatchControl::Continue => {}
+            BatchControl::Fatal { cause, message } => {
+                return failed(cause, &message, Some(snapshot), state.bodies);
             }
-            Err(
-                error @ (OrbitError::InvalidInput(_)
-                | OrbitError::UnknownWorkspaceSelector(_)
-                | OrbitError::RemoteTool {
-                    code: RemoteToolCode::InvalidInput,
-                    ..
-                }),
-            ) => return failed(READ_REFUSED, &error, Some(snapshot), bodies),
-            Err(error) => return failed(UNREACHABLE, &error, Some(snapshot), bodies),
+            BatchControl::DeadlineExpired => {
+                // Nobody is waiting and planned workspaces remain unread:
+                // fail the hop while keeping what it already delivered.
+                let message = format_unread_tail(
+                    "attention fan-out ended".to_string(),
+                    state.read,
+                    state.covered,
+                    &workspaces,
+                );
+                return failed(UNREACHABLE, &message, Some(snapshot), state.bodies);
+            }
         }
     }
-    HopOutcome::Answered { snapshot, bodies }
+    if !state.refused.is_empty() {
+        let message = format_refused_workspaces(&state.refused);
+        return failed(READ_REFUSED, &message, Some(snapshot), state.bodies);
+    }
+    HopOutcome::Answered {
+        snapshot,
+        bodies: state.bodies,
+    }
+}
+
+fn failure_cause(error: &OrbitError) -> &'static str {
+    match error {
+        OrbitError::ToolNotOnThisHost(_) => TOOL_MISSING,
+        OrbitError::InvalidInput(_)
+        | OrbitError::UnknownWorkspaceSelector(_)
+        | OrbitError::RemoteTool {
+            code: RemoteToolCode::InvalidInput,
+            ..
+        } => READ_REFUSED,
+        _ => UNREACHABLE,
+    }
+}
+
+fn is_read_refusal(error: &OrbitError) -> bool {
+    failure_cause(error) == READ_REFUSED
+}
+
+fn format_refused_workspaces(refused: &[(String, String)]) -> String {
+    let first = &refused[0].1;
+    if refused.len() > 1
+        && refused
+            .iter()
+            .all(|(ws, err)| err == first && !err.contains(ws))
+    {
+        let names = refused
+            .iter()
+            .map(|(ws, _)| ws.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return format!("{first} (workspaces: {names})");
+    }
+    refused
+        .iter()
+        .map(|(ws, err)| {
+            if err.contains(ws) || ws.is_empty() {
+                err.clone()
+            } else {
+                format!("workspace '{ws}': {err}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
