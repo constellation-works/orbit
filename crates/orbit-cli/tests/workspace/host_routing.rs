@@ -2370,3 +2370,287 @@ esac
     assert_eq!(blocked["candidate_discarded"], json!(false));
     assert!(blocked["discard_closure"].is_null());
 }
+
+#[test]
+fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
+    let fleet = Fleet::new();
+    // Destination's local [machine] name ("bravo-actual") and SSH target
+    // ("bravo-ssh") both differ from the caller's hosts.toml alias
+    // ("peer-alias"), and bravo's own hosts.toml registers a third machine
+    // ("charlie") under that same name ("peer-alias").
+    let bravo = fleet.install("bravo", "bravo-actual", "BR");
+    let charlie = fleet.install("charlie", "charlie-box", "CH");
+    fleet.route("bravo-ssh", &bravo, "plain");
+    fleet.json(&["host", "add", "bravo-ssh", "--name", "peer-alias", "--json"]);
+
+    let bravo_global = bravo.home.join(".orbit");
+    orbit_registry::hosts::load_host_registry(&bravo_global)
+        .expect("bravo host registry")
+        .commit(vec![orbit_registry::hosts::HostEntry {
+            name: "peer-alias".to_string(),
+            ssh: "charlie-ssh".to_string(),
+            machine_id: charlie.machine_id.clone(),
+            task_prefix: "CH".to_string(),
+            host_os: None,
+            offline: None,
+        }])
+        .expect("register colliding peer alias on bravo");
+
+    let bravo_config_path = bravo_global.join("config.toml");
+    let mut bravo_config: toml_edit::DocumentMut = fs::read_to_string(&bravo_config_path)
+        .expect("read bravo config")
+        .parse()
+        .expect("parse bravo config");
+    bravo_config["crews"]["dk"]["kind"] = toml_edit::value("human");
+    fs::write(&bravo_config_path, bravo_config.to_string()).expect("write bravo human crew");
+
+    let bravo_ws_output = fleet
+        .orbit_in(
+            &bravo.home,
+            &bravo.repo(),
+            &["workspace", "show", "--format", "json"],
+        )
+        .output()
+        .expect("spawn bravo workspace show");
+    assert!(
+        bravo_ws_output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bravo_ws_output.stderr)
+    );
+    let bravo_ws_shown: Value = parse(
+        &bravo_ws_output.stdout,
+        &["workspace", "show", "--format", "json"],
+    );
+    let bravo_ws_id = bravo_ws_shown["workspace"]["id"]
+        .as_str()
+        .expect("bravo workspace id")
+        .to_string();
+    let set_acts = fleet
+        .orbit_in(
+            &bravo.home,
+            &bravo.repo(),
+            &[
+                "config",
+                "set",
+                "--global",
+                "acts.host_workspace",
+                &bravo_ws_id,
+            ],
+        )
+        .output()
+        .expect("set acts.host_workspace on bravo");
+    assert!(
+        set_acts.status.success(),
+        "{}",
+        String::from_utf8_lossy(&set_acts.stderr)
+    );
+
+    let remote_runtime = owner_runtime(&bravo.home, &bravo.repo());
+    let add_human_task = |title: &str| {
+        task::add_task(
+            &remote_runtime,
+            TaskAddParams {
+                title: title.into(),
+                complexity: TaskComplexity::Low,
+                crew: Some("dk".into()),
+                status: Some(orbit_types::task::TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .expect("bravo human task")
+        .id
+        .to_string()
+    };
+    let task_for_prefix_route = add_human_task("task-targeted raise target");
+    let task_for_workspace_route = add_human_task("workspace-qualified raise target");
+
+    let mut client = StdioClient::spawn(
+        &fleet,
+        &[
+            "mcp",
+            "serve",
+            "--mode",
+            "federated",
+            "--toolset",
+            "decisions",
+        ],
+    );
+    let bravo_selector = format!("{}/{}", bravo.machine_id, bravo_ws_id);
+
+    // 1. Host-only raise over federated MCP resolves acts.host_workspace on bravo.
+    let host_only = client.call_ok(
+        "orbit_decision",
+        json!({
+            "action": "raise",
+            "host": "peer-alias",
+            "model": "codex",
+            "question": "Post a maintenance notice on bravo via MCP?",
+            "options": [{
+                "label": "Post notice",
+                "consequence": "Posts an info notice on bravo.",
+                "acts": [{
+                    "kind": "orbit",
+                    "tool": "orbit.notice.post",
+                    "input": {
+                        "kind": "info",
+                        "title": "MCP host-only maintenance",
+                        "expires_in_hours": 1
+                    },
+                    "reason": "Scheduled maintenance."
+                }]
+            }]
+        }),
+    );
+    assert_eq!(host_only["gate"], "act_request", "{host_only}");
+    let host_only_holder = host_only["task_id"]
+        .as_str()
+        .expect("auto-filed act-request holder task");
+    assert!(
+        host_only_holder.starts_with("BR-"),
+        "holder filed on bravo: {host_only}"
+    );
+    assert!(
+        task::get_task(remote_runtime.stored(), host_only_holder)
+            .expect("holder task in bravo acts.host_workspace")
+            .tags
+            .iter()
+            .any(|tag| tag == "act-request"),
+        "holder lives in bravo acts.host_workspace: {host_only}"
+    );
+
+    // 2. Task-targeted raise carrying a colliding caller-local host alias succeeds.
+    let task_routed = client.call_ok(
+        "orbit_decision",
+        json!({
+            "action": "raise",
+            "host": "peer-alias",
+            "task_id": task_for_prefix_route,
+            "model": "codex",
+            "question": "Choose a path for the task-targeted raise?",
+            "options": [
+                { "label": "Option A", "consequence": "Path A.", "recommended": true },
+                { "label": "Option B", "consequence": "Path B.", "recommended": false }
+            ]
+        }),
+    );
+    assert_eq!(
+        task_routed["task_id"], task_for_prefix_route,
+        "{task_routed}"
+    );
+
+    // 3. Workspace-qualified raise carrying a colliding caller-local host alias succeeds.
+    let workspace_routed = client.call_ok(
+        "orbit_decision",
+        json!({
+            "action": "raise",
+            "host": "peer-alias",
+            "workspace": bravo_selector,
+            "task_id": task_for_workspace_route,
+            "model": "codex",
+            "question": "Choose a path for the workspace-qualified raise?",
+            "options": [
+                { "label": "Option A", "consequence": "Path A.", "recommended": true },
+                { "label": "Option B", "consequence": "Path B.", "recommended": false }
+            ]
+        }),
+    );
+    assert_eq!(
+        workspace_routed["task_id"], task_for_workspace_route,
+        "{workspace_routed}"
+    );
+    drop(client);
+
+    // 4. CLI `orbit tool run orbit.decision --host <alias>` forwards machine_id
+    // and resolves acts.host_workspace on bravo.
+    let cli_tool_payload = json!({
+        "action": "raise",
+        "model": "codex",
+        "question": "Post a notice via tool run --host?",
+        "options": [{
+            "label": "Post notice",
+            "consequence": "Posts an info notice on bravo.",
+            "acts": [{
+                "kind": "orbit",
+                "tool": "orbit.notice.post",
+                "input": {
+                    "kind": "info",
+                    "title": "CLI tool run maintenance",
+                    "expires_in_hours": 1
+                },
+                "reason": "Scheduled maintenance."
+            }]
+        }]
+    })
+    .to_string();
+    let tool_out = fleet.orbit_ok(
+        &fleet.local_repo,
+        &[
+            "tool",
+            "run",
+            "orbit.decision",
+            "--host",
+            "peer-alias",
+            "--input",
+            &cli_tool_payload,
+            "--json",
+        ],
+    );
+    let tool_json: Value = parse(&tool_out.stdout, &["tool", "run", "orbit.decision"]);
+    let tool_result = tool_json.get("result").unwrap_or(&tool_json);
+    assert_eq!(tool_result["gate"], "act_request", "{tool_json}");
+    let cli_tool_holder = tool_result["task_id"].as_str().expect("cli tool holder");
+    assert!(
+        cli_tool_holder.starts_with("BR-"),
+        "cli tool holder filed on bravo: {tool_json}"
+    );
+
+    // 5. CLI `orbit decision raise --host <alias>` forwards machine_id and
+    // resolves acts.host_workspace on bravo.
+    let cli_options = json!([{
+        "label": "Post notice",
+        "consequence": "Posts an info notice on bravo.",
+        "acts": [{
+            "kind": "orbit",
+            "tool": "orbit.notice.post",
+            "input": {
+                "kind": "info",
+                "title": "CLI decision raise maintenance",
+                "expires_in_hours": 1
+            },
+            "reason": "Scheduled maintenance."
+        }]
+    }])
+    .to_string();
+    let raise_out = fleet
+        .orbit_in(
+            &fleet.local.home,
+            &fleet.local_repo,
+            &[
+                "decision",
+                "raise",
+                "--host",
+                "peer-alias",
+                "--question",
+                "Post a notice via decision raise --host?",
+                "--options",
+                &cli_options,
+                "--json",
+            ],
+        )
+        .env("ORBIT_AGENT_MODEL", "codex")
+        .output()
+        .expect("spawn decision raise --host");
+    assert!(
+        raise_out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&raise_out.stdout),
+        String::from_utf8_lossy(&raise_out.stderr)
+    );
+    let raise_json: Value = parse(&raise_out.stdout, &["decision", "raise", "--host"]);
+    assert_eq!(raise_json["gate"], "act_request", "{raise_json}");
+    let cli_raise_holder = raise_json["task_id"].as_str().expect("cli raise holder");
+    assert!(
+        cli_raise_holder.starts_with("BR-"),
+        "cli raise holder filed on bravo: {raise_json}"
+    );
+}

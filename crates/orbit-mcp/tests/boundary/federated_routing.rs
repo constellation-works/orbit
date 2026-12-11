@@ -1806,7 +1806,7 @@ fn decision_raise_routes_by_act_task_prefix_and_by_explicit_host() {
     let calls = log.calls();
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[1].0, OWNER_MACHINE);
-    assert_eq!(calls[1].2["host"], "mars");
+    assert_eq!(calls[1].2["host"], OWNER_MACHINE);
     assert!(calls[1].2.get("workspace").is_none());
 
     // 3. Conflicting `host` and target task prefix fails before dispatch.
@@ -1837,4 +1837,165 @@ fn decision_raise_routes_by_act_task_prefix_and_by_explicit_host() {
         "{conflict:?}"
     );
     assert_eq!(log.calls().len(), 2);
+}
+
+#[test]
+fn decision_raise_rewrites_caller_local_host_alias_across_all_routes() {
+    use orbit_mcp::federated::AttentionFanout;
+    use orbit_registry::hosts::{HostEntry, TaskPrefixTable};
+    use std::collections::BTreeMap;
+
+    const LOCAL: &str = "hm_local";
+    let make_mux = |with_prefixes: bool| {
+        let probe = ScriptedProbe::new()
+            .answering(
+                LOCAL,
+                DestinationSnapshot {
+                    machine_id: LOCAL.into(),
+                    workspaces: vec![workspace("ws_local", Some(LOCAL))],
+                    crews: Default::default(),
+                    host: Default::default(),
+                },
+            )
+            .answering(
+                OWNER_MACHINE,
+                DestinationSnapshot {
+                    machine_id: OWNER_MACHINE.into(),
+                    workspaces: vec![workspace("ws_owner", Some(OWNER_MACHINE))],
+                    crews: Default::default(),
+                    host: Default::default(),
+                },
+            );
+        let log = probe.call_log();
+        let mut mux = FederatedMcpHost::new(
+            vec![
+                Destination::local(LOCAL, "earth"),
+                destination("operator@mars-box", OWNER_MACHINE),
+            ],
+            Arc::new(probe),
+        )
+        .with_attention_fanout(AttentionFanout {
+            host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "mars-alias".to_string())]),
+            ..AttentionFanout::default()
+        });
+        if with_prefixes {
+            mux = mux.with_task_prefix_routing(TaskPrefixTable::new(
+                Some("LOC".into()),
+                vec![HostEntry {
+                    name: "mars-alias".into(),
+                    ssh: "operator@mars-box".into(),
+                    machine_id: OWNER_MACHINE.into(),
+                    task_prefix: "MRS".into(),
+                    host_os: None,
+                    offline: None,
+                }],
+            ));
+        }
+        (mux, log)
+    };
+
+    let (mux, log) = make_mux(true);
+    let notice_options = json!([{
+        "label": "Post notice",
+        "consequence": "Notice appears on mars.",
+        "acts": [{
+            "kind": "orbit",
+            "tool": "orbit.notice.post",
+            "input": { "kind": "info", "title": "Maintenance", "expires_in_hours": 1 },
+            "reason": "Scheduled maintenance."
+        }]
+    }]);
+
+    // 1. Host-only raise rewrites caller-local alias to destination machine_id.
+    mux.call_tool(
+        "orbit.decision",
+        json!({
+            "action": "raise",
+            "host": "mars-alias",
+            "model": "claude",
+            "question": "Post maintenance notice on mars?",
+            "options": notice_options,
+        }),
+        ToolSessionContext::default(),
+    )
+    .unwrap();
+
+    // 2. Task-targeted raise with matching `host` alias rewrites `host` to machine_id.
+    mux.call_tool(
+        "orbit.decision",
+        json!({
+            "action": "raise",
+            "host": "mars-alias",
+            "task_id": "MRS-42",
+            "model": "claude",
+            "question": "Choose a path for MRS-42?",
+            "options": [
+                { "label": "Option A", "consequence": "Path A.", "recommended": true },
+                { "label": "Option B", "consequence": "Path B.", "recommended": false },
+            ],
+        }),
+        ToolSessionContext::default(),
+    )
+    .unwrap();
+
+    // 3. Workspace-qualified raise with matching `host` alias rewrites `host` to machine_id.
+    mux.call_tool(
+        "orbit.decision",
+        json!({
+            "action": "raise",
+            "host": "mars-alias",
+            "workspace": format!("{OWNER_MACHINE}/ws_owner"),
+            "task_id": "MRS-43",
+            "model": "claude",
+            "question": "Choose a path for MRS-43?",
+            "options": [
+                { "label": "Option A", "consequence": "Path A.", "recommended": true },
+                { "label": "Option B", "consequence": "Path B.", "recommended": false },
+            ],
+        }),
+        ToolSessionContext::default(),
+    )
+    .unwrap();
+
+    let calls = log.calls();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(calls[0].0, OWNER_MACHINE);
+    assert_eq!(calls[0].2["host"], OWNER_MACHINE);
+    assert!(calls[0].2.get("workspace").is_none());
+
+    assert_eq!(calls[1].0, OWNER_MACHINE);
+    assert_eq!(calls[1].2["host"], OWNER_MACHINE);
+    assert_eq!(calls[1].2["task_id"], "MRS-42");
+    assert!(calls[1].2.get("workspace").is_none());
+
+    assert_eq!(calls[2].0, OWNER_MACHINE);
+    assert_eq!(calls[2].2["host"], OWNER_MACHINE);
+    assert_eq!(calls[2].2["workspace"], "ws_owner");
+    assert_eq!(calls[2].2["task_id"], "MRS-43");
+
+    // 4. Without task prefix routing, a task-targeted raise carrying `host` falls
+    // through to host routing and still rewrites `host` to machine_id.
+    let (mux_no_prefix, log_no_prefix) = make_mux(false);
+    mux_no_prefix
+        .call_tool(
+            "orbit.decision",
+            json!({
+                "action": "raise",
+                "host": "mars-alias",
+                "task_id": "MRS-44",
+                "model": "claude",
+                "question": "Choose a path for MRS-44?",
+                "options": [
+                    { "label": "Option A", "consequence": "Path A.", "recommended": true },
+                    { "label": "Option B", "consequence": "Path B.", "recommended": false },
+                ],
+            }),
+            ToolSessionContext::default(),
+        )
+        .unwrap();
+    let calls_no_prefix = log_no_prefix.calls();
+    assert_eq!(calls_no_prefix.len(), 1, "{calls_no_prefix:?}");
+    assert_eq!(calls_no_prefix[0].0, OWNER_MACHINE);
+    assert_eq!(calls_no_prefix[0].2["host"], OWNER_MACHINE);
+    assert_eq!(calls_no_prefix[0].2["task_id"], "MRS-44");
 }

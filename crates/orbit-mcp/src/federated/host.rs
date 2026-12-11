@@ -551,25 +551,27 @@ impl FederatedMcpHost {
     }
 
     /// Route `orbit.decision.raise` when called without an explicit `workspace`
-    /// selector, or validate `host` when combined with `workspace`.
+    /// selector, or validate `host` when combined with `workspace`, rewriting
+    /// any caller-local `host` alias to the resolved destination's pinned
+    /// `machine_id` so the destination resolves itself locally.
     fn route_decision_raise_call(
         &self,
         name: &str,
-        input: Value,
-        session_context: ToolSessionContext,
+        input: &mut Value,
+        session_context: &ToolSessionContext,
     ) -> Option<Result<Value, OrbitError>> {
-        if !is_decision_raise_call(name, &input) || session_context.worker_invocation.is_some() {
+        if !is_decision_raise_call(name, input) || session_context.worker_invocation.is_some() {
             return None;
         }
         let explicit_workspace = match input.get("workspace") {
             None | Some(Value::Null) => None,
             Some(Value::String(selector)) if selector.trim().is_empty() => None,
-            Some(Value::String(selector)) => Some(selector.trim()),
+            Some(Value::String(selector)) => Some(selector.trim().to_string()),
             Some(_) => return None,
         };
-        let requested_host = decision_raise_requested_host(&input);
-        if let Some(selector) = explicit_workspace {
-            if let Some(host) = requested_host {
+        let requested_host = decision_raise_requested_host(input).map(str::to_owned);
+        if let Some(selector) = explicit_workspace.as_deref() {
+            if let Some(host) = requested_host.as_deref() {
                 let target_dest = match self.resolve_named_destination(host) {
                     Ok(destination) => destination,
                     Err(error) => return Some(Err(error)),
@@ -584,11 +586,13 @@ impl FederatedMcpHost {
                         target_dest.machine_id
                     ))));
                 }
+                let target_machine_id = target_dest.machine_id.clone();
+                rewrite_decision_raise_host(input, &target_machine_id);
             }
             return None;
         }
 
-        let targets = decision_raise_task_targets(&input);
+        let targets = decision_raise_task_targets(input);
         if !targets.is_empty()
             && let Some(table) = self.task_prefixes.as_ref()
         {
@@ -624,7 +628,7 @@ impl FederatedMcpHost {
                     Err(error) => return Some(Err(error)),
                 }
             }
-            if let Some(host) = requested_host {
+            if let Some(host) = requested_host.as_deref() {
                 let target_dest = match self.resolve_named_destination(host) {
                     Ok(destination) => destination,
                     Err(error) => return Some(Err(error)),
@@ -637,27 +641,36 @@ impl FederatedMcpHost {
                         target_dest.machine_id
                     ))));
                 }
+                let target_machine_id = target_dest.machine_id.clone();
+                rewrite_decision_raise_host(input, &target_machine_id);
             }
-            return Some(self.route_task_call(name, &targets[0], input, session_context));
+            return Some(self.route_task_call(
+                name,
+                &targets[0],
+                input.clone(),
+                session_context.clone(),
+            ));
         }
 
-        if let Some(host) = requested_host {
+        if let Some(host) = requested_host.as_deref() {
             let destination = match self.resolve_named_destination(host) {
                 Ok(destination) => destination,
                 Err(error) => return Some(Err(error)),
             };
-            let mut session =
-                match self.open_task_route(destination, name, &input, &session_context) {
-                    Ok(session) => session,
-                    Err(error) => return Some(Err(error)),
-                };
+            let machine_id = destination.machine_id.clone();
+            rewrite_decision_raise_host(input, &machine_id);
+            let mut session = match self.open_task_route(destination, name, input, session_context)
+            {
+                Ok(session) => session,
+                Err(error) => return Some(Err(error)),
+            };
             tracing::info!(
-                machine_id = %destination.machine_id,
+                machine_id = %machine_id,
                 host,
                 tool = name,
                 "federated mux delivering decision raise by host"
             );
-            return Some(session.call_tool(name, input, session_context));
+            return Some(session.call_tool(name, input.clone(), session_context.clone()));
         }
 
         if session_context
@@ -668,7 +681,7 @@ impl FederatedMcpHost {
         {
             return None;
         }
-        if !decision_raise_has_proposed_acts(&input) {
+        if !decision_raise_has_proposed_acts(input) {
             return Some(Err(OrbitError::InvalidInput(
                 "`task_id` is required when raising a decision without `acts`".into(),
             )));
@@ -683,11 +696,11 @@ impl FederatedMcpHost {
                     .into(),
             )));
         };
-        let mut session = match self.open_task_route(local, name, &input, &session_context) {
+        let mut session = match self.open_task_route(local, name, input, session_context) {
             Ok(session) => session,
             Err(error) => return Some(Err(error)),
         };
-        Some(session.call_tool(name, input, session_context))
+        Some(session.call_tool(name, input.clone(), session_context.clone()))
     }
 
     /// Open and classify the route for an id-only call: identity, then the
@@ -788,9 +801,7 @@ impl crate::McpHost for FederatedMcpHost {
         {
             return self.route_task_call(name, &task_id, input, session_context);
         }
-        if let Some(raised) =
-            self.route_decision_raise_call(name, input.clone(), session_context.clone())
-        {
+        if let Some(raised) = self.route_decision_raise_call(name, &mut input, &session_context) {
             return raised;
         }
         // The named fan-out read. `host`, `all`, and a workspace — including a
@@ -1061,6 +1072,15 @@ fn json_type_name(value: &Value) -> &'static str {
         Value::String(_) => "a string",
         Value::Array(_) => "an array",
         Value::Object(_) => "an object",
+    }
+}
+
+/// Replace a caller-local `host` alias with the resolved destination's pinned
+/// `machine_id`, keeping `host` present so `acts.host_workspace` selection
+/// still triggers on the destination.
+fn rewrite_decision_raise_host(input: &mut Value, machine_id: &str) {
+    if let Some(object) = input.as_object_mut() {
+        object.insert("host".to_string(), Value::String(machine_id.to_string()));
     }
 }
 
