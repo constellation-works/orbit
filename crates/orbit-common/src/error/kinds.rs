@@ -761,9 +761,6 @@ pub enum NoticeRefusalCode {
     NotFound,
     /// A submitted field failed notice validation.
     InvalidField,
-    /// Raised only by owners older than ORB-22808, whose `notice.agent_posting`
-    /// switch could refuse agent posts; kept so their refusals still parse.
-    AgentPostingDisabled,
 }
 
 impl NoticeRefusalCode {
@@ -780,7 +777,6 @@ impl NoticeRefusalCode {
             Self::CloseRefused => "notice_close_refused",
             Self::NotFound => "notice_not_found",
             Self::InvalidField => "notice_invalid_field",
-            Self::AgentPostingDisabled => "notice_agent_posting_disabled",
         }
     }
 
@@ -795,7 +791,6 @@ impl NoticeRefusalCode {
                 | Self::ExpiryExceedsCap
                 | Self::LimitExceeded
                 | Self::CloseRefused
-                | Self::AgentPostingDisabled
         )
     }
 }

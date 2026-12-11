@@ -167,8 +167,7 @@ the use case can resolve or create one. These core refusals do not partially app
 `notice_poster_unidentified`, `notice_scope_refused`, `notice_kind_refused`,
 `notice_evidence_required`, `notice_expiry_exceeds_cap`, `notice_expiry_invalid`,
 `notice_limit_exceeded`, `notice_close_refused`, `notice_not_found`, `notice_invalid_field`,
-`notice_agent_posting_disabled` (only from an owner older than [ORB-22808], whose
-`notice.agent_posting = false` refused agent-class posts and closes), and the federated `capability_refused` when a replica receives a write
+and the federated `capability_refused` when a replica receives a write
 ([notice-federation](./notice-federation.md#writes)).
 
 ## Invariants

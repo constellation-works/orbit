@@ -111,8 +111,7 @@ Opted-in managed activities *read* notices through their brief. Posting needs th
   rules: home workspace = the task's, workspace scope only, `incident`/`info` only, linked task or
   evidence required, 24 h cap, per-task rate and open counts
   ([notice-authority](./specs/notice-authority.md#rights)).
-- Agent posting is always on: the `notice.agent_posting` switch was removed [ORB-22808], so
-  `notice_agent_posting_disabled` comes only from an older owner.
+- Agent posting is always on: the `notice.agent_posting` switch was removed [ORB-22808].
 
 The activity instruction for posting is short: post only when the problem is outside your task, will
 affect other agents, and you have a linked task or evidence; prefer linking the fix task; check
