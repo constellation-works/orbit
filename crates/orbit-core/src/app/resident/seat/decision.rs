@@ -112,6 +112,20 @@ impl ResidentSeats<'_> {
         if !self.recovery_applies() {
             return Ok(None);
         }
+        // A writer commits the decision while holding the lock and finishes it
+        // before releasing it. If it appears after this check, that writer
+        // finishes it, or a later read recovers it if the writer fails.
+        // Check only existence here: parsing and replay stay under the lock.
+        match fs::symlink_metadata(self.decision_path()) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(OrbitError::Io(format!(
+                    "inspect '{}': {error}",
+                    redact_home_dir(&self.decision_path().display().to_string())
+                )));
+            }
+        }
         self.lock_seat_state(|| self.finish_pending_while_locked())
     }
 
