@@ -392,11 +392,14 @@ impl FederatedMcpHost {
             mut items,
             degraded,
             mut workspaces,
+            saw_workspace_echo,
             ..
         } = merged;
-        if workspaces.is_empty() {
+        if !saw_workspace_echo {
             // A destination that answered without echoing its workspaces must
             // not wipe the scope this read actually opened [ORB-23333].
+            // An explicit empty echo stays empty: the destination opened no
+            // workspace and reported the planned ones as degraded [ORB-35704].
             workspaces = read_workspaces;
         }
         if every_destination_answered
@@ -486,6 +489,11 @@ struct MergedReads {
     degraded: Vec<AttentionDegraded>,
     /// The workspaces the reads echoed, with the selector their host lists.
     workspaces: Vec<Value>,
+    /// Whether any answered body explicitly echoed workspace coverage,
+    /// including an intentionally empty list. An explicit empty echo means
+    /// the destination opened no workspace and must stay empty; only a
+    /// missing echo falls back to the planned scope [ORB-35704].
+    saw_workspace_echo: bool,
     /// Item ids already taken. A destination read in several batches lists
     /// a global notice once per batch; the first stands.
     item_ids: BTreeSet<String>,
@@ -537,6 +545,7 @@ impl MergedReads {
                 })
         };
         if let Some(listed) = envelope.filters.get("workspace").and_then(Value::as_array) {
+            self.saw_workspace_echo = true;
             for workspace in listed {
                 let mut workspace = workspace.clone();
                 if let Some(selector) = workspace["id"].as_str().and_then(&selector_of) {
