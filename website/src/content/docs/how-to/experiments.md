@@ -234,13 +234,27 @@ enrolled task counts in its arm whatever its outcome. `--metric` reports only
 that metric; the verdict is still read on the primary metric and the
 guardrails.
 
-Per arm and per segment you get `n`, the mean and median with 95% intervals,
-the number of outcomes still open, and the crew mix. For mean and rate
-metrics, each treatment's difference from control is post-stratified by
-complexity, so an arm that drew harder tasks is compared on like work. Ratio
-(per-line) metrics (`cost_per_line`, `lead_time_per_line`) instead compare
-the pooled per-arm ratios across all included task pairs, ignoring complexity
-weights.
+Per arm and per segment you get `n`, the estimate for the selected metric,
+the number of outcomes still open, and the crew mix. `n` counts measured
+outcomes for mean and rate metrics, and included task pairs for per-line
+ratios. Mean metrics report a mean and median, each with a 95% task-bootstrap
+interval when at least two outcomes are measured. Rate metrics report the
+rate with a 95% Wilson interval and no median. Ratio (per-line) metrics
+(`cost_per_line`, `lead_time_per_line`) report a ratio of sums with a 95%
+paired task-bootstrap interval when at least two pairs are included, and no
+median.
+
+For mean and rate metrics, each treatment's overall difference from control
+is post-stratified by complexity across cells with measured outcomes in both
+arms; a cell's weight is its share of the included outcomes across those
+shared cells. A complexity cell with outcomes on only one side is omitted
+from that overall difference and listed in `cells_dropped`. Ratio (per-line)
+differences instead subtract the control's pooled ratio of sums from the
+treatment's pooled ratio of sums, using all included task pairs across
+complexity levels. A one-sided complexity cell does not remove its pairs from
+the overall ratio difference, though it is still listed in `cells_dropped`;
+a per-complexity ratio interval needs at least two included pairs on each
+side.
 
 Some tasks are left out of every estimate and counted separately:
 
@@ -249,12 +263,7 @@ Some tasks are left out of every estimate and counted separately:
 | `forced_excluded` | Forced assignments. |
 | `interactive_excluded` | Tasks worked in an interactive session. Only a job applies an overlay, so these were never treated. |
 
-Surface-conflict exclusions are counted too. A complexity level that only one
-side has values in is left out of the mean and rate overall difference and
-named in `cells_dropped`. The ratio (per-line) overall difference still covers
-all included task pairs even when no complexity cell is shared; single-arm
-cells are still named in `cells_dropped` and have no per-complexity interval
-without two included pairs on each side of that cell.
+Surface-conflict exclusions are counted too.
 
 ### The verdict
 
