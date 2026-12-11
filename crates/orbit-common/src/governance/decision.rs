@@ -222,9 +222,9 @@ const RAISE_PARAMS: &[ParamSpec] = &[
     required(both(
         "options",
         ParamType::Array,
-        "2-4 (1 with acts) {label, consequence, recommended?, risk_tier?, acts?: 1-8 {kind, tool|script, input, reason}}.",
+        "JSON options (2-4, or 1 with acts).",
         CliArgKind::flag("options"),
-        "The options as a JSON array of {label, consequence, recommended, risk_tier?, acts?} objects (2-4 options, or 1 option carrying acts alongside a core-written \"Leave it\")\n\nrisk_tier may be routine, reversible, irreversible, authority or spend; omitted means unknown, and any other value is refused.\n\nacts is one to eight {kind, tool or script, input, reason} objects: the calls Orbit makes, in order, when the operator approves the option. kind orbit names a registered tool that writes, and input is its input object. kind script names a workspace script, and input is the input its manifest takes; it runs once as its own run and must be the option's last act.",
+        "JSON options for the decision request (2-4, or 1 with acts).\n\nEach option has a label, consequence and recommended flag. Optional risk_tier values are routine, reversible, irreversible, authority or spend; omitted means unknown, and any other value is refused.\n\nAn option may include one to eight acts: Orbit runs these calls in order when the operator approves it. An orbit act names a registered tool that writes and its input object. A script act names a workspace script and its manifest input; it runs once as its own run and must be the option's last act.",
     )),
     both(
         "topic",

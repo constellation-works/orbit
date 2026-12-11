@@ -513,6 +513,9 @@ impl ServerMcpHost {
         context: &ToolSessionContext,
         definition: Option<&McpToolDefinition>,
     ) -> Result<ResolvedWorkspaceSelection, OrbitError> {
+        if name == "orbit.decision" {
+            orbit_mcp::validate_family_action(name, input)?;
+        }
         let explicit = call_workspace_selector(input)?;
         let operation = tool_operation_name(name, input);
         let operation_routed = tool_family(name).is_none() || operation != name;
