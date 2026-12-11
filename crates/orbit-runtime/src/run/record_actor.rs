@@ -134,7 +134,7 @@ impl Host {
             .or_else(|| session.agent_session.model.as_deref().and_then(metadata))
             .or_else(|| claimed_crew.map(|crew| crew.model));
         let client = session.self_reported_actor.as_deref();
-        let mut provider_family = family(agent, None)
+        let provider_family = family(agent, None)
             .or_else(|| match reported_provider {
                 Some("anthropic") => Some("claude".to_owned()),
                 Some("openai") => Some("codex".to_owned()),
@@ -156,14 +156,8 @@ impl Host {
                 })
                 .and_then(metadata);
         }
-        if let Some(name) = session.orchestrator.as_deref()
-            && let Ok(Some(orchestrator)) = self.canonical_crew(Some(name))
-        {
-            crew.get_or_insert_with(|| orchestrator.name.clone());
-            provider_family =
-                provider_family.or_else(|| family(None, Some(&orchestrator.assignment.model)));
-            model.get_or_insert(orchestrator.assignment.model);
-        }
+        // `session.orchestrator` is a server routing field: it never supplies
+        // the caller's crew, provider or model.
 
         let agent_session = native_session
             .filter(|_| job_run_id.is_none() && session.agent_session.is_empty())

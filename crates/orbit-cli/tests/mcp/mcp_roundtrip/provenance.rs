@@ -335,3 +335,89 @@ fn record_write_refuses_an_unregistered_checkout_and_names_its_owner() {
     assert!(stderr.contains("unregistered"), "{stderr}");
     assert!(stderr.contains("mcp-roundtrip"), "{stderr}");
 }
+
+#[test]
+fn orchestrator_flag_never_supplies_an_independent_seats_identity() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::provenance::orchestrator_flag_never_supplies_an_independent_seats_identity",
+    ) {
+        return;
+    }
+    let workspace = McpWorkspace::init();
+    let chats = [
+        ("chat-advisor-1", "0-advisor-1", "gpt-6.2-astra"),
+        ("chat-advisor-2", "0-advisor-2", "gpt-6.2-vega"),
+    ];
+    let mut actors = Vec::new();
+    for (origin_session_id, seat, model) in chats {
+        let child =
+            McpWorkspace::orbit_command(&workspace.scratch("server-scratch"), &workspace.home)
+                .args([
+                    "mcp",
+                    "serve",
+                    "--remote-caller-machine-id",
+                    "hm_caller",
+                    "--orchestrator",
+                    "sol",
+                ])
+                .env(super::SSH_ENV.0, super::SSH_ENV.1)
+                .spawn_piped();
+        let mut initialize = McpClient::initialize_params("codex", Some("ws_mcp-roundtrip"));
+        initialize["_meta"]["orbit"] = json!({
+            "workspace": "ws_mcp-roundtrip",
+            "origin_session_id": origin_session_id,
+            "seat": seat,
+            "provider": "openai",
+            "model": model,
+        });
+        let (mut client, _) = McpClient::initialized(child, initialize);
+        let filed = client.add_task_with("Advise on the release", json!({"crew": "astra"}));
+        actors.push(client.show_task(&id_of(&filed))["actor"].clone());
+    }
+
+    for (actor, (origin_session_id, seat, model)) in actors.iter().zip(chats) {
+        assert_eq!(actor["actor_kind"], "agent_session", "{actor}");
+        assert_eq!(actor["session_id"], origin_session_id, "{actor}");
+        assert_eq!(actor["seat"], seat, "{actor}");
+        assert_eq!(actor["model"], model, "{actor}");
+        assert_eq!(actor["provider"], "openai", "{actor}");
+        assert!(
+            actor.get("crew").is_none(),
+            "--orchestrator must not become the caller crew: {actor}"
+        );
+    }
+    assert_ne!(actors[0]["session_id"], actors[1]["session_id"]);
+    assert_ne!(actors[0]["seat"], actors[1]["seat"]);
+    assert_ne!(actors[0]["model"], actors[1]["model"]);
+}
+
+#[test]
+fn absent_seat_proof_leaves_crew_and_model_unset_despite_orchestrator_and_task_crew() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::provenance::absent_seat_proof_leaves_crew_and_model_unset_despite_orchestrator_and_task_crew",
+    ) {
+        return;
+    }
+    let workspace = McpWorkspace::init();
+    for extra_args in [&[][..], &["--orchestrator", "sol"][..]] {
+        let child =
+            McpWorkspace::orbit_command(&workspace.scratch("server-scratch"), &workspace.home)
+                .args(["mcp", "serve", "--remote-caller-machine-id", "hm_caller"])
+                .args(extra_args)
+                .env(super::SSH_ENV.0, super::SSH_ENV.1)
+                .spawn_piped();
+        let mut initialize =
+            McpClient::initialize_params("unrecognized-chat-client", Some("ws_mcp-roundtrip"));
+        initialize["_meta"]["orbit"]["origin_session_id"] = json!("mcp-session-shared");
+        let (mut client, _) = McpClient::initialized(child, initialize);
+        let filed = client.add_task_with("Advise without proof", json!({"crew": "astra"}));
+        let shown = client.show_task(&id_of(&filed));
+        let actor = &shown["actor"];
+        assert_eq!(shown["resolved_crew"], "astra", "{shown}");
+        assert_eq!(actor["actor_kind"], "unknown", "{extra_args:?}: {actor}");
+        assert_eq!(actor["label"], "unknown", "{extra_args:?}: {actor}");
+        assert!(actor.get("crew").is_none(), "{extra_args:?}: {actor}");
+        assert!(actor.get("model").is_none(), "{extra_args:?}: {actor}");
+        assert!(actor.get("provider").is_none(), "{extra_args:?}: {actor}");
+    }
+}
