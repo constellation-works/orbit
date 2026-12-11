@@ -93,7 +93,7 @@ Read the per-drain decision columns on that same selection. Shadow columns count
 
 JSON keeps the existing shadow fields and adds `enforce_admitted` (a count), `gap_held` (the task ids) and `pull_held` (a request count). `PULL_REQUESTS` and `PULL_SENT` still count both modes.
 
-History is normally pruned after 30 days by run GC, which keeps the newest 10,000 forecasts and the host minutes they pair with whatever their age, and each key's newest 200 deliveries by admission, plus its newest 200 eligible completed deliveries by finish time, and the newest 200 of each crew model per key.
+History is normally pruned after 30 days by run GC, which keeps the newest 10,000 forecasts and the host minutes they pair with whatever their age, and, per key, up to 200 deliveries by admission plus up to 200 eligible completed deliveries by finish time, plus up to 200 eligible completed deliveries of each crew model by finish time. The per-crew-model reserve ranks only finished eligible deliveries that named a model, newest finish time first, and is in addition to the per-key by-admission reserve; deliveries without a model are kept only by the per-key lanes.
 
 An explicit earlier timestamp can select surviving rows, but cannot recover pruned measurements or infer historical source/settings. This reporting change does not establish calibration or enforcement readiness. See [accuracy design semantics](../design/auto-concurrency/2_design.md#81-the-accuracy-report).
 
@@ -101,7 +101,7 @@ An explicit earlier timestamp can select surviving rows, but cannot recover prun
 
 This is the column reference `orbit run profiles --help` used to carry.
 
-Lists one resource profile per workspace, work class and complexity, learned from the CPU and memory each delivery's workers recorded. A delivery is the chain of runs for one task, counted from its admission; resumed or retried deliveries are left out. Each profile covers the key's last 50 completed deliveries (a fixed window, `AUTO_CONCURRENCY_PROFILE_WINDOW`), whatever their age, across every crew model and Orbit version.
+Lists one resource profile per workspace, work class and complexity, learned from the CPU and memory each delivery's workers recorded. A delivery is the chain of runs for one task, counted from its admission. Each profile covers up to 50 eligible completed deliveries of the key (a fixed window, `AUTO_CONCURRENCY_PROFILE_WINDOW`), newest finish time first, whatever their age, across every crew model and Orbit version. A delivery is eligible only when every run finished and none was resumed or retried; a delivery with a run still live, a resumed run, or any run with untrusted CPU accounting is left out in full, because dropping only the bad minutes would understate its load.
 
 Admission prices a task by its crew model's own profile of the key while that has at least `min_profile_deliveries`, and by this union otherwise; `--json` lists each crew model's share under `crews`. `auto-task:<template>` profiles have no complexity.
 
