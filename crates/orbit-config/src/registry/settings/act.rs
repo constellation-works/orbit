@@ -2,7 +2,7 @@
 //! across keys, and the admitted view the approval of an act reads.
 
 use orbit_common::OrbitError;
-use orbit_types::identity::{Crew, is_env_var_name, resolve_crew};
+use orbit_types::identity::{Crew, crew_reference_base, is_env_var_name, resolve_crew};
 use orbit_types::task::{ActApproval, CouncilRuns, MachineApproval};
 use orbit_types::workflow::activity_job::ScriptNetwork;
 use std::collections::{BTreeMap, BTreeSet};
@@ -82,15 +82,17 @@ impl ConfigSnapshot {
         }
     }
 
-    /// Resolve each council crew to its canonical name, and refuse a
-    /// machine approval with nobody to approve. `global_only` says `crews`
-    /// are the global file's alone, which the refusal then names.
+    /// Resolve each council reference and admit at most one effort per
+    /// configured crew. Refuse machine approval with nobody to approve.
+    /// `global_only` says `crews` are the global file's alone, which the
+    /// refusal then names.
     pub(super) fn admit_acts(
         &mut self,
         crews: &BTreeMap<String, Crew>,
         global_only: bool,
     ) -> Result<(), OrbitError> {
         let mut admitted: Vec<String> = Vec::with_capacity(self.acts_council.len());
+        let mut admitted_crew_bases = BTreeSet::new();
         for crew_ref in &self.acts_council {
             let crew = resolve_crew(crew_ref, crews)
                 .map_err(|error| {
@@ -102,9 +104,10 @@ impl ConfigSnapshot {
                     OrbitError::InvalidInput(format!("acts.council: {error}{scope}"))
                 })?
                 .name;
-            if admitted.contains(&crew) {
+            let crew_base = crew_reference_base(&crew);
+            if !admitted_crew_bases.insert(crew_base.to_string()) {
                 return Err(OrbitError::InvalidInput(format!(
-                    "acts.council lists crew '{crew}' twice; a council has one member per crew"
+                    "acts.council lists crew '{crew_base}' twice; a council has one member per crew"
                 )));
             }
             admitted.push(crew);
