@@ -35,6 +35,7 @@ use orbit_types::task::{
     TaskRelationType, TaskStatus, TaskType,
 };
 use orbit_types::workflow::BaselineRedHold;
+use serde_json::Value;
 use std::collections::HashMap;
 
 use super::{TaskAddParams, TaskRecordUpdateParams};
@@ -110,10 +111,13 @@ pub(super) fn link_baseline_red_repair(
     }
 }
 
-/// Copy the base run's logs (`validation/<run_id>/<n>.baseline.json`) from
-/// the held task onto its new repair task, so the pilot sees the failing
-/// output without opening the held task [F2026-12-223]. Best effort: a held
-/// task without such a log, or a failed copy, leaves the repair task as filed.
+/// Copy the base run's logs from the held task onto its new repair task, so
+/// the pilot sees the failing output without opening the held task
+/// [F2026-12-223]. The logs are the owner-local run's
+/// `validation/<run_id>/<n>.baseline.json` and a claimed run's
+/// `validation/<claim_id>/<n>.baseline.json` whose JSON `run_id` is the
+/// hold's ([`records_run`]). Best effort: a held task without such a log, or
+/// a failed copy, leaves the repair task as filed.
 fn copy_baseline_artifacts(rt: &Stored, held: &Task, hold: &BaselineRedHold, repair_id: &str) {
     if let Err(error) = try_copy_baseline_artifacts(rt, held, hold, repair_id) {
         tracing::warn!(
@@ -135,17 +139,15 @@ fn try_copy_baseline_artifacts(
     if run_id.is_empty() {
         return Ok(());
     }
-    let prefix = format!("validation/{run_id}/");
     let mut copied = Vec::new();
     for file in task::get_task_artifact_manifest(rt, &held.id)? {
-        let is_baseline = file
-            .path
-            .strip_prefix(&prefix)
-            .is_some_and(|name| !name.contains('/') && name.ends_with(".baseline.json"));
-        if !is_baseline {
+        let Some(dir) = baseline_log_dir(&file.path) else {
             continue;
-        }
-        if let Some(artifact) = task::get_task_artifact(rt, &held.id, &file.path)? {
+        };
+        let Some(artifact) = task::get_task_artifact(rt, &held.id, &file.path)? else {
+            continue;
+        };
+        if dir == run_id || records_run(&artifact.content, run_id) {
             copied.push(TaskArtifact {
                 created_by: None,
                 ..artifact
@@ -164,6 +166,18 @@ fn try_copy_baseline_artifacts(
         },
     )?;
     Ok(())
+}
+
+/// The `<dir>` of a `validation/<dir>/<n>.baseline.json` artifact path.
+fn baseline_log_dir(path: &str) -> Option<&str> {
+    let (dir, name) = path.strip_prefix("validation/")?.split_once('/')?;
+    (!name.contains('/') && name.ends_with(".baseline.json")).then_some(dir)
+}
+
+/// Whether a base log's JSON names `run_id` as its run. A claimed run stores
+/// its log under the claim's namespace, so the run is read from the log.
+fn records_run(content: &[u8], run_id: &str) -> bool {
+    serde_json::from_slice::<Value>(content).is_ok_and(|log| log["run_id"].as_str() == Some(run_id))
 }
 
 /// The open repair task keyed `key`, if any.
@@ -316,7 +330,8 @@ fn repair_task_params(
          task and a comment)\n\n\
          ## Failing on the base\n\n{listed}\n\
          The base run's log is attached to each held task, and copied onto this task when \
-         present, as `validation/<run_id>/<n>.baseline.json`.\n",
+         present: `validation/<run_id>/<n>.baseline.json`, or a claimed run's \
+         `validation/<claim_id>/<n>.baseline.json` whose `run_id` is this run.\n",
         command = hold.command,
         base_sha = hold.base_sha,
         run_id = hold.run_id,

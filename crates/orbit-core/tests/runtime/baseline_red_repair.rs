@@ -465,6 +465,112 @@ fn the_repair_task_copies_the_held_tasks_baseline_log_when_present() {
     );
 }
 
+/// [ORB-35648] A claimed run's base log sits under its claim namespace,
+/// `validation/<claim_id>/<n>.baseline.json`, and names its run in its JSON.
+/// The repair task copies that log for its own run, and no other log.
+fn the_repair_task_copies_a_claimed_runs_baseline_log_by_its_recorded_run_id() {
+    let (fixture, legacy) = held_on_red_base();
+    let hold = |run_id: &str, tests: &[&str]| BaselineRedHold {
+        base_ref: "main".into(),
+        base_sha: legacy.base_sha.clone(),
+        command: CHECK.into(),
+        run_id: run_id.into(),
+        selection: None,
+        failures: failing(tests),
+    };
+    let claimed_log =
+        r#"{"role":"baseline","run_id":"jrun-claimed-1","output":"claimed base output"}"#;
+
+    let claimed = held_task(
+        &fixture,
+        "Held by a claimed run",
+        &hold("jrun-claimed-1", &["suite::claimed"]),
+    );
+    attach(
+        &fixture,
+        &claimed,
+        "validation/claim-1/0.baseline.json",
+        claimed_log,
+    );
+    // Another run's base log, other kinds of log and an unreadable log stay put.
+    attach(
+        &fixture,
+        &claimed,
+        "validation/claim-1/1.baseline.json",
+        r#"{"role":"baseline","run_id":"jrun-claimed-other"}"#,
+    );
+    attach(
+        &fixture,
+        &claimed,
+        "validation/claim-1/2.failed.json",
+        r#"{"role":"candidate","run_id":"jrun-claimed-1"}"#,
+    );
+    attach(
+        &fixture,
+        &claimed,
+        "validation/claim-1/3.json",
+        r#"{"run_id":"jrun-claimed-1"}"#,
+    );
+    attach(
+        &fixture,
+        &claimed,
+        "validation/claim-1/4.baseline.json",
+        "not json",
+    );
+    // A different claim's log for another run stays out too.
+    attach(
+        &fixture,
+        &claimed,
+        "validation/claim-9/0.baseline.json",
+        r#"{"role":"baseline","run_id":"jrun-claimed-9"}"#,
+    );
+
+    // A claim's log that records another run is not this hold's log, even
+    // under the same claim namespace.
+    let other_run = held_task(
+        &fixture,
+        "Held by another claimed run",
+        &hold("jrun-claimed-2", &["suite::other"]),
+    );
+    attach(
+        &fixture,
+        &other_run,
+        "validation/claim-1/0.baseline.json",
+        r#"{"role":"baseline","run_id":"jrun-claimed-1"}"#,
+    );
+
+    let refresh = tick(&fixture.runtime);
+    assert_eq!(refresh.repairs_filed.len(), 2, "{refresh:?}");
+    let filed = repairs(&fixture);
+    let repair_for = |held: &str| {
+        filed
+            .iter()
+            .find(|repair| related(repair) == vec![held.to_string()])
+            .unwrap_or_else(|| panic!("no repair for {held}: {filed:?}"))
+    };
+
+    let copied = repair_for(&claimed);
+    assert_eq!(
+        artifact_paths(&fixture, &copied.id),
+        vec!["validation/claim-1/0.baseline.json".to_string()],
+        "only this run's claimed base log is copied"
+    );
+    let artifact = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &copied.id,
+        "validation/claim-1/0.baseline.json",
+    )
+    .unwrap()
+    .expect("the copied log is readable");
+    assert_eq!(artifact.content, claimed_log.as_bytes());
+
+    let bare = repair_for(&other_run);
+    assert!(
+        artifact_paths(&fixture, &bare.id).is_empty(),
+        "another run's log under the claim namespace is not copied"
+    );
+}
+
 fn complete_failure_sets_key_repairs_before_display_truncation() {
     let (fixture, legacy) = held_on_red_base();
     let common = (0..20)
@@ -781,6 +887,7 @@ crate::scenario_table!(
     a_command_that_names_no_test_files_one_repair_from_its_output_tail,
     diagnostic_fingerprints_file_one_repair_and_link_later_holds,
     the_repair_task_copies_the_held_tasks_baseline_log_when_present,
+    the_repair_task_copies_a_claimed_runs_baseline_log_by_its_recorded_run_id,
     complete_failure_sets_key_repairs_before_display_truncation,
     persisted_holds_without_a_digest_find_their_existing_repair,
     a_cached_green_base_lifts_a_hold_without_filing_its_repair,

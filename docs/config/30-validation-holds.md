@@ -272,7 +272,7 @@ Admission withholds the task; `orbit run readiness --json` reports `reason: "bas
 
 **Repair task.** The owner's clock tick files one repair task per red base failure: the first standing hold for a command and failure set files a `bug` in the workspace's `backlog` (priority `high`, complexity `medium`, tag `baseline-red-repair`, external ref `baseline-red:<digest>`) naming the failures, the first red base commit and the held task.
 
-When the failures are only diagnostic fingerprints, it also quotes the base run's output tail, and it carries a copy of the held task's `validation/<run_id>/<n>.baseline.json` log when the held task has one.
+When the failures are only diagnostic fingerprints, it also quotes the base run's output tail, and it carries a copy of the held task's base run log when the held task has one: `validation/<run_id>/<n>.baseline.json` for an owner-local run, or `validation/<claim_id>/<n>.baseline.json` for a claimed run whose log records that run's `run_id`.
 
 Every later hold with the same command and failures, on another task or a later base, is added to that task as a `related_to` relation with a comment. Once it is done, rejected or archived, a hold still naming the same failures files a new one. A hold that records no failures, such as one written before holds kept them, files nothing.
 
