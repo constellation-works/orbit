@@ -236,7 +236,7 @@ The nextest listing and archive and the Linux sandbox gate run through it too. C
 
 Workspace doctests are disabled (`[lib] doctest = false`), so no doctest command runs. `scripts/docs/check-doctest-fences.sh` statically fails any doc fence that rustdoc would run unless it is tagged `ignore`.
 
-`make ci-lint` runs the checked lint passes: `cargo check --lib --bins` and `cargo check --all-targets` plus `cargo doc`. Each runs through `scripts/ci/with-test-build-lint.sh --check`, and rustdoc additionally under `RUSTDOCFLAGS="-D warnings"`. Keep the four native delivery gates (`make ci-fast`, `make ci-lint`, `make goldens`, `make ci-test-affected`) and the ordinary hosted required checks.
+`make ci-lint` runs the checked lint passes: `cargo check --lib --bins` and `cargo check --all-targets` plus `cargo doc`. Each runs through `scripts/ci/with-test-build-lint.sh --check`, and rustdoc additionally under `RUSTDOCFLAGS="-D warnings"`. The hosted required PR checks, `Check / Clippy / Test` and `Test shard 1/3` through `Test shard 3/3`, cover this lint pass on each PR. This repository's `required_validation_commands` is empty, and agents do not run `make ci-lint` as a blanket gate; a change runs the focused lint for the crates it touches, `make ci-lint-affected` ([validation and CI](validation-and-ci.md#lint-the-crates-you-changed)).
 
 ## Earlier dependency-only measurements
 
