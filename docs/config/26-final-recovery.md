@@ -145,8 +145,10 @@ A seat with `answer_triage` can answer a final-recovery wait request only when a
 these hold:
 
 - the request has no human action;
-- the request and all answers are routine or reversible;
-- no answer archives, rejects or lands the task.
+- the request risk tier (the highest risk across offered answers) and the recommended answer's risk are routine or reversible;
+- the recommended answer does not archive, reject or land the task.
+
+A non-recommended archive is reversible and does not block the answer. A non-recommended reject or land is irreversible, so it raises the request risk tier and blocks the answer.
 
 The resident may choose only the recommended answer.
 

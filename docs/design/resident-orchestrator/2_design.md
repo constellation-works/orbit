@@ -177,9 +177,11 @@ own workspace by a live cycle holding `recover`; see
 [Claim recovery](specs/mandate-and-authority.md#claim-recovery)), review resets and reconciliation, handoff
 retry and revocation, and general source-repair submission and reconciliation. For source repair, an open
 block-triage request raised by final recovery permits recovery only when it has at least one answer,
-requires no human action, and both the request and every answer have routine or reversible risk.
-No answer may have an archive, reject or land action, even if its risk is reversible. Other open
-requests hold recovery. Starting a leaf never records a decision answer.
+requires no human action, has a recommended answer, and both its request risk tier (the highest risk
+across offered answers) and its recommended answer's risk are routine or reversible. The recommended
+answer may not archive, reject or land the task. A non-recommended archive is reversible and does not
+block recovery; a non-recommended reject or land is irreversible, so it raises the request risk tier and
+blocks recovery. Other open requests hold recovery. Starting a leaf never records a decision answer.
 
 A cycle can attempt one recovery. A task can reserve one resident recovery per rolling 24 hours
 across all mandates. Each reservation permits at most 120 minutes of agent slot time, using one
