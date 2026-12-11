@@ -76,7 +76,7 @@ Open a file only when its condition holds; each stands alone.
 | Plugin backends: Python with dependencies, built from source | [plugins-backends](references/plugins-backends.md) |
 | Manage a legacy external tool (`orbit tool add`, `list`, `show`, `run`, `enable`, `disable`, `remove`, `doctor`); migrate one to a plugin | [plugins-legacy-tools](references/plugins-legacy-tools.md) |
 | MCP clients, SSH federation, role and toolset selection, authority on the destination, TCP MCP | [remote-access-mcp](references/remote-access-mcp.md) |
-| Remote dashboard over Tailscale Serve (trusted hosts and logins, public URL, identity boundary, restart and verification) | [remote-access-dashboard](references/remote-access-dashboard.md#dashboard-over-tailscale-serve) |
+| Remote dashboard over Tailscale Serve (trusted hosts and logins, public URL, identity boundary, restart and verification) | [remote-access-tailscale-serve](references/remote-access-tailscale-serve.md) |
 | Remote dashboard and switching hosts in the dashboard | [remote-access-dashboard](references/remote-access-dashboard.md) |
 | Dashboard theme: choosing Dark, Light or System, the default, the choice saved in the browser, System following the operating system, verifying the applied theme | [dashboard-theme](references/dashboard-theme.md) |
 | Owner/replica roles, a Fleet pull start whose outcome is unknown (run history and acknowledgment first) | [multi-host](references/multi-host.md#uncertain-pull-outcomes) |
