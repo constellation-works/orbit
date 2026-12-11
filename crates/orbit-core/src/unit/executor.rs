@@ -1,10 +1,13 @@
 use orbit_common::OrbitError;
 use orbit_store::{ExecutorDefDir, FileStore};
+use orbit_types::identity::Crew;
 use orbit_types::resource::{
     EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource, ExecutorResourceSpec, ResourceKind,
 };
-use orbit_types::workflow::activity_job::RETIRED_PROVIDER_IDS;
+use orbit_types::workflow::activity_job::{Provider, RETIRED_PROVIDER_IDS};
 use orbit_types::workflow::{ExecutorDef, ExecutorImageInput, ExecutorSandboxKind, ExecutorType};
+
+use crate::runtime::Stored;
 
 pub(crate) const DEFAULT_EXECUTOR_FILES: &[(&str, &str)] = &[
     ("claude", include_str!("../../assets/executors/claude.yaml")),
@@ -228,6 +231,21 @@ pub(crate) fn declared_inspection_args(
         return Some(args.clone());
     }
     shipped_executor_spec(name).and_then(|spec| spec.inspection_args.clone())
+}
+
+/// Whether `crew` can run a pinned-source inspection activity: its
+/// provider has a CLI runtime and its executor declares
+/// `inspection_args`, the arguments that turn on its native file-read
+/// and shell tools. Nothing here names a provider; the declaration lives
+/// in executor configuration. A crew that cannot is passed over before
+/// dispatch rather than launched to fail its observed-revision proof.
+pub(crate) fn can_inspect(rt: &Stored, crew: &Crew) -> Result<bool, OrbitError> {
+    let provider = crew.assignment.provider.as_str();
+    if !Provider::parse(provider).is_ok_and(Provider::has_cli_runtime) {
+        return Ok(false);
+    }
+    let installed = rt.get_executor_def(provider)?;
+    Ok(crate::unit::executor::declared_inspection_args(installed.as_ref(), provider).is_some())
 }
 
 /// The `image_input` the executor named `name` declares, or `None` when it

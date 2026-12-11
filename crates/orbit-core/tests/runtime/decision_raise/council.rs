@@ -24,7 +24,9 @@ use orbit_types::task::{
 };
 use orbit_types::tool::{McpTransport, ToolSessionContext};
 use orbit_types::workflow::activity_job::SCRIPT_CAPABILITY_HOST;
-use orbit_types::workflow::{ConsensusPanel, JobRunState, RoutineDefinition};
+use orbit_types::workflow::{
+    ConsensusPanel, ExecutorDef, ExecutorType, JobRunState, RoutineDefinition,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -78,8 +80,23 @@ struct Council {
 }
 
 impl Council {
-    /// A fixture whose host table is `acts` over a council of all four crews.
+    /// A fixture whose host table is `acts` over a council of all four crews,
+    /// each of whose executors can inspect a pinned source.
     fn new(acts: &str) -> Self {
+        let council = Self::bare(acts);
+        for provider in ["gemini", "grok"] {
+            council
+                .fx
+                .runtime
+                .upsert_executor_def(&inspecting_executor(provider))
+                .unwrap();
+        }
+        council
+    }
+
+    /// As [`Council::new`], with the shipped executors alone: `gemini` and
+    /// `grok` declare no `inspection_args`.
+    fn bare(acts: &str) -> Self {
         let mut fx = Fixture::new();
         std::fs::write(fx.repo.join(".orbit/config.toml"), CREWS).unwrap();
         // The shipped member, where a host's catalog reads it.
@@ -312,6 +329,30 @@ impl Council {
             .as_str()
             .unwrap()
             .to_string()
+    }
+}
+
+/// An executor of `provider` that declares the inspection arguments the
+/// shipped one lacks.
+fn inspecting_executor(provider: &str) -> ExecutorDef {
+    ExecutorDef {
+        name: provider.to_string(),
+        executor_type: ExecutorType::DirectAgent,
+        command: Some(provider.to_string()),
+        args: Vec::new(),
+        inspection_args: Some(Vec::new()),
+        image_input: None,
+        stdout_format: None,
+        model_pair_override: None,
+        model_flag: None,
+        timeout_seconds: None,
+        auth_probe: None,
+        env: Default::default(),
+        sandbox: None,
+        allow_fallback: false,
+        host_os: None,
+        created_at: None,
+        updated_at: None,
     }
 }
 
@@ -634,6 +675,57 @@ fn a_quorum_approves_as_act_council_and_no_person_is_the_writer() {
     assert!(late.contains("the request is answered"), "{late}");
     assert_eq!(council.settle(&run, &holder)["outcome"], "approved");
     assert_eq!(council.report()["council_answered"], 1);
+}
+
+fn a_crew_that_would_fail_at_launch_is_never_seated() {
+    // `gem` and `grk` run on executors that declare no `inspection_args`, and
+    // the fixture workspace is a Git checkout, so members read a pinned revision.
+    let council = Council::bare("machine_approval = \"on\"\norbit = \"all\"\n");
+    let target = council.fx.task("Design part", "sol");
+    let (holder, request) = council.raise_reject(&target);
+    let run = council.council_run(&holder, "council-no-inspection");
+
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], false, "{seated}");
+    assert_eq!(seated["members"], json!([]), "{seated}");
+    let reason = seated["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("`gem`") && reason.contains("inspection_args"),
+        "{reason}"
+    );
+    assert!(council.request(&holder).act_council.is_none());
+    assert_eq!(council.shown(&request)["state"], "open");
+
+    // Once its executor declares the arguments, the same council sits.
+    council
+        .fx
+        .runtime
+        .upsert_executor_def(&inspecting_executor("gemini"))
+        .unwrap();
+    let reason = council.seat(&run, &holder)["reason"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(reason.contains("`grk`"), "{reason}");
+}
+
+fn a_disabled_crew_is_never_seated() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"all\"\n");
+    let disabled = CREWS.replace("[crews.opus]\n", "[crews.opus]\nenabled = false\n");
+    std::fs::write(council.fx.repo.join(".orbit/config.toml"), disabled).unwrap();
+    let target = council.fx.task("Design part", "sol");
+    let (holder, _request) = council.raise_reject(&target);
+    let run = council.council_run(&holder, "council-disabled");
+
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], false, "{seated}");
+    assert_eq!(seated["members"], json!([]), "{seated}");
+    let reason = seated["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("`opus`") && reason.contains("disabled"),
+        "{reason}"
+    );
+    assert!(council.request(&holder).act_council.is_none());
 }
 
 /// A council hand-recorded as seated on `holder`'s request for `run`: what
@@ -1102,4 +1194,6 @@ crate::scenario_table!(
     a_council_approved_line_cannot_write_the_global_root,
     in_shadow_the_ballots_are_recorded_and_the_operator_still_decides,
     the_trigger_yields_one_council_for_each_request_a_council_may_approve,
+    a_crew_that_would_fail_at_launch_is_never_seated,
+    a_disabled_crew_is_never_seated,
 );

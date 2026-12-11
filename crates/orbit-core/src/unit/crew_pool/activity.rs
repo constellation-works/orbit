@@ -85,7 +85,7 @@ pub(crate) fn final_recovery_crew(
 /// frozen record's source says so.
 ///
 /// [ORB-15792] An activity that inspects pinned source natively (the task
-/// pilot) draws only crews that [`can_inspect`](super::draw::can_inspect), through
+/// pilot) draws only crews that [`can_inspect`](crate::unit::executor::can_inspect), through
 /// [`inspection_activity_candidates`], and its source names the
 /// filter. Any other activity draws from the whole pool.
 pub(crate) fn complexity_pool_activity_crew(

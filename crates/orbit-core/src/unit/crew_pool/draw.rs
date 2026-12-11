@@ -3,7 +3,6 @@ use orbit_config::UsagePressurePolicy;
 use orbit_types::identity::Crew;
 use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::ActivityCrewPoolMember;
-use orbit_types::workflow::activity_job::Provider;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -17,6 +16,7 @@ use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
 use crate::runtime::run_input::singular_task_id_from_input;
+use crate::unit::executor::can_inspect;
 
 /// Tickets per unit of configured weight in a weighted draw, so a
 /// weight-1 member at the `1/8` floor keeps 125 tickets [ORB-17770].
@@ -104,21 +104,6 @@ pub(crate) fn draw_crew_pool(
             .collect(),
         auto_effort,
     })
-}
-
-/// Whether `crew` can run a pinned-source inspection activity: its
-/// provider has a CLI runtime and its executor declares
-/// `inspection_args`, the arguments that turn on its native file-read
-/// and shell tools. Nothing here names a provider; the declaration lives
-/// in executor configuration. A crew that cannot is passed over before
-/// dispatch rather than launched to fail its observed-revision proof.
-pub(crate) fn can_inspect(rt: &Stored, crew: &Crew) -> Result<bool, OrbitError> {
-    let provider = crew.assignment.provider.as_str();
-    if !Provider::parse(provider).is_ok_and(Provider::has_cli_runtime) {
-        return Ok(false);
-    }
-    let installed = rt.get_executor_def(provider)?;
-    Ok(crate::unit::executor::declared_inspection_args(installed.as_ref(), provider).is_some())
 }
 
 /// `candidates` split into the crews that can inspect and the rest.

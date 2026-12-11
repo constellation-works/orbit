@@ -216,7 +216,7 @@ orbit config set --global acts.machine_approval shadow
 orbit routine enable act-council
 ```
 
-Each council crew must also be dispatchable in the workspace that holds the request.
+Each council crew must also be dispatchable in the workspace that holds the request: enabled (`enabled = true`), and, in a Git workspace, on an executor that declares `inspection_args` (members read a pinned checkout; shipped `codex` and `claude` do, `gemini`, `grok`, `antigravity` and `copilot` do not). A council that lists a crew that fails either is not seated and the request stays yours, and the run's seat step reports the reason.
 
 | Step | What happens |
 |---|---|
