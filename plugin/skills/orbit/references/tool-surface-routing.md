@@ -17,11 +17,16 @@ without requiring an Orbit source checkout.
 ## MCP schema shape
 
 Property descriptions on `orbit_task_add`, `orbit_task_update` and
-`orbit_task_list` are one sentence. Relation types, `regression_from`
-attribution, status transitions, context-file creation intent, granted and
-required tools, capability labels, OS tags, field projection and the review
-verdict are in [task-fields-projections.md](task-fields-projections.md). Those three tools link that
-reference from their tool description.
+`orbit_task_list` are one sentence. Relation types and `regression_from`
+attribution are in [task-fields-relations.md](task-fields-relations.md#behavior-affecting-optional-fields).
+
+Granted and required tools, capability labels and OS tags are in [task-fields-tools.md](task-fields-tools.md#behavior-affecting-optional-fields-tools-and-grants)
+and [task-fields-placement.md](task-fields-placement.md#behavior-affecting-optional-fields-placement-and-provenance).
+
+Status transitions and context-file creation intent stay in [task-fields-projections.md](task-fields-projections.md);
+field projection is in [task-fields-delivery.md](task-fields-delivery.md#task-projections-and-delivery-evidence) and the
+review verdict in [task-fields-review.md](task-fields-review.md#review-verdict). Those three tools link those
+references from their tool description.
 
 MCP fields that take several strings advertise an array of strings. The CLI
 still accepts a repeated flag or a comma-separated string for the same
@@ -131,10 +136,11 @@ orbit tool run orbit.task.show --input '{"id":"<task-id>"}'
 orbit tool run orbit.task.update --input '{"id":"<task-id>","comment":"<progress>"}'
 ```
 
-The ID-routed tools are `orbit.task.show`, `update`, `repilot`, `reject`,
-`delete`, `artifact.get`, `artifact.put`, `review_reset`, `reconcile_review`,
-`requeue` and `resume_delivery` (each under `orbit.task.`). Routing applies
-only where that tool is advertised and authorized.
+The ID-routed tools are `orbit.task.show`, `orbit.task.update`,
+`orbit.task.reject` and `orbit.task.delete`, plus `orbit.task.artifact`
+actions `get` and `put` and `orbit.task.recover` actions `repilot`,
+`review_reset`, `reconcile_review`, `requeue` and `resume_delivery`. Routing
+applies only where that tool is advertised and authorized.
 
 `orbit.task.add`, `list`, `eligible`, `lint`, `pull` and `locks*`
 keep workspace selection; search, friction and workflow-run tools do not route

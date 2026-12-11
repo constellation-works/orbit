@@ -71,8 +71,8 @@ Contents:
   configuration. `decision-channel` tools may be called only by the bound
   channel plugin or the operator.
 - `--toolset` takes a comma-separated list (`automation`, `codebase`,
-  `pipelines`, `task-triage`, `ui`, `experiments`, `analytics`,
-  `decision-channel`, `notice`, `resident`, `tasks-write`, `dispatch`,
+  `pipelines`, `task-triage`, `task-repair`, `ui`, `experiments`, `analytics`,
+  `decision-channel`, `decisions`, `notice`, `resident`, `tasks-write`, `dispatch`,
   `routines`; `default` names the default surface and `all` every toolset)
   advertised beside the role's, or beside the default surface without a role.
   - It replaces the `machine.mcp.toolsets` host config for this server.
@@ -91,14 +91,14 @@ Opt-in toolsets include:
 |---|---|---|
 | `automation` | `orbit_auto_task`, `orbit_automation_explain` | Opt-in in the operator profile (`orbit_routine_control` stays in operator default via `routines`). CLI: `orbit auto-task`, `orbit automation explain`. |
 | `codebase` | `orbit_codebase` | Opt-in in the operator profile; included in `agent` and `reader`. CLI: `orbit codebase analytics\|show\|related`. |
-| `pipelines` | `orbit_pipeline_invoke`, `orbit_pipeline_cancel`, `orbit_config_set` | Opt-in in the operator profile and included in `resident`. CLI commands are `orbit run job` and `orbit run cancel`. |
+| `pipelines` | `orbit_pipeline_invoke`, `orbit_pipeline_cancel`, `orbit_config_set` | Opt-in in the operator profile and included in `resident`. CLI commands are `orbit run job`, `orbit run cancel`, and `orbit config set`. |
 | `task-triage` | `orbit_task_block_triage` | Opt-in in the operator profile (`orbit_task_recover` stays in operator default via `task-repair`). CLI: `orbit tool run orbit.task.block_triage`. |
 | `ui` | `orbit_ui` | Opt-in in the operator profile; included in `agent`. |
 | `experiments` | `orbit_experiment_*` | Experiment definitions, lifecycle and readouts. |
 | `analytics` | `orbit_agents_*` | Agent scorecards and CI failure breakdowns. |
 | `decision-channel` | `orbit_decision_submit`, `orbit_decision_digest` | Decision channel callbacks (`orbit_decision` list/show/raise use `decisions`). |
 | `notice` | `orbit_notice_*` | Fleet notices; included in `manager`, `resident` and `agent`. |
-| `resident` | `orbit_resident_*` | Resident mandates; included in `manager` and `resident`. The operator profile serves `orbit_resident_control` alone (pause, resume, stop, wake; `reason` required, `by_session` recorded), so an operator-authorized session can retire a mandate without `ORBIT_OPERATOR=1`; its other tools need `--toolset resident`. Widening resident authority from MCP raises a decision request for the human. |
+| `resident` | `orbit_resident_*` | Resident mandates; included in `manager` and `resident`. The operator profile serves `orbit_resident_control` alone (pause, resume, stop, wake, takeover, release; `reason` required, `by_session` recorded), so an operator-authorized session can retire a mandate without `ORBIT_OPERATOR=1`; its other tools need `--toolset resident`. Widening resident authority from MCP raises a decision request for the human. |
 
 Enable one or more opt-in toolsets per server with `--toolset`, or for the host
 with `machine.mcp.toolsets` (the flag replaces the config for that server):

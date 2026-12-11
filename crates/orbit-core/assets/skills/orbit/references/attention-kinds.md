@@ -13,6 +13,7 @@ Contents:
 - [Tripped routines](attention-kinds-hosts.md#tripped-routines)
 - [Standing-drain keeper](attention-kinds-hosts.md#standing-drain-keeper)
 - [Held ready tasks](attention-kinds-hosts.md#held-ready-tasks)
+- [Parked locks](attention-kinds-hosts.md#parked-locks)
 - [Provider-limit waits](attention-kinds-hosts.md#provider-limit-waits)
 - [Stale owner base](attention-kinds-hosts.md#stale-owner-base)
 

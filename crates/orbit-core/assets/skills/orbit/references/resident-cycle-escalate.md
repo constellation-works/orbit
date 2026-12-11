@@ -193,7 +193,7 @@ twelve keys are required, and an unknown key is refused.
   "task": "TASK-2",
   "class": "product_scope",
   "question": "Drop the export column from this release, or keep it and move the date?",
-  "recommended": "drop",
+  "recommended": "Drop",
   "blocking": false,
   "blocks": []
 }

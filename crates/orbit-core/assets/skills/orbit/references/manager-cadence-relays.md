@@ -123,8 +123,8 @@ partly met criteria, recording a reason and a follow-up for each.
 Grant `archive_superseded` to let it archive a queued task the base branch
 already resolved, naming the superseding commit or `done` task and a reason.
 Anything else — releases,
-tags, publishing, host changes, config edits, secrets — is not grantable to a
-resident.
+tags, publishing, host changes, config-floor keys, secrets — is not grantable
+to a resident.
 
 Use `orbit.resident.grant` with `task_id`, and one side only per call:
 

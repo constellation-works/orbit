@@ -144,7 +144,7 @@ session cannot write, or hand the filing to a session with that surface.
      `floor_minutes` at least 5 and at most the heartbeat, optional
      `sweep_minutes` at least the floor) and `continuity` (`prefer` or `off`).
    - See "Cadence: floor, heartbeat and sweep" in [manager-cadence-relays.md](manager-cadence-relays.md).
-3. Submit the authority grant with the human's words verbatim (next section).
+3. Submit the authority grant with the human's words verbatim ([Relay grants verbatim](manager-cadence-relays.md#relay-grants-verbatim)).
 4. The mandate becomes active when it has a valid mandate artifact and its
    assignment is open (tagged `resident`, control active). Attachment updates
    the assignment's crew and moves an active mandate's proposed or backlog

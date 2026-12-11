@@ -216,6 +216,6 @@ model unknown.
     returns the original landing run), and runs the normal landing job, which
     reconciles external intent and rechecks all merge gates.
   - See [distributed-drain-recovery.md](setup/distributed-drain-recovery.md) and
-    [tool-surface-capability-map.md](tool-surface-capability-map.md) for
+    [tool-surface-capability-operations.md](tool-surface-capability-operations.md) for
     `reconcile_review`, `review_reset`, `requeue`, `recover_claim` and
     `revoke_handoff`.

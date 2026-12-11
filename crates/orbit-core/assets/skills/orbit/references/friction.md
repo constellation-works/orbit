@@ -58,7 +58,7 @@ cannot change what a read returns. Creation is durable; `update` can replace the
 orbit tool run orbit.friction --input '{"action":"add",
   "title": "<the surface and the failure, max 120 chars>",
   "body": "<what happened, where, and why it caused friction>",
-  "tags": ["<tag>"], "during_task": "<optional task id>",
+  "tags": ["<tag>"], "during_task": "<optional task id>"
 }'
 ```
 

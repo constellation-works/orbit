@@ -132,6 +132,6 @@ for the operator includes the history. Status is computed when read: closed,
 then linked task done, then expired, else open.
 
 The CLI mirrors the tools: `orbit notice post --kind <k> --title <t> [--body <text> | --body-file <path>]
-[--scope global] [--link <task>] [--keep-after-done] [--evidence type=value]
+[--scope global] [--link <task>] [--dedupe-key <key>] [--keep-after-done] [--evidence type=value]
 [--host <machine>] [--expires-in <hours> | --expires-at <time>]`, `close <id>
 --reason <why>` (or `--dedupe-key`), `list` and `show <id>`, all with `--json`.
