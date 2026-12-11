@@ -42,6 +42,30 @@ struct RepairTask {
     stranded: Option<StrandedRepair>,
 }
 
+/// The repair tasks for one query, found by the failing run's id or, when
+/// no task names that run, by its branch and workflow.
+///
+/// A creation identity is immutable and `ci-failure-sweep` folds a recurring
+/// failure into the open task without rewriting it, so a base that keeps
+/// landing fails under run ids the task never recorded. The branch and
+/// workflow its checks recorded still name the failing workflow.
+#[derive(Default)]
+struct RepairLookup {
+    by_run: BTreeMap<String, RepairTask>,
+    by_workflow: BTreeMap<(String, String), RepairTask>,
+}
+
+impl RepairLookup {
+    /// The task whose identity names `run_id`, else the first open task whose
+    /// checks failed `workflow` on `branch`.
+    fn find(&self, run_id: &str, branch: &str, workflow: &str) -> Option<&RepairTask> {
+        self.by_run.get(run_id).or_else(|| {
+            self.by_workflow
+                .get(&(branch.to_string(), workflow.to_string()))
+        })
+    }
+}
+
 fn ci_cache() -> &'static Mutex<HashMap<String, CachedRuns>> {
     static CACHE: OnceLock<Mutex<HashMap<String, CachedRuns>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -201,20 +225,20 @@ fn call_provider(
     }
 }
 
-/// The repair-task lookup for one query: CI run id → the first open task
-/// (in listing order) whose creation identity names that run. Built once
-/// — one event-log read per open task — and reused for every red
-/// workflow, replacing the former per-workflow scan (R × M history reads).
-/// History reads settle a pending task commit, so the caller never builds
-/// this while one is pending; a shared-listing failure yields an empty
-/// lookup, as the former per-workflow read's failure yielded no repair.
+/// The repair-task lookup for one query, in task listing order: the first
+/// open task wins each key. Built once — one event-log read per open task —
+/// and reused for every red workflow, replacing the former per-workflow scan
+/// (R × M history reads). History reads settle a pending task commit, so the
+/// caller never builds this while one is pending; a shared-listing failure
+/// yields an empty lookup, as the former per-workflow read's failure yielded
+/// no repair.
 fn build_repair_lookup(
     runtime: &Stored,
     open_tasks: &SharedOpenTasks,
     now: DateTime<Utc>,
-) -> BTreeMap<String, RepairTask> {
+) -> RepairLookup {
     use orbit_types::task::CiFailureIdentity;
-    let mut lookup = BTreeMap::new();
+    let mut lookup = RepairLookup::default();
     let Ok(tasks) = open_tasks.get(runtime) else {
         return lookup;
     };
@@ -228,15 +252,22 @@ fn build_repair_lookup(
         let Ok(Some(identity)) = CiFailureIdentity::from_history(&history) else {
             continue;
         };
-        let stranded = stranded_repair(task, || fleet_label_hosts(runtime), now);
+        let repair = RepairTask {
+            id: task.id.to_string(),
+            meta: attention_task(task),
+            stranded: stranded_repair(task, || fleet_label_hosts(runtime), now),
+        };
         for source in &identity.sources {
             lookup
+                .by_run
                 .entry(source.run_id.clone())
-                .or_insert_with(|| RepairTask {
-                    id: task.id.to_string(),
-                    meta: attention_task(task),
-                    stranded: stranded.clone(),
-                });
+                .or_insert_with(|| repair.clone());
+        }
+        for check in &identity.checks {
+            lookup
+                .by_workflow
+                .entry((check.branch.clone(), check.workflow.clone()))
+                .or_insert_with(|| repair.clone());
         }
     }
     lookup
@@ -492,7 +523,7 @@ pub(super) fn read_ci_attention(
     // is still safe to report, degraded explicitly below.
     let pending_commit = super::source::pending_commit_message(runtime.stored());
     let mut repair_lookup_degraded = false;
-    let mut repair_lookup: Option<BTreeMap<String, RepairTask>> = None;
+    let mut repair_lookup: Option<RepairLookup> = None;
     for (workflow_key, run) in newest_by_workflow {
         let conclusion = value_string(&run["conclusion"]);
         if conclusion != "failure" && conclusion != "timed_out" {
@@ -532,7 +563,7 @@ pub(super) fn read_ci_attention(
         } else {
             let lookup = repair_lookup
                 .get_or_insert_with(|| build_repair_lookup(runtime.stored(), open_tasks, now));
-            lookup.get(&run_id).cloned()
+            lookup.find(&run_id, &base_branch, &workflow).cloned()
         };
         let stranded = repair.as_ref().and_then(|repair| repair.stranded.clone());
         let (next, refs_task, task_meta) = if let Some(repair) = &repair {

@@ -132,7 +132,9 @@ Notes that bind implementations:
   nothing and no degradation; the owner's read is the one that reports.
 - **`ci_red` and repair tasks.** When Orbit's CI sweep has already filed a repair task for the
   failing run (the filing evidence in `task/ci_sweep_filing.rs`), the item sets `refs.task_id`
-  to it and `next` points at that task instead of suggesting another filing.
+  to it and `next` points at that task instead of suggesting another filing. The match is the
+  run the task recorded, else the branch and workflow its recorded checks failed: later pushes
+  fail under new run ids the immutable creation identity never holds.
   When that task is a `backlog` repair tagged `os:<platform>`, filed over an hour ago, and
   no live host of that OS serves the workspace (this host, or a follower with a live
   executor census row), the item adds `detail.os_stranded_repair` (`task_id`, `required_os`,
