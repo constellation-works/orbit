@@ -173,7 +173,9 @@ orbit task update "$TASK_ID" \
 
 ### Human tasks and decisions
 
-A task assigned to a [human crew](/reference/config/#human-crews) opens with a panel badged `For you · <crew>`: its summary, numbered steps, and a **Copy** button beside each command. Nothing runs from the panel. The **My work** filter, under **More**, shows only your human crew's open tasks.
+The **My work** filter, under **More**, shows only your human crew's open tasks.
+
+A decision whose options carry commands for Orbit to run shows each one whole before you press. A command line appears in a fixed-width face, followed by its host, user, directory with workspace, branch and head commit, environment names, timeout and what it runs with, then the raiser's reason. After the press, the row shows the exit code and links the run.
 
 An open decision on a task is a card with a note field and one button per option, listing the recommended option first. Clicking an option shows its consequence, asks you to confirm, and records the answer with your note, like `orbit decision answer`. A refused answer changes nothing and shows the code and message across refreshes until dismissed or expired.
 

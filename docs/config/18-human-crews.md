@@ -61,7 +61,7 @@ the move. Leaving `done` or `archived` still needs `--force`.
 
 ### Write a human-crew task body
 
-The person doing the task copies each step, so write the body as a short card:
+The person doing the task reads each step, so write the body as a short card:
 
 1. A one- or two-line summary.
 2. Numbered steps, with each command in its own fenced shell block.

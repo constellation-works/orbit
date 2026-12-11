@@ -45,7 +45,6 @@ class DashboardLastItemStretchTests(unittest.TestCase):
             ".decision-answers { display: grid; align-content: start; }\n"
             ".decision-fields { display: grid; align-content: start; }\n"
             ".decision-requests { display: grid; align-content: start; }\n"
-            ".human-task-steps { display: grid; align-content: start; }\n"
             ".owed-criteria { display: grid; align-content: start; }\n"
             ".why-stuck-rows { display: grid; align-content: start; }\n"
             ".why-stuck-checks { display: grid; align-content: start; }\n"

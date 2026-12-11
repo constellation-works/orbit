@@ -2084,14 +2084,6 @@ input.field-editor-input {
 .task-block-details > summary { cursor: pointer; color: var(--fg-dim); }
 .task-block-diagnosis { margin: var(--space-6) 0 0; color: var(--fg-soft); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16em; overflow: auto; }
 .task-block-details .task-attention-actions { margin-top: var(--space-8); }
-.human-task-panel { display: grid; gap: var(--space-10); padding: var(--space-12) var(--space-14); border: 1px solid var(--warn-line, var(--border)); border-radius: var(--radius); background: var(--bg-elev); }
-.human-task-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
-.human-task-label { font-size: var(--text-sm); font-weight: 600; color: var(--warn-fg, var(--fg-strong)); }
-.human-task-summary { margin: 0; font-size: var(--text-md); line-height: 1.5; color: var(--fg-soft); overflow-wrap: anywhere; }
-.human-task-steps { margin: 0; padding-left: var(--space-20); display: grid; align-content: start; gap: var(--space-4); color: var(--fg-soft); font-size: var(--text-md); line-height: 1.45; }
-.human-command { display: flex; align-items: flex-start; gap: var(--space-8); }
-.human-command-code { flex: 1 1 auto; min-width: 0; margin: 0; padding: var(--space-8) var(--space-10); overflow: auto; font-family: var(--font-mono); font-size: var(--text-sm); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
-.human-copy-cmd, .human-copy-all { flex: none; }
 .decision-answered-list { display: grid; align-content: start; gap: var(--space-6); }
 .decision-answered { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-10); font-size: var(--text-sm); }
 .decision-answered-option { font-weight: 600; color: var(--fg-strong); }
@@ -2117,6 +2109,8 @@ input.field-editor-input {
 .act-value.mono { color: var(--fg-strong); }
 .act-value > .act-input-fields { margin: 0; }
 .act-targets { display: grid; gap: var(--space-2); }
+/* A command line is shown whole: it wraps, never folds or cuts. */
+.act-value.act-line { padding: var(--space-6) var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-control); }
 .act-refused { color: var(--warn-fg); }
 .act-raiser { display: grid; gap: var(--space-8); min-width: 0; padding: var(--space-10) var(--space-12); border: 1px solid var(--warn-line); border-radius: var(--radius); background: var(--bg-control); }
 .act-raiser-head { display: grid; gap: var(--space-2); }
@@ -2125,8 +2119,10 @@ input.field-editor-input {
 .act-rows { flex-basis: 100%; display: grid; gap: var(--space-4); margin: 0; padding-left: var(--space-20); font-size: var(--text-sm); }
 .act-row { min-width: 0; color: var(--fg-soft); }
 .act-row-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-8); min-width: 0; }
-.act-row-call { color: var(--fg-strong); overflow-wrap: anywhere; }
+.act-row-call { color: var(--fg-strong); overflow-wrap: anywhere; white-space: pre-wrap; }
 .act-row-state, .act-row-run { color: var(--fg-dim); }
+a.act-row-run { color: var(--accent); }
+a.act-row-run:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .act-row-failed, .act-row-unknown { color: var(--warn-fg); }
 .act-row-message { flex-basis: 100%; color: var(--fg-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .act-outcomes { display: grid; gap: var(--space-12); }

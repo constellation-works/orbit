@@ -7,11 +7,14 @@
 // or folded. A `script` act shows the script, its grant's state, the input
 // field by field and the rendered arguments; when its grant is missing,
 // stale or short it also shows the diff and the requested against the
-// granted capabilities, and the press reads "Grant and run". After the
-// press, each act's row says how its call ended, with a script act's run
-// and output.
+// granted capabilities, and the press reads "Grant and run". A `free_form`
+// act shows its line whole in a fixed-width face, then the host, the user,
+// the directory with its workspace, branch and head, the environment names,
+// the timeout and what it runs with (§4.2); Orbit adds no description of the
+// line. After the press, each act's row says how its call ended, with a
+// script act's run and output and a line's exit code, the run linked.
 
-import { el } from './common.js';
+import { bindRunLink, el } from './common.js';
 
 function answers(request) {
   return Array.isArray(request?.answers) ? request.answers : [];
@@ -69,8 +72,13 @@ function isScript(act) {
   return act?.kind === "script";
 }
 
-// What the act runs: the tool it calls, or `script:<name>`.
+function isFreeForm(act) {
+  return act?.kind === "free_form";
+}
+
+// What the act runs: the tool it calls, `script:<name>` or `free_form`.
 function actTarget(act) {
+  if (isFreeForm(act)) return "free_form";
   return isScript(act) ? `script:${act.script || ""}` : act?.tool || "";
 }
 
@@ -155,11 +163,82 @@ function scriptFields(list, act, card) {
   if (card.diff) list.append(...row("Diff", diffNode(card)));
 }
 
+function nameList(names) {
+  const listed = Array.isArray(names) ? names.filter(Boolean) : [];
+  return listed.length ? listed.join(", ") : "none";
+}
+
+// What a line runs with, as the card states it.
+function runsWithText(runsWith) {
+  const shell = Array.isArray(runsWith.shell) ? runsWith.shell.join(" ") : "";
+  return [
+    `${runsWith.capability || "host"} capability, for this one run`,
+    shell,
+    runsWith.detail || "",
+  ].filter(Boolean).join(" · ");
+}
+
+function refusedRow(label, value) {
+  const refused = row(label, value);
+  refused[1].classList.add("act-refused");
+  return refused;
+}
+
+// A `free_form` act's card: the line whole, then where and as whom it runs,
+// read now, then what it asks for. An answered request's act has no card and
+// shows what the act itself holds.
+// A value in the fixed-width face under a label in the ordinary one.
+function fixedRow(label, value) {
+  const fixed = row(label, value, { mono: true });
+  fixed[0].classList.remove("mono");
+  return fixed;
+}
+
+function freeFormFields(list, act, card) {
+  const line = fixedRow("Line", act.command || "");
+  line[1].classList.add("act-line");
+  list.append(...line);
+  if (card) {
+    list.append(...row("Host", card.host || "this host"));
+    list.append(...row("User", card.user || "not known"));
+  }
+  list.append(...fixedRow("Directory", act.cwd || ""));
+  if (card?.unavailable) {
+    list.append(...refusedRow("Cannot run", `${card.unavailable.code}: ${card.unavailable.message}`));
+  }
+  if (card?.workspace) {
+    list.append(...row("Workspace", card.workspace));
+    list.append(...row("Branch", card.branch || "none"));
+    list.append(...fixedRow("Head", card.head || "no commit"));
+  }
+  if (act.at_head) {
+    list.append(...fixedRow("Runs only at", act.at_head));
+    if (card?.at_head_matches === false) {
+      list.append(...refusedRow("Head moved", "The directory is not at that commit now: approving it fails as script_act_head_moved and runs nothing"));
+    }
+  }
+  list.append(...fixedRow("Environment", nameList(act.env)));
+  list.append(...row("Timeout", `${act.timeout_seconds}s`));
+  if (card?.runs_with) list.append(...row("Runs with", runsWithText(card.runs_with)));
+  const before = Number(card?.approved_before) || 0;
+  if (before > 0) {
+    list.append(...row("Approved before", `${before === 1 ? "once" : `${before} times`}. A line run twice belongs in a script`));
+  }
+}
+
 // One call as Orbit reads it. An answered request's acts carry no card, so
 // they show the call alone.
 function callNode(act, position, count) {
   const card = act.card && typeof act.card === "object" ? act.card : null;
   const list = el("dl", { class: "act-call-fields" });
+  if (isFreeForm(act)) {
+    freeFormFields(list, act, card);
+    list.append(...row("Digest", act.digest || "", { mono: true }));
+    return el("div", { class: "act-call" }, [
+      el("div", { class: "act-call-head", text: count > 1 ? `Call ${position} of ${count} · command line` : "Command line" }),
+      list,
+    ]);
+  }
   if (isScript(act)) {
     scriptFields(list, act, card);
     list.append(...row("Digest", act.digest || "", { mono: true }));
@@ -263,6 +342,14 @@ const ROW_TEXT = {
   unknown: "Unknown: the process making the call ended before its outcome was written; read the target before raising again",
 };
 
+// How a line ended, from the exit record its row keeps.
+function exitText(output) {
+  if (!output || typeof output !== "object") return null;
+  if (output.timed_out) return "timed out";
+  if (output.signal) return `signal ${output.signal}`;
+  return output.exit_code == null ? null : `exit ${output.exit_code}`;
+}
+
 // The acts of the answered option, in order, beside their rows.
 function answeredActs(request) {
   const answerId = request.resolution?.answer_id;
@@ -280,15 +367,24 @@ export function buildActRows(request) {
     // A started script act's row stays pending until its run records it.
     if (state === "pending" && actRow.run_id) state = "running";
     const act = acts[index];
+    const line = isFreeForm(act) || actRow.tool === "free_form";
     const outcome = [ROW_TEXT[state] || state];
+    const exit = line ? exitText(actRow.output) : null;
+    if (exit) outcome.push(exit);
     if (actRow.code) outcome.push(`(${actRow.code})`);
+    const call = line
+      ? act?.command || "free_form"
+      : `${actRow.tool || actTarget(act)} ${act ? JSON.stringify(act.input ?? {}) : ""}`.trim();
     const body = el("div", { class: "act-row-body" }, [
-      el("span", { class: "act-row-call mono", text: `${actRow.tool || actTarget(act)} ${act ? JSON.stringify(act.input ?? {}) : ""}`.trim() }),
+      el("span", { class: "act-row-call mono", text: call }),
       el("span", { class: `act-row-state act-row-${state}`, text: outcome.join(" ") }),
     ]);
-    if (actRow.run_id) body.appendChild(el("span", { class: "act-row-run mono", text: `run ${actRow.run_id}` }));
+    if (actRow.run_id) {
+      const link = el("a", { class: "act-row-run mono", text: `run ${actRow.run_id}` });
+      body.appendChild(bindRunLink(link, actRow.run_id));
+    }
     if (actRow.message) body.appendChild(el("span", { class: "act-row-message", text: actRow.message }));
-    if (actRow.output !== undefined && actRow.output !== null) {
+    if (!line && actRow.output !== undefined && actRow.output !== null) {
       body.appendChild(el("span", { class: "act-row-message mono", text: jsonText(actRow.output) }));
     }
     return el("li", { class: "act-row" }, [body]);
