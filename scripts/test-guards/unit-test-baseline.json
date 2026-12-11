@@ -225,6 +225,7 @@
         "app/agent/tests/rank.rs::rank_keeps_partly_measured_model_out_of_top_band",
         "app/agent/tests/rank.rs::rank_pools_models_bands_by_bootstrap_orders_by_cost_and_drops_unmeasured_weights",
         "app/agent/tests/vision_probe.rs::successful_run_without_the_code_is_image_not_seen_and_a_returned_code_is_seen",
+        "app/attention/tests/stranded_repair.rs::os_stranded_repair_reported_only_without_a_live_matching_host",
         "app/auto_task/tests/change_probe.rs::a_newer_full_review_chore_never_shadows_an_older_minted_sweep",
         "app/auto_task/tests/structure_sweep.rs::split_filing_with_allow_missing_context_grants_the_exact_destination",
         "app/automation/tests/provider.rs::only_the_exact_pull_request_identity_names_a_handoffs_task",

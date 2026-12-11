@@ -83,6 +83,22 @@ completion timestamp.
 
 When a CI-sweep repair task already exists for the failing run, `refs.task_id` names it and `next` shows that task; otherwise `next` is `github.run.view`. While a task commit is pending, the repair-task lookup is skipped rather than settling the pending commit: the red item still reports the failing run with `github.run.view`, and a `source_unavailable` degraded entry for `ci_red` names the pending commit as the reason the association is unavailable.
 
+When that repair task is still in `backlog` more than an hour after it was
+filed, carries an `os:<platform>` tag, and no live host of that OS is serving
+the workspace (this host, or a follower whose executor census row is live), no
+drain can claim it. The item then says so.
+
+- `reason` ends with `repair <id> waits for a macos host (os:macos) and none is
+  serving`.
+- `detail.os_stranded_repair` carries `task_id`, `required_os`, `age_seconds`
+  and `waits_for`.
+- `next` is `orbit.workflow` `action: auto` to start a drain (run it on a host
+  of that OS), with the task's `orbit.task.show` under `also`.
+- A live matching host, a task already `in-progress`, `review`, `done` or
+  `archived`, or one inside the hour adds nothing.
+- The fingerprint changes when a stranded repair appears or changes, not as its
+  age grows.
+
 Missing provider authentication or a timeout yields `degraded` code `source_unavailable` without failing the call; on the workspace owner, a workspace with no recognisable remote contributes nothing and no degradation; a direct read on a replica checkout degrades with `source_unavailable` before the remote is checked, whether or not it has one; a candidate read (Orbit's own fan-out) on a replica contributes nothing and no degradation. `--exclude-kind ci_red` makes no provider call.
 
 ## Untriaged friction
