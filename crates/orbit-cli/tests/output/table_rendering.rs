@@ -912,6 +912,13 @@ fn workspace_list_obeys_format_plain_and_header_and_table_and_ndjson() {
         2,
         "header row plus one data row in table: {stdout_table:?}"
     );
+    for column in ["KEY", "TYPE", "SECTION", "DESCRIPTION", "ALLOWED"] {
+        assert!(
+            lines_table[0].contains(column),
+            "table header missing {column}: {}",
+            lines_table[0]
+        );
+    }
     assert!(
         !stdout_table.chars().any(|c| BOX_GLYPHS.contains(&c)),
         "table must not draw box rules: {stdout_table}"
@@ -955,6 +962,15 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
     // 1. JSON document keeps current {"keys": [...]} shape and fields
     let json = workspace.run(&["config", "keys", "--format", "json"], "config keys json");
     let doc_json: Value = serde_json::from_slice(&json.stdout).expect("valid JSON object");
+    assert_eq!(
+        doc_json
+            .as_object()
+            .expect("JSON object")
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["keys"]
+    );
     let keys = doc_json["keys"].as_array().expect("keys array");
     assert!(!keys.is_empty(), "registry has keys");
     let key_count = keys.len();
@@ -962,6 +978,12 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
     assert!(keys[0].get("type").is_some());
     assert!(keys[0].get("section").is_some());
     assert!(keys[0].get("description").is_some());
+    assert!(keys[0].get("detail").is_some());
+    assert!(keys[0].get("allowed").is_some());
+    assert!(keys[0].get("value_type").is_none());
+    assert!(keys[0].get("options").is_none());
+    assert!(keys[0].get("section_title").is_none());
+    assert!(keys[0].get("settable").is_none());
     let experiments_config_keys = keys
         .iter()
         .find(|key| key["key"] == "experiments.config_keys")
@@ -1013,9 +1035,8 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
         );
     }
     assert_eq!(
-        lines_header[0].split('\t').count(),
-        5,
-        "header has 5 fields"
+        lines_header[0], "KEY\tTYPE\tSECTION\tDESCRIPTION\tALLOWED",
+        "header has expected 5 columns"
     );
 
     // 4. Table: aligned columns with header, key_count + 1 lines.
@@ -1030,6 +1051,13 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
         key_count + 1,
         "header plus keys in table: {stdout_table:?}"
     );
+    for column in ["KEY", "TYPE", "SECTION", "DESCRIPTION", "ALLOWED"] {
+        assert!(
+            lines_table[0].contains(column),
+            "table header missing {column}: {}",
+            lines_table[0]
+        );
+    }
     assert!(
         !stdout_table.chars().any(|c| BOX_GLYPHS.contains(&c)),
         "table must not draw box rules: {stdout_table}"
@@ -1054,6 +1082,12 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
         assert!(doc.get("type").is_some());
         assert!(doc.get("section").is_some());
         assert!(doc.get("description").is_some());
+        assert!(doc.get("detail").is_some());
+        assert!(doc.get("allowed").is_some());
+        assert!(doc.get("value_type").is_none());
+        assert!(doc.get("options").is_none());
+        assert!(doc.get("section_title").is_none());
+        assert!(doc.get("settable").is_none());
     }
 }
 

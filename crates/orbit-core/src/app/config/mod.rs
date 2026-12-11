@@ -25,7 +25,7 @@ pub use orbit_runtime::refuse_indirect_uninitialized_caller_orbit;
 pub use read::{
     ConfigGetResult, ConfigReadScope, ConfigShowData, ConfigShowRoots, ConfigShowWorkspaceBinding,
 };
-pub use view::parse_config_scope;
+pub use view::{ConfigKeyCatalog, ConfigKeyCatalogEntry, ConfigKeysProfile, parse_config_scope};
 pub use write::{ConfigUnsetRefusal, ConfigWriteInit, ConfigWriteOutcome, GuardedConfigUnset};
 
 #[cfg(feature = "test-support")]
@@ -95,7 +95,7 @@ pub enum Outcome {
     /// Applied CLI `orbit config set` write.
     SetLiteral(Box<ConfigWriteOutcome>),
     /// Static configuration key catalog.
-    Keys(&'static Value),
+    Keys(&'static ConfigKeyCatalog),
     /// Resolved `config.toml` path.
     Path(PathBuf),
     /// Projected dashboard configuration view.

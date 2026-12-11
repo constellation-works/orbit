@@ -668,10 +668,33 @@ fn config_key_admission_refuses_invalid_writes_and_preserves_types() {
             }
             let catalog =
                 super::support::json_ok(server.get("/api/config/keys?workspace=ws_http_fixture"));
-            for key in ["machine.id", "machine.task_prefix"] {
-                let row = catalog["keys"]
+            let catalog_keys = catalog["keys"].as_array().unwrap();
+            assert!(!catalog_keys.is_empty());
+            assert!(
+                catalog["sections"]
                     .as_array()
-                    .unwrap()
+                    .is_some_and(|sections| !sections.is_empty())
+            );
+            assert!(
+                catalog["crew_fields"]
+                    .as_array()
+                    .is_some_and(|fields| !fields.is_empty())
+            );
+            let review_timing = catalog_keys
+                .iter()
+                .find(|row| row["key"] == "review.timing")
+                .expect("key catalog includes review.timing");
+            assert_eq!(review_timing["value_type"], "string");
+            assert!(review_timing.get("type").is_none());
+            assert!(
+                review_timing["options"]
+                    .as_array()
+                    .is_some_and(|options| !options.is_empty())
+            );
+            assert!(review_timing["section_title"].is_string());
+            assert_eq!(review_timing["settable"], true);
+            for key in ["machine.id", "machine.task_prefix"] {
+                let row = catalog_keys
                     .iter()
                     .find(|row| row["key"] == key)
                     .unwrap_or_else(|| panic!("key catalog includes {key}"));

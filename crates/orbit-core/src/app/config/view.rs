@@ -1,10 +1,11 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
-    CONFIG_KEY_REGISTRY, ConfigScope, ConfigSnapshot, ConfigStore, ConfigValueSourceKind,
-    EffectiveConfigValue, admit_settable_config_key, config_key_options, load_effective_config,
+    CONFIG_KEY_REGISTRY, ConfigKeyDescriptor, ConfigScope, ConfigSnapshot, ConfigStore,
+    ConfigValueSourceKind, EffectiveConfigValue, admit_settable_config_key, config_key_options,
+    load_effective_config,
 };
-use serde_json::{Value as JsonValue, json};
+use serde_json::{Map, Value as JsonValue, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
@@ -46,6 +47,124 @@ struct FileViewResolutionKey {
 struct FileViewResolution {
     snapshot: ConfigSnapshot,
     layered_values: Option<Vec<EffectiveConfigValue>>,
+}
+
+/// Surface profile for projecting [`ConfigKeyCatalog`] into JSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigKeysProfile {
+    /// Compact `orbit config keys` CLI shape (`{ "keys": [...] }` with `"type"`).
+    Cli,
+    /// Full HTTP/dashboard shape (`{ "keys": [...], "sections": [...], "crew_fields": [...] }`
+    /// with `"value_type"`, `"options"`, `"section_title"`, and `"settable"`).
+    Http,
+}
+
+/// One registered configuration key entry in [`ConfigKeyCatalog`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigKeyCatalogEntry {
+    /// Dotted config key.
+    pub key: &'static str,
+    /// Value type label (`string`, `integer`, `boolean`, ...).
+    pub value_type: &'static str,
+    /// Valid choices for enum keys; empty otherwise.
+    pub options: Vec<&'static str>,
+    /// Section token (`machine`, `delivery`, ...).
+    pub section: &'static str,
+    /// Section heading (`Machine (machine.*)`, ...).
+    pub section_title: &'static str,
+    /// Short one-line description.
+    pub description: &'static str,
+    /// Optional extended detail text.
+    pub detail: Option<&'static str>,
+    /// JSON representation of accepted values (`null` when unconstrained).
+    pub allowed: JsonValue,
+    /// One-line summary of accepted values for human tables (`None` when unconstrained).
+    pub allowed_summary: Option<String>,
+    /// Whether `orbit config set` accepts this key.
+    pub settable: bool,
+}
+
+impl ConfigKeyCatalogEntry {
+    fn from_descriptor(descriptor: &ConfigKeyDescriptor) -> Self {
+        Self {
+            key: descriptor.key,
+            value_type: descriptor.value_type,
+            options: config_key_options(descriptor.key),
+            section: descriptor.section.token(),
+            section_title: descriptor.section.title(),
+            description: descriptor.description,
+            detail: descriptor.detail,
+            allowed: descriptor.allowed.to_json(),
+            allowed_summary: descriptor.allowed.summary(),
+            settable: admit_settable_config_key(descriptor.key).is_ok(),
+        }
+    }
+
+    /// Project this entry into the JSON shape required by `profile`.
+    pub fn to_json(&self, profile: ConfigKeysProfile) -> JsonValue {
+        let mut entry = Map::new();
+        entry.insert("key".to_string(), json!(self.key));
+        match profile {
+            ConfigKeysProfile::Cli => {
+                entry.insert("type".to_string(), json!(self.value_type));
+            }
+            ConfigKeysProfile::Http => {
+                entry.insert("value_type".to_string(), json!(self.value_type));
+                entry.insert("options".to_string(), json!(self.options));
+            }
+        }
+        entry.insert("section".to_string(), json!(self.section));
+        if profile == ConfigKeysProfile::Http {
+            entry.insert("section_title".to_string(), json!(self.section_title));
+        }
+        entry.insert("description".to_string(), json!(self.description));
+        entry.insert("detail".to_string(), json!(self.detail));
+        entry.insert("allowed".to_string(), self.allowed.clone());
+        if profile == ConfigKeysProfile::Http {
+            entry.insert("settable".to_string(), json!(self.settable));
+        }
+        JsonValue::Object(entry)
+    }
+}
+
+/// Static configuration key catalog shared by `orbit config keys` (CLI) and
+/// `GET /api/config/keys` (HTTP).
+#[derive(Debug)]
+pub struct ConfigKeyCatalog {
+    entries: Vec<ConfigKeyCatalogEntry>,
+    cli_json: OnceLock<JsonValue>,
+    http_json: OnceLock<JsonValue>,
+}
+
+impl ConfigKeyCatalog {
+    /// Registered configuration keys in registry order.
+    pub fn entries(&self) -> &[ConfigKeyCatalogEntry] {
+        &self.entries
+    }
+
+    /// Projected JSON document for the requested surface profile.
+    pub fn json(&self, profile: ConfigKeysProfile) -> &JsonValue {
+        match profile {
+            ConfigKeysProfile::Cli => self.cli_json.get_or_init(|| self.build_json(profile)),
+            ConfigKeysProfile::Http => self.http_json.get_or_init(|| self.build_json(profile)),
+        }
+    }
+
+    fn build_json(&self, profile: ConfigKeysProfile) -> JsonValue {
+        let keys = self
+            .entries
+            .iter()
+            .map(|entry| entry.to_json(profile))
+            .collect::<Vec<_>>();
+        match profile {
+            ConfigKeysProfile::Cli => json!({ "keys": keys }),
+            ConfigKeysProfile::Http => json!({
+                "keys": keys,
+                "sections": section_catalog(),
+                "crew_fields": CREW_FIELDS,
+            }),
+        }
+    }
 }
 
 /// Parse the `scope` a caller selects for a file view or a write.
@@ -231,32 +350,17 @@ pub fn file_view(runtime: &Base, scope: ConfigScope) -> Result<JsonValue, OrbitE
 /// The `orbit config keys` reference: every registered key with its write
 /// availability, type, section, description, and accepted choices.
 ///
-/// Every field comes from the compiled-in registry, so the document is built
-/// once per process and each read serializes the same tree.
-pub fn key_catalog() -> &'static JsonValue {
-    static CATALOG: OnceLock<JsonValue> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        let keys = CONFIG_KEY_REGISTRY
+/// Every field comes from the compiled-in registry, so the catalog is built
+/// once per process and each profile projects from the same entries.
+pub fn key_catalog() -> &'static ConfigKeyCatalog {
+    static CATALOG: OnceLock<ConfigKeyCatalog> = OnceLock::new();
+    CATALOG.get_or_init(|| ConfigKeyCatalog {
+        entries: CONFIG_KEY_REGISTRY
             .iter()
-            .map(|descriptor| {
-                json!({
-                    "key": descriptor.key,
-                    "value_type": descriptor.value_type,
-                    "options": config_key_options(descriptor.key),
-                    "section": descriptor.section.token(),
-                    "section_title": descriptor.section.title(),
-                    "description": descriptor.description,
-                    "detail": descriptor.detail,
-                    "allowed": descriptor.allowed.to_json(),
-                    "settable": admit_settable_config_key(descriptor.key).is_ok(),
-                })
-            })
-            .collect::<Vec<_>>();
-        json!({
-            "keys": keys,
-            "sections": section_catalog(),
-            "crew_fields": CREW_FIELDS,
-        })
+            .map(ConfigKeyCatalogEntry::from_descriptor)
+            .collect(),
+        cli_json: OnceLock::new(),
+        http_json: OnceLock::new(),
     })
 }
 
@@ -305,4 +409,68 @@ pub(super) fn crew_value(runtime: &Host, name: &str) -> Result<JsonValue, OrbitE
         .into_iter()
         .find(|crew| crew["name"] == json!(name))
         .unwrap_or(JsonValue::Null))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_catalog_cli_and_http_profiles_share_underlying_key_list() {
+        let catalog = key_catalog();
+        let entries = catalog.entries();
+        assert!(!entries.is_empty());
+
+        let cli = catalog.json(ConfigKeysProfile::Cli);
+        let http = catalog.json(ConfigKeysProfile::Http);
+
+        assert_eq!(
+            cli.as_object()
+                .expect("cli catalog object")
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["keys"]
+        );
+        assert_eq!(
+            http.as_object()
+                .expect("http catalog object")
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["keys", "sections", "crew_fields"]
+        );
+
+        let cli_keys = cli["keys"].as_array().expect("cli keys array");
+        let http_keys = http["keys"].as_array().expect("http keys array");
+        assert_eq!(cli_keys.len(), entries.len());
+        assert_eq!(http_keys.len(), entries.len());
+
+        for (entry, (cli_entry, http_entry)) in
+            entries.iter().zip(cli_keys.iter().zip(http_keys.iter()))
+        {
+            assert_eq!(cli_entry["key"], entry.key);
+            assert_eq!(http_entry["key"], entry.key);
+
+            assert_eq!(cli_entry["type"], entry.value_type);
+            assert!(cli_entry.get("value_type").is_none());
+            assert!(cli_entry.get("options").is_none());
+            assert!(cli_entry.get("section_title").is_none());
+            assert!(cli_entry.get("settable").is_none());
+
+            assert_eq!(http_entry["value_type"], entry.value_type);
+            assert!(http_entry.get("type").is_none());
+            assert_eq!(http_entry["options"], json!(entry.options));
+            assert_eq!(http_entry["section_title"], entry.section_title);
+            assert_eq!(http_entry["settable"], entry.settable);
+
+            for shared in ["section", "description", "detail", "allowed"] {
+                assert_eq!(
+                    cli_entry[shared], http_entry[shared],
+                    "shared field {shared} diverged for {}",
+                    entry.key
+                );
+            }
+        }
+    }
 }
