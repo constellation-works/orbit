@@ -245,6 +245,7 @@
         "app/automation/tests/stall.rs::concurrent_reporters_for_one_divergence_persist_one_friction",
         "app/automation/tests/stall.rs::retries_and_sibling_consumers_reuse_one_divergence_record",
         "app/codebase/tests/presence.rs::permission_denied_lookup_does_not_claim_absence",
+        "app/config/tests/view.rs::key_catalog_cli_and_http_profiles_share_underlying_key_list",
         "app/doctor/tests/github_auth.rs::github_probes_run_only_for_the_operator_and_name_the_refused_permission",
         "app/doctor/tests/github_auth.rs::parses_github_remote_forms",
         "app/doctor/tests/permissions.rs::disappearing_entries_are_skipped_at_metadata_and_read_dir_boundaries",
