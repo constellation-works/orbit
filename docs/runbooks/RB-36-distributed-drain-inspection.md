@@ -77,7 +77,7 @@ With `before_pr` captured, each claimed PR leaf runs review between base synchro
 
 A `reject` or non-evidence `incomplete` verdict fails the leaf before push, and the owner blocks the task with the findings. An evidence-only `incomplete`, such as a macOS reviewer owing the Linux CodeQL run, holds instead.
 
-An owner `[[review.host_evidence]]` rule makes that hold deterministic: the leaf owes the check whatever its reviewer reports. A Linux owner fulfils `codeql`-only holds itself ([owner fulfilment](RB-04-codeql-local.md#owner-fulfilment)), and receipt of the evidence queues a fresh review for a later pull.
+An owner `[[review.host_evidence]]` rule makes that hold deterministic: the leaf owes the check whatever its reviewer reports. A Linux owner fulfils `codeql`-only holds itself ([owner fulfilment](RB-04-codeql-local.md#owner-fulfilment)), and receipt of the evidence returns the task to the backlog for a run that resumes the held candidate without re-implementing it. The resumed gate counts that evidence on the resumed tree (or on a rebase whose patch is unchanged): when the hold named only host-evidence-rule evidence and the resumed tree is unchanged, admission decides `evidence_received`, the `review` step is skipped, and settlement reuses the held certificate; a fresh `admitted` or `resumed` decision still starts the reviewer.
 
 A passed verdict travels in the handoff, and the owner verifies the certificate against its own copy and captured check list. It also verifies exact-run and exact-head validation logs using its own required commands; a command-list mismatch fails closed.
 
@@ -101,7 +101,7 @@ A reviewer fix is revalidated on the leaf and pushed onto the PR under a lease. 
 
 The handoff carries before-landing evidence for the settled head, and the owner refuses a handoff without it, with before-PR evidence, or for another head. A leaf whose review does not approve fails with its PR open and unmerged.
 
-The claim's ship contract carries the `held_pull_request` field, so owner and followers need matching builds. Readiness, refusals and the reviewer-crew requirement match `before_pr`, with the same reason codes.
+The claim's ship contract carries the `before_landing` review timing, so owner and followers need matching builds. The held PR rides the release settlement instead: `evidence_hold_release` puts `held_pull_request` on the settlement `ClaimEvidence` alongside `evidence_hold`, and the owner keeps it on the held candidate, so the run that resumes that candidate closes it once its own PR is open. Once that evidence arrives, a landing admission of `evidence_received` skips `landing_review` and settlement reuses the held certificate for the unchanged candidate (accepted verdict on the same held attempt); a fresh `admitted` or `resumed` decision still starts the reviewer. Readiness, refusals and the reviewer-crew requirement match `before_pr`, with the same reason codes.
 
 ## Match toolchains, crews, validation commands and build budgets
 
