@@ -4,9 +4,19 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// What limited one drain admission pass. Every counted pass has exactly one
-/// outcome; the first that applies, in declaration order after `admitted`,
-/// is the one recorded.
+/// What limited one drain admission pass. The local admission and pull pass
+/// classifiers choose an outcome using separate rules:
+///
+/// - Local admission checks admitted, stopped or shutting down, throttled,
+///   no admissible candidate, ceiling full, gap-fit held, then deferred. A
+///   busy-store deferral is recorded as failed separately.
+/// - Pull passes check admitted, failed, degraded or non-forecast refusal,
+///   throttled, forecast no-headroom (`gap_fit_held`), ceiling full, owner
+///   idle (`no_candidate`), then stopped or reconciliation held.
+///
+/// Pull gap fit can therefore take precedence over ceiling-full and owner-idle
+/// outcomes. The declaration order and [`Self::ALL`] are a shared display
+/// order; they do not define a common precedence.
 #[derive(
     Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, Default,
 )]
@@ -38,7 +48,7 @@ pub enum DrainPassOutcome {
 }
 
 impl DrainPassOutcome {
-    /// Every outcome, in precedence order.
+    /// Every outcome in shared display order.
     pub const ALL: [Self; 8] = [
         Self::Admitted,
         Self::Failed,

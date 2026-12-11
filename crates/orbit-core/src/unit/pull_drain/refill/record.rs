@@ -37,8 +37,8 @@ pub(super) struct PullPass<'a> {
 }
 
 impl PullPass<'_> {
-    /// The pass's one outcome, in [`DrainPassOutcome`]'s precedence. The
-    /// owner's idle answer adds its waiting reasons when the pass is recorded.
+    /// The pull pass's one outcome under its own precedence rules. The owner's
+    /// idle answer adds its waiting reasons when the pass is recorded.
     ///
     /// The forecast is judged before a slot is allocated, so a pass with a
     /// full ceiling and no forecast room counts as `gap_fit_held`, and one

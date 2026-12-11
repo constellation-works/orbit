@@ -50,7 +50,7 @@ struct LocalPass<'a> {
 }
 
 impl LocalPass<'_> {
-    /// The pass's one outcome, in [`DrainPassOutcome`]'s precedence.
+    /// The local pass's one outcome under local admission precedence rules.
     fn observe(self) -> DrainPassObservation {
         let mut observation = DrainPassObservation {
             waiting_reasons: self.waiting_reasons,
