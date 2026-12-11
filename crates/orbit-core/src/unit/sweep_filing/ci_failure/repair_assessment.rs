@@ -135,7 +135,7 @@ impl<'a> Assessor<'a> {
         // the duplicate check, so the completed-owner selection reuses it
         // instead of paying another store query per cluster.
         let candidates: Vec<Task> = lookup
-            .list_tasks_by_tags(&[tag])
+            .list_task_metadata_by_tags(&[tag])
             .map_err(|_| "completed_owner_lookup_unavailable")?
             .into_iter()
             .filter(|task| task.status == TaskStatus::Done)
@@ -149,8 +149,10 @@ impl<'a> Assessor<'a> {
                 return Err("assessment_budget_exhausted".into());
             }
             self.remaining -= 1;
-            let owner = task::get_task(self.runtime.stored(), &candidate.id)
-                .map_err(|_| "completed_owner_unavailable")?;
+            let Ok(owner) = task::get_task(self.runtime.stored(), &candidate.id) else {
+                unresolved.push(format!("{}: completed_owner_unavailable", candidate.id));
+                continue;
+            };
             match self.verify(&owner, cluster) {
                 Ok(evidence) => return Ok(Some((owner.id, evidence))),
                 Err(reason) => unresolved.push(format!("{}: {reason}", owner.id)),

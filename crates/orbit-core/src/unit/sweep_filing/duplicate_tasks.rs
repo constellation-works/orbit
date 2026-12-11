@@ -29,7 +29,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::app::task;
+use crate::app::task::{self, task_has_all_normalized_tags};
 use crate::runtime::stored::task_access::ListedRow;
 
 const MAX_EVIDENCE_FIELDS: usize = 6;
@@ -74,6 +74,18 @@ pub(crate) trait DuplicateTaskLookup {
         self.list_tasks()
     }
 
+    /// Metadata for tasks carrying all of `tags` without hydrating bodies or
+    /// reading event logs. Defaults to filtering [`Self::list_task_metadata`].
+    fn list_task_metadata_by_tags(&self, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
+        let normalized = orbit_types::task::normalize_task_tags(tags.to_vec());
+        Ok(self
+            .list_task_metadata()?
+            .iter()
+            .filter(|task| task_has_all_normalized_tags(task, &normalized))
+            .cloned()
+            .collect())
+    }
+
     /// The canonical task, every artifact payload verified. Use it for any
     /// decision that reads a payload.
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError>;
@@ -112,6 +124,10 @@ impl DuplicateTaskLookup for crate::OrbitRuntime {
 
     fn list_task_metadata(&self) -> Result<Rc<[Task]>, OrbitError> {
         task::list_task_metadata(self.stored()).map(Rc::from)
+    }
+
+    fn list_task_metadata_by_tags(&self, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
+        task::list_task_metadata_by_tags(self.stored(), tags)
     }
 
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {
@@ -161,6 +177,7 @@ pub(crate) struct SnapshotDuplicateLookup<'a, L: ?Sized> {
     searchable: RefCell<BTreeMap<String, Rc<str>>>,
     by_id: RefCell<BTreeMap<String, Task>>,
     by_tags: RefCell<BTreeMap<Vec<String>, Rc<[Task]>>>,
+    metadata_by_tags: RefCell<BTreeMap<Vec<String>, Rc<[Task]>>>,
     listed: RefCell<BTreeMap<String, Task>>,
     listed_by_id: OnceCell<BTreeMap<String, Task>>,
 }
@@ -176,6 +193,7 @@ impl<'a, L: DuplicateTaskLookup + ?Sized> SnapshotDuplicateLookup<'a, L> {
             searchable: RefCell::new(BTreeMap::new()),
             by_id: RefCell::new(BTreeMap::new()),
             by_tags: RefCell::new(BTreeMap::new()),
+            metadata_by_tags: RefCell::new(BTreeMap::new()),
             listed: RefCell::new(BTreeMap::new()),
             listed_by_id: OnceCell::new(),
         }
@@ -239,6 +257,25 @@ impl<L: DuplicateTaskLookup + ?Sized> DuplicateTaskLookup for SnapshotDuplicateL
         }
         let tasks = self.inner.list_task_metadata()?;
         Ok(Rc::clone(self.metadata.get_or_init(|| tasks)))
+    }
+
+    fn list_task_metadata_by_tags(&self, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
+        let normalized = orbit_types::task::normalize_task_tags(tags.to_vec());
+        if let Some(tasks) = self.metadata_by_tags.borrow().get(&normalized) {
+            return Ok(tasks.iter().cloned().collect());
+        }
+        if let Some(tasks) = self.tasks.get().or_else(|| self.metadata.get()) {
+            return Ok(tasks
+                .iter()
+                .filter(|task| task_has_all_normalized_tags(task, &normalized))
+                .cloned()
+                .collect());
+        }
+        let tasks: Rc<[Task]> = Rc::from(self.inner.list_task_metadata_by_tags(&normalized)?);
+        self.metadata_by_tags
+            .borrow_mut()
+            .insert(normalized, Rc::clone(&tasks));
+        Ok(tasks.iter().cloned().collect())
     }
 
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {
@@ -486,8 +523,12 @@ pub(crate) fn find_covering_task_at<L>(
 where
     L: DuplicateTaskLookup + ?Sized,
 {
-    let exact_tasks = lookup.list_tasks_by_tags(std::slice::from_ref(&candidate.exact_tag))?;
-    if let Some(task) = exact_tasks.iter().find(|task| !task.status.is_terminal()) {
+    let exact_metadata =
+        lookup.list_task_metadata_by_tags(std::slice::from_ref(&candidate.exact_tag))?;
+    if let Some(task) = exact_metadata
+        .iter()
+        .find(|task| !task.status.is_terminal())
+    {
         return Ok(Some(DuplicateTaskMatch {
             task_id: task.id.clone(),
             match_kind: DuplicateMatchKind::ExactKey,
@@ -498,53 +539,43 @@ where
         }));
     }
 
-    let rejected = resolve_rejected_task_ownership(lookup, &exact_tasks)?;
+    // Only Rejected exact-key tasks can carry superseding/duplicate ownership
+    // or rejected-owner text; skip hydrating Done and Archived bundles here.
+    let rejected_tasks: Vec<Task> = exact_metadata
+        .iter()
+        .filter(|task| task.status == TaskStatus::Rejected)
+        .map(|task| lookup.get_listed_task(&task.id))
+        .collect::<Result<_, _>>()?;
+    let rejected = resolve_rejected_task_ownership(lookup, &rejected_tasks)?;
     if let Some(confirmed) = confirmed_duplicate_match(lookup, candidate, &rejected)? {
         return Ok(Some(confirmed));
     }
 
     validate_candidate(candidate)?;
-    // Select covering candidates on envelope fields first. A workspace
-    // whose selected set is small hydrates only those bodies; a workspace
-    // where most tasks are selected reads the full listing once instead
-    // of paying a keyed bundle read per task.
+    // Select covering candidates on envelope fields first and hydrate only the
+    // selected live or recent tasks, never calling the unfiltered listing so an
+    // excluded expired bundle's unreadable event log cannot abort the scan.
     let metadata = lookup.list_task_metadata()?;
-    let selected: Vec<&Task> = metadata
+    let mut selected: Vec<&Task> = metadata
         .iter()
         .filter(|task| !task.status.is_terminal() || recently_completed(task, now))
         .collect();
-    let all_tasks: Vec<Task> = if selected.len() <= 2048 {
-        selected
-            .iter()
-            .map(|task| lookup.get_task(&task.id))
-            .collect::<Result<_, _>>()?
-    } else {
-        let wanted: std::collections::BTreeSet<&str> =
-            selected.iter().map(|task| task.id.as_str()).collect();
-        lookup
-            .list_tasks()?
-            .iter()
-            .filter(|task| wanted.contains(task.id.as_str()))
-            .cloned()
-            .collect()
-    };
-    let mut open_tasks = all_tasks
-        .iter()
-        .filter(|task| !task.status.is_terminal() || recently_completed(task, now))
-        .collect::<Vec<_>>();
-    open_tasks.sort_by(|left, right| left.id.cmp(&right.id));
+    selected.sort_by(|left, right| left.id.cmp(&right.id));
 
-    for task in open_tasks {
+    for meta in selected {
+        let task = lookup.get_task(&meta.id)?;
         let fingerprints = if !task.status.is_terminal() {
             &candidate.fingerprints
-        } else {
+        } else if recently_completed(&task, now) {
             &candidate.completed_fingerprints
+        } else {
+            continue;
         };
         // No fingerprint can match, so comments and text are not read.
         if fingerprints.is_empty() {
             continue;
         }
-        let searchable = lookup.searchable_text(task)?;
+        let searchable = lookup.searchable_text(&task)?;
         if let Some(fingerprint) = fingerprints
             .iter()
             .find(|fingerprint| fingerprint_matches(&searchable, fingerprint))

@@ -118,21 +118,31 @@ pub(super) struct CauseCheckedLookup<'a, L: ?Sized> {
     pub(super) identities: &'a CiTaskIdentities<'a>,
 }
 
+impl<L: DuplicateTaskLookup + ?Sized> CauseCheckedLookup<'_, L> {
+    fn is_broad_key_candidate(&self, task: &Task) -> bool {
+        self.cluster.compiler_cause.is_none()
+            && matches!(task.status, TaskStatus::Archived | TaskStatus::Rejected)
+            && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
+    }
+
+    fn retains_cause(&self, task: &Task) -> Result<bool, OrbitError> {
+        if !self.is_broad_key_candidate(task) {
+            return Ok(true);
+        }
+        Ok(!self.cluster.signature_is_step_fallback
+            && self.identities.for_task(task)?.is_some_and(|record| {
+                record.archive_signature.as_ref() == Some(&self.cluster.signature)
+            }))
+    }
+}
+
 impl<L: DuplicateTaskLookup + ?Sized> DuplicateTaskLookup for CauseCheckedLookup<'_, L> {
     fn list_tasks_by_tags(&self, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
         let mut tasks = Vec::new();
         for task in self.inner.list_tasks_by_tags(tags)? {
-            if self.cluster.compiler_cause.is_none()
-                && matches!(task.status, TaskStatus::Archived | TaskStatus::Rejected)
-                && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
-                && (self.cluster.signature_is_step_fallback
-                    || !self.identities.for_task(&task)?.is_some_and(|record| {
-                        record.archive_signature.as_ref() == Some(&self.cluster.signature)
-                    }))
-            {
-                continue;
+            if self.retains_cause(&task)? {
+                tasks.push(task);
             }
-            tasks.push(task);
         }
         Ok(tasks)
     }
@@ -143,6 +153,22 @@ impl<L: DuplicateTaskLookup + ?Sized> DuplicateTaskLookup for CauseCheckedLookup
 
     fn list_task_metadata(&self) -> Result<Rc<[Task]>, OrbitError> {
         self.inner.list_task_metadata()
+    }
+
+    fn list_task_metadata_by_tags(&self, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
+        let mut tasks = Vec::new();
+        for task in self.inner.list_task_metadata_by_tags(tags)? {
+            if self.is_broad_key_candidate(&task) {
+                let hydrated = self.inner.get_listed_task(&task.id)?;
+                if !self.retains_cause(&hydrated)? {
+                    continue;
+                }
+                tasks.push(hydrated);
+                continue;
+            }
+            tasks.push(task);
+        }
+        Ok(tasks)
     }
 
     fn get_task(&self, id: &str) -> Result<Task, OrbitError> {

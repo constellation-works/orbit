@@ -216,6 +216,31 @@ pub fn list_task_metadata_with_any_tag(
     rt.task().metadata_with_any_tag(tags)
 }
 
+/// [`list_task_metadata`] narrowed to the tasks carrying all of `tags`
+/// (matched case-insensitively, as tag filters are), in the same newest-first
+/// order. An empty `tags` returns [`list_task_metadata`].
+pub fn list_task_metadata_by_tags(rt: &Stored, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
+    let normalized = orbit_types::task::normalize_task_tags(tags.to_vec());
+    if normalized.is_empty() {
+        return list_task_metadata(rt);
+    }
+    let filter = TaskListFilter {
+        tags: normalized.clone(),
+        ..TaskListFilter::default()
+    };
+    let mut tasks = rt.task().metadata_covering(&filter)?;
+    tasks.retain(|task| task_has_all_normalized_tags(task, &normalized));
+    Ok(tasks)
+}
+
+pub(crate) fn task_has_all_normalized_tags(task: &Task, normalized: &[String]) -> bool {
+    normalized.iter().all(|required| {
+        task.tags
+            .iter()
+            .any(|tag| tag.trim().to_lowercase() == *required)
+    })
+}
+
 /// [`list_task_metadata`] for the listed `ids` only: one keyed read
 /// per id, so the cost follows the ids asked for, not the workspace. A
 /// worker invocation pages bounded ID selections through its owner.

@@ -387,7 +387,7 @@ pub(crate) use query::{
     browser_kit_backlog_waits, dependency_history, dependency_status_index, get_dependency_history,
     get_dependency_task, get_task, get_task_artifact, get_task_artifact_manifest,
     get_task_artifacts, get_task_comments, get_task_history, host_os_backlog_warning,
-    list_run_tasks, list_task_metadata, list_task_metadata_for_ids,
+    list_run_tasks, list_task_metadata, list_task_metadata_by_tags, list_task_metadata_for_ids,
     list_task_metadata_with_any_tag, list_tasks, list_tasks_by_tags, list_tasks_filtered,
     observe_dependency_status_index, observe_task_metadata_for_ids, registered_task_workspace,
     resolve_dependency_task, satisfy_completed_archived_dependencies, search_tasks_filtered,
@@ -397,8 +397,8 @@ pub(crate) use query::{
 pub(crate) use query::{
     dependency_task_is_readable, get_task_artifact_inline, get_task_histories,
     in_task_read_section, observe_task, observe_task_artifact, search_tasks_visit,
-    task_bundle_stamps, task_history_stamps, task_lifecycle_stamps_matching,
-    with_task_comment_write_locked, with_task_write_locked,
+    task_bundle_stamps, task_has_all_normalized_tags, task_history_stamps,
+    task_lifecycle_stamps_matching, with_task_comment_write_locked, with_task_write_locked,
 };
 pub(crate) use readiness_waiver::{
     readiness_waiver_history, refuse_filed_readiness_waiver, refuse_unauthorized_readiness_waiver,
@@ -735,11 +735,11 @@ pub use query::{
     browser_kit_backlog_waits, dependency_history, dependency_status_index, get_dependency_history,
     get_dependency_task, get_task, get_task_artifact, get_task_artifact_manifest,
     get_task_artifacts, get_task_comments, get_task_history, host_os_backlog_waits,
-    host_os_backlog_warning, list_run_tasks, list_task_metadata, list_task_metadata_for_ids,
-    list_task_metadata_with_any_tag, list_tasks, list_tasks_by_tags, list_tasks_filtered,
-    observe_dependency_status_index, observe_task_metadata_for_ids, registered_task_workspace,
-    resolve_dependency_task, satisfy_completed_archived_dependencies, search_tasks,
-    search_tasks_filtered, task_completion_by_complexity, task_complexity_by_id,
+    host_os_backlog_warning, list_run_tasks, list_task_metadata, list_task_metadata_by_tags,
+    list_task_metadata_for_ids, list_task_metadata_with_any_tag, list_tasks, list_tasks_by_tags,
+    list_tasks_filtered, observe_dependency_status_index, observe_task_metadata_for_ids,
+    registered_task_workspace, resolve_dependency_task, satisfy_completed_archived_dependencies,
+    search_tasks, search_tasks_filtered, task_completion_by_complexity, task_complexity_by_id,
     task_defect_filings, task_status_index, task_terminal_transitions,
     warning_prerequisite_is_done,
 };
