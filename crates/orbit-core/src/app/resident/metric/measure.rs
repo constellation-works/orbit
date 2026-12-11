@@ -407,12 +407,21 @@ fn measure_interventions(
             Some(MetricsReference::Unreachable { .. }) => continue,
         };
         let local = watched_history.is_none();
+        let history_read = match watched_history {
+            Some(history) => history,
+            None => task::get_task_history(rt, watched_id)?,
+        };
+        let answers = window::DecisionAnswers::from_history(&history_read);
         let comments_read = if local {
             task::get_task_comments(rt, watched_id)?
         } else {
             Vec::new()
         };
         for comment in comments_read {
+            // An agent session's comment is not a human's, whatever its label.
+            if window::is_agent_session_actor(comment.actor.as_deref()) {
+                continue;
+            }
             match ResidentComment::parse(&comment.message) {
                 // An unprompted relay is an intervention whoever relayed
                 // it; an answer to a request is not.
@@ -430,7 +439,10 @@ fn measure_interventions(
                 }
                 Ok(ResidentComment::Checkpoint(_) | ResidentComment::Request(_)) => {}
                 Err(_) => {
-                    if window::is_human_writer(&comment.by) {
+                    // The comment an answer to a decision request posts is
+                    // part of the answer, not a separate intervention.
+                    if window::is_human_writer(&comment.by) && !answers.is_answer_comment(&comment)
+                    {
                         record_intervention(
                             watched_id,
                             comment.at,
@@ -443,11 +455,14 @@ fn measure_interventions(
                 }
             }
         }
-        let history_read = match watched_history {
-            Some(history) => history,
-            None => task::get_task_history(rt, watched_id)?,
-        };
         for entry in history_read {
+            // Agent-session writes and automated drain promotions can carry
+            // the operator's `human:<user>` label without a human acting.
+            if window::is_agent_session_actor(entry.actor.as_deref())
+                || window::is_drain_approval(&entry)
+            {
+                continue;
+            }
             if !window::is_human_writer(&entry.by)
                 && !window::is_explicit_human_control_writer(&entry)
             {
@@ -474,6 +489,10 @@ fn measure_interventions(
                 || entry.event.starts_with("resident_")
                 || entry.event == "decision_requested"
             {
+                continue;
+            }
+            // The status change that applies a decision answer is part of it.
+            if answers.is_answer_effect(&entry) {
                 continue;
             }
             let status_change = entry.event != "created"

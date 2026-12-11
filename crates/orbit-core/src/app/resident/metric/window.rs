@@ -1,6 +1,9 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::identity::{RecordActor, RecordActorKind};
+use orbit_types::task::{
+    DECISION_ANSWERED_EVENT, Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
+};
 use orbit_types::workflow::{
     RESIDENT_AUTHORITY_CHANGED_EVENT, RESIDENT_CYCLE_GRANTED_EVENT, ResidentComment,
     ResidentMandate,
@@ -19,6 +22,49 @@ pub(super) const REVERSAL_WINDOW_DAYS: i64 = 7;
 
 /// Default metrics window when `--since` is absent.
 const DEFAULT_WINDOW_DAYS: i64 = 30;
+
+/// How close to a `decision_answered` record a same-writer comment or status change must
+/// fall to count as that answer's side effect. The answer applies its effect
+/// and writes its record in one task-lock window.
+const DECISION_ANSWER_EFFECT_WINDOW_SECS: i64 = 30;
+
+/// The decision answers recorded in one task's history. Answering a decision
+/// request writes a comment and may move the task's status beside the
+/// `decision_answered` record; those side effects are part of the answer.
+pub(super) struct DecisionAnswers {
+    answers: Vec<(DateTime<Utc>, String)>,
+}
+
+impl DecisionAnswers {
+    pub(super) fn from_history(history: &[TaskHistoryEntry]) -> Self {
+        let answers = history
+            .iter()
+            .filter(|entry| entry.event == DECISION_ANSWERED_EVENT)
+            .map(|entry| (entry.at, entry.by.trim().to_string()))
+            .collect();
+        Self { answers }
+    }
+
+    /// The comment an answer posts: its fixed lead-in, written by the answerer
+    /// around the time of their `decision_answered` record.
+    pub(super) fn is_answer_comment(&self, comment: &TaskComment) -> bool {
+        comment.message.starts_with("Decision answer: ")
+            && self.is_answer_write(comment.at, &comment.by)
+    }
+
+    /// A status change the answerer wrote around the time of their answer.
+    pub(super) fn is_answer_effect(&self, entry: &TaskHistoryEntry) -> bool {
+        self.is_answer_write(entry.at, &entry.by)
+    }
+
+    fn is_answer_write(&self, at: DateTime<Utc>, by: &str) -> bool {
+        let by = by.trim();
+        self.answers.iter().any(|(answered_at, answered_by)| {
+            answered_by == by
+                && (at - *answered_at).num_seconds().abs() <= DECISION_ANSWER_EFFECT_WINDOW_SECS
+        })
+    }
+}
 
 pub(super) fn is_human_writer(by: &str) -> bool {
     let by = by.trim();
@@ -55,6 +101,18 @@ pub(super) fn counted_control_action(entry: &TaskHistoryEntry) -> Option<Residen
         ResidentControlAction::Stop | ResidentControlAction::Takeover
     )
     .then_some(note.action)
+}
+
+/// A write whose recorded actor is an agent session. Its `by` may still carry
+/// the operator's `human:<user>` label, but a human did not make the write.
+pub(super) fn is_agent_session_actor(actor: Option<&RecordActor>) -> bool {
+    actor.is_some_and(|actor| actor.actor_kind == RecordActorKind::AgentSession)
+}
+
+/// An automated `drain_approved` promotion: an auto drain approving a
+/// proposed task under the operator's label is not a manual step.
+pub(super) fn is_drain_approval(entry: &TaskHistoryEntry) -> bool {
+    matches!(entry.decision, Some(TaskDecision::DrainApproved { .. }))
 }
 
 pub(in crate::app::resident) fn parse_window_start(
