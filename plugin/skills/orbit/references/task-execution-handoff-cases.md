@@ -26,11 +26,13 @@ Use this kind only for this refusal; a failing check or a missing prerequisite
 is a different outcome. A reviewer whose step is refused the same way follows
 this too.
 
-The owner counts each distinct failed run or claimed release in one per-task
-upgrade-readmission episode shared across hosts. The first two qualifying
-refusals return the task to `backlog` under history event
-`upgrade_pending_requeued`. For a claimed leaf, the settlement also has phase
-`revoked` and `last_event` `upgrade_pending_requeued`.
+The owner counts each distinct held owner run (`upgrade_pending`) or claimed
+release in one per-task upgrade-readmission episode shared across hosts. An
+owner-local `upgrade_pending` run ends `held` (`upgrade_pending`), not
+`failed`. The first two qualifying refusals return the task to `backlog`
+under history event `upgrade_pending_requeued`. For a claimed leaf, the
+settlement also has phase `revoked` and `last_event`
+`upgrade_pending_requeued`.
 
 The third qualifying refusal blocks the task with its candidate kept under
 `upgrade_readmission_exhausted`; a claimed settlement has phase `failed` and
@@ -64,9 +66,9 @@ then uses `upgrade_readmission_exhausted`; the settlement's
 `release.budget_exhausted: true` marks the claim-budget cutoff, and there is no
 second `claim_release_budget_exhausted` event.
 
-An owner `task_pr_pipeline` run spends no claim-release budget. Its first two
-qualifying refusals return the task to `backlog` under
-`upgrade_pending_requeued`; the third blocks it under
+An owner `task_pr_pipeline` run spends no claim-release budget. The run ends
+`held` with `upgrade_pending`. Its first two qualifying refusals return the
+task to `backlog` under `upgrade_pending_requeued`; the third blocks it under
 `upgrade_readmission_exhausted`. The owner pipeline commits the candidate and
 pushes it to `refs/orbit/candidates/<task-id>/<run-id>` on `origin`, without
 opening a pull request.
