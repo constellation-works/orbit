@@ -500,7 +500,7 @@ orbit tool run orbit.task.artifact --input '{"action":"get","id":"<task-id>","pa
 
 ### Read a refusal
 
-Any other run attaches only the log and leaves the hold in place with a typed reason:
+A refused requirement attaches only its `evidence/<name>.log.json` and leaves the hold in place with a typed reason. Each of these creates one `EvidenceRun` per refused requirement, so the log artifact exists and the run is commented on the task:
 
 | Reason | Cause |
 | --- | --- |
@@ -511,18 +511,25 @@ Any other run attaches only the log and leaves the hold in place with a typed re
 | `timed_out` | The run exceeded three hours. |
 | `results_unreadable` | The SARIF could not be read. |
 | `command_not_allowed` | The command is not this script with admitted options. |
+
+A pre-run hold/host/disk/fetch refusal comments on the task and keeps the hold in place without attaching a log artifact, because no command ran and no `EvidenceRun` exists:
+
+| Reason | Cause |
+| --- | --- |
 | `artifact_not_allowed` | An evidence or log path is invalid or canonicalizes to a reserved review artifact. |
-| `candidate_unreachable` | The held commit could not be fetched, or its tree differs. |
-| `disk_insufficient` | The free space is below `min_free_mib`. |
-| `sandbox_unavailable` | Bubblewrap could not provide the required Linux namespace. |
 | `not_owner` | This process is a claimed worker or replica, not the task owner. |
-| `hold_not_current` | The hold was superseded before the run. |
+| `host_not_linux` | The host is not Linux, so no run here can be complete. |
+| `sandbox_unavailable` | Bubblewrap could not provide the required Linux namespace. |
+| `disk_insufficient` | The free space is below `min_free_mib`. |
+| `candidate_unreachable` | The held commit could not be fetched, or its tree differs. |
+
+`hold_not_current` — the hold was superseded before the run — records only the `review.evidence_fulfilment` audit event: it attaches no log artifact, writes no task comment, and leaves no current hold.
 
 `disk_insufficient` and `candidate_unreachable` are retried on later ticks, as is a run that ended without an outcome (an interrupted worker). Each hold gets at most three runs. Every other refusal needs a new decision.
 
 The owner's attempt decision reads the task's full fulfilment history for that hold. Newer runs for other holds cannot reset its budget or reopen a final refusal.
 
-Every attempt is audited as `review.evidence_fulfilment` and commented on the task. To lower or raise the disk gate, override `min_free_mib` in a workspace copy of the job.
+Every attempt is audited as `review.evidence_fulfilment`. Every refusal except `hold_not_current` is also commented on the task. To lower or raise the disk gate, override `min_free_mib` in a workspace copy of the job.
 
 ## Write a validation barrier model
 
