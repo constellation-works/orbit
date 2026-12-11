@@ -33,6 +33,7 @@ impl Install {
 pub(crate) struct Fleet {
     pub(crate) temp: TempDir,
     pub(crate) bin: PathBuf,
+    _bin_temp: TempDir,
     pub(crate) routes: PathBuf,
     pub(crate) local: Install,
     pub(crate) local_repo: PathBuf,
@@ -40,9 +41,12 @@ pub(crate) struct Fleet {
 
 impl Fleet {
     pub(crate) fn new() -> Self {
-        let temp = short_fleet_dir();
-        let bin = temp.path().join("bin");
-        fs::create_dir_all(&bin).expect("create stub bin");
+        Self::with_temp(short_fleet_dir())
+    }
+
+    fn with_temp(temp: TempDir) -> Self {
+        let bin_temp = executable_stub_dir();
+        let bin = bin_temp.path().to_path_buf();
         let routes = temp.path().join("ssh-routes.json");
         fs::write(&routes, "{}").expect("write empty routes");
         install_fake_ssh(&bin, &routes);
@@ -51,6 +55,7 @@ impl Fleet {
         let mut fleet = Self {
             temp,
             bin,
+            _bin_temp: bin_temp,
             routes,
             local: Install {
                 home: local_home.clone(),
@@ -65,6 +70,42 @@ impl Fleet {
             &["workspace", "init", "--name", "local-ws"],
         );
         fleet
+    }
+
+    pub(crate) fn has_forward_socket(&self) -> bool {
+        let path = self
+            .temp
+            .path()
+            .join("x".repeat("local-home/.orbit/run/fw-00000000/s".len()));
+        // SAFETY: zero is a valid empty Unix address buffer.
+        let capacity = unsafe { std::mem::zeroed::<libc::sockaddr_un>() }
+            .sun_path
+            .len();
+        let resolved = self
+            .temp
+            .path()
+            .canonicalize()
+            .unwrap_or_else(|_| self.temp.path().to_path_buf());
+        let available = resolved
+            .join(path.file_name().unwrap_or_default())
+            .as_os_str()
+            .len()
+            < capacity
+            && std::os::unix::net::UnixListener::bind(&path).is_ok();
+        if available {
+            let _ = fs::remove_file(path);
+        }
+        if !available {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "missing capability: fleet forward socket"
+            );
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                b"skipped: missing capability: fleet forward socket\n",
+            );
+        }
+        available
     }
 
     /// Initialize another installation with a workspace of its own.
@@ -379,21 +420,25 @@ sys.exit(child.wait())
 /// A fleet root whose `local-home/.orbit/run/fw-<8 hex>/s` forward socket
 /// fits inside `sockaddr_un.sun_path`.
 ///
-/// Uses the process temp dir when it fits, otherwise `/dev/shm` on Linux (or
-/// `/var/tmp` on macOS where `/dev/shm` is absent), and never falls back to `/tmp`.
+/// Uses the process temp dir when it fits, otherwise `/dev/shm` or
+/// `/var/tmp` when available. If no short root exists, ordinary fixtures
+/// still use the process temp directory.
 fn short_fleet_dir() -> TempDir {
+    let parents = [
+        std::env::temp_dir(),
+        PathBuf::from("/dev/shm"),
+        PathBuf::from("/var/tmp"),
+    ];
+    short_fleet_dir_in(&parents, &std::env::temp_dir())
+}
+
+fn short_fleet_dir_in(parents: &[PathBuf], fallback: &Path) -> TempDir {
     // SAFETY: an all-zero sockaddr_un is a valid empty Unix address buffer.
     let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     let capacity = address.sun_path.len();
     const LONGEST_RELATIVE: &str = "local-home/.orbit/run/fw-00000000/s";
-    let parents = [
-        std::env::temp_dir(),
-        PathBuf::from("/dev/shm"),
-        #[cfg(target_os = "macos")]
-        PathBuf::from("/var/tmp"),
-    ];
     for parent in parents {
-        let Ok(canonical) = fs::canonicalize(&parent) else {
+        let Ok(canonical) = fs::canonicalize(parent) else {
             continue;
         };
         let estimate = canonical.as_os_str().len().max(parent.as_os_str().len())
@@ -407,7 +452,7 @@ fn short_fleet_dir() -> TempDir {
         let Ok(temp) = Builder::new()
             .prefix("ohf")
             .rand_bytes(5)
-            .tempdir_in(&parent)
+            .tempdir_in(parent)
         else {
             continue;
         };
@@ -418,10 +463,46 @@ fn short_fleet_dir() -> TempDir {
             .unwrap_or_else(|_| temp.path().to_path_buf())
             .join(LONGEST_RELATIVE);
         if spelled.as_os_str().len() < capacity && resolved.as_os_str().len() < capacity {
-            return temp;
+            let probe = temp.path().join("socket-probe");
+            if let Ok(listener) = std::os::unix::net::UnixListener::bind(&probe) {
+                drop(listener);
+                if fs::remove_file(&probe).is_ok() {
+                    return temp;
+                }
+            }
         }
     }
-    panic!("no directory short enough for a fleet Unix socket path");
+    let _ = std::io::Write::write_all(
+        &mut std::io::stderr(),
+        concat!(
+            "missing capability: no usable short fleet socket directory; ",
+            "using ordinary fixture directory\n"
+        )
+        .as_bytes(),
+    );
+    Builder::new()
+        .tempdir_in(fallback)
+        .expect("create ordinary fleet fixture directory")
+}
+
+/// Keep executable stubs off a potentially noexec socket mount.
+fn executable_stub_dir() -> TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    for parent in [std::env::temp_dir(), PathBuf::from("/var/tmp")] {
+        let Ok(dir) = Builder::new().prefix("orbit-stub-").tempdir_in(parent) else {
+            continue;
+        };
+        let probe = dir.path().join("probe");
+        if fs::write(&probe, "#!/bin/sh\nexit 0\n").is_ok()
+            && fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).is_ok()
+            && std::process::Command::new(&probe)
+                .status()
+                .is_ok_and(|s| s.success())
+        {
+            return dir;
+        }
+    }
+    panic!("missing capability: executable directory for fixture stubs");
 }
 
 pub(crate) fn host_row<'a>(list: &'a Value, name: &str) -> &'a Value {
@@ -431,4 +512,48 @@ pub(crate) fn host_row<'a>(list: &'a Value, name: &str) -> &'a Value {
         .iter()
         .find(|row| row["name"] == name)
         .unwrap_or_else(|| panic!("{name} listed: {list}"))
+}
+
+#[test]
+fn restricted_short_roots_preserve_fleet_cli_and_executable_ssh() {
+    let outer = tempfile::tempdir().expect("test temp");
+    let long = outer.path().join("x".repeat(100));
+    fs::create_dir(&long).expect("long temp");
+    let missing = outer.path().join("missing");
+    let short = short_fleet_dir_in(
+        &[long.clone(), missing.clone(), PathBuf::from("/tmp")],
+        &long,
+    );
+    if short.path().parent() == Some(Path::new("/tmp")) {
+        let short_fleet = Fleet::with_temp(short);
+        assert!(!short_fleet.bin.starts_with(short_fleet.temp.path()));
+        assert!(short_fleet.has_forward_socket());
+        short_fleet.orbit_ok(&short_fleet.local_repo, &["host", "list", "--json"]);
+    } else {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "missing capability: short fleet socket test root"
+        );
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            b"skipped: missing capability: short fleet socket test root\n",
+        );
+    }
+    let root = short_fleet_dir_in(&[long.clone(), missing], &long);
+    assert!(root.path().starts_with(&long));
+    let fleet = Fleet::with_temp(root);
+    assert!(!fleet.bin.starts_with(fleet.temp.path()));
+    let remote = fleet.install("remote", "remote", "RE");
+    fleet.route("remote", &remote, "plain");
+    let output = fleet.orbit_ok(&fleet.local_repo, &["host", "list", "--json"]);
+    assert!(output.status.success());
+    let ssh = std::process::Command::new(fleet.bin.join("ssh"))
+        .args(["-T", "--", "remote", "orbit --version"])
+        .output()
+        .expect("execute fake ssh outside socket root");
+    assert!(
+        ssh.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ssh.stderr)
+    );
 }

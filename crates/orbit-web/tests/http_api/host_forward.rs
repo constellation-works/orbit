@@ -30,7 +30,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::audit::row as audit_row;
-use super::support::{Fixture, Server, error_code, isolated, json_ok, walk_audit_pages};
+use super::support::{
+    Fixture, Server, error_code, executable_stub_dir, isolated, json_ok, walk_audit_pages,
+};
 
 const WS: &str = "?workspace=ws_http_fixture";
 
@@ -46,7 +48,7 @@ pub(super) struct StubSsh {
 
 impl StubSsh {
     pub(super) fn new(hosts: Value) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = executable_stub_dir();
         let script = dir.path().join("ssh");
         fs::write(&script, include_str!("stub_ssh.py")).unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
@@ -353,6 +355,9 @@ fn proposed_creation_forward_preserves_frozen_owner_target_and_receipt() {
         "host_forward::proposed_creation_forward_preserves_frozen_owner_target_and_receipt",
         || {
             let owner = Fixture::host("hostb", "HB");
+            if !owner.has_forward_socket() {
+                return;
+            }
             let owner_server = owner.server(true);
             let (local, stub, server) = attached_dashboard(&owner, port(&owner_server), true);
             let rows = json_ok(server.get("/api/on/hostb/workspaces"));
@@ -642,6 +647,9 @@ fn machine_id_forward_does_not_route_to_a_colliding_name() {
         "host_forward::machine_id_forward_does_not_route_to_a_colliding_name",
         || {
             let b = Fixture::host("hostb", "HB");
+            if !b.has_forward_socket() {
+                return;
+            }
             let id = b.machine_id();
             let socket_dir = b.path(".orbit/run/fw-00000001");
             fs::create_dir_all(&socket_dir).unwrap();
@@ -761,6 +769,9 @@ fn forwarded_writes_need_the_operator_session() {
         "host_forward::forwarded_writes_need_the_operator_session",
         || {
             let b = Fixture::host("hostb", "HB");
+            if !b.has_forward_socket() {
+                return;
+            }
             let task = seed_task(&b);
             let b_server = b.server(false);
             let a = local_for(&b);
@@ -950,6 +961,9 @@ fn attached_tunnel_refreshes_write_capability_before_each_mutation() {
         || {
             let a = Fixture::new();
             let b = Fixture::host("hostb", "HB");
+            if !b.has_forward_socket() {
+                return;
+            }
             let b_server = b.server(true);
             let a_task = seed_task(&a);
             let b_task = seed_task(&b);
@@ -1108,6 +1122,9 @@ fn forwarded_task_audit_follows_the_private_transport() {
         || {
             let a = Fixture::new();
             let b = Fixture::host("hostb", "HB");
+            if !b.has_forward_socket() {
+                return;
+            }
             let mut b_server = b.server(true);
             write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
             let stub = StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_server)}}));

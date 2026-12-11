@@ -136,97 +136,33 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new() -> Self {
-        Self::with_owner(None, "http-fixture", "HF")
+        Self::create(None, "http-fixture", "HF")
     }
 
     /// A second host: its own root and `[machine]` identity.
     pub(super) fn host(name: &str, task_prefix: &str) -> Self {
-        Self::with_owner(None, name, task_prefix)
+        Self::create(None, name, task_prefix)
     }
 
     /// A replica checkout of a workspace `owner_machine_id` owns.
     pub(super) fn replica_of(owner_machine_id: &str) -> Self {
-        Self::with_owner(Some(owner_machine_id), "http-fixture", "HF")
+        Self::create(Some(owner_machine_id), "http-fixture", "HF")
     }
 
-    pub(super) fn machine_id(&self) -> String {
-        orbit_registry::machine_identity::load_machine_identity(&self.global)
-            .unwrap()
-            .id
-    }
-
-    /// Appends `toml` to the workspace `config.toml` and reopens the runtime,
-    /// so the in-process runtime reads it as well as any server started next.
-    pub(super) fn with_workspace_config(self, toml: &str) -> Self {
-        let Self {
-            temp,
-            global,
-            work,
-            runtime,
-        } = self;
-        drop(runtime);
-        let config = work.join("config.toml");
-        let mut text = fs::read_to_string(&config).unwrap_or_default();
-        text.push_str(toml);
-        fs::write(&config, text).unwrap();
-        let registry = orbit_registry::workspace_registry::load_registry_from(
-            &orbit_registry::workspace_registry::registry_path_for(&global),
-        )
-        .unwrap();
-        let runtime = orbit_cmd::test_support::open_registered_checkout(
-            &global,
-            &registry.workspaces[0],
-            &registry.checkouts[0],
-        )
-        .map(orbit_core::composition::Opening::into_runtime)
-        .expect("reopened disposable runtime");
-        Self {
-            temp,
-            global,
-            work,
-            runtime,
-        }
-    }
-
-    /// Reopens an owner-prepared checkout with replica authority for HTTP tests.
-    pub(super) fn into_replica(self, owner_machine_id: &str) -> Self {
-        let Self {
-            temp,
-            global,
-            work,
-            runtime,
-        } = self;
-        drop(runtime);
-
-        let registry_path = orbit_registry::workspace_registry::registry_path_for(&global);
-        let mut registry =
-            orbit_registry::workspace_registry::load_registry_from(&registry_path).unwrap();
-        registry.workspaces[0].owner_machine_id = Some(owner_machine_id.to_owned());
-        registry.checkouts[0].role = Some(WorkspaceCheckoutRole::Replica);
-        registry.checkouts[0].owner_machine_id = Some(owner_machine_id.to_owned());
-        orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path).unwrap();
-        let runtime = orbit_cmd::test_support::open_registered_checkout(
-            &global,
-            &registry.workspaces[0],
-            &registry.checkouts[0],
-        )
-        .map(orbit_core::composition::Opening::into_runtime)
-        .expect("reopened disposable replica runtime");
-
-        Self {
-            temp,
-            global,
-            work,
-            runtime,
-        }
-    }
-
-    fn with_owner(remote_owner: Option<&str>, machine_name: &str, task_prefix: &str) -> Self {
+    fn create(remote_owner: Option<&str>, machine_name: &str, task_prefix: &str) -> Self {
         assert!(
             std::env::var_os(CHILD_TEST).is_some(),
             "mutable fixture must be isolated"
         );
-        let temp = short_fixture_dir();
+        Self::create_with_temp(remote_owner, machine_name, task_prefix, short_fixture_dir())
+    }
+
+    fn create_with_temp(
+        remote_owner: Option<&str>,
+        machine_name: &str,
+        task_prefix: &str,
+        temp: tempfile::TempDir,
+    ) -> Self {
         let global = temp.path().join("global");
         let repo = temp.path().join("repo");
         let work = repo.join(".orbit");
@@ -288,6 +224,115 @@ impl Fixture {
         )
         .map(orbit_core::composition::Opening::into_runtime)
         .expect("disposable registered runtime");
+        Self {
+            temp,
+            global,
+            work,
+            runtime,
+        }
+    }
+
+    pub(super) fn machine_id(&self) -> String {
+        orbit_registry::machine_identity::load_machine_identity(&self.global)
+            .unwrap()
+            .id
+    }
+
+    #[cfg(unix)]
+    pub(super) fn has_forward_socket(&self) -> bool {
+        let path = self
+            .temp
+            .path()
+            .join("x".repeat("x/.orbit/run/fw-00000000/s".len()));
+        // SAFETY: zero is a valid empty Unix address buffer.
+        let capacity = unsafe { std::mem::zeroed::<libc::sockaddr_un>() }
+            .sun_path
+            .len();
+        let resolved = self
+            .temp
+            .path()
+            .canonicalize()
+            .unwrap_or_else(|_| self.temp.path().to_path_buf());
+        let available = resolved
+            .join(path.file_name().unwrap_or_default())
+            .as_os_str()
+            .len()
+            < capacity
+            && std::os::unix::net::UnixListener::bind(&path).is_ok();
+        if available {
+            let _ = fs::remove_file(path);
+        }
+        if !available {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "missing capability: HTTP forward socket"
+            );
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                b"skipped: missing capability: HTTP forward socket\n",
+            );
+        }
+        available
+    }
+
+    /// Appends `toml` to the workspace `config.toml` and reopens the runtime,
+    /// so the in-process runtime reads it as well as any server started next.
+    pub(super) fn with_workspace_config(self, toml: &str) -> Self {
+        let Self {
+            temp,
+            global,
+            work,
+            runtime,
+        } = self;
+        drop(runtime);
+        let config = work.join("config.toml");
+        let mut text = fs::read_to_string(&config).unwrap_or_default();
+        text.push_str(toml);
+        fs::write(&config, text).unwrap();
+        let registry = orbit_registry::workspace_registry::load_registry_from(
+            &orbit_registry::workspace_registry::registry_path_for(&global),
+        )
+        .unwrap();
+        let runtime = orbit_cmd::test_support::open_registered_checkout(
+            &global,
+            &registry.workspaces[0],
+            &registry.checkouts[0],
+        )
+        .map(orbit_core::composition::Opening::into_runtime)
+        .expect("reopened disposable runtime");
+        Self {
+            temp,
+            global,
+            work,
+            runtime,
+        }
+    }
+
+    /// Reopens an owner-prepared checkout with replica authority for HTTP tests.
+    pub(super) fn into_replica(self, owner_machine_id: &str) -> Self {
+        let Self {
+            temp,
+            global,
+            work,
+            runtime,
+        } = self;
+        drop(runtime);
+
+        let registry_path = orbit_registry::workspace_registry::registry_path_for(&global);
+        let mut registry =
+            orbit_registry::workspace_registry::load_registry_from(&registry_path).unwrap();
+        registry.workspaces[0].owner_machine_id = Some(owner_machine_id.to_owned());
+        registry.checkouts[0].role = Some(WorkspaceCheckoutRole::Replica);
+        registry.checkouts[0].owner_machine_id = Some(owner_machine_id.to_owned());
+        orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path).unwrap();
+        let runtime = orbit_cmd::test_support::open_registered_checkout(
+            &global,
+            &registry.workspaces[0],
+            &registry.checkouts[0],
+        )
+        .map(orbit_core::composition::Opening::into_runtime)
+        .expect("reopened disposable replica runtime");
+
         Self {
             temp,
             global,
@@ -1529,26 +1574,54 @@ pub(super) fn persist_admission(
     ).unwrap();
 }
 
+#[cfg(unix)]
+pub(super) fn executable_stub_dir() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    for parent in [std::env::temp_dir(), PathBuf::from("/var/tmp")] {
+        let Ok(dir) = tempfile::Builder::new()
+            .prefix("orbit-stub-")
+            .tempdir_in(parent)
+        else {
+            continue;
+        };
+        let probe = dir.path().join("probe");
+        if fs::write(&probe, "#!/bin/sh\nexit 0\n").is_ok()
+            && fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).is_ok()
+            && std::process::Command::new(&probe)
+                .status()
+                .is_ok_and(|s| s.success())
+        {
+            return dir;
+        }
+    }
+    panic!("missing capability: executable directory for fixture stubs");
+}
+
 /// A fixture root whose `~/.orbit/run/fw-<8 hex>/s` forward socket (with at
 /// least one byte of padding for `long_home_refuses_private_forwarding_with_actionable_error`)
 /// fits inside `sockaddr_un.sun_path`.
 ///
-/// Uses the process temp dir when it fits, otherwise `/dev/shm` on Linux (or
-/// `/var/tmp` on macOS where `/dev/shm` is absent), and never falls back to `/tmp`.
+/// Uses the process temp dir when it fits, otherwise `/dev/shm` or
+/// `/var/tmp` when available. If no short root exists, ordinary fixtures
+/// still use the process temp directory.
 #[cfg(unix)]
 pub(super) fn short_fixture_dir() -> tempfile::TempDir {
+    let parents = [
+        std::env::temp_dir(),
+        PathBuf::from("/dev/shm"),
+        PathBuf::from("/var/tmp"),
+    ];
+    short_fixture_dir_in(&parents, &std::env::temp_dir())
+}
+
+#[cfg(unix)]
+fn short_fixture_dir_in(parents: &[PathBuf], fallback: &Path) -> tempfile::TempDir {
     // SAFETY: an all-zero sockaddr_un is a valid empty Unix address buffer.
     let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     let capacity = address.sun_path.len();
     const LONGEST_RELATIVE: &str = "x/.orbit/run/fw-00000000/s";
-    let parents = [
-        std::env::temp_dir(),
-        PathBuf::from("/dev/shm"),
-        #[cfg(target_os = "macos")]
-        PathBuf::from("/var/tmp"),
-    ];
     for parent in parents {
-        let Ok(canonical) = std::fs::canonicalize(&parent) else {
+        let Ok(canonical) = std::fs::canonicalize(parent) else {
             continue;
         };
         let estimate = canonical.as_os_str().len().max(parent.as_os_str().len())
@@ -1562,7 +1635,7 @@ pub(super) fn short_fixture_dir() -> tempfile::TempDir {
         let Ok(temp) = tempfile::Builder::new()
             .prefix("ohf")
             .rand_bytes(5)
-            .tempdir_in(&parent)
+            .tempdir_in(parent)
         else {
             continue;
         };
@@ -1573,13 +1646,77 @@ pub(super) fn short_fixture_dir() -> tempfile::TempDir {
             .unwrap_or_else(|_| temp.path().to_path_buf())
             .join(LONGEST_RELATIVE);
         if spelled.as_os_str().len() < capacity && resolved.as_os_str().len() < capacity {
-            return temp;
+            let probe = temp.path().join("socket-probe");
+            if let Ok(listener) = std::os::unix::net::UnixListener::bind(&probe) {
+                drop(listener);
+                if fs::remove_file(&probe).is_ok() {
+                    return temp;
+                }
+            }
         }
     }
-    panic!("no directory short enough for an HTTP fixture Unix socket path");
+    let _ = std::io::Write::write_all(
+        &mut std::io::stderr(),
+        concat!(
+            "missing capability: no usable short HTTP socket directory; ",
+            "using ordinary fixture directory\n"
+        )
+        .as_bytes(),
+    );
+    tempfile::Builder::new()
+        .tempdir_in(fallback)
+        .expect("create ordinary HTTP fixture directory")
 }
 
 #[cfg(not(unix))]
 pub(super) fn short_fixture_dir() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn restricted_short_roots_preserve_http_fixture_requests() {
+    isolated(
+        "support::restricted_short_roots_preserve_http_fixture_requests",
+        || {
+            let outer = tempfile::tempdir().expect("test temp");
+            let long = outer.path().join("x".repeat(100));
+            fs::create_dir(&long).expect("long temp");
+            let missing = outer.path().join("missing");
+            let short = short_fixture_dir_in(
+                &[long.clone(), missing.clone(), PathBuf::from("/tmp")],
+                &long,
+            );
+            if short.path().parent() == Some(Path::new("/tmp")) {
+                let fixture = Fixture::create_with_temp(None, "http-fixture", "HF", short);
+                assert!(fixture.has_forward_socket());
+                assert!(
+                    fixture
+                        .server(false)
+                        .get("/api/tasks?workspace=ws_http_fixture")
+                        .status()
+                        .is_success()
+                );
+            } else {
+                assert!(
+                    std::env::var_os("CI").is_none(),
+                    "missing capability: short HTTP socket test root"
+                );
+                let _ = std::io::Write::write_all(
+                    &mut std::io::stderr(),
+                    b"skipped: missing capability: short HTTP socket test root\n",
+                );
+            }
+            let root = short_fixture_dir_in(&[long.clone(), missing], &long);
+            assert!(root.path().starts_with(&long));
+            let fixture = Fixture::create_with_temp(None, "http-fixture", "HF", root);
+            let server = fixture.server(false);
+            assert!(
+                server
+                    .get("/api/tasks?workspace=ws_http_fixture")
+                    .status()
+                    .is_success()
+            );
+        },
+    );
 }
