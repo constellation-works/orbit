@@ -32,6 +32,8 @@ struct DocumentAdmissionOptions<'a> {
     /// The global file's crews, when `acts.council` must resolve against
     /// them instead of the merged registry (a layered load).
     acts_crews: Option<&'a BTreeMap<String, Crew>>,
+    /// The global file's human crews, which explain a council refusal.
+    acts_human_crews: Option<&'a BTreeMap<String, HumanCrew>>,
 }
 
 /// What a layered load resolves from its layers rather than from the merged
@@ -43,6 +45,16 @@ pub(crate) struct LayeredInputs<'a> {
     pub(crate) consensus: crate::ConsensusSettings,
     /// The global file's crews, when `acts.council` names any.
     pub(crate) acts_crews: Option<&'a BTreeMap<String, Crew>>,
+    /// The global file's human crews, when `acts.council` names any.
+    pub(crate) acts_human_crews: Option<&'a BTreeMap<String, HumanCrew>>,
+}
+
+/// The crews a council resolves against, read from the global file alone.
+pub(crate) struct GlobalCouncilCrews {
+    /// The agent crews a council member names.
+    pub(crate) crews: BTreeMap<String, Crew>,
+    /// Every human crew the global file declares, which explains a refusal.
+    pub(crate) human_crews: BTreeMap<String, HumanCrew>,
 }
 
 /// PR rendering and lifecycle settings owned by configuration.
@@ -215,6 +227,7 @@ impl ResolvedConfig {
                 },
                 consensus: None,
                 acts_crews: None,
+                acts_human_crews: None,
             },
         )?;
         // A merged layered document is checked once its layers resolve, with
@@ -241,6 +254,7 @@ impl ResolvedConfig {
             global_memory_high_percent,
             consensus,
             acts_crews,
+            acts_human_crews,
         } = layers;
         Self::from_document_with_warnings(
             env,
@@ -257,6 +271,7 @@ impl ResolvedConfig {
                 ),
                 consensus: Some(consensus),
                 acts_crews,
+                acts_human_crews,
             },
         )
     }
@@ -283,6 +298,7 @@ impl ResolvedConfig {
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Skip,
                 consensus: None,
                 acts_crews: None,
+                acts_human_crews: None,
             },
         )
     }
@@ -327,10 +343,11 @@ impl ResolvedConfig {
                 acts_crews: options.acts_crews,
             },
         );
-        // A pool, default or review crew naming a human crew fails as an
-        // unknown agent crew; say why instead.
-        let snapshot =
-            admitted.map_err(|error| explain_human_crew_reference(error, &human_crews))?;
+        // A pool, default, review or council crew naming a human crew fails as
+        // an unknown agent crew; say why instead.
+        let snapshot = admitted.map_err(|error| {
+            explain_human_crew_reference(error, &human_crews, options.acts_human_crews)
+        })?;
         // One document is one layer. The layered loader replaces this with
         // the exact global/workspace resolution; a store passes the scope of
         // its file so pre-write validation reports accurate provenance.
@@ -415,20 +432,24 @@ impl ResolvedConfig {
         })
     }
 
-    /// The crews a host reading the global file alone would load for the
-    /// references in `council_names`, used to resolve `acts.council` in a
-    /// layered load: the host reads `[acts]` from that file only, so a crew
-    /// only a workspace defines cannot seat a council, while unrelated global
-    /// crews keep their per-field workspace layering. An absent file or
-    /// human-only `[crews]` table yields the built-in crews, as that host load
-    /// does.
+    /// The agent and human crews a host reading the global file alone would
+    /// load for the references in `council_names`, used to resolve
+    /// `acts.council` in a layered load: the host reads `[acts]` from that
+    /// file only, so a crew only a workspace defines cannot seat a council,
+    /// while unrelated global crews keep their per-field workspace layering.
+    /// An absent file or human-only `[crews]` table yields the built-in crews,
+    /// as that host load does. The human crews name every global human crew,
+    /// so a refused council explains itself against the same file.
     pub(crate) fn global_crews(
         global: Option<&toml::Value>,
         global_path: &Path,
         council_names: &BTreeSet<&str>,
-    ) -> Result<BTreeMap<String, Crew>, OrbitError> {
+    ) -> Result<GlobalCouncilCrews, OrbitError> {
         let Some(document) = global else {
-            return Ok(builtin_default_crews());
+            return Ok(GlobalCouncilCrews {
+                crews: builtin_default_crews(),
+                human_crews: BTreeMap::new(),
+            });
         };
         // Deserialize only selected definitions. Other global entries matter
         // solely for deciding whether a human-only registry keeps defaults;
@@ -464,7 +485,10 @@ impl ResolvedConfig {
             &|_, _| global_path.to_path_buf(),
             Some(council_names),
         )?;
-        Ok(crews)
+        // Placeholders keep each unrelated human crew's `kind`, so this names
+        // every global human crew, not only the council's.
+        let human_crews = human_crews_from_raw(parsed.crews.as_ref(), global_path)?;
+        Ok(GlobalCouncilCrews { crews, human_crews })
     }
 }
 

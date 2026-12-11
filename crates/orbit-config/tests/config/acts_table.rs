@@ -476,3 +476,69 @@ fn effective_provenance_preserves_council_global_crews() {
     assert_eq!(fallback.layer, ConfigValueSourceKind::Global);
     assert_eq!(fallback.value, json!("main"));
 }
+
+/// The layered and host-only refusals for one council, as `(layered, host)`.
+fn council_refusals(global: &str, workspace: &str) -> (String, String) {
+    let (global, workspace) = write_layers(global, workspace);
+    let env = orbit_common::Env::capture();
+    let layered = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+        .expect_err("the layered load refuses the council")
+        .to_string();
+    let host = ResolvedConfig::load(&env, &ConfigRoots::global_only(global.path()))
+        .expect_err("the host load refuses the council")
+        .to_string();
+    (layered, host)
+}
+
+#[test]
+fn a_council_refusal_ignores_a_same_named_workspace_human_crew() {
+    // The council resolves against the global crews alone, so a workspace
+    // human crew named `local` neither explains nor changes the refusal.
+    let (layered, host) = council_refusals(
+        &format!("{CREWS}[acts]\ncouncil = [\"local\"]\n"),
+        "[crews.local]\nkind = \"human\"\n",
+    );
+    assert_eq!(layered, host);
+    assert!(
+        host.contains("acts.council: crew 'local' is not defined in [crews.*]")
+            && host.contains("acts.council reads the global config's crews"),
+        "{host}"
+    );
+}
+
+#[test]
+fn a_council_refusal_names_a_global_human_crew_a_workspace_agent_overlays() {
+    // The global human crew is what the council names, whatever the workspace
+    // declares under the same name, and the refusal keeps the global scope.
+    let (layered, host) = council_refusals(
+        &format!("{CREWS}[crews.local]\nkind = \"human\"\n\n[acts]\ncouncil = [\"local\"]\n"),
+        "[crews.local]\nkind = \"agent\"\nprovider = \"claude\"\nmodel = \"claude-opus-5-5\"\n",
+    );
+    assert_eq!(layered, host);
+    assert!(
+        host.contains("acts.council names crew 'local', which is a human crew")
+            && host.contains("acts.council reads the global config's crews"),
+        "{host}"
+    );
+}
+
+#[test]
+fn a_workspace_default_crew_naming_a_human_crew_keeps_the_workspace_diagnosis() {
+    // Workspace dispatch settings take their human crews from the effective
+    // workspace, so their refusal carries no global-scope note.
+    let (global, workspace) = write_layers(
+        &format!("{CREWS}[acts]\ncouncil = [\"sol\"]\n"),
+        "[workflow]\ndefault_crew = \"dk\"\n\n[crews.dk]\nkind = \"human\"\n",
+    );
+    let error = ResolvedConfig::load(
+        &orbit_common::Env::capture(),
+        &ConfigRoots::new(global.path(), workspace.path()),
+    )
+    .expect_err("a workspace default crew cannot be a human crew")
+    .to_string();
+    assert!(
+        error.contains("configuration names crew 'dk', which is a human crew")
+            && !error.contains("global config"),
+        "{error}"
+    );
+}

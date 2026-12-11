@@ -13,6 +13,10 @@ use super::table::ConfigSnapshot;
 /// Spellings `acts.council_ceiling.network` admits, in widening order.
 pub(super) const COUNCIL_CEILING_NETWORKS: &[&str] = &["none", "https", "any"];
 
+/// Opens a refusal from `acts.council`, so a diagnostic can tell the council's
+/// refusals from the other settings' by their subject.
+pub(crate) const COUNCIL_REFUSAL_PREFIX: &str = "acts.council: ";
+
 /// Admitted `[acts]`: the approval table, its council and the ceiling a
 /// council-approved line runs at, beside the host workspace and the names
 /// a line may ask for.
@@ -101,7 +105,7 @@ impl ConfigSnapshot {
                     } else {
                         ""
                     };
-                    OrbitError::InvalidInput(format!("acts.council: {error}{scope}"))
+                    OrbitError::InvalidInput(format!("{COUNCIL_REFUSAL_PREFIX}{error}{scope}"))
                 })?
                 .name;
             let crew_base = crew_reference_base(&crew);

@@ -16,6 +16,7 @@ use super::config::ResolvedConfig;
 use crate::crew_defaults::builtin_default_crews;
 use crate::crew_pools::reject_unpoolable_crew_name_in_config;
 use crate::raw::RawCrewEntry;
+use crate::registry::COUNCIL_REFUSAL_PREFIX;
 
 /// The crew name the retired system lane used [ORB-15663].
 ///
@@ -296,12 +297,18 @@ pub(crate) fn reject_human_crew_name_collisions(
     }
 }
 
-/// Rewrite an admission refusal that failed because a pool, default or review
-/// crew named a human crew, which the agent registry does not hold, into the
-/// human-crew refusal. Any other error passes through unchanged.
+/// Rewrite an admission refusal that failed because a pool, default, review or
+/// council crew named a human crew, which the agent registry does not hold,
+/// into the human-crew refusal. Any other error passes through unchanged.
+///
+/// `acts_human_crews` is the global file's human crews, which the council
+/// alone resolves against (a layered load), so a council refusal is explained
+/// by them and keeps its trailing global-scope note. Every other refusal is
+/// explained by `human_crews`, the effective workspace context.
 pub(crate) fn explain_human_crew_reference(
     error: OrbitError,
     human_crews: &BTreeMap<String, HumanCrew>,
+    acts_human_crews: Option<&BTreeMap<String, HumanCrew>>,
 ) -> OrbitError {
     let message = match &error {
         OrbitError::InvalidInput(message) | OrbitError::InvalidInputDiagnostic { message, .. } => {
@@ -309,16 +316,23 @@ pub(crate) fn explain_human_crew_reference(
         }
         _ => return error,
     };
+    let human_crews = match acts_human_crews {
+        Some(global) if message.starts_with(COUNCIL_REFUSAL_PREFIX) => global,
+        _ => human_crews,
+    };
     for name in human_crews.keys() {
         let undefined = format!("crew '{name}' is not defined in [crews.*]");
-        if let Some((subject, _)) = message.split_once(&undefined) {
+        if let Some((subject, scope)) = message.split_once(&undefined) {
             let subject = subject.trim_end_matches([':', ' ']);
             let subject = if subject.is_empty() {
                 "configuration"
             } else {
                 subject
             };
-            return OrbitError::InvalidInput(human_crew_refusal(subject, name));
+            return OrbitError::InvalidInput(format!(
+                "{}{scope}",
+                human_crew_refusal(subject, name)
+            ));
         }
     }
     error
