@@ -243,7 +243,31 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
     assert!(fleet.hosts_bytes().is_none(), "and writes nothing");
     let listing = ok(dashboard.get("/api/hosts?probe=false"));
     assert_eq!(listing["host_edit"]["authorized"], true, "{listing}");
-    assert!(host_edit_rows(&fleet).is_empty());
+    let denied_rows = host_edit_rows(&fleet);
+    assert_eq!(
+        denied_rows.len(),
+        3,
+        "each denied edit records a dashboard.operations row: {denied_rows:?}"
+    );
+    for (row, (operation, target)) in
+        denied_rows
+            .iter()
+            .zip([("add", "unread"), ("rename", "alpha"), ("remove", "alpha")])
+    {
+        assert_eq!(row["command"], "dashboard.operations", "{row}");
+        assert_eq!(row["status"], "denied", "{row}");
+        assert_eq!(row["target_id"], target, "{row}");
+        assert!(
+            row["error_message"]
+                .as_str()
+                .is_some_and(|message| !message.is_empty()),
+            "{row}"
+        );
+        let arguments: Value =
+            serde_json::from_str(row["arguments_json"].as_str().unwrap()).unwrap();
+        assert_eq!(arguments["operation"], operation, "{row}");
+    }
+    let denied_count = denied_rows.len();
 
     // The ssh value is an SSH destination and nothing else, refused before
     // any process starts; the body takes no command or extra fields.
@@ -263,8 +287,16 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
         );
     }
     let edit_rows = host_edit_rows(&fleet);
-    assert_eq!(edit_rows.len(), 7, "each invalid SSH edit is audited");
-    assert!(edit_rows.iter().all(|row| row["status"] == "failure"));
+    assert_eq!(
+        edit_rows.len() - denied_count,
+        7,
+        "each invalid SSH edit is audited"
+    );
+    assert!(
+        edit_rows[denied_count..]
+            .iter()
+            .all(|row| row["status"] == "failure")
+    );
     for body in [
         json!({ "ssh": "alpha", "command": "orbit mcp serve" }),
         json!({ "ssh": "alpha", "options": ["-oProxyCommand=evil"] }),
@@ -462,7 +494,8 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
 
     // Every edit that reached the host file left one row, oldest first: its
     // operation, the host, how it ended and the dashboard session.
-    let rows = host_edit_rows(&fleet);
+    let all_rows = host_edit_rows(&fleet);
+    let rows = &all_rows[denied_count..];
     let row = |operation: &str, target: &str, force: Option<bool>| -> &Value {
         let matching: Vec<_> = rows
             .iter()
@@ -507,7 +540,7 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
     refused_with(row("remove", "local-box", None), "host_is_local");
     let session = rows[0]["session_id"].as_str().expect("session");
     assert!(session.starts_with("web-operator"), "{session}");
-    for row in &rows {
+    for row in rows {
         assert_eq!(row["command"], "dashboard.operations", "{row}");
         assert_eq!(row["session_id"], session, "one dashboard session: {row}");
         assert_ne!(

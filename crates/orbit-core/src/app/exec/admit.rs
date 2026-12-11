@@ -89,8 +89,16 @@ pub(super) fn early_operation(session: Session, operation: &Operation) -> Result
         })
 }
 
-fn session_requires(session: Session, governed: &'static GovernedOperation) -> Result<(), Error> {
+/// Authorize `session` against `governed` and return the typed denial on refusal.
+pub(crate) fn authorize_session(
+    session: Session,
+    governed: &'static GovernedOperation,
+) -> Result<(), AuthorizationDenial> {
     authorize(governed, &session.capabilities())
+}
+
+fn session_requires(session: Session, governed: &'static GovernedOperation) -> Result<(), Error> {
+    authorize_session(session, governed)
         .map_err(|denial| OrbitError::AuthorizationDenied(Box::new(denial)))
 }
 

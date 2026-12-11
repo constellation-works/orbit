@@ -99,6 +99,55 @@ fn host_edits_are_denied_before_an_incomplete_body_is_read() {
                     read_response_without_finishing_request_body(&server.origin, method, path);
                 assert_eq!(response["code"], "authorization_denied", "{method} {path}");
             }
+
+            let delete_response = server
+                .request("DELETE", "/api/hosts/alpha")
+                .header("origin", &server.origin)
+                .send()
+                .unwrap();
+            assert_eq!(delete_response.status().as_u16(), 403);
+            let delete_body: Value = delete_response.json().unwrap();
+            assert_eq!(delete_body["code"], "authorization_denied");
+
+            let audit_path = orbit_config::resolved_audit_db_path(
+                &orbit_common::Env::capture(),
+                &orbit_config::ConfigRoots::global_only(&fixture.global),
+            )
+            .unwrap();
+            let audit = orbit_core::test_support::fixture_store::Store::open_read_only(&audit_path)
+                .unwrap();
+            let mut rows = audit
+                .read()
+                .unwrap()
+                .audit_event()
+                .list(&orbit_core::test_support::fixture_store::AuditEventFilter {
+                    target_type: Some("host.edit".into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            rows.reverse();
+            assert_eq!(rows.len(), 3, "{rows:?}");
+            for (row, (expected_op, expected_target)) in
+                rows.iter()
+                    .zip([("add", "unread"), ("rename", "alpha"), ("remove", "alpha")])
+            {
+                assert_eq!(row.command, "dashboard.operations", "{row:?}");
+                assert_eq!(
+                    row.status,
+                    orbit_types::telemetry::AuditEventStatus::Denied,
+                    "{row:?}"
+                );
+                assert_eq!(row.target_id.as_deref(), Some(expected_target), "{row:?}");
+                assert!(
+                    row.error_message
+                        .as_deref()
+                        .is_some_and(|message| !message.is_empty()),
+                    "{row:?}"
+                );
+                let arguments: Value =
+                    serde_json::from_str(row.arguments_json.as_deref().unwrap()).unwrap();
+                assert_eq!(arguments["operation"], expected_op, "{row:?}");
+            }
         },
     );
 }

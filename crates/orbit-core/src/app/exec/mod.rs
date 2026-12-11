@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::{Core, Error};
 
 pub use admit::dashboard_authorize;
-pub(crate) use admit::require;
+pub(crate) use admit::{authorize_session, require};
 pub use audit::record_audit_event;
 pub(in crate::app) use audit::{
     AuditGuard, DeferredAudit, StreamAudit, enter_deferral, take_deferred,
