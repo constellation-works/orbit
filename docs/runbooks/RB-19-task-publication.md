@@ -236,7 +236,7 @@ Success has all of these properties:
 - `state` is `current`;
 - local and remote generation numbers match;
 - local and remote commit IDs match; and
-- `incomplete_attachments` matches the selected attachment policy (`true` after `omit`).
+- `incomplete_attachments` is `true` only when at least one attachment was actually omitted from the published snapshot (the snapshot's `omitted_attachments` list is non-empty). It is `false` under `--attachments include`, and under `--attachments omit` when the exported tasks had no attachments — `false` there is healthy, not a policy mismatch.
 
 The first publish creates generation 1 and the configured branch when that branch is absent. That holds even in a repository that already holds other workspaces' publication branches, whose tips it never reads or moves. Branch creation is a compare-and-swap that fails if the branch appears first.
 
