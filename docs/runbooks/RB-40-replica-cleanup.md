@@ -77,14 +77,14 @@ orbit clock status
 
 ### How worktree GC routes tasks
 
-GC reads historical tasks carrying this machine's prefix from the local store. It asks the owner only for the owner's prefix, through the run's claim route or the replica's registered workspace. Existing admissions identify the owner's prefix. Before any pull, GC uses a single foreign prefix in this workspace's stored task IDs; multiple foreign prefixes without admissions are ambiguous.
+An owner checkout reads task state from its local store. On a replica, GC reads this machine's prefix from the local store. It looks up the owner's prefix through the run's claim route or this replica's registered workspace on the owner. A different prefix registered to another host is looked up there by global task ID; it does not go through the owner's workspace route. A prefix no registered host claims cannot be routed, so GC makes no remote call for it. Existing claim admissions identify the owner even when task mirrors contain other foreign prefixes; without an admission, a single foreign prefix can identify the owner, while multiple foreign prefixes are ambiguous.
 
 | Result | Meaning |
 |---|---|
-| `skipped:task_prefix_unroutable` | Another or ambiguous prefix stays without an owner call. |
+| `skipped:task_prefix_unroutable` | No registered host claims the task's prefix, so GC cannot choose a host and makes no remote call. |
 | `skipped:task_unresolved` | The task is missing. |
-| `skipped:owner_unreachable` | The worktree's owner is unreachable. |
-| `skipped:no_owner_route` | The worktree's owner is unrouted. |
+| `skipped:owner_unreachable` | The task's authoritative host is unreachable. |
+| `skipped:no_owner_route` | The matching owner or host is known, but this checkout cannot resolve a route to ask it. |
 
 The last two appear in the run's `reap` output. GC reclaims a worktree only when its claim was accepted and settled, or every task it serves is `done`, `rejected` or `archived` in its authoritative store.
 
