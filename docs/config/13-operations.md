@@ -193,7 +193,7 @@ The table says who may approve an act while the operator is away. With `machine_
 
 - `shadow` keeps every act yours. A council's ballots are only recorded beside your answer, so you can compare them before turning machine approval `on`.
 - `on` lets the council release an act at its kind's value.
-- `machine_approval` set to `shadow` or `on` with an empty `acts.council` fails the load, naming both keys. Each council entry must name a crew the global config defines; an unknown crew or one listed twice also fails the load. Set `acts.council` before `acts.machine_approval`.
+- `machine_approval` set to `shadow` or `on` with an empty `acts.council` fails the load, naming both keys. Each council entry must name a crew the global config defines, at the definition the global config gives it (a workspace overlay of that crew does not change it); a crew only a workspace file defines, an unknown crew or one listed twice also fails the load, naming `acts.council` and the crew. Set `acts.council` before `acts.machine_approval`.
 - `orbit decision show <id>` prints each act's `approval` line: who may approve it now and why. A host whose `[acts]` table cannot be read shows `operator`.
 - The council itself is not built yet: under any value, only your press approves an act.
 

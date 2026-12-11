@@ -83,12 +83,24 @@ impl ConfigSnapshot {
     }
 
     /// Resolve each council crew to its canonical name, and refuse a
-    /// machine approval with nobody to approve.
-    pub(super) fn admit_acts(&mut self, crews: &BTreeMap<String, Crew>) -> Result<(), OrbitError> {
+    /// machine approval with nobody to approve. `global_only` says `crews`
+    /// are the global file's alone, which the refusal then names.
+    pub(super) fn admit_acts(
+        &mut self,
+        crews: &BTreeMap<String, Crew>,
+        global_only: bool,
+    ) -> Result<(), OrbitError> {
         let mut admitted: Vec<String> = Vec::with_capacity(self.acts_council.len());
         for crew_ref in &self.acts_council {
             let crew = resolve_crew(crew_ref, crews)
-                .map_err(|error| OrbitError::InvalidInput(format!("acts.council: {error}")))?
+                .map_err(|error| {
+                    let scope = if global_only {
+                        "; acts.council reads the global config's crews, never a workspace's"
+                    } else {
+                        ""
+                    };
+                    OrbitError::InvalidInput(format!("acts.council: {error}{scope}"))
+                })?
                 .name;
             if admitted.contains(&crew) {
                 return Err(OrbitError::InvalidInput(format!(

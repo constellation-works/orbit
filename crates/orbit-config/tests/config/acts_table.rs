@@ -11,6 +11,8 @@ use tempfile::tempdir;
 const CREWS: &str = "[crews.sol]\nmodel = \"gpt-5.5\"\nprovider = \"codex\"\n\n\
                      [crews.opus]\nprovider = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n";
 
+const WORKSPACE_CREW: &str = "[crews.local]\nprovider = \"claude\"\nmodel = \"claude-opus-5-5\"\n";
+
 fn load_global(text: &str) -> Result<ResolvedConfig, orbit_common::OrbitError> {
     let global = tempdir().expect("global tempdir");
     fs::write(global.path().join("config.toml"), text).expect("write global config");
@@ -150,4 +152,54 @@ fn an_acts_table_in_a_workspace_file_fails_the_load() {
             "{section}: {error}"
         );
     }
+}
+
+fn write_layers(global: &str, workspace: &str) -> (tempfile::TempDir, tempfile::TempDir) {
+    let global_dir = tempdir().expect("global tempdir");
+    let workspace_dir = tempdir().expect("workspace tempdir");
+    fs::write(global_dir.path().join("config.toml"), global).expect("write global config");
+    fs::write(workspace_dir.path().join("config.toml"), workspace).expect("write workspace config");
+    (global_dir, workspace_dir)
+}
+
+#[test]
+fn a_council_crew_only_the_workspace_defines_fails_the_layered_and_host_loads() {
+    let (global, workspace) = write_layers(
+        &format!("{CREWS}[acts]\ncouncil = [\"local\"]\n"),
+        WORKSPACE_CREW,
+    );
+    let env = orbit_common::Env::capture();
+    let layered = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+        .expect_err("a workspace-only crew cannot seat the council")
+        .to_string();
+    let host = ResolvedConfig::load(&env, &ConfigRoots::global_only(global.path()))
+        .expect_err("the host's global-only load refuses the same council")
+        .to_string();
+    for error in [&layered, &host] {
+        assert!(
+            error.contains("acts.council") && error.contains("'local'"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_council_resolves_against_the_global_crew_a_workspace_overlays() {
+    // `fast` takes `xhigh` on grok-4.7 but not on the workspace's grok-4.5.
+    let (global, workspace) = write_layers(
+        "[workflow]\ndefault_crew = \"sol\"\n\n[crews.fast]\nprovider = \"grok\"\nmodel = \"grok-4.7\"\n\n\
+         [crews.sol]\nmodel = \"gpt-5.5\"\nprovider = \"codex\"\n\n\
+         [acts]\ncouncil = [\"fast@xhigh\"]\n",
+        "[crews.fast]\nmodel = \"grok-4.5\"\n",
+    );
+    let env = orbit_common::Env::capture();
+    let layered = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+        .expect("the council follows the global crew, not the overlay");
+    assert_eq!(layered.snapshot.acts().council, ["fast@xhigh"]);
+    let host = ResolvedConfig::load(&env, &ConfigRoots::global_only(global.path()))
+        .expect("the host load admits the same council");
+    assert_eq!(
+        host.snapshot.acts().council,
+        layered.snapshot.acts().council
+    );
 }

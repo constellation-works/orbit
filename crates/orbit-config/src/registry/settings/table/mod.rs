@@ -133,12 +133,13 @@ macro_rules! define_config_settings {
                 config_path: &Path,
                 crews: &BTreeMap<String, Crew>,
                 env_default: Option<&str>,
-                options: AdmissionOptions,
+                options: AdmissionOptions<'_>,
             ) -> Result<Self, OrbitError> {
                 let AdmissionOptions {
                     require_default_crew,
                     auto_memory_threshold,
                     scope,
+                    acts_crews,
                 } = options;
                 $(let $field: $resolved = {
                     let raw_value: Option<$raw> = $crate::config_document::read_typed_config_value(document, $key, config_path)?;
@@ -148,7 +149,13 @@ macro_rules! define_config_settings {
                     execution_env_inherit: false,
                     $($field,)+
                 };
-                snapshot.finish_admission(crews, env_default, require_default_crew, scope)?;
+                snapshot.finish_admission(
+                    crews,
+                    env_default,
+                    require_default_crew,
+                    scope,
+                    acts_crews,
+                )?;
                 let memory_high = match auto_memory_threshold {
                     AutoConcurrencyMemoryThreshold::EffectiveLayer =>
                         Some(snapshot.workflow_resource_throttle_memory_high_percent),
@@ -182,7 +189,7 @@ macro_rules! define_config_settings {
                     },)+
                     _ => return Ok(None),
                 }
-                snapshot.finish_admission(crews, None, false, AdmissionScope::Layered)?;
+                snapshot.finish_admission(crews, None, false, AdmissionScope::Layered, None)?;
                 Ok(snapshot.value_for(key))
             }
 
