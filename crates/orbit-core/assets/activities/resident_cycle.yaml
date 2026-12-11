@@ -4,7 +4,8 @@ metadata:
   name: resident_cycle
 spec:
   type: agent_loop
-  # Read-only managed worktree of the workspace HEAD, created by
+  # Read-only managed worktree of the workspace integration base
+  # (`refs/remotes/origin/<branch>`, else `refs/heads/<branch>`), created by
   # `resident_observe`. `resident_finalize` removes it when Git accepts;
   # a locked or otherwise refused registered worktree, and any directory
   # this run cannot prove it created, stays in place and the refusal is

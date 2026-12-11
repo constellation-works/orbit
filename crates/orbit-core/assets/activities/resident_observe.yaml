@@ -42,6 +42,12 @@ spec:
         type: string
       conversation_ref:
         type: [string, "null"]
+      worktree_sha:
+        type: [string, "null"]
+        description: >
+          The commit the cycle's managed worktree holds (the workspace
+          integration base), or null when observe could not create or resume
+          it; see `worktree_error`. Absent when no cycle launches.
       worktree_error:
         type: string
         description: >
