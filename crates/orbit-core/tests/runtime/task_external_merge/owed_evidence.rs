@@ -35,7 +35,8 @@ crate::scenario_table!(
     an_unverified_merge_records_no_criterion_beside_a_manual_one,
     land_binds_settlement_and_check_evidence_to_the_merged_pr_head,
     land_holds_when_merged_pr_identity_disagrees_with_checked_head,
-    a_retry_settles_a_native_merge_whose_first_settlement_read_failed
+    a_retry_settles_a_native_merge_whose_first_settlement_read_failed,
+    inconclusive_required_checks_do_not_prove_a_native_merge
 );
 
 fn land_requires_exact_head_coverage_for_each_bubblewrap_criterion() {
@@ -874,5 +875,44 @@ fn a_retry_settles_a_native_merge_whose_first_settlement_read_failed() {
         land_err(&fx, &task, &case);
         assert_eq!(forge.merges().len(), 1, "{case}: one merge");
         assert_eq!(met_entries(&fx, &task).len(), 1, "{case}: recorded once");
+    }
+}
+
+fn inconclusive_required_checks_do_not_prove_a_native_merge() {
+    for retry in [false, true] {
+        let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+        fx.report_unmet_criteria(
+            &task,
+            &json!({"run_id": "jrun-impl", "criteria": [
+                {"criterion": 1, "status": "partial", "reason": "owed", "owed_to": "merged"},
+                {"criterion": 2, "status": "partial", "reason": "owed",
+                 "owed_to": "required_checks"},
+            ]})
+            .to_string(),
+        );
+        // A skipped or neutral latest run passes branch protection, but does
+        // not prove a successful run, regardless of earlier check history.
+        forge
+            .0
+            .lock()
+            .unwrap()
+            .inconclusive_checks
+            .push("Test".into());
+        if retry {
+            forge.fail_merged_reads(1);
+        }
+        let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            .expect("the branch-protection-passing merge succeeds");
+        assert_eq!(landed.status, TaskStatus::Review);
+        assert!(landed.settlement_pending.is_some());
+        if retry {
+            assert!(met_entries(&fx, &task).is_empty());
+            let error = fx.settle_err(&task, "checks remain unproven after retry");
+            assert!(error.contains("criterion 2 partial"), "{error}");
+        }
+        assert_met_criterion_one(&fx, &task, "pull request", "inconclusive checks");
+        fx.assert_status(&task, TaskStatus::Review, "checks remain unproven");
+        assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
     }
 }
