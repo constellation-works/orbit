@@ -158,7 +158,9 @@ When a plan adds a required method to, or changes a required method signature on
 - `crates/orbit-core/src/adapter/engine_host/runtime_host/host/<trait>.rs` (`impl <Trait> for EngineHost`)
 - `crates/orbit-engine/src/test_support/host/<trait>.rs` (`__orbit_test_host_<trait>` defaults via `test_support::impl_test_host!`)
 
-The environment triple covers `HostEnvironment` and its `RuntimeHostRunSettings` supertrait in the same `environment.rs` files (`__orbit_test_host_environment` plus `__orbit_test_host_run_settings`).
+The environment triple covers `HostEnvironment` and its `RuntimeHostRunSettings` supertrait. `HostEnvironment` is defined in `crates/orbit-engine/src/context/hosts/runtime_host/environment.rs`, but `RuntimeHostRunSettings` is defined in the facade `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`: a plan that changes its required method declares `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs` as the definition file, plus the `EngineHost` impl and the `__orbit_test_host_run_settings` default in the two environment files (`crates/orbit-core/src/adapter/engine_host/runtime_host/host/environment.rs` and `crates/orbit-engine/src/test_support/host/environment.rs`).
+
+`RuntimeHostProcessEnvironment`, the sixth `RuntimeHost` supertrait, is outside the triple rule. It is defined in `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`, implemented for `EngineHost` in `crates/orbit-core/src/adapter/engine_host/runtime_host/host/mod.rs`, and defaulted by its arm of `impl_test_host!` in `crates/orbit-engine/src/test_support/host/mod.rs`. A change to its required method declares those three facade files up front.
 
 No companion comes from these alone:
 
