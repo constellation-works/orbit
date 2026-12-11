@@ -44,6 +44,8 @@ printed as file:line: rule: message, and any breach exits 1.
   inherent impls, then impls of standard-library traits, then impls of any
   other trait, with no other item between the type and any of them. Read per
   scope (the file, or an inline `mod`), for the impls of the type's bare name.
+  A name defined more than once in a scope (`cfg` variants) has each definition's own run,
+  and an impl needs to follow one of them.
   An impl whose self type this scope does not define (`u32`, or a path such
   as `cw_base::Error`) belongs to the types of the scope that its trait's
   generics name (`impl From<Title> for String` belongs to `Title`), and to
@@ -1457,6 +1459,7 @@ def owners(item, defined):
 def check_adjacency(path, lines, items, report):
     """R21 over one scope's items."""
     defined = {item.name for item in items if item.kind in ("struct", "enum", "union")}
+    covered = {}  # a type's name -> the impls that directly follow one of its definitions
     for position, item in enumerate(items):
         if item.kind not in ("struct", "enum", "union") or item.name is None:
             continue
@@ -1465,6 +1468,7 @@ def check_adjacency(path, lines, items, report):
             if follower.kind != "impl" or item.name not in owners(follower, defined):
                 break
             run.append(follower)
+        covered.setdefault(item.name, []).extend(run)
         previous = 0
         for follower in run:
             trait, _ = impl_target(follower.header)
@@ -1474,10 +1478,11 @@ def check_adjacency(path, lines, items, report):
                        f"impls of `{item.name}`: inherent, then standard-library traits, "
                        "then the project's")
             previous = max(previous, rank)
+    for name in covered:
         for other in items:
-            if other.kind == "impl" and other not in run and item.name in owners(other, defined):
+            if other.kind == "impl" and other not in covered[name] and name in owners(other, defined):
                 report(path, other.head_row + 1, "R21",
-                       f"this impl of `{item.name}` does not directly follow the type "
+                       f"this impl of `{name}` does not directly follow the type "
                        "and its other impls")
 
 

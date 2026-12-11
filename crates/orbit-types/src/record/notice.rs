@@ -265,38 +265,6 @@ pub struct Notice {
     pub status: EffectiveStatus,
 }
 
-/// The fields that place a notice in a listing. Its `Ord` is the notice
-/// list order every surface uses: known kind (warn, incident, maintenance, info),
-/// then the newest readable `updated_at` first, then id. Missing or unknown
-/// kinds and unreadable timestamps stay explicit for federated wire values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NoticeListOrderKey<'a> {
-    /// Known kind; an unknown kind sorts after the known variants.
-    pub kind: Option<NoticeKind>,
-    /// Readable update time; an unreadable time sorts after readable times.
-    pub updated_at: Option<DateTime<Utc>>,
-    pub id: &'a str,
-}
-
-impl Ord for NoticeListOrderKey<'_> {
-    fn cmp(&self, other: &Self) -> Ordering {
-        match (self.kind, other.kind) {
-            (Some(left), Some(right)) => left.cmp(&right),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => Ordering::Equal,
-        }
-        .then_with(|| other.updated_at.cmp(&self.updated_at))
-        .then_with(|| self.id.cmp(other.id))
-    }
-}
-
-impl PartialOrd for NoticeListOrderKey<'_> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
 impl Notice {
     /// Whether this is a resident mandate's status line: the one info
     /// notice each cycle replaces. Status lines are shown with their
@@ -353,6 +321,38 @@ impl Notice {
         } else {
             EffectiveStatus::Open
         };
+    }
+}
+
+/// The fields that place a notice in a listing. Its `Ord` is the notice
+/// list order every surface uses: known kind (warn, incident, maintenance, info),
+/// then the newest readable `updated_at` first, then id. Missing or unknown
+/// kinds and unreadable timestamps stay explicit for federated wire values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoticeListOrderKey<'a> {
+    /// Known kind; an unknown kind sorts after the known variants.
+    pub kind: Option<NoticeKind>,
+    /// Readable update time; an unreadable time sorts after readable times.
+    pub updated_at: Option<DateTime<Utc>>,
+    pub id: &'a str,
+}
+
+impl Ord for NoticeListOrderKey<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self.kind, other.kind) {
+            (Some(left), Some(right)) => left.cmp(&right),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
+        .then_with(|| other.updated_at.cmp(&self.updated_at))
+        .then_with(|| self.id.cmp(other.id))
+    }
+}
+
+impl PartialOrd for NoticeListOrderKey<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
 }
 

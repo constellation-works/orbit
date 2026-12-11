@@ -458,7 +458,8 @@ No R19 breach exists. A change that adds one of these findings fails the gate, i
 | R18 | `missing_docs` at warn in both workspaces | presence only, and 142 files in 15 crates carry `allow(missing_docs)`; the content is review |
 | R19 | the wrapper | none |
 | R20, R23 | Clippy `arbitrary_source_item_ordering` and `inconsistent_struct_constructor`, plus the baseline in `check-rust-source-order.py` ([ORB-28969]) | coverage gaps tracked by [ORB-29039] |
-| R21, R22 | the wrapper | 605 and 1,886 breaches |
+| R21 | the wrapper, whole tree | none |
+| R22 | the wrapper | 1,886 breaches |
 | R26 | the wrapper, whole tree | none |
 | R27 | the wrapper, whole tree | none |
 | R6–R10, R17, R24, R25 | review only | none |
@@ -544,6 +545,17 @@ At `06e83cf6e` the whole-tree count (`python3 scripts/rust-style/check-source-st
 **Code anchors:** `scripts/rust-style/fix-super-super.py`, `scripts/rust-style/check-source-style-diff.py`, `canon.toml`, `scripts/rust-style/test-check-source-style-diff.py`
 
 [ORB-34249] introduced `scripts/rust-style/fix-super-super.py` and retired R26 across 13 crates (289 files, reducing whole-tree findings from 1,687 in 548 files at `1179d31c2` to 745 in 259 files). At `e534f7e0a2cb`, the remaining whole-tree count (`python3 scripts/rust-style/check-source-style.py style`, R26 lines) was 731 findings in 256 files (`orbit-core` 529, `orbit-store` 86, `orbit-runtime` 59, `orbit-web` 57). Running `fix-super-super.py` across those four crates rewrote 728 paths in 256 files (leaving 0), followed by `check-source-style.py --fix` (149 files) and `cargo fmt --all`; two lines pushed past 100 characters (`dispatch.rs` and `apply_task.rs`) were shortened by importing the module, and two `impl TaskCoordination` blocks in `orbit-store` (`inspect.rs`, `releases.rs`) whose `pub(in super::super)` signatures changed to `pub(in crate::claim)` were reordered to satisfy R22 without changing behaviour. No file was left out for in-flight work. The after count is 0. The wrapper lists R26 in `WHOLE_TREE_RULES`, a whole-tree regression test covers it, and the `STD-12@4 §R26` deviation is removed from `canon.toml`.
+
+## R21 is retired on the whole tree
+
+**Recorded:** 2026-12-10 · [ORB-34250]
+**Code anchors:** `scripts/rust-style/fix-impl-order.py`, `scripts/rust-style/check-source-style.py`, `scripts/rust-style/check-source-style-diff.py`, `canon.toml`
+
+At `2e8a29870` the whole-tree count (`python3 scripts/rust-style/check-source-style.py style`, R21 only) was 396 findings in 246 files; after the change it is 0. The fixer is `scripts/rust-style/fix-impl-order.py`, kept in the repository with a self-test: in each scope (a file or an inline `mod`) it moves each impl, with its doc comments and attributes and changing nothing inside it, to follow its type in the checker's order (inherent, then standard-library traits, then the rest), and it refuses to write a file whose non-blank lines would change. `cargo fmt --all` then changed nothing. The module-order guard (R20) names a finding by the item and the nearest earlier function, so an impl that moved away from its old neighbour would read as a new finding; the fixer therefore also moves a type group (the type and its impls) above the run of functions and types that stood before it, and a `const` that stood right after a moved impl above the scope's first type or function. Both moves are whole items within one scope, and the guard reports no new finding. `cargo check --workspace --all-targets` and `cargo check --all-targets` in `desktop/` pass, so no name resolved differently.
+
+No file was left out for in-flight work, and no impl was left for macro scope: the fixer pins an impl that uses a `macro_rules!` macro defined above it, and none did.
+
+Five of the 396 findings were unsatisfiable: a type written twice under opposite `cfg`s (`OrphanWatchdog`, `OwnedWorkers`) always had one definition's impls "not directly following" the other. The checker now gives each definition of a name its own run and asks only that an impl follow one of them, so the count at the base is 391 in 245 files. The checker's sha256 pin in the wrapper moved with that edit, and the wrapper's tests cover the case. The wrapper lists R21 in its whole-tree set, and the `STD-12@4 §R21` deviation is removed from `canon.toml`.
 
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 

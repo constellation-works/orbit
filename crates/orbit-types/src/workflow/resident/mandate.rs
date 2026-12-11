@@ -141,6 +141,16 @@ pub struct ResidentCadence {
     pub sweep_minutes: Option<u32>,
 }
 
+impl From<ResidentCadenceInput> for ResidentCadence {
+    fn from(input: ResidentCadenceInput) -> Self {
+        Self {
+            floor_minutes: input.floor_minutes.unwrap_or(input.heartbeat_minutes),
+            heartbeat_minutes: input.heartbeat_minutes,
+            sweep_minutes: input.sweep_minutes,
+        }
+    }
+}
+
 /// The cadence as a mandate document may write it: `floor_minutes` is
 /// optional and defaults to `heartbeat_minutes`.
 #[derive(Deserialize)]
@@ -151,16 +161,6 @@ struct ResidentCadenceInput {
     heartbeat_minutes: u32,
     #[serde(default)]
     sweep_minutes: Option<u32>,
-}
-
-impl From<ResidentCadenceInput> for ResidentCadence {
-    fn from(input: ResidentCadenceInput) -> Self {
-        Self {
-            floor_minutes: input.floor_minutes.unwrap_or(input.heartbeat_minutes),
-            heartbeat_minutes: input.heartbeat_minutes,
-            sweep_minutes: input.sweep_minutes,
-        }
-    }
 }
 
 /// Whether a resident resumes a provider conversation between cycles.

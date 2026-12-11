@@ -78,18 +78,6 @@ pub struct CompatibilityIdentity {
     pub feature_floors: BTreeMap<String, FeatureFloor>,
 }
 
-/// The newest migration of one feature schema ledger that an older binary
-/// can neither keep reading nor keep writing through.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FeatureFloor {
-    /// That migration's version (0 when every migration keeps older
-    /// binaries working).
-    pub version: u32,
-    /// That migration's name, so a refusal can name it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-}
-
 impl CompatibilityIdentity {
     /// One feature ledger as the generic ledger rules see it. A feature this
     /// binary lacks is at version 0; an undeclared floor is the version itself.
@@ -130,6 +118,18 @@ impl fmt::Display for CompatibilityIdentity {
         }
         Ok(())
     }
+}
+
+/// The newest migration of one feature schema ledger that an older binary
+/// can neither keep reading nor keep writing through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeatureFloor {
+    /// That migration's version (0 when every migration keeps older
+    /// binaries working).
+    pub version: u32,
+    /// That migration's name, so a refusal can name it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// Whether a participant writes Orbit state.

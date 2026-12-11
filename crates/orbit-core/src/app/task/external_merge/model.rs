@@ -138,20 +138,6 @@ pub struct ExternalMergeSettlement {
     pub merge_commit: String,
 }
 
-/// Which existing settlement-row contract a surface serves.
-///
-/// The CLI row carries the five settlement fields; the HTTP row carries those
-/// five plus `status: "done"`. Each surface keeps its own envelope (the CLI
-/// always serves `{settled: [...]}`, HTTP serves a bare row for one task);
-/// the profile only selects the row shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExternalMergeSettlementProfile {
-    /// `orbit task settle-merged`: the five settlement fields, no `status`.
-    Cli,
-    /// Dashboard HTTP row: the five fields plus `status`.
-    Http,
-}
-
 impl ExternalMergeSettlement {
     /// The shared settlement-row projection every surface serves.
     ///
@@ -178,4 +164,18 @@ impl ExternalMergeSettlement {
             }),
         }
     }
+}
+
+/// Which existing settlement-row contract a surface serves.
+///
+/// The CLI row carries the five settlement fields; the HTTP row carries those
+/// five plus `status: "done"`. Each surface keeps its own envelope (the CLI
+/// always serves `{settled: [...]}`, HTTP serves a bare row for one task);
+/// the profile only selects the row shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalMergeSettlementProfile {
+    /// `orbit task settle-merged`: the five settlement fields, no `status`.
+    Cli,
+    /// Dashboard HTTP row: the five fields plus `status`.
+    Http,
 }

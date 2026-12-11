@@ -122,15 +122,6 @@ impl SupervisedChild {
     }
 }
 
-impl Drop for SupervisedChild {
-    fn drop(&mut self) {
-        self.process.kill_and_reap();
-        // Release the slot before dropping the signal guard: its last drop
-        // can re-raise a pending signal and terminate the supervisor itself.
-        self.mark_reaped();
-    }
-}
-
 impl SupervisedChild {
     /// Supervise the child until it exits or the supervisor stops it, drain
     /// its pipes within the drain budget, and report what happened.
@@ -493,6 +484,15 @@ impl SupervisedChild {
             stopped_descendants,
             drain_stopped,
         })
+    }
+}
+
+impl Drop for SupervisedChild {
+    fn drop(&mut self) {
+        self.process.kill_and_reap();
+        // Release the slot before dropping the signal guard: its last drop
+        // can re-raise a pending signal and terminate the supervisor itself.
+        self.mark_reaped();
     }
 }
 

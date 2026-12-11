@@ -19,8 +19,6 @@ pub(crate) struct GrokRuntime {
     required_env_vars: &'static [&'static str],
 }
 
-pub(crate) struct GrokFactory;
-
 impl GrokRuntime {
     pub(crate) fn new(
         command: String,
@@ -35,6 +33,23 @@ impl GrokRuntime {
         }
     }
 }
+
+impl AgentRuntime for GrokRuntime {
+    fn invoke(&self, req: AgentRequest) -> Result<AgentInvocationSpec, OrbitError> {
+        Ok(crate::providers::build_invocation_spec(
+            self.required_env_vars,
+            self.command.clone(),
+            self.cli.args(),
+            self.cli.stdin(&req.envelope_json),
+        ))
+    }
+
+    fn model_name(&self) -> Option<&str> {
+        self.cli.model_name()
+    }
+}
+
+pub(crate) struct GrokFactory;
 
 impl AgentRuntimeFactory for GrokFactory {
     fn key(&self) -> &'static str {
@@ -65,20 +80,5 @@ impl AgentRuntimeFactory for GrokFactory {
                 cfg.provider_key
             ))),
         }
-    }
-}
-
-impl AgentRuntime for GrokRuntime {
-    fn invoke(&self, req: AgentRequest) -> Result<AgentInvocationSpec, OrbitError> {
-        Ok(crate::providers::build_invocation_spec(
-            self.required_env_vars,
-            self.command.clone(),
-            self.cli.args(),
-            self.cli.stdin(&req.envelope_json),
-        ))
-    }
-
-    fn model_name(&self) -> Option<&str> {
-        self.cli.model_name()
     }
 }

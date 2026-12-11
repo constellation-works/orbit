@@ -29,32 +29,6 @@ pub enum MemoryLimit {
     Infinity,
 }
 
-/// The size suffixes systemd accepts on a memory limit (powers of 1024).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemoryUnit {
-    /// Kibibytes (`K`).
-    K,
-    /// Mebibytes (`M`).
-    M,
-    /// Gibibytes (`G`).
-    G,
-    /// Tebibytes (`T`).
-    T,
-}
-
-impl MemoryUnit {
-    const ALL: [Self; 4] = [Self::K, Self::M, Self::G, Self::T];
-
-    fn suffix(self) -> char {
-        match self {
-            Self::K => 'K',
-            Self::M => 'M',
-            Self::G => 'G',
-            Self::T => 'T',
-        }
-    }
-}
-
 impl MemoryLimit {
     /// Parse `infinity`, `<n>%` (1..=100), or a positive integer with an
     /// optional `K`/`M`/`G`/`T` suffix, ignoring surrounding whitespace.
@@ -143,5 +117,31 @@ impl fmt::Display for MemoryLimit {
 impl Serialize for MemoryLimit {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
+    }
+}
+
+/// The size suffixes systemd accepts on a memory limit (powers of 1024).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryUnit {
+    /// Kibibytes (`K`).
+    K,
+    /// Mebibytes (`M`).
+    M,
+    /// Gibibytes (`G`).
+    G,
+    /// Tebibytes (`T`).
+    T,
+}
+
+impl MemoryUnit {
+    const ALL: [Self; 4] = [Self::K, Self::M, Self::G, Self::T];
+
+    fn suffix(self) -> char {
+        match self {
+            Self::K => 'K',
+            Self::M => 'M',
+            Self::G => 'G',
+            Self::T => 'T',
+        }
     }
 }

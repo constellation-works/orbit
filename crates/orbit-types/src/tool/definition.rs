@@ -335,6 +335,34 @@ pub struct McpToolDefinition {
     pub annotations: Option<McpToolAnnotations>,
 }
 
+impl McpToolDefinition {
+    pub fn new(schema: ToolSchema, scope: McpToolScope) -> Self {
+        Self {
+            schema,
+            scope,
+            rules: super::McpToolRules::default(),
+            input_schema: None,
+            annotations: None,
+        }
+    }
+
+    pub fn with_annotations(mut self, annotations: Option<McpToolAnnotations>) -> Self {
+        self.annotations = annotations;
+        self
+    }
+
+    /// Attach the owning tool's internal transport rules.
+    pub fn with_rules(mut self, rules: super::McpToolRules) -> Self {
+        self.rules = rules;
+        self
+    }
+
+    pub fn with_input_schema(mut self, input_schema: Option<Value>) -> Self {
+        self.input_schema = input_schema;
+        self
+    }
+}
+
 /// The MCP tool behavior hints (`readOnlyHint`, `destructiveHint`,
 /// `idempotentHint`, `openWorldHint`).
 ///
@@ -393,34 +421,6 @@ impl McpToolAnnotations {
         idempotent: Some(false),
         open_world: Some(true),
     };
-}
-
-impl McpToolDefinition {
-    pub fn new(schema: ToolSchema, scope: McpToolScope) -> Self {
-        Self {
-            schema,
-            scope,
-            rules: super::McpToolRules::default(),
-            input_schema: None,
-            annotations: None,
-        }
-    }
-
-    pub fn with_annotations(mut self, annotations: Option<McpToolAnnotations>) -> Self {
-        self.annotations = annotations;
-        self
-    }
-
-    /// Attach the owning tool's internal transport rules.
-    pub fn with_rules(mut self, rules: super::McpToolRules) -> Self {
-        self.rules = rules;
-        self
-    }
-
-    pub fn with_input_schema(mut self, input_schema: Option<Value>) -> Self {
-        self.input_schema = input_schema;
-        self
-    }
 }
 
 /// Why a canonical MCP definition set is invalid.

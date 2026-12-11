@@ -41,12 +41,6 @@ pub(super) enum Outcome {
     Unavailable(String),
 }
 
-impl From<()> for Outcome {
-    fn from((): ()) -> Self {
-        Self::Passed
-    }
-}
-
 impl Outcome {
     fn report(self, name: &str) {
         match self {
@@ -56,6 +50,12 @@ impl Outcome {
                 writeln!(std::io::stderr(), "SKIP: {name}: {reason}").expect("unavailable row");
             }
         }
+    }
+}
+
+impl From<()> for Outcome {
+    fn from((): ()) -> Self {
+        Self::Passed
     }
 }
 

@@ -94,6 +94,14 @@ pub struct DeferredSandboxValidation {
     pub other_probes: Vec<NamespaceProbe>,
 }
 
+impl DeferredSandboxValidation {
+    /// Whether the record's command is one of `gates`, compared trimmed.
+    #[must_use]
+    pub fn names_gate(&self, gates: &[String]) -> bool {
+        names_gate(&self.command, gates)
+    }
+}
+
 /// One run of a sandbox probe: [`BUBBLEWRAP_NAMESPACE_PROBE`],
 /// [`SEATBELT_APPLY_PROBE`] or [`PS_EXEC_PROBE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,14 +121,6 @@ pub struct DeferredSandboxArtifact {
     /// The run whose implementer handed it off.
     pub run_id: String,
     pub deferred: Option<DeferredSandboxValidation>,
-}
-
-impl DeferredSandboxValidation {
-    /// Whether the record's command is one of `gates`, compared trimmed.
-    #[must_use]
-    pub fn names_gate(&self, gates: &[String]) -> bool {
-        names_gate(&self.command, gates)
-    }
 }
 
 /// A probe Orbit runs for a deferral: its canonical spelling, recorded as
@@ -278,23 +278,6 @@ pub struct DeferralHandoff {
     handed: Map<String, Value>,
 }
 
-/// What a gate reports about its own run in its validation summary. The
-/// selection a base rerun reads is not needed here.
-#[derive(Deserialize)]
-struct GateSummary {
-    schema_version: u32,
-    command: Option<String>,
-    exit_code: Option<i32>,
-    tests_run: Option<u64>,
-    base: Option<String>,
-    #[serde(default)]
-    notices: Vec<String>,
-    #[serde(default)]
-    executed_tests: Option<Vec<String>>,
-    #[serde(default)]
-    bubblewrap_tests: Vec<String>,
-}
-
 impl DeferralHandoff {
     /// Check the gate's `summary` against the `gates` this host holds the
     /// candidate to, the step's `pinned_base` and the `lane` the implementer
@@ -408,6 +391,23 @@ impl DeferralHandoff {
             handed: self.handed.clone(),
         })
     }
+}
+
+/// What a gate reports about its own run in its validation summary. The
+/// selection a base rerun reads is not needed here.
+#[derive(Deserialize)]
+struct GateSummary {
+    schema_version: u32,
+    command: Option<String>,
+    exit_code: Option<i32>,
+    tests_run: Option<u64>,
+    base: Option<String>,
+    #[serde(default)]
+    notices: Vec<String>,
+    #[serde(default)]
+    executed_tests: Option<Vec<String>>,
+    #[serde(default)]
+    bubblewrap_tests: Vec<String>,
 }
 
 /// A deferrable gate run, waiting for the probes that show each of its

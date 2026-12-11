@@ -43,111 +43,6 @@ pub(in crate::executor::automation::vcs::commit) const DECISION: &str = "verifie
 
 pub(in crate::executor::automation::vcs::commit) struct AlreadyLanded;
 
-impl Verifier for AlreadyLanded {
-    const SPEC: Specification = Specification {
-        decision: DECISION,
-        evidence_key: "already_landed",
-        refusal_prefix: "already_landed_unverified",
-        head_changed: "tested HEAD changed; rerun required validation on the pinned current HEAD",
-        dirty_tree: "worktree is no longer clean; deliver or reconcile the pending changes",
-        missing_artifact_suffix: "; attach structured landing proof and required validation logs",
-        task_count: "already-landed completion requires exactly one task",
-        evidence_changed: "accepted landing evidence changed; rerun the commit verification step",
-    };
-
-    fn check_artifacts<H: RunLifecycle + ?Sized>(host: &H, task: &Task) -> Result<(), OrbitError> {
-        if host.get_task_artifact(&task.id, ARTIFACT)?.is_none()
-            && host
-                .get_task_artifact(&task.id, no_diff::ARTIFACT)?
-                .is_none()
-        {
-            return Err(Self::refused(format!(
-                "missing task artifact {ARTIFACT} or {no_diff}; for a task that correctly changed nothing, attach {no_diff} naming this task, its run or retry lineage, the pinned HEAD as tested_head, a reason, and zero-exit validation logs carrying run_id, tested_head, command, exit_code and output; for work a covering commit delivered, attach {ARTIFACT} with structured landing proof and required validation logs",
-                no_diff = no_diff::ARTIFACT,
-            )));
-        }
-        Ok(())
-    }
-
-    fn verify_at_revision<
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
-    >(
-        host: &H,
-        task: &Task,
-        workspace: &Path,
-        run_id: &str,
-        tested_head: &str,
-    ) -> Result<Value, OrbitError> {
-        Self::verify_at_revision_with_supplied_regression_from(
-            host,
-            task,
-            workspace,
-            run_id,
-            tested_head,
-            &[],
-        )
-    }
-
-    fn verify_at_revision_with_supplied_regression_from<
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
-    >(
-        host: &H,
-        task: &Task,
-        workspace: &Path,
-        run_id: &str,
-        tested_head: &str,
-        supplied_regression_from: &[String],
-    ) -> Result<Value, OrbitError> {
-        Self::verify_evidence(
-            host,
-            task,
-            workspace,
-            run_id,
-            tested_head,
-            supplied_regression_from,
-            ScopeChange::Fails,
-        )
-    }
-
-    /// The owner's recheck of a handoff's pinned evidence. A task whose scope
-    /// changed after the evidence was captured is a deliberate, typed
-    /// [`DeliveryRefusal::EvidenceStale`], so the owner's landing holds the
-    /// candidate in review; every other refusal keeps its plain failure.
-    fn verify_handoff_at_revision_with_supplied_regression_from<
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
-    >(
-        host: &H,
-        task: &Task,
-        workspace: &Path,
-        run_id: &str,
-        checkpoint: &Value,
-        supplied_regression_from: &[String],
-    ) -> Result<(), OrbitError> {
-        let head = checkpoint["base_sha"].as_str().unwrap_or_default();
-        let checked = Self::verify_evidence(
-            host,
-            task,
-            workspace,
-            run_id,
-            head,
-            supplied_regression_from,
-            ScopeChange::StaleEvidence,
-        )?;
-        Self::compare_checkpoint(checkpoint, &checked)
-    }
-}
-
-/// What a task scope that differs from the recorded evidence's scope raises.
-#[derive(Clone, Copy)]
-enum ScopeChange {
-    /// The implement-side commit step: the agent's evidence is wrong, so the
-    /// step fails.
-    Fails,
-    /// The owner's recheck at acceptance or landing: the evidence went stale,
-    /// a refusal that parks the run.
-    StaleEvidence,
-}
-
 impl AlreadyLanded {
     fn verify_evidence<
         H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
@@ -268,6 +163,111 @@ impl AlreadyLanded {
             "validation_provenance": validation_provenance,
         }))
     }
+}
+
+impl Verifier for AlreadyLanded {
+    const SPEC: Specification = Specification {
+        decision: DECISION,
+        evidence_key: "already_landed",
+        refusal_prefix: "already_landed_unverified",
+        head_changed: "tested HEAD changed; rerun required validation on the pinned current HEAD",
+        dirty_tree: "worktree is no longer clean; deliver or reconcile the pending changes",
+        missing_artifact_suffix: "; attach structured landing proof and required validation logs",
+        task_count: "already-landed completion requires exactly one task",
+        evidence_changed: "accepted landing evidence changed; rerun the commit verification step",
+    };
+
+    fn check_artifacts<H: RunLifecycle + ?Sized>(host: &H, task: &Task) -> Result<(), OrbitError> {
+        if host.get_task_artifact(&task.id, ARTIFACT)?.is_none()
+            && host
+                .get_task_artifact(&task.id, no_diff::ARTIFACT)?
+                .is_none()
+        {
+            return Err(Self::refused(format!(
+                "missing task artifact {ARTIFACT} or {no_diff}; for a task that correctly changed nothing, attach {no_diff} naming this task, its run or retry lineage, the pinned HEAD as tested_head, a reason, and zero-exit validation logs carrying run_id, tested_head, command, exit_code and output; for work a covering commit delivered, attach {ARTIFACT} with structured landing proof and required validation logs",
+                no_diff = no_diff::ARTIFACT,
+            )));
+        }
+        Ok(())
+    }
+
+    fn verify_at_revision<
+        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    >(
+        host: &H,
+        task: &Task,
+        workspace: &Path,
+        run_id: &str,
+        tested_head: &str,
+    ) -> Result<Value, OrbitError> {
+        Self::verify_at_revision_with_supplied_regression_from(
+            host,
+            task,
+            workspace,
+            run_id,
+            tested_head,
+            &[],
+        )
+    }
+
+    fn verify_at_revision_with_supplied_regression_from<
+        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    >(
+        host: &H,
+        task: &Task,
+        workspace: &Path,
+        run_id: &str,
+        tested_head: &str,
+        supplied_regression_from: &[String],
+    ) -> Result<Value, OrbitError> {
+        Self::verify_evidence(
+            host,
+            task,
+            workspace,
+            run_id,
+            tested_head,
+            supplied_regression_from,
+            ScopeChange::Fails,
+        )
+    }
+
+    /// The owner's recheck of a handoff's pinned evidence. A task whose scope
+    /// changed after the evidence was captured is a deliberate, typed
+    /// [`DeliveryRefusal::EvidenceStale`], so the owner's landing holds the
+    /// candidate in review; every other refusal keeps its plain failure.
+    fn verify_handoff_at_revision_with_supplied_regression_from<
+        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    >(
+        host: &H,
+        task: &Task,
+        workspace: &Path,
+        run_id: &str,
+        checkpoint: &Value,
+        supplied_regression_from: &[String],
+    ) -> Result<(), OrbitError> {
+        let head = checkpoint["base_sha"].as_str().unwrap_or_default();
+        let checked = Self::verify_evidence(
+            host,
+            task,
+            workspace,
+            run_id,
+            head,
+            supplied_regression_from,
+            ScopeChange::StaleEvidence,
+        )?;
+        Self::compare_checkpoint(checkpoint, &checked)
+    }
+}
+
+/// What a task scope that differs from the recorded evidence's scope raises.
+#[derive(Clone, Copy)]
+enum ScopeChange {
+    /// The implement-side commit step: the agent's evidence is wrong, so the
+    /// step fails.
+    Fails,
+    /// The owner's recheck at acceptance or landing: the evidence went stale,
+    /// a refusal that parks the run.
+    StaleEvidence,
 }
 
 /// The task `verify_covering_scope` should see, and the candidate paths to

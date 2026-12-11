@@ -96,37 +96,6 @@ pub struct JobV2 {
     pub steps: Vec<JobV2Step>,
 }
 
-/// A job's `spec.steering_gate` declaration
-/// (`docs/design/mid-run-steering/2_design.md` §3).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct SteeringGateSpec {
-    /// The top-level step the gate runs before, while the candidate is still
-    /// uncommitted in its worktree.
-    pub before: String,
-    /// The earlier top-level step a steering round runs again, even when its
-    /// `when:` is false, so the agent step there is dispatched once more
-    /// with the steering block.
-    pub round: String,
-    /// The earlier top-level step whose output names a carried candidate's
-    /// provenance. When it reports `implement: false`, the run carries the
-    /// candidate of its `source_run_id` past its implementer, so that run's
-    /// steering watermark is the gate's baseline.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub candidate: Option<String>,
-}
-
-/// A job's `spec.task_delivery` declaration.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct JobTaskDelivery {
-    /// Ship modes a task may select this job for with a `delivery:<job>` tag.
-    /// Empty for a job that holds the slot without being selectable: the ship
-    /// coordinators, and the claimed leaves a claim binding selects.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub modes: Vec<ShipMode>,
-}
-
 impl JobV2 {
     /// Whether a live run of this job holds its tasks' delivery slot.
     pub fn holds_task_delivery(&self) -> bool {
@@ -239,6 +208,37 @@ impl JobV2 {
         }
         stages
     }
+}
+
+/// A job's `spec.steering_gate` declaration
+/// (`docs/design/mid-run-steering/2_design.md` §3).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SteeringGateSpec {
+    /// The top-level step the gate runs before, while the candidate is still
+    /// uncommitted in its worktree.
+    pub before: String,
+    /// The earlier top-level step a steering round runs again, even when its
+    /// `when:` is false, so the agent step there is dispatched once more
+    /// with the steering block.
+    pub round: String,
+    /// The earlier top-level step whose output names a carried candidate's
+    /// provenance. When it reports `implement: false`, the run carries the
+    /// candidate of its `source_run_id` past its implementer, so that run's
+    /// steering watermark is the gate's baseline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate: Option<String>,
+}
+
+/// A job's `spec.task_delivery` declaration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct JobTaskDelivery {
+    /// Ship modes a task may select this job for with a `delivery:<job>` tag.
+    /// Empty for a job that holds the slot without being selectable: the ship
+    /// coordinators, and the claimed leaves a claim binding selects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<ShipMode>,
 }
 
 /// A display stage a job step belongs to, declared with `stage:` in job
@@ -393,39 +393,6 @@ impl JobV2Step {
     }
 }
 
-/// One-of body for a v2 step. Picked by exactly one of the `target`, `spec`,
-/// `parallel`, `fan_out`, or `loop` body keys.
-///
-/// `TargetRef` and `Target` are distinct variants so the executor only ever
-/// sees `Target` after `resolve_job_target_refs` runs at
-/// load time. An `activity:` `TargetRef` that survives into dispatch is a
-/// caller bug — the job executor should never have to look up an activity
-/// by name. A `script:` ref is the one deliberate exception: resolution
-/// validates it against the workspace's script catalog and retains the
-/// ref, and dispatch hands it to the host, which checks the grant and runs
-/// the script under the script profile.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-// The resolved Target carries the activity snapshot inline in persisted job
-// steps. Boxing it would churn every executor reader for a size heuristic;
-// the additive optional program policy makes this enum cross that threshold.
-#[allow(clippy::large_enum_variant)]
-#[serde(untagged)]
-pub enum JobV2StepBody {
-    Parallel {
-        parallel: ParallelBlock,
-    },
-    FanOut {
-        fan_out: FanOutBlock,
-        fan_in: FanInSpec,
-    },
-    Loop {
-        #[serde(rename = "loop")]
-        loop_: LoopBlock,
-    },
-    TargetRef(TargetRef),
-    Target(TargetStep),
-}
-
 impl<'de> Deserialize<'de> for JobV2Step {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         use serde::de::Error as _;
@@ -569,6 +536,39 @@ impl<'de> Deserialize<'de> for JobV2Step {
             body,
         })
     }
+}
+
+/// One-of body for a v2 step. Picked by exactly one of the `target`, `spec`,
+/// `parallel`, `fan_out`, or `loop` body keys.
+///
+/// `TargetRef` and `Target` are distinct variants so the executor only ever
+/// sees `Target` after `resolve_job_target_refs` runs at
+/// load time. An `activity:` `TargetRef` that survives into dispatch is a
+/// caller bug — the job executor should never have to look up an activity
+/// by name. A `script:` ref is the one deliberate exception: resolution
+/// validates it against the workspace's script catalog and retains the
+/// ref, and dispatch hands it to the host, which checks the grant and runs
+/// the script under the script profile.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+// The resolved Target carries the activity snapshot inline in persisted job
+// steps. Boxing it would churn every executor reader for a size heuristic;
+// the additive optional program policy makes this enum cross that threshold.
+#[allow(clippy::large_enum_variant)]
+#[serde(untagged)]
+pub enum JobV2StepBody {
+    Parallel {
+        parallel: ParallelBlock,
+    },
+    FanOut {
+        fan_out: FanOutBlock,
+        fan_in: FanInSpec,
+    },
+    Loop {
+        #[serde(rename = "loop")]
+        loop_: LoopBlock,
+    },
+    TargetRef(TargetRef),
+    Target(TargetStep),
 }
 
 /// Flat target step: inlines an `ActivityV2Spec` directly on the step. This

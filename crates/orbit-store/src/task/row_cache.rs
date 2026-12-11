@@ -34,20 +34,6 @@ pub(super) struct RowCache {
     entries: Mutex<RowCacheEntries>,
 }
 
-#[derive(Default)]
-struct RowCacheEntries {
-    by_id: HashMap<String, CachedRow>,
-    /// Insertion order of `by_id` keys, oldest first. May hold a key whose
-    /// entry was replaced; eviction skips keys no longer present.
-    order: VecDeque<String>,
-}
-
-struct CachedRow {
-    stamp: String,
-    envelope: TaskEnvelopeV2,
-    row: TaskRow,
-}
-
 impl RowCache {
     /// The row remembered for `task_id` when it was stored under `stamp`,
     /// together with the envelope that bundle carried. The caller still
@@ -104,4 +90,18 @@ impl RowCache {
     fn entries(&self) -> MutexGuard<'_, RowCacheEntries> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+#[derive(Default)]
+struct RowCacheEntries {
+    by_id: HashMap<String, CachedRow>,
+    /// Insertion order of `by_id` keys, oldest first. May hold a key whose
+    /// entry was replaced; eviction skips keys no longer present.
+    order: VecDeque<String>,
+}
+
+struct CachedRow {
+    stamp: String,
+    envelope: TaskEnvelopeV2,
+    row: TaskRow,
 }

@@ -63,107 +63,6 @@ struct Fixture {
     runs: std::cell::Cell<u32>,
 }
 
-/// A blocked task, its open request and the token minted for that request.
-struct Blocked {
-    task: String,
-    request: DecisionRequest,
-    token: String,
-}
-
-fn fixture() -> Fixture {
-    fixture_with_config("[decision_channel]\nenabled = true\n")
-}
-
-/// A fixture whose channel is registered for the bound plugin and sender.
-fn registered_fixture() -> Fixture {
-    let fx = fixture();
-    fx.register();
-    fx
-}
-
-fn fixture_with_config(config: &str) -> Fixture {
-    crate::scenarios::require_isolated_mutable_fixture("decision_channel::fixture");
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    if !config.is_empty() {
-        std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
-    }
-    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
-    Fixture {
-        _root: root,
-        global,
-        repo,
-        runtime,
-        runs: std::cell::Cell::new(0),
-    }
-}
-
-/// The submission the bound plugin makes for `request`: the operator's
-/// sender and a passing `Authentication-Results`.
-fn plugin_submission(request: &DecisionRequest, answer: &str, token: &str) -> DecisionSubmitParams {
-    DecisionSubmitParams {
-        channel: CHANNEL.to_string(),
-        request_id: request.id.clone(),
-        answer_id: answer.to_string(),
-        note: None,
-        token: token.to_string(),
-        sender: Some(SENDER.to_string()),
-        auth_results: Some(AUTH_PASS.to_string()),
-        raw_message: None,
-        caller: Fixture::plugin_caller(),
-    }
-}
-
-/// The refusal `result` must carry: its message names `code`.
-fn refusal<T: Debug>(result: Result<T, OrbitError>, code: &str) -> String {
-    let error = result.expect_err("the call is refused").to_string();
-    assert!(error.contains(code), "want {code}: {error}");
-    error
-}
-
-/// The digest's request for `task`.
-fn request_for(requests: &[DecisionRequest], task: &str) -> DecisionRequest {
-    requests
-        .iter()
-        .find(|request| request.task_id == task)
-        .unwrap_or_else(|| panic!("the digest raised a request for {task}"))
-        .clone()
-}
-
-/// The candidate and status a task-revision request is bound to.
-fn revision(request: &DecisionRequest) -> (Option<&str>, &TaskStatus) {
-    match &request.binding {
-        DecisionBinding::TaskRevision {
-            candidate, status, ..
-        } => (candidate.as_deref(), status),
-        other => panic!(
-            "a {:?} request binds to a task revision: {other:?}",
-            request.gate
-        ),
-    }
-}
-
-/// A plugin the channel is not bound to.
-fn rogue_plugin() -> DecisionSubmitCaller {
-    DecisionSubmitCaller::PluginCallback {
-        plugin: "other-plugin".to_string(),
-    }
-}
-
-fn decision_answer(id: &str, label: &str, consequence: &str) -> DecisionAnswer {
-    DecisionAnswer {
-        risk_tier: Default::default(),
-        id: id.into(),
-        label: label.into(),
-        consequence: consequence.into(),
-        option: None,
-        acts: Vec::new(),
-    }
-}
-
 impl Fixture {
     fn human(&self) -> OrbitRuntime {
         orbit_core::runtime::with_actor(
@@ -556,30 +455,19 @@ impl Fixture {
     }
 }
 
+/// A blocked task, its open request and the token minted for that request.
+struct Blocked {
+    task: String,
+    request: DecisionRequest,
+    token: String,
+}
+
 /// Parks the first task-boundary lock report until the test releases it, so
 /// the channel store lock can be probed while a slow task write is in flight.
 struct ParkTaskBoundaryReport {
     parked: Sender<()>,
     release: Mutex<Receiver<()>>,
     captured: AtomicBool,
-}
-
-#[derive(Default)]
-struct BoundaryFields {
-    label: String,
-    message: String,
-}
-
-impl tracing::field::Visit for BoundaryFields {
-    // `record_str` defaults to this path, so strings arrive quoted; the
-    // checks below are substring matches, which quoting leaves unchanged.
-    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn Debug) {
-        match field.name() {
-            "label" => self.label = format!("{value:?}"),
-            "message" => self.message = format!("{value:?}"),
-            _ => {}
-        }
-    }
 }
 
 impl<S: tracing::Subscriber> Layer<S> for ParkTaskBoundaryReport {
@@ -596,6 +484,118 @@ impl<S: tracing::Subscriber> Layer<S> for ParkTaskBoundaryReport {
         if boundary && !self.captured.swap(true, Ordering::SeqCst) {
             let _ = self.parked.send(());
             let _ = self.release.lock().expect("report release lock").recv();
+        }
+    }
+}
+
+fn fixture() -> Fixture {
+    fixture_with_config("[decision_channel]\nenabled = true\n")
+}
+
+/// A fixture whose channel is registered for the bound plugin and sender.
+fn registered_fixture() -> Fixture {
+    let fx = fixture();
+    fx.register();
+    fx
+}
+
+fn fixture_with_config(config: &str) -> Fixture {
+    crate::scenarios::require_isolated_mutable_fixture("decision_channel::fixture");
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    if !config.is_empty() {
+        std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
+    }
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    Fixture {
+        _root: root,
+        global,
+        repo,
+        runtime,
+        runs: std::cell::Cell::new(0),
+    }
+}
+
+/// The submission the bound plugin makes for `request`: the operator's
+/// sender and a passing `Authentication-Results`.
+fn plugin_submission(request: &DecisionRequest, answer: &str, token: &str) -> DecisionSubmitParams {
+    DecisionSubmitParams {
+        channel: CHANNEL.to_string(),
+        request_id: request.id.clone(),
+        answer_id: answer.to_string(),
+        note: None,
+        token: token.to_string(),
+        sender: Some(SENDER.to_string()),
+        auth_results: Some(AUTH_PASS.to_string()),
+        raw_message: None,
+        caller: Fixture::plugin_caller(),
+    }
+}
+
+/// The refusal `result` must carry: its message names `code`.
+fn refusal<T: Debug>(result: Result<T, OrbitError>, code: &str) -> String {
+    let error = result.expect_err("the call is refused").to_string();
+    assert!(error.contains(code), "want {code}: {error}");
+    error
+}
+
+/// The digest's request for `task`.
+fn request_for(requests: &[DecisionRequest], task: &str) -> DecisionRequest {
+    requests
+        .iter()
+        .find(|request| request.task_id == task)
+        .unwrap_or_else(|| panic!("the digest raised a request for {task}"))
+        .clone()
+}
+
+/// The candidate and status a task-revision request is bound to.
+fn revision(request: &DecisionRequest) -> (Option<&str>, &TaskStatus) {
+    match &request.binding {
+        DecisionBinding::TaskRevision {
+            candidate, status, ..
+        } => (candidate.as_deref(), status),
+        other => panic!(
+            "a {:?} request binds to a task revision: {other:?}",
+            request.gate
+        ),
+    }
+}
+
+/// A plugin the channel is not bound to.
+fn rogue_plugin() -> DecisionSubmitCaller {
+    DecisionSubmitCaller::PluginCallback {
+        plugin: "other-plugin".to_string(),
+    }
+}
+
+fn decision_answer(id: &str, label: &str, consequence: &str) -> DecisionAnswer {
+    DecisionAnswer {
+        risk_tier: Default::default(),
+        id: id.into(),
+        label: label.into(),
+        consequence: consequence.into(),
+        option: None,
+        acts: Vec::new(),
+    }
+}
+
+#[derive(Default)]
+struct BoundaryFields {
+    label: String,
+    message: String,
+}
+
+impl tracing::field::Visit for BoundaryFields {
+    // `record_str` defaults to this path, so strings arrive quoted; the
+    // checks below are substring matches, which quoting leaves unchanged.
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn Debug) {
+        match field.name() {
+            "label" => self.label = format!("{value:?}"),
+            "message" => self.message = format!("{value:?}"),
+            _ => {}
         }
     }
 }

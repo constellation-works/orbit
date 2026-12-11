@@ -19,8 +19,6 @@ pub(crate) struct CodexRuntime {
     required_env_vars: &'static [&'static str],
 }
 
-pub(crate) struct CodexFactory;
-
 impl CodexRuntime {
     pub(crate) fn new(
         command: String,
@@ -34,6 +32,60 @@ impl CodexRuntime {
         }
     }
 }
+
+impl AgentRuntime for CodexRuntime {
+    fn invoke(&self, req: AgentRequest) -> Result<AgentInvocationSpec, OrbitError> {
+        Ok(crate::providers::build_invocation_spec(
+            self.required_env_vars,
+            self.command.clone(),
+            self.cli.args(req.conversation_ref.as_deref()),
+            self.cli.stdin(&req.envelope_json),
+        ))
+    }
+
+    fn model_name(&self) -> Option<&str> {
+        self.cli.model_name()
+    }
+
+    fn supports_continuity(&self) -> bool {
+        true
+    }
+
+    fn conversation_ref(&self, stdout: &[u8]) -> Option<String> {
+        super::codex_rollout::run_thread_id(stdout)
+    }
+
+    /// A resume failed only when Codex could not use the stored session: the
+    /// run did not complete, and its diagnostics name a missing, unknown or
+    /// expired session. A `type:error` frame alone is a transient notice (for
+    /// example `Reconnecting...`) that a turn survives, and a failure for any
+    /// other reason (auth, network, model) must surface rather than re-run the
+    /// brief.
+    fn resume_failed(&self, exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> bool {
+        let mut turn_failed = false;
+        let mut turn_completed = false;
+        let mut diagnostics = String::from_utf8_lossy(stderr).into_owned();
+        for (_, frame) in crate::providers::usage_window::top_level_frames(stdout) {
+            match frame.get("type").and_then(serde_json::Value::as_str) {
+                Some("turn.completed") => {
+                    turn_completed = true;
+                    turn_failed = false;
+                }
+                Some("turn.failed") => {
+                    turn_failed = true;
+                    turn_completed = false;
+                    push_frame_message(&mut diagnostics, &frame);
+                }
+                Some("error") => push_frame_message(&mut diagnostics, &frame),
+                _ => {}
+            }
+        }
+        let run_succeeded = exit_code == Some(0) && !turn_failed || turn_completed;
+        !run_succeeded && names_unusable_session(&diagnostics)
+    }
+}
+
+pub(crate) struct CodexFactory;
 
 impl AgentRuntimeFactory for CodexFactory {
     fn key(&self) -> &'static str {
@@ -106,58 +158,6 @@ impl AgentRuntimeFactory for CodexFactory {
                 cfg.provider_key
             ))),
         }
-    }
-}
-
-impl AgentRuntime for CodexRuntime {
-    fn invoke(&self, req: AgentRequest) -> Result<AgentInvocationSpec, OrbitError> {
-        Ok(crate::providers::build_invocation_spec(
-            self.required_env_vars,
-            self.command.clone(),
-            self.cli.args(req.conversation_ref.as_deref()),
-            self.cli.stdin(&req.envelope_json),
-        ))
-    }
-
-    fn model_name(&self) -> Option<&str> {
-        self.cli.model_name()
-    }
-
-    fn supports_continuity(&self) -> bool {
-        true
-    }
-
-    fn conversation_ref(&self, stdout: &[u8]) -> Option<String> {
-        super::codex_rollout::run_thread_id(stdout)
-    }
-
-    /// A resume failed only when Codex could not use the stored session: the
-    /// run did not complete, and its diagnostics name a missing, unknown or
-    /// expired session. A `type:error` frame alone is a transient notice (for
-    /// example `Reconnecting...`) that a turn survives, and a failure for any
-    /// other reason (auth, network, model) must surface rather than re-run the
-    /// brief.
-    fn resume_failed(&self, exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> bool {
-        let mut turn_failed = false;
-        let mut turn_completed = false;
-        let mut diagnostics = String::from_utf8_lossy(stderr).into_owned();
-        for (_, frame) in crate::providers::usage_window::top_level_frames(stdout) {
-            match frame.get("type").and_then(serde_json::Value::as_str) {
-                Some("turn.completed") => {
-                    turn_completed = true;
-                    turn_failed = false;
-                }
-                Some("turn.failed") => {
-                    turn_failed = true;
-                    turn_completed = false;
-                    push_frame_message(&mut diagnostics, &frame);
-                }
-                Some("error") => push_frame_message(&mut diagnostics, &frame),
-                _ => {}
-            }
-        }
-        let run_succeeded = exit_code == Some(0) && !turn_failed || turn_completed;
-        !run_succeeded && names_unusable_session(&diagnostics)
     }
 }
 

@@ -25,18 +25,6 @@ pub(crate) struct AgentsFixture {
     pub(crate) workspace: String,
 }
 
-/// One seeded task plus the run that worked it.
-pub(crate) struct SeedRun<'a> {
-    pub(crate) title: String,
-    pub(crate) description: &'a str,
-    pub(crate) complexity: Option<TaskComplexity>,
-    pub(crate) tags: Vec<String>,
-    pub(crate) model: &'a str,
-    pub(crate) run_id: &'a str,
-    pub(crate) crew: &'a str,
-    pub(crate) state: JobRunState,
-}
-
 impl AgentsFixture {
     pub(crate) fn new() -> Self {
         let fixture = Fixture::new();
@@ -329,6 +317,18 @@ impl AgentsFixture {
             })
             .unwrap();
     }
+}
+
+/// One seeded task plus the run that worked it.
+pub(crate) struct SeedRun<'a> {
+    pub(crate) title: String,
+    pub(crate) description: &'a str,
+    pub(crate) complexity: Option<TaskComplexity>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) model: &'a str,
+    pub(crate) run_id: &'a str,
+    pub(crate) crew: &'a str,
+    pub(crate) state: JobRunState,
 }
 
 /// Asserts every `part` is in `haystack`, naming the case on failure.

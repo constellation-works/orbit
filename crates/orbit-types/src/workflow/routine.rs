@@ -64,6 +64,83 @@ pub struct RoutineDefinition {
     pub policy: RoutinePolicy,
 }
 
+impl RoutineDefinition {
+    /// Semantic checks beyond serde shape: name charset, non-empty cron,
+    /// positive timeout. Full cron parsing happens in the scheduler
+    /// (orbit-core), which owns the cron dependency.
+    pub fn validate(&self) -> Result<(), WorkflowError> {
+        if !is_valid_routine_name(&self.name) {
+            return Err(WorkflowError::Invalid(format!(
+                "routine name '{}' must be non-empty, lowercase alphanumeric \
+                 with '-' or '_' separators, and start alphanumeric",
+                self.name
+            )));
+        }
+        if let Some(condition) = &self.trigger.condition {
+            condition.validate("trigger.condition")?;
+            if !self.trigger.cron.is_empty()
+                || self.trigger.deliveries_landed.is_some()
+                || self.trigger.state.is_some()
+            {
+                return Err(WorkflowError::Invalid(
+                    "trigger.condition: a condition routine takes exactly one trigger".into(),
+                ));
+            }
+            if !self.trigger.guard().is_empty() {
+                return Err(WorkflowError::Invalid(
+                    "trigger.when: a condition takes no guard; its own `when` is the expression"
+                        .into(),
+                ));
+            }
+        }
+        self.trigger
+            .guard()
+            .validate("trigger", self.trigger.is_cron())?;
+        if let Some(state) = &self.trigger.state {
+            state.validate()?;
+            if !self.trigger.cron.is_empty()
+                || self.trigger.deliveries_landed.is_some()
+                || self.policy.overlap != OverlapPolicy::Forbid
+                || self.target.job_name() != state.job_name()
+            {
+                return Err(WorkflowError::Invalid("state routines require their trigger kind's target job, overlap forbid and exactly one trigger".into()));
+            }
+        }
+        if let Some(delivery) = &self.trigger.deliveries_landed {
+            delivery.validate()?;
+            if !self.trigger.cron.is_empty() || self.policy.overlap != OverlapPolicy::Forbid {
+                return Err(WorkflowError::Invalid(
+                    "delivery routines require overlap forbid and exactly one trigger".into(),
+                ));
+            }
+        }
+        if self.trigger.cron.trim().is_empty() && self.trigger.is_cron() {
+            return Err(WorkflowError::Invalid(format!(
+                "routine '{}' trigger.cron must not be empty",
+                self.name
+            )));
+        }
+        if self.policy.timeout_minutes == 0 || self.policy.timeout_minutes > MAX_DURATION_MINUTES {
+            return Err(WorkflowError::Invalid(format!(
+                "routine '{}' policy.timeout_minutes must be between 1 and {MAX_DURATION_MINUTES}",
+                self.name
+            )));
+        }
+        if self.policy.retries.backoff_minutes > MAX_DURATION_MINUTES {
+            return Err(WorkflowError::Invalid(format!(
+                "routine '{}' policy.retries.backoff_minutes must not exceed {MAX_DURATION_MINUTES}",
+                self.name
+            )));
+        }
+        Ok(())
+    }
+
+    /// Whether this definition still carries the retired `hosts:` key.
+    pub fn has_legacy_host_pin(&self) -> bool {
+        self.legacy_hosts.is_some()
+    }
+}
+
 /// Cron trigger plus the policy for fires missed while the host was asleep
 /// or powered off.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,83 +327,6 @@ pub enum OverlapPolicy {
     Forbid,
     /// Dispatch anyway.
     Allow,
-}
-
-impl RoutineDefinition {
-    /// Semantic checks beyond serde shape: name charset, non-empty cron,
-    /// positive timeout. Full cron parsing happens in the scheduler
-    /// (orbit-core), which owns the cron dependency.
-    pub fn validate(&self) -> Result<(), WorkflowError> {
-        if !is_valid_routine_name(&self.name) {
-            return Err(WorkflowError::Invalid(format!(
-                "routine name '{}' must be non-empty, lowercase alphanumeric \
-                 with '-' or '_' separators, and start alphanumeric",
-                self.name
-            )));
-        }
-        if let Some(condition) = &self.trigger.condition {
-            condition.validate("trigger.condition")?;
-            if !self.trigger.cron.is_empty()
-                || self.trigger.deliveries_landed.is_some()
-                || self.trigger.state.is_some()
-            {
-                return Err(WorkflowError::Invalid(
-                    "trigger.condition: a condition routine takes exactly one trigger".into(),
-                ));
-            }
-            if !self.trigger.guard().is_empty() {
-                return Err(WorkflowError::Invalid(
-                    "trigger.when: a condition takes no guard; its own `when` is the expression"
-                        .into(),
-                ));
-            }
-        }
-        self.trigger
-            .guard()
-            .validate("trigger", self.trigger.is_cron())?;
-        if let Some(state) = &self.trigger.state {
-            state.validate()?;
-            if !self.trigger.cron.is_empty()
-                || self.trigger.deliveries_landed.is_some()
-                || self.policy.overlap != OverlapPolicy::Forbid
-                || self.target.job_name() != state.job_name()
-            {
-                return Err(WorkflowError::Invalid("state routines require their trigger kind's target job, overlap forbid and exactly one trigger".into()));
-            }
-        }
-        if let Some(delivery) = &self.trigger.deliveries_landed {
-            delivery.validate()?;
-            if !self.trigger.cron.is_empty() || self.policy.overlap != OverlapPolicy::Forbid {
-                return Err(WorkflowError::Invalid(
-                    "delivery routines require overlap forbid and exactly one trigger".into(),
-                ));
-            }
-        }
-        if self.trigger.cron.trim().is_empty() && self.trigger.is_cron() {
-            return Err(WorkflowError::Invalid(format!(
-                "routine '{}' trigger.cron must not be empty",
-                self.name
-            )));
-        }
-        if self.policy.timeout_minutes == 0 || self.policy.timeout_minutes > MAX_DURATION_MINUTES {
-            return Err(WorkflowError::Invalid(format!(
-                "routine '{}' policy.timeout_minutes must be between 1 and {MAX_DURATION_MINUTES}",
-                self.name
-            )));
-        }
-        if self.policy.retries.backoff_minutes > MAX_DURATION_MINUTES {
-            return Err(WorkflowError::Invalid(format!(
-                "routine '{}' policy.retries.backoff_minutes must not exceed {MAX_DURATION_MINUTES}",
-                self.name
-            )));
-        }
-        Ok(())
-    }
-
-    /// Whether this definition still carries the retired `hosts:` key.
-    pub fn has_legacy_host_pin(&self) -> bool {
-        self.legacy_hosts.is_some()
-    }
 }
 
 const fn default_true() -> bool {

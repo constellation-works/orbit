@@ -54,12 +54,6 @@ pub(crate) struct HostLoadProbe {
     kept: Mutex<VecDeque<(DateTime<Utc>, HostUsageReading)>>,
 }
 
-impl Default for HostLoadProbe {
-    fn default() -> Self {
-        Self::new(PathBuf::from("/proc"))
-    }
-}
-
 impl HostLoadProbe {
     pub(crate) fn new(proc_root: PathBuf) -> Self {
         Self {
@@ -188,6 +182,12 @@ impl HostLoadProbe {
             memory_bytes: reading.memory_used_bytes,
             memory_total_bytes: reading.memory_total_bytes,
         })
+    }
+}
+
+impl Default for HostLoadProbe {
+    fn default() -> Self {
+        Self::new(PathBuf::from("/proc"))
     }
 }
 

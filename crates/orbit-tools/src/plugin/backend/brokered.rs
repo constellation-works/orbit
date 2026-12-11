@@ -195,13 +195,6 @@ struct CallerRules {
     rules: Vec<CallerRule>,
 }
 
-struct CallerRule {
-    negated: bool,
-    /// The absolute pattern, in the profile's glob grammar.
-    pattern: String,
-    matcher: Regex,
-}
-
 impl CallerRules {
     /// Anchor `rules` at `worktree`. An absolute rule — a runtime root the
     /// host appended — is kept as written.
@@ -335,6 +328,13 @@ impl CallerRules {
             .into_iter()
             .collect())
     }
+}
+
+struct CallerRule {
+    negated: bool,
+    /// The absolute pattern, in the profile's glob grammar.
+    pattern: String,
+    matcher: Regex,
 }
 
 /// The path an exact or `<path>/**` pattern names; `None` for a pattern with

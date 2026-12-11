@@ -79,6 +79,93 @@ pub struct LeafSettlement {
     pub accounting: SettlementAccounting,
 }
 
+impl LeafSettlement {
+    fn of(mut inspection: ClaimInspection) -> Option<Self> {
+        let claim = &inspection.claim;
+        let mut settlement = Self {
+            task_id: claim.task_id.clone(),
+            claim_id: claim.claim_id.clone(),
+            machine_id: claim.executed_on.machine_id.clone(),
+            machine_name: claim.executed_on.machine_name.clone(),
+            drain_run_id: claim.run_context.run_id.clone(),
+            leaf_run_id: inspection.bound_run.as_ref().map(|run| run.run_id.clone()),
+            phase: claim.phase,
+            last_event: inspection.last_event.clone(),
+            settled_at: inspection.updated_at.clone(),
+            kind: None,
+            evidence: "unrecorded",
+            failure_class: None,
+            review_decision_pending: false,
+            crew: None,
+            crew_model: None,
+            reasoning_effort: None,
+            failed_step_id: None,
+            reason: None,
+            run_evidence: LeafRunEvidenceView::of(inspection.leaf_run_evidence.take()),
+            accounting: SettlementAccounting::of(SettlementOutcome::Unrecorded, "unrecorded"),
+        };
+        // The crew a follower's late report carries fills a settlement that
+        // names none, so the attempt keys to the crew that ran it [ORB-24206].
+        let late_crew = inspection
+            .late_leaf_effort
+            .as_ref()
+            .and_then(|report| report.crew.clone());
+        if let Some(record) = inspection.settlement {
+            settlement.settled_at = record.settled_at;
+            settlement.kind = Some(record.kind);
+            settlement.evidence = record.evidence.as_str();
+            settlement.failure_class = record.failure_class;
+            settlement.review_decision_pending = record.review_decision_pending;
+            settlement.crew = record.crew.or(late_crew);
+            settlement.crew_model = record.crew_model;
+            settlement.reasoning_effort = record.reasoning_effort;
+            settlement.failed_step_id = record.failed_step_id;
+            settlement.reason = Some(record.reason);
+            settlement.accounting = SettlementAccounting::derive(&settlement);
+            return Some(settlement);
+        }
+        if !SETTLEMENT_EVENTS.contains(&inspection.last_event.as_str()) {
+            return None;
+        }
+        // Its follower's late reports are all the attribution such a claim
+        // has [ORB-24150].
+        settlement.crew = late_crew;
+        settlement.reasoning_effort = inspection
+            .late_leaf_effort
+            .take()
+            .map(|report| report.reasoning_effort);
+        settlement.crew_model = inspection
+            .late_leaf_model
+            .take()
+            .map(|report| report.crew_model);
+        // A claim settled before the record existed keeps only its typed
+        // release and its last event.
+        if let Some(release) = inspection.release {
+            settlement.settled_at = release.released_at;
+            settlement.failure_class = Some(release.class);
+            settlement.reason = Some(release.reason);
+            settlement.evidence = if release.forge_unavailable {
+                "forge_unavailable"
+            } else {
+                match release.class {
+                    ClaimFailureClass::Provider => "provider_unavailable",
+                    ClaimFailureClass::BaselineRed => "baseline_red",
+                    _ => "failure",
+                }
+            };
+        }
+        if ReviewGateHistoryEvent::from_event(&settlement.last_event)
+            == Some(ReviewGateHistoryEvent::AwaitingEvidence)
+        {
+            settlement.evidence = "evidence_hold";
+        } else if settlement.last_event == BASELINE_RED_HOLD_EVENT {
+            settlement.evidence = "baseline_red";
+        }
+        settlement.accounting = SettlementAccounting::derive(&settlement);
+        Some(settlement)
+    }
+}
+
 /// What a settlement counts as in failure accounting [ORB-21840]: a failure,
 /// or one of the designed waits and cancellations the owner's own run
 /// history does not record as failed. Anything not proven to be one of those
@@ -302,93 +389,6 @@ impl LeafRunEvidenceView {
             root_cause: evidence.report.root_cause,
             root_cause_state,
         }
-    }
-}
-
-impl LeafSettlement {
-    fn of(mut inspection: ClaimInspection) -> Option<Self> {
-        let claim = &inspection.claim;
-        let mut settlement = Self {
-            task_id: claim.task_id.clone(),
-            claim_id: claim.claim_id.clone(),
-            machine_id: claim.executed_on.machine_id.clone(),
-            machine_name: claim.executed_on.machine_name.clone(),
-            drain_run_id: claim.run_context.run_id.clone(),
-            leaf_run_id: inspection.bound_run.as_ref().map(|run| run.run_id.clone()),
-            phase: claim.phase,
-            last_event: inspection.last_event.clone(),
-            settled_at: inspection.updated_at.clone(),
-            kind: None,
-            evidence: "unrecorded",
-            failure_class: None,
-            review_decision_pending: false,
-            crew: None,
-            crew_model: None,
-            reasoning_effort: None,
-            failed_step_id: None,
-            reason: None,
-            run_evidence: LeafRunEvidenceView::of(inspection.leaf_run_evidence.take()),
-            accounting: SettlementAccounting::of(SettlementOutcome::Unrecorded, "unrecorded"),
-        };
-        // The crew a follower's late report carries fills a settlement that
-        // names none, so the attempt keys to the crew that ran it [ORB-24206].
-        let late_crew = inspection
-            .late_leaf_effort
-            .as_ref()
-            .and_then(|report| report.crew.clone());
-        if let Some(record) = inspection.settlement {
-            settlement.settled_at = record.settled_at;
-            settlement.kind = Some(record.kind);
-            settlement.evidence = record.evidence.as_str();
-            settlement.failure_class = record.failure_class;
-            settlement.review_decision_pending = record.review_decision_pending;
-            settlement.crew = record.crew.or(late_crew);
-            settlement.crew_model = record.crew_model;
-            settlement.reasoning_effort = record.reasoning_effort;
-            settlement.failed_step_id = record.failed_step_id;
-            settlement.reason = Some(record.reason);
-            settlement.accounting = SettlementAccounting::derive(&settlement);
-            return Some(settlement);
-        }
-        if !SETTLEMENT_EVENTS.contains(&inspection.last_event.as_str()) {
-            return None;
-        }
-        // Its follower's late reports are all the attribution such a claim
-        // has [ORB-24150].
-        settlement.crew = late_crew;
-        settlement.reasoning_effort = inspection
-            .late_leaf_effort
-            .take()
-            .map(|report| report.reasoning_effort);
-        settlement.crew_model = inspection
-            .late_leaf_model
-            .take()
-            .map(|report| report.crew_model);
-        // A claim settled before the record existed keeps only its typed
-        // release and its last event.
-        if let Some(release) = inspection.release {
-            settlement.settled_at = release.released_at;
-            settlement.failure_class = Some(release.class);
-            settlement.reason = Some(release.reason);
-            settlement.evidence = if release.forge_unavailable {
-                "forge_unavailable"
-            } else {
-                match release.class {
-                    ClaimFailureClass::Provider => "provider_unavailable",
-                    ClaimFailureClass::BaselineRed => "baseline_red",
-                    _ => "failure",
-                }
-            };
-        }
-        if ReviewGateHistoryEvent::from_event(&settlement.last_event)
-            == Some(ReviewGateHistoryEvent::AwaitingEvidence)
-        {
-            settlement.evidence = "evidence_hold";
-        } else if settlement.last_event == BASELINE_RED_HOLD_EVENT {
-            settlement.evidence = "baseline_red";
-        }
-        settlement.accounting = SettlementAccounting::derive(&settlement);
-        Some(settlement)
     }
 }
 

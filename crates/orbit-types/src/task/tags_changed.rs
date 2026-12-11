@@ -26,12 +26,6 @@ pub struct TagsChanged {
     pub tags: Vec<String>,
 }
 
-/// A history entry carries a decision that is not a tag change, so no
-/// legacy text may stand in for it.
-#[derive(Debug, thiserror::Error)]
-#[error("tags history carries a mismatched decision")]
-pub struct TagsChangedError;
-
 impl TagsChanged {
     /// Read the tag change one history entry carries. `Ok(None)` means the
     /// entry is not a `tags_changed` event or carries no decision; a
@@ -48,6 +42,12 @@ impl TagsChanged {
         }
     }
 }
+
+/// A history entry carries a decision that is not a tag change, so no
+/// legacy text may stand in for it.
+#[derive(Debug, thiserror::Error)]
+#[error("tags history carries a mismatched decision")]
+pub struct TagsChangedError;
 
 /// The tags in force at `at`, replayed from `history` against the task's
 /// current tags: the new list of the last recorded change at or before

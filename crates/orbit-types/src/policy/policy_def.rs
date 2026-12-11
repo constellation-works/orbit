@@ -33,95 +33,6 @@ pub struct PolicyDef {
     pub updated_at: Option<PolicyTimestamp>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(deny_unknown_fields)]
-pub struct FsProfile {
-    #[serde(default)]
-    pub read: Vec<String>,
-    #[serde(default)]
-    pub modify: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedFsProfile {
-    pub name: String,
-    pub read: Vec<String>,
-    pub modify: Vec<String>,
-}
-
-impl ResolvedFsProfile {
-    /// Compile this profile's rules for `operation` so a caller can decide
-    /// many paths against one rule set.
-    pub fn compile(&self, operation: FsOperation) -> Result<CompiledFsRules, PolicyError> {
-        let rules = match operation {
-            FsOperation::Read => &self.read,
-            FsOperation::Modify => &self.modify,
-        };
-        CompiledFsRules::compile(
-            rules,
-            &format!("fsProfile `{}` {}", self.name, operation.as_str()),
-        )
-    }
-}
-
-/// Identifies positive write rules that came from the workspace policy before
-/// the host appended runtime grants. These rules cannot authorize a different
-/// path when a workspace entry redirects during filesystem resolution.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceWriteScope {
-    root: PathBuf,
-    rules: BTreeSet<String>,
-}
-
-impl WorkspaceWriteScope {
-    pub fn new(root: PathBuf, profile: &ResolvedFsProfile) -> Self {
-        Self {
-            root,
-            rules: profile
-                .modify
-                .iter()
-                .filter(|rule| !rule.starts_with('!'))
-                .cloned()
-                .collect(),
-        }
-    }
-
-    pub fn contains_rule(&self, rule: &str) -> bool {
-        self.rules.contains(rule)
-    }
-
-    /// Canonical workspace root from which the policy was resolved.
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    pub fn allows_resolution(&self, entry: &Path, physical: &Path) -> bool {
-        entry == physical && physical.starts_with(&self.root)
-    }
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum FsOperation {
-    Read,
-    Modify,
-}
-
-impl FsOperation {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Modify => "modify",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FsCheckResult {
-    pub allowed: bool,
-    pub matched_rule: String,
-}
-
 impl PolicyDef {
     pub fn validate(&self) -> Result<(), PolicyError> {
         validate_resource_name(&self.name)
@@ -270,6 +181,95 @@ impl PolicyDef {
         let profile = self.effective_profile(profile_name)?;
         profile.compile(operation)?.evaluate(path)
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct FsProfile {
+    #[serde(default)]
+    pub read: Vec<String>,
+    #[serde(default)]
+    pub modify: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedFsProfile {
+    pub name: String,
+    pub read: Vec<String>,
+    pub modify: Vec<String>,
+}
+
+impl ResolvedFsProfile {
+    /// Compile this profile's rules for `operation` so a caller can decide
+    /// many paths against one rule set.
+    pub fn compile(&self, operation: FsOperation) -> Result<CompiledFsRules, PolicyError> {
+        let rules = match operation {
+            FsOperation::Read => &self.read,
+            FsOperation::Modify => &self.modify,
+        };
+        CompiledFsRules::compile(
+            rules,
+            &format!("fsProfile `{}` {}", self.name, operation.as_str()),
+        )
+    }
+}
+
+/// Identifies positive write rules that came from the workspace policy before
+/// the host appended runtime grants. These rules cannot authorize a different
+/// path when a workspace entry redirects during filesystem resolution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceWriteScope {
+    root: PathBuf,
+    rules: BTreeSet<String>,
+}
+
+impl WorkspaceWriteScope {
+    pub fn new(root: PathBuf, profile: &ResolvedFsProfile) -> Self {
+        Self {
+            root,
+            rules: profile
+                .modify
+                .iter()
+                .filter(|rule| !rule.starts_with('!'))
+                .cloned()
+                .collect(),
+        }
+    }
+
+    pub fn contains_rule(&self, rule: &str) -> bool {
+        self.rules.contains(rule)
+    }
+
+    /// Canonical workspace root from which the policy was resolved.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn allows_resolution(&self, entry: &Path, physical: &Path) -> bool {
+        entry == physical && physical.starts_with(&self.root)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FsOperation {
+    Read,
+    Modify,
+}
+
+impl FsOperation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Modify => "modify",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FsCheckResult {
+    pub allowed: bool,
+    pub matched_rule: String,
 }
 
 enum GlobSeg {

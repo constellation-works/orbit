@@ -38,6 +38,44 @@ pub(super) struct Settled {
     done: bool,
 }
 
+impl Settled {
+    /// What the engine reads of a finished pass.
+    fn answer(
+        &self,
+        gate: &AdmissionGate,
+        ledger: &PassLedger,
+        health: &DrainAdmissionPass,
+        refusal: Option<String>,
+        sleep_seconds: u64,
+    ) -> Value {
+        json!({
+            "admitted": ledger.admitted,
+            "unsettled": self.unsettled,
+            "admitting": ledger.admitting && !health.degraded,
+            "refusal": refusal,
+            "settlement_refused": self.settlement_refused,
+            "settlement_refused_holding": self.settlement_refused_holding,
+            "crews": self.crews,
+            "admission_fit": self.admission_fit,
+            "consecutive_failures": self.consecutive_failures,
+            "breaker": self.breaker,
+            "breaker_state": self.breaker_gate.as_str(),
+            "reclaimed_build_bytes": self.reclaimed_build_bytes,
+            "error": ledger.error,
+            "last_pass_error": health.last_pass_error,
+            "consecutive_pass_failures": health.consecutive_pass_failures,
+            "degraded": health.degraded,
+            "host_shutdown": gate.host_shutdown.as_ref().map(|shutdown| shutdown.describe()),
+            "resource_throttle": gate.resource.throttle,
+            "resource_telemetry_unknown": gate.resource.unknown,
+            "cancelling": false,
+            "done": self.done,
+            "wait": !self.done && sleep_seconds > 0,
+            "sleep_seconds": sleep_seconds,
+        })
+    }
+}
+
 /// The failure breaker as this pass leaves it.
 struct BreakerOutcome {
     breaker: Option<PullBreaker>,
@@ -413,44 +451,6 @@ impl Pass<'_, '_> {
                 "{summary}",
             );
         }
-    }
-}
-
-impl Settled {
-    /// What the engine reads of a finished pass.
-    fn answer(
-        &self,
-        gate: &AdmissionGate,
-        ledger: &PassLedger,
-        health: &DrainAdmissionPass,
-        refusal: Option<String>,
-        sleep_seconds: u64,
-    ) -> Value {
-        json!({
-            "admitted": ledger.admitted,
-            "unsettled": self.unsettled,
-            "admitting": ledger.admitting && !health.degraded,
-            "refusal": refusal,
-            "settlement_refused": self.settlement_refused,
-            "settlement_refused_holding": self.settlement_refused_holding,
-            "crews": self.crews,
-            "admission_fit": self.admission_fit,
-            "consecutive_failures": self.consecutive_failures,
-            "breaker": self.breaker,
-            "breaker_state": self.breaker_gate.as_str(),
-            "reclaimed_build_bytes": self.reclaimed_build_bytes,
-            "error": ledger.error,
-            "last_pass_error": health.last_pass_error,
-            "consecutive_pass_failures": health.consecutive_pass_failures,
-            "degraded": health.degraded,
-            "host_shutdown": gate.host_shutdown.as_ref().map(|shutdown| shutdown.describe()),
-            "resource_throttle": gate.resource.throttle,
-            "resource_telemetry_unknown": gate.resource.unknown,
-            "cancelling": false,
-            "done": self.done,
-            "wait": !self.done && sleep_seconds > 0,
-            "sleep_seconds": sleep_seconds,
-        })
     }
 }
 

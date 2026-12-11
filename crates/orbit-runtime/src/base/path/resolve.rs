@@ -23,14 +23,6 @@ pub struct ResolvedOrbitRoots {
     pub local_root: PathBuf,
 }
 
-/// Registry-neutral root candidate supplied by a higher-level workspace
-/// catalog. Resolution applies it at the historical path-override precedence:
-/// after linked-worktree discovery and before filesystem walk-up.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceRootHint {
-    pub orbit_dir: PathBuf,
-}
-
 impl ResolvedOrbitRoots {
     fn pinned(root: PathBuf) -> Self {
         Self {
@@ -45,6 +37,14 @@ impl ResolvedOrbitRoots {
             local_root,
         }
     }
+}
+
+/// Registry-neutral root candidate supplied by a higher-level workspace
+/// catalog. Resolution applies it at the historical path-override precedence:
+/// after linked-worktree discovery and before filesystem walk-up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceRootHint {
+    pub orbit_dir: PathBuf,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]

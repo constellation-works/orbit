@@ -250,31 +250,6 @@ impl WorkerGuard {
 }
 
 #[cfg(unix)]
-impl Drop for WorkerGuard {
-    fn drop(&mut self) {
-        // Drain any worker that connected but was never owned, then release
-        // every owned worker before the fixture root is deleted.
-        let drain_deadline = Instant::now() + Duration::from_millis(500);
-        while Instant::now() < drain_deadline {
-            if !self.accept_one_best_effort() {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-        let runs: Vec<String> = self
-            .workers
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .filter(|worker| !worker.released)
-            .map(|worker| worker.run.clone())
-            .collect();
-        for run in runs {
-            let _ = self.release_owned(&run);
-        }
-    }
-}
-
-#[cfg(unix)]
 impl WorkerGuard {
     fn accept_one_best_effort(&self) -> bool {
         use std::io::{BufRead, BufReader};
@@ -308,6 +283,31 @@ impl WorkerGuard {
             released: false,
         });
         true
+    }
+}
+
+#[cfg(unix)]
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        // Drain any worker that connected but was never owned, then release
+        // every owned worker before the fixture root is deleted.
+        let drain_deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < drain_deadline {
+            if !self.accept_one_best_effort() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let runs: Vec<String> = self
+            .workers
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|worker| !worker.released)
+            .map(|worker| worker.run.clone())
+            .collect();
+        for run in runs {
+            let _ = self.release_owned(&run);
+        }
     }
 }
 

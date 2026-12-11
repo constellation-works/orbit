@@ -90,12 +90,6 @@ pub enum FrictionStatus {
     Resolved,
 }
 
-impl Display for FrictionStatus {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 impl FrictionStatus {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -103,6 +97,12 @@ impl FrictionStatus {
             FrictionStatus::Triaged => "triaged",
             FrictionStatus::Resolved => "resolved",
         }
+    }
+}
+
+impl Display for FrictionStatus {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

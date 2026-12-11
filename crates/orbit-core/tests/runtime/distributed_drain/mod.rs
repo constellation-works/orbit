@@ -131,436 +131,6 @@ const LEAF_JOB: &str = "task_claimed_pr_pipeline";
 
 const LOCAL_LEAF_JOB: &str = "task_claimed_local_pipeline";
 
-/// These fixtures exercise landing evidence, not elapsed subprocess budgets.
-/// Real commands still must exit and all size/identity guards still apply.
-fn evaluate_landing(
-    runtime: &OrbitRuntime,
-    definition: &orbit_types::workflow::AutoTaskDefinition,
-) -> orbit_types::workflow::automation::AutomationDiagnostic {
-    let now = std::time::Instant::now();
-    orbit_core::test_support::with_delivery_source_clock(
-        move || now,
-        || {
-            orbit_core::app::automation::evaluate_auto_task(runtime, definition, false, Utc::now())
-                .unwrap()
-        },
-    )
-}
-
-/// Run `test` (declared in `module_path`, the caller's `module_path!()`)
-/// alone in a child of this binary with inherited Orbit authority
-/// cleared and a disposable `HOME`; `true` inside that child. `HOME/bin`
-/// leads the child's `PATH`, so a test can stand in for a provider CLI. The
-/// parent waits under the shared child-test hang guard and reaps the child on
-/// any exit.
-fn isolated(module_path: &str, test: &str) -> bool {
-    const MARKER: &str = "ORBIT_TEST_DISTRIBUTED_DRAIN_CHILD";
-    if std::env::var(MARKER).as_deref() == Ok(test) {
-        return true;
-    }
-    let home = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    // libtest names a test by its module path below the crate root; the
-    // caller's `module_path!()` carries the concern module the test lives in.
-    let qualified = format!(
-        "{}::{test}",
-        module_path.split_once("::").expect("test module").1
-    );
-    let path = std::env::join_paths(std::iter::once(home.path().join("bin")).chain(
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
-    ))
-    .unwrap();
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    orbit_common::test_env::clear_inherited_authority(|key| {
-        command.env_remove(key);
-    });
-    command
-        .args(["--exact", &qualified, "--nocapture", "--test-threads=1"])
-        .env(MARKER, test)
-        .env("PATH", path)
-        .env("HOME", home.path())
-        .env("USERPROFILE", home.path())
-        .current_dir(home.path());
-    let logs = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let output = orbit_common::test_env::run_child_test(&mut command, &qualified, logs.path());
-    orbit_common::test_env::assert_child_test_passed(
-        &qualified,
-        output.status,
-        &output.stdout,
-        &output.stderr,
-    );
-    false
-}
-
-type PullBarrier = Box<dyn FnOnce() -> Result<(), OrbitError> + Send>;
-
-/// The follower's route to the owner. Every call reaches the owner's tool
-/// boundary as the follower's SSH session would; a reply marked lost is
-/// dropped after the owner committed it.
-struct Wire {
-    owner: OrbitRuntime,
-    /// The machine whose trusted SSH session every call arrives under.
-    caller: String,
-    calls: Mutex<Vec<(String, Value)>>,
-    lose: Mutex<Vec<&'static str>>,
-    /// The selector of every task read, in order.
-    task_reads: Mutex<Vec<String>>,
-    /// When set, every task read fails at the transport with this error.
-    task_reads_fail: Mutex<Option<String>>,
-    /// When set, the owner answers task reads with a structured tool error.
-    task_reads_remote_error: Mutex<Option<(String, String)>>,
-    /// When set, every tool call fails at the transport: an owner outage.
-    unreachable: Mutex<bool>,
-    /// An older owner fixture: revision 1 rejects the new crews field.
-    protocol: Mutex<Option<u32>>,
-    fingerprint: Mutex<Option<Value>>,
-    /// An older owner fixture: its probe reports, and its admission
-    /// receipts capture, no validation gates [ORB-15622].
-    gateless: Mutex<bool>,
-    /// When set, the owner refuses every settlement with this policy denial
-    /// while it keeps the claim, as an owner whose configuration cannot
-    /// accept a handoff does.
-    refuse_settle: Mutex<Option<String>>,
-    /// When set, a settlement reaches the owner naming this leaf run report
-    /// in place of the one its follower sent [ORB-20906].
-    leaf_run_override: Mutex<Option<Value>>,
-    /// An older owner fixture: its internal drain route predates the late
-    /// effort report and refuses it unread, as a server whose build does not
-    /// know the operation does [ORB-24115].
-    predates_late_effort: Mutex<bool>,
-    /// When set, the owner answers a late effort report with this structured
-    /// JSON-RPC refusal (code, message) instead of handling it.
-    late_effort_rpc_refusal: Mutex<Option<(i64, String)>>,
-    /// Send handoffs to the real owner observation path.
-    observe_handoffs: Mutex<bool>,
-    /// When set, every call arrives as the owner's own local session, as an
-    /// owner-local drain's does, and a settlement reaches the owner's real
-    /// observation of its own checkout.
-    local: Mutex<bool>,
-    /// Hosts other than the owner the host file registers, by task prefix:
-    /// their machine id and the runtime that answers for them.
-    prefix_hosts: Mutex<BTreeMap<String, (String, OrbitRuntime)>>,
-    /// The id of every task read routed by prefix to a non-owner host.
-    by_id_reads: Mutex<Vec<String>>,
-    /// An older owner fixture: its `TaskHandoff` decoder uses
-    /// `deny_unknown_fields` and rejects `unmet_criteria` as an unknown field.
-    reject_unknown_unmet_criteria: Mutex<bool>,
-    /// Run once when the next settlement arrives, before the owner answers:
-    /// an operator acting while a pass is delivering.
-    before_settle: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// Run once after the follower's fit, before the owner handles a pull.
-    before_pull: Mutex<Option<PullBarrier>>,
-}
-
-impl Wire {
-    /// The owner's acceptance of a follower's handoff, as its settle tool
-    /// records it once the provider confirmed the named candidate. The
-    /// owner captures its own required commands; when it has any, the leaf
-    /// first published a passing log of each for its exact candidate.
-    fn accept(&self, mut handoff: TaskHandoff) -> Result<(), OrbitError> {
-        let required_commands = self.owner.workflow_required_validation_commands().to_vec();
-        let context = ClaimInvocation::trusted_worker(
-            handoff.task_id.clone(),
-            handoff.claim_id.clone(),
-            handoff.machine_id.clone(),
-            Some(ClaimRun {
-                machine_id: handoff.machine_id.clone(),
-                run_id: handoff.run_id.clone(),
-            }),
-        );
-        if !required_commands.is_empty() {
-            let artifacts: Vec<TaskArtifact> = required_commands
-                .iter()
-                .enumerate()
-                .map(|(index, command)| {
-                    let log = HandoffValidationLog {
-                        schema_version: 1,
-                        workspace_id: handoff.workspace_id.clone(),
-                        task_id: handoff.task_id.clone(),
-                        claim_id: handoff.claim_id.clone(),
-                        machine_id: handoff.machine_id.clone(),
-                        run_id: handoff.run_id.clone(),
-                        candidate: handoff.candidate.clone(),
-                        tested_head: handoff.candidate.candidate.commit.clone(),
-                        command: command.clone(),
-                        exit_code: 0,
-                        output: format!("{command} passed"),
-                        known_red: None,
-                        flaky: None,
-                    };
-                    TaskArtifact {
-                        path: format!("validation/{}/{index}.json", handoff.claim_id),
-                        content: serde_json::to_vec(&log).unwrap(),
-                        media_type: "application/json".into(),
-                        created_by: None,
-                    }
-                })
-                .collect();
-            handoff.validation = artifacts
-                .iter()
-                .map(|artifact| HandoffArtifactRef {
-                    path: artifact.path.clone(),
-                    sha256: sha256_hex(&artifact.content),
-                })
-                .collect();
-            task::mutate_execution_claim(
-                self.owner.host(),
-                Some(&context),
-                "validation-logs",
-                &ClaimMutation::Evidence(ClaimEvidence {
-                    artifacts,
-                    ..Default::default()
-                }),
-            )?;
-        }
-        let observation = HandoffObservation {
-            footprint_widening: vec![],
-            candidate: handoff.candidate.clone(),
-            required_commands,
-            owner_completion_authority: None,
-            review: None,
-            known_red: vec![],
-            light_delivery: Vec::new(),
-        };
-        let request = format!("handoff:{}", handoff.claim_id);
-        orbit_core::app::review::accept_task_handoff(
-            &self.owner,
-            &context,
-            &request,
-            handoff,
-            observation,
-        )?;
-        Ok(())
-    }
-
-    /// Drop the owner's next reply to `tool`.
-    fn lose_next_reply(&self, tool: &'static str) {
-        self.lose.lock().unwrap().push(tool);
-    }
-
-    /// The input of every call to `tool` that reached the owner.
-    fn calls(&self, tool: &str) -> Vec<Value> {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, _)| name == tool)
-            .map(|(_, input)| input.clone())
-            .collect()
-    }
-}
-
-impl DrainOwnerTransport for Wire {
-    fn call(&self, _selector: &str, name: &str, mut input: Value) -> Result<Value, OrbitError> {
-        if name == "orbit.drain.claim.settle"
-            && let Some(report) = self.leaf_run_override.lock().unwrap().clone()
-            && let Some(evidence) = input["settlement"]
-                .as_object_mut()
-                .and_then(|settlement| settlement.values_mut().next())
-        {
-            evidence["leaf_run"] = report;
-        }
-        self.calls
-            .lock()
-            .unwrap()
-            .push((name.to_string(), input.clone()));
-        if name == "orbit.task.pull" {
-            let barrier = self.before_pull.lock().unwrap().take();
-            if let Some(barrier) = barrier {
-                barrier()?;
-            }
-        }
-        if *self.unreachable.lock().unwrap() {
-            return Err(OrbitError::UnreachableDestination(
-                "ssh: connect to host owner port 22: Connection timed out".into(),
-            ));
-        }
-        if name == "orbit.drain.claim.effort" && *self.predates_late_effort.lock().unwrap() {
-            // `DestinationSession` preserves the legacy server's actual
-            // JSON-RPC invalid-params reply as structured data.
-            return Err(OrbitError::json_rpc_refusal(
-                OWNER,
-                "orbit/internal/drain/call",
-                &json!({"code": -32602, "message": "unknown internal drain operation"}),
-            ));
-        }
-        if name == "orbit.drain.claim.effort"
-            && let Some((code, message)) = self.late_effort_rpc_refusal.lock().unwrap().clone()
-        {
-            return Err(OrbitError::json_rpc_refusal(
-                OWNER,
-                "orbit/internal/drain/call",
-                &json!({"code": code, "message": message}),
-            ));
-        }
-        if name == "orbit.drain.claim.settle" {
-            // Operator stop/cancel may itself settle; release the hook lock
-            // before letting the callback re-enter the transport.
-            let operator = self.before_settle.lock().unwrap().take();
-            if let Some(operator) = operator {
-                operator();
-            }
-        }
-        if name == "orbit.drain.claim.settle"
-            && let Some(message) = self.refuse_settle.lock().unwrap().clone()
-        {
-            return Err(OrbitError::RemoteTool {
-                code: "policy_denied".into(),
-                message: message.clone(),
-                payload: json!({"code": "policy_denied", "message": message}),
-            });
-        }
-        if name == "orbit.drain.claim.settle"
-            && *self.reject_unknown_unmet_criteria.lock().unwrap()
-            && input["settlement"]
-                .get("AcceptHandoff")
-                .and_then(Value::as_object)
-                .is_some_and(|handoff| handoff.contains_key("unmet_criteria"))
-        {
-            let message = "`settlement`: unknown field `unmet_criteria`, expected one of \
-                           `schema_version`, `workspace_id`, `task_id`, `claim_id`, `machine_id`, \
-                           `run_id`, `candidate`, `review`, `execution_summary`, `validation`, \
-                           `footprint_widening`, `owed_criteria`, `regression_from`, `visual`";
-            return Err(OrbitError::RemoteTool {
-                code: orbit_common::RemoteToolCode::InvalidInput,
-                message: message.to_string(),
-                payload: json!({"code": "invalid_input", "message": message}),
-            });
-        }
-        // The owner verifies a handoff against its published pull request,
-        // which no test here has; the wire answers as an owner that did, and
-        // records the acceptance on the owner claim, as the real owner's
-        // accepted handoff does. Answering `handed_off` without recording it
-        // left the owner claim unsettled while the follower marked its
-        // admission settled [ORB-25460].
-        let local = *self.local.lock().unwrap();
-        if name == "orbit.drain.claim.settle"
-            && !local
-            && !*self.observe_handoffs.lock().unwrap()
-            && let Some(handoff) = input["settlement"].get("AcceptHandoff")
-            && handoff["candidate"]["delivery"]["kind"] != "no_diff"
-            && task::inspect_execution_claims(self.owner.stored())?
-                .iter()
-                .any(|state| {
-                    state.claim.claim_id == input["claim_id"].as_str().unwrap_or_default()
-                        && state.claim.phase.is_unsettled()
-                })
-        {
-            self.accept(serde_json::from_value(handoff.clone()).unwrap())?;
-            return Ok(json!({"phase": "handed_off"}));
-        }
-        let session = ToolSessionContext {
-            caller_machine_id: Some(self.caller.clone()),
-            process_machine_id: Some(OWNER.to_string()),
-            transport: Some(if local {
-                McpTransport::Local
-            } else {
-                McpTransport::SshMcp
-            }),
-            effective_capabilities: BTreeSet::from([McpCapability::Agent]),
-            ..ToolSessionContext::default()
-        };
-        let mut answer = orbit_core::test_support::EngineHost::new(&self.owner)
-            .run_tool_with_context(
-                name,
-                input,
-                ToolContext {
-                    session_context: session,
-                    ..ToolContext::default()
-                },
-            )?;
-        if name == "orbit.drain.probe"
-            && let Some(revision) = *self.protocol.lock().unwrap()
-        {
-            answer["protocol_schema"] = json!(revision);
-            answer["admits"] = json!(false);
-            answer["refusal"] = json!("version_mismatch");
-            answer["diagnostics"] = json!(["older owner requires protocol revision 1"]);
-        }
-        if name == "orbit.drain.probe"
-            && let Some(fingerprint) = self.fingerprint.lock().unwrap().clone()
-        {
-            answer["protocol_fingerprint"] = fingerprint;
-        }
-        if *self.gateless.lock().unwrap() {
-            match name {
-                "orbit.drain.probe" => {
-                    answer.as_object_mut().unwrap().remove("validation_gates");
-                }
-                "orbit.task.pull" => {
-                    answer["receipt"].as_object_mut().unwrap().remove("gates");
-                }
-                _ => {}
-            }
-        }
-        let mut lose = self.lose.lock().unwrap();
-        if let Some(at) = lose.iter().position(|tool| *tool == name) {
-            lose.remove(at);
-            return Err(OrbitError::OutcomeUnknown {
-                mcp_call_id: format!("lost-{name}"),
-                message: "the connection dropped after the owner answered".into(),
-            });
-        }
-        Ok(answer)
-    }
-
-    fn show_task(&self, selector: &str, input: Value) -> Result<Value, OrbitError> {
-        self.task_reads.lock().unwrap().push(selector.to_string());
-        if let Some(error) = self.task_reads_fail.lock().unwrap().clone() {
-            return Err(OrbitError::UnreachableDestination(error));
-        }
-        if let Some((code, message)) = self.task_reads_remote_error.lock().unwrap().clone() {
-            return Err(OrbitError::RemoteTool {
-                code: code.as_str().into(),
-                message: message.clone(),
-                payload: json!({"code": code, "message": message}),
-            });
-        }
-        orbit_core::adapter::tool_execution::run_tool(&self.owner, "orbit.task.show", input)
-    }
-
-    fn task_prefix_host(&self, prefix: &str) -> Result<Option<String>, OrbitError> {
-        if let Some((machine, _)) = self.prefix_hosts.lock().unwrap().get(prefix) {
-            return Ok(Some(machine.clone()));
-        }
-        let owner_prefix = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-            &orbit_store::maintenance::task_registry::task_registry_path(&self.owner.global_root()),
-        )?
-        .local_task_prefix()
-        .unwrap_or_else(|_| "ORB".to_string());
-        Ok((prefix == owner_prefix).then(|| OWNER.to_string()))
-    }
-
-    fn show_task_by_id(&self, input: Value) -> Result<Value, OrbitError> {
-        let id = input["id"].as_str().unwrap_or_default().to_string();
-        self.by_id_reads.lock().unwrap().push(id.clone());
-        let prefix = orbit_types::task::task_id_prefix(&id).unwrap_or_default();
-        let host = self.prefix_hosts.lock().unwrap().get(prefix).cloned();
-        match host {
-            Some((_, runtime)) => {
-                orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.show", input)
-            }
-            None => Err(OrbitError::UnreachableDestination(format!(
-                "no host answers for prefix {prefix}"
-            ))),
-        }
-    }
-
-    fn worker_coordinator(&self) -> Arc<dyn OwnerCoordinator> {
-        Arc::new(NoWorkerRoute)
-    }
-}
-
-/// No leaf worker starts in these tests, so none coordinates with the owner.
-struct NoWorkerRoute;
-
-impl OwnerCoordinator for NoWorkerRoute {
-    fn call(&self, name: &str, _: Value, _: ToolSessionContext) -> Result<Value, OrbitError> {
-        Err(OrbitError::PolicyDenied(format!(
-            "no leaf worker runs in this test, got {name}"
-        )))
-    }
-}
-
 struct Pair {
     _root: Arc<TempDir>,
     wire: Arc<Wire>,
@@ -570,109 +140,6 @@ struct Pair {
     follower_jobs: Arc<JobRuns>,
     destination: Value,
     tasks: Vec<String>,
-}
-
-fn open_runtime(root: &Path, machine: &str) -> (OrbitRuntime, PathBuf) {
-    let global = root.join(machine).join("global");
-    let repo = root.join(machine).join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&repo).unwrap();
-    git_boundary().write(&repo.join(".git"));
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    crate::fixture_template::seed_store(&global);
-    let runtime = orbit_core::runtime::with_automation_machine_identity(
-        orbit_core::composition::from_roots(&global, &repo.join(".orbit")).expect("runtime"),
-        Some(machine.to_string()),
-    );
-    (calm_host(runtime), repo)
-}
-
-/// The empty bare repository each fixture checkout copies to its `.git`, so
-/// Git discovery stops there instead of reaching a surrounding checkout.
-/// It is initialized once per process; every checkout owns its copy.
-fn git_boundary() -> &'static crate::fixture_template::TreeTemplate {
-    static TEMPLATE: OnceLock<crate::fixture_template::TreeTemplate> = OnceLock::new();
-    TEMPLATE.get_or_init(|| {
-        let scratch = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-        let init = crate::git_test_support::command()
-            .args(["init", "--bare", "--initial-branch=main", "-q"])
-            .arg(scratch.path())
-            .output()
-            .unwrap();
-        assert!(
-            init.status.success(),
-            "initialize fixture Git discovery boundary: {}",
-            String::from_utf8_lossy(&init.stderr)
-        );
-        crate::fixture_template::TreeTemplate::capture(scratch.path())
-    })
-}
-
-/// `runtime` admitting against a pinned calm resource sample, never the live
-/// host: a loaded test host would otherwise throttle every admission
-/// (ORB-14659). Every fixture runtime, including one reopened over the same
-/// roots, goes through here; a test of throttling installs its own probe and
-/// drives the pressure.
-fn calm_host(runtime: OrbitRuntime) -> OrbitRuntime {
-    orbit_core::runtime::with_host_resource_probe(
-        runtime,
-        crate::dispatch_admission::PressureProbe::calm(),
-    )
-}
-
-/// An approved owner task scoped to `file`, ready for admission, on `crew`
-/// when one is named.
-fn backlog_task(owner: &OrbitRuntime, repo: &Path, file: &str, crew: Option<&str>) -> String {
-    backlog_task_with_input(owner, repo, file, crew, json!({}))
-}
-
-/// Create requirements and provenance atomically with the task; requirements
-/// cannot be revised later through task updates.
-fn backlog_task_with_input(
-    owner: &OrbitRuntime,
-    repo: &Path,
-    file: &str,
-    crew: Option<&str>,
-    extra: Value,
-) -> String {
-    std::fs::create_dir_all(repo.join("src")).unwrap();
-    std::fs::write(repo.join(file), "fn work() {}\n").unwrap();
-    let mut input = json!({
-        "title": format!("Change {file}"),
-        "description": "Distributed drain fixture task.",
-        "acceptance_criteria": ["Changed."],
-        "complexity": "low",
-        "workspace": repo.to_string_lossy(),
-        "type": "chore",
-        "context_files": [format!("file:{file}")],
-        "model": "codex"
-    });
-    if let Some(crew) = crew {
-        input["crew"] = json!(crew);
-    }
-    for (key, value) in extra.as_object().expect("extra task fields") {
-        input[key] = value.clone();
-    }
-    let task = orbit_core::adapter::tool_execution::run_tool(owner, "orbit.task.add", input)
-        .expect("add task");
-    let id = task["id"].as_str().unwrap().to_string();
-    orbit_core::adapter::tool_execution::run_tool(
-        owner,
-        "orbit.task.update",
-        json!({"id": id, "plan": "1. Change it.", "model": "codex"}),
-    )
-    .expect("plan");
-    task::update_task_as_human(
-        owner,
-        &id,
-        orbit_core::app::task::TaskUpdateParams {
-            status: Some(orbit_types::task::TaskStatus::Backlog),
-            ..Default::default()
-        },
-        "human:fixture".into(),
-    )
-    .expect("human approval");
-    id
 }
 
 impl Pair {
@@ -1162,52 +629,6 @@ impl Pair {
     }
 }
 
-/// Give each configured crew provider a local shell stand-in so fixture
-/// preflight does not depend on provider CLIs installed on the host.
-fn launchable_providers(runtime: &OrbitRuntime) {
-    let providers = runtime
-        .configured_crew_registry_projection()
-        .crews
-        .into_iter()
-        .map(|crew| crew.provider)
-        .collect::<BTreeSet<_>>();
-    for provider in providers {
-        follower_cli(runtime, &provider, "sh");
-    }
-}
-
-/// Point `provider` at `command`, as an operator's executor definition does.
-fn follower_cli(runtime: &OrbitRuntime, provider: &str, command: &str) {
-    // Rewriting the command must keep a declared `host_os`. Dropping it would
-    // make a Mac-only executor look unrestricted on this stand-in.
-    let host_os = runtime
-        .get_executor_def(provider)
-        .ok()
-        .flatten()
-        .and_then(|def| def.host_os);
-    runtime
-        .upsert_executor_def(&ExecutorDef {
-            name: provider.to_string(),
-            executor_type: ExecutorType::DirectAgent,
-            command: Some(command.to_string()),
-            args: vec![],
-            inspection_args: None,
-            image_input: None,
-            stdout_format: None,
-            model_pair_override: None,
-            model_flag: None,
-            timeout_seconds: None,
-            auth_probe: None,
-            env: Default::default(),
-            sandbox: None,
-            allow_fallback: false,
-            host_os,
-            created_at: None,
-            updated_at: None,
-        })
-        .expect("executor");
-}
-
 /// A stand-in worker whose single reaper owns the child until completion.
 /// On Unix it leads its own group unless a test supplies a shared group.
 struct Worker {
@@ -1220,8 +641,6 @@ struct Worker {
     #[cfg(unix)]
     identity: Option<orbit_common::process::signal::BoundProcess>,
 }
-
-const WORKER_WAIT_BUDGET: Duration = Duration::from_secs(5);
 
 impl Worker {
     fn spawn() -> Self {
@@ -1373,6 +792,587 @@ impl Drop for Worker {
             .expect("worker reaper");
     }
 }
+
+/// These fixtures exercise landing evidence, not elapsed subprocess budgets.
+/// Real commands still must exit and all size/identity guards still apply.
+fn evaluate_landing(
+    runtime: &OrbitRuntime,
+    definition: &orbit_types::workflow::AutoTaskDefinition,
+) -> orbit_types::workflow::automation::AutomationDiagnostic {
+    let now = std::time::Instant::now();
+    orbit_core::test_support::with_delivery_source_clock(
+        move || now,
+        || {
+            orbit_core::app::automation::evaluate_auto_task(runtime, definition, false, Utc::now())
+                .unwrap()
+        },
+    )
+}
+
+/// Run `test` (declared in `module_path`, the caller's `module_path!()`)
+/// alone in a child of this binary with inherited Orbit authority
+/// cleared and a disposable `HOME`; `true` inside that child. `HOME/bin`
+/// leads the child's `PATH`, so a test can stand in for a provider CLI. The
+/// parent waits under the shared child-test hang guard and reaps the child on
+/// any exit.
+fn isolated(module_path: &str, test: &str) -> bool {
+    const MARKER: &str = "ORBIT_TEST_DISTRIBUTED_DRAIN_CHILD";
+    if std::env::var(MARKER).as_deref() == Ok(test) {
+        return true;
+    }
+    let home = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    // libtest names a test by its module path below the crate root; the
+    // caller's `module_path!()` carries the concern module the test lives in.
+    let qualified = format!(
+        "{}::{test}",
+        module_path.split_once("::").expect("test module").1
+    );
+    let path = std::env::join_paths(std::iter::once(home.path().join("bin")).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    orbit_common::test_env::clear_inherited_authority(|key| {
+        command.env_remove(key);
+    });
+    command
+        .args(["--exact", &qualified, "--nocapture", "--test-threads=1"])
+        .env(MARKER, test)
+        .env("PATH", path)
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .current_dir(home.path());
+    let logs = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let output = orbit_common::test_env::run_child_test(&mut command, &qualified, logs.path());
+    orbit_common::test_env::assert_child_test_passed(
+        &qualified,
+        output.status,
+        &output.stdout,
+        &output.stderr,
+    );
+    false
+}
+
+type PullBarrier = Box<dyn FnOnce() -> Result<(), OrbitError> + Send>;
+
+/// The follower's route to the owner. Every call reaches the owner's tool
+/// boundary as the follower's SSH session would; a reply marked lost is
+/// dropped after the owner committed it.
+struct Wire {
+    owner: OrbitRuntime,
+    /// The machine whose trusted SSH session every call arrives under.
+    caller: String,
+    calls: Mutex<Vec<(String, Value)>>,
+    lose: Mutex<Vec<&'static str>>,
+    /// The selector of every task read, in order.
+    task_reads: Mutex<Vec<String>>,
+    /// When set, every task read fails at the transport with this error.
+    task_reads_fail: Mutex<Option<String>>,
+    /// When set, the owner answers task reads with a structured tool error.
+    task_reads_remote_error: Mutex<Option<(String, String)>>,
+    /// When set, every tool call fails at the transport: an owner outage.
+    unreachable: Mutex<bool>,
+    /// An older owner fixture: revision 1 rejects the new crews field.
+    protocol: Mutex<Option<u32>>,
+    fingerprint: Mutex<Option<Value>>,
+    /// An older owner fixture: its probe reports, and its admission
+    /// receipts capture, no validation gates [ORB-15622].
+    gateless: Mutex<bool>,
+    /// When set, the owner refuses every settlement with this policy denial
+    /// while it keeps the claim, as an owner whose configuration cannot
+    /// accept a handoff does.
+    refuse_settle: Mutex<Option<String>>,
+    /// When set, a settlement reaches the owner naming this leaf run report
+    /// in place of the one its follower sent [ORB-20906].
+    leaf_run_override: Mutex<Option<Value>>,
+    /// An older owner fixture: its internal drain route predates the late
+    /// effort report and refuses it unread, as a server whose build does not
+    /// know the operation does [ORB-24115].
+    predates_late_effort: Mutex<bool>,
+    /// When set, the owner answers a late effort report with this structured
+    /// JSON-RPC refusal (code, message) instead of handling it.
+    late_effort_rpc_refusal: Mutex<Option<(i64, String)>>,
+    /// Send handoffs to the real owner observation path.
+    observe_handoffs: Mutex<bool>,
+    /// When set, every call arrives as the owner's own local session, as an
+    /// owner-local drain's does, and a settlement reaches the owner's real
+    /// observation of its own checkout.
+    local: Mutex<bool>,
+    /// Hosts other than the owner the host file registers, by task prefix:
+    /// their machine id and the runtime that answers for them.
+    prefix_hosts: Mutex<BTreeMap<String, (String, OrbitRuntime)>>,
+    /// The id of every task read routed by prefix to a non-owner host.
+    by_id_reads: Mutex<Vec<String>>,
+    /// An older owner fixture: its `TaskHandoff` decoder uses
+    /// `deny_unknown_fields` and rejects `unmet_criteria` as an unknown field.
+    reject_unknown_unmet_criteria: Mutex<bool>,
+    /// Run once when the next settlement arrives, before the owner answers:
+    /// an operator acting while a pass is delivering.
+    before_settle: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Run once after the follower's fit, before the owner handles a pull.
+    before_pull: Mutex<Option<PullBarrier>>,
+}
+
+impl Wire {
+    /// The owner's acceptance of a follower's handoff, as its settle tool
+    /// records it once the provider confirmed the named candidate. The
+    /// owner captures its own required commands; when it has any, the leaf
+    /// first published a passing log of each for its exact candidate.
+    fn accept(&self, mut handoff: TaskHandoff) -> Result<(), OrbitError> {
+        let required_commands = self.owner.workflow_required_validation_commands().to_vec();
+        let context = ClaimInvocation::trusted_worker(
+            handoff.task_id.clone(),
+            handoff.claim_id.clone(),
+            handoff.machine_id.clone(),
+            Some(ClaimRun {
+                machine_id: handoff.machine_id.clone(),
+                run_id: handoff.run_id.clone(),
+            }),
+        );
+        if !required_commands.is_empty() {
+            let artifacts: Vec<TaskArtifact> = required_commands
+                .iter()
+                .enumerate()
+                .map(|(index, command)| {
+                    let log = HandoffValidationLog {
+                        schema_version: 1,
+                        workspace_id: handoff.workspace_id.clone(),
+                        task_id: handoff.task_id.clone(),
+                        claim_id: handoff.claim_id.clone(),
+                        machine_id: handoff.machine_id.clone(),
+                        run_id: handoff.run_id.clone(),
+                        candidate: handoff.candidate.clone(),
+                        tested_head: handoff.candidate.candidate.commit.clone(),
+                        command: command.clone(),
+                        exit_code: 0,
+                        output: format!("{command} passed"),
+                        known_red: None,
+                        flaky: None,
+                    };
+                    TaskArtifact {
+                        path: format!("validation/{}/{index}.json", handoff.claim_id),
+                        content: serde_json::to_vec(&log).unwrap(),
+                        media_type: "application/json".into(),
+                        created_by: None,
+                    }
+                })
+                .collect();
+            handoff.validation = artifacts
+                .iter()
+                .map(|artifact| HandoffArtifactRef {
+                    path: artifact.path.clone(),
+                    sha256: sha256_hex(&artifact.content),
+                })
+                .collect();
+            task::mutate_execution_claim(
+                self.owner.host(),
+                Some(&context),
+                "validation-logs",
+                &ClaimMutation::Evidence(ClaimEvidence {
+                    artifacts,
+                    ..Default::default()
+                }),
+            )?;
+        }
+        let observation = HandoffObservation {
+            footprint_widening: vec![],
+            candidate: handoff.candidate.clone(),
+            required_commands,
+            owner_completion_authority: None,
+            review: None,
+            known_red: vec![],
+            light_delivery: Vec::new(),
+        };
+        let request = format!("handoff:{}", handoff.claim_id);
+        orbit_core::app::review::accept_task_handoff(
+            &self.owner,
+            &context,
+            &request,
+            handoff,
+            observation,
+        )?;
+        Ok(())
+    }
+
+    /// Drop the owner's next reply to `tool`.
+    fn lose_next_reply(&self, tool: &'static str) {
+        self.lose.lock().unwrap().push(tool);
+    }
+
+    /// The input of every call to `tool` that reached the owner.
+    fn calls(&self, tool: &str) -> Vec<Value> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, _)| name == tool)
+            .map(|(_, input)| input.clone())
+            .collect()
+    }
+}
+
+impl DrainOwnerTransport for Wire {
+    fn call(&self, _selector: &str, name: &str, mut input: Value) -> Result<Value, OrbitError> {
+        if name == "orbit.drain.claim.settle"
+            && let Some(report) = self.leaf_run_override.lock().unwrap().clone()
+            && let Some(evidence) = input["settlement"]
+                .as_object_mut()
+                .and_then(|settlement| settlement.values_mut().next())
+        {
+            evidence["leaf_run"] = report;
+        }
+        self.calls
+            .lock()
+            .unwrap()
+            .push((name.to_string(), input.clone()));
+        if name == "orbit.task.pull" {
+            let barrier = self.before_pull.lock().unwrap().take();
+            if let Some(barrier) = barrier {
+                barrier()?;
+            }
+        }
+        if *self.unreachable.lock().unwrap() {
+            return Err(OrbitError::UnreachableDestination(
+                "ssh: connect to host owner port 22: Connection timed out".into(),
+            ));
+        }
+        if name == "orbit.drain.claim.effort" && *self.predates_late_effort.lock().unwrap() {
+            // `DestinationSession` preserves the legacy server's actual
+            // JSON-RPC invalid-params reply as structured data.
+            return Err(OrbitError::json_rpc_refusal(
+                OWNER,
+                "orbit/internal/drain/call",
+                &json!({"code": -32602, "message": "unknown internal drain operation"}),
+            ));
+        }
+        if name == "orbit.drain.claim.effort"
+            && let Some((code, message)) = self.late_effort_rpc_refusal.lock().unwrap().clone()
+        {
+            return Err(OrbitError::json_rpc_refusal(
+                OWNER,
+                "orbit/internal/drain/call",
+                &json!({"code": code, "message": message}),
+            ));
+        }
+        if name == "orbit.drain.claim.settle" {
+            // Operator stop/cancel may itself settle; release the hook lock
+            // before letting the callback re-enter the transport.
+            let operator = self.before_settle.lock().unwrap().take();
+            if let Some(operator) = operator {
+                operator();
+            }
+        }
+        if name == "orbit.drain.claim.settle"
+            && let Some(message) = self.refuse_settle.lock().unwrap().clone()
+        {
+            return Err(OrbitError::RemoteTool {
+                code: "policy_denied".into(),
+                message: message.clone(),
+                payload: json!({"code": "policy_denied", "message": message}),
+            });
+        }
+        if name == "orbit.drain.claim.settle"
+            && *self.reject_unknown_unmet_criteria.lock().unwrap()
+            && input["settlement"]
+                .get("AcceptHandoff")
+                .and_then(Value::as_object)
+                .is_some_and(|handoff| handoff.contains_key("unmet_criteria"))
+        {
+            let message = "`settlement`: unknown field `unmet_criteria`, expected one of \
+                           `schema_version`, `workspace_id`, `task_id`, `claim_id`, `machine_id`, \
+                           `run_id`, `candidate`, `review`, `execution_summary`, `validation`, \
+                           `footprint_widening`, `owed_criteria`, `regression_from`, `visual`";
+            return Err(OrbitError::RemoteTool {
+                code: orbit_common::RemoteToolCode::InvalidInput,
+                message: message.to_string(),
+                payload: json!({"code": "invalid_input", "message": message}),
+            });
+        }
+        // The owner verifies a handoff against its published pull request,
+        // which no test here has; the wire answers as an owner that did, and
+        // records the acceptance on the owner claim, as the real owner's
+        // accepted handoff does. Answering `handed_off` without recording it
+        // left the owner claim unsettled while the follower marked its
+        // admission settled [ORB-25460].
+        let local = *self.local.lock().unwrap();
+        if name == "orbit.drain.claim.settle"
+            && !local
+            && !*self.observe_handoffs.lock().unwrap()
+            && let Some(handoff) = input["settlement"].get("AcceptHandoff")
+            && handoff["candidate"]["delivery"]["kind"] != "no_diff"
+            && task::inspect_execution_claims(self.owner.stored())?
+                .iter()
+                .any(|state| {
+                    state.claim.claim_id == input["claim_id"].as_str().unwrap_or_default()
+                        && state.claim.phase.is_unsettled()
+                })
+        {
+            self.accept(serde_json::from_value(handoff.clone()).unwrap())?;
+            return Ok(json!({"phase": "handed_off"}));
+        }
+        let session = ToolSessionContext {
+            caller_machine_id: Some(self.caller.clone()),
+            process_machine_id: Some(OWNER.to_string()),
+            transport: Some(if local {
+                McpTransport::Local
+            } else {
+                McpTransport::SshMcp
+            }),
+            effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+            ..ToolSessionContext::default()
+        };
+        let mut answer = orbit_core::test_support::EngineHost::new(&self.owner)
+            .run_tool_with_context(
+                name,
+                input,
+                ToolContext {
+                    session_context: session,
+                    ..ToolContext::default()
+                },
+            )?;
+        if name == "orbit.drain.probe"
+            && let Some(revision) = *self.protocol.lock().unwrap()
+        {
+            answer["protocol_schema"] = json!(revision);
+            answer["admits"] = json!(false);
+            answer["refusal"] = json!("version_mismatch");
+            answer["diagnostics"] = json!(["older owner requires protocol revision 1"]);
+        }
+        if name == "orbit.drain.probe"
+            && let Some(fingerprint) = self.fingerprint.lock().unwrap().clone()
+        {
+            answer["protocol_fingerprint"] = fingerprint;
+        }
+        if *self.gateless.lock().unwrap() {
+            match name {
+                "orbit.drain.probe" => {
+                    answer.as_object_mut().unwrap().remove("validation_gates");
+                }
+                "orbit.task.pull" => {
+                    answer["receipt"].as_object_mut().unwrap().remove("gates");
+                }
+                _ => {}
+            }
+        }
+        let mut lose = self.lose.lock().unwrap();
+        if let Some(at) = lose.iter().position(|tool| *tool == name) {
+            lose.remove(at);
+            return Err(OrbitError::OutcomeUnknown {
+                mcp_call_id: format!("lost-{name}"),
+                message: "the connection dropped after the owner answered".into(),
+            });
+        }
+        Ok(answer)
+    }
+
+    fn show_task(&self, selector: &str, input: Value) -> Result<Value, OrbitError> {
+        self.task_reads.lock().unwrap().push(selector.to_string());
+        if let Some(error) = self.task_reads_fail.lock().unwrap().clone() {
+            return Err(OrbitError::UnreachableDestination(error));
+        }
+        if let Some((code, message)) = self.task_reads_remote_error.lock().unwrap().clone() {
+            return Err(OrbitError::RemoteTool {
+                code: code.as_str().into(),
+                message: message.clone(),
+                payload: json!({"code": code, "message": message}),
+            });
+        }
+        orbit_core::adapter::tool_execution::run_tool(&self.owner, "orbit.task.show", input)
+    }
+
+    fn task_prefix_host(&self, prefix: &str) -> Result<Option<String>, OrbitError> {
+        if let Some((machine, _)) = self.prefix_hosts.lock().unwrap().get(prefix) {
+            return Ok(Some(machine.clone()));
+        }
+        let owner_prefix = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+            &orbit_store::maintenance::task_registry::task_registry_path(&self.owner.global_root()),
+        )?
+        .local_task_prefix()
+        .unwrap_or_else(|_| "ORB".to_string());
+        Ok((prefix == owner_prefix).then(|| OWNER.to_string()))
+    }
+
+    fn show_task_by_id(&self, input: Value) -> Result<Value, OrbitError> {
+        let id = input["id"].as_str().unwrap_or_default().to_string();
+        self.by_id_reads.lock().unwrap().push(id.clone());
+        let prefix = orbit_types::task::task_id_prefix(&id).unwrap_or_default();
+        let host = self.prefix_hosts.lock().unwrap().get(prefix).cloned();
+        match host {
+            Some((_, runtime)) => {
+                orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.show", input)
+            }
+            None => Err(OrbitError::UnreachableDestination(format!(
+                "no host answers for prefix {prefix}"
+            ))),
+        }
+    }
+
+    fn worker_coordinator(&self) -> Arc<dyn OwnerCoordinator> {
+        Arc::new(NoWorkerRoute)
+    }
+}
+
+/// No leaf worker starts in these tests, so none coordinates with the owner.
+struct NoWorkerRoute;
+
+impl OwnerCoordinator for NoWorkerRoute {
+    fn call(&self, name: &str, _: Value, _: ToolSessionContext) -> Result<Value, OrbitError> {
+        Err(OrbitError::PolicyDenied(format!(
+            "no leaf worker runs in this test, got {name}"
+        )))
+    }
+}
+
+fn open_runtime(root: &Path, machine: &str) -> (OrbitRuntime, PathBuf) {
+    let global = root.join(machine).join("global");
+    let repo = root.join(machine).join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    git_boundary().write(&repo.join(".git"));
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    crate::fixture_template::seed_store(&global);
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&global, &repo.join(".orbit")).expect("runtime"),
+        Some(machine.to_string()),
+    );
+    (calm_host(runtime), repo)
+}
+
+/// The empty bare repository each fixture checkout copies to its `.git`, so
+/// Git discovery stops there instead of reaching a surrounding checkout.
+/// It is initialized once per process; every checkout owns its copy.
+fn git_boundary() -> &'static crate::fixture_template::TreeTemplate {
+    static TEMPLATE: OnceLock<crate::fixture_template::TreeTemplate> = OnceLock::new();
+    TEMPLATE.get_or_init(|| {
+        let scratch = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let init = crate::git_test_support::command()
+            .args(["init", "--bare", "--initial-branch=main", "-q"])
+            .arg(scratch.path())
+            .output()
+            .unwrap();
+        assert!(
+            init.status.success(),
+            "initialize fixture Git discovery boundary: {}",
+            String::from_utf8_lossy(&init.stderr)
+        );
+        crate::fixture_template::TreeTemplate::capture(scratch.path())
+    })
+}
+
+/// `runtime` admitting against a pinned calm resource sample, never the live
+/// host: a loaded test host would otherwise throttle every admission
+/// (ORB-14659). Every fixture runtime, including one reopened over the same
+/// roots, goes through here; a test of throttling installs its own probe and
+/// drives the pressure.
+fn calm_host(runtime: OrbitRuntime) -> OrbitRuntime {
+    orbit_core::runtime::with_host_resource_probe(
+        runtime,
+        crate::dispatch_admission::PressureProbe::calm(),
+    )
+}
+
+/// An approved owner task scoped to `file`, ready for admission, on `crew`
+/// when one is named.
+fn backlog_task(owner: &OrbitRuntime, repo: &Path, file: &str, crew: Option<&str>) -> String {
+    backlog_task_with_input(owner, repo, file, crew, json!({}))
+}
+
+/// Create requirements and provenance atomically with the task; requirements
+/// cannot be revised later through task updates.
+fn backlog_task_with_input(
+    owner: &OrbitRuntime,
+    repo: &Path,
+    file: &str,
+    crew: Option<&str>,
+    extra: Value,
+) -> String {
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(repo.join(file), "fn work() {}\n").unwrap();
+    let mut input = json!({
+        "title": format!("Change {file}"),
+        "description": "Distributed drain fixture task.",
+        "acceptance_criteria": ["Changed."],
+        "complexity": "low",
+        "workspace": repo.to_string_lossy(),
+        "type": "chore",
+        "context_files": [format!("file:{file}")],
+        "model": "codex"
+    });
+    if let Some(crew) = crew {
+        input["crew"] = json!(crew);
+    }
+    for (key, value) in extra.as_object().expect("extra task fields") {
+        input[key] = value.clone();
+    }
+    let task = orbit_core::adapter::tool_execution::run_tool(owner, "orbit.task.add", input)
+        .expect("add task");
+    let id = task["id"].as_str().unwrap().to_string();
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({"id": id, "plan": "1. Change it.", "model": "codex"}),
+    )
+    .expect("plan");
+    task::update_task_as_human(
+        owner,
+        &id,
+        orbit_core::app::task::TaskUpdateParams {
+            status: Some(orbit_types::task::TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("human approval");
+    id
+}
+
+/// Give each configured crew provider a local shell stand-in so fixture
+/// preflight does not depend on provider CLIs installed on the host.
+fn launchable_providers(runtime: &OrbitRuntime) {
+    let providers = runtime
+        .configured_crew_registry_projection()
+        .crews
+        .into_iter()
+        .map(|crew| crew.provider)
+        .collect::<BTreeSet<_>>();
+    for provider in providers {
+        follower_cli(runtime, &provider, "sh");
+    }
+}
+
+/// Point `provider` at `command`, as an operator's executor definition does.
+fn follower_cli(runtime: &OrbitRuntime, provider: &str, command: &str) {
+    // Rewriting the command must keep a declared `host_os`. Dropping it would
+    // make a Mac-only executor look unrestricted on this stand-in.
+    let host_os = runtime
+        .get_executor_def(provider)
+        .ok()
+        .flatten()
+        .and_then(|def| def.host_os);
+    runtime
+        .upsert_executor_def(&ExecutorDef {
+            name: provider.to_string(),
+            executor_type: ExecutorType::DirectAgent,
+            command: Some(command.to_string()),
+            args: vec![],
+            inspection_args: None,
+            image_input: None,
+            stdout_format: None,
+            model_pair_override: None,
+            model_flag: None,
+            timeout_seconds: None,
+            auth_probe: None,
+            env: Default::default(),
+            sandbox: None,
+            allow_fallback: false,
+            host_os,
+            created_at: None,
+            updated_at: None,
+        })
+        .expect("executor");
+}
+
+const WORKER_WAIT_BUDGET: Duration = Duration::from_secs(5);
 
 /// The typed handoff a successful leaf records for its claim.
 fn handoff(record: &LocalPullAdmission) -> TaskHandoff {

@@ -144,8 +144,8 @@ Action-pin fixtures record interleaved curl attempts and exact sleep requests, i
 
 | Finding | When it fails |
 |---|---|
-| R12, R16, R26 and R27 | Every finding in the current checkout |
-| R1, R13, R19, R21 and R22 | A new finding against the merge base: `CI_TEST_BASE`, else `origin/agent-main` |
+| R12, R16, R21, R26 and R27 | Every finding in the current checkout |
+| R1, R13, R19 and R22 | A new finding against the merge base: `CI_TEST_BASE`, else `origin/agent-main` |
 
 Check a change locally with `CI_TEST_BASE=<base commit> python3 scripts/rust-style/check-source-style-diff.py`.
 
@@ -163,6 +163,7 @@ The comparator matches findings by file, rule, message and line text. It matches
 |---|---|---|
 | R12 | A tight run of items with no blank line between them | `--fix` inserts the blank line |
 | R16 | A `use` brace group holding `::` | Split it into one `use` per module |
+| R21 | An impl that does not directly follow its type, or impls out of order: inherent, standard-library traits, then the rest | `fix-impl-order.py` moves each impl to follow its type |
 | R26 | A path containing `super::super` | `fix-super-super.py` rewrites it to a `crate::` path |
 | R27 | A `use` run out of group order, or split by a blank line | `--fix` on the file regroups it |
 
@@ -206,6 +207,14 @@ It names and skips a chain in any of these, and exits 1 if it skipped any:
 An operand is absolute or relative to the current directory, and selects the same files either way. One outside the repository, or neither a Rust source nor a directory, exits 2 before any file is rewritten.
 
 Run `--fix` and `cargo fmt` after it. Shorten by hand any macro-argument line the rewrite pushes past 100 characters, since rustfmt does not reflow it.
+
+### Reorder impls
+
+`python3 scripts/rust-style/fix-impl-order.py [--dry-run] [<file.rs or directory>...]` moves each impl, with its doc comments and attributes, to follow its type in the R21 order. It changes nothing inside an impl and refuses to write a file whose non-blank lines would change.
+
+It leaves an impl that uses a `macro_rules!` macro defined above it, names it on stderr and exits 1. A type defined twice under different `cfg`s keeps each impl beside one of its definitions.
+
+Run `cargo fmt` after it.
 
 ## Doc links
 

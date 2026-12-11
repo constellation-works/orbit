@@ -44,27 +44,6 @@ pub struct RegistryWorkspaceCatalog {
     resolved: Arc<Mutex<BTreeMap<String, RegisteredCheckout>>>,
 }
 
-/// The registry records needed to open one checkout, resolved once.
-#[derive(Debug, Clone)]
-pub(crate) struct RegisteredCheckout {
-    workspace: Workspace,
-    checkout: WorkspaceCheckout,
-}
-
-impl RegisteredCheckout {
-    fn of(workspace: &Workspace, checkout: &WorkspaceCheckout) -> Self {
-        Self {
-            workspace: workspace.clone(),
-            checkout: checkout.clone(),
-        }
-    }
-}
-
-struct PartialSelectorEntries {
-    selected: Vec<RegisteredCheckout>,
-    failed: Vec<(String, OrbitError)>,
-}
-
 impl RegistryWorkspaceCatalog {
     pub fn new(global_root: impl Into<PathBuf>) -> Self {
         Self {
@@ -283,6 +262,27 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
         )
         .map(Opening::into_kernel)
     }
+}
+
+/// The registry records needed to open one checkout, resolved once.
+#[derive(Debug, Clone)]
+pub(crate) struct RegisteredCheckout {
+    workspace: Workspace,
+    checkout: WorkspaceCheckout,
+}
+
+impl RegisteredCheckout {
+    fn of(workspace: &Workspace, checkout: &WorkspaceCheckout) -> Self {
+        Self {
+            workspace: workspace.clone(),
+            checkout: checkout.clone(),
+        }
+    }
+}
+
+struct PartialSelectorEntries {
+    selected: Vec<RegisteredCheckout>,
+    failed: Vec<(String, OrbitError)>,
 }
 
 fn target_for(workspace: &Workspace, checkout: &WorkspaceCheckout) -> FederatedWorkspaceTarget {

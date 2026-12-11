@@ -32,6 +32,51 @@ pub struct ForecastPoints {
     profiles: Arc<ProfileSet>,
 }
 
+impl ForecastPoints {
+    /// The profiles the forecast priced with, for the caller's lookups.
+    pub fn profiles(&self) -> &ProfileSet {
+        &self.profiles
+    }
+
+    /// Count one admitted delivery, priced by the profile `lookup` finds. A
+    /// delivery with no profile adds nothing, as in the forecast.
+    pub fn admit(&mut self, task_id: &str, lookup: &ProfileLookup) {
+        self.covered_deliveries.push(ForecastDelivery {
+            workspace_id: lookup.workspace_id.clone(),
+            task_id: task_id.to_string(),
+            admitted_at: self.at,
+            run_ids: Vec::new(),
+        });
+        let Some(profile) = self.profiles.lookup(lookup).profile else {
+            return;
+        };
+        for (offset, cores, memory) in &mut self.points {
+            let Some(minute) = usize::try_from(*offset)
+                .ok()
+                .and_then(|minute| profile.series.get(minute))
+            else {
+                continue;
+            };
+            *cores += minute.cpu_cores * minute.alive;
+            memory.add_profiled(minute, minute.alive);
+        }
+    }
+
+    /// The points as the store records them.
+    pub fn into_points(self) -> Vec<AdmissionForecastPoint> {
+        self.points
+            .into_iter()
+            .map(
+                |(offset_minutes, cpu_cores, memory)| AdmissionForecastPoint {
+                    offset_minutes,
+                    cpu_cores,
+                    memory_bytes: memory.bytes().max(0.0).round() as u64,
+                },
+            )
+            .collect()
+    }
+}
+
 impl HostLoadForecast {
     /// This forecast at [`ACCURACY_OFFSETS`], before anything is admitted
     /// against it.
@@ -76,50 +121,5 @@ impl HostLoadForecast {
             points,
             profiles: Arc::clone(&self.profiles),
         }
-    }
-}
-
-impl ForecastPoints {
-    /// The profiles the forecast priced with, for the caller's lookups.
-    pub fn profiles(&self) -> &ProfileSet {
-        &self.profiles
-    }
-
-    /// Count one admitted delivery, priced by the profile `lookup` finds. A
-    /// delivery with no profile adds nothing, as in the forecast.
-    pub fn admit(&mut self, task_id: &str, lookup: &ProfileLookup) {
-        self.covered_deliveries.push(ForecastDelivery {
-            workspace_id: lookup.workspace_id.clone(),
-            task_id: task_id.to_string(),
-            admitted_at: self.at,
-            run_ids: Vec::new(),
-        });
-        let Some(profile) = self.profiles.lookup(lookup).profile else {
-            return;
-        };
-        for (offset, cores, memory) in &mut self.points {
-            let Some(minute) = usize::try_from(*offset)
-                .ok()
-                .and_then(|minute| profile.series.get(minute))
-            else {
-                continue;
-            };
-            *cores += minute.cpu_cores * minute.alive;
-            memory.add_profiled(minute, minute.alive);
-        }
-    }
-
-    /// The points as the store records them.
-    pub fn into_points(self) -> Vec<AdmissionForecastPoint> {
-        self.points
-            .into_iter()
-            .map(
-                |(offset_minutes, cpu_cores, memory)| AdmissionForecastPoint {
-                    offset_minutes,
-                    cpu_cores,
-                    memory_bytes: memory.bytes().max(0.0).round() as u64,
-                },
-            )
-            .collect()
     }
 }

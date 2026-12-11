@@ -137,17 +137,6 @@ pub(super) enum PushFailure {
     Exhausted(Box<PushExhausted>),
 }
 
-pub(super) struct PushExhausted {
-    target_ref: String,
-    head_sha: String,
-    attempts: u32,
-    waited_ms: u64,
-    /// When the forge first refused this push.
-    first_refused_at: DateTime<Utc>,
-    diagnostic: String,
-    error: OrbitError,
-}
-
 impl PushFailure {
     pub(super) fn into_error(self) -> OrbitError {
         match self {
@@ -181,6 +170,17 @@ impl PushFailure {
         ));
         OrbitError::ForgeUnavailable(Box::new(ForgePushHoldFailure { hold, message }))
     }
+}
+
+pub(super) struct PushExhausted {
+    target_ref: String,
+    head_sha: String,
+    attempts: u32,
+    waited_ms: u64,
+    /// When the forge first refused this push.
+    first_refused_at: DateTime<Utc>,
+    diagnostic: String,
+    error: OrbitError,
 }
 
 /// What a publication read showed for the pushed ref.

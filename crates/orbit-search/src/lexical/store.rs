@@ -33,12 +33,6 @@ pub struct LexicalStore {
     read_only: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct SearchIndexStats {
-    pub chunks: usize,
-    pub tasks: usize,
-}
-
 impl LexicalStore {
     pub fn open(path: &Path) -> Result<Self, OrbitError> {
         let opened = orbit_common::storage::sqlite::open_private(path)?;
@@ -353,6 +347,12 @@ impl LexicalStore {
             )
             .map_err(err)
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchIndexStats {
+    pub chunks: usize,
+    pub tasks: usize,
 }
 
 fn err(error: rusqlite::Error) -> OrbitError {

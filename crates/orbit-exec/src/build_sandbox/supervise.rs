@@ -57,12 +57,6 @@ pub struct BuildLog {
     elided: u64,
 }
 
-impl Default for BuildLog {
-    fn default() -> Self {
-        Self::with_cap(PLUGIN_BUILD_LOG_CAP_BYTES)
-    }
-}
-
 impl BuildLog {
     /// A log keeping at most `cap` bytes of output.
     pub fn with_cap(cap: usize) -> Self {
@@ -109,6 +103,12 @@ impl BuildLog {
         }
         out.extend(self.tail.iter());
         out
+    }
+}
+
+impl Default for BuildLog {
+    fn default() -> Self {
+        Self::with_cap(PLUGIN_BUILD_LOG_CAP_BYTES)
     }
 }
 

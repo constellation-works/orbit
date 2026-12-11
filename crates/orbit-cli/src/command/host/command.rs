@@ -27,6 +27,13 @@ pub struct HostCommand {
     pub command: HostSubcommand,
 }
 
+impl HostCommand {
+    pub fn execute_without_runtime(self, resolved: &Resolved) -> CommandOut {
+        let global_root = resolved.generation_root()?;
+        self.command.execute_without_runtime(global_root)
+    }
+}
+
 #[derive(Subcommand)]
 pub enum HostSubcommand {
     /// Register a remote host, reading its identity from the host over SSH
@@ -43,13 +50,6 @@ pub enum HostSubcommand {
     Online(HostShowArgs),
     /// Remove a registered host
     Remove(HostRemoveArgs),
-}
-
-impl HostCommand {
-    pub fn execute_without_runtime(self, resolved: &Resolved) -> CommandOut {
-        let global_root = resolved.generation_root()?;
-        self.command.execute_without_runtime(global_root)
-    }
 }
 
 impl HostSubcommand {

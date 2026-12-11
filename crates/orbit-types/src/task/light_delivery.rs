@@ -298,14 +298,6 @@ pub struct LightDeliveryReplayKey {
     identity_note: String,
 }
 
-impl PartialEq for LightDeliveryReplayKey {
-    fn eq(&self, other: &Self) -> bool {
-        self.event() == other.event() && self.identity_note == other.identity_note
-    }
-}
-
-impl Eq for LightDeliveryReplayKey {}
-
 impl LightDeliveryReplayKey {
     /// The recorded tag.
     #[must_use]
@@ -420,6 +412,14 @@ impl LightDeliveryReplayKey {
         key
     }
 }
+
+impl PartialEq for LightDeliveryReplayKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.event() == other.event() && self.identity_note == other.identity_note
+    }
+}
+
+impl Eq for LightDeliveryReplayKey {}
 
 /// A light-delivery decision as task history records it: the one encoder
 /// every history writer uses, and the one compatibility codec that reads

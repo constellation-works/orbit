@@ -230,6 +230,18 @@ impl Owner {
     }
 }
 
+impl Owner {
+    /// `task` as one owner-local drain wave candidate, with the footprint
+    /// its gate would reserve.
+    fn wave_candidate(&self, task: &Task) -> OwnerWaveCandidate {
+        OwnerWaveCandidate {
+            task_id: task.id.clone(),
+            footprint: crate::claim::canonical_footprint(&task.context_files, &self.repo)
+                .expect("canonical footprint"),
+        }
+    }
+}
+
 struct Spec<'a> {
     title: &'a str,
     status: TaskStatus,
@@ -257,18 +269,6 @@ enum Change {
     Dependency,
     Footprint,
     PilotHold,
-}
-
-impl Owner {
-    /// `task` as one owner-local drain wave candidate, with the footprint
-    /// its gate would reserve.
-    fn wave_candidate(&self, task: &Task) -> OwnerWaveCandidate {
-        OwnerWaveCandidate {
-            task_id: task.id.clone(),
-            footprint: crate::claim::canonical_footprint(&task.context_files, &self.repo)
-                .expect("canonical footprint"),
-        }
-    }
 }
 
 /// What an ordinary section in each partition got while an admission

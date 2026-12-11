@@ -38,8 +38,6 @@ pub(crate) struct MuseRuntime {
     required_env_vars: &'static [&'static str],
 }
 
-pub(crate) struct MuseFactory;
-
 impl MuseRuntime {
     pub(crate) fn new(
         command: String,
@@ -54,6 +52,30 @@ impl MuseRuntime {
         }
     }
 }
+
+impl AgentRuntime for MuseRuntime {
+    fn invoke(&self, req: AgentRequest) -> Result<AgentInvocationSpec, OrbitError> {
+        let mut spec = crate::providers::build_invocation_spec(
+            self.required_env_vars,
+            self.command.clone(),
+            self.cli.args(),
+            self.cli.prompt(&req.envelope_json),
+        );
+        spec.fixed_env = MUSE_CLI_FIXED_ENV;
+        spec.prompt_file_flag = Some(MUSE_PROMPT_FILE_FLAG);
+        // The retained `run.terminal.completed` record carries no usage in
+        // Muse Code 1.4.10. Account windows (1.4.12 `status`, 1.4.13
+        // `run.usage`) come from the separate `run_usage` allowance via
+        // `provider_usage_windows`; per-run token accounting remains unreported here.
+        Ok(spec)
+    }
+
+    fn model_name(&self) -> Option<&str> {
+        self.cli.model_name()
+    }
+}
+
+pub(crate) struct MuseFactory;
 
 impl AgentRuntimeFactory for MuseFactory {
     fn key(&self) -> &'static str {
@@ -84,27 +106,5 @@ impl AgentRuntimeFactory for MuseFactory {
                 cfg.provider_key
             ))),
         }
-    }
-}
-
-impl AgentRuntime for MuseRuntime {
-    fn invoke(&self, req: AgentRequest) -> Result<AgentInvocationSpec, OrbitError> {
-        let mut spec = crate::providers::build_invocation_spec(
-            self.required_env_vars,
-            self.command.clone(),
-            self.cli.args(),
-            self.cli.prompt(&req.envelope_json),
-        );
-        spec.fixed_env = MUSE_CLI_FIXED_ENV;
-        spec.prompt_file_flag = Some(MUSE_PROMPT_FILE_FLAG);
-        // The retained `run.terminal.completed` record carries no usage in
-        // Muse Code 1.4.10. Account windows (1.4.12 `status`, 1.4.13
-        // `run.usage`) come from the separate `run_usage` allowance via
-        // `provider_usage_windows`; per-run token accounting remains unreported here.
-        Ok(spec)
-    }
-
-    fn model_name(&self) -> Option<&str> {
-        self.cli.model_name()
     }
 }

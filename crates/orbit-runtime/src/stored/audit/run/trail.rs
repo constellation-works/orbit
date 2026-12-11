@@ -270,37 +270,6 @@ pub struct RunProviderProcess {
     pub stopped_descendants: Vec<RunStoppedDescendant>,
 }
 
-/// A descendant of a provider child that stayed stopped (state `T`) past the
-/// supervisor's threshold, and what the supervisor did about it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RunStoppedDescendant {
-    pub ts: Option<DateTime<Utc>>,
-    pub pid: u32,
-    pub pid_start_time: Option<String>,
-    pub command: Option<String>,
-    pub stopped_ms: Option<u64>,
-    /// The supervisor delivered `SIGKILL` to it.
-    pub ended: bool,
-    pub error: Option<String>,
-    /// The same process was still stopped when this projection was read.
-    pub still_stopped: bool,
-}
-
-impl RunStoppedDescendant {
-    pub fn to_json(&self) -> Value {
-        serde_json::json!({
-            "ts": self.ts.map(|ts| ts.to_rfc3339()),
-            "pid": self.pid,
-            "pid_start_time": self.pid_start_time,
-            "command": self.command,
-            "stopped_ms": self.stopped_ms,
-            "ended": self.ended,
-            "error": self.error,
-            "still_stopped": self.still_stopped,
-        })
-    }
-}
-
 impl RunProviderProcess {
     /// The stopped descendant an open, live child is blocked on: one the
     /// supervisor found stopped past its threshold that is still stopped now.
@@ -349,6 +318,37 @@ impl RunProviderProcess {
             "blocked_on_stopped_descendant": self
                 .blocked_on_stopped_descendant()
                 .map(RunStoppedDescendant::to_json),
+        })
+    }
+}
+
+/// A descendant of a provider child that stayed stopped (state `T`) past the
+/// supervisor's threshold, and what the supervisor did about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunStoppedDescendant {
+    pub ts: Option<DateTime<Utc>>,
+    pub pid: u32,
+    pub pid_start_time: Option<String>,
+    pub command: Option<String>,
+    pub stopped_ms: Option<u64>,
+    /// The supervisor delivered `SIGKILL` to it.
+    pub ended: bool,
+    pub error: Option<String>,
+    /// The same process was still stopped when this projection was read.
+    pub still_stopped: bool,
+}
+
+impl RunStoppedDescendant {
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({
+            "ts": self.ts.map(|ts| ts.to_rfc3339()),
+            "pid": self.pid,
+            "pid_start_time": self.pid_start_time,
+            "command": self.command,
+            "stopped_ms": self.stopped_ms,
+            "ended": self.ended,
+            "error": self.error,
+            "still_stopped": self.still_stopped,
         })
     }
 }

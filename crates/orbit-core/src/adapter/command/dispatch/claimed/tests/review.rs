@@ -70,6 +70,46 @@ pub(super) struct Owner {
     lose_next_put: AtomicBool,
 }
 
+impl Owner {
+    pub(super) fn hold(&self, path: &str, bytes: &[u8]) {
+        self.artifacts
+            .lock()
+            .unwrap()
+            .insert(path.to_string(), bytes.to_vec());
+    }
+
+    /// [`Self::hold`] as Orbit's system writer attaches it.
+    pub(super) fn hold_as_system(&self, path: &str, bytes: &[u8]) {
+        self.hold(path, bytes);
+        self.system.lock().unwrap().insert(path.to_string());
+    }
+
+    pub(super) fn forget(&self, path: &str) {
+        self.artifacts.lock().unwrap().remove(path);
+        self.system.lock().unwrap().remove(path);
+    }
+
+    pub(super) fn reads(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, ..)| name == GET)
+            .map(|(_, input, _)| input["path"].as_str().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    pub(super) fn puts(&self) -> Vec<Value> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, ..)| name == PUT)
+            .map(|(_, input, _)| input.clone())
+            .collect()
+    }
+}
+
 impl OwnerCoordinator for Owner {
     fn call(
         &self,
@@ -111,46 +151,6 @@ impl OwnerCoordinator for Owner {
             read["created_by"] = json!("system");
         }
         Ok(read)
-    }
-}
-
-impl Owner {
-    pub(super) fn hold(&self, path: &str, bytes: &[u8]) {
-        self.artifacts
-            .lock()
-            .unwrap()
-            .insert(path.to_string(), bytes.to_vec());
-    }
-
-    /// [`Self::hold`] as Orbit's system writer attaches it.
-    pub(super) fn hold_as_system(&self, path: &str, bytes: &[u8]) {
-        self.hold(path, bytes);
-        self.system.lock().unwrap().insert(path.to_string());
-    }
-
-    pub(super) fn forget(&self, path: &str) {
-        self.artifacts.lock().unwrap().remove(path);
-        self.system.lock().unwrap().remove(path);
-    }
-
-    pub(super) fn reads(&self) -> Vec<String> {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, ..)| name == GET)
-            .map(|(_, input, _)| input["path"].as_str().unwrap_or_default().to_string())
-            .collect()
-    }
-
-    pub(super) fn puts(&self) -> Vec<Value> {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, ..)| name == PUT)
-            .map(|(_, input, _)| input.clone())
-            .collect()
     }
 }
 

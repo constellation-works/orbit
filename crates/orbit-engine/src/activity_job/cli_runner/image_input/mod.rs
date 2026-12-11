@@ -38,18 +38,6 @@ pub(super) struct ImageInputPlan {
     images: Vec<PathBuf>,
 }
 
-/// The staged images of one invocation. Dropping it removes them.
-pub(super) struct StagedImages {
-    _directory: tempfile::TempDir,
-    mode: ImageInputMode,
-    code: String,
-    paths: Vec<String>,
-    /// argv appended at launch (`attach_args` only).
-    pub(super) args: Vec<String>,
-    /// The prompt section that tells the agent where the images are.
-    pub(super) instruction: String,
-}
-
 impl ImageInputPlan {
     /// Render the canary and stage it, then a copy of each requested image
     /// relative to `cwd`, in a new private directory under `scratch`.
@@ -94,6 +82,18 @@ impl ImageInputPlan {
             instruction,
         })
     }
+}
+
+/// The staged images of one invocation. Dropping it removes them.
+pub(super) struct StagedImages {
+    _directory: tempfile::TempDir,
+    mode: ImageInputMode,
+    code: String,
+    paths: Vec<String>,
+    /// argv appended at launch (`attach_args` only).
+    pub(super) args: Vec<String>,
+    /// The prompt section that tells the agent where the images are.
+    pub(super) instruction: String,
 }
 
 impl StagedImages {

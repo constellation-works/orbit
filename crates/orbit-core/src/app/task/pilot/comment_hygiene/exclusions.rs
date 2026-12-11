@@ -31,14 +31,6 @@ pub(super) struct GitAttributeRules {
     rules: Vec<GitAttributeRule>,
 }
 
-#[derive(Debug)]
-struct GitAttributeRule {
-    pattern: String,
-    binary: Option<bool>,
-    generated: Option<bool>,
-    vendored: Option<bool>,
-}
-
 impl GitAttributeRules {
     pub(super) fn parse(raw: &str) -> Self {
         let mut rules = Vec::new();
@@ -104,6 +96,14 @@ impl GitAttributeRules {
             None
         }
     }
+}
+
+#[derive(Debug)]
+struct GitAttributeRule {
+    pattern: String,
+    binary: Option<bool>,
+    generated: Option<bool>,
+    vendored: Option<bool>,
 }
 
 pub(super) fn classify_path_exclusion(

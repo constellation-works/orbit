@@ -115,31 +115,6 @@ pub struct ExecutorCensus {
     tag_label_requirements: orbit_types::task::TagLabelRequirements,
 }
 
-/// How a census classes the admitted task, as the receipt records it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AdmissionAffinityClass {
-    /// Only the requesting executor can run it.
-    Exclusive,
-    /// Some, but not every, live executor can run it.
-    Shared,
-    /// Every live executor can run it.
-    Fungible,
-}
-
-/// The ordering facts behind an admitted task: its affinity class, how many
-/// live executors could run it, and the census it was ordered against.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AdmissionAffinity {
-    pub class: AdmissionAffinityClass,
-    pub eligible_executors: usize,
-    /// The affinity reach the order used.
-    pub reach: AdmissionAffinityReach,
-    /// Machine ids of the live executors in the census, the requester
-    /// among them.
-    pub census: Vec<String>,
-}
-
 impl ExecutorCensus {
     /// The requester with `capability`, and every other live executor in
     /// `others`. An entry of the requester's own machine among `others` is
@@ -283,6 +258,31 @@ impl ExecutorCensus {
             census: self.machine_ids(),
         }
     }
+}
+
+/// How a census classes the admitted task, as the receipt records it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdmissionAffinityClass {
+    /// Only the requesting executor can run it.
+    Exclusive,
+    /// Some, but not every, live executor can run it.
+    Shared,
+    /// Every live executor can run it.
+    Fungible,
+}
+
+/// The ordering facts behind an admitted task: its affinity class, how many
+/// live executors could run it, and the census it was ordered against.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdmissionAffinity {
+    pub class: AdmissionAffinityClass,
+    pub eligible_executors: usize,
+    /// The affinity reach the order used.
+    pub reach: AdmissionAffinityReach,
+    /// Machine ids of the live executors in the census, the requester
+    /// among them.
+    pub census: Vec<String>,
 }
 
 /// Why `task`'s effective OS requirement excludes an executor on `os`, or

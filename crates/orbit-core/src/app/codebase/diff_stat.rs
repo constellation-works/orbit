@@ -83,13 +83,6 @@ struct Counts {
     reviewable_deleted: u64,
 }
 
-/// Class counts for one task, and reviewable lines when at least one of its
-/// commits could be attributed without naming another task.
-struct Attributed {
-    counts: Counts,
-    reviewable: Option<ReviewableLines>,
-}
-
 impl Counts {
     fn add_classes(&mut self, other: &Self) {
         for (into, from) in [
@@ -109,6 +102,13 @@ impl Counts {
             deleted: self.reviewable_deleted,
         }
     }
+}
+
+/// Class counts for one task, and reviewable lines when at least one of its
+/// commits could be attributed without naming another task.
+struct Attributed {
+    counts: Counts,
+    reviewable: Option<ReviewableLines>,
 }
 
 impl Attributed {

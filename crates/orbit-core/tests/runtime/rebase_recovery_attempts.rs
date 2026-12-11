@@ -38,38 +38,6 @@ struct Fixture {
     run: String,
 }
 
-fn fixture() -> Fixture {
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-    );
-    let input = json!({ "task_ids": ["T-REBASE"] });
-    let run = jobs
-        .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
-        .unwrap();
-    jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
-        .unwrap();
-    jobs.write_run_state(
-        &run.run_id,
-        &PipelineState::new(run.run_id.clone(), run.job_id, input),
-    )
-    .unwrap();
-    Fixture {
-        _root: root,
-        global,
-        repo,
-        runtime,
-        jobs,
-        run: run.run_id,
-    }
-}
-
 impl Fixture {
     fn workspace(&self) -> String {
         self.repo.to_string_lossy().into_owned()
@@ -135,6 +103,38 @@ impl Fixture {
         orbit_core::test_support::EngineHost::new(&self.runtime)
             .verify_rebase_recovery(&self.run, STEP, checkpoint)
             .unwrap()
+    }
+}
+
+fn fixture() -> Fixture {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        runtime.sqlite_store().unwrap(),
+        runtime.workspace_id().unwrap(),
+    );
+    let input = json!({ "task_ids": ["T-REBASE"] });
+    let run = jobs
+        .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
+        .unwrap();
+    jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
+        .unwrap();
+    jobs.write_run_state(
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, input),
+    )
+    .unwrap();
+    Fixture {
+        _root: root,
+        global,
+        repo,
+        runtime,
+        jobs,
+        run: run.run_id,
     }
 }
 

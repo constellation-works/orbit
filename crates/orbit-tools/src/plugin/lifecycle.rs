@@ -13,12 +13,6 @@ pub struct BrokerSessions {
     backends: Mutex<BTreeMap<usize, ScopedBackend>>,
 }
 
-struct ScopedBackend {
-    // Retain the original so its address cannot be recycled as another key.
-    _original: Arc<McpBackend>,
-    backend: Arc<McpBackend>,
-}
-
 impl BrokerSessions {
     pub(crate) fn backend(&self, original: &Arc<McpBackend>) -> Arc<McpBackend> {
         let mut backends = self.backends.lock().unwrap_or_else(PoisonError::into_inner);
@@ -32,6 +26,12 @@ impl BrokerSessions {
                 .backend,
         )
     }
+}
+
+struct ScopedBackend {
+    // Retain the original so its address cannot be recycled as another key.
+    _original: Arc<McpBackend>,
+    backend: Arc<McpBackend>,
 }
 
 /// Host-owned call lifetime; neither component can be supplied on the wire.

@@ -16,14 +16,6 @@ pub struct WorkspaceSourceRemoteCommand {
     pub command: WorkspaceSourceRemoteSubcommand,
 }
 
-#[derive(Subcommand)]
-pub enum WorkspaceSourceRemoteSubcommand {
-    /// Show the registered portable source-repository identity
-    Show(WorkspaceSourceRemoteShowArgs),
-    /// Replace the source remote after a repository transfer
-    Rebind(WorkspaceSourceRemoteRebindArgs),
-}
-
 impl ExecuteCore for WorkspaceSourceRemoteCommand {
     fn execute(self, core: &Core) -> CommandOut {
         match self.command {
@@ -31,6 +23,14 @@ impl ExecuteCore for WorkspaceSourceRemoteCommand {
             WorkspaceSourceRemoteSubcommand::Rebind(args) => args.execute(core),
         }
     }
+}
+
+#[derive(Subcommand)]
+pub enum WorkspaceSourceRemoteSubcommand {
+    /// Show the registered portable source-repository identity
+    Show(WorkspaceSourceRemoteShowArgs),
+    /// Replace the source remote after a repository transfer
+    Rebind(WorkspaceSourceRemoteRebindArgs),
 }
 
 #[derive(Args)]

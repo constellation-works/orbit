@@ -147,21 +147,6 @@ struct HoldSteps {
     done: Vec<FinishedHoldStep>,
 }
 
-struct FinishedHoldStep {
-    name: Cow<'static, str>,
-    started: Instant,
-    /// The step's own time: its duration less its nested steps'.
-    own: Duration,
-}
-
-/// What a long hold spent its time on: the step that cost the most, and each
-/// step's total, largest first.
-struct HoldBreakdown {
-    slowest: Cow<'static, str>,
-    slowest_time: Duration,
-    steps: String,
-}
-
 impl HoldSteps {
     /// Close the innermost open step, crediting its whole duration to the
     /// step it ran inside.
@@ -217,6 +202,21 @@ impl HoldSteps {
             steps,
         }
     }
+}
+
+struct FinishedHoldStep {
+    name: Cow<'static, str>,
+    started: Instant,
+    /// The step's own time: its duration less its nested steps'.
+    own: Duration,
+}
+
+/// What a long hold spent its time on: the step that cost the most, and each
+/// step's total, largest first.
+struct HoldBreakdown {
+    slowest: Cow<'static, str>,
+    slowest_time: Duration,
+    steps: String,
 }
 
 fn emit_released_hold_reports() {

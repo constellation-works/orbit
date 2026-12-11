@@ -254,8 +254,6 @@ struct MetricCorrection {
     upper_shift: f64,
 }
 
-type QuantileAnchors = (Option<f64>, Option<f64>);
-
 impl MetricCorrection {
     fn widens_tail(self) -> bool {
         self.upper_shift > self.median_shift
@@ -279,6 +277,8 @@ impl MetricCorrection {
         value * shift.exp()
     }
 }
+
+type QuantileAnchors = (Option<f64>, Option<f64>);
 
 /// Fitted adjustments and the uncorrected quantiles of one task's scripts.
 #[derive(Default)]

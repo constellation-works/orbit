@@ -22,6 +22,38 @@ pub struct PluginPinFile {
     pub plugins: Vec<PluginPin>,
 }
 
+impl PluginPinFile {
+    pub fn validate(&self) -> Result<(), PluginPinError> {
+        if self.schema_version != PIN_FILE_SCHEMA_VERSION {
+            return Err(PluginPinError::UnsupportedSchemaVersion {
+                found: self.schema_version,
+            });
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (index, pin) in self.plugins.iter().enumerate() {
+            if !super::is_valid_namespace(&pin.name) {
+                return Err(PluginPinError::InvalidName {
+                    index,
+                    name: pin.name.clone(),
+                });
+            }
+            if !seen.insert(pin.name.as_str()) {
+                return Err(PluginPinError::DuplicateName {
+                    index,
+                    name: pin.name.clone(),
+                });
+            }
+            if let Some(version) = &pin.version {
+                super::SemverRange::parse(version)
+                    .map_err(|reason| PluginPinError::InvalidVersion { index, reason })?;
+            }
+            validate_pin_digest(index, pin)?;
+            validate_pin_artifact_digest(index, pin)?;
+        }
+        Ok(())
+    }
+}
+
 impl Default for PluginPinFile {
     fn default() -> Self {
         Self {
@@ -57,38 +89,6 @@ pub struct PluginPin {
     pub artifact_digest: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
-}
-
-impl PluginPinFile {
-    pub fn validate(&self) -> Result<(), PluginPinError> {
-        if self.schema_version != PIN_FILE_SCHEMA_VERSION {
-            return Err(PluginPinError::UnsupportedSchemaVersion {
-                found: self.schema_version,
-            });
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        for (index, pin) in self.plugins.iter().enumerate() {
-            if !super::is_valid_namespace(&pin.name) {
-                return Err(PluginPinError::InvalidName {
-                    index,
-                    name: pin.name.clone(),
-                });
-            }
-            if !seen.insert(pin.name.as_str()) {
-                return Err(PluginPinError::DuplicateName {
-                    index,
-                    name: pin.name.clone(),
-                });
-            }
-            if let Some(version) = &pin.version {
-                super::SemverRange::parse(version)
-                    .map_err(|reason| PluginPinError::InvalidVersion { index, reason })?;
-            }
-            validate_pin_digest(index, pin)?;
-            validate_pin_artifact_digest(index, pin)?;
-        }
-        Ok(())
-    }
 }
 
 /// The URL when `source` names an archive Orbit fetches over the network.

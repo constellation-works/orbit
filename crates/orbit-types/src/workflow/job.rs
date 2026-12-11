@@ -177,82 +177,6 @@ pub enum JobRunState {
     Held,
 }
 
-/// [ORB-10965] Outcome of applying a `Start` event to a job run.
-///
-/// Scheduling is at-least-once, so the same queued run can be delivered to two
-/// workers, or redelivered to the worker that already owns it. Start is
-/// therefore idempotent *per owner*: exactly one caller is granted execution
-/// authority, and a duplicate delivery from that same owner is a no-op rather
-/// than a state-machine violation. A duplicate from a *different* owner is a
-/// conflict — the incumbent keeps authority — and is reported separately so
-/// the caller can distinguish it from a genuinely illegal transition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JobRunStartOutcome {
-    /// This caller won the transition into `running` and owns execution.
-    Started,
-    /// The run had already been started by an equivalent owner. Nothing was
-    /// written; the first Start still owns execution.
-    AlreadyStarted,
-    /// No run with the requested id exists.
-    NotFound,
-}
-
-impl JobRunStartOutcome {
-    /// True only for the single caller that won the transition. Every other
-    /// outcome — including a same-owner redelivery — must not execute the run.
-    pub fn owns_execution(self) -> bool {
-        matches!(self, Self::Started)
-    }
-}
-
-/// [ORB-11253] Outcome of a transactional pipeline-state mutation.
-///
-/// A run's state is one document that several writers touch: the engine
-/// checkpoints steps and records child dispatches, and an operator sets run
-/// controls. "Read it, change it, write it" loses whichever change landed in
-/// between, and a run terminalizes on its own worker's schedule, so both the
-/// decision and the write have to happen in one transaction. This is what that
-/// combined operation answers; the two refusals write nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunStateUpdate {
-    /// The state was mutated and persisted.
-    Updated,
-    /// No run with the requested id exists in this workspace.
-    NotFound,
-    /// The run exists but has no persisted pipeline state yet.
-    NoState,
-}
-
-/// Events that drive job run state transitions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunEvent {
-    Start,
-    Complete,
-    Fail,
-    Timeout,
-    Cancel,
-    Abandon,
-    /// Owner process died without finalizing the run (orphan reconciliation).
-    Interrupt,
-    /// A settled review is awaiting named external evidence.
-    Hold,
-}
-
-impl Display for RunEvent {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        match self {
-            RunEvent::Start => write!(f, "start"),
-            RunEvent::Complete => write!(f, "complete"),
-            RunEvent::Fail => write!(f, "fail"),
-            RunEvent::Timeout => write!(f, "timeout"),
-            RunEvent::Cancel => write!(f, "cancel"),
-            RunEvent::Abandon => write!(f, "abandon"),
-            RunEvent::Interrupt => write!(f, "interrupt"),
-            RunEvent::Hold => write!(f, "hold"),
-        }
-    }
-}
-
 impl JobRunState {
     /// Returns true if this state cannot be overwritten by a later finalization.
     pub fn is_terminal(self) -> bool {
@@ -345,6 +269,82 @@ impl FromStr for JobRunState {
             "interrupted" => Ok(JobRunState::Interrupted),
             "held" => Ok(JobRunState::Held),
             other => Err(format!("unknown job run state: {other}")),
+        }
+    }
+}
+
+/// [ORB-10965] Outcome of applying a `Start` event to a job run.
+///
+/// Scheduling is at-least-once, so the same queued run can be delivered to two
+/// workers, or redelivered to the worker that already owns it. Start is
+/// therefore idempotent *per owner*: exactly one caller is granted execution
+/// authority, and a duplicate delivery from that same owner is a no-op rather
+/// than a state-machine violation. A duplicate from a *different* owner is a
+/// conflict — the incumbent keeps authority — and is reported separately so
+/// the caller can distinguish it from a genuinely illegal transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobRunStartOutcome {
+    /// This caller won the transition into `running` and owns execution.
+    Started,
+    /// The run had already been started by an equivalent owner. Nothing was
+    /// written; the first Start still owns execution.
+    AlreadyStarted,
+    /// No run with the requested id exists.
+    NotFound,
+}
+
+impl JobRunStartOutcome {
+    /// True only for the single caller that won the transition. Every other
+    /// outcome — including a same-owner redelivery — must not execute the run.
+    pub fn owns_execution(self) -> bool {
+        matches!(self, Self::Started)
+    }
+}
+
+/// [ORB-11253] Outcome of a transactional pipeline-state mutation.
+///
+/// A run's state is one document that several writers touch: the engine
+/// checkpoints steps and records child dispatches, and an operator sets run
+/// controls. "Read it, change it, write it" loses whichever change landed in
+/// between, and a run terminalizes on its own worker's schedule, so both the
+/// decision and the write have to happen in one transaction. This is what that
+/// combined operation answers; the two refusals write nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunStateUpdate {
+    /// The state was mutated and persisted.
+    Updated,
+    /// No run with the requested id exists in this workspace.
+    NotFound,
+    /// The run exists but has no persisted pipeline state yet.
+    NoState,
+}
+
+/// Events that drive job run state transitions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEvent {
+    Start,
+    Complete,
+    Fail,
+    Timeout,
+    Cancel,
+    Abandon,
+    /// Owner process died without finalizing the run (orphan reconciliation).
+    Interrupt,
+    /// A settled review is awaiting named external evidence.
+    Hold,
+}
+
+impl Display for RunEvent {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RunEvent::Start => write!(f, "start"),
+            RunEvent::Complete => write!(f, "complete"),
+            RunEvent::Fail => write!(f, "fail"),
+            RunEvent::Timeout => write!(f, "timeout"),
+            RunEvent::Cancel => write!(f, "cancel"),
+            RunEvent::Abandon => write!(f, "abandon"),
+            RunEvent::Interrupt => write!(f, "interrupt"),
+            RunEvent::Hold => write!(f, "hold"),
         }
     }
 }

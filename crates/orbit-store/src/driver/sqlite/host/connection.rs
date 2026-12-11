@@ -82,26 +82,6 @@ impl Store {
     }
 }
 
-pub struct StoreTx<'a> {
-    pub(crate) tx: Transaction<'a>,
-    /// The opening handle's [`Store::footprint_lock_modes`].
-    pub(crate) lock_modes: FootprintLockModes,
-}
-
-impl StoreTx<'_> {
-    /// Borrow the transaction as a raw SQLite connection for crate-internal
-    /// persistence and test fixtures.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn connection(&self) -> &Connection {
-        &self.tx
-    }
-
-    #[cfg(not(any(test, feature = "test-support")))]
-    pub(crate) fn connection(&self) -> &Connection {
-        &self.tx
-    }
-}
-
 impl Store {
     /// File name of the host-global SQLite database inside Orbit's global root.
     pub const FILE_NAME: &'static str = super::FILE_NAME;
@@ -461,6 +441,26 @@ impl Store {
         let conn = orbit_common::fs::lock_wait::mutex(&self.conn)
             .map_err(|e| OrbitError::Store(format!("mutex poisoned: {e}")))?;
         check_connection_writable(&conn)
+    }
+}
+
+pub struct StoreTx<'a> {
+    pub(crate) tx: Transaction<'a>,
+    /// The opening handle's [`Store::footprint_lock_modes`].
+    pub(crate) lock_modes: FootprintLockModes,
+}
+
+impl StoreTx<'_> {
+    /// Borrow the transaction as a raw SQLite connection for crate-internal
+    /// persistence and test fixtures.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn connection(&self) -> &Connection {
+        &self.tx
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.tx
     }
 }
 

@@ -171,14 +171,6 @@ pub(super) struct Run {
 #[derive(PartialEq)]
 struct End(f64, usize);
 
-/// How the outstanding wait in [`ScheduleState::returns`] ends.
-#[derive(Clone, Copy)]
-enum ReturnKind {
-    Requeue,
-    Resolve,
-    Absorb,
-}
-
 impl Eq for End {}
 
 impl PartialOrd for End {
@@ -191,6 +183,14 @@ impl Ord for End {
     fn cmp(&self, other: &Self) -> Ordering {
         other.0.total_cmp(&self.0).then(other.1.cmp(&self.1))
     }
+}
+
+/// How the outstanding wait in [`ScheduleState::returns`] ends.
+#[derive(Clone, Copy)]
+enum ReturnKind {
+    Requeue,
+    Resolve,
+    Absorb,
 }
 
 /// Buffers reused across iterations.

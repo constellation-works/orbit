@@ -94,140 +94,6 @@ struct Fixture {
     cycle_run: std::cell::RefCell<Option<String>>,
 }
 
-fn fixture() -> Fixture {
-    fixture_at("repo")
-}
-
-fn git_in(dir: &std::path::Path, args: &[&str]) -> String {
-    let out = crate::git_test_support::command()
-        .args([
-            "-c",
-            "user.name=Orbit Test",
-            "-c",
-            "user.email=orbit-test@example.com",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "git {args:?}: {out:?}");
-    String::from_utf8(out.stdout).unwrap().trim().to_string()
-}
-
-/// A fixture whose workspace root directory is named `repo_dir`.
-fn fixture_at(repo_dir: &str) -> Fixture {
-    crate::scenarios::require_isolated_mutable_fixture("resident_cycle::fixture");
-    let env = std::cell::RefCell::new(Some(orbit_common::test_env::unset(TOOL_ENV)));
-    // The default macOS temp path leaves too little room for the broker socket.
-    let tmp = if cfg!(target_os = "macos") {
-        PathBuf::from("/tmp")
-    } else {
-        orbit_common::test_env::bulk_write_temp_dir()
-    };
-    let _root = TempDir::new_in(tmp).unwrap();
-    let (global, repo) = (_root.path().join("global"), _root.path().join(repo_dir));
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    std::fs::write(repo.join(".orbit/config.toml"), CONFIG).unwrap();
-    std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
-    git_in(&repo, &["init", "-q", "-b", "main"]);
-    git_in(&repo, &["add", "."]);
-    git_in(&repo, &["commit", "-qm", "seed"]);
-    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let ws = runtime.workspace_id().unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(runtime.sqlite_store().unwrap(), ws);
-    Fixture {
-        env,
-        _root,
-        global,
-        repo,
-        runtime,
-        jobs,
-        cycle_run: Default::default(),
-    }
-}
-
-/// Preserve the existing per-test child process, authority clearing and deadline.
-macro_rules! isolated_fixture {
-    ($name:ident) => {{
-        if !super::dispatch_admission::isolated(concat!("resident_cycle::", stringify!($name))) {
-            return;
-        }
-        fixture()
-    }};
-    ($name:ident, $repo_dir:expr) => {{
-        if !super::dispatch_admission::isolated(concat!("resident_cycle::", stringify!($name))) {
-            return;
-        }
-        fixture_at($repo_dir)
-    }};
-}
-
-fn session(capability: McpCapability) -> ToolSessionContext {
-    ToolSessionContext {
-        effective_capabilities: [capability].into(),
-        ..Default::default()
-    }
-}
-
-fn dispatch_tool(
-    runtime: &OrbitRuntime,
-    tool: &str,
-    input: Value,
-    entry_point: ToolEntryPoint,
-    session_context: ToolSessionContext,
-) -> Result<Value, String> {
-    let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-    let env = orbit_common::Env::capture();
-    let rt = orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone());
-    let tc = orbit_core::adapter::command::ToolCommandCall {
-        name: &tool,
-        input,
-        agent_override: None,
-        model_override: None,
-        entry_point,
-        session_context,
-    };
-    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-        &rt, &env, tc,
-    )
-    .map(|outcome| outcome.value)
-    .map_err(|error| error.to_string())
-}
-
-pub(super) fn call(
-    runtime: &OrbitRuntime,
-    tool: &str,
-    input: Value,
-    capability: McpCapability,
-) -> Result<Value, String> {
-    // MCP names a family action through its family.
-    let ctx = session(capability);
-    dispatch_tool(runtime, tool, input, ToolEntryPoint::Mcp, ctx)
-}
-
-/// The local `orbit tool run` route a resident shell uses: no session
-/// capabilities, so authority is the process envelope, and the family name
-/// is what the caller sends.
-pub(super) fn call_cli(runtime: &OrbitRuntime, tool: &str, input: Value) -> Result<Value, String> {
-    let ctx = ToolSessionContext {
-        transport: Some(McpTransport::Local),
-        ..Default::default()
-    };
-    dispatch_tool(runtime, tool, input, ToolEntryPoint::Cli, ctx)
-}
-
-#[cfg(unix)]
-pub(super) fn resident_test_broker(
-    runtime: &OrbitRuntime,
-    mandate: &str,
-    run_id: &str,
-) -> orbit_core::runtime::plugin::broker::PluginBroker {
-    resident_broker_under(runtime, mandate, run_id, None)
-}
-
 impl Fixture {
     fn with_tool_env<T>(&self, overrides: &[(&str, Option<&str>)], body: impl FnOnce() -> T) -> T {
         self.env.borrow_mut().take();
@@ -952,6 +818,140 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
         let due = evaluate_routine(&self.automation_runtime(), &routine(), true, now).unwrap();
         due.reason == "would_fire"
     }
+}
+
+fn fixture() -> Fixture {
+    fixture_at("repo")
+}
+
+fn git_in(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = crate::git_test_support::command()
+        .args([
+            "-c",
+            "user.name=Orbit Test",
+            "-c",
+            "user.email=orbit-test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// A fixture whose workspace root directory is named `repo_dir`.
+fn fixture_at(repo_dir: &str) -> Fixture {
+    crate::scenarios::require_isolated_mutable_fixture("resident_cycle::fixture");
+    let env = std::cell::RefCell::new(Some(orbit_common::test_env::unset(TOOL_ENV)));
+    // The default macOS temp path leaves too little room for the broker socket.
+    let tmp = if cfg!(target_os = "macos") {
+        PathBuf::from("/tmp")
+    } else {
+        orbit_common::test_env::bulk_write_temp_dir()
+    };
+    let _root = TempDir::new_in(tmp).unwrap();
+    let (global, repo) = (_root.path().join("global"), _root.path().join(repo_dir));
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    std::fs::write(repo.join(".orbit/config.toml"), CONFIG).unwrap();
+    std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
+    git_in(&repo, &["init", "-q", "-b", "main"]);
+    git_in(&repo, &["add", "."]);
+    git_in(&repo, &["commit", "-qm", "seed"]);
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let ws = runtime.workspace_id().unwrap();
+    let jobs = orbit_core::runtime::JobRuns::shared(runtime.sqlite_store().unwrap(), ws);
+    Fixture {
+        env,
+        _root,
+        global,
+        repo,
+        runtime,
+        jobs,
+        cycle_run: Default::default(),
+    }
+}
+
+/// Preserve the existing per-test child process, authority clearing and deadline.
+macro_rules! isolated_fixture {
+    ($name:ident) => {{
+        if !super::dispatch_admission::isolated(concat!("resident_cycle::", stringify!($name))) {
+            return;
+        }
+        fixture()
+    }};
+    ($name:ident, $repo_dir:expr) => {{
+        if !super::dispatch_admission::isolated(concat!("resident_cycle::", stringify!($name))) {
+            return;
+        }
+        fixture_at($repo_dir)
+    }};
+}
+
+fn session(capability: McpCapability) -> ToolSessionContext {
+    ToolSessionContext {
+        effective_capabilities: [capability].into(),
+        ..Default::default()
+    }
+}
+
+fn dispatch_tool(
+    runtime: &OrbitRuntime,
+    tool: &str,
+    input: Value,
+    entry_point: ToolEntryPoint,
+    session_context: ToolSessionContext,
+) -> Result<Value, String> {
+    let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
+    let env = orbit_common::Env::capture();
+    let rt = orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone());
+    let tc = orbit_core::adapter::command::ToolCommandCall {
+        name: &tool,
+        input,
+        agent_override: None,
+        model_override: None,
+        entry_point,
+        session_context,
+    };
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        &rt, &env, tc,
+    )
+    .map(|outcome| outcome.value)
+    .map_err(|error| error.to_string())
+}
+
+pub(super) fn call(
+    runtime: &OrbitRuntime,
+    tool: &str,
+    input: Value,
+    capability: McpCapability,
+) -> Result<Value, String> {
+    // MCP names a family action through its family.
+    let ctx = session(capability);
+    dispatch_tool(runtime, tool, input, ToolEntryPoint::Mcp, ctx)
+}
+
+/// The local `orbit tool run` route a resident shell uses: no session
+/// capabilities, so authority is the process envelope, and the family name
+/// is what the caller sends.
+pub(super) fn call_cli(runtime: &OrbitRuntime, tool: &str, input: Value) -> Result<Value, String> {
+    let ctx = ToolSessionContext {
+        transport: Some(McpTransport::Local),
+        ..Default::default()
+    };
+    dispatch_tool(runtime, tool, input, ToolEntryPoint::Cli, ctx)
+}
+
+#[cfg(unix)]
+pub(super) fn resident_test_broker(
+    runtime: &OrbitRuntime,
+    mandate: &str,
+    run_id: &str,
+) -> orbit_core::runtime::plugin::broker::PluginBroker {
+    resident_broker_under(runtime, mandate, run_id, None)
 }
 
 fn history_entry(event: &str, note: String, at: DateTime<Utc>) -> TaskHistoryEntry {

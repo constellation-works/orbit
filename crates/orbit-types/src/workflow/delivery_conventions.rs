@@ -132,17 +132,6 @@ pub struct PrSectionGap {
     pub publication: Option<PrSectionGapPublication>,
 }
 
-/// The exact body a delivery created its pull request with. Only a live body
-/// with this digest on a pull request from this head branch is that
-/// publication; a human edit changes the digest.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub struct PrSectionGapPublication {
-    /// Head branch of the created pull request.
-    pub head_branch: String,
-    /// SHA-256 of the body sent to the forge's create operation.
-    pub body_sha256: String,
-}
-
 impl PrSectionGap {
     /// Whether this decision published the live body of a pull request from
     /// `head_branch`.
@@ -158,6 +147,17 @@ impl PrSectionGap {
             .as_ref()
             .is_some_and(|publication| publication.head_branch == head_branch)
     }
+}
+
+/// The exact body a delivery created its pull request with. Only a live body
+/// with this digest on a pull request from this head branch is that
+/// publication; a human edit changes the digest.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct PrSectionGapPublication {
+    /// Head branch of the created pull request.
+    pub head_branch: String,
+    /// SHA-256 of the body sent to the forge's create operation.
+    pub body_sha256: String,
 }
 
 /// Why a reused draft was kept, or which recovery mutation was reached.
@@ -617,32 +617,6 @@ pub struct DeliveryConventions {
     pub branch_name: ConventionTemplate,
 }
 
-impl Default for DeliveryConventions {
-    fn default() -> Self {
-        Self {
-            pr_title: None,
-            pr_body: None,
-            agent_sections: Vec::new(),
-            required_sections: Vec::new(),
-            missing_section: MissingSectionPolicy::Draft,
-            screenshot_section: PR_SCREENSHOT_SECTION,
-            freshness_section: PR_FRESHNESS_SECTION,
-            signature: PR_SIGNATURE,
-            pr_orchestration_trailer: PR_ORCHESTRATION_TRAILER,
-            labels: Vec::new(),
-            task_tag_labels: Vec::new(),
-            task_type_labels: BTreeMap::new(),
-            reviewers: Vec::new(),
-            draft: PR_DRAFT,
-            commit_subject: None,
-            commit_body: None,
-            orchestrated_by_trailer: COMMIT_ORCHESTRATED_BY_TRAILER,
-            regression_trailers: COMMIT_REGRESSION_TRAILERS,
-            branch_name: default_branch_template(),
-        }
-    }
-}
-
 impl DeliveryConventions {
     /// Every agent-filled heading, optional ones first, without duplicates
     /// (compared case-insensitively).
@@ -691,6 +665,32 @@ impl DeliveryConventions {
         self.required_sections
             .iter()
             .any(|required| same_section_name(required, name))
+    }
+}
+
+impl Default for DeliveryConventions {
+    fn default() -> Self {
+        Self {
+            pr_title: None,
+            pr_body: None,
+            agent_sections: Vec::new(),
+            required_sections: Vec::new(),
+            missing_section: MissingSectionPolicy::Draft,
+            screenshot_section: PR_SCREENSHOT_SECTION,
+            freshness_section: PR_FRESHNESS_SECTION,
+            signature: PR_SIGNATURE,
+            pr_orchestration_trailer: PR_ORCHESTRATION_TRAILER,
+            labels: Vec::new(),
+            task_tag_labels: Vec::new(),
+            task_type_labels: BTreeMap::new(),
+            reviewers: Vec::new(),
+            draft: PR_DRAFT,
+            commit_subject: None,
+            commit_body: None,
+            orchestrated_by_trailer: COMMIT_ORCHESTRATED_BY_TRAILER,
+            regression_trailers: COMMIT_REGRESSION_TRAILERS,
+            branch_name: default_branch_template(),
+        }
     }
 }
 

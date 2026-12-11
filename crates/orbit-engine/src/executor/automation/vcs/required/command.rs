@@ -151,60 +151,6 @@ pub(in crate::executor::automation::vcs) struct RequiredCommandRun {
     pub(in crate::executor::automation::vcs) timing: Value,
 }
 
-/// What a command reported about its own run in [`VALIDATION_SUMMARY_ENV`]:
-/// `{"schema_version": 1, "selection": ..., "tests_run": n | null}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ValidationSummary {
-    /// What the command chose to test, in its own terms. Only compared for
-    /// equality and handed back through [`VALIDATION_SELECTION_ENV`].
-    pub selection: Value,
-    /// Tests executed, or `None` when the command could not count them.
-    pub tests_run: Option<u64>,
-    /// Normalized identities actually executed, from the runner's report.
-    /// Older summaries and runners without identity evidence leave this absent.
-    #[serde(default)]
-    pub executed_tests: Option<BTreeSet<String>>,
-}
-
-impl ValidationSummary {
-    fn read(path: &Path) -> Option<Self> {
-        #[derive(Deserialize)]
-        struct Recorded {
-            schema_version: u32,
-            selection: Value,
-            tests_run: Option<u64>,
-            #[serde(default)]
-            executed_tests: Option<BTreeSet<String>>,
-        }
-        let bytes = std::fs::read(path).ok()?;
-        match serde_json::from_slice::<Recorded>(&bytes) {
-            Ok(recorded) if recorded.schema_version == 1 && !recorded.selection.is_null() => {
-                Some(Self {
-                    selection: recorded.selection,
-                    tests_run: recorded.tests_run,
-                    executed_tests: recorded.executed_tests,
-                })
-            }
-            Ok(_) | Err(_) => {
-                tracing::warn!(
-                    path = %path.display(),
-                    "ignoring a required validation summary that is not schema version 1"
-                );
-                None
-            }
-        }
-    }
-}
-
-/// Evidence that a failed command lacked a tool, not a passing candidate.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MissingTool {
-    /// The tool's name, when the output names it.
-    pub(crate) tool: Option<String>,
-    /// The output line (or exit status) that showed it.
-    pub(crate) evidence: String,
-}
-
 impl RequiredCommandRun {
     /// The refusal both validation steps report for a command that did not
     /// pass, carrying a bounded summary. A missing tool is reported as the
@@ -431,6 +377,60 @@ impl RequiredCommandRun {
     pub(in crate::executor::automation::vcs) fn selection(&self) -> Option<&Value> {
         self.summary.as_ref().map(|summary| &summary.selection)
     }
+}
+
+/// What a command reported about its own run in [`VALIDATION_SUMMARY_ENV`]:
+/// `{"schema_version": 1, "selection": ..., "tests_run": n | null}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValidationSummary {
+    /// What the command chose to test, in its own terms. Only compared for
+    /// equality and handed back through [`VALIDATION_SELECTION_ENV`].
+    pub selection: Value,
+    /// Tests executed, or `None` when the command could not count them.
+    pub tests_run: Option<u64>,
+    /// Normalized identities actually executed, from the runner's report.
+    /// Older summaries and runners without identity evidence leave this absent.
+    #[serde(default)]
+    pub executed_tests: Option<BTreeSet<String>>,
+}
+
+impl ValidationSummary {
+    fn read(path: &Path) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct Recorded {
+            schema_version: u32,
+            selection: Value,
+            tests_run: Option<u64>,
+            #[serde(default)]
+            executed_tests: Option<BTreeSet<String>>,
+        }
+        let bytes = std::fs::read(path).ok()?;
+        match serde_json::from_slice::<Recorded>(&bytes) {
+            Ok(recorded) if recorded.schema_version == 1 && !recorded.selection.is_null() => {
+                Some(Self {
+                    selection: recorded.selection,
+                    tests_run: recorded.tests_run,
+                    executed_tests: recorded.executed_tests,
+                })
+            }
+            Ok(_) | Err(_) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    "ignoring a required validation summary that is not schema version 1"
+                );
+                None
+            }
+        }
+    }
+}
+
+/// Evidence that a failed command lacked a tool, not a passing candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MissingTool {
+    /// The tool's name, when the output names it.
+    pub(crate) tool: Option<String>,
+    /// The output line (or exit status) that showed it.
+    pub(crate) evidence: String,
 }
 
 /// Bound a diagnostic field on a UTF-8 boundary, leaving room for evidence.

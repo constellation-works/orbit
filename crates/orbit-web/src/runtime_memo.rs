@@ -134,31 +134,6 @@ pub(crate) struct RuntimeMemo<K, V = Value> {
     slots: Mutex<Slots<K, V>>,
 }
 
-/// One slot per (runtime identity, key); zero names the host namespace.
-type Slots<K, V> = HashMap<(usize, K), Arc<Slot<V>>>;
-
-struct Slot<V> {
-    /// Per-key gate so concurrent misses share one compute. Never held while
-    /// the map lock is held, and never held across a different key's work.
-    gate: tokio::sync::Mutex<()>,
-    value: Mutex<Option<Cached<V>>>,
-    /// Set while a background refresh of a stale entry runs, so stale reads
-    /// start only one.
-    refreshing: AtomicBool,
-}
-
-struct Cached<V> {
-    runtime: Option<Weak<Core>>,
-    computed_at: Instant,
-    ttl: Duration,
-    /// How long past `ttl` the entry may still be served stale.
-    stale_for: Duration,
-    /// Hash of the churn input the body was computed under, for host entries
-    /// that serve through its changes.
-    churn: Option<u64>,
-    body: Arc<V>,
-}
-
 impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
     pub(crate) fn new(label: &'static str) -> Self {
         Self {
@@ -386,6 +361,19 @@ impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
     }
 }
 
+/// One slot per (runtime identity, key); zero names the host namespace.
+type Slots<K, V> = HashMap<(usize, K), Arc<Slot<V>>>;
+
+struct Slot<V> {
+    /// Per-key gate so concurrent misses share one compute. Never held while
+    /// the map lock is held, and never held across a different key's work.
+    gate: tokio::sync::Mutex<()>,
+    value: Mutex<Option<Cached<V>>>,
+    /// Set while a background refresh of a stale entry runs, so stale reads
+    /// start only one.
+    refreshing: AtomicBool,
+}
+
 impl<V> Slot<V> {
     fn hit(&self, runtime: Option<&Arc<Core>>) -> Option<Served<V>> {
         self.served(runtime, Cached::is_fresh)
@@ -463,6 +451,18 @@ impl<V> Slot<V> {
                     .is_none_or(|runtime| runtime.strong_count() > 0)
         })
     }
+}
+
+struct Cached<V> {
+    runtime: Option<Weak<Core>>,
+    computed_at: Instant,
+    ttl: Duration,
+    /// How long past `ttl` the entry may still be served stale.
+    stale_for: Duration,
+    /// Hash of the churn input the body was computed under, for host entries
+    /// that serve through its changes.
+    churn: Option<u64>,
+    body: Arc<V>,
 }
 
 impl<V> Cached<V> {

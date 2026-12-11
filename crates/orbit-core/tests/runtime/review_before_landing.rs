@@ -32,6 +32,71 @@ use self::required_check::{
 use self::security_state::security_state_review_is_required_at_the_captured_delivery_layer;
 use super::review_gate_audit::Fixture;
 
+/// A before-landing run whose candidate is published to a bare `origin`, whose
+/// reviewer left an edit that settlement committed, and whose settlement was
+/// then refused with `verdict`. The reviewer commit is local only.
+struct Stranded {
+    fixture: Fixture,
+    bare: PathBuf,
+    published: String,
+    refused: String,
+}
+
+impl Stranded {
+    fn handoff(&self) -> Value {
+        failure_handoff_after(
+            &self.fixture,
+            "landing_review_gate_settle",
+            &self.refused,
+            &json!({
+                "sync_base": {"head": "candidate"},
+                "push": {"local_sha": self.published},
+            }),
+        )
+    }
+
+    fn remote(&self, reference: &str) -> String {
+        git(&self.bare, &["rev-parse", reference])
+    }
+}
+
+/// A forge on which the reviewed PR #42 already merged as [`EXTERNAL_MERGE`].
+struct MergedForge;
+
+impl TaskPrForge for MergedForge {
+    fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
+        Ok(Vec::new())
+    }
+
+    fn merged_pull_request(
+        &self,
+        _: &Path,
+        number: u64,
+    ) -> Result<Option<MergedPullRequest>, OrbitError> {
+        Ok((number == 42).then(|| MergedPullRequest {
+            pull: ForgePullRequest {
+                number,
+                head_branch: "candidate".into(),
+                body: String::new(),
+                author: "orbit-bot".into(),
+            },
+            url: "https://github.com/owner/repo/pull/42".into(),
+            base_branch: "main".into(),
+            head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
+            merge_commit: EXTERNAL_MERGE.into(),
+            merged_at: Utc::now(),
+        }))
+    }
+
+    fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
+        Ok("orbit-bot".into())
+    }
+
+    fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
+        Ok(())
+    }
+}
+
 fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
     let mut fixture = Fixture::before_landing();
     task::update_task_with_identity(
@@ -427,54 +492,7 @@ fn git(cwd: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
-/// A before-landing run whose candidate is published to a bare `origin`, whose
-/// reviewer left an edit that settlement committed, and whose settlement was
-/// then refused with `verdict`. The reviewer commit is local only.
-struct Stranded {
-    fixture: Fixture,
-    bare: PathBuf,
-    published: String,
-    refused: String,
-}
-
-/// A forge on which the reviewed PR #42 already merged as [`EXTERNAL_MERGE`].
-struct MergedForge;
-
 const EXTERNAL_MERGE: &str = "94016e8238aa0cb5e1b3c9e4d2f7a6b8c0d1e2f3";
-
-impl TaskPrForge for MergedForge {
-    fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
-        Ok(Vec::new())
-    }
-
-    fn merged_pull_request(
-        &self,
-        _: &Path,
-        number: u64,
-    ) -> Result<Option<MergedPullRequest>, OrbitError> {
-        Ok((number == 42).then(|| MergedPullRequest {
-            pull: ForgePullRequest {
-                number,
-                head_branch: "candidate".into(),
-                body: String::new(),
-                author: "orbit-bot".into(),
-            },
-            url: "https://github.com/owner/repo/pull/42".into(),
-            base_branch: "main".into(),
-            head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
-            merge_commit: EXTERNAL_MERGE.into(),
-            merged_at: Utc::now(),
-        }))
-    }
-
-    fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
-        Ok("orbit-bot".into())
-    }
-
-    fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
-        Ok(())
-    }
-}
 
 fn stranded(verdict: &str) -> Stranded {
     stranded_on(verdict, Fixture::before_landing())
@@ -531,24 +549,6 @@ fn stranded_on(verdict: &str, mut fixture: Fixture) -> Stranded {
         bare,
         published: published_head,
         refused,
-    }
-}
-
-impl Stranded {
-    fn handoff(&self) -> Value {
-        failure_handoff_after(
-            &self.fixture,
-            "landing_review_gate_settle",
-            &self.refused,
-            &json!({
-                "sync_base": {"head": "candidate"},
-                "push": {"local_sha": self.published},
-            }),
-        )
-    }
-
-    fn remote(&self, reference: &str) -> String {
-        git(&self.bare, &["rev-parse", reference])
     }
 }
 

@@ -74,76 +74,6 @@ pub struct PluginCallbackSession {
     host_route: Option<super::host_route::HostRoute>,
 }
 
-/// The plugin a resolved callback belongs to, and what that session may do.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PluginCallbackIdentity {
-    /// Workspace the host used to render the backend sandbox, when recorded.
-    pub workspace_root: Option<PathBuf>,
-    /// Logical workspace the host dispatched this plugin for, when recorded.
-    pub workspace_id: Option<String>,
-    /// Writer label of the spawning caller, for provenance only.
-    pub requested_by: Option<String>,
-    /// The human answer this child applies, when the host spawned it for a
-    /// plugin decision request's apply step. Provenance only: it grants
-    /// nothing and is never the writer label of the child's callbacks.
-    pub decision: Option<orbit_types::task::DecisionApplyProvenance>,
-    /// The host actually spawned this backend without filesystem confinement.
-    pub unconfined: bool,
-    /// This session's plugin identity, exactly like the identity behind a
-    /// call the plugin made directly — except `grants` is always empty: a
-    /// callback's authority is `effective_tools`, minted from the spawning
-    /// caller's ceiling, never the install row's recorded grants. A caller
-    /// that also needs the row's grants (`stamp_callback_plugin_provenance`)
-    /// merges them in itself.
-    pub provenance: PluginProvenance,
-    /// The tool ceiling the host minted this session with: the spawning
-    /// caller's own `permissions.orbit_tools` ∩ grant ∩ `allowed_tools`
-    /// intersection, sorted and deduped. A callback may never reach past it,
-    /// whatever the plugin row says later [ORB-12801].
-    pub effective_tools: Vec<String>,
-}
-
-impl PluginCallbackIdentity {
-    /// Whether this session's ceiling still names `tool`.
-    pub fn ceiling_admits(&self, tool: &str) -> bool {
-        self.effective_tools.iter().any(|allowed| allowed == tool)
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct SpawningCaller {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) workspace_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) requested_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) decision: Option<orbit_types::task::DecisionApplyProvenance>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct SessionRecord {
-    #[serde(default)]
-    pub(super) workspace_root: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) spawning_caller: Option<Box<SpawningCaller>>,
-    #[serde(default)]
-    pub(super) unconfined: bool,
-    pub(super) schema_version: u32,
-    pub(super) plugin: String,
-    pub(super) version: String,
-    pub(super) manifest_digest: String,
-    /// Host-owned authority, fixed at mint time. The child can rewrite
-    /// `ORBIT_ALLOWED_TOOLS` and `ORBIT_ACTIVITY_TOOLS` in its own
-    /// environment; it cannot write this directory at all (§4.3).
-    pub(super) effective_tools: Vec<String>,
-    /// The record's own file name under the session directory. A child holding
-    /// the descriptor checks that this name resolves to the very inode it
-    /// holds, which is what a forged record cannot arrange.
-    pub(super) token: String,
-    pub(super) pid: u32,
-    pub(super) starttime: u64,
-}
-
 impl PluginCallbackSession {
     /// The host-provided writer label, or a canonical agent identity.
     pub(crate) fn spawning_writer(ctx: &crate::ToolContext) -> Option<String> {
@@ -386,6 +316,76 @@ impl Drop for PluginCallbackSession {
             }
         }
     }
+}
+
+/// The plugin a resolved callback belongs to, and what that session may do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCallbackIdentity {
+    /// Workspace the host used to render the backend sandbox, when recorded.
+    pub workspace_root: Option<PathBuf>,
+    /// Logical workspace the host dispatched this plugin for, when recorded.
+    pub workspace_id: Option<String>,
+    /// Writer label of the spawning caller, for provenance only.
+    pub requested_by: Option<String>,
+    /// The human answer this child applies, when the host spawned it for a
+    /// plugin decision request's apply step. Provenance only: it grants
+    /// nothing and is never the writer label of the child's callbacks.
+    pub decision: Option<orbit_types::task::DecisionApplyProvenance>,
+    /// The host actually spawned this backend without filesystem confinement.
+    pub unconfined: bool,
+    /// This session's plugin identity, exactly like the identity behind a
+    /// call the plugin made directly — except `grants` is always empty: a
+    /// callback's authority is `effective_tools`, minted from the spawning
+    /// caller's ceiling, never the install row's recorded grants. A caller
+    /// that also needs the row's grants (`stamp_callback_plugin_provenance`)
+    /// merges them in itself.
+    pub provenance: PluginProvenance,
+    /// The tool ceiling the host minted this session with: the spawning
+    /// caller's own `permissions.orbit_tools` ∩ grant ∩ `allowed_tools`
+    /// intersection, sorted and deduped. A callback may never reach past it,
+    /// whatever the plugin row says later [ORB-12801].
+    pub effective_tools: Vec<String>,
+}
+
+impl PluginCallbackIdentity {
+    /// Whether this session's ceiling still names `tool`.
+    pub fn ceiling_admits(&self, tool: &str) -> bool {
+        self.effective_tools.iter().any(|allowed| allowed == tool)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct SpawningCaller {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) requested_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) decision: Option<orbit_types::task::DecisionApplyProvenance>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct SessionRecord {
+    #[serde(default)]
+    pub(super) workspace_root: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) spawning_caller: Option<Box<SpawningCaller>>,
+    #[serde(default)]
+    pub(super) unconfined: bool,
+    pub(super) schema_version: u32,
+    pub(super) plugin: String,
+    pub(super) version: String,
+    pub(super) manifest_digest: String,
+    /// Host-owned authority, fixed at mint time. The child can rewrite
+    /// `ORBIT_ALLOWED_TOOLS` and `ORBIT_ACTIVITY_TOOLS` in its own
+    /// environment; it cannot write this directory at all (§4.3).
+    pub(super) effective_tools: Vec<String>,
+    /// The record's own file name under the session directory. A child holding
+    /// the descriptor checks that this name resolves to the very inode it
+    /// holds, which is what a forged record cannot arrange.
+    pub(super) token: String,
+    pub(super) pid: u32,
+    pub(super) starttime: u64,
 }
 
 /// Create the session directory owner-only and make an existing one so.

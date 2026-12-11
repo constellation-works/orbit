@@ -45,6 +45,24 @@ pub struct DoctorCommand {
     pub confirm: bool,
 }
 
+impl DoctorCommand {
+    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+        match self.command {
+            Some(DoctorSubcommand::AdmissionReceipts(args)) => {
+                return admission_receipts::admission_receipts(core, args.compact);
+            }
+            Some(DoctorSubcommand::Providers(_)) => {
+                return providers::provider_diagnostics(core);
+            }
+            Some(DoctorSubcommand::FsAccess(args)) => {
+                return fs_access::fs_access(core, args.profile, args.path);
+            }
+            None => {}
+        }
+        self.workspace_checks(core, env)
+    }
+}
+
 #[derive(Args, Default, PartialEq, Eq)]
 #[group(id = "doctor_repairs", multiple = true)]
 pub struct DoctorRepairFlags {
@@ -120,22 +138,4 @@ pub enum DoctorSubcommand {
     Providers(ProvidersArgs),
     /// Dry-run a workspace-relative path against a filesystem profile's read and modify rules
     FsAccess(FsAccessArgs),
-}
-
-impl DoctorCommand {
-    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
-        match self.command {
-            Some(DoctorSubcommand::AdmissionReceipts(args)) => {
-                return admission_receipts::admission_receipts(core, args.compact);
-            }
-            Some(DoctorSubcommand::Providers(_)) => {
-                return providers::provider_diagnostics(core);
-            }
-            Some(DoctorSubcommand::FsAccess(args)) => {
-                return fs_access::fs_access(core, args.profile, args.path);
-            }
-            None => {}
-        }
-        self.workspace_checks(core, env)
-    }
 }
