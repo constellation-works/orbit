@@ -66,6 +66,7 @@ use tempfile::TempDir;
 const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
      [crews.other]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
+     [crews.gem]\nprovider = \"gemini\"\nmodel = \"test\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n";
 
 const TOOL_ENV: [&str; 9] = [
@@ -357,8 +358,13 @@ impl Fixture {
 
     /// A tagged, in-progress assignment watching `watched`, floor 10 minutes.
     fn mandate(&self, watched: &str) -> String {
+        self.mandate_for_crew(watched, "sol")
+    }
+
+    /// [`Self::mandate`] running `crew`.
+    fn mandate_for_crew(&self, watched: &str, crew: &str) -> String {
         let id = self.add_task(TaskAddParams {
-            title: "[orchestration]: scribe v2 - sol".into(),
+            title: format!("[orchestration]: scribe v2 - {crew}"),
             tags: vec!["resident".into()],
             ..Default::default()
         });
@@ -368,7 +374,7 @@ impl Fixture {
             "exit_criteria": ["Every scribe-v2 task is done or rejected"],
             "workspaces": [self.runtime.workspace_id().unwrap()],
             "watch": {"tasks": [watched], "tags": ["scribe-v2"]},
-            "crew": "sol",
+            "crew": crew,
             "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
         });
         self.update_task(
@@ -3141,6 +3147,32 @@ PY
             .any(|pair| pair == ["resume", "th-recorded"]),
         "cycle 2 did not resume the recorded conversation: {calls:?}"
     );
+}
+
+#[test]
+fn prefer_with_a_crew_that_cannot_resume_reports_provider_cannot_resume() {
+    let fx =
+        isolated_fixture!(prefer_with_a_crew_that_cannot_resume_reports_provider_cannot_resume);
+    let watched = fx.task("Ship scribe v2 slice 6");
+    // Gemini does not opt into continuity, and no conversation was ever saved:
+    // the configured limit is the cause, not the missing record.
+    let mandate = fx.mandate_for_crew(&watched, "gem");
+    let run = fx.cycle_run(&mandate, "resident-gemini-cannot-resume");
+    fx.update_task(
+        &watched,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+    );
+    let brief = fx.begin_cycle(&run, Utc::now());
+    assert_eq!(brief["continuity"], "rebuilt", "{brief}");
+    assert_eq!(brief["conversation_ref"], Value::Null, "{brief}");
+    assert_eq!(
+        brief["continuity_reason"], "provider_cannot_resume",
+        "{brief}"
+    );
+    fx.finish_cycle(&run);
 }
 
 #[cfg(unix)]

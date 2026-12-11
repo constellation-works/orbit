@@ -723,13 +723,18 @@ pub(crate) fn resumable_conversation(
         }
         Some((last.crew.clone(), last.conversation_ref.clone()?))
     });
+    // With no saved reference, a crew that cannot resume names its limit: the
+    // missing record is only the cause for a crew that could have resumed.
+    let saved = saved.filter(|(_, reference)| !reference.trim().is_empty());
     let Some((crew, reference)) = saved else {
-        return Err(CONTINUITY_REASON_NO_SAVED_CONVERSATION.into());
+        let reason = if crew_can_resume {
+            CONTINUITY_REASON_NO_SAVED_CONVERSATION
+        } else {
+            CONTINUITY_REASON_PROVIDER_CANNOT_RESUME
+        };
+        return Err(reason.into());
     };
     let reference = reference.trim();
-    if reference.is_empty() {
-        return Err(CONTINUITY_REASON_NO_SAVED_CONVERSATION.into());
-    }
     if crew != mandate.crew {
         return Err(CONTINUITY_REASON_CREW_CHANGED.into());
     }
