@@ -756,6 +756,7 @@ archive these conditions do not admit. Anything wider goes back to the operator.
 - [ORB-26834] — add the `refresh` right to merge base into a held or review delivery pull request head and re-run required checks without re-review
 - [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery
 - [ORB-29981] — let `recover` repair a review delivery whose pull request conflicts with its base
+- [ORB-35422] — let `recover` repair a conflicting review delivery under `review.timing = off`, within the pull request's repair budget
 - [ORB-30761] — let `recover` read the claim inspection and free an abandoned drain claim
 - [ORB-34717] — add the `accept_shortfall` right to complete a landed task held on partial criteria
 - [ORB-34718] — add the `archive_superseded` right to archive a queued task the base branch already resolved

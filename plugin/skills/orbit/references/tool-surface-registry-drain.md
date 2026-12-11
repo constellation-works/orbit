@@ -179,8 +179,10 @@ model unknown.
     preserved candidate on the current base and may edit it; it submits the
     candidate to the normal PR pipeline with review as the completion target.
     - Fresh validation and review run where their gates apply, subject to normal
-      light-delivery exemptions. It requires before-PR or before-landing review
-      policy, handoff remains at review, and landing requires separate `merge`
+      light-delivery exemptions. A blocked task requires before-PR or
+      before-landing review policy; a review task whose pull request conflicts
+      is admitted under any policy, including `review.timing = off`. Handoff
+      remains at review, and landing requires separate `merge`
       authority. Limit: one resident recovery per task per rolling 24 hours,
       across mandates.
   - An operator holding the override runs the source-repair route outside a

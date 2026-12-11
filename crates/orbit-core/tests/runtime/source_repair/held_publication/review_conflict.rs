@@ -3,7 +3,9 @@
 //! conflict to resolve on the current base and the result goes through fresh
 //! validation and review. A review task whose pull request does not conflict,
 //! whose head moved, that is security-tagged, or that already reserved a
-//! resident recovery is refused with nothing written.
+//! resident recovery is refused with nothing written. A workspace with
+//! `review.timing = off` still admits the conflicting review task, within the
+//! pull request's repair budget; a blocked task there stays refused.
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
@@ -16,8 +18,11 @@ use crate::task_delivery::source_repair::escalated_publication::{ChecksForge, gr
 /// under before-PR review, with a forge reporting the conflict on the
 /// recorded head.
 fn conflicting_review_fixture() -> (Fixture, ChecksForge) {
-    let mut f =
-        held_completion_fixture_with_policy(DeliveryRefusal::CompletionConflict, "before-pr");
+    conflicting_review_fixture_with_policy("before-pr")
+}
+
+fn conflicting_review_fixture_with_policy(timing: &str) -> (Fixture, ChecksForge) {
+    let mut f = held_completion_fixture_with_policy(DeliveryRefusal::CompletionConflict, timing);
     assert_eq!(
         task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Review
@@ -210,8 +215,63 @@ fn resident_review_delivery_refusals_write_nothing() {
     }
 }
 
+/// With `review.timing = off` the resident still reconciles the conflicting
+/// review delivery: the reservation captures the workspace's own policy and
+/// the leaf is a fresh review-completion delivery with no auto-fix authority.
+fn resident_resumes_conflicting_review_delivery_when_review_timing_is_off() {
+    let (f, _forge) = conflicting_review_fixture_with_policy("none");
+    advance_base_conflicting(&f);
+    let (_, broker) = resident_recovery_cycle(&f);
+    let admitted =
+        resident_resume_delivery(&f, &broker).unwrap_or_else(|error| panic!("{error:?}"));
+    let id = admitted["run_id"].as_str().unwrap();
+    assert_eq!(admitted["retry_source_run_id"], f.source.run_id);
+    assert_eq!(admitted["completion"], "review");
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::InProgress
+    );
+    let input = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id)
+        .unwrap()
+        .input
+        .unwrap();
+    let reservation: SourceRepairAdmission =
+        serde_json::from_value(input[SOURCE_REPAIR_KEY].clone()).unwrap();
+    assert_eq!(reservation.binding.head_sha, f.head);
+    assert!(!reservation.review.gates_merge());
+    assert!(reservation.resident_repair_deadline().is_some());
+    assert_eq!(input["completion"], "review");
+    assert_eq!(input["auto_fix"], false);
+    f.wait(id);
+}
+
+/// The repair budget, the conflict observation and the blocked-task review
+/// requirement still bind a resident under `review.timing = off`.
+fn resident_review_delivery_refusals_hold_when_review_timing_is_off() {
+    // A spent repair budget refuses with nothing written.
+    {
+        let (f, _forge) = conflicting_review_fixture_with_policy("none");
+        spend_pr_auto_fix_budget(&f);
+        refused_without_writes(&f, "pull request repair budget exhausted");
+    }
+    // A pull request that does not conflict is not reconciled.
+    {
+        let (f, forge) = conflicting_review_fixture_with_policy("none");
+        forge.set_conflicting(false);
+        refused_without_writes(&f, "requires its pull request to conflict");
+    }
+    // A blocked task has no conflict proof, so it still needs a review layer.
+    {
+        let (f, _forge) = conflicting_review_fixture_with_policy("none");
+        block_fixture_task(&f);
+        refused_without_writes(&f, "requires before-PR or before-landing review");
+    }
+}
+
 crate::scenario_table!(
     review_conflict_source_repair,
     resident_resumes_conflicting_review_delivery_through_fresh_checks_and_review,
     resident_review_delivery_refusals_write_nothing,
+    resident_resumes_conflicting_review_delivery_when_review_timing_is_off,
+    resident_review_delivery_refusals_hold_when_review_timing_is_off,
 );
