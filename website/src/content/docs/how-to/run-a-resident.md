@@ -152,8 +152,8 @@ comment, for a cycle that is already live. It does not start a cycle.
   checkpoint for the same cycle is refused.
 - The record's `authority` field reports what the cycle observed. It grants
   nothing.
-- A record holds at most 64 KiB, 50 actions, 20 decisions, 20 costs and 600
-  characters of notes.
+- A newly written record holds at most 64 KiB, 50 actions, 20 decisions and
+  600 characters of notes.
 - Notes describe only what changed this cycle and what is next. Keep standing
   state in `requests[]` and `decisions[]`, and operator asks in
   `requests[]`/notices.
