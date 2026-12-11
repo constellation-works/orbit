@@ -1125,6 +1125,95 @@ fn in_shadow_the_ballots_are_recorded_and_the_operator_still_decides() {
     assert_eq!(report["council_answered"], 0, "{report}");
 }
 
+/// A member's task reads hide the planner and implementer labels, whether the
+/// task is shown whole or narrowed to one bare field.
+fn a_member_reads_no_identity_through_a_task_show() {
+    let council = Council::new("machine_approval = \"shadow\"\norbit = \"quorum\"\n");
+    let target = council.fx.task("Design part", "sol");
+    let (holder, _request) = council.raise_reject(&target);
+    task::update_task_with_identity(
+        &council.fx.runtime,
+        &holder,
+        task::TaskUpdateParams {
+            planned_by: Some(Some("claude-opus-secret-planner".into())),
+            implemented_by: Some(Some("codex-secret-implementer".into())),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    let run = council.council_run(&holder, "council-blind-task");
+    council.seat(&run, &holder);
+
+    let whole = council
+        .member_call(&run, None, "orbit.task.show", json!({"id": holder}))
+        .unwrap();
+    assert_eq!(whole["planned_by"], "hidden", "{whole}");
+    assert_eq!(whole["implemented_by"], "hidden", "{whole}");
+    let text = whole.to_string();
+    assert!(!text.contains("secret-planner"), "{text}");
+    assert!(!text.contains("secret-implementer"), "{text}");
+
+    // A singular `field` answers the bare value, which has no key to judge it by.
+    for field in [
+        "planned_by",
+        "implemented_by",
+        "crew",
+        "crew_model",
+        "created_by",
+        "created_by_model",
+        "orchestrator",
+        "orchestrator_model",
+    ] {
+        let bare = council
+            .member_call(
+                &run,
+                None,
+                "orbit.task.show",
+                json!({"id": holder, "field": field}),
+            )
+            .unwrap();
+        assert!(
+            bare == json!("hidden") || bare.is_null(),
+            "{field} must not show its value: {bare}"
+        );
+        let keyed = council
+            .member_call(
+                &run,
+                None,
+                "orbit.task.show",
+                json!({"id": holder, "fields": [field]}),
+            )
+            .unwrap();
+        assert!(
+            keyed[field] == json!("hidden") || keyed[field].is_null(),
+            "{field}: {keyed}"
+        );
+    }
+    for field in ["planned_by", "implemented_by", "crew"] {
+        let bare = council
+            .member_call(
+                &run,
+                None,
+                "orbit.task.show",
+                json!({"id": holder, "field": field}),
+            )
+            .unwrap();
+        assert_eq!(bare, json!("hidden"), "{field}: {bare}");
+    }
+    // Free text stays as written.
+    let title = council
+        .member_call(
+            &run,
+            None,
+            "orbit.task.show",
+            json!({"id": holder, "field": "title"}),
+        )
+        .unwrap();
+    assert_eq!(title, json!("Withdraw the design"));
+}
+
 fn council_routine() -> RoutineDefinition {
     serde_json::from_value(json!({
         "schemaVersion": 1, "name": "act-council-fixture", "enabled": true,
@@ -1193,6 +1282,7 @@ crate::scenario_table!(
     a_pass_up_or_two_hours_sends_the_request_to_the_operator,
     a_council_approved_line_cannot_write_the_global_root,
     in_shadow_the_ballots_are_recorded_and_the_operator_still_decides,
+    a_member_reads_no_identity_through_a_task_show,
     the_trigger_yields_one_council_for_each_request_a_council_may_approve,
     a_crew_that_would_fail_at_launch_is_never_seated,
     a_disabled_crew_is_never_seated,

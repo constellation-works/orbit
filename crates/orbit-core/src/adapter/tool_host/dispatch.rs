@@ -190,6 +190,7 @@ pub(super) fn execute(
     input: Value,
 ) -> Result<Value, OrbitError> {
     let runtime = core.runtime();
+    let requested_field = task::singular_field(&input);
     let (mut input, mut redaction_report) =
         super::artifact_redaction::sanitize_tool_input(action, input)?;
     let resident_response = super::artifact_redaction::ResidentResponse::for_call(
@@ -266,7 +267,7 @@ pub(super) fn execute(
             .is_some_and(|run_id| runtime.is_act_council_run(run_id))
             || runtime.env_names_act_council(runtime.env()))
     {
-        task::council_member_read(response);
+        task::council_member_read(response, requested_field.as_deref());
     }
     result
 }
