@@ -157,7 +157,7 @@ Hold evidence names the check, signature, and missing rerun or base result for o
 
 Any other failure is **candidate**. Landing returns the task to `backlog` with the candidate and the failed step's signature and log excerpt for its next repair run.
 
-A failed required check that no failed job answers—such as a provider app's aggregate beside passing analysis jobs—is also classified, so a job failure beside it never hides it. Its evidence is its failure annotations, read as `--auto-fix` reads them (see [a failed check that no workflow produced](../config/07-crew-recovery.md#a-failed-check-that-no-workflow-produced)):
+A failed required check that no failed job answers—such as a provider app's aggregate beside passing analysis jobs—is also classified, so a job failure beside it never hides it. Its evidence is its failure annotations, read as `--auto-fix` reads them (see [a failed check that no workflow produced](../config/28-crew-recovery-details.md#a-failed-check-that-no-workflow-produced)):
 
 - It is **candidate** only when every annotated source file is one the candidate changed from its base.
 - Annotations on other files, or annotations that cannot be read or validated, are **inconclusive**.

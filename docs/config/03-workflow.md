@@ -126,13 +126,13 @@ Two of the pools also feed Orbit's own work while that work's purpose pool is un
 | Key | Default | What it does |
 |---|---|---|
 | `workflow.purpose_crews.<purpose>` | `[]` | Weighted pool for one purpose of work. Unset or `[]` keeps the purpose's earlier route. See [purpose crew pools](16-crew-purposes.md#purpose-crew-pools). |
-| `workflow.final_recovery_wait_hours` | `24` | Hours before an uncleared [final-recovery wait](07-crew-recovery.md#see-and-answer-a-waiting-task) becomes a decision request. |
+| `workflow.final_recovery_wait_hours` | `24` | Hours before an uncleared [final-recovery wait](26-final-recovery.md#see-and-answer-a-waiting-task) becomes a decision request. |
 
 `<purpose>` is one of these.
 
 - `task_pilot`, `failure_recovery`, `auto_fix`, `baseline_red_repair`, `sweep_tasks` and `pilot_warning_triage` are ordinary purpose pools.
 - `pilot_warning_triage` keeps only crews whose executor declares `inspection_args`. It falls back to `workflow.hard_complexity_crews` while unset, or when no member qualifies.
-- `final_recovery` defaults to `["sol:100", "opus:20"]`, and `[]` disables it. See the [final recovery pool](07-crew-recovery.md#final-recovery-pool).
+- `final_recovery` defaults to `["sol:100", "opus:20"]`, and `[]` disables it. See the [final recovery pool](26-final-recovery.md#final-recovery-pool).
 - `review` and `pre_landing_review` keep their own rules. See [automatic review](11-review.md#review-and-operation--automatic-review).
 
 ### Provider usage limits

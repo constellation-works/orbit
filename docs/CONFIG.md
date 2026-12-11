@@ -28,7 +28,10 @@ For an ordinary key, a workspace value overrides the global one, and built-in de
 | [Crew accounts](config/19-crew-accounts.md) | A crew's own provider account, with `env` |
 | [Provider limits](config/20-provider-limits.md) | Usage limits, usage pressure and budgets |
 | [Crew details](config/21-crew-details.md) | What Orbit does in the odd cases of crews |
-| [Crew recovery](config/07-crew-recovery.md) | Provider failure holds, final recovery and PR auto-fix crews |
+| [Crew recovery](config/07-crew-recovery.md) | What happens when a provider or account fails a run, and how holds and recovery work |
+| [Final recovery](config/26-final-recovery.md) | Final-recovery crew pool, resumes and blocked-task decisions |
+| [Pull-request repair](config/27-pr-repair.md) | Automatic `--auto-fix` drain repairs and dashboard Fix PR |
+| [Crew recovery details](config/28-crew-recovery-details.md) | What Orbit does in crew-recovery edge cases |
 | [Providers and executors](config/08-providers.md) | Provider names, CLI notes, executor probes and inputs |
 | [Sandbox](config/09-sandbox.md) | Sandbox write grants, pseudo-ttys and the host-health auto-task |
 | [Execution](config/10-execution.md) | `[execution]`: agent environment and provider credentials |

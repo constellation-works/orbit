@@ -245,7 +245,7 @@ If the candidate still shows network-inconclusive output after those retries and
 
 A fail-closed delivery decision ends the run `held` with a typed diagnostic code.
 
-An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held on `delivery_evidence_stale`, `delivery_requirements_unsatisfied`, `delivery_base_checks_pending`, `delivery_completion_budget_expired`, `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` or, once the published head, or a head produced by an Orbit-audited clean base refresh of it, reports a required check run or the forge positively confirms zero required status checks on the base branch, `delivery_check_runs_absent` back to its completion step, within a backoff and ceiling (see [held deliveries a fresh read can clear](07-crew-recovery.md#held-deliveries-a-fresh-read-can-clear)):
+An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held on `delivery_evidence_stale`, `delivery_requirements_unsatisfied`, `delivery_base_checks_pending`, `delivery_completion_budget_expired`, `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` or, once the published head, or a head produced by an Orbit-audited clean base refresh of it, reports a required check run or the forge positively confirms zero required status checks on the base branch, `delivery_check_runs_absent` back to its completion step, within a backoff and ceiling (see [held deliveries a fresh read can clear](27-pr-repair.md#held-deliveries-a-fresh-read-can-clear)):
 
 | Code | Decision |
 | --- | --- |
@@ -280,7 +280,7 @@ This includes a duplicate `--auto-fix` admission for that head that observes a r
 
 A clean no-edit repair is not this hold: its failed checks rerun once on the unchanged head first. A scope or ledger refusal, where the host refuses a repair’s edits, commit or no-edit rerun record before the retry, fails the step with that refusal and is not this hold either. A check repair the job cannot route because it has no `step_failure_recovery` is not this code: that initial hold is `delivery_check_repair_activity_absent`, and no recovery ran.
 
-When that no-edit rerun ran and failed again, completion first refreshes the head to its base tip once when the failure is base-inherited (see [PR auto-fix repairs](07-crew-recovery.md#pr-auto-fix-repairs)). A refresh that applied is pending automatic recovery, not a hold; a `held` run names the refused or unattempted refresh in its reason.
+When that no-edit rerun ran and failed again, completion first refreshes the head to its base tip once when the failure is base-inherited (see [PR auto-fix repairs](27-pr-repair.md#pr-auto-fix-repairs)). A refresh that applied is pending automatic recovery, not a hold; a `held` run names the refused or unattempted refresh in its reason.
 
 An `--auto-fix` drain pass (or dashboard **Fix PR**) hands back an in-budget unrepaired check-repair hold (`pr_auto_fix_check_repair:` without `auto_fix_stopped:` or a post-recovery `pr_complete` wrapper) through the repair ledger for its remaining attempts while a blocker remains (reporting `budget_exhausted` or policy skips with remaining budget once spent or held), or back to completion once its published head reports green required checks.
 
