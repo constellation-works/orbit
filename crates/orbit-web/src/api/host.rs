@@ -1,6 +1,7 @@
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{FromRequest, Path as UrlPath, Query, Request, State};
+use axum::extract::{FromRequest, FromRequestParts, Path as UrlPath, Query, Request, State};
 use axum::http::StatusCode;
+use axum::http::request::Parts;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::governance::authorization::{DASHBOARD_HOST_EDIT, DASHBOARD_WORKSPACE_REGISTER};
 use orbit_common::{HostRegistryCode, OrbitError};
@@ -34,7 +35,7 @@ pub(super) struct HostRemoveQuery {
 pub(super) trait HostEditRequest: DeserializeOwned + Send {
     const OPERATION: &'static str;
 
-    fn target(request: &Request) -> String;
+    fn target(parts: &mut Parts, state: &DashboardState) -> impl Future<Output = String> + Send;
 }
 
 /// `orbit host add <ssh> [--name <name>]`. Nothing else is accepted: no
@@ -50,7 +51,7 @@ pub(super) struct HostAddBody {
 impl HostEditRequest for HostAddBody {
     const OPERATION: &'static str = "add";
 
-    fn target(_request: &Request) -> String {
+    async fn target(_parts: &mut Parts, _state: &DashboardState) -> String {
         "unread".to_string()
     }
 }
@@ -65,15 +66,10 @@ pub(super) struct HostRenameBody {
 impl HostEditRequest for HostRenameBody {
     const OPERATION: &'static str = "rename";
 
-    fn target(request: &Request) -> String {
-        request
-            .uri()
-            .path()
-            .rsplit('/')
-            .next()
-            .filter(|segment| !segment.is_empty())
-            .unwrap_or("unread")
-            .to_string()
+    async fn target(parts: &mut Parts, state: &DashboardState) -> String {
+        UrlPath::<String>::from_request_parts(parts, state)
+            .await
+            .map_or_else(|_| "unread".to_string(), |UrlPath(host)| host)
     }
 }
 
@@ -91,7 +87,9 @@ where
         state: &DashboardState,
     ) -> Result<Self, Self::Rejection> {
         let origin = host_origin(state);
-        let target = T::target(&request);
+        let (mut parts, body) = request.into_parts();
+        let target = T::target(&mut parts, state).await;
+        let request = Request::from_parts(parts, body);
         let state_cloned = state.clone();
         let admitted = tokio::task::spawn_blocking(move || {
             let root = validated_host_root(state_cloned.global_root())?;
