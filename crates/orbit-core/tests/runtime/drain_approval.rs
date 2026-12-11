@@ -1274,29 +1274,41 @@ fn a_legacy_note_only_undecided_pilot_still_holds_with_its_run() {
 }
 
 fn a_task_independent_pilot_failure_does_not_hold_the_task() {
-    let ws = Workspace::new();
-    let ordinary = ws.readme_task("ordinary");
-    let drain = ws.drain();
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[&ordinary]);
-    let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
-    fail_pilot_prepare_step(
-        &ws,
-        &pilot,
-        "job executor: invalid input: inspection_crew_unavailable: no inspection-capable crew is configured",
-    );
-    ws.record(&drain);
-    let history = ws.history(&ordinary);
-    assert!(
-        !history
-            .iter()
-            .any(|entry| entry.event == "task_pilot_unresolved")
-    );
-    append_unresolved_pilot_entry(&ws, &ordinary, &pilot);
-    // The failure is task-independent, so the hold releases with no
-    // executor or crew configuration change.
-    let later = ws.drain();
-    assert_task_ids(&ws.select(&later), &[&ordinary]);
+    for (error_code, error_message) in [
+        // A step recorded before the typed code: no code, the token only in
+        // the wrapped executor diagnostic.
+        (
+            None,
+            "job executor: invalid input: inspection_crew_unavailable: no inspection-capable crew \
+             is configured",
+        ),
+        (
+            Some("inspection_crew_unavailable"),
+            "job validation failed: activity crew drawn from `workflow.purpose_crews.task_pilot` \
+             cannot be resolved or used",
+        ),
+    ] {
+        let ws = Workspace::new();
+        let ordinary = ws.readme_task("ordinary");
+        let drain = ws.drain();
+        let selection = ws.select(&drain);
+        assert_task_ids(&selection, &[&ordinary]);
+        let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
+        fail_pilot_prepare_step(&ws, &pilot, error_code, error_message);
+        ws.record(&drain);
+        let history = ws.history(&ordinary);
+        assert!(
+            !history
+                .iter()
+                .any(|entry| entry.event == "task_pilot_unresolved"),
+            "{error_code:?}"
+        );
+        append_unresolved_pilot_entry(&ws, &ordinary, &pilot);
+        // The failure is task-independent, so the hold releases with no
+        // executor or crew configuration change.
+        let later = ws.drain();
+        assert_task_ids(&ws.select(&later), &[&ordinary]);
+    }
 
     // Contrast: an ordinary pilot failure with no independent cause keeps
     // its task held after the same drain cycle.
@@ -1309,6 +1321,7 @@ fn a_task_independent_pilot_failure_does_not_hold_the_task() {
     fail_pilot_prepare_step(
         &ws,
         &pilot,
+        None,
         "job executor: invalid input: task pilot returned no usable assessment",
     );
     ws.record(&drain);
@@ -1316,9 +1329,14 @@ fn a_task_independent_pilot_failure_does_not_hold_the_task() {
     assert_held(&ws.select(&later), &ordinary, "pilot_unresolved");
 }
 
-/// Finishes `pilot`'s prepare step as failed with `error_message`, the way the
-/// executor reports a failed pilot.
-fn fail_pilot_prepare_step(ws: &Workspace, pilot: &str, error_message: &str) {
+/// Finishes `pilot`'s prepare step as failed with `error_code` and
+/// `error_message`, the way the executor reports a failed pilot.
+fn fail_pilot_prepare_step(
+    ws: &Workspace,
+    pilot: &str,
+    error_code: Option<&str>,
+    error_message: &str,
+) {
     let now = Utc::now();
     ws.jobs()
         .complete_job_run_step(
@@ -1334,7 +1352,7 @@ fn fail_pilot_prepare_step(ws: &Workspace, pilot: &str, error_message: &str) {
                 exit_code: None,
                 agent_response_json: None,
                 state: JobRunState::Failed,
-                error_code: None,
+                error_code: error_code.map(Into::into),
                 error_message: Some(error_message.into()),
             },
         )

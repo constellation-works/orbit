@@ -451,6 +451,20 @@ fn an_inspecting_draw_falls_through_to_the_next_tier_then_the_default_then_fails
         error.to_string().contains("inspection_crew_unavailable"),
         "{error}"
     );
+    // The refusal stays typed across the engine-host boundary, so the failed
+    // step records its code rather than leaving the token to the message.
+    assert!(
+        matches!(
+            error,
+            orbit_engine::DispatchError::InspectionCrewUnavailable(_)
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.step_failure_code(),
+        Some(orbit_types::workflow::StepFailureCode::InspectionCrewUnavailable)
+    );
+    assert_eq!(error.failure_code(), "inspection_crew_unavailable");
     assert!(fx.draws(&run).is_empty());
 }
 

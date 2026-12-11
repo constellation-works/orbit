@@ -4,7 +4,7 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_types::task::TaskStatus;
-use orbit_types::workflow::ProviderFailureClass;
+use orbit_types::workflow::{ProviderFailureClass, is_inspection_crew_unavailable};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -12,7 +12,6 @@ use super::admission::{PreparedTaskSnapshot, PromotionAuthority};
 use super::input::{PartitionResult, Record};
 use super::{ApplyContext, settled};
 use crate::app::task;
-use crate::app::task::INSPECTION_CREW_UNAVAILABLE;
 use crate::app::task::pilot::persist::{superseded_with_current, with_task_locks};
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords, TaskRunReadPort};
 
@@ -35,10 +34,10 @@ pub(super) fn record_failed_repilots(
             run.steps.iter().any(|step| {
                 ProviderFailureClass::of(step.error_code.as_deref(), step.error_message.as_deref())
                     .is_some()
-                    || step
-                        .error_message
-                        .as_deref()
-                        .is_some_and(|message| message.contains(INSPECTION_CREW_UNAVAILABLE))
+                    || is_inspection_crew_unavailable(
+                        step.error_code.as_deref(),
+                        step.error_message.as_deref(),
+                    )
             })
         });
         for (position, decision) in decisions.iter().enumerate() {

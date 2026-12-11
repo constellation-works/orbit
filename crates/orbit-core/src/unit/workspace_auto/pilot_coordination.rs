@@ -7,7 +7,7 @@ use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{CONTEXT_CREATION_AUTHORIZED_EVENT, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     ChildDispatchPhase, DrainApprovalReport, JobRunState, PipelineState, ProviderFailureClass,
-    TASK_PILOT_PIPELINE_JOB, is_git_object_link_escape_held,
+    TASK_PILOT_PIPELINE_JOB, is_git_object_link_escape_held, is_inspection_crew_unavailable,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +21,6 @@ use super::classify::templated_u64;
 use super::drains::{drain_run_id, live_admissions_stop};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::app::task::INSPECTION_CREW_UNAVAILABLE;
 use crate::app::task::PILOT_WARNING_TRIAGED_EVENT;
 use crate::app::task::pilot::{
     ExplicitAssessmentReuse, UNRESOLVED_PILOT_EVENT, approved_by_drain,
@@ -210,14 +209,15 @@ pub(super) fn unresolved_pilot_failed_independently(
     }))
 }
 
-/// Whether a pilot step failed for a reason unrelated to the task's content.
-/// The inspection-crew marker may appear inside a wrapped executor diagnostic.
+/// Whether a pilot step failed for a reason unrelated to the task's content:
+/// a provider failure, or no crew that can inspect (typed by its code, or
+/// by its message token on a step recorded before the code existed).
 fn is_task_independent_pilot_failure(
     error_code: Option<&str>,
     error_message: Option<&str>,
 ) -> bool {
     ProviderFailureClass::of(error_code, error_message).is_some()
-        || error_message.is_some_and(|message| message.contains(INSPECTION_CREW_UNAVAILABLE))
+        || is_inspection_crew_unavailable(error_code, error_message)
 }
 
 /// Record, on each proposed task, a finished pilot of this drain that decided

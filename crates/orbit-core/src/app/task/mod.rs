@@ -195,9 +195,8 @@ pub(crate) use context_repair::{
 pub(crate) use context_widening::widen_context_files_for_paths;
 pub(crate) use create::{TaskCreateCaller, assemble_task_add_params, parse_task_create_status};
 pub(crate) use crew_draw::{
-    AutoEffortSubject, CreationCrewAssignment, CrewCandidate, CrewPoolDraw,
-    INSPECTION_CREW_UNAVAILABLE, InspectionPool, PROVIDER_LIMIT_REASSIGNMENT_PREFIX,
-    auto_effort_note, auto_task_minted,
+    AutoEffortSubject, CreationCrewAssignment, CrewCandidate, CrewPoolDraw, InspectionPool,
+    PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_effort_note, auto_task_minted,
 };
 pub use decision::DecisionListQuery;
 #[cfg(not(feature = "test-support"))]

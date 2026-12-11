@@ -559,3 +559,36 @@ fn requeue_reason_required_keeps_invalid_input_wire_and_serde_contract() {
         OrbitError::RequeueReasonRequired
     ));
 }
+
+#[test]
+fn inspection_crew_unavailable_keeps_invalid_input_wire_and_serde_contract() {
+    let reason = "no crew in `workflow.medium_complexity_crews` can inspect";
+    let typed = OrbitError::InspectionCrewUnavailable(reason.into());
+    let legacy = OrbitError::InvalidInput(format!("inspection_crew_unavailable: {reason}"));
+
+    assert_eq!(
+        typed.to_string(),
+        format!("invalid input: inspection_crew_unavailable: {reason}")
+    );
+    assert_eq!(typed.to_string(), legacy.to_string());
+    assert_eq!(typed.wire_code(), legacy.wire_code());
+    assert_eq!(typed.wire_details(), legacy.wire_details());
+    assert_eq!(
+        serde_json::to_value(&typed).expect("serialize typed"),
+        serde_json::to_value(&legacy).expect("serialize legacy"),
+        "InspectionCrewUnavailable must serialize identically to InvalidInput"
+    );
+    assert_eq!(
+        typed.step_failure_code(),
+        Some(orbit_types::workflow::StepFailureCode::InspectionCrewUnavailable)
+    );
+    assert_eq!(legacy.step_failure_code(), None);
+    assert!(matches!(
+        OrbitError::InspectionCrewUnavailable(reason.into()).with_message_suffix("; see logs"),
+        OrbitError::InspectionCrewUnavailable(ref message) if message.ends_with("; see logs")
+    ));
+    assert!(matches!(
+        orbit_common::security::redaction::redact_all_error(typed),
+        OrbitError::InspectionCrewUnavailable(_)
+    ));
+}

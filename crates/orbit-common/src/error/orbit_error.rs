@@ -699,6 +699,19 @@ pub enum OrbitError {
     #[error("invalid input: {REQUEUE_REASON_REQUIRED_MESSAGE}")]
     #[serde(untagged, serialize_with = "serialize_requeue_reason_required")]
     RequeueReasonRequired,
+    /// An activity that inspects pinned source natively found no crew it may
+    /// draw that can inspect, nor an inspection-capable
+    /// `workflow.default_crew`. The payload is the reader-facing reason after
+    /// the `inspection_crew_unavailable` token. Displays, reports and
+    /// serializes exactly as [`Self::InvalidInput`] with that token leading
+    /// its message; callers branch on this variant alone, never on the text.
+    #[error(
+        "invalid input: {}: {}",
+        orbit_types::workflow::INSPECTION_CREW_UNAVAILABLE_ERROR_CODE,
+        .0
+    )]
+    #[serde(untagged, serialize_with = "serialize_inspection_crew_unavailable")]
+    InspectionCrewUnavailable(String),
 }
 
 const _: () = assert!(
@@ -727,6 +740,9 @@ impl OrbitError {
     pub fn with_message_suffix(self, suffix: &str) -> Self {
         match self {
             Self::InvalidInput(message) => Self::InvalidInput(format!("{message}{suffix}")),
+            Self::InspectionCrewUnavailable(message) => {
+                Self::InspectionCrewUnavailable(format!("{message}{suffix}"))
+            }
             Self::Execution(message) => Self::Execution(format!("{message}{suffix}")),
             Self::WorktreeMetadataUnavailable(message) => {
                 Self::WorktreeMetadataUnavailable(format!("{message}{suffix}"))
@@ -1114,6 +1130,22 @@ fn serialize_unknown_workspace_selector<S: serde::Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     OrbitError::InvalidInput(unknown.message()).serialize(serializer)
+}
+
+/// The [`OrbitError::InvalidInput`] message an
+/// [`OrbitError::InspectionCrewUnavailable`] reason reads as.
+fn inspection_crew_unavailable_message(reason: &str) -> String {
+    format!(
+        "{}: {reason}",
+        orbit_types::workflow::INSPECTION_CREW_UNAVAILABLE_ERROR_CODE
+    )
+}
+
+fn serialize_inspection_crew_unavailable<S: serde::Serializer>(
+    reason: &str,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    OrbitError::InvalidInput(inspection_crew_unavailable_message(reason)).serialize(serializer)
 }
 
 fn serialize_requeue_reason_required<S: serde::Serializer>(

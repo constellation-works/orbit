@@ -181,9 +181,23 @@ fn standalone_partition_failure_holds_only_task_dependent_repilots() {
             false,
         ),
         (
+            "inspection_crew_unavailable",
+            "job validation failed: activity crew drawn from `workflow.purpose_crews.task_pilot` \
+             cannot be resolved or used",
+            false,
+        ),
+        // A step recorded before the typed code carried the token only in its
+        // message, under the generic code.
+        (
+            "pipeline_step_failed",
+            "job validation failed: invalid input: inspection_crew_unavailable: no inspection crew",
+            false,
+        ),
+        // Any other code names its own failure; a quoted token is not read.
+        (
             "executor_failed",
             "inspection_crew_unavailable: no inspection crew",
-            false,
+            true,
         ),
         (
             "invalid_response",

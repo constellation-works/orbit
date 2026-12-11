@@ -30,7 +30,7 @@ use super::purpose::{
 use super::task_type::{task_type_pool_route, type_assignment_candidates, type_pool_candidates};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::app::task::{CrewCandidate, INSPECTION_CREW_UNAVAILABLE, InspectionPool};
+use crate::app::task::{CrewCandidate, InspectionPool};
 use crate::runtime::Host;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
@@ -966,8 +966,8 @@ pub(crate) fn inspection_capable_pool(
 
 /// `workflow.default_crew` for an inspection-requiring activity whose
 /// pools from `tier` upward hold no inspection-capable member. Refused
-/// with [`INSPECTION_CREW_UNAVAILABLE`] before dispatch when it cannot
-/// inspect either [ORB-15792].
+/// with [`OrbitError::InspectionCrewUnavailable`] before dispatch when it
+/// cannot inspect either [ORB-15792].
 pub(crate) fn inspection_capable_default_crew(
     rt: &Host,
     tier: TaskComplexity,
@@ -976,8 +976,8 @@ pub(crate) fn inspection_capable_default_crew(
     if can_inspect(rt.stored(), &crew)? {
         return Ok(crew);
     }
-    Err(OrbitError::InvalidInput(format!(
-        "{INSPECTION_CREW_UNAVAILABLE}: this activity inspects pinned source natively, but \
+    Err(OrbitError::InspectionCrewUnavailable(format!(
+        "this activity inspects pinned source natively, but \
          no crew in `{}` or a higher tier, nor workflow.default_crew `{}` (provider `{}`), \
          has an executor that declares `inspection_args`; declare them on an executor whose \
          native file-read and shell tools work unattended, and add its crew to a pool",
