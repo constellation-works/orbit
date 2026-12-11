@@ -213,7 +213,7 @@ Each mandate and `totals` include the five measures below. An interactive baseli
 
 #### Interventions
 
-Times a person changed the course of the work: unprompted relays, plus comments, status changes and requeue, cancel, stop or takeover events a person wrote, on the assignment and the tasks it watches. Answers to escalations and grants do not count.
+Times a person changed the course of the work: unprompted relay records, including human direction relayed through an agent session, plus qualifying comments, status changes and requeue, cancel, stop or takeover events a person wrote, on the assignment and its watched tasks. For a watched task in another workspace registered on this machine, qualifying task history can count, but its comments are not read; typed unprompted relays on that task therefore do not count. Answers to escalations and grants do not count.
 
 #### Escalation load
 
