@@ -569,7 +569,7 @@ On macOS, `~/.orbit/logs/sweep.log` must be within the configured tick interval 
 
 A failed reload writes `~/.orbit/clock.reload-pending` so rerunning `orbit clock repair` (or `orbit update`) retries `launchctl load` or `systemctl --user restart`, printing `reloaded` once accepted. Explicit `orbit clock enable` and `orbit clock pause` clear `~/.orbit/clock.reload-pending` so your chosen state wins.
 
-- **After `orbit update`:** `orbit update` runs `orbit clock repair` as its last convergence step. Installs via `brew`, `cargo install` or a checkout build need a manual `orbit clock repair`.
+- **After `orbit update`:** `orbit update` runs `orbit clock repair` after its workspace steps. On hosts with the bundled Bubblewrap, a final `orbit init --host-prerequisites-only --non-interactive` step follows it ([Upgrade Orbit Safely](./RB-20-upgrades.md#bundled-bubblewrap-step)). Installs via `brew`, `cargo install` or a checkout build need a manual `orbit clock repair`.
 - **Check after upgrading:** `orbit update --check` inspects only `PATH` and cargo installs, not the clock unit. Run `orbit doctor` or `orbit clock status` to confirm unattended sweeps use the new binary.
 - **Wrong-binary warning:** running `orbit sweep` or `orbit clock tick` from another binary prints one stderr warning naming the unit and both binaries. Scheduled passes never print it.
 - **Workspace load errors:** a sweep that finds workspaces and fails to open *every* one exits nonzero with `sweep.no_workspace_loaded` (version and first error). Partial failures print `load error […]` per workspace and exit 0; a host with no workspaces is a clean no-op.

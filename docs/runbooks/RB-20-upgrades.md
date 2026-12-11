@@ -8,7 +8,7 @@ tags: [operations, upgrades, migrations, recovery]
 paths: ["crates/orbit-cmd/src/update/**", "crates/orbit-core/src/app/update/**", "crates/orbit-common/src/fs/generation/**", "crates/orbit-store/src/migrate/layout/**", "crates/orbit-store/src/driver/sqlite/host/**", "crates/orbit-common/src/storage/compatibility.rs"]
 related_features: [orbit-core]
 related_artifacts: [ORB-10014, ORB-11280, ORB-11344, ORB-11695, ORB-11753, ORB-12013, ORB-12434, ORB-13631, ORB-14320, ORB-20262, ORB-20272, ORB-20980, ORB-24410, ORB-24411]
-last_validated: 2026-11-14
+last_validated: 2026-12-11
 ---
 
 # Upgrade Orbit Safely
@@ -35,6 +35,7 @@ Run the ordinary update below first. When you want something else, or see one of
 |---|---|---|
 | `upgrade admission refused`, or `a generation switch is pending` | [Resolve an Upgrade Refusal or an Interrupted Update](./RB-45-upgrade-refusal-and-recovery.md) | `orbit update --contract --json` |
 | An update stopped at `migrate --confirm`, `workspace sync` or `clock repair`, or exited `4` with `needs_recovery` | [Resolve an Upgrade Refusal or an Interrupted Update](./RB-45-upgrade-refusal-and-recovery.md#recovery-and-resumption) | `orbit update --version <installed>` |
+| The bundled Bubblewrap step failed after an update (`orbit init --host-prerequisites-only --non-interactive`) | [Bundled Bubblewrap step](#bundled-bubblewrap-step) | `orbit init --host-prerequisites-only` |
 | An older release you need to install | [Resolve an Upgrade Refusal or an Interrupted Update](./RB-45-upgrade-refusal-and-recovery.md#downgrades) | `orbit update --allow-downgrade --version <older>` |
 | An agent step ending on `[upgrade_pending]`, or live MCP servers, dashboards or drains during a swap | [Hand Over Running Processes During a Binary Swap](./RB-46-binary-swap-handover.md) | `orbit update --preflight --json` |
 | An air-gapped or staged rollout from a release mirror | [Deploy a Release Mirror or Local Candidate and Reclaim Old Deployments](./RB-47-mirror-and-candidate-deploys.md#release-mirrors) | `ORBIT_UPDATE_RELEASE_DIR=<mirror> orbit update --check` |
@@ -143,9 +144,11 @@ The check downloads no release archive and does not converge workspace state.
 
    A unit that already names this binary is left untouched; a paused clock is corrected on disk but not resumed.
 
-Migration runs before managed-asset sync because a layout migration can move the directories those assets live in. The clock unit is converged last, and only after the workspace steps succeed: a clock re-armed against a half-migrated workspace would just fail every minute.
+10. On Linux, when the bundled Bubblewrap is installed at `/usr/local/libexec/orbit/bwrap`, run `orbit init --host-prerequisites-only --non-interactive`, again as the newly installed binary. It replaces the bundled Bubblewrap when its version differs from the one this release pins. Its failure handling is in [Bundled Bubblewrap step](#bundled-bubblewrap-step).
 
-Unlike the first two, it is host state, so it runs even outside an initialized workspace.
+Migration runs before managed-asset sync because a layout migration can move the directories those assets live in. `clock repair` waits for the workspace steps and runs only after they succeed: a clock re-armed against a half-migrated workspace would just fail every minute. A failed workspace step therefore skips `clock repair`.
+
+`clock repair` is host state, so it runs even outside an initialized workspace. The bundled Bubblewrap step is host state too. Unlike `clock repair`, it is not skipped when an earlier step failed: it runs after `clock repair` either way.
 
 `install.sh` runs the same `orbit clock repair` after it installs the binary, so a host that moves between install locations (Homebrew or `cargo install` to `~/.orbit/bin`) does not need `orbit update` to notice.
 
@@ -156,6 +159,10 @@ Everything before the swap fails with nothing changed. After the swap the comman
 Installed verification failures return an error describing whether rollback succeeded.
 
 Failures during generation pinning or convergence exit `4` with `outcome: needs_recovery` and name the step that failed.
+
+### Bundled Bubblewrap step
+
+The bundled Bubblewrap step can fail after the new binary is already installed. The update then exits `4` with `outcome: needs_recovery`, and its recovery text names `orbit init --host-prerequisites-only` as the direct retry. That command may prompt for `sudo`; without passwordless `sudo` the step reports the failure instead of prompting during the update. Re-running `orbit update` at the installed version also reaches this step. Host setup for the bundled binary is in [Set Up and Diagnose the Linux Sandbox](./RB-11-linux-sandbox.md).
 
 ## Back up before a major upgrade
 
@@ -212,7 +219,7 @@ command -v orbit
 orbit tool run orbit.task.show --input '{"id":"<real-task-id>","model":"codex"}'
 ```
 
-If `~/.orbit/config.toml` uses settings newer than an installed binary supports, upgrade and restart that binary. Never edit `schema_version` downward to bypass the guard.
+`~/.orbit/config.toml` has no `schema_version` and no version check that refuses a newer file. An older binary ignores a key it does not recognise and warns once (`unknown config key or table is ignored`), so a setting that needs a newer release has no effect until you upgrade and restart that binary. Files that do carry a version, such as `~/.orbit/hosts.toml`, are described in [Machine configuration](../config/02-machine.md#host-registry).
 
 See [Check Orbit health](./RB-10-health-checks.md) for `orbit doctor` and dashboard-readiness semantics. If verification fails, stop writers and restore the backups before further recovery.
 
