@@ -63,7 +63,13 @@ Every GitHub CLI (`gh`) process Orbit starts gets a cleared environment holding 
 
 Nothing else from Orbit's own environment reaches `gh`. Provider API keys do not. Neither do proxy or CA variables such as `HTTPS_PROXY` or `SSL_CERT_FILE`, so `gh` runs without them.
 
-`orbit doctor` reports which GitHub permissions that credential has, on its `github-auth` row.
+`orbit doctor` reports the `github-auth` row, which shows what the credential's GitHub probes returned. It does not list the credential's grants. Only `orbit doctor` sends the row's requests; the dashboard's report shows it as `skipped`. Each probe is a read, and a read shows only what it reads:
+
+- **A successful read verifies read access only.** A required read permission reports `granted`. A required write permission (`contents`, `pull_requests`, `actions` or `issues`) reports `read granted only` and counts as unverified, because no read shows whether the credential may write. So the row cannot report `ok` from probes alone. Confirm write grants in the credential's permissions on GitHub.
+- **Some answers say nothing.** `not found` (the feature is off, or the credential cannot see the repository), `unknown` (a timeout or another error) and `not probed` (GitHub offers no read for `workflows`) leave a required permission unverified. Only `refused` and `credential refused` are refusals; the others are not evidence that the permission is missing. Optional permissions, including `workflows` and the security sweep's alerts, never change the row's status.
+- **The row is skipped or does not probe.** It is `skipped`, with no request, when the workspace has no `origin` remote, when `origin` names no network host, or when its host is not `github.com`. When `origin` is on `github.com` but names no `owner/repo`, the row warns and sends no request.
+
+Each status is explained in [health checks](../runbooks/RB-10-health-checks.md#provider-and-github-auth-checks).
 
 ## The table
 
