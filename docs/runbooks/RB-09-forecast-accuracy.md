@@ -129,7 +129,9 @@ Pull drains record one forecast per request, counting a returned claim. PULL_REQ
 
 Last, per drain, what limited its admission passes (`limiters` in `--json`), from the cumulative pass counters on its run state, which survive resume: PASSES counts them, and each outcome column is its share of those passes with the count.
 
-Every pass has exactly one outcome, the first that applies of ADMITTED (it started work), FAILED, HELD (an operator stop, a host shutdown, or a pull drain's other reason for sending no request), THROTTLE (host pressure), NO_CANDIDATE (an empty or wholly excluded backlog, or an idle owner), CEILING_FULL, GAP_FIT_HELD and DEFERRED (every candidate deferred on a lock or footprint), so the shares sum to 100%.
+Every counted pass has exactly one outcome, but local admission and pull drains use different precedence. A local pass records the first applicable outcome in this order: ADMITTED (it started work), HELD (an operator stop or host shutdown), THROTTLE (host pressure), NO_CANDIDATE (no admissible unclaimed candidate), CEILING_FULL, GAP_FIT_HELD (`enforce` gap fit kept every candidate out), then DEFERRED (every candidate deferred on a lock, claim or footprint). A busy task-store lock is recorded separately as FAILED.
+
+For a pull pass with an open request window, the order is ADMITTED, FAILED, HELD (a degraded drain or a refusal other than forecast no-headroom), THROTTLE, GAP_FIT_HELD (the forecast has room for no work), CEILING_FULL, NO_CANDIDATE (the owner answered idle), then HELD (admissions stopped or reconciliation held). Pull gap fit therefore takes precedence over ceiling-full and owner-idle outcomes. `DrainPassOutcome` declaration order is a shared display enumeration, not a common precedence; the outcome shares sum to 100%.
 
 DETAIL splits HELD by reason and THROTTLE by resource, and gives each waiting reason's share of passes, which overlap. The drains are those with a selected forecast and, without `--mode`, this workspace's drains live since `--since`; their counters cover each drain's whole lineage, not the selected time.
 
