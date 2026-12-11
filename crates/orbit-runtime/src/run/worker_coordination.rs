@@ -55,17 +55,17 @@ impl RuntimeKernel {
         Ok(self)
     }
 
+    pub fn with_owner_coordinator(mut self, coordinator: Arc<dyn OwnerCoordinator>) -> Self {
+        self.stored_mut().set_owner_coordinator(coordinator);
+        self
+    }
+
     pub fn without_worker_routing(&self) -> Self {
         let mut owner = self.clone();
         let role =
             crate::base::role::Role::resolve(owner.base().workspace_binding.as_deref(), None);
         owner.stored_mut().set_role(role);
         owner
-    }
-
-    pub fn with_owner_coordinator(mut self, coordinator: Arc<dyn OwnerCoordinator>) -> Self {
-        self.stored_mut().set_owner_coordinator(coordinator);
-        self
     }
 
     pub fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError> {

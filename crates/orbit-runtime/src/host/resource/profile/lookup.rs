@@ -51,12 +51,6 @@ impl ProfileLookup {
         }
     }
 
-    /// This lookup for work `crew_model` will run, or for unknown crew.
-    pub fn with_crew_model(mut self, crew_model: Option<String>) -> Self {
-        self.crew_model = crew_model;
-        self
-    }
-
     /// A lookup for a template of `base_class` with no profile of its own: it
     /// prices as every such template does, by the fallback chain from its
     /// base class. Its work class is the bare `auto-task:` prefix, which no
@@ -69,6 +63,12 @@ impl ProfileLookup {
             base_class,
             crew_model: None,
         }
+    }
+
+    /// This lookup for work `crew_model` will run, or for unknown crew.
+    pub fn with_crew_model(mut self, crew_model: Option<String>) -> Self {
+        self.crew_model = crew_model;
+        self
     }
 
     fn is_template(&self) -> bool {

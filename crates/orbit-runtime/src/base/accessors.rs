@@ -31,12 +31,6 @@ impl RuntimeKernel {
         self.base().persistence()
     }
 
-    /// Layer `defaults` under the child environment policy, formerly called
-    /// as `context.apply_child_env_defaults(..)`.
-    pub fn apply_child_env_defaults(&mut self, defaults: &[(String, String)]) {
-        self.base_mut().apply_child_env_defaults(defaults);
-    }
-
     /// The in-process session event log.
     pub fn event_log(&self) -> &EventLog {
         &self.base().event_log
@@ -45,6 +39,12 @@ impl RuntimeKernel {
     /// The observation clock override for deterministic CI-failure filing.
     pub fn ci_failure_time(&self) -> Option<chrono::DateTime<chrono::Utc>> {
         self.base().ci_failure_time
+    }
+
+    /// Layer `defaults` under the child environment policy, formerly called
+    /// as `context.apply_child_env_defaults(..)`.
+    pub fn apply_child_env_defaults(&mut self, defaults: &[(String, String)]) {
+        self.base_mut().apply_child_env_defaults(defaults);
     }
 }
 
@@ -70,6 +70,13 @@ impl Base {
 }
 
 impl RuntimeKernel {
+    /// Record that this runtime's workspace was explicitly selected. Only
+    /// the composition layer that resolved a selector may set this.
+    pub fn with_workspace_explicitly_selected(mut self, selected: bool) -> Self {
+        self.base_mut().workspace_explicitly_selected = selected;
+        self
+    }
+
     pub fn actor(&self) -> &ActorIdentity {
         self.base().actor()
     }
@@ -98,13 +105,6 @@ impl RuntimeKernel {
 
     pub fn workspace_explicitly_selected(&self) -> bool {
         self.base().workspace_explicitly_selected()
-    }
-
-    /// Record that this runtime's workspace was explicitly selected. Only
-    /// the composition layer that resolved a selector may set this.
-    pub fn with_workspace_explicitly_selected(mut self, selected: bool) -> Self {
-        self.base_mut().workspace_explicitly_selected = selected;
-        self
     }
 
     pub(crate) fn shared_root_path(&self) -> &Path {

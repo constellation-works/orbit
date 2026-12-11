@@ -34,6 +34,18 @@ pub(crate) struct MemoryTerms {
 }
 
 impl MemoryTerms {
+    /// These terms with a delivery described by `minute` added.
+    pub(crate) fn with_profiled(mut self, minute: &ProfileMinute, alive: f64) -> Self {
+        self.add_profiled(minute, alive);
+        self
+    }
+
+    /// The forecast, `M(t)`, in whole bytes.
+    pub(crate) fn bytes(&self) -> f64 {
+        let quantile = self.mean_sum + MEMORY_SUM_Z * self.variance_sum.max(0.0).sqrt();
+        (self.flat + quantile.max(self.p90_max).min(self.p90_sum)).round()
+    }
+
     /// Count `bytes` as they are, without spread.
     pub(crate) fn add_flat(&mut self, bytes: f64) {
         self.flat += bytes;
@@ -48,17 +60,5 @@ impl MemoryTerms {
         self.mean_sum += mean * alive;
         self.variance_sum +=
             alive * minute.memory_stddev_bytes.powi(2) + alive * (1.0 - alive) * mean.powi(2);
-    }
-
-    /// These terms with a delivery described by `minute` added.
-    pub(crate) fn with_profiled(mut self, minute: &ProfileMinute, alive: f64) -> Self {
-        self.add_profiled(minute, alive);
-        self
-    }
-
-    /// The forecast, `M(t)`, in whole bytes.
-    pub(crate) fn bytes(&self) -> f64 {
-        let quantile = self.mean_sum + MEMORY_SUM_Z * self.variance_sum.max(0.0).sqrt();
-        (self.flat + quantile.max(self.p90_max).min(self.p90_sum)).round()
     }
 }

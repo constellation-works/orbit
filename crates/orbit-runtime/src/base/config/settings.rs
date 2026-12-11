@@ -349,11 +349,6 @@ impl OrbitRuntimeSettings {
         &self.consensus
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_machine_labels(&mut self, labels: Vec<String>) {
-        self.machine_labels = labels;
-    }
-
     pub(crate) fn decision_channel_enabled(&self) -> bool {
         self.decision_channel_enabled
     }
@@ -427,11 +422,6 @@ impl OrbitRuntimeSettings {
         &self.diff_non_reviewable_paths
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_host_shutdown_hold_minutes(&mut self, minutes: u32) {
-        self.host_shutdown_hold_minutes = minutes;
-    }
-
     pub(crate) fn host_shutdown_hold_minutes(&self) -> u32 {
         self.host_shutdown_hold_minutes
     }
@@ -448,19 +438,9 @@ impl OrbitRuntimeSettings {
         self.worktree_parked_reclaim_after_hours
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_worktree_parked_reclaim_after_hours(&mut self, hours: u64) {
-        self.worktree_parked_reclaim_after_hours = hours;
-    }
-
     /// The starvation guard's `(max wait minutes, stuck passes)`.
     pub fn auto_concurrency_head_guard(&self) -> (u32, u32) {
         self.auto_concurrency_head_guard
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_auto_concurrency_head_guard(&mut self, guard: (u32, u32)) {
-        self.auto_concurrency_head_guard = guard;
     }
 
     pub(crate) fn operation(&self) -> &orbit_config::OperationPolicy {
@@ -555,5 +535,25 @@ impl OrbitRuntimeSettings {
 
     pub fn default_crew(&self) -> Option<&str> {
         self.default_crew.as_deref()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_machine_labels(&mut self, labels: Vec<String>) {
+        self.machine_labels = labels;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_host_shutdown_hold_minutes(&mut self, minutes: u32) {
+        self.host_shutdown_hold_minutes = minutes;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_worktree_parked_reclaim_after_hours(&mut self, hours: u64) {
+        self.worktree_parked_reclaim_after_hours = hours;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_auto_concurrency_head_guard(&mut self, guard: (u32, u32)) {
+        self.auto_concurrency_head_guard = guard;
     }
 }

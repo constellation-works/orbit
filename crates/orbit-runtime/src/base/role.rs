@@ -36,20 +36,6 @@ impl Role {
         Self::resolve_inputs(binding, worker_invocation, None)
     }
 
-    /// Re-resolve through [`Self::resolve_inputs`] when a compatibility builder
-    /// supplies or clears an explicit replica owner.
-    pub(crate) fn with_replica_owner_override(
-        &self,
-        binding: Option<&WorkspaceRuntimeBinding>,
-        owner_machine_id: Option<String>,
-    ) -> Self {
-        let worker_invocation = match self {
-            Self::Worker(invocation) => Some(Arc::clone(invocation)),
-            Self::Operator | Self::DrainOwner | Self::Replica { .. } => None,
-        };
-        Self::resolve_inputs(binding, worker_invocation, Some(owner_machine_id))
-    }
-
     /// The single function that computes [`Role`] from the workspace binding,
     /// the worker invocation, and any explicit replica-owner override.
     fn resolve_inputs(
@@ -83,6 +69,20 @@ impl Role {
                 _ => Self::Operator,
             },
         }
+    }
+
+    /// Re-resolve through [`Self::resolve_inputs`] when a compatibility builder
+    /// supplies or clears an explicit replica owner.
+    pub(crate) fn with_replica_owner_override(
+        &self,
+        binding: Option<&WorkspaceRuntimeBinding>,
+        owner_machine_id: Option<String>,
+    ) -> Self {
+        let worker_invocation = match self {
+            Self::Worker(invocation) => Some(Arc::clone(invocation)),
+            Self::Operator | Self::DrainOwner | Self::Replica { .. } => None,
+        };
+        Self::resolve_inputs(binding, worker_invocation, Some(owner_machine_id))
     }
 
     /// The bound worker invocation when this process is a claimed worker.
