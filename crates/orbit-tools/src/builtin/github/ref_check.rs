@@ -122,9 +122,8 @@ pub fn rules_request(input: &Value) -> Result<ExecRequest, OrbitError> {
     ))
 }
 
-/// `owner` and `name` for the GraphQL variables: the validated `repo`, else
-/// the `{owner}`/`{repo}` placeholders `gh` fills from the working directory.
-/// One check's result: `passed`, `failed` or `pending`.
+/// Classifies one check, a `StatusContext` or a check run, as `passed`,
+/// `failed` or `pending`.
 fn check_outcome(node: &Value) -> &'static str {
     let upper = |key: &str| node[key].as_str().unwrap_or_default().to_ascii_uppercase();
     if node["__typename"] == "StatusContext" {
