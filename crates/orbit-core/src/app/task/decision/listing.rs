@@ -563,6 +563,8 @@ fn scan_decision_projections(
     let mut observed = Vec::new();
     for id in ids {
         let stamp = stamps.get(&id);
+        // A plugin apply, a consensus route or a pending act can read as
+        // changed without a bundle write, so such a snapshot is read again.
         let cached = snapshots.remove(&id).filter(|snapshot| {
             stamp == Some(&snapshot.stamp)
                 && snapshot.projection_key == projection_key
@@ -571,6 +573,7 @@ fn scan_decision_projections(
                     request.state != DecisionRequestState::Open
                         && request.gate != DecisionGate::PluginRequest
                         && request.consensus_route().is_none()
+                        && !request.has_pending_act()
                 })
         });
         let (requests, history) = match cached {

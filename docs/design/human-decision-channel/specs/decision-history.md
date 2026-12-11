@@ -126,11 +126,14 @@ Invariants:
 - **No bundle read for an unchanged closed task, where the proof applies.** An unscoped
   listing (no `task_id`) is served from the closed-request projections the registry keeps
   per bundle stamp ([2_design.md §2.3](../2_design.md#23-storage)). A task whose bundle
-  stamp and projection context still hold, whose requests are all closed and none of which
-  is a `plugin_request`, is not read again. These reads always read the bundle: a
+  stamp and projection context still hold, whose requests are all closed, none of which
+  is a `plugin_request` and none of which is an `act_request` with an act still `pending`,
+  is not read again. These reads always read the bundle: a
   task-scoped read (`task_id`); a claimed worker, whose task records the drain owner holds
-  and which has no local stamp; a task with an open record; and a task with any
-  `plugin_request` record, even a closed one. A corrupt bundle never yields a projection.
+  and which has no local stamp; a task with an open record; a task with any
+  `plugin_request` record, even a closed one; and a task with a pending act, which reads
+  `unknown` once its writer or script run is gone without a bundle write. A corrupt bundle
+  never yields a projection.
   The summary row and the searchable text are part of the projection. Adding them changes
   the projection key, so the first listing after an upgrade reads each bundle once.
 - **Partial results say so.** Corrupt bundles are omitted and reported in `warnings`, as
