@@ -116,6 +116,11 @@ fn find_run(fixture: &Fixture, run_id: &str) -> JobRun {
         .unwrap_or_else(|| panic!("missing run {run_id}"))
 }
 
+fn stamp_live_run_owner(run: &mut JobRun, pid: u32) {
+    run.pid = Some(pid);
+    run.pid_start_time = orbit_common::process::identity::process_start_identity_token(pid);
+}
+
 fn readiness_entry(payload: &Value, task: &Task) -> Value {
     payload["tasks"]
         .as_array()
@@ -178,6 +183,7 @@ wf_test!(
         fixture.job("task_auto_pipeline");
         let in_flight_task = backlog_task(&fixture, "HTTP ship claimed dedupe", &[]);
         let mut ship = fixture.seed_run("jrun-ship-claimed", "task_auto_pipeline", Running);
+        stamp_live_run_owner(&mut ship, std::process::id());
         ship.input = Some(json!({"mode":"local","task_ids":[in_flight_task.id]}));
         fixture.save_run(&ship);
         // A run past admission holds its task's execution claim as well as the run.
@@ -219,8 +225,12 @@ wf_test!(
 
 wf_test!(auto_stop_is_idempotent_and_preserves_in_flight_children, {
     let fixture = Fixture::new();
-    let coordinator = fixture.seed_run("jrun-auto", "workspace_auto_pipeline", Running);
-    let child = fixture.seed_run("jrun-child", "task_auto_pipeline", Running);
+    let mut coordinator = fixture.seed_run("jrun-auto", "workspace_auto_pipeline", Running);
+    stamp_live_run_owner(&mut coordinator, std::process::id());
+    fixture.save_run(&coordinator);
+    let mut child = fixture.seed_run("jrun-child", "task_auto_pipeline", Running);
+    stamp_live_run_owner(&mut child, std::process::id());
+    fixture.save_run(&child);
     let mut state = PipelineState::new(
         coordinator.run_id.clone(),
         coordinator.job_id.clone(),
@@ -494,7 +504,25 @@ wf_test!(
         )
         .unwrap();
         fixture.job("task_auto_pipeline");
-        let cancel_target = fixture.seed_run("jrun-cancel-target", "task_auto_pipeline", Running);
+        struct OwnerProcess(std::process::Child);
+        impl Drop for OwnerProcess {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut owner_command = std::process::Command::new("sleep");
+        owner_command.arg("60");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            owner_command.process_group(0);
+        }
+        let owner = OwnerProcess(owner_command.spawn().unwrap());
+        let mut cancel_target =
+            fixture.seed_run("jrun-cancel-target", "task_auto_pipeline", Running);
+        stamp_live_run_owner(&mut cancel_target, owner.0.id());
+        fixture.save_run(&cancel_target);
         let server = fixture.server(true);
         let ws = format!("?workspace={WS}");
         let before = run_ids(&fixture);
@@ -1352,6 +1380,7 @@ wf_test!(auto_readiness_applies_the_live_drains_crew_restriction, {
         eq!(readiness_entry(&idle, task)["eligible"] => true, "no drain restricts crews: {idle:#}");
     }
     let mut drain = fixture.seed_run("jrun-auto", "workspace_auto_pipeline", Running);
+    stamp_live_run_owner(&mut drain, std::process::id());
     drain.input = Some(json!({"max_active_leaf_runs": 4, "allowed_crews": ["sol"]}));
     fixture.save_run(&drain);
     let live = ok_get(&server, &uri);
@@ -1369,6 +1398,7 @@ wf_test!(auto_readiness_applies_the_live_drains_crew_restriction, {
     drain.finished_at = Some(Utc::now());
     fixture.save_run(&drain);
     let mut pull_drain = fixture.seed_run("jrun-pull", "workspace_pull_pipeline", Running);
+    stamp_live_run_owner(&mut pull_drain, std::process::id());
     pull_drain.input = Some(json!({"max_active_leaf_runs": 4, "allowed_crews": ["sol"]}));
     fixture.save_run(&pull_drain);
     let pull_live = ok_get(&server, &uri);
@@ -1449,7 +1479,10 @@ wf_test!(auto_start_and_ship_report_the_submission_notices, {
     let _credential = held_worker_credential();
     let fixture = notice_fixture("");
     // A live pull drain recorded a throttle on its latest pass; every admission in this workspace reports it.
-    let pull = fixture.seed_run("jrun-pull-throttled", "workspace_pull_pipeline", Running);
+    let mut pull = fixture.seed_run("jrun-pull-throttled", "workspace_pull_pipeline", Running);
+    stamp_live_run_owner(&mut pull, std::process::id());
+    pull.started_at = Some(Utc::now() - chrono::Duration::seconds(30));
+    fixture.save_run(&pull);
     let mut state = PipelineState::new(pull.run_id.clone(), pull.job_id.clone(), json!({}));
     state.pull_drain.drain_last_pass = Some(
         serde_json::from_value(json!({
