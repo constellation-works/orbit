@@ -2665,6 +2665,45 @@ fn corrupt_task_events_log(runtime: &OrbitRuntime, task_id: &str) {
 }
 
 #[test]
+fn ci_filing_ignores_expired_superseding_owner_with_unreadable_history() {
+    if !super::isolated(
+        "sweep::ci_filing_ignores_expired_superseding_owner_with_unreadable_history",
+    ) {
+        return;
+    }
+
+    let (_root, runtime, commits) = super::operator_commits("", 1);
+    let log = super::sandbox_at(277, 25);
+    let first = super::file_one(&runtime, &log, 0, &commits[0]);
+    super::assert_filed(&first, 1, "initial_failure");
+    let rejected_id = super::filed_id(&first, 0).to_string();
+    let key = super::filed_key(&first, 0).to_string();
+    super::set_status(&runtime, &rejected_id, TaskStatus::Rejected);
+    let owner = super::add_titled(&runtime, "Replacement repair");
+    super::patch_task(&runtime, &owner.id, |p| {
+        p.relations = Some(vec![orbit_types::task::TaskRelation {
+            relation_type: orbit_types::task::TaskRelationType::Supersedes,
+            target: rejected_id.clone(),
+            regression: None,
+        }]);
+    });
+    super::set_status(&runtime, &owner.id, TaskStatus::Done);
+    let done = super::get_task(&runtime, &owner.id);
+    corrupt_task_events_log(&runtime, &owner.id);
+
+    let now = done.updated_at + chrono::Duration::days(30) + chrono::Duration::seconds(1);
+    let timed = orbit_core::runtime::with_ci_failure_time(runtime.clone(), now);
+    let result = super::file_one(&timed, &log, 1, &commits[0]);
+    super::assert_filed(&result, 1, "expired_superseding_owner");
+    assert_eq!(result["filed"][0]["failure_key"], json!(key));
+    assert_ne!(super::filed_id(&result, 0), rejected_id);
+    assert_eq!(
+        super::get_task(&runtime, super::filed_id(&result, 0)).status,
+        TaskStatus::Proposed
+    );
+}
+
+#[test]
 fn ci_filing_ignores_expired_done_task_with_exact_or_legacy_key_and_unreadable_history() {
     if !super::isolated(
         "sweep::ci_filing_ignores_expired_done_task_with_exact_or_legacy_key_and_unreadable_history",
