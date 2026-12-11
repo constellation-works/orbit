@@ -430,8 +430,32 @@ impl ResolvedConfig {
         let Some(document) = global else {
             return Ok(builtin_default_crews());
         };
-        let parsed = document
-            .clone()
+        // Deserialize only selected definitions. Other global entries matter
+        // solely for deciding whether a human-only registry keeps defaults;
+        // their fields are admitted after workspace layering instead.
+        let mut council_document = document.clone();
+        if let Some(table) = council_document.as_table_mut() {
+            table.retain(|key, _| key == "crews");
+        }
+        if let Some(crews) = council_document
+            .get_mut("crews")
+            .and_then(toml::Value::as_table_mut)
+        {
+            for (name, entry) in crews {
+                if !council_names.contains(name.trim()) {
+                    let human = entry
+                        .get("kind")
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|kind| kind.trim() == "human");
+                    let mut placeholder = toml::map::Map::new();
+                    if human {
+                        placeholder.insert("kind".into(), toml::Value::String("human".into()));
+                    }
+                    *entry = toml::Value::Table(placeholder);
+                }
+            }
+        }
+        let parsed = council_document
             .try_into::<RawRuntimeConfig>()
             .map_err(|err| config_document::invalid_runtime_config(global_path, err))?;
         let (crews, _ignored) = crews_from_raw_filtered(
