@@ -59,9 +59,11 @@ impl DashboardHostEdit<'_> {
 /// request body, recording one denied `dashboard.operations` row on refusal.
 ///
 /// An authorized session records nothing here; [`dashboard_edit`] records the
-/// write outcome once the edit runs.
+/// write outcome once the edit runs. A `global_root` of `None` is a root the
+/// caller rejected: the denial still returns, but no row is written, so an
+/// unvalidated root cannot choose where audit storage lives.
 pub fn admit_dashboard_edit(
-    global_root: &Path,
+    global_root: Option<&Path>,
     env: &Env,
     session: Session,
     origin: DashboardOrigin,
@@ -71,14 +73,16 @@ pub fn admit_dashboard_edit(
     match crate::app::exec::authorize_session(session, &DASHBOARD_HOST_EDIT) {
         Ok(()) => Ok(()),
         Err(denial) => {
-            GlobalDashboardAudit::start(
-                session,
-                &DASHBOARD_HOST_EDIT,
-                target.to_string(),
-                json!({ "operation": operation }),
-                origin,
-            )
-            .deny(global_root, env, &denial);
+            if let Some(global_root) = global_root {
+                GlobalDashboardAudit::start(
+                    session,
+                    &DASHBOARD_HOST_EDIT,
+                    target.to_string(),
+                    json!({ "operation": operation }),
+                    origin,
+                )
+                .deny(global_root, env, &denial);
+            }
             Err(OrbitError::AuthorizationDenied(Box::new(denial)))
         }
     }

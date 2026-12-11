@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::blocking;
 use super::routines::{action_capability, authorization_denied};
@@ -86,21 +86,12 @@ where
         request: Request,
         state: &DashboardState,
     ) -> Result<Self, Self::Rejection> {
-        let origin = host_origin(state);
         let (mut parts, body) = request.into_parts();
         let target = T::target(&mut parts, state).await;
         let request = Request::from_parts(parts, body);
         let state_cloned = state.clone();
         let admitted = tokio::task::spawn_blocking(move || {
-            let root = validated_host_root(state_cloned.global_root())?;
-            host::admit_dashboard_edit(
-                &root,
-                state_cloned.env(),
-                state_cloned.session(),
-                origin,
-                T::OPERATION,
-                &target,
-            )
+            admitted_host_root(&state_cloned, T::OPERATION, &target).map(drop)
         })
         .await;
         match admitted {
@@ -266,6 +257,27 @@ fn host_origin(state: &DashboardState) -> DashboardOrigin {
 
 /// Run one host edit (authorizing `state.session()` in `host::dashboard_edit`)
 /// and leave its `dashboard.operations` row.
+/// The validated host root, once the session may edit hosts. The capability
+/// decision comes first: a read-only session gets its denial whatever the
+/// root, and only a valid root records the denied row. A root host-edit
+/// validation rejects never reaches a write for an admitted session.
+fn admitted_host_root(
+    state: &DashboardState,
+    operation: &str,
+    target: &str,
+) -> Result<PathBuf, OrbitError> {
+    let root = validated_host_root(state.global_root());
+    host::admit_dashboard_edit(
+        root.as_deref().ok(),
+        state.env(),
+        state.session(),
+        host_origin(state),
+        operation,
+        target,
+    )?;
+    root
+}
+
 fn audited_edit(
     state: &DashboardState,
     root: &Path,
@@ -288,7 +300,7 @@ pub(super) async fn add_host(
     AuthorizedHostJson(body): AuthorizedHostJson<HostAddBody>,
 ) -> Response {
     host_blocking("host add", move || {
-        let root = validated_host_root(state.global_root())?;
+        let root = admitted_host_root(&state, "add", "unread")?;
         let name = body
             .name
             .as_deref()
@@ -314,7 +326,7 @@ pub(super) async fn rename_host(
     AuthorizedHostJson(body): AuthorizedHostJson<HostRenameBody>,
 ) -> Response {
     host_blocking("host rename", move || {
-        let root = validated_host_root(state.global_root())?;
+        let root = admitted_host_root(&state, "rename", &host)?;
         let change = audited_edit(
             &state,
             &root,
@@ -337,7 +349,7 @@ pub(super) async fn remove_host(
     Query(query): Query<HostRemoveQuery>,
 ) -> Response {
     host_blocking("host remove", move || {
-        let root = validated_host_root(state.global_root())?;
+        let root = admitted_host_root(&state, "remove", &host)?;
         let edit = DashboardHostEdit::Remove {
             host: &host,
             force: query.force,

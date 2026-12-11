@@ -997,12 +997,15 @@ pub(super) fn serve_fixture() {
         assert_ne!(runtime.workspace_id().unwrap(), "default");
         orbit_web::serve(fixture_core(&runtime), args, &orbit_common::Env::capture()).unwrap();
     } else {
-        orbit_web::serve_from_env(
-            args,
-            Some(&root.join("global")),
-            &orbit_common::Env::capture(),
-        )
-        .unwrap();
+        // `ORBIT_HTTP_GLOBAL_DETOUR=1` serves a root through a missing parent
+        // and a `..` component. Startup cannot canonicalize it, so it keeps
+        // the `..` that host-edit validation rejects.
+        let global = if std::env::var("ORBIT_HTTP_GLOBAL_DETOUR").as_deref() == Ok("1") {
+            root.join("missing").join("..").join("global")
+        } else {
+            root.join("global")
+        };
+        orbit_web::serve_from_env(args, Some(&global), &orbit_common::Env::capture()).unwrap();
     }
 }
 
