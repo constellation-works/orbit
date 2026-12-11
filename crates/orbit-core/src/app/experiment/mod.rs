@@ -46,6 +46,7 @@ use lifecycle::{clone_experiment, delete_experiment, experiment_views};
 
 pub use super::tool_call::Input;
 pub(crate) use capture::validate_experiment_capture;
+pub use dashboard::{DashboardChange, DashboardOperation, admit_malformed_dashboard};
 pub use definition::{EXPERIMENT_COMPLEXITIES, experiment_metric_names, step_local_metric_names};
 pub(crate) use distributed_port::DistributedPort;
 pub use enrollment::ExperimentProgress;

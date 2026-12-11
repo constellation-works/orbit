@@ -1,13 +1,103 @@
 //! The dashboard's experiment read models and lifecycle commands.
 
+use orbit_common::governance::authorization::{
+    DASHBOARD_EXPERIMENT_CONCLUDE, DASHBOARD_EXPERIMENT_CREATE, DASHBOARD_EXPERIMENT_PAUSE,
+    DASHBOARD_EXPERIMENT_RESUME, DASHBOARD_EXPERIMENT_START, DASHBOARD_EXPERIMENT_UPDATE,
+    GovernedOperation,
+};
 use orbit_config::ExperimentSettings;
 
 use super::{
-    Command, ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentProgress,
-    ExperimentReadout, ExperimentView, Operation, enrollment, lifecycle, readout,
+    Command, ExperimentActor, ExperimentApp, ExperimentChange, ExperimentDefinitionInput,
+    ExperimentProgress, ExperimentReadout, ExperimentView, Operation, enrollment, exec, lifecycle,
+    readout,
 };
+use crate::app::DashboardOrigin;
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 use crate::{Core, OrbitError};
+
+/// A governed experiment write the dashboard offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DashboardOperation {
+    /// Define a draft.
+    Create,
+    /// Edit a draft.
+    Update,
+    /// Start a draft.
+    Start,
+    /// Pause a running experiment.
+    Pause,
+    /// Resume a paused experiment.
+    Resume,
+    /// Conclude an experiment.
+    Conclude,
+}
+
+impl DashboardOperation {
+    fn governed(self) -> &'static GovernedOperation {
+        match self {
+            Self::Create => &DASHBOARD_EXPERIMENT_CREATE,
+            Self::Update => &DASHBOARD_EXPERIMENT_UPDATE,
+            Self::Start => &DASHBOARD_EXPERIMENT_START,
+            Self::Pause => &DASHBOARD_EXPERIMENT_PAUSE,
+            Self::Resume => &DASHBOARD_EXPERIMENT_RESUME,
+            Self::Conclude => &DASHBOARD_EXPERIMENT_CONCLUDE,
+        }
+    }
+
+    fn subcommand(self) -> &'static str {
+        match self {
+            Self::Create => "experiment-create",
+            Self::Update => "experiment-update",
+            Self::Start | Self::Pause | Self::Resume | Self::Conclude => "experiment-change",
+        }
+    }
+
+    /// What this write requires of its session and the audit row it owes.
+    fn operation(self, target: &str, origin: DashboardOrigin) -> Operation {
+        let governed = self.governed();
+        Operation::dashboard_read("experiment", self.subcommand())
+            .requires(governed)
+            .dashboard_row(governed, target, serde_json::json!({}), origin)
+    }
+}
+
+/// A lifecycle change the dashboard may make to an experiment.
+#[derive(Debug, Clone)]
+pub enum DashboardChange {
+    /// Start a draft.
+    Start,
+    /// Pause a running experiment.
+    Pause,
+    /// Resume a paused experiment.
+    Resume,
+    /// Conclude with the chosen arm, or none.
+    Conclude {
+        /// The arm chosen, if any.
+        arm: Option<String>,
+    },
+}
+
+impl DashboardChange {
+    /// The governed write this change performs.
+    pub fn operation(&self) -> DashboardOperation {
+        match self {
+            Self::Start => DashboardOperation::Start,
+            Self::Pause => DashboardOperation::Pause,
+            Self::Resume => DashboardOperation::Resume,
+            Self::Conclude { .. } => DashboardOperation::Conclude,
+        }
+    }
+
+    fn into_change(self) -> ExperimentChange {
+        match self {
+            Self::Start => ExperimentChange::Start,
+            Self::Pause => ExperimentChange::Pause,
+            Self::Resume => ExperimentChange::Resume,
+            Self::Conclude { arm } => ExperimentChange::Conclude { arm },
+        }
+    }
+}
 
 impl<'a, T: 'a> Command<'a, T> {
     fn dashboard(
@@ -16,6 +106,20 @@ impl<'a, T: 'a> Command<'a, T> {
     ) -> Self {
         Self {
             operation: Operation::dashboard_read("experiment", name),
+            flow: Box::new(flow),
+        }
+    }
+
+    /// A governed write the dashboard's session must be allowed, with the audit
+    /// row that records it.
+    fn dashboard_write(
+        operation: DashboardOperation,
+        target: &str,
+        origin: DashboardOrigin,
+        flow: impl FnOnce(&Core) -> Result<T, OrbitError> + 'a,
+    ) -> Self {
+        Self {
+            operation: operation.operation(target, origin),
             flow: Box::new(flow),
         }
     }
@@ -56,8 +160,9 @@ impl<'a> Command<'a, ExperimentView> {
         name: &'a str,
         input: ExperimentDefinitionInput,
         by: ExperimentActor,
+        origin: DashboardOrigin,
     ) -> Self {
-        Self::dashboard("experiment-create", move |core| {
+        Self::dashboard_write(DashboardOperation::Create, name, origin, move |core| {
             lifecycle::create_experiment(core.runtime().stored(), name, input, by)
         })
     }
@@ -67,20 +172,27 @@ impl<'a> Command<'a, ExperimentView> {
         id_or_name: &'a str,
         input: ExperimentDefinitionInput,
         by: ExperimentActor,
+        origin: DashboardOrigin,
     ) -> Self {
-        Self::dashboard("experiment-update", move |core| {
-            lifecycle::update_experiment(core.runtime().stored(), id_or_name, input, by)
-        })
+        Self::dashboard_write(
+            DashboardOperation::Update,
+            id_or_name,
+            origin,
+            move |core| {
+                lifecycle::update_experiment(core.runtime().stored(), id_or_name, input, by)
+            },
+        )
     }
 
     /// Change an experiment's state.
     pub fn change_experiment(
         id_or_name: &'a str,
-        change: ExperimentChange,
+        change: DashboardChange,
         by: ExperimentActor,
+        origin: DashboardOrigin,
     ) -> Self {
-        Self::dashboard("experiment-change", move |core| {
-            lifecycle::change_experiment(core.runtime(), id_or_name, change, by)
+        Self::dashboard_write(change.operation(), id_or_name, origin, move |core| {
+            lifecycle::change_experiment(core.runtime(), id_or_name, change.into_change(), by)
         })
     }
 }
@@ -92,4 +204,19 @@ impl<'a> Command<'a, ExperimentReadout> {
             readout::experiment_readout(core.runtime().stored(), id_or_name, metric)
         })
     }
+}
+
+/// Authorize a malformed dashboard write before its body is read, recording a
+/// refused session's audit row, so a non-operator is refused before the
+/// request is called bad. [`exec`] decides the same requirement again.
+pub fn admit_malformed_dashboard(
+    core: &Core,
+    operation: DashboardOperation,
+    target: String,
+    origin: DashboardOrigin,
+) -> Result<(), crate::Error> {
+    exec::admit_dashboard_request::<ExperimentApp<'_, ()>>(
+        core,
+        &operation.operation(&target, origin),
+    )
 }

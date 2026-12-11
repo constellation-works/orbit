@@ -14,11 +14,14 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::governance::authorization::DASHBOARD_EXPERIMENT_CONCLUDE;
-use orbit_core::app::experiment::{self, Command, ExperimentActor, ExperimentChange, Outcome};
+use orbit_core::app::experiment::{
+    self, Command, DashboardChange, DashboardOperation, ExperimentActor, Outcome,
+};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::state::{DashboardState, Ws};
+use crate::api::routines::dashboard_caller;
+use crate::state::{DashboardState, Ws, WsCore};
 
 pub(in crate::api) use authoring::{
     diagnostics_experiment_create, diagnostics_experiment_pause, diagnostics_experiment_resume,
@@ -84,29 +87,41 @@ pub(in crate::api) async fn diagnostics_experiment(
 }
 
 /// `POST /diagnostics/experiments/{id}/conclude` — operator-only conclusion.
-/// Authorization runs before the body is required, and the write is
-/// `change_experiment`, the same function the CLI tool calls.
+/// The experiment app authorizes and audits the write, which is
+/// `change_experiment`, the same function the CLI tool calls. A malformed body
+/// is refused to a non-operator before it is called bad.
 pub(in crate::api) async fn diagnostics_experiment_conclude(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    WsCore(core): WsCore,
     Path(id): Path<String>,
     body: Result<Json<ConcludeBody>, JsonRejection>,
 ) -> Response {
-    if let Err(denial) = crate::api::routines::authorized_caller(
-        &DASHBOARD_EXPERIMENT_CONCLUDE,
-        state.operator_session(),
-    ) {
-        return crate::api::routines::authorization_denied(denial);
-    }
+    let origin = dashboard_caller(&state, None, "");
     let Json(body) = match body {
         Ok(body) => body,
-        Err(rejection) => return rejection.into_response(),
+        Err(rejection) => {
+            return authoring::governed_bad_request(
+                &core,
+                DashboardOperation::Conclude,
+                id,
+                origin,
+                rejection.into_response(),
+            )
+            .await;
+        }
     };
     let reason = body.reason.trim().to_string();
     if reason.is_empty() {
-        return crate::api::bad_request(
-            "conclude needs a reason; it is recorded with the decision".into(),
-        );
+        return authoring::governed_bad_request(
+            &core,
+            DashboardOperation::Conclude,
+            id,
+            origin,
+            crate::api::bad_request(
+                "conclude needs a reason; it is recorded with the decision".into(),
+            ),
+        )
+        .await;
     }
     let arm = body
         .arm
@@ -114,14 +129,15 @@ pub(in crate::api) async fn diagnostics_experiment_conclude(
         .filter(|value| !value.is_empty());
     match crate::api::blocking("experiment conclude", move || {
         experiment::exec(
-            &runtime,
+            &core,
             Command::change_experiment(
                 &id,
-                ExperimentChange::Conclude { arm },
+                DashboardChange::Conclude { arm },
                 ExperimentActor {
                     actor: "dashboard".into(),
                     reason: Some(reason),
                 },
+                origin,
             ),
         )
         .map(Outcome::into_value)

@@ -653,3 +653,114 @@ fn draft_experiment(runtime: &OrbitRuntime, name: &str, actor: ExperimentActor) 
     .unwrap()
     .id
 }
+
+/// A session without operator authority is refused by the experiment app
+/// itself, for each dashboard write, before any flow runs, and the refusal is
+/// recorded as a denied `dashboard.operations` row.
+#[test]
+fn experiment_dashboard_writes_refuse_a_non_operator_session() {
+    use orbit_core::app::experiment::{Command, DashboardChange};
+    use orbit_core::app::{DashboardOrigin, Session};
+    use orbit_types::telemetry::AuditEventStatus;
+
+    let runtime = orbit_core::composition::in_memory().unwrap();
+    let actor = || ExperimentActor {
+        actor: "dashboard".into(),
+        reason: None,
+    };
+    let origin = DashboardOrigin::default;
+    let session = |operator| {
+        orbit_core::composition::core_for_session(runtime.clone(), Session::new(operator))
+    };
+    let reader = session(false);
+
+    let created = experiment::exec(
+        &reader,
+        Command::create_experiment(
+            "gated",
+            ExperimentDefinitionInput::default(),
+            actor(),
+            origin(),
+        ),
+    );
+    let updated = experiment::exec(
+        &reader,
+        Command::update_experiment(
+            "gated",
+            ExperimentDefinitionInput::default(),
+            actor(),
+            origin(),
+        ),
+    );
+    let changes = [
+        (DashboardChange::Start, "experiment.start"),
+        (DashboardChange::Pause, "experiment.pause"),
+        (DashboardChange::Resume, "experiment.resume"),
+        (
+            DashboardChange::Conclude { arm: None },
+            "experiment.conclude",
+        ),
+    ];
+    let mut refused = vec![
+        (created.err(), "experiment.create"),
+        (updated.err(), "experiment.update"),
+    ];
+    for (change, operation) in changes {
+        let result = experiment::exec(
+            &reader,
+            Command::change_experiment("gated", change, actor(), origin()),
+        );
+        refused.push((result.err(), operation));
+    }
+    for (error, operation) in refused {
+        assert!(
+            matches!(error, Some(OrbitError::AuthorizationDenied(_))),
+            "{operation}: {error:?}"
+        );
+        let rows = orbit_core::app::audit::list_audit_events_with_kind(
+            runtime.stored(),
+            None,
+            None,
+            Some(operation.into()),
+            Some(AuditEventStatus::Denied),
+            None,
+            50,
+        )
+        .unwrap();
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.command == "dashboard.operations")
+                .count(),
+            1,
+            "{operation}"
+        );
+    }
+    assert!(
+        experiment::exec(&reader, Command::experiment_progress())
+            .unwrap()
+            .into_value()
+            .is_empty(),
+        "no refused write created an experiment"
+    );
+
+    // The malformed-body admission refuses the same session and records its row.
+    let error = experiment::admit_malformed_dashboard(
+        &reader,
+        experiment::DashboardOperation::Create,
+        String::new(),
+        origin(),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, OrbitError::AuthorizationDenied(_)),
+        "{error:?}"
+    );
+    // An operator's malformed body passes admission and records nothing.
+    experiment::admit_malformed_dashboard(
+        &session(true),
+        experiment::DashboardOperation::Create,
+        String::new(),
+        origin(),
+    )
+    .unwrap();
+}
