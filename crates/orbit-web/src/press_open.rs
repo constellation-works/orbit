@@ -3,7 +3,7 @@
 
 use clap::Args;
 use orbit_common::{Env, OrbitError};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 
 use crate::browser_launch;
@@ -116,7 +116,10 @@ pub fn open_dashboard(
 /// `http://<ip>:<port>`, with an IPv6 address in brackets: the origin of the
 /// socket `orbit web serve --host <ip> --port <port>` binds.
 fn local_address(ip: IpAddr, port: u16) -> Result<String, OrbitError> {
-    if !ip.is_loopback() {
+    // Only the two listener addresses `orbit web serve` can bind (see
+    // `serve::check_bindable_host`): any other 127/8 address would mint a
+    // ticket for a URL no dashboard serves.
+    if ip != IpAddr::V4(Ipv4Addr::LOCALHOST) && ip != IpAddr::V6(Ipv6Addr::LOCALHOST) {
         return Err(OrbitError::InvalidInput(format!(
             "--bind takes a loopback address (127.0.0.1 or ::1), not {ip}"
         )));

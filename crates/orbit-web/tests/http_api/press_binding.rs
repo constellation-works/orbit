@@ -490,9 +490,11 @@ fn open_writes_the_origin_of_the_loopback_listener_it_is_told_to_reach() {
                 enrol(&server, &ticket_in(&url));
             }
 
-            // Only a loopback address names this host's own dashboard.
+            // Only the listener addresses `orbit web serve` can bind name
+            // this host's own dashboard: any other 127/8 address mints a
+            // ticket for a URL no dashboard serves.
             let fixture = Fixture::new();
-            for bind in ["0.0.0.0", "192.0.2.1", "::", "2001:db8::1"] {
+            for bind in ["127.0.0.2", "0.0.0.0", "192.0.2.1", "::", "2001:db8::1"] {
                 let args = orbit_web::OpenArgs {
                     no_open: true,
                     host: None,
