@@ -338,6 +338,10 @@ impl_test_host! {
                 update.status_note,
                 update.status_decision,
             ));
+            for artifact in update.upsert_artifacts {
+                locked(&self.artifacts)
+                    .insert((task_id.to_string(), artifact.path), artifact.content);
+            }
             locked(&self.comments)
                 .entry(task_id.to_string())
                 .or_default()

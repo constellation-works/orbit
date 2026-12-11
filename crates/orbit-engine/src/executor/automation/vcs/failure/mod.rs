@@ -1,3 +1,4 @@
+mod adoption_conflict;
 mod conflict;
 mod handoff;
 mod ownership;

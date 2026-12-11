@@ -162,6 +162,10 @@ const PROFILE_TOOL: &str = "orbit-profile-lint-13987";
 
 const GATE_SUMMARY: &str = ".orbit/tmp/gate-summary.json";
 
+/// A conflicted file as `candidate_resume` leaves it after a squash merge.
+const ADOPTION_CONFLICT: &str =
+    "base\n<<<<<<< HEAD\nbase side\n=======\ncandidate side\n>>>>>>> 0123abc\n";
+
 // A red base and network flakes [ORB-14258]
 const RED_LINT: &str = "make ci-lint";
 
@@ -3817,6 +3821,117 @@ fn an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr(sandbox: &Path)
     assert!(comments.last().unwrap().message.contains("blocker"));
 }
 
+/// The adoption checkpoint `candidate_resume` leaves when its squash merge conflicted.
+fn adopted_conflict_input(fx: &Fixture, step: &str, paths: &[&str]) -> Value {
+    let mut input = failure_input(fx, step, "pipeline_step_failed", "no credential source");
+    input["job_input"]["base_branch"] = json!(BASE);
+    input["job_input"]["base_sync"] = json!("local");
+    input["pipeline"]["sync_base"] =
+        json!({"head": BRANCH, "base": BASE, "base_ref": BASE, "base_sha": fx.base_sha});
+    input["pipeline"]["resume_candidate"] = json!({
+        "phase": "candidate_resume",
+        "outcome": "resumed_repaired",
+        "implement": true,
+        "repair": {"trigger": "conflict", "conflicting_paths": paths, "output": "CONFLICT"},
+    });
+    input
+}
+
+fn an_unresolved_adoption_conflict_is_kept_out_of_the_open_pull_request(sandbox: &Path) {
+    let (fx, host) = fx_host(sandbox);
+    host.publish_pr(TASK_ID);
+    let published = host.task(TASK_ID).external_refs;
+    let head_before = fx.head();
+    let remote_before = fx.remote_tip(BRANCH);
+    fx.write_repo("README.md", ADOPTION_CONFLICT);
+    let handoff = action_ok(
+        &host,
+        "pr_failure_handoff",
+        &adopted_conflict_input(&fx, "implement_one", &["README.md"]),
+    );
+    assert_eq!(
+        handoff["decision"], "blocked_adoption_conflict",
+        "{handoff}"
+    );
+    assert_eq!(handoff["conflicting_paths"], json!(["README.md"]));
+    assert_eq!(handoff["worktree"], fx.repo.to_string_lossy().as_ref());
+    assert_eq!(handoff["pull_request"], PR_NUMBER);
+    assert_eq!(handoff["published"], false);
+    assert_held_without_pr(&fx, &handoff, &remote_before, "adoption conflict");
+    assert_eq!(
+        fx.head(),
+        head_before,
+        "the conflict bytes are not committed"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.repo.join("README.md")).unwrap(),
+        ADOPTION_CONFLICT,
+        "the conflict worktree is kept exactly as found"
+    );
+    assert_eq!(host.task(TASK_ID).external_refs, published);
+    assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
+    let (_, event, note, _) = locked(&host.status_events).last().cloned().unwrap();
+    assert_eq!(event.as_deref(), Some("pr_failure_handoff"));
+    let note = note.unwrap();
+    assert!(note.ends_with("conflicts=README.md"), "{note}");
+    assert!(note.contains(&format!("#{PR_NUMBER}")), "{note}");
+    let patch = handoff["retained_patch"].as_str().unwrap();
+    let artifact = format!("adoption-conflict-{RUN_ID}.patch");
+    assert!(patch.contains(&artifact), "{patch}");
+    let saved =
+        String::from_utf8(locked(&host.artifacts)[&(TASK_ID.to_string(), artifact)].clone())
+            .unwrap();
+    assert!(saved.contains("<<<<<<< HEAD"), "{saved}");
+    let comment = host.comments(TASK_ID).last().unwrap().message.clone();
+    assert!(comment.contains("`README.md`") && comment.contains("nothing was committed"));
+    // A partly resolved file that still holds the markers is not published either.
+    let (fx, host) = fx_host(sandbox);
+    fx.write_repo("README.md", format!("edited\n{ADOPTION_CONFLICT}"));
+    let partial = action_ok(
+        &host,
+        "pr_failure_handoff",
+        &adopted_conflict_input(&fx, "validate", &["README.md"]),
+    );
+    assert_eq!(
+        partial["decision"], "blocked_adoption_conflict",
+        "{partial}"
+    );
+}
+
+fn a_resolved_or_reviewed_adoption_conflict_still_publishes_normally(sandbox: &Path) {
+    // The worker resolved the conflict: no marker is left to publish.
+    let (fx, host) = fx_host(sandbox);
+    let remote_before = fx.remote_tip(BRANCH);
+    fx.write_repo("README.md", "resolved\n");
+    let handoff = action_ok(
+        &host,
+        "pr_failure_handoff",
+        &adopted_conflict_input(&fx, "validate", &["README.md"]),
+    );
+    assert_eq!(handoff["decision"], "blocked_failure_pr", "{handoff}");
+    assert_eq!(handoff["pr_created"], true);
+    assert_ne!(fx.remote_tip(BRANCH), remote_before);
+    // Marker text committed as ordinary source is not an adoption conflict, so
+    // a repair that leaves it unchanged and edits around it still publishes.
+    let (fx, host) = fx_host(sandbox);
+    fx.commit("README.md", ADOPTION_CONFLICT);
+    fx.write_repo(
+        "README.md",
+        format!("{ADOPTION_CONFLICT}reviewed addition\n"),
+    );
+    let handoff = action_ok(
+        &host,
+        "pr_failure_handoff",
+        &adopted_conflict_input(&fx, "validate", &["README.md"]),
+    );
+    assert_eq!(handoff["decision"], "blocked_failure_pr", "{handoff}");
+    assert_eq!(handoff["pr_created"], true);
+    assert_eq!(
+        fx.git(&["show", &format!("{BRANCH}:README.md")]),
+        format!("{ADOPTION_CONFLICT}reviewed addition")
+    );
+}
+
 /// Unjudged dirty candidates are committed to a durable ref without publishing
 /// a PR or changing task status. Classification remains specific to each row.
 fn implementation_handoff_contracts(sandbox: &Path) {
@@ -3824,6 +3939,16 @@ fn implementation_handoff_contracts(sandbox: &Path) {
         sandbox,
         "an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr",
         an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr,
+    );
+    run_named_row(
+        sandbox,
+        "an_unresolved_adoption_conflict_is_kept_out_of_the_open_pull_request",
+        an_unresolved_adoption_conflict_is_kept_out_of_the_open_pull_request,
+    );
+    run_named_row(
+        sandbox,
+        "a_resolved_or_reviewed_adoption_conflict_still_publishes_normally",
+        a_resolved_or_reviewed_adoption_conflict_still_publishes_normally,
     );
     for (name, step, code, contents, decision, detail) in rows_by_name! {
         "a_provider_failure_commits_the_candidate_without_a_pr_or_a_status_write" => ("implement_one", "provider_refusal", "half written\n", "held_provider_failure", Some(("provider_failure", "provider_refusal")));

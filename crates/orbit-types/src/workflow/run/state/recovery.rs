@@ -65,6 +65,9 @@ pub enum FailureHandoffDecision {
     BlockedConflictPr,
     /// A `[BLOCKED]` PR was opened for a failed candidate.
     BlockedFailurePr,
+    /// An adopted candidate's merge conflict was left unresolved in the
+    /// worktree; nothing was committed, pushed or opened.
+    BlockedAdoptionConflict,
 }
 
 impl FailureHandoffDecision {
@@ -89,6 +92,7 @@ impl FailureHandoffDecision {
             Self::NoCandidate => "no_candidate",
             Self::BlockedConflictPr => "blocked_conflict_pr",
             Self::BlockedFailurePr => "blocked_failure_pr",
+            Self::BlockedAdoptionConflict => "blocked_adoption_conflict",
         }
     }
 
@@ -114,6 +118,7 @@ impl FailureHandoffDecision {
             "no_candidate" => Some(Self::NoCandidate),
             "blocked_conflict_pr" => Some(Self::BlockedConflictPr),
             "blocked_failure_pr" => Some(Self::BlockedFailurePr),
+            "blocked_adoption_conflict" => Some(Self::BlockedAdoptionConflict),
             _ => None,
         }
     }
@@ -135,6 +140,7 @@ impl FailureHandoffDecision {
             | Self::HeldChildTimeout
             | Self::HeldOwnerSignoff => true,
             Self::BlockedByAgent
+            | Self::BlockedAdoptionConflict
             | Self::LandingReviewFailure
             | Self::ReviewCompletionFailure
             | Self::ForeignRebaseRefused
