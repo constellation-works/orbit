@@ -449,7 +449,11 @@ fn launch_resident_cycle_brief(
 ) -> Result<Value, OrbitError> {
     let (worktree, worktree_error) =
         super::worktree::create_resident_cycle_worktree(rt.base(), run_id);
+    let worktree_sha = worktree
+        .as_ref()
+        .and_then(|path| crate::app::task::commit_at(path, "HEAD").ok());
     let mut brief = resident_brief(rt, task_id, mandate, grant, history, notices, worktree)?;
+    brief["worktree_sha"] = json!(worktree_sha);
     if let Some(error) = worktree_error {
         brief["worktree_error"] = json!(error);
     }

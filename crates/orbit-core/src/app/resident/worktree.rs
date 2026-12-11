@@ -9,7 +9,7 @@
 //! resident launch was refused before the agent ran [ORB-24301].
 //!
 //! `resident_observe` therefore creates a detached worktree of the
-//! workspace `HEAD` under `.orbit/state/worktrees/resident-<run_id>` — the
+//! workspace integration base under `.orbit/state/worktrees/resident-<run_id>` — the
 //! root sandbox resolution already recognizes as a managed worktree — and
 //! the brief names it as the cycle's `workspace_path`. The checkout uses
 //! Git's parallel checkout workers: on a representative checkout that is
@@ -86,9 +86,9 @@ enum Ownership {
 }
 
 /// Create (or reuse, for a resumed run) this cycle's managed worktree
-/// at the workspace `HEAD`.
+/// at the workspace integration base.
 ///
-/// Best-effort: a workspace whose `HEAD` cannot be checked out (not a
+/// Best-effort: a workspace whose base cannot be checked out (not a
 /// Git repository, no commit yet) yields `None` and the cycle launches
 /// as it did before, in the registered checkout. On a Git workspace —
 /// the launch that was refused — the worktree is created and the
@@ -138,19 +138,18 @@ fn create_resident_cycle_worktree_inner(rt: &Base, run_id: &str) -> Result<PathB
         };
         return Err(preserved(&path_text(&path), reason));
     }
-    let head = run_git(
-        &orbit_common::Env::capture(),
-        &rt.paths().repo_root,
-        &["rev-parse", "HEAD"],
-    )
-    .map_err(|error| OrbitError::Execution(error.to_string()))?;
-    if !head.success {
-        return Err(OrbitError::Execution(format!(
-            "resolve workspace HEAD for the cycle worktree: {}",
-            head.stderr.trim()
-        )));
-    }
-    let head = head.stdout.trim();
+    let branch = rt.workspace_base_branch();
+    let branch = branch.strip_prefix("origin/").unwrap_or(branch);
+    let head = crate::app::task::fetched_base_commit(rt)
+        .or_else(|| {
+            crate::app::task::commit_at(&rt.paths().repo_root, &format!("refs/heads/{branch}")).ok()
+        })
+        .ok_or_else(|| {
+            OrbitError::Execution(format!(
+                "resolve workspace integration base: neither refs/remotes/origin/{branch} \
+                 nor refs/heads/{branch} resolves to a commit"
+            ))
+        })?;
     remove_resident_cycle_worktree(rt, run_id)?;
     if worktree_path_kind(&path)? != WorktreePathKind::Absent {
         return Err(preserved(
@@ -194,7 +193,7 @@ fn create_resident_cycle_worktree_inner(rt: &Base, run_id: &str) -> Result<PathB
         &orbit_common::Env::capture(),
         &rt.paths().repo_root,
         &[
-            "-c", &workers, "worktree", "add", "--detach", "--quiet", &target, head,
+            "-c", &workers, "worktree", "add", "--detach", "--quiet", &target, &head,
         ],
         GIT_CHECKOUT_TIMEOUT,
     )

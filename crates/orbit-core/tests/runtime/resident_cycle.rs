@@ -1133,12 +1133,37 @@ fn expired_resident_status_line_is_recreated_at_full_warning_cap() {
 }
 
 /// [ORB-24301] A cycle launches in a managed worktree of the workspace
-/// HEAD under `.orbit/state/worktrees/`, so linux-bwrap can enforce the
+/// integration base under `.orbit/state/worktrees/`, so linux-bwrap can enforce the
 /// `**/.env` deny with its post-run guard instead of refusing the launch;
 /// finalize removes the worktree.
 #[test]
 fn a_cycle_launches_in_a_managed_worktree_that_finalize_removes() {
     let fx = isolated_fixture!(a_cycle_launches_in_a_managed_worktree_that_finalize_removes);
+    let git = |args: &[&str]| {
+        let output = crate::git_test_support::command()
+            .args(args)
+            .current_dir(&fx.repo)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let old_head = git(&["rev-parse", "HEAD"]);
+    git(&[
+        "-c",
+        "user.name=Orbit Test",
+        "-c",
+        "user.email=orbit-test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "integration",
+    ]);
+    let integration = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &integration]);
+    git(&["checkout", "--detach", "-q", &old_head]);
     let (_watched, mandate) = fx.watched_mandate("Ship scribe v2 slice 4");
     let run = fx.cycle_run(&mandate, "resident-cycle-worktree");
     let brief = fx.begin_cycle(&run, Utc::now());
@@ -1165,9 +1190,13 @@ fn a_cycle_launches_in_a_managed_worktree_that_finalize_removes() {
         assert!(output.status.success(), "git rev-parse in {dir:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_string()
     };
-    assert_eq!(head(&worktree), head(&fx.repo), "worktree is at HEAD");
+    assert_eq!(head(&worktree), integration);
+    assert_eq!(brief["worktree_sha"], integration);
+    assert_eq!(head(&fx.repo), old_head, "primary checkout stays put");
 
     std::fs::write(worktree.join("resume-scratch.txt"), "keep-this").unwrap();
+    git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+    git(&["branch", "-D", "main"]);
     let resumed = fx.begin_cycle(&run, Utc::now());
     assert_eq!(
         resumed["workspace_path"].as_str(),
@@ -1179,6 +1208,8 @@ fn a_cycle_launches_in_a_managed_worktree_that_finalize_removes() {
         "keep-this",
         "resuming preserves worktree scratch"
     );
+    assert_eq!(resumed["worktree_sha"], integration);
+    assert_eq!(head(&fx.repo), old_head);
 
     fx.checkpoint(&brief, &run);
     resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
@@ -1186,6 +1217,39 @@ fn a_cycle_launches_in_a_managed_worktree_that_finalize_removes() {
         !worktree.exists(),
         "finalize removes the cycle's managed worktree"
     );
+}
+
+#[test]
+fn a_missing_integration_base_is_reported_without_moving_the_primary_checkout() {
+    let fx = isolated_fixture!(
+        a_missing_integration_base_is_reported_without_moving_the_primary_checkout
+    );
+    let git = |args: &[&str]| {
+        let output = crate::git_test_support::command()
+            .args(args)
+            .current_dir(&fx.repo)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let head = git(&["rev-parse", "HEAD"]);
+    git(&["checkout", "--detach", "-q"]);
+    git(&["branch", "-D", "main"]);
+    let (_, mandate) = fx.watched_mandate("Missing base");
+    let run = fx.cycle_run(&mandate, "resident-missing-base");
+    let brief = fx.begin_cycle(&run, Utc::now());
+    assert!(brief["workspace_path"].is_null(), "{brief}");
+    assert!(brief["worktree_sha"].is_null(), "{brief}");
+    assert!(
+        brief["worktree_error"]
+            .as_str()
+            .unwrap()
+            .contains("integration base"),
+        "{brief}"
+    );
+    assert_eq!(git(&["rev-parse", "HEAD"]), head);
+    fx.finish_cycle(&run);
 }
 
 /// [ORB-24301] A dead predecessor's worktree is discarded even when the next
