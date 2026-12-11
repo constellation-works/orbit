@@ -24,6 +24,7 @@ mod frozen_review;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod git_protection;
 mod inspection;
+mod inspection_crew;
 mod malformed_input;
 // The provider fixture is an executable script.
 #[cfg(unix)]

@@ -271,7 +271,11 @@ pub fn execute_job_with_resume(
             Err(error) => {
                 let error = completion_quota_refusal(&ctx, step, error);
                 let failure_code = error.step_failure_code();
-                Err((error, None, failure_code))
+                // The typed code rides on the job outcome: an `Err` would
+                // collapse at the `OrbitError` boundary and persist no code.
+                let unsuccessful = matches!(error, DispatchError::InspectionCrewUnavailable(_))
+                    .then(|| error.to_string());
+                Err((error, unsuccessful, failure_code))
             }
         };
         let mut outcome = match failure {

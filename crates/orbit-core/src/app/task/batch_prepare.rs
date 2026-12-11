@@ -142,7 +142,7 @@ where
         skipped_detail,
         partition_extra,
     } = hooks;
-    let failed = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
+    let failed = |error: OrbitError| DispatchError::action_failed_from(action, &error);
     if let Some(claim) = &spec.claim
         && (spec.source_revision.as_deref() != Some(claim.member.source.commit.as_str())
             || input.get("task_ids") != Some(&json!(claim.task_ids())))

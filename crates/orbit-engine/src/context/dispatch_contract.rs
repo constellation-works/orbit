@@ -445,6 +445,19 @@ pub enum DispatchError {
 }
 
 impl DispatchError {
+    /// A deterministic action's failure carrying `error`'s message, keeping
+    /// the typed `inspection_crew_unavailable` code that a plain
+    /// [`DispatchError::action_failed`] would drop.
+    pub fn action_failed_from(action: &str, error: &OrbitError) -> Self {
+        let message = format!("deterministic action `{action}` failed: {error}");
+        match error {
+            OrbitError::InspectionCrewUnavailable(_) => {
+                DispatchError::InspectionCrewUnavailable(message)
+            }
+            _ => Self::action_failed(action, error.to_string()),
+        }
+    }
+
     /// Structured failure detail, independently redacted before persistence.
     pub fn error_diagnostic(&self) -> Option<Value> {
         let (code, diagnostic) = match self {
