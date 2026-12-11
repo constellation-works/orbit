@@ -331,6 +331,30 @@ fn pilot_checks_named_family_actions_against_partial_grants() {
             r#"Run orbit.auto_task with action "list" and action "add" to verify the result."#,
             true,
         ),
+        (
+            r#"Cannot run orbit.auto_task --input '{"action":"mint"}'; run orbit.auto_task --input '{"action":"list"}'"#,
+            false,
+        ),
+        (
+            r#"Cannot run orbit.auto_task --input '{"action":"list"}'; run orbit.auto_task --input '{"action":"mint"}'"#,
+            true,
+        ),
+        (
+            r#"Run orbit.auto_task with action "list" and run orbit.run to verify the result."#,
+            true,
+        ),
+        (
+            r#"Run orbit.run with action "list" and run orbit.auto_task to verify the result."#,
+            true,
+        ),
+        (
+            r#"Run orbit.auto_task with action "list" and run orbit.run with action "list" to verify the result."#,
+            false,
+        ),
+        (
+            r#"Run orbit.auto_task with action "list" and action "unknown" to verify the result."#,
+            true,
+        ),
     ] {
         let task = task::add_task(
             &workspace.runtime,
