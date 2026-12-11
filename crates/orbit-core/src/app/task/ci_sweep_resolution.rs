@@ -8,7 +8,9 @@ use orbit_store::contract::{JobRunQuery, TaskRow};
 use orbit_types::task::{
     CI_FAILURE_KEY_TAG_PREFIX, CiFailureCheck, CiFailureIdentity, Task, TaskComment, TaskStatus,
 };
-use orbit_types::workflow::{BaseJobRuns, CiEvidenceSnapshot, CiFailureRow};
+use orbit_types::workflow::{
+    BaseJobRuns, CI_EVIDENCE_SCHEMA_VERSION, CiEvidenceSnapshot, CiFailureRow,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,10 +71,21 @@ impl CiSweepResolution {
             .and_then(|output| output.get("ci_evidence"))
             .filter(|value| value.is_object())
             .and_then(|value| CiEvidenceSnapshot::deserialize(value).ok())
-            .filter(|snapshot| snapshot.collected)
         else {
             return Ok(None);
         };
+        if snapshot.schema_version > CI_EVIDENCE_SCHEMA_VERSION {
+            tracing::warn!(
+                run_id = %run.run_id,
+                observed_version = snapshot.schema_version,
+                supported_version = CI_EVIDENCE_SCHEMA_VERSION,
+                "ignoring newer CI evidence schema for sweep resolution"
+            );
+            return Ok(None);
+        }
+        if !snapshot.collected {
+            return Ok(None);
+        }
         let observed_at = snapshot
             .collected_at
             .as_deref()

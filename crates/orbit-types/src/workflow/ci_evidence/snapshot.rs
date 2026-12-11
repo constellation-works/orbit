@@ -9,6 +9,9 @@ use super::{
     CiPendingFailure, CiRetryableError,
 };
 
+/// Latest CI evidence schema understood by collection and consumers.
+pub const CI_EVIDENCE_SCHEMA_VERSION: u64 = 2;
+
 /// A ref scanned in this sweep.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

@@ -27,8 +27,9 @@ use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_tools::github_cli;
 use orbit_types::workflow::{
-    CiErrorOperation, CiErrorStage, CiEvidenceCapability, CiEvidenceError, CiEvidenceRepository,
-    CiEvidenceSnapshot, CiEvidenceSummary, CiEvidenceTruncation, CiFailureRow, CiRetryableError,
+    CI_EVIDENCE_SCHEMA_VERSION, CiErrorOperation, CiErrorStage, CiEvidenceCapability,
+    CiEvidenceError, CiEvidenceRepository, CiEvidenceSnapshot, CiEvidenceSummary,
+    CiEvidenceTruncation, CiFailureRow, CiRetryableError,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -52,10 +53,6 @@ use super::{
     OUTCOME_RETRYABLE_ERROR, bounded_u64,
 };
 use crate::executor::automation::github_host::AuthStatus;
-
-/// Snapshot schema version. Bump when a consumer would misread an older
-/// snapshot; `file_ci_failure_tasks` reads this field before anything else.
-pub(super) const CI_EVIDENCE_SCHEMA_VERSION: u64 = 2;
 
 /// Cap on the single repository-wide run listing. This is a whole-repository
 /// budget, not a per-ref one: it has to be deep enough that the integration

@@ -41,7 +41,7 @@ mod resolution;
 pub mod run_event;
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::CiEvidenceCapability;
+use orbit_types::workflow::{CI_EVIDENCE_SCHEMA_VERSION, CiEvidenceCapability};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -124,7 +124,7 @@ pub fn collect_ci_evidence<
         return Ok(serde_json::json!({
             "phase": "collect_ci_evidence",
             "ci_evidence": rate_limit::rate_limited_snapshot(
-                collect::CI_EVIDENCE_SCHEMA_VERSION,
+                CI_EVIDENCE_SCHEMA_VERSION,
                 capability,
                 pending,
                 &now.to_rfc3339(),

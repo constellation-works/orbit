@@ -6,8 +6,8 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
-    CiErrorOperation, CiErrorStage, CiEvidenceId, CiEvidenceSnapshot, CiFailureRow,
-    CiRetryableError,
+    CI_EVIDENCE_SCHEMA_VERSION, CiErrorOperation, CiErrorStage, CiEvidenceId, CiEvidenceSnapshot,
+    CiFailureRow, CiRetryableError,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use super::branch::{BranchPartition, partition_branch_failures};
 use super::{
     DEFAULT_MAX_TASKS, MAX_MAX_TASKS, OUTCOME_CAPABILITY_UNAVAILABLE, OUTCOME_DEFERRED,
-    OUTCOME_HINT_RATE_LIMITED, SUPPORTED_SCHEMA_VERSION,
+    OUTCOME_HINT_RATE_LIMITED,
 };
 use crate::app::task::TaskAddParams;
 use crate::runtime::Stored;
@@ -95,10 +95,10 @@ where
         OrbitError::InvalidInput(format!("invalid ci_evidence snapshot: {error}"))
     })?;
     let schema_version = evidence.schema_version;
-    if schema_version > SUPPORTED_SCHEMA_VERSION {
+    if schema_version > CI_EVIDENCE_SCHEMA_VERSION {
         return Err(OrbitError::InvalidInput(format!(
             "ci_evidence schema version {schema_version} is newer than the supported version \
-             {SUPPORTED_SCHEMA_VERSION}; refusing to file tasks from a snapshot this step \
+             {CI_EVIDENCE_SCHEMA_VERSION}; refusing to file tasks from a snapshot this step \
              cannot read"
         )));
     }
