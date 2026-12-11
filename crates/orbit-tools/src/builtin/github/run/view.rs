@@ -12,7 +12,12 @@ crate::builtin::github::gh_tool! {
     name: "github.run.view";
     description: "Inspect one GitHub Actions workflow run: its reported head SHA, event, branch, and every job with its URL, steps, and conclusions. Unsuccessful jobs and steps are also collected separately.";
     parameters: [
-        crate::builtin::github::tool_param("run", "Numeric workflow-run ID", "string", true),
+        crate::builtin::github::tool_param(
+            "run",
+            "Numeric workflow-run ID; pass the `run_id` returned by `github.run.list` or `github.run.view` as `run`",
+            "string",
+            true,
+        ),
         crate::builtin::github::tool_param(
             "repo",
             "Repository in owner/name format (uses current directory if omitted)",

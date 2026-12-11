@@ -49,7 +49,7 @@ impl Tool for GithubRunLogsTool {
             vec![
                 crate::builtin::github::tool_param(
                     "run",
-                    "Numeric workflow-run ID",
+                    "Numeric workflow-run ID; pass the `run_id` returned by `github.run.list` or `github.run.view` as `run`",
                     "string",
                     true,
                 ),
