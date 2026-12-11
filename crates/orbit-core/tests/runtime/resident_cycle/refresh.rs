@@ -160,9 +160,7 @@ impl TaskPrForge for RefreshForge {
                 .get(&number)
                 .cloned()
                 .unwrap_or_default(),
-            inconclusive_required_checks: Vec::new(),
-            unreported_required_checks: Vec::new(),
-            requires_status_checks: None,
+            ..PullRequestBlockers::default()
         }))
     }
 

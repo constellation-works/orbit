@@ -263,12 +263,8 @@ impl FakeForge {
             pull,
             head_sha: LAND_HEAD.into(),
             conflicting,
-            failed_required_checks: Vec::new(),
-            pending_required_checks: Vec::new(),
             passed_required_checks: vec!["Test".into()],
-            inconclusive_required_checks: Vec::new(),
-            unreported_required_checks: Vec::new(),
-            requires_status_checks: None,
+            ..PullRequestBlockers::default()
         }
     }
 

@@ -131,12 +131,8 @@ impl TaskPrForge for GreenForge {
             },
             head_sha: self.head.clone(),
             conflicting: false,
-            failed_required_checks: Vec::new(),
-            pending_required_checks: Vec::new(),
             passed_required_checks: vec!["CI".into()],
-            inconclusive_required_checks: Vec::new(),
-            unreported_required_checks: Vec::new(),
-            requires_status_checks: None,
+            ..PullRequestBlockers::default()
         }))
     }
 
