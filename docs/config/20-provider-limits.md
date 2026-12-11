@@ -65,9 +65,9 @@ How long a reading counts as live is under [How long a reading gates](21-crew-de
 accounts without an explicit override. It turns that fallback gate before dispatch off.
 
 - Every live reading of an account governed by the `off` fallback is still
-  recorded and shown, with `threshold` `off` and `gated` false. A reading of a
-  crew account with its own numeric override keeps that numeric threshold and
-  gates normally.
+  recorded and shown, with `threshold` `off` and `gated` false. A crew account
+  with its own numeric override keeps that numeric `threshold` and can still
+  have `gated` true when a reading qualifies.
 - No reading of that provider limits a crew without its own override at admission, in a
   drain or ship draw, or in the pull window. That covers an event reading, an observed
   usage-limit failure and a ledger budget reading.
@@ -75,10 +75,12 @@ accounts without an explicit override. It turns that fallback gate before dispat
   example, `claude:off` alongside `opus-credits:95` still lets a live qualifying reading
   of the `opus-credits` account gate that crew. An account with its own `off` stays
   ungated.
-- `orbit doctor`'s `provider-limits:<provider>` row says gating is off. The dashboard
-  marks readings governed by the `off` fallback the same way, as gating off; a
-  reading of a crew account with its own numeric override shows that numeric
-  threshold and gates normally.
+- `orbit doctor`'s `provider-limits:<provider>` row says gating is off for the
+  default login, when an enabled crew uses it. If no enabled crew uses that
+  account, there is no such row. A crew account has its own
+  `provider-limits:<provider>/<crew>` row; its readings keep a numeric threshold
+  and can still be gated when that crew has a numeric override. The dashboard
+  applies the same per-account thresholds.
 - A run that then fails on a usage limit still records the task's provider failure hold.
   `off` disables only the gate before dispatch.
 - Removing the entry gates the same readings again, at 90%.
@@ -208,8 +210,9 @@ member the draw can actually take still has quota.
 
 A reading above the provider threshold that is not exhausted is different. In a draw
 without threshold narrowing, a reading at 95% with a 90% threshold keeps its weighted
-tickets, and may still win. `provider_limit_overrides = ["<provider>:off"]` turns the
-provider's reading off, so it is never exhausted.
+tickets, and may still win. `provider_limit_overrides = ["<provider>:off"]` turns off
+readings governed by that provider fallback, so they are not exhausted for this draw.
+A crew account with its own numeric override still uses that threshold.
 
 Under `static`, or with the keys unset, every seeded draw uses its original configured
 weights and consumes the same random tickets. Recorded members have no pressure fields.

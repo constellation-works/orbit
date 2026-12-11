@@ -104,9 +104,9 @@ A run can refresh a stored reading. The sweep clock can refresh Antigravity and 
 | Set the task's `crew` to a crew on another provider. | The task can use that provider. |
 | Raise `workflow.provider_limit_overrides` for the provider. | The higher threshold applies; the default is a fixed 90%. |
 
-To keep using a provider whose plan window is exhausted while paid credits remain, set its override to `off`. For example, set `["codex:off"]`.
+To keep using accounts without a crew-specific override when a provider's plan window is exhausted but paid credits remain, set its provider fallback to `off`. For example, set `["codex:off"]`.
 
-Readings stay recorded and shown: readiness JSON lists threshold `off` and `gated` false, and `orbit doctor` reports gating off on its `provider-limits:<provider>` row. No reading then limits a crew. A later run that fails on a usage limit still records the task's provider failure hold, which signals that paid credits have run out. Removing the `off` entry gates the same readings again.
+Readings stay recorded and shown. For an account governed by that fallback, readiness JSON reports threshold `off` and `gated` false. A crew account with its own numeric override keeps that threshold and can still be gated; for example, `claude:off` with `opus-credits:95` can gate a qualifying `opus-credits` reading. `orbit doctor` shows the default-login result on `provider-limits:<provider>` only when an enabled crew uses that account. If none does, there is no bare provider row; find a crew account's separate result on `provider-limits:<provider>/<crew>`. A later run that fails on a usage limit still records the task's provider failure hold, which signals that paid credits have run out. Removing the `off` entry restores the provider fallback threshold for accounts without their own override.
 
 A task drawn from a purpose pool—the enabled crew group for its task purpose—moves to another enabled member of that pool. A task pinned to a named crew waits by default; with `workflow.provider_limit_explicit_crews = "pool"` it is drawn from its complexity pool instead. See the [configuration reference](../config/20-provider-limits.md#provider-usage-limits).
 

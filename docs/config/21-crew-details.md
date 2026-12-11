@@ -567,8 +567,8 @@ these fields.
 | `age_seconds` | The reading's age. Never negative |
 | `stale` | True when its gate deadline has passed, or `observed_at` is an earlier UTC date than the snapshot |
 | `gating`, `partial` | Whether the window gates, and whether the reading is a lower bound |
-| `threshold` | A percent, or the string `off` when that provider's gate is off |
-| `gated` | Whether it gates now. False for every reading of a provider set to `off` |
+| `threshold` | The effective account threshold: a percent, or `off` when the provider fallback or the account's own override is off. A crew account's override takes precedence over the provider fallback |
+| `gated` | Whether this reading gates now. False when its effective account threshold is `off`; a numeric crew-account override can still gate a reading even when its provider fallback is `off` |
 | `until` | The gate deadline while `gated` is true. Once `gated` is false, the reading's reset or window lifetime, while the reading stays visible |
 | `crews` | The enabled crews it covers |
 
@@ -635,15 +635,17 @@ runnable.
 
 ### Doctor rows
 
-`orbit doctor` shows one `provider-limits:<provider>` row per provider that an enabled
-crew without `env` uses. It shows one `provider-limits:<provider>/<crew>` row per enabled
-crew that sets `env`.
+`orbit doctor` shows `provider-limits:<provider>` for a provider's default login when at
+least one enabled crew without `env` uses it. If no enabled crew uses that default
+account, there is no bare provider row. A crew with `env` has its own
+`provider-limits:<provider>/<crew>` row; look for it separately from the default-login
+row.
 
 | The account | Its row |
 |---|---|
 | Its provider reports no usage windows and it has no budget | `info`. Every provider except Codex, Claude, Muse, Grok and Antigravity reports no windows |
 | It has a budget | Its `ledger` reading, such as `grok 5h budget 67%` |
-| Its provider is set to `off` | Says gating is off, and lists its readings |
+| Its effective account threshold is `off` | Says gating is off, and lists its readings |
 
 Each account row appends its raw weekly pressure, and its binding window and reset, or
 neutral unknown usage.
