@@ -103,7 +103,7 @@ pub use command::{
     remove_stale_lock_files,
 };
 pub use host::{
-    BrowserKit, Host, KitProblem, TaskStorePartition, TaskStorePartitions,
+    BrowserKit, CrewSourceWarnings, Host, KitProblem, TaskStorePartition, TaskStorePartitions,
     UnreachableTaskStorePartition,
 };
 pub use permission::repair_state_directory_permissions;
