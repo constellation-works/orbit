@@ -151,6 +151,84 @@ fn task_list_all_refusal_names_status_omission_and_search() {
         .success();
 }
 
+/// `orbit.pipeline.wait` takes `run_ids` and `timeout_seconds`. The singular
+/// `run_id` that `orbit.pipeline.invoke` returns and the short `timeout_secs`
+/// are refused by name, with the did-you-mean the caller needs, and a call with
+/// no run field still names `run_ids`.
+#[test]
+fn pipeline_wait_names_run_ids_and_timeout_seconds_on_refusal() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "pipeline-wait-hints"])
+        .assert()
+        .success();
+
+    let run_id = "jrun-20261211-0000-t1";
+    for (input, field, suggestion) in [
+        (
+            json!({"run_id": run_id, "timeout_seconds": 1}),
+            "run_id",
+            "run_ids",
+        ),
+        (
+            json!({"run_ids": [run_id], "timeout_secs": 1}),
+            "timeout_secs",
+            "timeout_seconds",
+        ),
+    ] {
+        let output = orbit_command(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "orbit.pipeline.wait",
+                "--input",
+                &input.to_string(),
+                "--json",
+            ])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        assert_eq!(error["did_you_mean"], json!([suggestion]), "{error}");
+        let message = error["error"].as_str().expect("error message");
+        assert_eq!(
+            message,
+            format!("invalid input: unknown field '{field}' (did you mean '{suggestion}'?)"),
+        );
+    }
+
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.pipeline.wait",
+            "--input",
+            &json!({"timeout_seconds": 1}).to_string(),
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    assert!(error.get("did_you_mean").is_none(), "{error}");
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("missing `run_ids`")),
+        "{error}"
+    );
+}
+
 #[test]
 fn artifact_list_and_read_actions_recommend_task_show() {
     let root = tempfile::tempdir().expect("fixture");

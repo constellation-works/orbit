@@ -48,6 +48,15 @@ impl<'a> Command<'a, Value> {
     ) -> Self {
         Self::new(Operation::command("pipeline", "wait"), move |core| {
             let runtime = core.runtime();
+            reject_unknown_tool_fields(
+                &input,
+                &[
+                    "run_ids",
+                    "timeout_seconds",
+                    "poll_interval_seconds",
+                    "model",
+                ],
+            )?;
             let run_ids = parse_string_array_field(&input, "run_ids")?;
             let timeout_seconds = crate::app::run::normalize_pipeline_wait_timeout(
                 parse_optional_timeout_seconds(&input)?,
