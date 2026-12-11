@@ -217,10 +217,19 @@ The experiment names one primary metric and any number of guardrails
 (`delivery_done_rate: -5pt`, `escaped_regressions: +0`). The readout computes, per arm and
 segment:
 
-- **Estimates.** n, mean and median, with 95% bootstrap intervals for continuous metrics
-  (fixed seed, resampled by task) and Wilson intervals for rates.
-- **Difference from control.** With its interval, overall and per complexity cell; the overall
-  figure is post-stratified by complexity so an arm that drew more hard tasks is not penalised.
+- **Estimates.** By arm and segment, mean metrics report mean and median with fixed-seed,
+  task-resampled 95% bootstrap intervals when at least two outcomes are measured. Rates report
+  the rate with a 95% Wilson interval and no median. Per-line ratios report the ratio of sums
+  with a 95% paired task-bootstrap interval when at least two task pairs are included, and no
+  median.
+- **Difference from control.** Mean and rate differences are post-stratified over complexity
+  cells with measured outcomes in both arms, weighted by each cell's share of included outcomes
+  across those shared cells. A one-sided cell is omitted from the overall difference and listed
+  in `cells_dropped`. Per-line ratio differences subtract the control's pooled ratio of sums from
+  the treatment's pooled ratio of sums across all included task pairs, regardless of complexity;
+  one-sided cells do not remove pairs from the overall ratio difference, though they remain in
+  `cells_dropped`. A per-complexity ratio interval requires at least two included pairs on each
+  side.
 - **Sample-ratio check.** A chi-square test of observed arm counts against the weights; below
   p = 0.001 the readout shows a warning and gives no verdict, because the assignment itself is
   suspect.
@@ -263,8 +272,8 @@ segment:
   metric's interval excludes zero in the better direction and no guardrail's point estimate is
   past its threshold; `no difference`; or `inconclusive` when a guardrail interval straddles
   its threshold or the primary comparison lacks an interval (no settled outcomes,
-  fewer than two values per arm in a used complexity cell, or no common measured
-  cell). Missing evidence cannot establish `no difference`; a treatment with a
+  too few values for the metric's interval, or no shared measured cell for a mean
+  or rate comparison). Missing evidence cannot establish `no difference`; a treatment with a
   complete winning comparison can still win.
 - **Lagging metrics.** Escaped regressions settle 14 days after landing; the readout shows how
   many outcomes are still open.
