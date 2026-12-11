@@ -362,13 +362,16 @@ fn retired_agent_tools_are_absent_from_every_registry_surface_and_dispatch() {
 /// open pull-request heads cannot tell a current failure from a stale one.
 /// `github.pr.state`, `github.tag.list` and `github.ref.checks` joined it so a
 /// resident cycle can see a pull request, a tag or a branch's required checks
-/// through the host's credential. Nothing that mutates GitHub joined it.
+/// through the host's credential, and `github.pr.delivery` so a sandboxed
+/// attention read sees a stalled review delivery the same way. Nothing that
+/// mutates GitHub joined it.
 #[test]
 fn read_only_github_ci_discovery_is_registered_and_write_operations_are_not() {
     let names = registered_tool_names();
 
     for retained in [
         "github.auth.status",
+        "github.pr.delivery",
         "github.pr.list",
         "github.pr.state",
         "github.ref.checks",

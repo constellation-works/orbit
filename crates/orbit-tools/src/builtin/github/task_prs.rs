@@ -135,7 +135,9 @@ pub fn pull_request_blockers(number: u64) -> ExecRequest {
 
 /// The current review PR and both exact-head check rollups. The base rollup
 /// lets an operator distinguish a cleared base hold from a PR that needs repair.
-pub fn review_delivery(number: u64) -> ExecRequest {
+/// `owner` and `name` are `{owner}` and `{repo}` for the repository `gh`
+/// resolves from its working directory.
+pub fn review_delivery(number: u64, owner: &str, name: &str) -> ExecRequest {
     let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
         pullRequest(number:$pr){state headRefOid headRefName headRepository{nameWithOwner} mergeable \
         baseRef{branchProtectionRule{requiredStatusChecks{context}} target{... on Commit{\
@@ -151,9 +153,9 @@ pub fn review_delivery(number: u64) -> ExecRequest {
             "api".into(),
             "graphql".into(),
             "-F".into(),
-            "owner={owner}".into(),
+            format!("owner={owner}"),
             "-F".into(),
-            "repo={repo}".into(),
+            format!("repo={name}"),
             "-F".into(),
             format!("pr={number}"),
             "-f".into(),

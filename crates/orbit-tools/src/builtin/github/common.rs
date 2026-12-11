@@ -146,6 +146,7 @@ pub fn register(registry: &mut ToolRegistry) {
     registry.register(auth::GithubAuthStatusTool);
     registry.register(pr_list::GithubPrListTool);
     registry.register(pr_state::GithubPrStateTool);
+    registry.register(pr_delivery::GithubPrDeliveryTool);
     registry.register(ref_check::GithubRefChecksTool);
     registry.register(tag_list::GithubTagListTool);
     registry.register(run::list::GithubRunListTool);
@@ -252,6 +253,17 @@ pub(super) fn repository_path(input: &Value) -> Result<String, OrbitError> {
         )));
     }
     Ok(repo.to_string())
+}
+
+/// The `owner` and `name` GraphQL variables for the caller's `repo`, or `gh`'s
+/// `{owner}` and `{repo}` placeholders, which it resolves from its working
+/// directory, when the caller named none.
+pub(super) fn owner_and_name(input: &Value) -> Result<(String, String), OrbitError> {
+    let repo = repository_path(input)?;
+    Ok(repo
+        .split_once('/')
+        .map(|(owner, name)| (owner.to_string(), name.to_string()))
+        .unwrap_or_else(|| ("{owner}".to_string(), "{repo}".to_string())))
 }
 
 /// Whether `repo` is exactly `owner/name`, each a non-empty run of ASCII letters,

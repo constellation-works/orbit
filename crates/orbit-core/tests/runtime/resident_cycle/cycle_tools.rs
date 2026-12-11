@@ -88,9 +88,14 @@ fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
             !effective.iter().any(|tool| tool == "orbit.auto_task:mint"),
             "mint stays denied for {rights:?}"
         );
-        // Forge reads need no right: every cycle reads tags, pull requests
-        // and required checks through its broker [ORB-34696].
-        for read in ["github.tag.list", "github.pr.state", "github.ref.checks"] {
+        // Forge reads need no right: every cycle reads tags, pull requests,
+        // required checks and delivery evidence through its broker [ORB-34696].
+        for read in [
+            "github.tag.list",
+            "github.pr.state",
+            "github.ref.checks",
+            "github.pr.delivery",
+        ] {
             assert!(
                 effective.iter().any(|tool| tool == read),
                 "{read} for {rights:?}: {effective:?}"

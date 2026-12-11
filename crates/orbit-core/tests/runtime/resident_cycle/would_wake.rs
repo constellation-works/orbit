@@ -647,7 +647,7 @@ fn would_wake_reads_cached_ci_red_without_provider_calls() {
 }
 
 /// An open pull request whose required check failed at `completed_at`.
-fn failed_review_pull(head: &str, completed_at: &str) -> Value {
+pub(super) fn failed_review_pull(head: &str, completed_at: &str) -> Value {
     json!({
         "data": {
             "repository": {

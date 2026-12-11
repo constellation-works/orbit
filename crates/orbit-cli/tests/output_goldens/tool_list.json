@@ -10,6 +10,29 @@
     "mcp_toolset": "local"
   },
   {
+    "name": "github.pr.delivery",
+    "description": "Read one pull request's delivery evidence: its state, head SHA and mergeability, the check rollups on its head and on its base branch with each check's required flag, and the head branch's latest push.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "number",
+        "description": "Pull-request number",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "repo",
+        "description": "Repository in owner/name format (uses current directory if omitted)",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "local"
+  },
+  {
     "name": "github.pr.list",
     "description": "List pull requests with their current head SHAs. Defaults to open pull requests.",
     "enabled": true,

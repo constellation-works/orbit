@@ -33,14 +33,15 @@ pub use protocol::{BrokerRequest, EntryPoint};
 pub use socket::sweep_orphaned;
 
 /// One set of built-in tools a broker runs besides plugin tools (design §3):
-/// the read-only `github.*` discovery surface (CI runs, pull requests, tags
-/// and a branch's required checks). The other is a claimed
+/// the read-only `github.*` discovery surface (CI runs, pull requests and a
+/// pull request's delivery evidence, tags and a branch's required checks). The other is a claimed
 /// worker's owner calls, `orbit_types::tool::CLAIMED_OWNER_TOOLS`. Each runs `gh` with the host
 /// account's credentials, which every agent sandbox masks, so a confined
 /// agent can reach them only through the host. The list is closed: nothing
 /// that changes GitHub is ever brokered.
-const HOST_CREDENTIALED_READS: [&str; 8] = [
+const HOST_CREDENTIALED_READS: [&str; 9] = [
     "github.auth.status",
+    "github.pr.delivery",
     "github.pr.list",
     "github.pr.state",
     "github.ref.checks",

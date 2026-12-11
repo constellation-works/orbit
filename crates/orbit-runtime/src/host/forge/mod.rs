@@ -748,6 +748,32 @@ impl TaskPrForge for GhTaskPrForge {
     }
 }
 
+/// The shared review-delivery cache's observation of pull request `number`
+/// in `repo_root`, while it is fresh enough to answer a live read.
+pub fn fresh_review_delivery(repo_root: &Path, number: u64) -> Option<ReviewDelivery> {
+    review_delivery::ReviewDeliveryCache::shared().fresh(repo_root, number)
+}
+
+/// Judge `answer`, a `github.pr.delivery` answer a caller read elsewhere (its
+/// host broker), from a read that began at `read_started`, and store it in the
+/// shared review-delivery cache that [`GhTaskPrForge`] and its cache-only
+/// reads share. Returns the observation the cache now holds: a newer read's
+/// when one already stored it.
+pub fn store_review_delivery_answer(
+    repo_root: &Path,
+    number: u64,
+    read_started: std::time::Instant,
+    answer: &Value,
+) -> Result<ReviewDelivery, OrbitError> {
+    let delivery = review_delivery::delivery_from_answer(number, answer)?;
+    Ok(review_delivery::ReviewDeliveryCache::shared().store(
+        repo_root,
+        number,
+        read_started,
+        delivery,
+    ))
+}
+
 /// The forge for a host-bound runtime. This crate's own unit tests never
 /// reach a real forge: a done or rejected fixture task must not touch a
 /// repository's PRs from whichever checkout the tests run in.

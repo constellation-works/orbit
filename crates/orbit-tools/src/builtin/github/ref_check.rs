@@ -80,7 +80,7 @@ fn branch(input: &Value) -> Result<String, OrbitError> {
 
 /// The GraphQL read of the branch's head, classic contexts and rollup.
 pub fn rollup_request(input: &Value) -> Result<ExecRequest, OrbitError> {
-    let (owner, name) = owner_and_name(input)?;
+    let (owner, name) = super::owner_and_name(input)?;
     Ok(super::gh_exec_request(
         vec![
             "api".into(),
@@ -124,14 +124,6 @@ pub fn rules_request(input: &Value) -> Result<ExecRequest, OrbitError> {
 
 /// `owner` and `name` for the GraphQL variables: the validated `repo`, else
 /// the `{owner}`/`{repo}` placeholders `gh` fills from the working directory.
-fn owner_and_name(input: &Value) -> Result<(String, String), OrbitError> {
-    let repo = super::repository_path(input)?;
-    Ok(repo
-        .split_once('/')
-        .map(|(owner, name)| (owner.to_string(), name.to_string()))
-        .unwrap_or_else(|| ("{owner}".to_string(), "{repo}".to_string())))
-}
-
 /// One check's result: `passed`, `failed` or `pending`.
 fn check_outcome(node: &Value) -> &'static str {
     let upper = |key: &str| node[key].as_str().unwrap_or_default().to_ascii_uppercase();

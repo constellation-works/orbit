@@ -1,11 +1,9 @@
-use chrono::{DateTime, Utc};
-use orbit_common::governance::attention::filter::AttentionFilter;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
     DecisionGate, DecisionRequest, DecisionRequestState, NO_DRAIN_TAG, Task, TaskComment,
     TaskHistoryEntry, TaskStatus,
 };
-use orbit_types::tool::{AttentionHost, AttentionKind, AttentionWorkspace};
+use orbit_types::tool::{AttentionKind, ToolSessionContext};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
@@ -17,7 +15,6 @@ use super::provider_limit_wait::read_provider_limit_waits;
 use super::stalled_review::read_stalled_reviews;
 use super::subject::{self, Subject};
 use super::{AttentionCandidates, AttentionSourceContext, ProviderRead, SharedOpenTasks, item};
-use crate::OrbitRuntime;
 use crate::app::attention::ATTENTION_SOURCE_TIMEOUT_SECONDS;
 use crate::app::attention::notice_source::{
     friction_attention_items, notice_attention_items, resident_stalled_items,
@@ -65,13 +62,12 @@ pub(in crate::app::attention) fn pending_commit_message(runtime: &Stored) -> Opt
     }
 }
 
+/// Read every task-level and record source of `context`'s workspace.
+/// `session` is the caller's, under which a live provider read runs.
 pub(in crate::app::attention) fn read_attention_sources(
-    runtime: &OrbitRuntime,
-    workspace: &AttentionWorkspace,
-    host: &AttentionHost,
-    filter: &AttentionFilter,
-    now: DateTime<Utc>,
+    context: &AttentionSourceContext<'_>,
     open_tasks: &SharedOpenTasks,
+    session: &ToolSessionContext,
     provider_read: ProviderRead,
 ) -> Result<AttentionCandidates, OrbitError> {
     let mut result = AttentionCandidates {
@@ -79,23 +75,16 @@ pub(in crate::app::attention) fn read_attention_sources(
         degraded: vec![],
         timings: BTreeMap::new(),
     };
-    let context = AttentionSourceContext {
-        runtime,
-        workspace,
-        host,
-        filter,
-        now,
-    };
-    if read_non_task_and_guard_sources(&context, open_tasks, &mut result).is_break() {
+    if read_non_task_and_guard_sources(context, open_tasks, &mut result).is_break() {
         return Ok(result);
     }
     let Some(candidates) =
-        prepare_task_candidates(&context, open_tasks, provider_read, &mut result)?
+        prepare_task_candidates(context, open_tasks, session, provider_read, &mut result)?
     else {
         return Ok(result);
     };
     derive_task_attention_items(
-        &context,
+        context,
         candidates.tasks,
         candidates.dependencies.as_ref(),
         candidates.wants_decisions,
@@ -309,6 +298,7 @@ fn read_friction_untriaged(context: &AttentionSourceContext<'_>, result: &mut At
 fn prepare_task_candidates<'a>(
     context: &AttentionSourceContext<'_>,
     open_tasks: &'a SharedOpenTasks,
+    session: &ToolSessionContext,
     provider_read: ProviderRead,
     result: &mut AttentionCandidates,
 ) -> Result<Option<PreparedTaskCandidates<'a>>, OrbitError> {
@@ -350,7 +340,7 @@ fn prepare_task_candidates<'a>(
         .timings
         .insert("task_index".into(), started.elapsed().as_micros());
     if filter.selected(K::ReviewDeliveryStalled) {
-        read_stalled_reviews(context, tasks, provider_read, result);
+        read_stalled_reviews(context, tasks, session, provider_read, result);
     }
     if filter.selected(K::ProviderLimitWait) {
         read_provider_limit_waits(context, tasks, result);
