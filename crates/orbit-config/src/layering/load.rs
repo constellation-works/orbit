@@ -18,7 +18,9 @@ use crate::persistence::PersistenceConfig;
 use crate::plugin_enablement::{
     plugin_enablement_from_document, reject_global_plugin_enablement, strip_plugin_enablement,
 };
-use crate::registry::{CONFIG_KEY_REGISTRY, GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range};
+use crate::registry::{
+    CONFIG_KEY_REGISTRY, GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range,
+};
 use crate::resolved::{ResolvedConfig, warn_compatibility_keys};
 
 pub(super) struct ConfigDocument {
@@ -126,6 +128,7 @@ pub(crate) fn resolve_workspace_file_document(
 ) -> Result<ResolvedConfig, OrbitError> {
     let mut workspace = parse_config_document(workspace_path, raw)?;
     reject_workspace_machine_table(&workspace.value, workspace_path)?;
+    reject_workspace_acts_table(&workspace.value, workspace_path)?;
     reject_workspace_crew_env(&workspace.value, workspace_path)?;
     let mut global = parse_config_document(global_path, global_raw)?;
     translate_layers(Some(&mut global), Some(&mut workspace))?;
@@ -217,6 +220,7 @@ fn load_layered_resolved_with_staged(
     }
     if let Some(workspace_document) = &workspace {
         reject_workspace_machine_table(&workspace_document.value, &workspace_document.path)?;
+        reject_workspace_acts_table(&workspace_document.value, &workspace_document.path)?;
         reject_workspace_crew_env(&workspace_document.value, &workspace_document.path)?;
     }
 
@@ -363,11 +367,12 @@ fn resolve_operation_layers(
 }
 
 /// Remove from a global document being copied into a new workspace file every
-/// key the workspace layer refuses: `[machine]` and each `[crews.<name>] env`.
-/// It pairs with the `reject_workspace_*` checks below and reads the same key
-/// definitions, so a seeded file always passes them.
+/// key the workspace layer refuses: `[machine]`, `[acts]` and each
+/// `[crews.<name>] env`. It pairs with the `reject_workspace_*` checks below
+/// and reads the same key definitions, so a seeded file always passes them.
 pub(crate) fn strip_workspace_refused_keys(document: &mut toml_edit::DocumentMut) {
     document.remove(GLOBAL_ONLY_KEY_PREFIX.trim_end_matches('.'));
+    document.remove(GLOBAL_ONLY_ACTS_KEY_PREFIX.trim_end_matches('.'));
     if let Some(crews) = document
         .get_mut("crews")
         .and_then(toml_edit::Item::as_table_like_mut)
@@ -426,6 +431,25 @@ pub(crate) fn reject_workspace_machine_table(
         "[{table}] is not a workspace setting: remove it from '{}'. This machine's identity \
          and worker limits live only in the global config.toml, where `orbit init` writes the \
          identity; `orbit config set --global machine.<key> <value>` edits them",
+        redact_home_dir(&path.display().to_string())
+    )))
+}
+
+/// Refuse an `[acts]` table in a workspace `config.toml`.
+///
+/// Operator act settings govern what acts this host may hold and run, so a
+/// checked-out workspace may not supply or override them.
+pub(crate) fn reject_workspace_acts_table(
+    document: &toml::Value,
+    path: &Path,
+) -> Result<(), OrbitError> {
+    let table = GLOBAL_ONLY_ACTS_KEY_PREFIX.trim_end_matches('.');
+    if config_document::config_value_at_path(document, table).is_none() {
+        return Ok(());
+    }
+    Err(OrbitError::InvalidInput(format!(
+        "[{table}] is not a workspace setting: remove it from '{}'. Operator act settings live \
+         only in the global config.toml; `orbit config set --global acts.<key> <value>` edits them",
         redact_home_dir(&path.display().to_string())
     )))
 }

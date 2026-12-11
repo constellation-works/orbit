@@ -2,8 +2,8 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-10
-last_validated: 2026-12-10
+updated_date: 2026-12-11
+last_validated: 2026-12-11
 status: Accepted
 feature: operator-act
 doc_role: design
@@ -22,7 +22,7 @@ who may raise one and the build order. It builds on decision requests
 ([human-decision-channel](../human-decision-channel/2_design.md)) and leaves every existing gate
 as it is.
 
-**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), stage 6's "why stuck" buttons are built ([ORB-34939]), and stage 8's Doctor page buttons are built ([ORB-34940]); §9 says what stands and where the build stops short of this text. Code and documents were read at
+**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), stage 2's no-task raise and `acts.host_workspace` routing are built ([ORB-34927]), stage 3's `script` acts are built ([ORB-34929]), stage 6's "why stuck" buttons are built ([ORB-34939]), and stage 8's Doctor page buttons are built ([ORB-34940]); §9 says what stands and where the build stops short of this text. Code and documents were read at
 `eb80845ccf` (agent-main, 2026-12-10). Counts come from text searches over non-test Rust and the
 dashboard's JavaScript and are upper bounds within about a tenth. Figures marked as an estimate
 are not measured. §11 lists what was not checked.
@@ -628,7 +628,7 @@ tagged `operator-act`.
 | # | Stage | Shows |
 |---|---|---|
 | 1 | **An `orbit` act, the operator's press.** `acts` on an option, the gate, the raise checks, the digest and bindings, the two-phase apply, the card on the command line and the dashboard, the operator-session check on the dashboard's answer. Core/CLI and dashboard built ([ORB-34921], [ORB-34926]); raise-time input checks have an open fix ([ORB-35478]) | The measured cases done with one press: four rejections, four plugin filings |
-| 2 | **Raise without a task.** The auto-filed holder, `host` and `acts.host_workspace`, an `act_open` attention item, and the skill and refusal text that name the raise. Filed ([ORB-34927], [ORB-34928]) | An interactive session raises one and the operator presses |
+| 2 | **Raise without a task.** The auto-filed holder, `host` and `acts.host_workspace`, an `act_open` attention item, and the skill and refusal text that name the raise. Raise, holder and `host` built ([ORB-34927]); attention and raise guidance filed ([ORB-34928]) | An interactive session raises one and the operator presses |
 | 3 | **A `script` act, the operator's press.** The act job and its step over the script step's executor, the card with the grant's state, "Grant and run". Built ([ORB-34929]) | A granted script runs with new input on one press, with no new confinement to build |
 | 4 | **A `free_form` act, the operator's press.** The unsaved script, the `host` capability on a one-run grant, `acts.env_pass`, the card. The human-task copy panel goes. Filed ([ORB-34930], [ORB-34931]) | A command that was pasted is pressed |
 | 5 | **Pre-approved lines.** `[[acts.allow]]`, the word reader and matcher, the run with no shell, `orbit act check`, the settled record. Filed ([ORB-34932], [ORB-34933]) | A resident installs a build and tags a release with no press |
@@ -663,6 +663,8 @@ other points stand short of the text above:
   criteria and the status. Another edit to a target does not supersede the approval.
 
 A row whose writing process is gone reads `unknown`; a row has no deadline of its own.
+
+Stage 2 raise ([ORB-34927]): `orbit.decision` action `raise` no longer requires `task_id` when an option carries `acts`, and accepts `host`. Core files one human-crew holder task (`decision_holder_params`, tagged `act-request`, `related_to` the target tasks the acts name), completes it on operator approval, and archives it once an unanswered request expires or is superseded. A single-option act raise gains a core-written `"Leave it"` second option. Same-acts raises by the same filer deduplicate across the workspace before filing a holder, unidentified filers (`unknown`) are refused, and open requests are also bounded per MCP session (`filer_session`, cap 5). `[acts]` is read from global `~/.orbit/config.toml` only, refused in a workspace `config.toml`, and placed on the consensus and resident config floor; `acts.host_workspace` names an owned local workspace for host-targeted or replica raises without a target task, and raises needing it when unset are refused naming `acts.host_workspace`.
 
 Stage 3 ([ORB-34929]): a `script` act names a workspace script and its input. The raise checks
 the input against the manifest's input schema and renders its arguments, and is refused with the
@@ -857,7 +859,7 @@ operator sets `machine_approval` to `on`.
 - [ORB-34936] — gave landing stop requests their repair and discard acts.
 - [ORB-34921] — built stage 1 in core and on the command line.
 - [ORB-34926] — built stage 1 on the dashboard.
-- [ORB-34927] — filed stage 2 no-task raises.
+- [ORB-34927] — built stage 2 no-task raises, single-option `"Leave it"`, `host` routing and `acts.host_workspace`.
 - [ORB-34928] — filed stage 2 attention items and raise guidance.
 - [ORB-34929] — built stage 3 script acts.
 - [ORB-34930] — filed stage 4 free-form execution.

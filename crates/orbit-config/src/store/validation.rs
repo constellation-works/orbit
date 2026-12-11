@@ -9,8 +9,9 @@ use std::path::Path;
 use super::persistence::{self, ConfigScope, ConfigStore};
 use crate::ConfigRoots;
 use crate::layering::{
-    reject_workspace_crew_env, reject_workspace_machine_table, resolve_workspace_file_document,
-    validate_staged_global_document, validate_staged_workspace_document,
+    reject_workspace_acts_table, reject_workspace_crew_env, reject_workspace_machine_table,
+    resolve_workspace_file_document, validate_staged_global_document,
+    validate_staged_workspace_document,
 };
 use crate::operation::OperationLayerSource;
 use crate::persistence::PersistenceConfig;
@@ -207,6 +208,7 @@ impl ConfigStore {
         match self.scope {
             ConfigScope::Workspace => {
                 reject_workspace_machine_table(&document, &self.path)?;
+                reject_workspace_acts_table(&document, &self.path)?;
                 reject_workspace_crew_env(&document, &self.path)
             }
             ConfigScope::Global => reject_global_plugin_enablement(&document, &self.path),

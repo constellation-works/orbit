@@ -147,3 +147,202 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
         assert!(!card[..heading].contains(words), "`{words}` in:\n{card}");
     }
 }
+
+#[test]
+fn host_raise_requires_acts_host_workspace_and_one_press_runs_act_and_completes_holder() {
+    if crate::isolated_test::run_in_child(
+        "decision_act_cli::host_raise_requires_acts_host_workspace_and_one_press_runs_act_and_completes_holder",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new_with_workspace_args(&[], false);
+    let no_root = Path::new("");
+    fixture
+        .command_at_root(
+            no_root,
+            &[
+                "init",
+                "--non-interactive",
+                "--machine-name",
+                "act-host",
+                "--task-prefix",
+                "ACT",
+            ],
+        )
+        .assert()
+        .success();
+    fixture
+        .command_at_root(
+            no_root,
+            &["workspace", "init", "--name", "host-ws", "--force"],
+        )
+        .assert()
+        .success();
+
+    let shown_bytes = fixture
+        .command_at_root(no_root, &["workspace", "show", "--format", "json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let shown: serde_json::Value = serde_json::from_slice(&shown_bytes).unwrap();
+    let workspace_id = shown["workspace"]["id"].as_str().unwrap().to_string();
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap()).to_path_buf();
+
+    let global_orbit = fixture.home.join(".orbit");
+    crate::fixture_crew::configure_sol(&global_orbit);
+    let global_config = global_orbit.join("config.toml");
+    let mut global_body = std::fs::read_to_string(&global_config).unwrap_or_default();
+    global_body.push_str("\n[crews.dk]\nkind = \"human\"\n");
+    std::fs::write(&global_config, global_body).unwrap();
+
+    // `[acts]` in a workspace config file is refused.
+    let workspace_config = workspace_root.join("config.toml");
+    let previous_ws_config = std::fs::read_to_string(&workspace_config).unwrap_or_default();
+    std::fs::write(
+        &workspace_config,
+        format!("{previous_ws_config}\n[acts]\nhost_workspace = \"{workspace_id}\"\n"),
+    )
+    .unwrap();
+    let ws_acts_refused = fixture
+        .command_at_root(no_root, &["config", "show"])
+        .assert()
+        .failure();
+    let ws_acts_stderr = String::from_utf8_lossy(&ws_acts_refused.get_output().stderr).to_string();
+    assert!(ws_acts_stderr.contains("[acts]"), "{ws_acts_stderr}");
+    std::fs::write(&workspace_config, previous_ws_config).unwrap();
+
+    // Outside any workspace (or when `--host` names this host with no workspace and no task),
+    // raising an act without `acts.host_workspace` is refused, naming the key.
+    let outside_dir = tempfile::tempdir().unwrap();
+    let raise_payload = serde_json::json!({
+        "action": "raise",
+        "model": "claude",
+        "question": "Post a host maintenance notice?",
+        "options": [{
+            "label": "Post the notice",
+            "consequence": "An info notice is posted.",
+            "acts": [{
+                "kind": "orbit",
+                "tool": "orbit.notice.post",
+                "input": {
+                    "kind": "info",
+                    "title": "Scheduled host maintenance",
+                    "expires_in_hours": 1
+                },
+                "reason": "Inform agents on this host."
+            }]
+        }]
+    })
+    .to_string();
+
+    let missing_key = fixture
+        .command_at_root(
+            no_root,
+            &["tool", "run", "orbit.decision", "--input", &raise_payload],
+        )
+        .current_dir(outside_dir.path())
+        .assert()
+        .failure();
+    let missing_stderr = String::from_utf8_lossy(&missing_key.get_output().stderr).to_string();
+    assert!(
+        missing_stderr.contains("acts.host_workspace"),
+        "{missing_stderr}"
+    );
+
+    // Configure `acts.host_workspace` in the global config, then raise from outside any workspace
+    // with no task and a single option.
+    fixture
+        .command_at_root(
+            no_root,
+            &[
+                "config",
+                "set",
+                "--global",
+                "acts.host_workspace",
+                &workspace_id,
+            ],
+        )
+        .assert()
+        .success();
+
+    let raised_out = fixture
+        .command_at_root(
+            no_root,
+            &[
+                "tool",
+                "run",
+                "orbit.decision",
+                "--input",
+                &raise_payload,
+                "--json",
+            ],
+        )
+        .current_dir(outside_dir.path())
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let raised: serde_json::Value = serde_json::from_slice(&raised_out).unwrap();
+    let result = if raised.get("result").is_some() {
+        &raised["result"]
+    } else {
+        &raised
+    };
+    assert_eq!(result["gate"], "act_request", "{raised}");
+    assert_eq!(result["answers"].as_array().unwrap().len(), 2, "{raised}");
+    assert_eq!(result["answers"][1]["label"], "Leave it", "{raised}");
+    let request_id = result["id"].as_str().unwrap().to_string();
+    let holder_id = result["task_id"].as_str().unwrap().to_string();
+
+    let holder_bytes = fixture
+        .command_at_root(no_root, &["task", "show", &holder_id, "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let holder: serde_json::Value = serde_json::from_slice(&holder_bytes).unwrap();
+    assert_eq!(holder["status"], "backlog", "{holder}");
+    assert!(
+        holder["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tag| tag == "act-request"),
+        "{holder}"
+    );
+
+    // One operator press runs the act and completes the auto-filed holder.
+    fixture
+        .command_at_root(no_root, &["decision", "answer", &request_id, "1", "--json"])
+        .env_remove("ORBIT_AGENT_NAME")
+        .env_remove("ORBIT_AGENT_MODEL")
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .success();
+
+    let completed_bytes = fixture
+        .command_at_root(no_root, &["task", "show", &holder_id, "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let completed_holder: serde_json::Value = serde_json::from_slice(&completed_bytes).unwrap();
+    assert_eq!(completed_holder["status"], "done", "{completed_holder}");
+    let notices_bytes = fixture
+        .command_at_root(no_root, &["notice", "list", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let notices: serde_json::Value = serde_json::from_slice(&notices_bytes).unwrap();
+    assert!(
+        notices.to_string().contains("Scheduled host maintenance"),
+        "{notices}"
+    );
+}

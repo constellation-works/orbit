@@ -17,11 +17,11 @@ use orbit_common::OrbitError;
 use orbit_common::env_vars::CONSTELLATION_DEFAULT_PROVIDER as CONSTELLATION_DEFAULT_PROVIDER_ENV;
 
 pub use allowed::ConfigAllowedValues;
-pub(crate) use key::GLOBAL_ONLY_KEY_PREFIX;
 pub(crate) use key::{
     DEPRECATED_CONFIG_KEYS, DEPRECATED_VALUE_FORMS, REMOVED_CONFIG_KEYS,
     is_compatibility_config_key, is_machine_identity_key, parse_crew_field_key,
 };
+pub(crate) use key::{GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX};
 pub use key::{
     admit_config_key, admit_settable_config_key, config_key_options, describe, immutable_key_note,
     is_global_only_key,

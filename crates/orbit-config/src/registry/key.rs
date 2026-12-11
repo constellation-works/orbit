@@ -113,8 +113,11 @@ pub(crate) const IMMUTABLE_CONFIG_KEYS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Dotted prefix of the one table only the global `config.toml` may carry.
+/// Dotted prefix of the `[machine]` table only the global `config.toml` may carry.
 pub(crate) const GLOBAL_ONLY_KEY_PREFIX: &str = "machine.";
+
+/// Dotted prefix of the `[acts]` table only the global `config.toml` may carry.
+pub(crate) const GLOBAL_ONLY_ACTS_KEY_PREFIX: &str = "acts.";
 
 /// The choices an enum key accepts, from its declared allowed values; empty
 /// for every other key.
@@ -174,11 +177,13 @@ pub(crate) fn is_machine_identity_key(key: &str) -> bool {
 }
 
 /// Whether `key` names a setting a workspace `config.toml` may not supply:
-/// the `[machine]` table and each crew's `env` list, which routes host
-/// variables into that crew's agents.
+/// the `[machine]` and `[acts]` tables, and each crew's `env` list, which
+/// routes host variables into that crew's agents.
 pub fn is_global_only_key(key: &str) -> bool {
     key == GLOBAL_ONLY_KEY_PREFIX.trim_end_matches('.')
         || key.starts_with(GLOBAL_ONLY_KEY_PREFIX)
+        || key == GLOBAL_ONLY_ACTS_KEY_PREFIX.trim_end_matches('.')
+        || key.starts_with(GLOBAL_ONLY_ACTS_KEY_PREFIX)
         || matches!(
             parse_crew_field_key(key),
             Ok(Some(CrewFieldKey { field: "env", .. }))

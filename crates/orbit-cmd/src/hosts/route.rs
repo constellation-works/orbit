@@ -114,9 +114,20 @@ pub fn routed_client(
         None,
         authority,
     );
+    let host_names = registry
+        .hosts()
+        .entries()
+        .iter()
+        .map(|entry| (entry.machine_id.clone(), entry.name.clone()))
+        .collect();
     let root = global_root.to_path_buf();
     Ok(FederatedMcpHost::new(destinations, Arc::new(probe))
         .with_task_prefix_routing(registry.task_prefix_table())
+        .with_attention_fanout(federated::AttentionFanout {
+            host_names,
+            host_registry_root: Some(global_root.to_path_buf()),
+            ..Default::default()
+        })
         .with_local_mirror_hint(Arc::new(move |task_id| {
             local_mirror_workspace(&root, task_id)
         })))
@@ -244,6 +255,60 @@ pub fn host_ssh_target(global_root: &Path, host: &str) -> Result<Option<String>,
         ResolvedHost::Local(_) => None,
         ResolvedHost::Entry(entry) => Some(entry.ssh.clone()),
     })
+}
+
+/// Whether `selection` is owned by this machine (not a replica checkout).
+pub fn checkout_owned_by_local_host(
+    global_root: &Path,
+    selection: &crate::registry_runtime::ResolvedWorkspaceSelection,
+) -> Result<bool, OrbitError> {
+    if selection.checkout.role == Some(orbit_types::workspace::WorkspaceCheckoutRole::Replica) {
+        return Ok(false);
+    }
+    if let Some(owner) = selection.workspace.owner_machine_id.as_deref()
+        && let orbit_registry::MachineIdentityState::Present(identity) =
+            orbit_registry::inspect_machine_identity(global_root)?
+    {
+        return Ok(owner == identity.id);
+    }
+    Ok(true)
+}
+
+/// Resolve `acts.host_workspace` from this host's global configuration and
+/// confirm this machine owns the workspace it names.
+pub fn resolve_acts_host_workspace(
+    env: &orbit_common::Env,
+    global_root: &Path,
+) -> Result<crate::registry_runtime::ResolvedWorkspaceSelection, OrbitError> {
+    let config = orbit_config::ResolvedConfig::load(
+        env,
+        &orbit_config::ConfigRoots::global_only(global_root),
+    )?;
+    let Some(selector) = config.snapshot.acts_host_workspace.as_deref() else {
+        return Err(OrbitError::InvalidInput(
+            "this act request needs `acts.host_workspace` in the host's global config.toml \
+             (`orbit config set --global acts.host_workspace <workspace>`), naming a workspace \
+             this machine owns"
+                .into(),
+        ));
+    };
+    let selected = crate::registry_runtime::RegisteredRuntimeFactory::resolve_workspace_selector(
+        global_root,
+        selector,
+    )
+    .map_err(|error| {
+        OrbitError::InvalidInput(format!(
+            "`acts.host_workspace` ('{selector}') does not resolve to an active local \
+                 workspace on this host: {error}"
+        ))
+    })?;
+    if !checkout_owned_by_local_host(global_root, &selected)? {
+        return Err(OrbitError::InvalidInput(format!(
+            "`acts.host_workspace` ('{selector}') must name a workspace this machine owns, not a \
+             replica checkout"
+        )));
+    }
+    Ok(selected)
 }
 
 /// The registered host a host-qualified selector names, when it is a remote

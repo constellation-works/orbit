@@ -187,6 +187,7 @@ pub(super) fn backlog_snapshot_in_mode(
             runtime.stored(),
             task_lookup.values_mut(),
         );
+        task::archive_ended_act_request_holders(runtime.stored(), task_lookup.values_mut());
     }
     // One status projection per snapshot. It is the registry-global index,
     // not a re-read of `task_lookup`'s statuses (see `BacklogSnapshot`).

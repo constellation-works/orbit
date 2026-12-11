@@ -14,9 +14,8 @@
 //!   replaces only the same type and tier from global;
 //! - the replace-only keys below never inherit from global once a distinct
 //!   workspace file exists;
-//! - the `[machine]` table is global-only: a workspace file that supplies it
-//!   is refused before the merge, so a checkout can never rename, renumber, or
-//!   re-identify the machine it happens to be checked out on;
+//! - the `[machine]` and `[acts]` tables are global-only: a workspace file
+//!   that supplies either is refused before the merge;
 //! - a crew name containing `:` is refused per layer, before the merge, so the
 //!   error names the file that defines it — the only way back from a persisted
 //!   colon-named crew is editing that file;
@@ -46,8 +45,8 @@ mod types;
 
 pub use load::load_effective_config;
 pub(crate) use load::{
-    reject_workspace_crew_env, reject_workspace_machine_table, resolve_workspace_file_document,
-    strip_workspace_refused_keys, validate_staged_global_document,
+    reject_workspace_acts_table, reject_workspace_crew_env, reject_workspace_machine_table,
+    resolve_workspace_file_document, strip_workspace_refused_keys, validate_staged_global_document,
     validate_staged_workspace_document,
 };
 pub use types::{

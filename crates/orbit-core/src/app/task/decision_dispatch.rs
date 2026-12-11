@@ -56,13 +56,10 @@ pub(super) fn dispatch(
                     ))
                 })?;
             let filer = super::effective_actor_label(runtime.actor_label(), agent, model)?;
-            let params = AgentDecisionRaise {
-                task_id: input.required_string("task_id")?,
-                question: input.required_string("question")?,
-                options,
-                topic: input.optional_string("topic")?,
-                filer,
-            };
+            let task_id = input.optional_string("task_id")?;
+            let host = input.optional_string("host")?;
+            let question = input.required_string("question")?;
+            let topic = input.optional_string("topic")?;
             let tags = input.optional_string_list("tags")?;
             let gates = input.optional_string_list("gate")?;
             let gate = match gates.as_deref() {
@@ -76,24 +73,54 @@ pub(super) fn dispatch(
             };
             let raised = match gate {
                 "consensus_decision" => {
-                    if params.options.iter().any(|option| !option.acts.is_empty()) {
+                    if options.iter().any(|option| !option.acts.is_empty()) {
                         return Err(OrbitError::InvalidInput(
                             "a consensus_decision option cannot carry `acts`: an act is approved \
                              by the operator, so raise it without `gate`"
                                 .into(),
                         ));
                     }
+                    if host.is_some() {
+                        return Err(OrbitError::InvalidInput(
+                            "a consensus_decision runs on its seated resident cycle's workspace \
+                             and does not take `host`"
+                                .into(),
+                        ));
+                    }
+                    let task_id = task_id
+                        .map(|id| id.trim().to_string())
+                        .filter(|id| !id.is_empty())
+                        .ok_or_else(|| {
+                            OrbitError::InvalidInput(
+                                "`task_id` is required when raising a consensus_decision".into(),
+                            )
+                        })?;
                     let key = resident_action_key.ok_or_else(|| {
                         OrbitError::PolicyDenied(
                             "a consensus_decision requires a seated resident cycle".into(),
                         )
                     })?;
+                    let params = AgentDecisionRaise {
+                        task_id,
+                        question,
+                        options,
+                        topic,
+                        filer,
+                    };
                     crate::app::port::TaskResident(runtime)
                         .raise_consensus_as_resident(key, params, tags.unwrap_or_default())?
                 }
-                "agent_request" if tags.is_none() => {
-                    super::raise_agent_decision_request(runtime, params)?
+                "agent_request" if tags.is_none() => super::DecisionRaiseInput {
+                    runtime,
+                    task_id,
+                    host,
+                    question,
+                    options,
+                    topic,
+                    filer,
+                    mcp_session: session_context.origin_session_id.clone(),
                 }
+                .raise()?,
                 "agent_request" => return Err(OrbitError::InvalidInput(format!(
                     "decision tags require gate={}", DecisionGate::ConsensusDecision.as_str()
                 ))),

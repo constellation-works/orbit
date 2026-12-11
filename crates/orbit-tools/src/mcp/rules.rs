@@ -76,7 +76,10 @@ pub(crate) fn builtin_mcp_rules_with_route(name: &str, id_route: McpIdRoute) -> 
         workspace_echo,
         id_route,
         declared_workspace_selector: matches!(name, "orbit.task.show" | "orbit.attention"),
-        workspace_optional: matches!(name, "orbit.notice.list" | "orbit.attention"),
+        workspace_optional: matches!(
+            name,
+            "orbit.notice.list" | "orbit.attention" | "orbit.decision" | "orbit.decision.raise"
+        ),
         presentation_read,
         input_decoration,
         ..McpToolRules::default()

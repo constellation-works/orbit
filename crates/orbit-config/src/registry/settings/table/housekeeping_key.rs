@@ -55,6 +55,15 @@ macro_rules! with_housekeeping_keys {
         allowed: format("off, or a duration from 1m to 30d, such as 60m"),
         resolve: resolve_notice_after,
     },
+    acts_host_workspace: Option<String> => String {
+        key: "acts.host_workspace", value_type: "string",
+        description: "Owned workspace that holds operator act requests about this machine itself.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: format("owned workspace name or ws_* ID"),
+        resolve: |raw: Option<String>| {
+            resolve_optional_non_empty(raw, "acts.host_workspace")
+        },
+    },
     resident_default_rights: Vec<orbit_types::workflow::ResidentRight> => Vec<String> {
         key: "resident.default_rights", value_type: "array<string>",
         description: "Rights a keeper-opened resident shift starts with.",

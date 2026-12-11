@@ -1696,3 +1696,145 @@ fn workspace_list_accepts_model_attribution_key() {
         "{federated_err:?}"
     );
 }
+
+#[test]
+fn decision_raise_routes_by_act_task_prefix_and_by_explicit_host() {
+    use orbit_mcp::federated::AttentionFanout;
+    use orbit_registry::hosts::{HostEntry, TaskPrefixTable};
+    use std::collections::BTreeMap;
+
+    const LOCAL: &str = "hm_local";
+    let probe = ScriptedProbe::new()
+        .answering(
+            LOCAL,
+            DestinationSnapshot {
+                machine_id: LOCAL.into(),
+                workspaces: vec![workspace("ws_local", Some(LOCAL))],
+                crews: Default::default(),
+                host: Default::default(),
+            },
+        )
+        .answering(
+            OWNER_MACHINE,
+            DestinationSnapshot {
+                machine_id: OWNER_MACHINE.into(),
+                workspaces: vec![workspace("ws_owner", Some(OWNER_MACHINE))],
+                crews: Default::default(),
+                host: Default::default(),
+            },
+        );
+    let log = probe.call_log();
+    let prefixes = TaskPrefixTable::new(
+        Some("LOC".into()),
+        vec![HostEntry {
+            name: "mars".into(),
+            ssh: "operator@mars".into(),
+            machine_id: OWNER_MACHINE.into(),
+            task_prefix: "MRS".into(),
+            host_os: None,
+            offline: None,
+        }],
+    );
+    let mux = FederatedMcpHost::new(
+        vec![
+            Destination::local(LOCAL, "earth"),
+            destination("operator@mars", OWNER_MACHINE),
+        ],
+        Arc::new(probe),
+    )
+    .with_task_prefix_routing(prefixes)
+    .with_attention_fanout(AttentionFanout {
+        host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "mars".to_string())]),
+        ..AttentionFanout::default()
+    });
+
+    // 1. No `workspace`, no `task_id`: an `orbit` act targeting `MRS-42` routes to `mars`.
+    mux.call_tool(
+        "orbit.decision",
+        json!({
+            "action": "raise",
+            "model": "claude",
+            "question": "Reject MRS-42?",
+            "options": [{
+                "label": "Reject MRS-42",
+                "consequence": "Task is rejected.",
+                "acts": [{
+                    "kind": "orbit",
+                    "tool": "orbit.task.update",
+                    "input": { "id": "MRS-42", "status": "rejected" },
+                    "reason": "Superseded."
+                }]
+            }]
+        }),
+        ToolSessionContext::default(),
+    )
+    .unwrap();
+    let calls = log.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, OWNER_MACHINE);
+    assert!(
+        calls[0].2.get("workspace").is_none(),
+        "destination resolves task owner without a fabricated workspace selector: {:?}",
+        calls[0].2
+    );
+
+    // 2. Explicit `host: "mars"` with no `workspace` and no task routes to `mars`.
+    mux.call_tool(
+        "orbit.decision",
+        json!({
+            "action": "raise",
+            "host": "mars",
+            "model": "claude",
+            "question": "Post maintenance notice on mars?",
+            "options": [{
+                "label": "Post notice",
+                "consequence": "Notice appears on mars.",
+                "acts": [{
+                    "kind": "orbit",
+                    "tool": "orbit.notice.post",
+                    "input": { "severity": "info", "summary": "Maintenance", "ttl": "1h" },
+                    "reason": "Scheduled maintenance."
+                }]
+            }]
+        }),
+        ToolSessionContext {
+            workspace: Some(format!("{LOCAL}/ws_local")),
+            ..ToolSessionContext::default()
+        },
+    )
+    .unwrap();
+    let calls = log.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].0, OWNER_MACHINE);
+    assert_eq!(calls[1].2["host"], "mars");
+    assert!(calls[1].2.get("workspace").is_none());
+
+    // 3. Conflicting `host` and target task prefix fails before dispatch.
+    let conflict = mux
+        .call_tool(
+            "orbit.decision",
+            json!({
+                "action": "raise",
+                "host": "earth",
+                "model": "claude",
+                "question": "Reject MRS-42 on earth?",
+                "options": [{
+                    "label": "Reject",
+                    "consequence": "Rejected.",
+                    "acts": [{
+                        "kind": "orbit",
+                        "tool": "orbit.task.update",
+                        "input": { "id": "MRS-42", "status": "rejected" },
+                        "reason": "Superseded."
+                    }]
+                }]
+            }),
+            ToolSessionContext::default(),
+        )
+        .expect_err("conflicting host and task prefix must fail");
+    assert!(
+        matches!(conflict, OrbitError::InvalidInput(_)),
+        "{conflict:?}"
+    );
+    assert_eq!(log.calls().len(), 2);
+}

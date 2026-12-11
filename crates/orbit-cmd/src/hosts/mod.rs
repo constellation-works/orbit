@@ -21,9 +21,9 @@ use crate::registry_runtime::RegisteredRuntimeFactory;
 
 pub use probe::local_host_facts;
 pub use route::{
-    HostWorkspaceRoute, TaskIdRoute, host_ssh_target, local_mirror_workspace, pull_selector,
-    remote_task_holder, resolve_host_workspace, route_task_id, routed_client, selector_remote_host,
-    task_prefix_remote,
+    HostWorkspaceRoute, TaskIdRoute, checkout_owned_by_local_host, host_ssh_target,
+    local_mirror_workspace, pull_selector, remote_task_holder, resolve_acts_host_workspace,
+    resolve_host_workspace, route_task_id, routed_client, selector_remote_host, task_prefix_remote,
 };
 
 static PROBE: FederatedProbe = FederatedProbe;

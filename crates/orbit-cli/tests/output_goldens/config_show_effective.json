@@ -7,6 +7,13 @@
     "workspace_exists": true
   },
   "provenance": {
+    "acts.host_workspace": {
+      "scope": "built-in",
+      "state": "unset",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "branch.name_template": {
       "scope": "built-in",
       "state": "unset",

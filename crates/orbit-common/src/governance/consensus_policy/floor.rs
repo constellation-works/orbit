@@ -14,6 +14,8 @@ const GRANTING_RIGHTS: &str = "granting or widening resident rights";
 
 const CONSENSUS_CHANGE: &str = "changing the consensus configuration";
 
+const ACTS_CHANGE: &str = "changing the operator act configuration";
+
 const CREDENTIALS: &str = "changing credentials";
 
 /// The resident configuration write's tool name.
@@ -49,6 +51,16 @@ const FLOOR: &[FloorRule] = &[
         operation: CONFIG_SET_TOOL,
         input: FloorInput::Prefix("key", "consensus"),
         reason: CONSENSUS_CHANGE,
+    },
+    FloorRule {
+        operation: DASHBOARD_CONFIG_SET.id,
+        input: FloorInput::Prefix("key", "acts"),
+        reason: ACTS_CHANGE,
+    },
+    FloorRule {
+        operation: CONFIG_SET_TOOL,
+        input: FloorInput::Prefix("key", "acts"),
+        reason: ACTS_CHANGE,
     },
     FloorRule {
         operation: "orbit.decision.answer",
@@ -139,6 +151,9 @@ pub fn resident_config_floor_reason(key: &str) -> Option<&'static str> {
     };
     if under("consensus") {
         return Some(CONSENSUS_CHANGE);
+    }
+    if under("acts") {
+        return Some(ACTS_CHANGE);
     }
     if RESIDENT_FLOOR_KEYS.iter().any(|root| under(root)) {
         return Some(GRANTING_RIGHTS);

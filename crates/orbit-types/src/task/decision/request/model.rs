@@ -586,6 +586,10 @@ pub struct DecisionRequest {
     /// per-filer cap counts open requests by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filer: Option<String>,
+    /// MCP session id of the caller that raised the request, when raised over
+    /// an MCP session; the per-session cap counts open requests by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filer_session: Option<String>,
     /// Stale-guard binding the request was raised against.
     pub binding: DecisionBinding,
     /// Mechanism that raised it (`block_triage`, `task_pilot`, `digest`,
@@ -702,6 +706,7 @@ impl DecisionRequest {
             wait_history: Vec::new(),
             topic: None,
             filer: None,
+            filer_session: None,
             binding,
             raised_by,
             raised_at,
@@ -769,6 +774,12 @@ impl DecisionRequest {
     pub fn with_topic_and_filer(mut self, topic: Option<String>, filer: String) -> Self {
         self.topic = topic;
         self.filer = Some(filer);
+        self
+    }
+
+    /// Record the MCP session id of the caller that raised this request.
+    pub fn with_filer_session(mut self, session: Option<String>) -> Self {
+        self.filer_session = session;
         self
     }
 

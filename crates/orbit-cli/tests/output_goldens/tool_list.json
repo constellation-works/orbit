@@ -983,7 +983,7 @@
     "parameters": [
       {
         "name": "action",
-        "description": "Action (required fields): list; show (id); raise (task_id, question, options).",
+        "description": "Action (required fields): list; show (id); raise (question, options).",
         "param_type": "string",
         "required": true,
         "enum": [
@@ -994,7 +994,7 @@
       },
       {
         "name": "state",
-        "description": "list: Open by default; include_closed selects all.",
+        "description": "list: Open by default; all with include_closed.",
         "param_type": "string_list",
         "required": false,
         "enum": [
@@ -1006,7 +1006,7 @@
       },
       {
         "name": "gate",
-        "description": "list: Filter by gate; raise: Choose one gate.",
+        "description": "list: Filter by gate; raise: Gate (consensus_decision for a seated cycle).",
         "param_type": "string_list",
         "required": false,
         "enum": [
@@ -1026,13 +1026,13 @@
       },
       {
         "name": "task_id",
-        "description": "list: Filter by task; raise: Human-crew task or calling mandate ID.",
+        "description": "list: Filter by task; raise: Task ID (optional when raising acts).",
         "param_type": "string",
         "required": false
       },
       {
         "name": "topic",
-        "description": "list: Exact topic; raise: Structured topic/rule ID (1-64 chars `[A-Za-z0-9._:/-]`).",
+        "description": "list: Exact topic; raise: Topic/rule ID (1-64 `[A-Za-z0-9._:/-]`).",
         "param_type": "string",
         "required": false
       },
@@ -1044,13 +1044,13 @@
       },
       {
         "name": "q",
-        "description": "list: Match every term, case-insensitively.",
+        "description": "list: Case-insensitive terms to match.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "projection",
-        "description": "list: Full (default), or one answer row.",
+        "description": "list: full (default) or summary.",
         "param_type": "string",
         "required": false,
         "enum": [
@@ -1060,13 +1060,13 @@
       },
       {
         "name": "limit",
-        "description": "list: 1-200; closed defaults to 50, open to all.",
+        "description": "list: 1-200 (default: 50 closed, all open).",
         "param_type": "integer",
         "required": false
       },
       {
         "name": "offset",
-        "description": "list: Matching rows to skip.",
+        "description": "list: Rows to skip.",
         "param_type": "integer",
         "required": false
       },
@@ -1078,19 +1078,25 @@
       },
       {
         "name": "tags",
-        "description": "raise: Decision tags.",
+        "description": "raise: Decision tags ([] = leader).",
         "param_type": "string_list",
         "required": false
       },
       {
+        "name": "host",
+        "description": "raise: Host name or machine_id.",
+        "param_type": "string",
+        "required": false
+      },
+      {
         "name": "question",
-        "description": "raise: Decision needed in 1-2 plain sentences.",
+        "description": "raise: 1-2 plain sentences.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "options",
-        "description": "raise: 2-4 {label, consequence, recommended, risk_tier?, acts?} (risk_tier: routine|reversible|irreversible|authority|spend; acts: 1-8 {kind, tool or script, input, reason}).",
+        "description": "raise: JSON options (2-4, or 1 with acts).",
         "param_type": "object_array",
         "required": false
       }

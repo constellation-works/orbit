@@ -376,14 +376,16 @@ pub(crate) fn validate_family_action_value(
     })
 }
 
-/// Validate the `action` field before task-id routing for task families.
-/// Other families are checked after workspace routing when their operation is
-/// resolved, preserving their advertised selector refusal.
+/// Validate family actions before routing when the family needs its action to
+/// select a workspace, or when workspace selection is optional for the family.
 pub fn validate_family_action(name: &str, input: &Value) -> Result<(), OrbitError> {
     let Some(family) = tool_family(name) else {
         return Ok(());
     };
-    if !matches!(family.name, "orbit.task.recover" | "orbit.task.artifact") {
+    if !matches!(
+        family.name,
+        "orbit.task.recover" | "orbit.task.artifact" | "orbit.decision"
+    ) {
         return Ok(());
     }
     validate_family_action_value(family, input).map(|_| ())

@@ -203,7 +203,8 @@ pub use decision::DecisionListQuery;
 pub(crate) use decision::raise::AgentDecisionRaise;
 pub(crate) use decision::raise::AgentDecisionRaised;
 pub(crate) use decision::{
-    DecisionHistoryMatches, DecisionWakeReads, decision_holder_params, decision_human_crew,
+    DecisionHistoryMatches, DecisionRaiseInput, DecisionWakeReads,
+    archive_ended_act_request_holders, decision_holder_params, decision_human_crew,
     decision_request_json, is_plugin_decision_holder, normalize_decision_question,
     resident_triage_refusal,
 };

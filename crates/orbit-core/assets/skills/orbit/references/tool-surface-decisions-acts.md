@@ -13,21 +13,33 @@ make, such as rejecting tasks, or a script only the operator may let run.
 
 ## Raising
 
-Raise with `orbit.decision` action `raise` as for any question (a human-crew
-task, a question, two to four options), and add `acts` to an option:
+Raise with `orbit.decision` action `raise` on an existing human-crew task, or
+omit `task_id` when raising acts with no task (Orbit files a human-crew holder
+tagged `act-request`, related to the tasks your acts name, and completes or
+archives it when the request ends):
 
 ```json
-{"label": "Reject both tasks", "consequence": "The design is withdrawn.",
- "recommended": true,
- "acts": [{"kind": "orbit", "tool": "orbit.task.update",
-           "input": {"id": "<task-id>", "status": "rejected"},
-           "reason": "Withdrawn after review."}]}
+{"question": "Withdraw the design tasks?",
+ "options": [
+   {"label": "Reject both tasks", "consequence": "The design is withdrawn.",
+    "recommended": true,
+    "acts": [{"kind": "orbit", "tool": "orbit.task.update",
+              "input": {"id": "<task-id>", "status": "rejected"},
+              "reason": "Withdrawn after review."}]}]}
 ```
 
+- Pass two to four options, or a single option carrying `acts` (which gains a
+  core-written `"Leave it"` option beside it).
 - An option carries one to eight acts, called in the order given.
 - `kind` is `orbit`. `tool` is a registered tool, `input` the JSON object it
   takes, and `reason` one line in your own words.
-- Omit `workspace` from `input`: an act runs in the workspace it is raised in.
+- Omit `workspace` from each act's `input`: an act runs in the workspace that
+  holds the request.
+- Pass `host` on `raise` when addressing another registered host or an unbound
+  MCP session. An `orbit` act on a task routes to that task's owning workspace
+  and host; a host-level or replica raise without a task uses that host's
+  global `acts.host_workspace` setting (refused naming `acts.host_workspace` if
+  unset).
 
 A `script` act names a script in the workspace's catalogue instead of a tool:
 
@@ -43,8 +55,9 @@ A `script` act names a script in the workspace's catalogue instead of a tool:
 
 The request gets gate `act_request`. An option with acts is tiered `authority`
 whatever tier you declare, so no precedent rule and no resident answers it. It
-counts toward the same caps as any agent-raised request. The same acts raised
-again by the same filer return the open request.
+counts toward the per-workspace, per-filer and per-MCP-session caps, and needs
+an identified filer. The same acts raised again by the same filer return the
+open request.
 
 The raise is refused, naming the act, when:
 

@@ -58,6 +58,40 @@ fn global_only_workspace_key_refusal_points_to_global_config_and_leaves_workspac
         before,
         "refusing a global-only key leaves workspace config bytes unchanged"
     );
+
+    let acts_refusal = store
+        .set_value("acts.host_workspace", "\"ws_host\"")
+        .expect_err("acts.host_workspace must be refused in the workspace config")
+        .to_string();
+    assert!(
+        acts_refusal.contains("--global") && acts_refusal.contains(global_path_text.as_ref()),
+        "acts.host_workspace workspace write refusal must point to --global: {acts_refusal}"
+    );
+    assert_eq!(
+        std::fs::read(&workspace_path).expect("read workspace config after acts refusal"),
+        before
+    );
+
+    // Global `[acts]` loads cleanly, while `[acts]` in a workspace config file is refused.
+    std::fs::write(&global_path, "[acts]\nhost_workspace = \"ws_host\"\n")
+        .expect("write global acts");
+    let config_roots = ConfigRoots::new(roots.global.path(), roots.workspace.path());
+    let loaded = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
+        .expect("global [acts] loads");
+    assert_eq!(
+        loaded.snapshot.acts_host_workspace.as_deref(),
+        Some("ws_host")
+    );
+
+    std::fs::write(&workspace_path, "[acts]\nhost_workspace = \"ws_other\"\n")
+        .expect("write workspace acts");
+    let load_refusal = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
+        .expect_err("workspace [acts] section must fail load")
+        .to_string();
+    assert!(
+        load_refusal.contains("[acts]") && load_refusal.contains("global"),
+        "workspace [acts] load refusal must name [acts] and global config: {load_refusal}"
+    );
 }
 
 #[test]

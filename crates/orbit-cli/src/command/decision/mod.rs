@@ -34,3 +34,4 @@ mod submit;
 mod support;
 
 pub use command::DecisionCommand;
+pub(crate) use show::render_value as render_routed_raise;

@@ -12,6 +12,7 @@ use orbit_cmd::hosts::{self, HostWorkspaceRoute, TaskIdRoute};
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{CallerCapabilities, CallerEnvelope};
+use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::notice::NoticeVerb;
 use orbit_common::governance::task::TaskVerb;
 use orbit_core::app::task::TaskArtifactRead;
@@ -57,6 +58,7 @@ enum Render {
     TaskWrite { verb: &'static str },
     ArtifactGet { out: Option<PathBuf> },
     Notice { verb: NoticeVerb },
+    DecisionRaise,
     ReviewReset,
     Requeue,
     Reconcile,
@@ -153,6 +155,9 @@ pub(crate) fn preflight(
     }
     if let Commands::Attention(attention) = &cli.command {
         return attention_preflight(cli, attention, global_root, env);
+    }
+    if is_cli_decision_raise(&cli.command) {
+        return decision_raise_preflight(cli, global_root, resolved, env, command_changed);
     }
     if let Some(host) = host {
         let value = workspace_value(cli)?.ok_or_else(|| {
@@ -326,6 +331,231 @@ fn workspace_less(cli: &Cli, env: &Env) -> Result<bool, OrbitError> {
     )
 }
 
+fn is_cli_decision_raise(command: &Commands) -> bool {
+    match command {
+        Commands::Decision(decision) => decision.command.spec.verb == DecisionVerb::Raise,
+        Commands::Tool(tool) => match &tool.command {
+            ToolSubcommand::Run(args) => {
+                !args.dry_run
+                    && args.parsed_input().is_ok_and(|input| {
+                        orbit_mcp::federated::is_decision_raise_call(&args.name, &input)
+                    })
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn decision_raise_preflight(
+    cli: &mut Cli,
+    global_root: &Path,
+    resolved: &Resolved,
+    env: &Env,
+    command_changed: &mut bool,
+) -> Result<Preflight, OrbitError> {
+    if explicit_root(cli, env) {
+        return Ok(Preflight::Local);
+    }
+    let (input_val, cli_host_flag, tool_name) = match &cli.command {
+        Commands::Decision(decision) => (Value::Object(decision.command.input.clone()), None, None),
+        Commands::Tool(tool) => match &tool.command {
+            ToolSubcommand::Run(args) => (
+                args.parsed_input()?,
+                args.host.as_deref(),
+                Some(args.name.clone()),
+            ),
+            _ => return Ok(Preflight::Local),
+        },
+        _ => return Ok(Preflight::Local),
+    };
+    let requested_host = cli_host_flag
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+        .or_else(|| orbit_mcp::federated::decision_raise_requested_host(&input_val))
+        .map(ToOwned::to_owned);
+    let check_plugin_remote = |destination: &str| -> Result<(), OrbitError> {
+        if let Some(ref tool_name) = tool_name {
+            orbit_core::app::plugin::refuse_plugin_child_remote_callback(
+                env,
+                resolved.generation_root()?,
+                tool_name,
+                destination,
+            )?;
+        }
+        Ok(())
+    };
+
+    if let Some(selector) = workspace_value(cli)? {
+        if let Some(ref host) = requested_host {
+            match hosts::resolve_host_workspace(global_root, host, &selector)? {
+                HostWorkspaceRoute::Local { workspace_id } => {
+                    set_workspace_value(cli, workspace_id)?;
+                    *command_changed = true;
+                    return Ok(Preflight::Local);
+                }
+                HostWorkspaceRoute::Remote { selector, holder } => {
+                    check_plugin_remote(&selector)?;
+                    return deliver(cli, global_root, &holder, Some(selector), env);
+                }
+            }
+        }
+        if let Some(holder) = hosts::selector_remote_host(global_root, &selector)? {
+            check_plugin_remote(&selector)?;
+            return deliver(cli, global_root, &holder, Some(selector), env);
+        }
+        if let Ok(qualified) = selector.parse::<MachineQualifiedSelector>() {
+            let local = matches!(
+                inspect_machine_identity(global_root)?,
+                MachineIdentityState::Present(identity) if identity.id == qualified.machine_id()
+            );
+            if !local {
+                return Err(OrbitError::UnknownSelector(selector));
+            }
+            set_workspace_value(cli, qualified.workspace_id().to_string())?;
+            *command_changed = true;
+        }
+        return Ok(Preflight::Local);
+    }
+
+    let targets = orbit_mcp::federated::decision_raise_task_targets(&input_val);
+    if !targets.is_empty() {
+        let primary_route = match hosts::route_task_id(global_root, &targets[0]) {
+            Ok(route) => route,
+            Err(error)
+                if error.host_registry_code()
+                    == Some(orbit_common::HostRegistryCode::UnknownTaskPrefix) =>
+            {
+                TaskIdRoute::Local
+            }
+            Err(error) => return Err(error),
+        };
+        match primary_route {
+            TaskIdRoute::Remote(holder) => {
+                for other in &targets[1..] {
+                    match hosts::route_task_id(global_root, other)? {
+                        TaskIdRoute::Remote(other_holder)
+                            if other_holder.machine_id == holder.machine_id => {}
+                        _ => {
+                            return Err(OrbitError::InvalidInput(format!(
+                                "an act request runs on one host, and its tasks do not all live \
+                                 on '{}'",
+                                holder.name
+                            )));
+                        }
+                    }
+                }
+                if let Some(ref host) = requested_host {
+                    let registry = orbit_registry::hosts::load_host_registry(global_root)?;
+                    match registry.resolve(host)? {
+                        orbit_registry::hosts::ResolvedHost::Entry(entry)
+                            if entry.machine_id == holder.machine_id => {}
+                        _ => {
+                            return Err(OrbitError::InvalidInput(format!(
+                                "task {} is held by host '{}', not '{host}'",
+                                targets[0], holder.name
+                            )));
+                        }
+                    }
+                }
+                check_plugin_remote(&targets[0])?;
+                return deliver(cli, global_root, &holder, None, env);
+            }
+            TaskIdRoute::Local => {
+                if let Some(ref host) = requested_host {
+                    let registry = orbit_registry::hosts::load_host_registry(global_root)?;
+                    if let orbit_registry::hosts::ResolvedHost::Entry(other) =
+                        registry.resolve(host)?
+                    {
+                        return Err(OrbitError::InvalidInput(format!(
+                            "task {} is held by this machine, not host '{}'",
+                            targets[0], other.name
+                        )));
+                    }
+                }
+                match orbit_cmd::task_owner::resolve_task_owner(global_root, &targets[0]) {
+                    Ok(selected) => {
+                        set_workspace_value(cli, selected.workspace.id)?;
+                        *command_changed = true;
+                        return Ok(Preflight::Local);
+                    }
+                    Err(error)
+                        if matches!(error, OrbitError::NotFound { .. })
+                            && !workspace_less(cli, env)? =>
+                    {
+                        return Ok(Preflight::Local);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+
+    if let Some(ref host) = requested_host {
+        let registry = orbit_registry::hosts::load_host_registry(global_root)?;
+        match registry.resolve(host)? {
+            orbit_registry::hosts::ResolvedHost::Entry(holder) => {
+                check_plugin_remote(host)?;
+                set_decision_raise_input_host(cli, host)?;
+                return deliver(cli, global_root, holder, None, env);
+            }
+            orbit_registry::hosts::ResolvedHost::Local(_) => {
+                let selected = hosts::resolve_acts_host_workspace(env, global_root)?;
+                set_workspace_value(cli, selected.workspace.id)?;
+                *command_changed = true;
+                return Ok(Preflight::Local);
+            }
+        }
+    }
+
+    if !orbit_mcp::federated::decision_raise_has_proposed_acts(&input_val) {
+        if !workspace_less(cli, env)? {
+            return Ok(Preflight::Local);
+        }
+        return Err(OrbitError::InvalidInput(
+            "`task_id` is required when raising a decision without `acts`".into(),
+        ));
+    }
+
+    use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
+
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(roots) = RegisteredRuntimeFactory::try_resolve_initialized_cwd_roots(&cwd)?
+    {
+        let local_root = roots.shared_root;
+        let repo_path = local_root.parent().unwrap_or(&local_root).to_string_lossy();
+        if let Ok(selected) =
+            RegisteredRuntimeFactory::resolve_workspace_selector(global_root, &repo_path)
+        {
+            if hosts::checkout_owned_by_local_host(global_root, &selected)? {
+                return Ok(Preflight::Local);
+            }
+        } else {
+            return Ok(Preflight::Local);
+        }
+    }
+
+    let selected = hosts::resolve_acts_host_workspace(env, global_root)?;
+    set_workspace_value(cli, selected.workspace.id)?;
+    *command_changed = true;
+    Ok(Preflight::Local)
+}
+
+fn set_decision_raise_input_host(cli: &mut Cli, host: &str) -> Result<(), OrbitError> {
+    if let Commands::Tool(tool) = &mut cli.command
+        && let ToolSubcommand::Run(args) = &mut tool.command
+    {
+        let mut input = args.parsed_input()?;
+        if let Some(object) = input.as_object_mut()
+            && !object.contains_key("host")
+        {
+            object.insert("host".into(), Value::String(host.to_string()));
+            args.replace_input(input);
+        }
+    }
+    Ok(())
+}
+
 /// Deliver a workspace-less `orbit.notice.list` to the federated client,
 /// whose mux fans out one aggregate read per owner and merges them. The
 /// client composes this machine in-process beside the SSH remotes, so
@@ -409,6 +639,7 @@ fn may_route(cli: &Cli) -> bool {
                 })
         }
         Commands::Tool(tool) => matches!(tool.command, ToolSubcommand::Run(_)),
+        Commands::Decision(decision) => decision.command.spec.verb == DecisionVerb::Raise,
         Commands::Notice(_) | Commands::Attention(_) => true,
         Commands::Run(run) => {
             matches!(&run.command, RunSubcommand::Auto(auto) if auto.pull.is_some())
@@ -430,6 +661,9 @@ fn requested_host(command: &Commands) -> Option<String> {
             ToolSubcommand::Run(args) => args.host.as_deref(),
             _ => None,
         },
+        Commands::Decision(decision) if decision.command.spec.verb == DecisionVerb::Raise => {
+            decision.command.input.get("host").and_then(Value::as_str)
+        }
         Commands::Run(run) => match &run.command {
             RunSubcommand::Auto(auto) => auto.host.as_deref(),
             _ => None,
@@ -621,6 +855,19 @@ fn routed_call(cli: &Cli, holder: &HostEntry, env: &Env) -> Result<RoutedCall, O
                 render: Render::Notice {
                     verb: invocation.spec.verb,
                 },
+            })
+        }
+        Commands::Decision(decision) if decision.command.spec.verb == DecisionVerb::Raise => {
+            let mut input = Value::Object(decision.command.input.clone());
+            let model = input
+                .get("model")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            carry_declared_model(None, model.as_deref(), &mut input, env);
+            Ok(RoutedCall {
+                name: decision.command.spec.tool_name.into(),
+                input,
+                render: Render::DecisionRaise,
             })
         }
         Commands::Task(task) => task_call(&task.command, holder, env),
@@ -834,6 +1081,7 @@ fn with_host(mut value: Value, holder: &HostEntry) -> Value {
 fn render(render: Render, value: Value, holder: &HostEntry) -> CommandOut {
     match render {
         Render::Notice { verb } => Ok(crate::output::notice::render_notice(verb, value).into()),
+        Render::DecisionRaise => super::decision::render_routed_raise(with_host(value, holder)),
         Render::TaskShow { fields } => {
             // The CLI's single-field JSON is the bare value. A current host
             // keys a `fields` projection by field name, so unwrap that key;

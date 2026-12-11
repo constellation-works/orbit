@@ -13,10 +13,10 @@
 //! crew or registry.
 //!
 //! The `[machine]` table — this machine's generated `id`, operator-chosen
-//! `name`, and immutable `task_prefix` — is global-only. A workspace file that
-//! supplies it is refused at load, and `orbit config set` refuses it without
-//! `--global`. `machine.id` and `machine.task_prefix` are never settable:
-//! `orbit init` writes them once.
+//! `name`, and immutable `task_prefix` — and the `[acts]` table are
+//! global-only. A workspace file that supplies either is refused at load, and
+//! `orbit config set` refuses their keys without `--global`. `machine.id` and
+//! `machine.task_prefix` are never settable: `orbit init` writes them once.
 //!
 //! Three security-sensitive settings are replace-only when a workspace file
 //! exists: `execution.codex.sandbox`, `execution.codex.approval_policy`, and
