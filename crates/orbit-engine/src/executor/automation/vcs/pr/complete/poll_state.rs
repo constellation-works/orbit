@@ -25,6 +25,7 @@ use crate::executor::automation::vcs::pr::merge::PermittedMerge;
 use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 use crate::executor::automation::vcs::pr_answers::{DeliveryPin, PrMergeState};
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
+use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// Poll state shared by the phases, owned by one driver.
 pub(super) struct PollDriver<'a, H: ?Sized> {
@@ -190,6 +191,7 @@ pub(super) struct MergeState {
     /// The latest base-modification refusal, kept for the error that ends
     /// the wait.
     pub(super) base_race: Option<String>,
+    pub(super) preflight_bubblewrap: Option<PreflightBubblewrap>,
 }
 
 impl MergeState {

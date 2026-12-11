@@ -20,6 +20,7 @@ use crate::executor::automation::vcs::pr::auto_fix::{
 };
 use crate::executor::automation::vcs::pr::head_lag::HeadLag;
 use crate::executor::automation::vcs::pr_answers::{DeliveryEvidence, DeliveryPin};
+use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// Default budget for waiting out required checks before giving up.
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
@@ -37,6 +38,7 @@ const MAX_POLL_INTERVAL_SECONDS: u64 = 10 * 60;
 pub(super) struct DeliveredMerge {
     pub(super) outcome: Value,
     pub(super) evidence: DeliveryEvidence,
+    pub(super) preflight_bubblewrap: Option<PreflightBubblewrap>,
 }
 
 /// How driving the PR ended without an error.

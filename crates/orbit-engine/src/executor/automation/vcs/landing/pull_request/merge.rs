@@ -21,7 +21,9 @@ use crate::executor::automation::vcs::pr_answers::answers::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status,
 };
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
-use crate::executor::automation::vcs::unmet_criteria::landed_pull_request_evidence;
+use crate::executor::automation::vcs::unmet_criteria::{
+    PreflightBubblewrap, landed_pull_request_evidence, landing_preflight_bubblewrap,
+};
 
 impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
     LandingPoll<'a, H>
@@ -202,11 +204,22 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         }
         // The owner records a partial owed to this evidence met when the
         // completion write lands.
+        let task_ids = std::slice::from_ref(&context.task_id);
+        let preflight = self.preflight_bubblewrap.clone().or_else(|| {
+            landing_preflight_bubblewrap(
+                host,
+                &context.task_id,
+                &context.handoff_id,
+                delivered.pr_number(),
+                delivered.head_sha(),
+            )
+        });
         evidence[POST_HANDOFF_EVIDENCE_FIELD] = json!(landed_pull_request_evidence(
             host,
             &self.workspace,
             &delivered,
-            std::slice::from_ref(&context.task_id),
+            task_ids,
+            preflight.as_ref(),
         ));
         let observed = observe_candidate(process_env, context, Some(status), self.view)
             .map_err(|e| self.stop_on(e))?;
@@ -294,14 +307,30 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             .candidate_sha()
             .unwrap_or(&candidate.candidate.commit)
             .to_string();
-        if !context.operator_approved {
+        let bubblewrap = if !context.operator_approved {
             crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge(
                 host,
                 &self.workspace,
                 &pr_number,
                 Some(&head),
                 std::slice::from_ref(&context.task_id),
-            )?;
+            )?
+        } else {
+            None
+        };
+        let preflight = bubblewrap
+            .as_ref()
+            .map(|coverage| PreflightBubblewrap::new(&pr_number, &head, coverage.clone()));
+        self.preflight_bubblewrap = preflight.clone();
+        let mut intent_evidence = json!({
+            "sending": "pull_request_merge",
+            "pull_request": number,
+            "strategy": capabilities.strategy.as_str(),
+            "candidate": candidate.candidate.commit,
+            "head": head,
+        });
+        if let Some(coverage) = &bubblewrap {
+            intent_evidence[POST_HANDOFF_EVIDENCE_FIELD] = json!([coverage]);
         }
         record(
             host,
@@ -310,13 +339,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
                 intent_id: intent_id.clone(),
             },
             Some(observed),
-            &json!({
-                "sending": "pull_request_merge",
-                "pull_request": number,
-                "strategy": capabilities.strategy.as_str(),
-                "candidate": candidate.candidate.commit,
-                "head": head,
-            }),
+            &intent_evidence,
         )?;
         self.intent = Some(intent_id.clone());
         // The synchronous mutation carries the pinned head, so the
@@ -407,7 +430,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         // The provider refused, so nothing merged: resolve the intent as
         // unmerged by reading the pull request, as reconciliation does. A
         // pull request that did merge still completes here.
-        if let Some(completed) = reconcile_intent(host, context, &intent_id, self.view)? {
+        if let Some(completed) =
+            reconcile_intent(host, context, &intent_id, self.view, preflight.as_ref())?
+        {
             return Ok(Step::Done(completed));
         }
         self.intent = None;

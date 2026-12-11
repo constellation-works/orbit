@@ -15,7 +15,9 @@ use crate::context::{
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success};
 use crate::executor::automation::vcs::pr_answers::answers::read_pr_status;
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state, diagnostics};
-use crate::executor::automation::vcs::unmet_criteria::landed_pull_request_evidence;
+use crate::executor::automation::vcs::unmet_criteria::{
+    PreflightBubblewrap, intent_preflight_bubblewrap, landed_pull_request_evidence,
+};
 
 /// The owner's view of the landing branch, refreshed once per attempt.
 ///
@@ -91,6 +93,7 @@ pub(super) fn reconcile_intent<
     context: &LandingPass,
     intent_id: &str,
     view: &LandingView,
+    preflight: Option<&PreflightBubblewrap>,
 ) -> Result<Option<Value>, OrbitError> {
     let candidate = &context.candidate;
     let mut delivery_error = None;
@@ -114,17 +117,29 @@ pub(super) fn reconcile_intent<
                         // when the completion write lands, as the ordinary
                         // route does. Required checks are read fresh and count
                         // only when they passed on the landed head.
-                        Ok(delivered) => json!({
-                            "reconciled": "pull_request_merged",
-                            "pull_request": number,
-                            "delivery": delivered.as_json(),
-                            (POST_HANDOFF_EVIDENCE_FIELD): landed_pull_request_evidence(
-                                host,
-                                &context.workspace_path,
-                                &delivered,
-                                std::slice::from_ref(&context.task_id),
-                            ),
-                        }),
+                        Ok(delivered) => {
+                            let preflight = preflight.cloned().or_else(|| {
+                                intent_preflight_bubblewrap(
+                                    host,
+                                    &context.task_id,
+                                    intent_id,
+                                    delivered.pr_number(),
+                                    delivered.head_sha(),
+                                )
+                            });
+                            json!({
+                                "reconciled": "pull_request_merged",
+                                "pull_request": number,
+                                "delivery": delivered.as_json(),
+                                (POST_HANDOFF_EVIDENCE_FIELD): landed_pull_request_evidence(
+                                    host,
+                                    &context.workspace_path,
+                                    &delivered,
+                                    std::slice::from_ref(&context.task_id),
+                                    preflight.as_ref(),
+                                ),
+                            })
+                        }
                         Err(error) => {
                             let evidence = json!({
                                 "reconciled": "pull_request_merged",

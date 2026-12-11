@@ -3,8 +3,8 @@
 use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use orbit_types::workflow::{
-    DeliveryRefusal, PR_COMPLETION_MUTATION_STARTED_EVENT, pr_completion_has_merge_provenance,
-    pr_completion_has_mutation_provenance,
+    DeliveryRefusal, POST_HANDOFF_EVIDENCE_FIELD, PR_COMPLETION_MUTATION_STARTED_EVENT,
+    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance,
 };
 use serde_json::{Value, json};
 
@@ -18,6 +18,14 @@ use crate::executor::automation::vcs::pr::merge::{
     MergeStrategy, PermittedMerge, resolve_permitted_merge,
 };
 use crate::executor::automation::vcs::pr_answers::answers::ReviewedMergeOutcome;
+use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
+
+/// The provider response from a merge request plus any preflight Bubblewrap
+/// coverage verified for that exact head.
+pub(super) struct RequestedMerge {
+    pub(super) outcome: ReviewedMergeOutcome,
+    pub(super) preflight_bubblewrap: Option<PreflightBubblewrap>,
+}
 
 /// What completion's durable task history allows a failed read to become.
 enum CompletionHistory {
@@ -199,7 +207,7 @@ pub(super) fn request_merge<
     strategy: MergeStrategy,
     auto: bool,
     reviewed_head_sha: Option<&str>,
-) -> Result<ReviewedMergeOutcome, OrbitError> {
+) -> Result<RequestedMerge, OrbitError> {
     let context = load_handoff_context(host, input, "pr_complete")?;
     let task_ids = context
         .tasks
@@ -221,19 +229,25 @@ pub(super) fn request_merge<
     } else {
         reviewed_head_sha
     };
+    let preflight_bubblewrap = bubblewrap.and_then(|coverage| {
+        head.map(|head_sha| PreflightBubblewrap::new(pr_number, head_sha, coverage))
+    });
     let attempt_id = orbit_common::security::token::random_hex(16)?;
+    let mut mutation_note = json!({
+        "run_id": context.batch_id,
+        "attempt_id": attempt_id,
+        "operation": if auto { "auto_merge" } else { "merge" },
+        "pr_number": pr_number,
+        "head_sha": reviewed_head_sha.or_else(|| input["published_head_sha"].as_str()),
+    });
+    if let Some(preflight) = &preflight_bubblewrap {
+        mutation_note[POST_HANDOFF_EVIDENCE_FIELD] = json!([&preflight.evidence]);
+    }
     append_completion_history(
         host,
         &context.tasks,
         PR_COMPLETION_MUTATION_STARTED_EVENT,
-        json!({
-            "run_id": context.batch_id,
-            "attempt_id": attempt_id,
-            "operation": if auto { "auto_merge" } else { "merge" },
-            "pr_number": pr_number,
-            "head_sha": reviewed_head_sha.or_else(|| input["published_head_sha"].as_str()),
-        })
-        .to_string(),
+        mutation_note.to_string(),
     )?;
     let mut request = json!({
         "pr": pr_number,
@@ -265,7 +279,10 @@ pub(super) fn request_merge<
             ));
         }
     };
-    Ok(ReviewedMergeOutcome::from_response(&response))
+    Ok(RequestedMerge {
+        outcome: ReviewedMergeOutcome::from_response(&response),
+        preflight_bubblewrap,
+    })
 }
 
 pub(super) fn resolved_capabilities<H: HostEnvironment + ?Sized>(

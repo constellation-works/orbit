@@ -100,6 +100,18 @@ impl_test_host! {
 
 impl_test_host! {
     impl HostEnvironment for DeliveryHost {
+        fn hosted_bubblewrap_tests(
+            &self,
+            _repo: &Path,
+            number: u64,
+            head: &str,
+        ) -> Res<Option<orbit_types::workflow::ObservedEvidence>> {
+            locked(&self.bubblewrap_calls).push((number, head.to_string()));
+            locked(&self.bubblewrap_answers)
+                .pop_front()
+                .unwrap_or(Ok(None))
+        }
+
         fn outstanding_owed_criteria(
             &self,
             task_id: &str,

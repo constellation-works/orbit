@@ -15,9 +15,11 @@ use orbit_types::task::{
     TaskComment, TaskHistoryEntry, TaskPriority, TaskStatus, TaskType,
 };
 use orbit_types::workflow::handoff::TaskHandoff;
-use orbit_types::workflow::{EvidenceHostOs, JobRun, NamespaceProbe, PipelineState};
+use orbit_types::workflow::{
+    EvidenceHostOs, JobRun, NamespaceProbe, ObservedEvidence, PipelineState,
+};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -84,6 +86,8 @@ pub(super) struct DeliveryHost {
     pub(super) pr_config: Mutex<orbit_engine::PrConfig>,
     completion_hold_rules: Mutex<Vec<orbit_types::workflow::CompletionHoldRule>>,
     step_recovery_decision: Mutex<Option<orbit_engine::StepRecoveryDecisionRead>>,
+    pub(super) bubblewrap_answers: Mutex<VecDeque<Res<Option<ObservedEvidence>>>>,
+    pub(super) bubblewrap_calls: Mutex<Vec<(u64, String)>>,
 }
 
 impl DeliveryHost {
@@ -301,6 +305,14 @@ impl DeliveryHost {
         }))
         .unwrap();
         locked(&self.runs).insert(run_id.to_string(), run);
+    }
+
+    pub(super) fn script_bubblewrap(&self, answers: Vec<Res<Option<ObservedEvidence>>>) {
+        *locked(&self.bubblewrap_answers) = VecDeque::from(answers);
+    }
+
+    pub(super) fn bubblewrap_calls(&self) -> Vec<(u64, String)> {
+        locked(&self.bubblewrap_calls).clone()
     }
 
     pub(super) fn recovery_certificates(&self) -> Vec<(String, String, Value)> {

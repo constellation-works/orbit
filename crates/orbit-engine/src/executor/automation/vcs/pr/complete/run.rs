@@ -21,7 +21,9 @@ use crate::executor::automation::vcs::completion_hold::{
 };
 use crate::executor::automation::vcs::handoff::load_handoff_context;
 use crate::executor::automation::vcs::pr::auto_fix::AutoFix;
-use crate::executor::automation::vcs::unmet_criteria::landed_pull_request_evidence;
+use crate::executor::automation::vcs::unmet_criteria::{
+    completion_preflight_bubblewrap, landed_pull_request_evidence,
+};
 
 pub(in crate::executor::automation) fn pr_complete<H>(
     host: &H,
@@ -233,11 +235,20 @@ where
             })?;
         }
         delivery_fragment = Some(delivered.evidence.authorization_fragment());
+        let preflight_bubblewrap = delivered.preflight_bubblewrap.or_else(|| {
+            completion_preflight_bubblewrap(
+                host,
+                &task_ids,
+                delivered.evidence.pr_number(),
+                delivered.evidence.head_sha(),
+            )
+        });
         observed = landed_pull_request_evidence(
             host,
             &context.workspace_path,
             &delivered.evidence,
             &task_ids,
+            preflight_bubblewrap.as_ref(),
         );
         delivered.outcome
     };
