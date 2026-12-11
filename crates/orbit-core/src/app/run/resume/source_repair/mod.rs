@@ -2,6 +2,7 @@
 
 mod admission;
 mod adoption;
+mod adoption_conflict;
 mod base_only_merge;
 mod certified_rebase;
 mod completion;
@@ -44,7 +45,7 @@ use admission::{
 use adoption::source_repair_adopted_binding_with;
 use certified_rebase::certified_rebase_tip;
 use completion::authenticate_quota_completion;
-use handoff::{observe_handoff_publication, observe_handoff_publication_with};
+use handoff::{HandoffReads, observe_handoff_publication, observe_handoff_publication_with};
 use identity::bind_source_publication_with;
 use inline_publication::{
     observe_inline_repair_lineage, observe_retained_patch, retained_patch_unchanged,

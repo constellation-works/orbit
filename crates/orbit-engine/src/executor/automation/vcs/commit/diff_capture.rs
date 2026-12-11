@@ -56,7 +56,7 @@ impl StageableSafePaths {
 /// Capture uncommitted tracked, staged, and untracked changes on safe paths in
 /// `workspace_path` as a redacted binary-capable patch without mutating `.git/index`
 /// or copying protected files into the patch or repository object store.
-pub(in crate::executor::automation::vcs) fn capture_uncommitted_diff(
+pub fn capture_uncommitted_diff(
     process_env: &orbit_common::Env,
     workspace_path: &Path,
 ) -> Result<Option<Vec<u8>>, OrbitError> {

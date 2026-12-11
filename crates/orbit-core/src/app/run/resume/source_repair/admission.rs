@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::adoption_conflict::reservation_ended_in_blocked_adoption_conflict;
 use super::{
     PublicationMode, RefusedRecovery, check_resident_delivery_recovery,
     held_completion_retry_lineage, observe_held_retry_source, observe_inline_repair_lineage,
@@ -394,13 +395,19 @@ impl SourceRepairSubmission<'_> {
                 if spent >= PR_AUTO_FIX_BUDGET as usize {
                     return Err(refuse("pull request repair budget exhausted"));
                 }
-                if existing.iter().any(|record| {
-                    record.binding.pull_request_url == self.request.binding.pull_request_url
+                for record in &existing {
+                    if record.binding.pull_request_url == self.request.binding.pull_request_url
                         && record.binding.head_sha == self.request.binding.head_sha
-                }) {
-                    return Err(refuse(
-                        "this published head already has a repair reservation; replay its request_key",
-                    ));
+                        && !reservation_ended_in_blocked_adoption_conflict(
+                            self.rt.host(),
+                            &task,
+                            record,
+                        )?
+                    {
+                        return Err(refuse(
+                            "this published head already has a repair reservation; replay its request_key",
+                        ));
+                    }
                 }
                 AuthorizedRepair::New {
                     attempt: spent as u32 + 1,

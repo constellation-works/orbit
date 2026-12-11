@@ -117,6 +117,53 @@ fn worktree_bytes(workspace_path: &Path, path: &str) -> Result<Option<Vec<u8>>, 
     }
 }
 
+/// Whether `path` in `workspace_path` is a regular file holding more conflict
+/// marker blocks than its committed `HEAD` version.
+fn path_has_unresolved_conflict(
+    process_env: &orbit_common::Env,
+    workspace_path: &Path,
+    path: &str,
+) -> Result<bool, OrbitError> {
+    let Some(bytes) = worktree_bytes(workspace_path, path)? else {
+        return Ok(false);
+    };
+    let current = conflict_blocks(&bytes);
+    if current == 0 {
+        return Ok(false);
+    }
+    let spec = format!("HEAD:{path}");
+    let committed = if git_command_success(process_env, workspace_path, &["cat-file", "-e", &spec])?
+    {
+        conflict_blocks(&git_output_bytes(
+            process_env,
+            workspace_path,
+            &["cat-file", "blob", &spec],
+        )?)
+    } else {
+        0
+    };
+    Ok(current > committed)
+}
+
+/// Whether every path in `paths` still exists as a regular file in
+/// `workspace_path` with more complete conflict marker blocks than its
+/// committed `HEAD` version, and no rebase is in progress.
+pub fn paths_have_unresolved_adoption_conflicts(
+    process_env: &orbit_common::Env,
+    workspace_path: &Path,
+    paths: &[&str],
+) -> Result<bool, OrbitError> {
+    if paths.is_empty() || rebase_in_progress(process_env, workspace_path)? {
+        return Ok(false);
+    }
+    for path in paths {
+        if !path_has_unresolved_conflict(process_env, workspace_path, path)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The checked-out paths from the adoption's conflict that still carry more
 /// conflict blocks than their committed version.
 ///
@@ -136,25 +183,7 @@ fn unresolved_adoption_conflicts(
     }
     let mut unresolved = Vec::new();
     for path in adopted {
-        let Some(bytes) = worktree_bytes(workspace_path, &path)? else {
-            continue;
-        };
-        let current = conflict_blocks(&bytes);
-        if current == 0 {
-            continue;
-        }
-        let spec = format!("HEAD:{path}");
-        let committed =
-            if git_command_success(process_env, workspace_path, &["cat-file", "-e", &spec])? {
-                conflict_blocks(&git_output_bytes(
-                    process_env,
-                    workspace_path,
-                    &["cat-file", "blob", &spec],
-                )?)
-            } else {
-                0
-            };
-        if current > committed {
+        if path_has_unresolved_conflict(process_env, workspace_path, &path)? {
             unresolved.push(path);
         }
     }
