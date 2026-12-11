@@ -14,7 +14,7 @@ use orbit_core::runtime::scripts::ScriptGrantOptions;
 use orbit_types::task::{
     DecisionActRow, DecisionActState, DecisionRequest, DecisionRequestState, TaskStatus,
 };
-use orbit_types::workflow::activity_job::script_refusal;
+use orbit_types::workflow::activity_job::{ScriptNetwork, script_refusal};
 use serde_json::{Value, json};
 
 use super::Fixture;
@@ -51,6 +51,32 @@ fn grant(fx: &Fixture) {
     fx.runtime
         .grant_script(SCRIPT, &ScriptGrantOptions::default())
         .expect("grant the fixture script");
+}
+
+fn expire_grant(fx: &Fixture) {
+    let mut grant = fx
+        .runtime
+        .verified_script_grant(SCRIPT)
+        .unwrap()
+        .expect("the fixture script is granted");
+    let bytes = fx
+        .runtime
+        .granted_script_bytes(SCRIPT)
+        .unwrap()
+        .expect("the grant has witnessed bytes");
+    grant.expires_at = Some((chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339());
+    fx.runtime
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| tx.script_grant().put(&grant))
+        .unwrap();
+    orbit_core::runtime::scripts::record_script_grant_witness(
+        &fx.global,
+        &grant,
+        &bytes.manifest,
+        &bytes.entry,
+    )
+    .unwrap();
 }
 
 /// Run the act job's runs in a child process, as the detached worker would.
@@ -125,6 +151,62 @@ fn raise_or_defer(fx: &Fixture, holder: &str, test: &str) -> Option<String> {
         }
         Err(error) => panic!("{error:?}"),
     }
+}
+
+/// Seed the durable request shape the card read path consumes. Card
+/// projection does not need the script sandbox, which this lane cannot nest.
+fn store_script_act_request(fx: &Fixture, holder: &str, script_digest: &str) -> String {
+    use orbit_core::test_support::EngineHost;
+    use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
+    use orbit_engine::RunLifecycle;
+    use orbit_types::task::DecisionAct;
+    use orbit_types::task::DecisionAnswer;
+    use orbit_types::task::DecisionBinding;
+    use orbit_types::task::DecisionGate;
+    use orbit_types::task::ScriptAct;
+
+    let task_record = task::get_task(fx.runtime.stored(), holder).unwrap();
+    let mut approve = DecisionAnswer::plain("1", "Greet them", "The script runs once.");
+    approve.acts.push(DecisionAct::Script(ScriptAct {
+        script: SCRIPT.into(),
+        input: json!({"name": "ada"}),
+        reason: "Greet the new member.".into(),
+        script_digest: script_digest.into(),
+        digest: "script-act-fixture".into(),
+    }));
+    let request = DecisionRequest::new(
+        holder.into(),
+        DecisionGate::ActRequest,
+        vec![
+            approve,
+            DecisionAnswer::plain("2", "Leave it", "Nothing runs."),
+        ],
+        DecisionBinding::for_task(&task_record, None),
+        "agent_request".into(),
+        chrono::Utc::now(),
+    )
+    .with_summary("Greet the new member?".into(), Some("1".into()))
+    .with_topic_and_filer(None, "codex".into());
+    EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            holder,
+            TaskAutomationUpdate {
+                append_history: vec![request.history_entry("codex")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    request.id
+}
+
+fn current_script_digest(fx: &Fixture) -> String {
+    fx.runtime
+        .script_status(SCRIPT)
+        .unwrap()
+        .unwrap()
+        .asset
+        .unwrap()
+        .digest
 }
 
 /// The operator's `orbit decision answer <id> 1`.
@@ -270,6 +352,8 @@ fn a_script_changed_after_the_raise_fails_as_grant_stale() {
     let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
     let card = &shown["answers"][0]["acts"][0]["card"];
     assert_eq!(card["bytes_changed"], true, "{card}");
+    assert_eq!(card["grant_and_run"], false, "{card}");
+    assert!(card.get("diff").is_none(), "{card}");
 
     let answered = approve(&fx, &request_id).unwrap();
     let row = only_row(&answered);
@@ -301,6 +385,7 @@ fn grant_and_run_grants_as_the_operator_then_runs_once() {
     let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
     let card = &shown["answers"][0]["acts"][0]["card"];
     assert_eq!(card["grant"]["state"], "missing", "{card}");
+    assert_eq!(card["bytes_changed"], false, "{card}");
     assert_eq!(card["grant_and_run"], true, "{card}");
     assert!(card["granted"].is_null(), "{card}");
     assert_eq!(card["requested"]["network"], "none", "{card}");
@@ -336,6 +421,99 @@ fn grant_and_run_grants_as_the_operator_then_runs_once() {
     assert_eq!(row.output, Some(json!({"greeted": "ada"})), "{row:?}");
     assert_eq!(executions(&fx.runtime), 1);
     assert_eq!(status(&fx, &holder), TaskStatus::Done);
+}
+
+fn script_act_card_offers_grant_and_run_only_for_matching_bytes() {
+    // A stored act raised at the original bytes must not offer a grant for
+    // edits made afterwards.
+    let fx = Fixture::new();
+    write_script(&fx, "greeted");
+    let holder = fx.task("Welcome the new member", "dk");
+    let digest = current_script_digest(&fx);
+    let request_id = store_script_act_request(&fx, &holder, &digest);
+    write_script(&fx, "changed");
+
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"];
+    assert_eq!(card["bytes_changed"], true, "{card}");
+    assert_eq!(card["grant_and_run"], false, "{card}");
+    assert!(card.get("diff").is_none(), "{card}");
+
+    // Matching bytes still offer the action when no grant exists.
+    let fx = Fixture::new();
+    write_script(&fx, "greeted");
+    let holder = fx.task("Welcome the new member", "dk");
+    let digest = current_script_digest(&fx);
+    let request_id = store_script_act_request(&fx, &holder, &digest);
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"];
+    assert_eq!(card["bytes_changed"], false, "{card}");
+    assert_eq!(card["grant"]["state"], "missing", "{card}");
+    assert_eq!(card["grant_and_run"], true, "{card}");
+    assert!(card["diff"].is_string(), "{card}");
+
+    // A grant for older bytes is stale, but the act can still grant the
+    // currently raised bytes when those bytes have not moved.
+    let fx = Fixture::new();
+    write_script(&fx, "before");
+    grant(&fx);
+    write_script(&fx, "after");
+    let holder = fx.task("Welcome the new member", "dk");
+    let digest = current_script_digest(&fx);
+    let request_id = store_script_act_request(&fx, &holder, &digest);
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"];
+    assert_eq!(card["bytes_changed"], false, "{card}");
+    assert_eq!(card["grant"]["state"], "stale", "{card}");
+    assert_eq!(card["grant_and_run"], true, "{card}");
+    assert!(card["diff"].is_string(), "{card}");
+
+    // Expiry does not prevent renewing a grant for the same raised bytes.
+    let fx = Fixture::new();
+    write_script(&fx, "greeted");
+    grant(&fx);
+    expire_grant(&fx);
+    let holder = fx.task("Welcome the new member", "dk");
+    let digest = current_script_digest(&fx);
+    let request_id = store_script_act_request(&fx, &holder, &digest);
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"];
+    assert_eq!(card["bytes_changed"], false, "{card}");
+    assert_eq!(card["grant"]["state"], "expired", "{card}");
+    assert_eq!(card["grant_and_run"], true, "{card}");
+    assert!(card["diff"].is_string(), "{card}");
+
+    // A matching-digest grant can be short of the manifest's capabilities.
+    let fx = Fixture::new();
+    write_script(&fx, "greeted");
+    let manifest_path = fx
+        .repo
+        .join(format!(".orbit/resources/scripts/{SCRIPT}.yaml"));
+    let manifest = std::fs::read_to_string(&manifest_path).unwrap();
+    std::fs::write(
+        &manifest_path,
+        manifest.replace("  args:", "  requests:\n    network: https\n  args:"),
+    )
+    .unwrap();
+    fx.runtime
+        .grant_script(
+            SCRIPT,
+            &ScriptGrantOptions {
+                network: Some(ScriptNetwork::None),
+                ..Default::default()
+            },
+        )
+        .expect("grant only the fixture's current capabilities");
+    let holder = fx.task("Welcome the new member", "dk");
+    let digest = current_script_digest(&fx);
+    let request_id = store_script_act_request(&fx, &holder, &digest);
+
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"];
+    assert_eq!(card["bytes_changed"], false, "{card}");
+    assert_eq!(card["grant"]["state"], "short", "{card}");
+    assert_eq!(card["grant_and_run"], true, "{card}");
+    assert!(card["diff"].is_string(), "{card}");
 }
 
 fn a_raise_refuses_a_script_act_that_cannot_run_as_written() {
@@ -436,6 +614,7 @@ crate::scenario_table!(
     a_granted_script_act_runs_once_and_records_its_output,
     a_script_changed_after_the_raise_fails_as_grant_stale,
     grant_and_run_grants_as_the_operator_then_runs_once,
+    script_act_card_offers_grant_and_run_only_for_matching_bytes,
     a_raise_refuses_a_script_act_that_cannot_run_as_written,
     a_hand_submitted_act_run_runs_nothing,
 );

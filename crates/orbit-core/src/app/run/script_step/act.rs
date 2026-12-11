@@ -216,7 +216,8 @@ pub(crate) fn script_act_card(rt: &Stored, act: &ScriptAct) -> Value {
     };
     let asset = &snapshot.asset;
     let standing = GrantStanding::of(rt, &snapshot);
-    let grant_and_run = !matches!(standing, GrantStanding::Granted(_));
+    let bytes_changed = asset.digest != act.script_digest;
+    let grant_and_run = !bytes_changed && !matches!(standing, GrantStanding::Granted(_));
     let grant = standing.grant();
     let args = match render_script_args(&asset.spec.args, &act.input) {
         Ok(args) => json!(args),
@@ -229,7 +230,7 @@ pub(crate) fn script_act_card(rt: &Stored, act: &ScriptAct) -> Value {
         "entry": asset.spec.entry,
         "digest": asset.digest,
         "approved_digest": act.script_digest,
-        "bytes_changed": asset.digest != act.script_digest,
+        "bytes_changed": bytes_changed,
         "grant": {
             "state": standing.state(),
             "detail": standing.detail(),
