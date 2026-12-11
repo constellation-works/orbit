@@ -8,7 +8,7 @@ tags: [operations, distributed-drain, multi-host, cleanup]
 paths: ["crates/orbit-core/src/unit/distributed/**"]
 related_features: [distributed-drain, host-registry]
 related_artifacts: []
-last_validated: 2026-11-29
+last_validated: 2026-12-11
 ---
 
 # Clean Up Leftover State and Replica Hosts
@@ -86,7 +86,9 @@ GC reads historical tasks carrying this machine's prefix from the local store. I
 | `skipped:owner_unreachable` | The worktree's owner is unreachable. |
 | `skipped:no_owner_route` | The worktree's owner is unrouted. |
 
-The last two appear in the run's `reap` output. GC reclaims a worktree only when its claim was accepted and settled or every task is settled in its authoritative store.
+The last two appear in the run's `reap` output. GC reclaims a worktree only when its claim was accepted and settled, or every task it serves is `done`, `rejected` or `archived` in its authoritative store.
+
+A task parked in `someday` is the other case. Its worktree goes once the task has stayed parked for the fixed 336 hours (14 days), counted from its move into `someday` and not from the run's end; a replica reads that history from the task's holder. Even then the worktree stays while a worker is live or undecidable, while the claim is not settled with its owner, or while a Git worktree lock holds it. A clean worktree also needs its run branch's commits to survive the branch's deletion, or it stays as `skipped:unpublished_commits`. A dirty worktree is removed only by the scheduled sweep, after the recoverability check in the next section. A task parked too recently, or whose park date cannot be read, stays as `skipped:parked_too_recent` or `skipped:parked_age_unknown`. The policy and its parked skip reasons are in [worktrees of parked tasks](RB-24-worktree-reclaim.md#worktrees-of-parked-tasks); the operator view is in [parked worktrees](../config/13-operations.md#parked-worktrees).
 
 ### How GC protects a failed candidate
 
