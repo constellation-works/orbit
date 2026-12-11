@@ -31,13 +31,6 @@ pub(super) struct Fixture {
     pub(super) input: Value,
 }
 
-#[derive(Default)]
-struct FixtureSettings<'a> {
-    workflow: &'a str,
-    review_setting: Option<&'a str>,
-    omit_reviewer: bool,
-}
-
 impl Fixture {
     pub(super) fn new() -> Self {
         Self::new_with_required_commands(&[])
@@ -392,6 +385,13 @@ impl Fixture {
             })
             .unwrap()
     }
+}
+
+#[derive(Default)]
+struct FixtureSettings<'a> {
+    workflow: &'a str,
+    review_setting: Option<&'a str>,
+    omit_reviewer: bool,
 }
 
 /// [ORB-15195] A run that captured a review pool admits one member as its

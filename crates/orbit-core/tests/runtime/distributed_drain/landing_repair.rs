@@ -55,488 +55,6 @@ const MOVED: &str = "fn work() {\n    base();\n}\n";
 
 const REPAIRED: &str = "fn work() {\n    base();\n    first();\n}\n";
 
-/// A base that gained a conflicting change stops the first landing. The
-/// drain's next pass takes the repair, its leaf resolves the conflict on the
-/// moved base, revalidates and hands off again under the same task, and that
-/// candidate lands: no operator acts between the first handoff and `done`.
-fn a_landing_stopped_on_its_base_is_repaired_and_lands_under_the_same_task() {
-    let owner = OwnerLocal::new();
-    let first = owner.handed_off_leaf(|checkout, resumed| {
-        assert_eq!(resumed["outcome"], "fresh", "{resumed}");
-        std::fs::write(checkout.join(FILE), FIRST).unwrap();
-        "Outcome: success\nImplemented the first change."
-    });
-    let task = owner.pair.claimed_task(&first);
-    let first_claim = owner.claim_of(&first);
-    let first_candidate = owner.accepted_candidate(&first_claim);
-    assert_eq!(owner.pair.owner_status(&task), "review");
-
-    owner.base_moves(MOVED);
-    let moved = git(&owner.pair.owner_repo, &["rev-parse", "main"]);
-    let stop = owner
-        .land(&task)
-        .expect_err("main moved past the candidate");
-    assert!(stop.to_string().contains("cannot fast-forward"), "{stop}");
-    assert_eq!(owner.claim_phase(&first_claim), "repair_pending");
-    assert_eq!(owner.pair.owner_status(&task), "in-progress");
-
-    let repair = owner.handed_off_leaf(|checkout, resumed| {
-        assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
-        assert_eq!(resumed["repair"]["trigger"], "conflict", "{resumed}");
-        assert_eq!(resumed["repair"]["conflicting_paths"], json!([FILE]));
-        let conflicted = std::fs::read_to_string(checkout.join(FILE)).unwrap();
-        assert!(
-            conflicted.contains("<<<<<<<")
-                && conflicted.contains("first();")
-                && conflicted.contains("base();"),
-            "the implementer starts from both sides: {conflicted}"
-        );
-        std::fs::write(checkout.join(FILE), REPAIRED).unwrap();
-        "Outcome: success\nRepaired a resumed candidate onto the moved base."
-    });
-    assert_ne!(repair, first);
-    assert_eq!(owner.pair.claimed_task(&repair), task, "the same task");
-    let carried = &owner.leaf_input(&repair)["claim_repair"];
-    assert_eq!(carried["repairs_claim_id"], first_claim.as_str());
-    assert_eq!(carried["head_sha"], first_candidate.as_str());
-    assert!(
-        carried["stop_evidence"]
-            .as_str()
-            .is_some_and(|evidence| evidence.contains("cannot fast-forward")),
-        "the repair leaf sees why the landing stopped: {carried}"
-    );
-    assert_eq!(
-        owner.claim_phase(&first_claim),
-        "revoked",
-        "the repair claim supersedes the stopped one"
-    );
-    let repaired = owner.accepted(&owner.claim_of(&repair));
-    assert_eq!(
-        repaired.required_commands,
-        [CHECK],
-        "the owner's required check gates the repair"
-    );
-    assert!(
-        !repaired.handoff.validation.is_empty(),
-        "the repaired candidate carries its own validation evidence"
-    );
-    assert_eq!(
-        git(
-            &owner.pair.owner_repo,
-            &[
-                "rev-parse",
-                &format!("{}^", repaired.handoff.candidate.candidate.commit)
-            ]
-        ),
-        moved,
-        "the repaired candidate is built on the moved base"
-    );
-
-    let landed = owner.land(&task).expect("the repaired candidate lands");
-    assert_eq!(landed["phase"], "landed", "{landed}");
-    let repair_claim = owner.claim_of(&repair);
-    assert_eq!(owner.claim_phase(&repair_claim), "landed");
-    assert_eq!(owner.pair.owner_status(&task), "done");
-    let repo = &owner.pair.owner_repo;
-    assert_eq!(
-        git(repo, &["rev-parse", "main"]).trim(),
-        owner.accepted_candidate(&repair_claim),
-        "main is the repaired candidate"
-    );
-    assert_eq!(std::fs::read_to_string(repo.join(FILE)).unwrap(), REPAIRED);
-}
-
-/// The repaired candidate's own landing stops on its base too: there is no
-/// second automatic repair. The task blocks with a comment carrying both
-/// attempts' candidates and stop evidence, and no further pass takes it.
-fn a_second_base_stop_blocks_the_task_with_both_attempts_evidence() {
-    let owner = OwnerLocal::new();
-    let first = owner.handed_off_leaf(|checkout, _| {
-        std::fs::write(checkout.join(FILE), FIRST).unwrap();
-        "Outcome: success\nImplemented the first change."
-    });
-    let task = owner.pair.claimed_task(&first);
-    let first_claim = owner.claim_of(&first);
-    owner.base_moves(MOVED);
-    owner
-        .land(&task)
-        .expect_err("main moved past the candidate");
-    let repair = owner.handed_off_leaf(|checkout, _| {
-        std::fs::write(checkout.join(FILE), REPAIRED).unwrap();
-        "Outcome: success\nRepaired a resumed candidate onto the moved base."
-    });
-    let repair_claim = owner.claim_of(&repair);
-
-    owner.base_moves("fn work() {\n    moved_again();\n}\n");
-    owner
-        .land(&task)
-        .expect_err("main moved past the repaired candidate as well");
-
-    assert_eq!(owner.claim_phase(&repair_claim), "failed");
-    assert_eq!(owner.pair.owner_status(&task), "blocked");
-    let comments = comments_of(&owner.pair.owner_task(&task));
-    for evidence in [
-        first_claim.as_str(),
-        repair_claim.as_str(),
-        owner.accepted_candidate(&first_claim).as_str(),
-        owner.accepted_candidate(&repair_claim).as_str(),
-        "cannot fast-forward",
-    ] {
-        assert!(
-            comments.contains(evidence),
-            "{evidence} in the blocked task's comments: {comments}"
-        );
-    }
-    let pass = owner.pair.pass(&owner.drain);
-    assert!(pass["error"].is_null(), "{pass}");
-    assert_eq!(
-        owner
-            .pair
-            .follower_jobs
-            .list_job_runs(LOCAL_LEAF_JOB)
-            .unwrap()
-            .len(),
-        2,
-        "a blocked task admits no further repair: {pass}"
-    );
-}
-
-/// An owner pull-request refusal stores its diagnostic on the landing attempt.
-/// The task status note, the repair leaf's stop text and the blocked comment
-/// carry the diagnostic's human reason. The engine's handoff landing records
-/// this same evidence string; its test host does not persist a task, so the
-/// note and comment are observed on the owner's record of that stop.
-fn an_owner_landing_refusal_shows_the_human_reason_not_the_diagnostic() {
-    const FIRST_REASON: &str =
-        "pull request #42 conflicts with its base; the owner does not rebase unvalidated code";
-    const SECOND_REASON: &str =
-        "pull request #42 conflicts with its base again after the one automatic repair";
-    const FIRST_SENTINEL: &str = "first-observation-sentinel";
-    const SECOND_SENTINEL: &str = "second-observation-sentinel";
-
-    let owner = OwnerLocal::new();
-    let first = owner.handed_off_leaf(|checkout, _| {
-        std::fs::write(checkout.join(FILE), FIRST).unwrap();
-        "Outcome: success\nImplemented the first change."
-    });
-    let task = owner.pair.claimed_task(&first);
-    let first_claim = owner.claim_of(&first);
-    let first_evidence = owner_landing_refusal(FIRST_REASON, FIRST_SENTINEL);
-    let first_handoff = owner.stop_with_refusal(&task, &first_evidence);
-
-    assert_eq!(owner.claim_phase(&first_claim), "repair_pending");
-    assert_eq!(owner.pair.owner_status(&task), "in-progress");
-    assert_eq!(
-        attempt_evidence(&owner, &first_handoff).as_deref(),
-        Some(first_evidence.as_str())
-    );
-    let notes = landing_stopped_notes(&owner.pair.owner_task(&task));
-    assert!(
-        notes.iter().any(|note| {
-            note.contains(FIRST_REASON)
-                && note.contains("automatic repair")
-                && !note.contains(FIRST_SENTINEL)
-                && !note.contains("owner_landing_refusal")
-        }),
-        "the status note carries the human reason: {notes:?}"
-    );
-
-    let repair = owner.handed_off_leaf(|checkout, _| {
-        std::fs::write(checkout.join(FILE), REPAIRED).unwrap();
-        "Outcome: success\nRepaired a resumed candidate onto the current base."
-    });
-    let carried = owner.leaf_input(&repair);
-    let carried_stop = carried["claim_repair"]["stop_evidence"]
-        .as_str()
-        .unwrap_or("");
-    assert!(
-        carried_stop.contains(FIRST_REASON)
-            && !carried_stop.contains(FIRST_SENTINEL)
-            && !carried_stop.contains("owner_landing_refusal"),
-        "the repair leaf sees the human reason: {carried_stop}"
-    );
-
-    let repair_claim = owner.claim_of(&repair);
-    let second_evidence = owner_landing_refusal(SECOND_REASON, SECOND_SENTINEL);
-    let second_handoff = owner.stop_with_refusal(&task, &second_evidence);
-    assert_eq!(owner.claim_phase(&repair_claim), "failed");
-    assert_eq!(owner.pair.owner_status(&task), "blocked");
-    assert_eq!(
-        attempt_evidence(&owner, &second_handoff).as_deref(),
-        Some(second_evidence.as_str())
-    );
-    assert_eq!(
-        attempt_evidence(&owner, &first_handoff).as_deref(),
-        Some(first_evidence.as_str()),
-        "the first attempt keeps the diagnostic after the repair stops"
-    );
-    let notes = landing_stopped_notes(&owner.pair.owner_task(&task));
-    assert!(
-        notes.iter().any(|note| note == SECOND_REASON),
-        "the blocked status note is the human reason: {notes:?}"
-    );
-    assert!(
-        notes.iter().all(|note| {
-            !note.contains(FIRST_SENTINEL)
-                && !note.contains(SECOND_SENTINEL)
-                && !note.contains("owner_landing_refusal")
-        }),
-        "no status note carries the diagnostic: {notes:?}"
-    );
-    let comments = comments_of(&owner.pair.owner_task(&task));
-    for evidence in [
-        first_claim.as_str(),
-        repair_claim.as_str(),
-        FIRST_REASON,
-        SECOND_REASON,
-    ] {
-        assert!(
-            comments.contains(evidence),
-            "{evidence} in the blocked task's comments: {comments}"
-        );
-    }
-    assert!(
-        !comments.contains(FIRST_SENTINEL)
-            && !comments.contains(SECOND_SENTINEL)
-            && !comments.contains("owner_landing_refusal"),
-        "the blocked comment does not carry the diagnostic: {comments}"
-    );
-    let pass = owner.pair.pass(&owner.drain);
-    assert!(pass["error"].is_null(), "{pass}");
-    assert_eq!(
-        owner
-            .pair
-            .follower_jobs
-            .list_job_runs(LOCAL_LEAF_JOB)
-            .unwrap()
-            .len(),
-        2,
-        "a blocked task admits no further repair: {pass}"
-    );
-}
-
-/// [ORB-16890] A handoff whose pull request fails a required check the
-/// candidate caused, once its one automatic repair is spent, does not sit in
-/// review: the owner ends the claim and returns the task to the backlog with
-/// the candidate and the stop. Its next run repairs that candidate, seeing the
-/// failed check's signature, and its own failure of that check returns the
-/// task again until the landing repair budget is spent, when the task blocks
-/// with every counted stop's evidence.
-fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_blocked() {
-    use orbit_engine::HandoffLandingStep;
-    const SIGNATURE: &str = "error[E0425]: cannot find value `delivered` in this scope";
-    let reason = |stop: usize| {
-        format!(
-            "required check `CI / clippy` failed on pull request #42, classified `candidate`: \
-             {SIGNATURE} (stop {stop})"
-        )
-    };
-    let spent = |owner: &OwnerLocal, task: &str| {
-        ReviewGate::handoff_landing_context(
-            &orbit_core::test_support::EngineHost::new(&owner.pair.wire.owner),
-            &owner.dispatched_handoff(task),
-        )
-        .expect("landing context")
-        .automatic_repair_spent
-    };
-    let requeues = |owner: &OwnerLocal, task: &str| {
-        owner.pair.owner_task(task)["history"]
-            .as_array()
-            .expect("task history")
-            .iter()
-            .filter(|event| event["event"] == "landing_repair_requeued")
-            .count()
-    };
-
-    let owner = OwnerLocal::new();
-    let first = owner.handed_off_leaf(|checkout, _| {
-        std::fs::write(checkout.join(FILE), FIRST).unwrap();
-        "Outcome: success\nImplemented the first change."
-    });
-    let task = owner.pair.claimed_task(&first);
-    assert!(!spent(&owner, &task), "the first landing has its repair");
-    owner.stop_with_refusal(&task, &owner_landing_refusal(&reason(1), "first-sentinel"));
-    let repair = owner.handed_off_leaf(|checkout, _| {
-        std::fs::write(checkout.join(FILE), REPAIRED).unwrap();
-        "Outcome: success\nRepaired the candidate's failing check."
-    });
-    assert!(spent(&owner, &task), "the repair claim spent the repair");
-
-    let mut stopped = owner.claim_of(&repair);
-    let mut leaves = 2;
-    for stop in 2..=3 {
-        let kept = owner.accepted_candidate(&stopped);
-        owner.stop_landing(
-            &task,
-            HandoffLandingStep::StopForRequeue,
-            &owner_landing_refusal(&reason(stop), "requeue-sentinel"),
-        );
-        assert_eq!(owner.claim_phase(&stopped), "revoked", "stop {stop}");
-        assert_eq!(
-            owner.pair.owner_status(&task),
-            "backlog",
-            "a spent repair's candidate failure returns the task: stop {stop}"
-        );
-        assert_eq!(requeues(&owner, &task), stop - 1, "stop {stop}");
-
-        let next = owner.handed_off_leaf(|checkout, resumed| {
-            assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
-            assert_eq!(resumed["repair"]["trigger"], "landing", "{resumed}");
-            let output = resumed["repair"]["output"].as_str().unwrap_or("");
-            assert!(
-                output.contains(SIGNATURE) && !output.contains("requeue-sentinel"),
-                "the run sees the failed check and its signature: {output}"
-            );
-            assert_eq!(
-                std::fs::read_to_string(checkout.join(FILE)).unwrap(),
-                REPAIRED,
-                "the run starts from the kept candidate, not afresh"
-            );
-            "Outcome: success\nRepaired the kept candidate's failing check."
-        });
-        leaves += 1;
-        assert_eq!(owner.pair.claimed_task(&next), task, "the same task");
-        let carried = &owner.leaf_input(&next)["resume_candidate"];
-        assert_eq!(carried["head_sha"], kept.as_str(), "{carried}");
-        assert!(
-            carried["landing_stop"]
-                .as_str()
-                .is_some_and(|stop| stop.contains(SIGNATURE)),
-            "the kept candidate carries the stop: {carried}"
-        );
-        assert!(spent(&owner, &task), "a requeued run has spent the repair");
-        stopped = owner.claim_of(&next);
-    }
-
-    owner.stop_landing(
-        &task,
-        HandoffLandingStep::StopForRequeue,
-        &owner_landing_refusal(&reason(4), "budget-sentinel"),
-    );
-    assert_eq!(owner.claim_phase(&stopped), "failed");
-    assert_eq!(owner.pair.owner_status(&task), "blocked");
-    let comments = comments_of(&owner.pair.owner_task(&task));
-    let reasons = [reason(2), reason(3), reason(4)];
-    let blocked_candidate = owner.accepted_candidate(&stopped);
-    for evidence in [stopped.as_str(), blocked_candidate.as_str()]
-        .into_iter()
-        .chain(reasons.iter().map(String::as_str))
-    {
-        assert!(
-            comments.contains(evidence),
-            "{evidence} in the blocked task's comments: {comments}"
-        );
-    }
-    assert!(
-        !comments.contains("sentinel"),
-        "the blocked comment carries no diagnostic: {comments}"
-    );
-    let pass = owner.pair.pass(&owner.drain);
-    assert!(pass["error"].is_null(), "{pass}");
-    assert_eq!(
-        owner
-            .pair
-            .follower_jobs
-            .list_job_runs(LOCAL_LEAF_JOB)
-            .unwrap()
-            .len(),
-        leaves,
-        "a blocked task admits no further run: {pass}"
-    );
-}
-
-/// A repair claim is admitted only where the task could start: a `ui` task's
-/// pending repair waits, named, on a host whose kit is no longer verified and
-/// keeps its claim, and the next pass on a host with a verified kit takes it.
-fn a_ui_repair_waits_for_a_verified_browser_kit() {
-    let mut owner = OwnerLocal::new();
-    let task = owner.pair.tasks[0].clone();
-    orbit_core::adapter::tool_execution::run_tool(
-        &owner.pair.wire.owner,
-        "orbit.task.update",
-        json!({"id": task, "tags": ["ui"], "model": "codex"}),
-    )
-    .expect("tag the task ui");
-    let host = |owner: &mut OwnerLocal, home: &Path| {
-        owner.pair.follower =
-            orbit_core::runtime::with_browser_kit_home(owner.pair.follower.clone(), home);
-    };
-    let verified = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    crate::host_ui_routing::write_kit(verified.path(), true);
-    let unverified = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    crate::host_ui_routing::write_kit(unverified.path(), true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let shell = orbit_exec::browser_kit::KitLayout::for_home(unverified.path())
-            .browsers()
-            .join("chromium_headless_shell-1248/chrome-headless-shell");
-        // Root may execute a file with any execute bit.
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let denied_mode = if unsafe { libc::geteuid() } == 0 {
-            0o000
-        } else {
-            0o001
-        };
-        std::fs::set_permissions(shell, std::fs::Permissions::from_mode(denied_mode)).unwrap();
-    }
-    #[cfg(not(unix))]
-    std::fs::remove_file(
-        orbit_exec::browser_kit::KitLayout::for_home(unverified.path()).verification_file(),
-    )
-    .unwrap();
-
-    host(&mut owner, verified.path());
-    let first = owner.handed_off_leaf(|checkout, _| {
-        std::fs::write(checkout.join(FILE), FIRST).unwrap();
-        "Outcome: success\nImplemented the first change."
-    });
-    assert_eq!(owner.pair.claimed_task(&first), task);
-    let first_claim = owner.claim_of(&first);
-    owner.base_moves(MOVED);
-    owner
-        .land(&task)
-        .expect_err("main moved past the candidate");
-    assert_eq!(owner.claim_phase(&first_claim), "repair_pending");
-
-    host(&mut owner, unverified.path());
-    let idle = owner.pair.pass(&owner.drain);
-    assert_eq!(idle["admitted"], 0, "{idle}");
-    assert_eq!(owner.claim_phase(&first_claim), "repair_pending");
-    let receipt = owner
-        .pair
-        .follower_jobs
-        .local_pull_admissions()
-        .unwrap()
-        .into_iter()
-        .rev()
-        .filter(|record| record.phase == LocalPullPhase::Idle)
-        .find_map(|record| record.receipt)
-        .expect("the owner answered idle");
-    assert!(
-        receipt
-            .browser_kit_unavailable
-            .iter()
-            .any(|wait| wait.task_id == task
-                && wait
-                    .reason
-                    .starts_with(&orbit_types::task::browser_kit_wait())),
-        "{receipt:#?}"
-    );
-
-    host(&mut owner, verified.path());
-    let repair = owner.handed_off_leaf(|checkout, resumed| {
-        assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
-        std::fs::write(checkout.join(FILE), REPAIRED).unwrap();
-        "Outcome: success\nRepaired a resumed candidate onto the moved base."
-    });
-    assert_eq!(owner.pair.claimed_task(&repair), task, "the same task");
-    assert_eq!(
-        owner.leaf_input(&repair)["claim_repair"]["repairs_claim_id"],
-        first_claim.as_str()
-    );
-}
-
 /// An owner draining its own backlog in local ship mode: the drain reaches the
 /// owner as its own local session, and its leaves run in worktrees of the
 /// owner's repository.
@@ -544,36 +62,6 @@ struct OwnerLocal {
     pair: Pair,
     drain: String,
     workers: LandingWorkers,
-}
-
-/// The owner's route to its own tools, as `federated_membership` gives a
-/// host for its own machine: a local session, so the owner admits under its
-/// trusted local identity.
-fn to_itself(owner: &OrbitRuntime) -> Arc<Wire> {
-    Arc::new(Wire {
-        owner: owner.clone(),
-        caller: OWNER.to_string(),
-        calls: Mutex::default(),
-        lose: Mutex::default(),
-        task_reads: Mutex::default(),
-        task_reads_fail: Mutex::default(),
-        task_reads_remote_error: Mutex::default(),
-        unreachable: Mutex::default(),
-        protocol: Mutex::default(),
-        fingerprint: Mutex::default(),
-        gateless: Mutex::default(),
-        refuse_settle: Mutex::default(),
-        leaf_run_override: Mutex::default(),
-        predates_late_effort: Mutex::default(),
-        late_effort_rpc_refusal: Mutex::default(),
-        observe_handoffs: Mutex::default(),
-        local: Mutex::new(true),
-        prefix_hosts: Mutex::default(),
-        by_id_reads: Mutex::default(),
-        reject_unknown_unmet_criteria: Mutex::default(),
-        before_settle: Mutex::default(),
-        before_pull: Mutex::default(),
-    })
 }
 
 impl OwnerLocal {
@@ -1094,6 +582,518 @@ impl Drop for OwnerLocal {
             }
         }
     }
+}
+
+/// A base that gained a conflicting change stops the first landing. The
+/// drain's next pass takes the repair, its leaf resolves the conflict on the
+/// moved base, revalidates and hands off again under the same task, and that
+/// candidate lands: no operator acts between the first handoff and `done`.
+fn a_landing_stopped_on_its_base_is_repaired_and_lands_under_the_same_task() {
+    let owner = OwnerLocal::new();
+    let first = owner.handed_off_leaf(|checkout, resumed| {
+        assert_eq!(resumed["outcome"], "fresh", "{resumed}");
+        std::fs::write(checkout.join(FILE), FIRST).unwrap();
+        "Outcome: success\nImplemented the first change."
+    });
+    let task = owner.pair.claimed_task(&first);
+    let first_claim = owner.claim_of(&first);
+    let first_candidate = owner.accepted_candidate(&first_claim);
+    assert_eq!(owner.pair.owner_status(&task), "review");
+
+    owner.base_moves(MOVED);
+    let moved = git(&owner.pair.owner_repo, &["rev-parse", "main"]);
+    let stop = owner
+        .land(&task)
+        .expect_err("main moved past the candidate");
+    assert!(stop.to_string().contains("cannot fast-forward"), "{stop}");
+    assert_eq!(owner.claim_phase(&first_claim), "repair_pending");
+    assert_eq!(owner.pair.owner_status(&task), "in-progress");
+
+    let repair = owner.handed_off_leaf(|checkout, resumed| {
+        assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
+        assert_eq!(resumed["repair"]["trigger"], "conflict", "{resumed}");
+        assert_eq!(resumed["repair"]["conflicting_paths"], json!([FILE]));
+        let conflicted = std::fs::read_to_string(checkout.join(FILE)).unwrap();
+        assert!(
+            conflicted.contains("<<<<<<<")
+                && conflicted.contains("first();")
+                && conflicted.contains("base();"),
+            "the implementer starts from both sides: {conflicted}"
+        );
+        std::fs::write(checkout.join(FILE), REPAIRED).unwrap();
+        "Outcome: success\nRepaired a resumed candidate onto the moved base."
+    });
+    assert_ne!(repair, first);
+    assert_eq!(owner.pair.claimed_task(&repair), task, "the same task");
+    let carried = &owner.leaf_input(&repair)["claim_repair"];
+    assert_eq!(carried["repairs_claim_id"], first_claim.as_str());
+    assert_eq!(carried["head_sha"], first_candidate.as_str());
+    assert!(
+        carried["stop_evidence"]
+            .as_str()
+            .is_some_and(|evidence| evidence.contains("cannot fast-forward")),
+        "the repair leaf sees why the landing stopped: {carried}"
+    );
+    assert_eq!(
+        owner.claim_phase(&first_claim),
+        "revoked",
+        "the repair claim supersedes the stopped one"
+    );
+    let repaired = owner.accepted(&owner.claim_of(&repair));
+    assert_eq!(
+        repaired.required_commands,
+        [CHECK],
+        "the owner's required check gates the repair"
+    );
+    assert!(
+        !repaired.handoff.validation.is_empty(),
+        "the repaired candidate carries its own validation evidence"
+    );
+    assert_eq!(
+        git(
+            &owner.pair.owner_repo,
+            &[
+                "rev-parse",
+                &format!("{}^", repaired.handoff.candidate.candidate.commit)
+            ]
+        ),
+        moved,
+        "the repaired candidate is built on the moved base"
+    );
+
+    let landed = owner.land(&task).expect("the repaired candidate lands");
+    assert_eq!(landed["phase"], "landed", "{landed}");
+    let repair_claim = owner.claim_of(&repair);
+    assert_eq!(owner.claim_phase(&repair_claim), "landed");
+    assert_eq!(owner.pair.owner_status(&task), "done");
+    let repo = &owner.pair.owner_repo;
+    assert_eq!(
+        git(repo, &["rev-parse", "main"]).trim(),
+        owner.accepted_candidate(&repair_claim),
+        "main is the repaired candidate"
+    );
+    assert_eq!(std::fs::read_to_string(repo.join(FILE)).unwrap(), REPAIRED);
+}
+
+/// The repaired candidate's own landing stops on its base too: there is no
+/// second automatic repair. The task blocks with a comment carrying both
+/// attempts' candidates and stop evidence, and no further pass takes it.
+fn a_second_base_stop_blocks_the_task_with_both_attempts_evidence() {
+    let owner = OwnerLocal::new();
+    let first = owner.handed_off_leaf(|checkout, _| {
+        std::fs::write(checkout.join(FILE), FIRST).unwrap();
+        "Outcome: success\nImplemented the first change."
+    });
+    let task = owner.pair.claimed_task(&first);
+    let first_claim = owner.claim_of(&first);
+    owner.base_moves(MOVED);
+    owner
+        .land(&task)
+        .expect_err("main moved past the candidate");
+    let repair = owner.handed_off_leaf(|checkout, _| {
+        std::fs::write(checkout.join(FILE), REPAIRED).unwrap();
+        "Outcome: success\nRepaired a resumed candidate onto the moved base."
+    });
+    let repair_claim = owner.claim_of(&repair);
+
+    owner.base_moves("fn work() {\n    moved_again();\n}\n");
+    owner
+        .land(&task)
+        .expect_err("main moved past the repaired candidate as well");
+
+    assert_eq!(owner.claim_phase(&repair_claim), "failed");
+    assert_eq!(owner.pair.owner_status(&task), "blocked");
+    let comments = comments_of(&owner.pair.owner_task(&task));
+    for evidence in [
+        first_claim.as_str(),
+        repair_claim.as_str(),
+        owner.accepted_candidate(&first_claim).as_str(),
+        owner.accepted_candidate(&repair_claim).as_str(),
+        "cannot fast-forward",
+    ] {
+        assert!(
+            comments.contains(evidence),
+            "{evidence} in the blocked task's comments: {comments}"
+        );
+    }
+    let pass = owner.pair.pass(&owner.drain);
+    assert!(pass["error"].is_null(), "{pass}");
+    assert_eq!(
+        owner
+            .pair
+            .follower_jobs
+            .list_job_runs(LOCAL_LEAF_JOB)
+            .unwrap()
+            .len(),
+        2,
+        "a blocked task admits no further repair: {pass}"
+    );
+}
+
+/// An owner pull-request refusal stores its diagnostic on the landing attempt.
+/// The task status note, the repair leaf's stop text and the blocked comment
+/// carry the diagnostic's human reason. The engine's handoff landing records
+/// this same evidence string; its test host does not persist a task, so the
+/// note and comment are observed on the owner's record of that stop.
+fn an_owner_landing_refusal_shows_the_human_reason_not_the_diagnostic() {
+    const FIRST_REASON: &str =
+        "pull request #42 conflicts with its base; the owner does not rebase unvalidated code";
+    const SECOND_REASON: &str =
+        "pull request #42 conflicts with its base again after the one automatic repair";
+    const FIRST_SENTINEL: &str = "first-observation-sentinel";
+    const SECOND_SENTINEL: &str = "second-observation-sentinel";
+
+    let owner = OwnerLocal::new();
+    let first = owner.handed_off_leaf(|checkout, _| {
+        std::fs::write(checkout.join(FILE), FIRST).unwrap();
+        "Outcome: success\nImplemented the first change."
+    });
+    let task = owner.pair.claimed_task(&first);
+    let first_claim = owner.claim_of(&first);
+    let first_evidence = owner_landing_refusal(FIRST_REASON, FIRST_SENTINEL);
+    let first_handoff = owner.stop_with_refusal(&task, &first_evidence);
+
+    assert_eq!(owner.claim_phase(&first_claim), "repair_pending");
+    assert_eq!(owner.pair.owner_status(&task), "in-progress");
+    assert_eq!(
+        attempt_evidence(&owner, &first_handoff).as_deref(),
+        Some(first_evidence.as_str())
+    );
+    let notes = landing_stopped_notes(&owner.pair.owner_task(&task));
+    assert!(
+        notes.iter().any(|note| {
+            note.contains(FIRST_REASON)
+                && note.contains("automatic repair")
+                && !note.contains(FIRST_SENTINEL)
+                && !note.contains("owner_landing_refusal")
+        }),
+        "the status note carries the human reason: {notes:?}"
+    );
+
+    let repair = owner.handed_off_leaf(|checkout, _| {
+        std::fs::write(checkout.join(FILE), REPAIRED).unwrap();
+        "Outcome: success\nRepaired a resumed candidate onto the current base."
+    });
+    let carried = owner.leaf_input(&repair);
+    let carried_stop = carried["claim_repair"]["stop_evidence"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        carried_stop.contains(FIRST_REASON)
+            && !carried_stop.contains(FIRST_SENTINEL)
+            && !carried_stop.contains("owner_landing_refusal"),
+        "the repair leaf sees the human reason: {carried_stop}"
+    );
+
+    let repair_claim = owner.claim_of(&repair);
+    let second_evidence = owner_landing_refusal(SECOND_REASON, SECOND_SENTINEL);
+    let second_handoff = owner.stop_with_refusal(&task, &second_evidence);
+    assert_eq!(owner.claim_phase(&repair_claim), "failed");
+    assert_eq!(owner.pair.owner_status(&task), "blocked");
+    assert_eq!(
+        attempt_evidence(&owner, &second_handoff).as_deref(),
+        Some(second_evidence.as_str())
+    );
+    assert_eq!(
+        attempt_evidence(&owner, &first_handoff).as_deref(),
+        Some(first_evidence.as_str()),
+        "the first attempt keeps the diagnostic after the repair stops"
+    );
+    let notes = landing_stopped_notes(&owner.pair.owner_task(&task));
+    assert!(
+        notes.iter().any(|note| note == SECOND_REASON),
+        "the blocked status note is the human reason: {notes:?}"
+    );
+    assert!(
+        notes.iter().all(|note| {
+            !note.contains(FIRST_SENTINEL)
+                && !note.contains(SECOND_SENTINEL)
+                && !note.contains("owner_landing_refusal")
+        }),
+        "no status note carries the diagnostic: {notes:?}"
+    );
+    let comments = comments_of(&owner.pair.owner_task(&task));
+    for evidence in [
+        first_claim.as_str(),
+        repair_claim.as_str(),
+        FIRST_REASON,
+        SECOND_REASON,
+    ] {
+        assert!(
+            comments.contains(evidence),
+            "{evidence} in the blocked task's comments: {comments}"
+        );
+    }
+    assert!(
+        !comments.contains(FIRST_SENTINEL)
+            && !comments.contains(SECOND_SENTINEL)
+            && !comments.contains("owner_landing_refusal"),
+        "the blocked comment does not carry the diagnostic: {comments}"
+    );
+    let pass = owner.pair.pass(&owner.drain);
+    assert!(pass["error"].is_null(), "{pass}");
+    assert_eq!(
+        owner
+            .pair
+            .follower_jobs
+            .list_job_runs(LOCAL_LEAF_JOB)
+            .unwrap()
+            .len(),
+        2,
+        "a blocked task admits no further repair: {pass}"
+    );
+}
+
+/// [ORB-16890] A handoff whose pull request fails a required check the
+/// candidate caused, once its one automatic repair is spent, does not sit in
+/// review: the owner ends the claim and returns the task to the backlog with
+/// the candidate and the stop. Its next run repairs that candidate, seeing the
+/// failed check's signature, and its own failure of that check returns the
+/// task again until the landing repair budget is spent, when the task blocks
+/// with every counted stop's evidence.
+fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_blocked() {
+    use orbit_engine::HandoffLandingStep;
+    const SIGNATURE: &str = "error[E0425]: cannot find value `delivered` in this scope";
+    let reason = |stop: usize| {
+        format!(
+            "required check `CI / clippy` failed on pull request #42, classified `candidate`: \
+             {SIGNATURE} (stop {stop})"
+        )
+    };
+    let spent = |owner: &OwnerLocal, task: &str| {
+        ReviewGate::handoff_landing_context(
+            &orbit_core::test_support::EngineHost::new(&owner.pair.wire.owner),
+            &owner.dispatched_handoff(task),
+        )
+        .expect("landing context")
+        .automatic_repair_spent
+    };
+    let requeues = |owner: &OwnerLocal, task: &str| {
+        owner.pair.owner_task(task)["history"]
+            .as_array()
+            .expect("task history")
+            .iter()
+            .filter(|event| event["event"] == "landing_repair_requeued")
+            .count()
+    };
+
+    let owner = OwnerLocal::new();
+    let first = owner.handed_off_leaf(|checkout, _| {
+        std::fs::write(checkout.join(FILE), FIRST).unwrap();
+        "Outcome: success\nImplemented the first change."
+    });
+    let task = owner.pair.claimed_task(&first);
+    assert!(!spent(&owner, &task), "the first landing has its repair");
+    owner.stop_with_refusal(&task, &owner_landing_refusal(&reason(1), "first-sentinel"));
+    let repair = owner.handed_off_leaf(|checkout, _| {
+        std::fs::write(checkout.join(FILE), REPAIRED).unwrap();
+        "Outcome: success\nRepaired the candidate's failing check."
+    });
+    assert!(spent(&owner, &task), "the repair claim spent the repair");
+
+    let mut stopped = owner.claim_of(&repair);
+    let mut leaves = 2;
+    for stop in 2..=3 {
+        let kept = owner.accepted_candidate(&stopped);
+        owner.stop_landing(
+            &task,
+            HandoffLandingStep::StopForRequeue,
+            &owner_landing_refusal(&reason(stop), "requeue-sentinel"),
+        );
+        assert_eq!(owner.claim_phase(&stopped), "revoked", "stop {stop}");
+        assert_eq!(
+            owner.pair.owner_status(&task),
+            "backlog",
+            "a spent repair's candidate failure returns the task: stop {stop}"
+        );
+        assert_eq!(requeues(&owner, &task), stop - 1, "stop {stop}");
+
+        let next = owner.handed_off_leaf(|checkout, resumed| {
+            assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
+            assert_eq!(resumed["repair"]["trigger"], "landing", "{resumed}");
+            let output = resumed["repair"]["output"].as_str().unwrap_or("");
+            assert!(
+                output.contains(SIGNATURE) && !output.contains("requeue-sentinel"),
+                "the run sees the failed check and its signature: {output}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(checkout.join(FILE)).unwrap(),
+                REPAIRED,
+                "the run starts from the kept candidate, not afresh"
+            );
+            "Outcome: success\nRepaired the kept candidate's failing check."
+        });
+        leaves += 1;
+        assert_eq!(owner.pair.claimed_task(&next), task, "the same task");
+        let carried = &owner.leaf_input(&next)["resume_candidate"];
+        assert_eq!(carried["head_sha"], kept.as_str(), "{carried}");
+        assert!(
+            carried["landing_stop"]
+                .as_str()
+                .is_some_and(|stop| stop.contains(SIGNATURE)),
+            "the kept candidate carries the stop: {carried}"
+        );
+        assert!(spent(&owner, &task), "a requeued run has spent the repair");
+        stopped = owner.claim_of(&next);
+    }
+
+    owner.stop_landing(
+        &task,
+        HandoffLandingStep::StopForRequeue,
+        &owner_landing_refusal(&reason(4), "budget-sentinel"),
+    );
+    assert_eq!(owner.claim_phase(&stopped), "failed");
+    assert_eq!(owner.pair.owner_status(&task), "blocked");
+    let comments = comments_of(&owner.pair.owner_task(&task));
+    let reasons = [reason(2), reason(3), reason(4)];
+    let blocked_candidate = owner.accepted_candidate(&stopped);
+    for evidence in [stopped.as_str(), blocked_candidate.as_str()]
+        .into_iter()
+        .chain(reasons.iter().map(String::as_str))
+    {
+        assert!(
+            comments.contains(evidence),
+            "{evidence} in the blocked task's comments: {comments}"
+        );
+    }
+    assert!(
+        !comments.contains("sentinel"),
+        "the blocked comment carries no diagnostic: {comments}"
+    );
+    let pass = owner.pair.pass(&owner.drain);
+    assert!(pass["error"].is_null(), "{pass}");
+    assert_eq!(
+        owner
+            .pair
+            .follower_jobs
+            .list_job_runs(LOCAL_LEAF_JOB)
+            .unwrap()
+            .len(),
+        leaves,
+        "a blocked task admits no further run: {pass}"
+    );
+}
+
+/// A repair claim is admitted only where the task could start: a `ui` task's
+/// pending repair waits, named, on a host whose kit is no longer verified and
+/// keeps its claim, and the next pass on a host with a verified kit takes it.
+fn a_ui_repair_waits_for_a_verified_browser_kit() {
+    let mut owner = OwnerLocal::new();
+    let task = owner.pair.tasks[0].clone();
+    orbit_core::adapter::tool_execution::run_tool(
+        &owner.pair.wire.owner,
+        "orbit.task.update",
+        json!({"id": task, "tags": ["ui"], "model": "codex"}),
+    )
+    .expect("tag the task ui");
+    let host = |owner: &mut OwnerLocal, home: &Path| {
+        owner.pair.follower =
+            orbit_core::runtime::with_browser_kit_home(owner.pair.follower.clone(), home);
+    };
+    let verified = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    crate::host_ui_routing::write_kit(verified.path(), true);
+    let unverified = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    crate::host_ui_routing::write_kit(unverified.path(), true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shell = orbit_exec::browser_kit::KitLayout::for_home(unverified.path())
+            .browsers()
+            .join("chromium_headless_shell-1248/chrome-headless-shell");
+        // Root may execute a file with any execute bit.
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let denied_mode = if unsafe { libc::geteuid() } == 0 {
+            0o000
+        } else {
+            0o001
+        };
+        std::fs::set_permissions(shell, std::fs::Permissions::from_mode(denied_mode)).unwrap();
+    }
+    #[cfg(not(unix))]
+    std::fs::remove_file(
+        orbit_exec::browser_kit::KitLayout::for_home(unverified.path()).verification_file(),
+    )
+    .unwrap();
+
+    host(&mut owner, verified.path());
+    let first = owner.handed_off_leaf(|checkout, _| {
+        std::fs::write(checkout.join(FILE), FIRST).unwrap();
+        "Outcome: success\nImplemented the first change."
+    });
+    assert_eq!(owner.pair.claimed_task(&first), task);
+    let first_claim = owner.claim_of(&first);
+    owner.base_moves(MOVED);
+    owner
+        .land(&task)
+        .expect_err("main moved past the candidate");
+    assert_eq!(owner.claim_phase(&first_claim), "repair_pending");
+
+    host(&mut owner, unverified.path());
+    let idle = owner.pair.pass(&owner.drain);
+    assert_eq!(idle["admitted"], 0, "{idle}");
+    assert_eq!(owner.claim_phase(&first_claim), "repair_pending");
+    let receipt = owner
+        .pair
+        .follower_jobs
+        .local_pull_admissions()
+        .unwrap()
+        .into_iter()
+        .rev()
+        .filter(|record| record.phase == LocalPullPhase::Idle)
+        .find_map(|record| record.receipt)
+        .expect("the owner answered idle");
+    assert!(
+        receipt
+            .browser_kit_unavailable
+            .iter()
+            .any(|wait| wait.task_id == task
+                && wait
+                    .reason
+                    .starts_with(&orbit_types::task::browser_kit_wait())),
+        "{receipt:#?}"
+    );
+
+    host(&mut owner, verified.path());
+    let repair = owner.handed_off_leaf(|checkout, resumed| {
+        assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
+        std::fs::write(checkout.join(FILE), REPAIRED).unwrap();
+        "Outcome: success\nRepaired a resumed candidate onto the moved base."
+    });
+    assert_eq!(owner.pair.claimed_task(&repair), task, "the same task");
+    assert_eq!(
+        owner.leaf_input(&repair)["claim_repair"]["repairs_claim_id"],
+        first_claim.as_str()
+    );
+}
+
+/// The owner's route to its own tools, as `federated_membership` gives a
+/// host for its own machine: a local session, so the owner admits under its
+/// trusted local identity.
+fn to_itself(owner: &OrbitRuntime) -> Arc<Wire> {
+    Arc::new(Wire {
+        owner: owner.clone(),
+        caller: OWNER.to_string(),
+        calls: Mutex::default(),
+        lose: Mutex::default(),
+        task_reads: Mutex::default(),
+        task_reads_fail: Mutex::default(),
+        task_reads_remote_error: Mutex::default(),
+        unreachable: Mutex::default(),
+        protocol: Mutex::default(),
+        fingerprint: Mutex::default(),
+        gateless: Mutex::default(),
+        refuse_settle: Mutex::default(),
+        leaf_run_override: Mutex::default(),
+        predates_late_effort: Mutex::default(),
+        late_effort_rpc_refusal: Mutex::default(),
+        observe_handoffs: Mutex::default(),
+        local: Mutex::new(true),
+        prefix_hosts: Mutex::default(),
+        by_id_reads: Mutex::default(),
+        reject_unknown_unmet_criteria: Mutex::default(),
+        before_settle: Mutex::default(),
+        before_pull: Mutex::default(),
+    })
 }
 
 /// The evidence string `stop_pr` records for an owner landing refusal.

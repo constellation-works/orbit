@@ -91,17 +91,6 @@ pub(crate) struct EnvelopeCache {
     entries: Mutex<HashMap<String, CachedEnvelope>>,
 }
 
-struct CachedEnvelope {
-    stamp: EnvelopeStamp,
-    envelope: TaskEnvelopeV2,
-    matched_index: Option<CachedIndexProof>,
-}
-
-struct CachedIndexProof {
-    row: Weak<TaskIndexProofRow>,
-    pending: Option<EnvelopeStampRecord>,
-}
-
 impl EnvelopeCache {
     /// Stamp `path`, or `None` when it cannot be stamped — a bundle a
     /// concurrent writer is publishing or removing, or a metadata call that
@@ -191,6 +180,17 @@ impl EnvelopeCache {
     fn entries(&self) -> MutexGuard<'_, HashMap<String, CachedEnvelope>> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+struct CachedEnvelope {
+    stamp: EnvelopeStamp,
+    envelope: TaskEnvelopeV2,
+    matched_index: Option<CachedIndexProof>,
+}
+
+struct CachedIndexProof {
+    row: Weak<TaskIndexProofRow>,
+    pending: Option<EnvelopeStampRecord>,
 }
 
 /// [`EnvelopeStamp::persisted`] for any store file the same writes replace

@@ -30,53 +30,6 @@ struct Fixture {
     runs: std::cell::Cell<u32>,
 }
 
-fn fixture() -> Fixture {
-    crate::scenarios::require_isolated_mutable_fixture("decision_requested::fixture");
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    std::fs::write(
-        repo.join(".orbit/config.toml"),
-        "[decision_channel]\nenabled = true\n",
-    )
-    .unwrap();
-    let git = |args: &[&str]| {
-        let status = crate::git_test_support::command()
-            .args([
-                "-c",
-                "user.name=Orbit Test",
-                "-c",
-                "user.email=orbit-test@example.com",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .current_dir(&repo)
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
-    git(&["init", "-q", "-b", "main"]);
-    std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
-    git(&["add", "."]);
-    git(&["commit", "-qm", "seed"]);
-    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
-    );
-    Fixture {
-        _root: root,
-        global,
-        repo,
-        runtime,
-        jobs,
-        runs: std::cell::Cell::new(0),
-    }
-}
-
 impl Fixture {
     fn automation_runtime(&self) -> OrbitRuntime {
         orbit_core::runtime::with_automation_machine_identity(
@@ -211,6 +164,53 @@ impl Fixture {
 
     fn members(&self) -> MemberState {
         self.routine_state().members.unwrap()
+    }
+}
+
+fn fixture() -> Fixture {
+    crate::scenarios::require_isolated_mutable_fixture("decision_requested::fixture");
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    std::fs::write(
+        repo.join(".orbit/config.toml"),
+        "[decision_channel]\nenabled = true\n",
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let status = crate::git_test_support::command()
+            .args([
+                "-c",
+                "user.name=Orbit Test",
+                "-c",
+                "user.email=orbit-test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "seed"]);
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        runtime.sqlite_store().unwrap(),
+        runtime.workspace_id().unwrap(),
+    );
+    Fixture {
+        _root: root,
+        global,
+        repo,
+        runtime,
+        jobs,
+        runs: std::cell::Cell::new(0),
     }
 }
 

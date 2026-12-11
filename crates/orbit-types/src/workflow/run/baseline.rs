@@ -118,6 +118,61 @@ pub struct BaselineRedHold {
     pub failures: BaselineRedFailures,
 }
 
+impl BaselineRedHold {
+    /// `detail` prefixed with the marker and this hold, the form both the
+    /// step failure and the hold note use.
+    #[must_use]
+    pub fn text(&self, detail: &str) -> String {
+        let hold = serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string());
+        format!("{BASELINE_RED_MARKER} {hold} {}", detail.trim())
+    }
+
+    /// `; failing: ...` naming the hold's failures, or nothing for a hold
+    /// that records none, to end a sentence about the hold.
+    #[must_use]
+    pub fn failures_clause(&self) -> String {
+        self.failures
+            .describe()
+            .map(|described| format!("; {described}"))
+            .unwrap_or_default()
+    }
+
+    /// The hold a [`BASELINE_RED_HOLD_EVENT`] history entry records: its
+    /// decision, or for an entry written before typed decisions, its note.
+    /// Any other entry records none, even when its note quotes a step
+    /// failure's hold text.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        match &entry.decision {
+            Some(TaskDecision::BaselineRedHold(hold)) => Some(hold.clone()),
+            Some(_) => None,
+            None if entry.event == BASELINE_RED_HOLD_EVENT => {
+                Self::from_text(entry.note.as_deref()?)
+            }
+            None => None,
+        }
+        .filter(Self::valid)
+    }
+
+    /// Whether the hold names the base commit and command it holds for.
+    fn valid(&self) -> bool {
+        !self.base_sha.trim().is_empty() && !self.command.trim().is_empty()
+    }
+
+    /// The hold a step failure message carries, if any. History entries are
+    /// read with [`Self::from_entry`].
+    #[must_use]
+    pub fn from_text(text: &str) -> Option<Self> {
+        let text = failure_classification_text(text);
+        let (_, rest) = text.split_once(BASELINE_RED_MARKER)?;
+        serde_json::Deserializer::from_str(rest.trim_start())
+            .into_iter::<Self>()
+            .next()?
+            .ok()
+            .filter(Self::valid)
+    }
+}
+
 /// What a red base run named as failing, bounded so the persisted hold stays
 /// small [ORB-15374].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,61 +304,6 @@ impl BaselineRedFailures {
                     .join(" / ")
             )
         })
-    }
-}
-
-impl BaselineRedHold {
-    /// `detail` prefixed with the marker and this hold, the form both the
-    /// step failure and the hold note use.
-    #[must_use]
-    pub fn text(&self, detail: &str) -> String {
-        let hold = serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string());
-        format!("{BASELINE_RED_MARKER} {hold} {}", detail.trim())
-    }
-
-    /// `; failing: ...` naming the hold's failures, or nothing for a hold
-    /// that records none, to end a sentence about the hold.
-    #[must_use]
-    pub fn failures_clause(&self) -> String {
-        self.failures
-            .describe()
-            .map(|described| format!("; {described}"))
-            .unwrap_or_default()
-    }
-
-    /// The hold a [`BASELINE_RED_HOLD_EVENT`] history entry records: its
-    /// decision, or for an entry written before typed decisions, its note.
-    /// Any other entry records none, even when its note quotes a step
-    /// failure's hold text.
-    #[must_use]
-    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
-        match &entry.decision {
-            Some(TaskDecision::BaselineRedHold(hold)) => Some(hold.clone()),
-            Some(_) => None,
-            None if entry.event == BASELINE_RED_HOLD_EVENT => {
-                Self::from_text(entry.note.as_deref()?)
-            }
-            None => None,
-        }
-        .filter(Self::valid)
-    }
-
-    /// Whether the hold names the base commit and command it holds for.
-    fn valid(&self) -> bool {
-        !self.base_sha.trim().is_empty() && !self.command.trim().is_empty()
-    }
-
-    /// The hold a step failure message carries, if any. History entries are
-    /// read with [`Self::from_entry`].
-    #[must_use]
-    pub fn from_text(text: &str) -> Option<Self> {
-        let text = failure_classification_text(text);
-        let (_, rest) = text.split_once(BASELINE_RED_MARKER)?;
-        serde_json::Deserializer::from_str(rest.trim_start())
-            .into_iter::<Self>()
-            .next()?
-            .ok()
-            .filter(Self::valid)
     }
 }
 

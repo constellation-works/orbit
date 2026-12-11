@@ -121,120 +121,6 @@ impl SshDestinationProbe {
     }
 }
 
-impl DestinationProbe for SshDestinationProbe {
-    /// The implicit local destination has no SSH target, so this probe cannot
-    /// open it: the attention fan-out leaves it out by this answer [ORB-28043].
-    fn serves_local(&self) -> bool {
-        false
-    }
-
-    fn open_internal_drain_route(
-        &self,
-        destination: &Destination,
-    ) -> Result<Box<dyn RoutedSession>, OrbitError> {
-        let shape = SessionShape {
-            binding: None,
-            authority: McpSessionAuthority::Agent,
-            internal: true,
-            host_call: false,
-            origin_session_id: None,
-            origin_client_name: None,
-            self_reported_actor: None,
-            agent_session: None,
-            write_surface: None,
-            write_caller: None,
-        };
-        let session = match self.internal_drain_deadline {
-            Some(deadline) => {
-                let session = self.start_shaped_session(destination, shape, Some(deadline))?;
-                SshRoutedSession::new(session, self.delivery_timeout)
-            }
-            None => self.open_pooled_route(destination, shape)?,
-        };
-        Ok(Box::new(session))
-    }
-
-    fn open_worker_route(
-        &self,
-        destination: &Destination,
-        context: &ToolSessionContext,
-    ) -> Result<Box<dyn RoutedSession>, OrbitError> {
-        let binding = context.worker_invocation.as_ref();
-        let write_surface = Some(
-            context
-                .write_surface
-                .unwrap_or(orbit_types::task::TaskWriteSurface::Mcp),
-        );
-        let write_caller = context
-            .write_caller
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
-        Ok(Box::new(self.open_pooled_route(
-            destination,
-            SessionShape {
-                binding,
-                authority: self.session_authority(binding),
-                internal: false,
-                host_call: context.worker_host_call,
-                origin_session_id: context.origin_session_id.as_deref(),
-                origin_client_name: context.mcp_client_name.as_deref(),
-                self_reported_actor: context.self_reported_actor.as_deref(),
-                agent_session: Some(&context.agent_session),
-                write_surface,
-                write_caller,
-            },
-        )?))
-    }
-
-    fn probe(&self, destination: &Destination) -> Result<DestinationSnapshot, OrbitError> {
-        let mut session = self.start_session(destination)?;
-        session.discover_workspaces(json!({}))
-    }
-
-    fn probe_with_crews(
-        &self,
-        destination: &Destination,
-    ) -> Result<DestinationSnapshot, OrbitError> {
-        let mut session = self.start_session(destination)?;
-        session.discover_workspaces(crews_arguments())
-    }
-
-    fn open_route(&self, destination: &Destination) -> Result<Box<dyn RoutedSession>, OrbitError> {
-        Ok(Box::new(self.open_pooled_route(
-            destination,
-            SessionShape {
-                binding: None,
-                authority: self.authority,
-                internal: false,
-                host_call: false,
-                origin_session_id: None,
-                origin_client_name: None,
-                self_reported_actor: None,
-                agent_session: None,
-                write_surface: Some(orbit_types::task::TaskWriteSurface::Mcp),
-                write_caller: None,
-            },
-        )?))
-    }
-}
-
-/// What a session asks of its destination: the argv flags `ssh` passes and
-/// the worker binding and caller provenance its handshake sends.
-#[derive(Clone, Copy)]
-struct SessionShape<'a> {
-    binding: Option<&'a orbit_types::tool::WorkerInvocation>,
-    authority: McpSessionAuthority,
-    internal: bool,
-    host_call: bool,
-    origin_session_id: Option<&'a str>,
-    origin_client_name: Option<&'a str>,
-    self_reported_actor: Option<&'a str>,
-    agent_session: Option<&'a orbit_types::tool::AgentSessionMetadata>,
-    write_surface: Option<orbit_types::task::TaskWriteSurface>,
-    write_caller: Option<&'a str>,
-}
-
 impl SshDestinationProbe {
     /// A listing's session: always fresh, never pooled. Parked routed
     /// sessions for the destination close first, so the listing's fresh
@@ -391,6 +277,120 @@ impl SshDestinationProbe {
         Ok(SshRoutedSession::new(session, self.delivery_timeout)
             .returning_to(self.pool.clone(), key))
     }
+}
+
+impl DestinationProbe for SshDestinationProbe {
+    /// The implicit local destination has no SSH target, so this probe cannot
+    /// open it: the attention fan-out leaves it out by this answer [ORB-28043].
+    fn serves_local(&self) -> bool {
+        false
+    }
+
+    fn open_internal_drain_route(
+        &self,
+        destination: &Destination,
+    ) -> Result<Box<dyn RoutedSession>, OrbitError> {
+        let shape = SessionShape {
+            binding: None,
+            authority: McpSessionAuthority::Agent,
+            internal: true,
+            host_call: false,
+            origin_session_id: None,
+            origin_client_name: None,
+            self_reported_actor: None,
+            agent_session: None,
+            write_surface: None,
+            write_caller: None,
+        };
+        let session = match self.internal_drain_deadline {
+            Some(deadline) => {
+                let session = self.start_shaped_session(destination, shape, Some(deadline))?;
+                SshRoutedSession::new(session, self.delivery_timeout)
+            }
+            None => self.open_pooled_route(destination, shape)?,
+        };
+        Ok(Box::new(session))
+    }
+
+    fn open_worker_route(
+        &self,
+        destination: &Destination,
+        context: &ToolSessionContext,
+    ) -> Result<Box<dyn RoutedSession>, OrbitError> {
+        let binding = context.worker_invocation.as_ref();
+        let write_surface = Some(
+            context
+                .write_surface
+                .unwrap_or(orbit_types::task::TaskWriteSurface::Mcp),
+        );
+        let write_caller = context
+            .write_caller
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        Ok(Box::new(self.open_pooled_route(
+            destination,
+            SessionShape {
+                binding,
+                authority: self.session_authority(binding),
+                internal: false,
+                host_call: context.worker_host_call,
+                origin_session_id: context.origin_session_id.as_deref(),
+                origin_client_name: context.mcp_client_name.as_deref(),
+                self_reported_actor: context.self_reported_actor.as_deref(),
+                agent_session: Some(&context.agent_session),
+                write_surface,
+                write_caller,
+            },
+        )?))
+    }
+
+    fn probe(&self, destination: &Destination) -> Result<DestinationSnapshot, OrbitError> {
+        let mut session = self.start_session(destination)?;
+        session.discover_workspaces(json!({}))
+    }
+
+    fn probe_with_crews(
+        &self,
+        destination: &Destination,
+    ) -> Result<DestinationSnapshot, OrbitError> {
+        let mut session = self.start_session(destination)?;
+        session.discover_workspaces(crews_arguments())
+    }
+
+    fn open_route(&self, destination: &Destination) -> Result<Box<dyn RoutedSession>, OrbitError> {
+        Ok(Box::new(self.open_pooled_route(
+            destination,
+            SessionShape {
+                binding: None,
+                authority: self.authority,
+                internal: false,
+                host_call: false,
+                origin_session_id: None,
+                origin_client_name: None,
+                self_reported_actor: None,
+                agent_session: None,
+                write_surface: Some(orbit_types::task::TaskWriteSurface::Mcp),
+                write_caller: None,
+            },
+        )?))
+    }
+}
+
+/// What a session asks of its destination: the argv flags `ssh` passes and
+/// the worker binding and caller provenance its handshake sends.
+#[derive(Clone, Copy)]
+struct SessionShape<'a> {
+    binding: Option<&'a orbit_types::tool::WorkerInvocation>,
+    authority: McpSessionAuthority,
+    internal: bool,
+    host_call: bool,
+    origin_session_id: Option<&'a str>,
+    origin_client_name: Option<&'a str>,
+    self_reported_actor: Option<&'a str>,
+    agent_session: Option<&'a orbit_types::tool::AgentSessionMetadata>,
+    write_surface: Option<orbit_types::task::TaskWriteSurface>,
+    write_caller: Option<&'a str>,
 }
 
 /// Production routed session: one SSH child carrying one call's requests.

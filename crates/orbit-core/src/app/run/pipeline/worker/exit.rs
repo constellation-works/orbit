@@ -54,15 +54,6 @@ mod sender_capture {
         len: usize,
     }
 
-    impl Default for Line {
-        fn default() -> Self {
-            Self {
-                bytes: [0; 192],
-                len: 0,
-            }
-        }
-    }
-
     impl Line {
         fn push(&mut self, bytes: &[u8]) {
             let room = self.bytes.len() - self.len;
@@ -87,6 +78,15 @@ mod sender_capture {
 
         fn bytes(&self) -> &[u8] {
             &self.bytes[..self.len]
+        }
+    }
+
+    impl Default for Line {
+        fn default() -> Self {
+            Self {
+                bytes: [0; 192],
+                len: 0,
+            }
         }
     }
 

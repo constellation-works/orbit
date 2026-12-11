@@ -264,6 +264,75 @@ pub struct AgentLoopSpec {
     pub crew_vision_disabled: bool,
 }
 
+impl AgentLoopSpec {
+    /// Shared test constructor: neutral defaults with the given instruction,
+    /// provider and wall-clock timeout. Fixtures override fields with
+    /// struct-update syntax (`..AgentLoopSpec::for_provider(..)`).
+    pub fn for_provider(
+        instruction: impl Into<String>,
+        provider: Provider,
+        wall_clock_timeout_seconds: u64,
+    ) -> Self {
+        Self {
+            instruction: instruction.into(),
+            max_iterations: 1,
+            provider,
+            wall_clock_timeout_seconds,
+            ..Self::default()
+        }
+    }
+
+    /// The instruction bytes for one envelope. With steering disabled, or
+    /// with no `steering_instruction` declared, this is exactly
+    /// `instruction`; with steering enabled and a declared paragraph, it is
+    /// `instruction`, a blank line, then that paragraph.
+    pub fn envelope_instruction(
+        &self,
+        mid_run_steering_enabled: bool,
+    ) -> std::borrow::Cow<'_, str> {
+        match (&self.steering_instruction, mid_run_steering_enabled) {
+            (Some(extra), true) if !extra.trim().is_empty() => {
+                std::borrow::Cow::Owned(format!("{}\n\n{}", self.instruction, extra))
+            }
+            _ => std::borrow::Cow::Borrowed(&self.instruction),
+        }
+    }
+}
+
+impl Default for AgentLoopSpec {
+    fn default() -> Self {
+        Self {
+            instruction: String::new(),
+            steering_instruction: None,
+            steering_guidance: false,
+            fleet_notices: FleetNoticeGuidance::None,
+            notice_instruction: None,
+            notice_posting_instruction: None,
+            provider_denial_guidance: false,
+            tools: Vec::new(),
+            tool_disallow_list: None,
+            on_denial: OnDenial::Terminate,
+            model: None,
+            reasoning_effort: None,
+            max_iterations: default_max_iterations(),
+            backend: None,
+            provider: Provider::default(),
+            wall_clock_timeout_seconds: default_cli_wall_clock_timeout_seconds(),
+            require_response_envelope: false,
+            require_completion_envelope: default_require_completion_envelope(),
+            incomplete_continuation: None,
+            response_correction: None,
+            proc_allowed_programs: None,
+            proc_disallowed_programs: None,
+            trusted_host_execution: false,
+            crew_env: Vec::new(),
+            crew_name: None,
+            crew_account: None,
+            crew_vision_disabled: false,
+        }
+    }
+}
+
 /// Bounds on [`AgentLoopSpec::incomplete_continuation`] [ORB-21837].
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -343,47 +412,6 @@ pub enum Provider {
     Opencode,
     Muse,
 }
-
-/// One accepted non-canonical spelling for a [`Provider`]. Alias normalization
-/// is table-driven so the accepted surface stays declarative and testable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProviderAlias {
-    /// The accepted alternate spelling (already lower-cased / trimmed form).
-    pub alias: &'static str,
-    /// The canonical provider the alias resolves to.
-    pub canonical: Provider,
-    /// Whether the alias is deprecated. Callers may warn on a deprecated alias;
-    /// resolution still succeeds so persisted identities are never broken.
-    pub deprecated: bool,
-}
-
-/// Error returned when a provider identifier cannot be resolved to a canonical
-/// [`Provider`]. Carries the offending raw string so callers can build stable,
-/// non-silent diagnostics instead of falling back to a default runtime.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderParseError {
-    /// The raw input (as received, before normalization) that failed to parse.
-    pub raw: String,
-}
-
-impl fmt::Display for ProviderParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(retired) = retired_provider_id(&self.raw) {
-            return write!(
-                f,
-                "provider '{retired}' is retired and no longer supported; {RETIRED_PROVIDER_MIGRATION}"
-            );
-        }
-        write!(
-            f,
-            "unknown provider '{}'; expected one of {}",
-            self.raw,
-            Provider::CANONICAL_LIST
-        )
-    }
-}
-
-impl std::error::Error for ProviderParseError {}
 
 impl Provider {
     /// Every canonical provider, in declaration order. Adding a variant here is
@@ -534,6 +562,22 @@ impl Provider {
     }
 }
 
+impl Provider {
+    /// Providers this entry point can execute (contract §5 capability set). The
+    /// canonical four are executable everywhere; `ollama` / `openai_compat` are
+    /// known but unsupported at every CLI entry point — the identity resolves,
+    /// only execution capability is missing.
+    pub fn capabilities() -> &'static [Provider] {
+        const CANONICAL: [Provider; 4] = [
+            Provider::Claude,
+            Provider::Codex,
+            Provider::Gemini,
+            Provider::Grok,
+        ];
+        &CANONICAL
+    }
+}
+
 impl fmt::Display for Provider {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -547,6 +591,47 @@ impl FromStr for Provider {
         Provider::parse(value)
     }
 }
+
+/// One accepted non-canonical spelling for a [`Provider`]. Alias normalization
+/// is table-driven so the accepted surface stays declarative and testable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderAlias {
+    /// The accepted alternate spelling (already lower-cased / trimmed form).
+    pub alias: &'static str,
+    /// The canonical provider the alias resolves to.
+    pub canonical: Provider,
+    /// Whether the alias is deprecated. Callers may warn on a deprecated alias;
+    /// resolution still succeeds so persisted identities are never broken.
+    pub deprecated: bool,
+}
+
+/// Error returned when a provider identifier cannot be resolved to a canonical
+/// [`Provider`]. Carries the offending raw string so callers can build stable,
+/// non-silent diagnostics instead of falling back to a default runtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderParseError {
+    /// The raw input (as received, before normalization) that failed to parse.
+    pub raw: String,
+}
+
+impl fmt::Display for ProviderParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(retired) = retired_provider_id(&self.raw) {
+            return write!(
+                f,
+                "provider '{retired}' is retired and no longer supported; {RETIRED_PROVIDER_MIGRATION}"
+            );
+        }
+        write!(
+            f,
+            "unknown provider '{}'; expected one of {}",
+            self.raw,
+            Provider::CANONICAL_LIST
+        )
+    }
+}
+
+impl std::error::Error for ProviderParseError {}
 
 /// A resolved provider identity plus any observable deprecation signal emitted
 /// while normalizing a legacy alias (contract §2). Returned by
@@ -582,22 +667,6 @@ pub enum ProviderSource {
     SystemDefault,
 }
 
-impl Provider {
-    /// Providers this entry point can execute (contract §5 capability set). The
-    /// canonical four are executable everywhere; `ollama` / `openai_compat` are
-    /// known but unsupported at every CLI entry point — the identity resolves,
-    /// only execution capability is missing.
-    pub fn capabilities() -> &'static [Provider] {
-        const CANONICAL: [Provider; 4] = [
-            Provider::Claude,
-            Provider::Codex,
-            Provider::Gemini,
-            Provider::Grok,
-        ];
-        &CANONICAL
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DeterministicSpec {
     /// Registered deterministic action name. The dispatcher resolves this
@@ -616,75 +685,6 @@ pub enum OnDenial {
     Terminate,
     /// Continue the loop with the structured tool-result error.
     Continue,
-}
-
-impl Default for AgentLoopSpec {
-    fn default() -> Self {
-        Self {
-            instruction: String::new(),
-            steering_instruction: None,
-            steering_guidance: false,
-            fleet_notices: FleetNoticeGuidance::None,
-            notice_instruction: None,
-            notice_posting_instruction: None,
-            provider_denial_guidance: false,
-            tools: Vec::new(),
-            tool_disallow_list: None,
-            on_denial: OnDenial::Terminate,
-            model: None,
-            reasoning_effort: None,
-            max_iterations: default_max_iterations(),
-            backend: None,
-            provider: Provider::default(),
-            wall_clock_timeout_seconds: default_cli_wall_clock_timeout_seconds(),
-            require_response_envelope: false,
-            require_completion_envelope: default_require_completion_envelope(),
-            incomplete_continuation: None,
-            response_correction: None,
-            proc_allowed_programs: None,
-            proc_disallowed_programs: None,
-            trusted_host_execution: false,
-            crew_env: Vec::new(),
-            crew_name: None,
-            crew_account: None,
-            crew_vision_disabled: false,
-        }
-    }
-}
-
-impl AgentLoopSpec {
-    /// Shared test constructor: neutral defaults with the given instruction,
-    /// provider and wall-clock timeout. Fixtures override fields with
-    /// struct-update syntax (`..AgentLoopSpec::for_provider(..)`).
-    pub fn for_provider(
-        instruction: impl Into<String>,
-        provider: Provider,
-        wall_clock_timeout_seconds: u64,
-    ) -> Self {
-        Self {
-            instruction: instruction.into(),
-            max_iterations: 1,
-            provider,
-            wall_clock_timeout_seconds,
-            ..Self::default()
-        }
-    }
-
-    /// The instruction bytes for one envelope. With steering disabled, or
-    /// with no `steering_instruction` declared, this is exactly
-    /// `instruction`; with steering enabled and a declared paragraph, it is
-    /// `instruction`, a blank line, then that paragraph.
-    pub fn envelope_instruction(
-        &self,
-        mid_run_steering_enabled: bool,
-    ) -> std::borrow::Cow<'_, str> {
-        match (&self.steering_instruction, mid_run_steering_enabled) {
-            (Some(extra), true) if !extra.trim().is_empty() => {
-                std::borrow::Cow::Owned(format!("{}\n\n{}", self.instruction, extra))
-            }
-            _ => std::borrow::Cow::Borrowed(&self.instruction),
-        }
-    }
 }
 
 /// An activity's opt-in to the built-in fleet-notice instructions,

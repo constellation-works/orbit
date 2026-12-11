@@ -20,12 +20,6 @@ const SESSION_CEILING: usize = 64;
 
 struct NoTools;
 
-/// Records whether a tool call was dispatched. The refusal test admits a uid
-/// other than this process, so the flag must stay clear.
-struct RecordingHost {
-    called: Arc<AtomicBool>,
-}
-
 impl McpHost for NoTools {
     fn list_mcp_tool_definitions(&self) -> Result<Vec<McpToolDefinition>, OrbitError> {
         Ok(Vec::new())
@@ -39,6 +33,12 @@ impl McpHost for NoTools {
     ) -> Result<Value, OrbitError> {
         Err(OrbitError::InvalidInput(format!("no tool {name}")))
     }
+}
+
+/// Records whether a tool call was dispatched. The refusal test admits a uid
+/// other than this process, so the flag must stay clear.
+struct RecordingHost {
+    called: Arc<AtomicBool>,
 }
 
 impl McpHost for RecordingHost {

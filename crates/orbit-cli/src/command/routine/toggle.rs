@@ -24,16 +24,16 @@ pub struct RoutineEnableArgs {
     pub name: String,
 }
 
-#[derive(Args)]
-pub struct RoutineDisableArgs {
-    /// Routine name, as shown by `orbit routine list`.
-    pub name: String,
-}
-
 impl RoutineEnableArgs {
     pub fn execute_without_runtime(self, global_root: &Path, core: Option<&Core>) -> CommandOut {
         set_enabled(global_root, core, self.name, true)
     }
+}
+
+#[derive(Args)]
+pub struct RoutineDisableArgs {
+    /// Routine name, as shown by `orbit routine list`.
+    pub name: String,
 }
 
 impl RoutineDisableArgs {

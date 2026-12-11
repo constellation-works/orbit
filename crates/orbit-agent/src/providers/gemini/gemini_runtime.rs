@@ -16,8 +16,6 @@ pub(crate) struct GeminiRuntime {
     required_env_vars: &'static [&'static str],
 }
 
-pub(crate) struct GeminiFactory;
-
 impl GeminiRuntime {
     pub(crate) fn new(
         command: String,
@@ -31,6 +29,23 @@ impl GeminiRuntime {
         }
     }
 }
+
+impl AgentRuntime for GeminiRuntime {
+    fn invoke(&self, req: AgentRequest) -> Result<AgentInvocationSpec, OrbitError> {
+        Ok(crate::providers::build_invocation_spec(
+            self.required_env_vars,
+            self.command.clone(),
+            self.cli.args(),
+            self.cli.stdin(&req.envelope_json),
+        ))
+    }
+
+    fn model_name(&self) -> Option<&str> {
+        self.cli.model_name()
+    }
+}
+
+pub(crate) struct GeminiFactory;
 
 impl AgentRuntimeFactory for GeminiFactory {
     fn key(&self) -> &'static str {
@@ -60,20 +75,5 @@ impl AgentRuntimeFactory for GeminiFactory {
                 cfg.provider_key
             ))),
         }
-    }
-}
-
-impl AgentRuntime for GeminiRuntime {
-    fn invoke(&self, req: AgentRequest) -> Result<AgentInvocationSpec, OrbitError> {
-        Ok(crate::providers::build_invocation_spec(
-            self.required_env_vars,
-            self.command.clone(),
-            self.cli.args(),
-            self.cli.stdin(&req.envelope_json),
-        ))
-    }
-
-    fn model_name(&self) -> Option<&str> {
-        self.cli.model_name()
     }
 }

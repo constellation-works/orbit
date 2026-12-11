@@ -28,15 +28,6 @@ pub(in crate::app::review::gate) enum Delivery {
     },
 }
 
-/// A before-landing PR that merged outside Orbit while its review ran.
-pub(in crate::app::review::gate) struct ExternalMerge {
-    /// The commit the PR merged as.
-    pub(in crate::app::review::gate) merge_commit: String,
-    /// The review worktree, where a reviewer commit that never reached the
-    /// merged branch is still findable.
-    pub(in crate::app::review::gate) worktree: String,
-}
-
 impl Delivery {
     /// The delivery a before-landing settlement comment on `task` describes:
     /// the PR the task carries and the status the store holds now.
@@ -54,6 +45,15 @@ impl Delivery {
     fn pull_request(pr_number: Option<&str>) -> String {
         pr_number.map_or_else(|| "the PR".to_string(), |number| format!("PR #{number}"))
     }
+}
+
+/// A before-landing PR that merged outside Orbit while its review ran.
+pub(in crate::app::review::gate) struct ExternalMerge {
+    /// The commit the PR merged as.
+    pub(in crate::app::review::gate) merge_commit: String,
+    /// The review worktree, where a reviewer commit that never reached the
+    /// merged branch is still findable.
+    pub(in crate::app::review::gate) worktree: String,
 }
 
 /// The part of a settlement comment that names the attempt and its verdict.

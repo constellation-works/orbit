@@ -28,16 +28,6 @@ pub enum ServerLaunch<'a> {
     Federated { operator: bool },
 }
 
-impl Default for ServerLaunch<'_> {
-    fn default() -> Self {
-        Self::Local {
-            operator: false,
-            workspace: None,
-            orbit_root: None,
-        }
-    }
-}
-
 impl<'a> ServerLaunch<'a> {
     pub const fn local(operator: bool, workspace: Option<&'a str>) -> Self {
         Self::Local {
@@ -76,6 +66,16 @@ impl<'a> ServerLaunch<'a> {
         match self {
             Self::Local { orbit_root, .. } => orbit_root,
             Self::Federated { .. } => None,
+        }
+    }
+}
+
+impl Default for ServerLaunch<'_> {
+    fn default() -> Self {
+        Self::Local {
+            operator: false,
+            workspace: None,
+            orbit_root: None,
         }
     }
 }

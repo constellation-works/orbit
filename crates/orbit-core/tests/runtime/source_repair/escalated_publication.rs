@@ -25,6 +25,22 @@ use super::*;
 #[derive(Clone)]
 pub(super) struct ChecksForge(Arc<Mutex<PullRequestBlockers>>);
 
+impl ChecksForge {
+    pub(super) fn set(&self, head_sha: &str, failed: &[&str], pending: &[&str], passed: &[&str]) {
+        let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        let mut blockers = self.0.lock().unwrap();
+        blockers.head_sha = head_sha.into();
+        blockers.failed_required_checks = names(failed);
+        blockers.pending_required_checks = names(pending);
+        blockers.passed_required_checks = names(passed);
+    }
+
+    /// Report the pull request as conflicting (or not) with its base.
+    pub(super) fn set_conflicting(&self, conflicting: bool) {
+        self.0.lock().unwrap().conflicting = conflicting;
+    }
+}
+
 impl TaskPrForge for ChecksForge {
     fn open_pull_requests(
         &self,
@@ -53,22 +69,6 @@ impl TaskPrForge for ChecksForge {
         _: &str,
     ) -> Result<(), orbit_common::OrbitError> {
         Ok(())
-    }
-}
-
-impl ChecksForge {
-    pub(super) fn set(&self, head_sha: &str, failed: &[&str], pending: &[&str], passed: &[&str]) {
-        let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
-        let mut blockers = self.0.lock().unwrap();
-        blockers.head_sha = head_sha.into();
-        blockers.failed_required_checks = names(failed);
-        blockers.pending_required_checks = names(pending);
-        blockers.passed_required_checks = names(passed);
-    }
-
-    /// Report the pull request as conflicting (or not) with its base.
-    pub(super) fn set_conflicting(&self, conflicting: bool) {
-        self.0.lock().unwrap().conflicting = conflicting;
     }
 }
 

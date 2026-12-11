@@ -42,32 +42,6 @@ pub(super) struct DiagnosticCollector {
     in_command_display: bool,
 }
 
-#[derive(Default)]
-struct Command {
-    full: Option<String>,
-    display: Option<String>,
-    display_complete: bool,
-    regions: String,
-    total_bytes: usize,
-    retained_bytes: usize,
-    assertion_omitted_bytes: usize,
-    reported_gap_bytes: usize,
-    anchors: usize,
-    context_left: usize,
-    regions_overflow: bool,
-    columns: Option<String>,
-    conflicting_columns: bool,
-    /// Captured output of a failing test is open. Keep it until the block
-    /// ends, rather than for [`CONTEXT_LINES`] only.
-    block_open: bool,
-    /// The open block was cut so the selection stays inside the region budget.
-    block_cut: bool,
-    seen_test_failure: bool,
-    in_captured_section: bool,
-    /// Source bytes dropped from a cut block and not yet named by a marker.
-    cut_unreported: usize,
-}
-
 impl DiagnosticCollector {
     pub(super) fn push(&mut self, chunk: &[u8]) {
         self.scanned = self.scanned.saturating_add(chunk.len());
@@ -219,6 +193,32 @@ impl DiagnosticCollector {
         });
         (None, Some(regions), display)
     }
+}
+
+#[derive(Default)]
+struct Command {
+    full: Option<String>,
+    display: Option<String>,
+    display_complete: bool,
+    regions: String,
+    total_bytes: usize,
+    retained_bytes: usize,
+    assertion_omitted_bytes: usize,
+    reported_gap_bytes: usize,
+    anchors: usize,
+    context_left: usize,
+    regions_overflow: bool,
+    columns: Option<String>,
+    conflicting_columns: bool,
+    /// Captured output of a failing test is open. Keep it until the block
+    /// ends, rather than for [`CONTEXT_LINES`] only.
+    block_open: bool,
+    /// The open block was cut so the selection stays inside the region budget.
+    block_cut: bool,
+    seen_test_failure: bool,
+    in_captured_section: bool,
+    /// Source bytes dropped from a cut block and not yet named by a marker.
+    cut_unreported: usize,
 }
 
 impl Command {

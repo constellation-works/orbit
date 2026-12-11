@@ -62,12 +62,6 @@ pub(in crate::executor::automation::vcs) struct CiLogSourceJob {
     wire: Value,
 }
 
-impl Serialize for CiLogSourceJob {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.wire.serialize(serializer)
-    }
-}
-
 impl CiLogSourceJob {
     fn decode(wire: Value) -> Self {
         let field = |key: &str| wire.get(key).cloned();
@@ -80,6 +74,12 @@ impl CiLogSourceJob {
             }),
             wire,
         }
+    }
+}
+
+impl Serialize for CiLogSourceJob {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.wire.serialize(serializer)
     }
 }
 

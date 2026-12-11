@@ -33,20 +33,6 @@ pub struct RoutineBreakerArgs {
     pub command: RoutineBreakerSubcommand,
 }
 
-#[derive(Subcommand)]
-pub enum RoutineBreakerSubcommand {
-    /// Close a tripped routine's breaker now so the scheduler fires it as usual
-    Reset(RoutineBreakerTarget),
-    /// Let the scheduler fire a tripped routine once on its next tick
-    Bypass(RoutineBreakerTarget),
-}
-
-#[derive(Args)]
-pub struct RoutineBreakerTarget {
-    /// Routine name.
-    pub name: String,
-}
-
 impl RoutineBreakerArgs {
     /// `reset` or `bypass`, for the audit row.
     pub fn action(&self) -> &'static str {
@@ -109,4 +95,18 @@ impl RoutineBreakerArgs {
         )
         .into())
     }
+}
+
+#[derive(Subcommand)]
+pub enum RoutineBreakerSubcommand {
+    /// Close a tripped routine's breaker now so the scheduler fires it as usual
+    Reset(RoutineBreakerTarget),
+    /// Let the scheduler fire a tripped routine once on its next tick
+    Bypass(RoutineBreakerTarget),
+}
+
+#[derive(Args)]
+pub struct RoutineBreakerTarget {
+    /// Routine name.
+    pub name: String,
 }

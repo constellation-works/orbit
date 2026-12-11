@@ -391,12 +391,6 @@ pub struct McpToolsetSelection {
     run_bound_tools: BTreeSet<String>,
 }
 
-impl Default for McpToolsetSelection {
-    fn default() -> Self {
-        Self::default_only()
-    }
-}
-
 impl McpToolsetSelection {
     /// The surface with no role: core and the default tier.
     pub fn default_only() -> Self {
@@ -596,5 +590,11 @@ impl McpToolsetSelection {
             (true, None) => Some("default".to_string()),
             (true, Some(_)) => None,
         }
+    }
+}
+
+impl Default for McpToolsetSelection {
+    fn default() -> Self {
+        Self::default_only()
     }
 }

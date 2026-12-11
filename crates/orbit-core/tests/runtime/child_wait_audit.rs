@@ -55,14 +55,6 @@ thread_local! {
     };
 }
 
-fn prepared_poll_wait(duration: Duration) {
-    let ready = CHILD_PREPARED.with(|slot| slot.borrow_mut().take());
-    if let Some(ready) = ready {
-        ready.recv_timeout(Duration::from_secs(30)).unwrap();
-    }
-    std::thread::sleep(duration.min(Duration::from_millis(10)));
-}
-
 struct Fixture {
     global: PathBuf,
     repo: PathBuf,
@@ -84,23 +76,6 @@ struct Fixture {
     // host-resource sampler (see `Fixture::new`), so no owner is left
     // that can recreate a path inside the tree while `TempDir` removes it.
     root: TempDir,
-}
-
-#[cfg(unix)]
-struct Substitute {
-    run: String,
-    pid: u32,
-    process: orbit_common::process::signal::BoundProcess,
-    control: std::net::TcpStream,
-}
-
-#[cfg(unix)]
-fn reaped(pid: u32) -> bool {
-    // Signal zero is observational and, unlike process_is_alive, includes
-    // zombies. ESRCH therefore proves the supervisor has reaped the child.
-    // SAFETY: signal zero neither mutates memory nor delivers a signal.
-    let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    result == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 impl Fixture {
@@ -556,6 +531,31 @@ impl Drop for Fixture {
             }
         }
     }
+}
+
+fn prepared_poll_wait(duration: Duration) {
+    let ready = CHILD_PREPARED.with(|slot| slot.borrow_mut().take());
+    if let Some(ready) = ready {
+        ready.recv_timeout(Duration::from_secs(30)).unwrap();
+    }
+    std::thread::sleep(duration.min(Duration::from_millis(10)));
+}
+
+#[cfg(unix)]
+struct Substitute {
+    run: String,
+    pid: u32,
+    process: orbit_common::process::signal::BoundProcess,
+    control: std::net::TcpStream,
+}
+
+#[cfg(unix)]
+fn reaped(pid: u32) -> bool {
+    // Signal zero is observational and, unlike process_is_alive, includes
+    // zombies. ESRCH therefore proves the supervisor has reaped the child.
+    // SAFETY: signal zero neither mutates memory nor delivers a signal.
+    let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    result == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 fn execute(runtime: &OrbitRuntime, child: &str) {

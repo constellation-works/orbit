@@ -34,15 +34,6 @@ pub(crate) struct CallSecrets {
     reported: RefCell<Vec<String>>,
 }
 
-impl std::fmt::Debug for CallSecrets {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CallSecrets")
-            .field("delivered", &self.delivered)
-            .field("reported", &self.reported.borrow().len())
-            .finish()
-    }
-}
-
 impl CallSecrets {
     /// Read the plugin's declared secrets for one call. A read that fails
     /// fails the call before anything is spawned or sent.
@@ -140,6 +131,15 @@ impl CallSecrets {
             })
             .unwrap_or_default();
         DELIVERED_SECRET_NAMES.with(|cell| *cell.borrow_mut() = names);
+    }
+}
+
+impl std::fmt::Debug for CallSecrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallSecrets")
+            .field("delivered", &self.delivered)
+            .field("reported", &self.reported.borrow().len())
+            .finish()
     }
 }
 

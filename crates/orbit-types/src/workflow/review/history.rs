@@ -44,15 +44,6 @@ pub struct ReviewReportHistory {
     pub revisions: Vec<ReviewReportRevision>,
 }
 
-impl Default for ReviewReportHistory {
-    fn default() -> Self {
-        Self {
-            schema_version: REVIEW_REPORT_HISTORY_VERSION,
-            revisions: Vec::new(),
-        }
-    }
-}
-
 impl ReviewReportHistory {
     /// Read a stored history; another version or malformed content is an
     /// error, never an empty history.
@@ -106,5 +97,14 @@ impl ReviewReportHistory {
         self.revisions
             .iter()
             .filter(move |revision| revision.attempt_id == attempt_id)
+    }
+}
+
+impl Default for ReviewReportHistory {
+    fn default() -> Self {
+        Self {
+            schema_version: REVIEW_REPORT_HISTORY_VERSION,
+            revisions: Vec::new(),
+        }
     }
 }

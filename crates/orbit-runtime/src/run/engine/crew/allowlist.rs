@@ -40,9 +40,6 @@ pub struct CrewAllowlist {
     identities: BTreeSet<CrewIdentity>,
 }
 
-/// A crew's provider, model and provider account.
-type CrewIdentity = (String, String, Option<String>);
-
 impl CrewAllowlist {
     /// Whether `crew` — already resolved through the registry — may run.
     pub fn permits(&self, crew: &Crew) -> bool {
@@ -58,6 +55,9 @@ impl CrewAllowlist {
         self.names().join(", ")
     }
 }
+
+/// A crew's provider, model and provider account.
+type CrewIdentity = (String, String, Option<String>);
 
 impl RuntimeKernel {
     pub fn crew_allowlist(&self, names: &[String]) -> Result<Option<CrewAllowlist>, OrbitError> {

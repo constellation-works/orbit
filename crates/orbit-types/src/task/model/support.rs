@@ -257,6 +257,12 @@ pub struct ResolvedTaskDependency {
     pub status: String,
 }
 
+impl ResolvedTaskDependency {
+    pub fn label(&self) -> String {
+        format!("{} [{}]", self.id, self.status)
+    }
+}
+
 /// Read projection of a typed relation. Persisted relations remain only the
 /// relation type and target; verification is derived from the local status
 /// projection so a foreign target can become locally verifiable later.
@@ -273,12 +279,6 @@ pub struct ResolvedTaskRelation {
     /// Local verification limitation, present only for a foreign task prefix.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verification: Option<String>,
-}
-
-impl ResolvedTaskDependency {
-    pub fn label(&self) -> String {
-        format!("{} [{}]", self.id, self.status)
-    }
 }
 
 /// Why a `blocked_by` edge can never close on its own.
@@ -349,18 +349,6 @@ pub struct ExternalRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
 }
-
-// An external reference names its target by key (`system` + `id`); the `url`
-// is display metadata a later writer may complete. Key-only and
-// with-URL forms of the same pull request compare equal so a handoff that
-// records its link still satisfies a key-only membership check.
-impl PartialEq for ExternalRef {
-    fn eq(&self, other: &Self) -> bool {
-        self.system == other.system && self.id == other.id
-    }
-}
-
-impl Eq for ExternalRef {}
 
 impl ExternalRef {
     pub fn try_new(system: String, id: String, url: Option<String>) -> Result<Self, TaskError> {
@@ -440,6 +428,18 @@ impl ExternalRef {
         self.system == system && self.id == id
     }
 }
+
+// An external reference names its target by key (`system` + `id`); the `url`
+// is display metadata a later writer may complete. Key-only and
+// with-URL forms of the same pull request compare equal so a handoff that
+// records its link still satisfies a key-only membership check.
+impl PartialEq for ExternalRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.system == other.system && self.id == other.id
+    }
+}
+
+impl Eq for ExternalRef {}
 
 impl<'de> Deserialize<'de> for ExternalRef {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>

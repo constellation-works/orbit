@@ -22,15 +22,6 @@ pub struct CompiledFsRules {
     rules: Vec<CompiledFsRule>,
 }
 
-#[derive(Debug)]
-struct CompiledFsRule {
-    negated: bool,
-    /// The rule as written, minus any `!` prefix — the deny form reports the
-    /// bare pattern while the allow form reports the rule itself.
-    pattern: String,
-    matcher: Regex,
-}
-
 impl CompiledFsRules {
     /// Compile `rules` as produced by
     /// [`PolicyDef::effective_profile`](crate::policy::PolicyDef::effective_profile).
@@ -97,6 +88,15 @@ impl CompiledFsRules {
             },
         })
     }
+}
+
+#[derive(Debug)]
+struct CompiledFsRule {
+    negated: bool,
+    /// The rule as written, minus any `!` prefix — the deny form reports the
+    /// bare pattern while the allow form reports the rule itself.
+    pattern: String,
+    matcher: Regex,
 }
 
 impl CompiledFsRule {

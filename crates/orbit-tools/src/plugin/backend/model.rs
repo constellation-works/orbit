@@ -141,15 +141,6 @@ pub(super) const ORBIT_TOOLS_WORKSPACE_WRITE_FILES: &[&str] = &[
 #[derive(Clone, PartialEq)]
 pub struct PluginConfigSection(Value);
 
-impl Default for PluginConfigSection {
-    /// A plugin that declares no keys and is configured with none still has a
-    /// section: an empty object, so a backend reads `context.config` the same
-    /// way whether or not the operator wrote a `[plugins.<ns>]` table.
-    fn default() -> Self {
-        Self(Value::Object(serde_json::Map::new()))
-    }
-}
-
 impl PluginConfigSection {
     /// Wrap an already-resolved section. The host resolves it once, so both
     /// dispatch surfaces read the same object.
@@ -189,6 +180,15 @@ impl PluginConfigSection {
                     .collect()
             })
             .unwrap_or_default()
+    }
+}
+
+impl Default for PluginConfigSection {
+    /// A plugin that declares no keys and is configured with none still has a
+    /// section: an empty object, so a backend reads `context.config` the same
+    /// way whether or not the operator wrote a `[plugins.<ns>]` table.
+    fn default() -> Self {
+        Self(Value::Object(serde_json::Map::new()))
     }
 }
 

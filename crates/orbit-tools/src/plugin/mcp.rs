@@ -51,64 +51,6 @@ pub struct McpBackend {
     startups: Mutex<BTreeMap<SessionKey, Arc<Mutex<()>>>>,
 }
 
-enum McpState {
-    Ready {
-        /// Live children keyed by the caller context they were spawned for.
-        /// Callers that share a key share a child; a different key never
-        /// reuses one.
-        sessions: BTreeMap<SessionKey, Arc<McpSessionHandle>>,
-    },
-    /// The server disagreed with the manifest; nothing restarts it.
-    Refused(String),
-}
-
-/// What a child is bound to, and therefore what two callers must agree on
-/// before they may share one. The workspace decides the child's working
-/// directory, its `ORBIT_WORKSPACE_ROOT` and the write roots its sandbox
-/// profile renders from `{{workspace}}`, so a session keyed by the
-/// allowed-tools intersection alone would proxy workspace B's call to a
-/// child confined to workspace A [ORB-12820].
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct SessionKey {
-    /// The writer label recorded on decisions a callback raises.
-    requested_by: Option<String>,
-    /// A decision apply step's child carries that answer's provenance in its
-    /// session, so it never serves another caller.
-    decision: Option<(String, String, String)>,
-    workspace_id: Option<String>,
-    /// The child's working directory: the caller's workspace root when it
-    /// has one, else its cwd.
-    cwd: String,
-    /// The caller's workspace root, which is not always its cwd and is what
-    /// the sandbox profile is rendered from.
-    workspace_root: Option<String>,
-    /// The sorted `permissions.orbit_tools` ∩ grant ∩ `ctx.allowed_tools`
-    /// intersection. Order in the caller's own list must not split sessions
-    /// that carry the same tools.
-    allowed_tools: Vec<String>,
-}
-
-/// One live child, plus the pid a supervisor or a test can read *while* a
-/// call holds the session. The pid is fixed for the session's life, so
-/// reading it never waits on the call in flight.
-struct McpSessionHandle {
-    pid: u32,
-    program_paths: BTreeMap<String, std::path::PathBuf>,
-    session: Mutex<McpSession>,
-}
-
-struct McpSession {
-    child: OwnedChild,
-    stdin: ChildStdin,
-    lines: LineReceiver,
-    next_id: i64,
-    /// Host-issued callback identity for this child. Dropped when the
-    /// session ends so ancestry no longer treats the pid as a plugin.
-    callback: Option<PluginCallbackSession>,
-    cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
-    ended: bool,
-}
-
 impl McpBackend {
     pub fn new(spec: Arc<PluginBackendSpec>, expected: Vec<McpExpectedTool>) -> Self {
         Self {
@@ -416,6 +358,52 @@ impl McpBackend {
     }
 }
 
+enum McpState {
+    Ready {
+        /// Live children keyed by the caller context they were spawned for.
+        /// Callers that share a key share a child; a different key never
+        /// reuses one.
+        sessions: BTreeMap<SessionKey, Arc<McpSessionHandle>>,
+    },
+    /// The server disagreed with the manifest; nothing restarts it.
+    Refused(String),
+}
+
+/// What a child is bound to, and therefore what two callers must agree on
+/// before they may share one. The workspace decides the child's working
+/// directory, its `ORBIT_WORKSPACE_ROOT` and the write roots its sandbox
+/// profile renders from `{{workspace}}`, so a session keyed by the
+/// allowed-tools intersection alone would proxy workspace B's call to a
+/// child confined to workspace A [ORB-12820].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct SessionKey {
+    /// The writer label recorded on decisions a callback raises.
+    requested_by: Option<String>,
+    /// A decision apply step's child carries that answer's provenance in its
+    /// session, so it never serves another caller.
+    decision: Option<(String, String, String)>,
+    workspace_id: Option<String>,
+    /// The child's working directory: the caller's workspace root when it
+    /// has one, else its cwd.
+    cwd: String,
+    /// The caller's workspace root, which is not always its cwd and is what
+    /// the sandbox profile is rendered from.
+    workspace_root: Option<String>,
+    /// The sorted `permissions.orbit_tools` ∩ grant ∩ `ctx.allowed_tools`
+    /// intersection. Order in the caller's own list must not split sessions
+    /// that carry the same tools.
+    allowed_tools: Vec<String>,
+}
+
+/// One live child, plus the pid a supervisor or a test can read *while* a
+/// call holds the session. The pid is fixed for the session's life, so
+/// reading it never waits on the call in flight.
+struct McpSessionHandle {
+    pid: u32,
+    program_paths: BTreeMap<String, std::path::PathBuf>,
+    session: Mutex<McpSession>,
+}
+
 impl McpSessionHandle {
     /// Whether this session's child is still running, without ever waiting
     /// on the call that may be holding it: a session another caller is
@@ -428,6 +416,18 @@ impl McpSessionHandle {
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().is_live(),
         }
     }
+}
+
+struct McpSession {
+    child: OwnedChild,
+    stdin: ChildStdin,
+    lines: LineReceiver,
+    next_id: i64,
+    /// Host-issued callback identity for this child. Dropped when the
+    /// session ends so ancestry no longer treats the pid as a plugin.
+    callback: Option<PluginCallbackSession>,
+    cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
+    ended: bool,
 }
 
 impl McpSession {

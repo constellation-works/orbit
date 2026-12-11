@@ -121,56 +121,6 @@ pub struct ResolvedConfig {
     pub consensus: crate::ConsensusSettings,
 }
 
-/// The settings both constructors take from one admitted [`ConfigSnapshot`].
-///
-/// Built once here so the built-in and document paths cannot project the same
-/// snapshot field differently. Both constructors destructure it exhaustively,
-/// so adding a field fails to compile until each path names it.
-struct SnapshotProjection {
-    pr: PrSettings,
-    workflow_base_branch: String,
-    resource_throttle: crate::registry::ResourceThrottleSettings,
-    auto_concurrency: crate::registry::AutoConcurrencySettings,
-    default_crew: Option<String>,
-    complexity_crews: crate::ComplexityCrewPools,
-    tasks_id_start: Option<u32>,
-    codex_execution: CodexExecutionPolicy,
-}
-
-impl SnapshotProjection {
-    fn from_snapshot(snapshot: &ConfigSnapshot) -> Self {
-        Self {
-            pr: PrSettings {
-                task_url_template: snapshot.pr_task_url_template.clone(),
-                delivery_authors: snapshot.pr_delivery_authors.clone(),
-                ci_infrastructure_signatures: snapshot
-                    .workflow_ci_infrastructure_signatures
-                    .clone(),
-                ci_infrastructure_retry: orbit_types::workflow::CiInfrastructureRetryPolicy {
-                    max_attempts: snapshot.workflow_ci_infrastructure_retry_max_attempts,
-                    backoff_seconds: snapshot.workflow_ci_infrastructure_retry_backoff_seconds,
-                },
-                ci_handoff_steps: snapshot
-                    .workflow_ci_infrastructure_retry_handoff_steps
-                    .clone(),
-                conventions: snapshot.delivery_conventions(),
-            },
-            workflow_base_branch: snapshot.workflow_base_branch.clone(),
-            resource_throttle: snapshot.resource_throttle(),
-            auto_concurrency: snapshot.auto_concurrency(),
-            default_crew: snapshot.workflow_default_crew.clone(),
-            complexity_crews: crate::ComplexityCrewPools {
-                low: Some(snapshot.workflow_low_complexity_crews.clone()),
-                medium: Some(snapshot.workflow_medium_complexity_crews.clone()),
-                hard: Some(snapshot.workflow_hard_complexity_crews.clone()),
-                xhard: Some(snapshot.workflow_xhard_complexity_crews.clone()),
-            },
-            tasks_id_start: snapshot.tasks_id_start,
-            codex_execution: CodexExecutionPolicy::from_snapshot(snapshot),
-        }
-    }
-}
-
 impl ResolvedConfig {
     /// Built-in defaults for every setting, with caller-supplied persistence
     /// paths. There is no cwd-derived variant: persistence is always a
@@ -441,6 +391,56 @@ impl ResolvedConfig {
             review_skip_tags,
             consensus,
         })
+    }
+}
+
+/// The settings both constructors take from one admitted [`ConfigSnapshot`].
+///
+/// Built once here so the built-in and document paths cannot project the same
+/// snapshot field differently. Both constructors destructure it exhaustively,
+/// so adding a field fails to compile until each path names it.
+struct SnapshotProjection {
+    pr: PrSettings,
+    workflow_base_branch: String,
+    resource_throttle: crate::registry::ResourceThrottleSettings,
+    auto_concurrency: crate::registry::AutoConcurrencySettings,
+    default_crew: Option<String>,
+    complexity_crews: crate::ComplexityCrewPools,
+    tasks_id_start: Option<u32>,
+    codex_execution: CodexExecutionPolicy,
+}
+
+impl SnapshotProjection {
+    fn from_snapshot(snapshot: &ConfigSnapshot) -> Self {
+        Self {
+            pr: PrSettings {
+                task_url_template: snapshot.pr_task_url_template.clone(),
+                delivery_authors: snapshot.pr_delivery_authors.clone(),
+                ci_infrastructure_signatures: snapshot
+                    .workflow_ci_infrastructure_signatures
+                    .clone(),
+                ci_infrastructure_retry: orbit_types::workflow::CiInfrastructureRetryPolicy {
+                    max_attempts: snapshot.workflow_ci_infrastructure_retry_max_attempts,
+                    backoff_seconds: snapshot.workflow_ci_infrastructure_retry_backoff_seconds,
+                },
+                ci_handoff_steps: snapshot
+                    .workflow_ci_infrastructure_retry_handoff_steps
+                    .clone(),
+                conventions: snapshot.delivery_conventions(),
+            },
+            workflow_base_branch: snapshot.workflow_base_branch.clone(),
+            resource_throttle: snapshot.resource_throttle(),
+            auto_concurrency: snapshot.auto_concurrency(),
+            default_crew: snapshot.workflow_default_crew.clone(),
+            complexity_crews: crate::ComplexityCrewPools {
+                low: Some(snapshot.workflow_low_complexity_crews.clone()),
+                medium: Some(snapshot.workflow_medium_complexity_crews.clone()),
+                hard: Some(snapshot.workflow_hard_complexity_crews.clone()),
+                xhard: Some(snapshot.workflow_xhard_complexity_crews.clone()),
+            },
+            tasks_id_start: snapshot.tasks_id_start,
+            codex_execution: CodexExecutionPolicy::from_snapshot(snapshot),
+        }
     }
 }
 

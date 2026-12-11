@@ -54,6 +54,65 @@ pub(crate) struct WorkerExit {
     pub(crate) observed_at: DateTime<Utc>,
 }
 
+impl WorkerExit {
+    /// Who sent a terminating signal, or that nobody is known to have:
+    /// `None` for an exit no signal ended.
+    pub(crate) fn sender_clause(&self) -> Option<String> {
+        self.signal?;
+        Some(match &self.signal_sender {
+            Some(sender) => format!("sent by {}", sender.describe()),
+            None => "sender unknown: the worker captured none".to_string(),
+        })
+    }
+
+    /// The operator-facing account of this exit.
+    pub(crate) fn describe(&self) -> String {
+        let how = match (self.signal, self.exit_code) {
+            (Some(signal), _) => format!(
+                "killed by signal {signal} ({}){}, {}",
+                self.signal_name.as_deref().unwrap_or("unknown"),
+                if self.core_dumped {
+                    ", core dumped"
+                } else {
+                    ""
+                },
+                self.sender_clause().unwrap_or_default(),
+            ),
+            (None, Some(code)) => format!("exited with code {code}"),
+            (None, None) => format!("exited with {}", self.exit_status),
+        };
+        let mut text = format!(
+            "its supervisor reaped pid {} at {}: {how}",
+            self.worker_pid,
+            self.observed_at.to_rfc3339(),
+        );
+        if let Some(scope) = &self.scope {
+            text.push_str("; ");
+            text.push_str(&scope.describe());
+        }
+        text
+    }
+
+    /// True when a terminating signal was sent by the host manager.
+    ///
+    /// `systemd` is the kernel comm of the user or system manager, including
+    /// an operator shutdown, a service stop, and a scope stop. A missing or
+    /// unreadable sender, any other command (including `orbit`), an exit no
+    /// signal ended, and a recorded memory or task-limit breach are not
+    /// host-manager stops.
+    pub(crate) fn stopped_by_host_manager(&self) -> bool {
+        if self.signal.is_none() {
+            return false;
+        }
+        if self.scope.as_ref().is_some_and(ScopeEvidence::breached) {
+            return false;
+        }
+        self.signal_sender
+            .as_ref()
+            .is_some_and(SignalSender::is_host_manager)
+    }
+}
+
 /// The process another process's terminating signal came from, as the
 /// worker's handler read it from the kernel's `siginfo`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,65 +236,6 @@ impl ScopeEvidence {
             );
         }
         format!("worker scope '{}': {}", self.unit, facts.join(", "))
-    }
-}
-
-impl WorkerExit {
-    /// Who sent a terminating signal, or that nobody is known to have:
-    /// `None` for an exit no signal ended.
-    pub(crate) fn sender_clause(&self) -> Option<String> {
-        self.signal?;
-        Some(match &self.signal_sender {
-            Some(sender) => format!("sent by {}", sender.describe()),
-            None => "sender unknown: the worker captured none".to_string(),
-        })
-    }
-
-    /// The operator-facing account of this exit.
-    pub(crate) fn describe(&self) -> String {
-        let how = match (self.signal, self.exit_code) {
-            (Some(signal), _) => format!(
-                "killed by signal {signal} ({}){}, {}",
-                self.signal_name.as_deref().unwrap_or("unknown"),
-                if self.core_dumped {
-                    ", core dumped"
-                } else {
-                    ""
-                },
-                self.sender_clause().unwrap_or_default(),
-            ),
-            (None, Some(code)) => format!("exited with code {code}"),
-            (None, None) => format!("exited with {}", self.exit_status),
-        };
-        let mut text = format!(
-            "its supervisor reaped pid {} at {}: {how}",
-            self.worker_pid,
-            self.observed_at.to_rfc3339(),
-        );
-        if let Some(scope) = &self.scope {
-            text.push_str("; ");
-            text.push_str(&scope.describe());
-        }
-        text
-    }
-
-    /// True when a terminating signal was sent by the host manager.
-    ///
-    /// `systemd` is the kernel comm of the user or system manager, including
-    /// an operator shutdown, a service stop, and a scope stop. A missing or
-    /// unreadable sender, any other command (including `orbit`), an exit no
-    /// signal ended, and a recorded memory or task-limit breach are not
-    /// host-manager stops.
-    pub(crate) fn stopped_by_host_manager(&self) -> bool {
-        if self.signal.is_none() {
-            return false;
-        }
-        if self.scope.as_ref().is_some_and(ScopeEvidence::breached) {
-            return false;
-        }
-        self.signal_sender
-            .as_ref()
-            .is_some_and(SignalSender::is_host_manager)
     }
 }
 

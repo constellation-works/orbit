@@ -35,6 +35,20 @@ pub enum CliArgKind {
     Actions(&'static [CliAction]),
 }
 
+impl CliArgKind {
+    /// A `--<long>` flag with no aliases, delimiter or value-name override.
+    pub const fn flag(long: &'static str) -> Self {
+        CliArgKind::Flag {
+            long,
+            delimiter: None,
+            aliases: &[],
+            visible_aliases: &[],
+            value_name: None,
+            multiple: false,
+        }
+    }
+}
+
 /// One subcommand of a [`CliArgKind::Actions`] selector
 /// (`orbit task reconcile-review submit`).
 ///
@@ -53,20 +67,6 @@ pub struct CliAction {
     /// the operation's wire parameter of the same name, so it carries no MCP
     /// description of its own.
     pub params: &'static [ParamSpec],
-}
-
-impl CliArgKind {
-    /// A `--<long>` flag with no aliases, delimiter or value-name override.
-    pub const fn flag(long: &'static str) -> Self {
-        CliArgKind::Flag {
-            long,
-            delimiter: None,
-            aliases: &[],
-            visible_aliases: &[],
-            value_name: None,
-            multiple: false,
-        }
-    }
 }
 
 /// A parameter's command-line binding: how it is spelled and how it is helped.

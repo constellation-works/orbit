@@ -55,6 +55,18 @@ pub enum BaseSyncMode {
     Remote,
 }
 
+impl BaseSyncMode {
+    /// Parse the job input's base sync mode. Missing, non-string and empty
+    /// values use remote sync, matching the delivery input contract.
+    pub fn from_input(input: &Value) -> Result<Self, OrbitError> {
+        input
+            .get("base_sync")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .parse()
+    }
+}
+
 impl std::str::FromStr for BaseSyncMode {
     type Err = OrbitError;
 
@@ -73,18 +85,6 @@ impl<'de> serde::Deserialize<'de> for BaseSyncMode {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = <String as serde::Deserialize>::deserialize(deserializer)?;
         value.parse().map_err(serde::de::Error::custom)
-    }
-}
-
-impl BaseSyncMode {
-    /// Parse the job input's base sync mode. Missing, non-string and empty
-    /// values use remote sync, matching the delivery input contract.
-    pub fn from_input(input: &Value) -> Result<Self, OrbitError> {
-        input
-            .get("base_sync")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .parse()
     }
 }
 

@@ -34,6 +34,220 @@ pub(super) struct Fixture {
     pub(super) repo: PathBuf,
 }
 
+/// Fixture with a task bundle, its admitted run, and a checked-out
+/// candidate. `task_id` is the bundle's first task.
+pub(super) struct Gated {
+    pub(super) fixture: Fixture,
+    pub(super) task_id: String,
+    pub(super) bundle: Vec<String>,
+    pub(super) run_id: String,
+    pub(super) implementation_sha: String,
+}
+
+impl Gated {
+    /// A resume of `source`: a new run carrying the source's input, linked
+    /// by `retry_source_run_id`, started now and owning the bundle.
+    pub(super) fn resume(&self, source: &str) -> String {
+        let runtime = &self.fixture.runtime;
+        let input = orbit_core::test_support::EngineHost::new(runtime)
+            .get_job_run(source)
+            .expect("read source run")
+            .and_then(|run| run.input);
+        let run = RunLifecycle::insert_job_run(
+            &orbit_core::test_support::EngineHost::new(runtime),
+            "task_pr_pipeline",
+            2,
+            Utc::now(),
+            input,
+            Some(source.to_string()),
+        )
+        .expect("insert resumed run");
+        self.start(&run.run_id, Utc::now());
+        bind_tasks(runtime, &self.bundle, &run.run_id);
+        run.run_id
+    }
+
+    /// A fresh delivery run of the same bundle, as re-admission dispatches.
+    pub(super) fn fresh_run(&self) -> String {
+        let run = admitted_run(&self.fixture.runtime, "task_pr_pipeline", &self.bundle);
+        self.start(&run.run_id, Utc::now());
+        run.run_id
+    }
+
+    /// Record `run_id` as running since `started_at`.
+    pub(super) fn start(&self, run_id: &str, started_at: chrono::DateTime<Utc>) {
+        RunLifecycle::mark_job_run_running(
+            &orbit_core::test_support::EngineHost::new(&self.fixture.runtime),
+            run_id,
+            started_at,
+            std::process::id(),
+        )
+        .expect("mark run running");
+    }
+
+    pub(super) fn admit(&self) -> Result<Value, orbit_engine::DispatchError> {
+        self.admit_in(&self.run_id)
+    }
+
+    pub(super) fn admit_in(&self, run_id: &str) -> Result<Value, orbit_engine::DispatchError> {
+        review_gate_admit(
+            &self.fixture.runtime,
+            "review_gate_admit",
+            &json!({
+                "job_run_id": run_id,
+                "completed_task_ids": self.bundle,
+                "workspace_path": self.fixture.repo,
+                "base": "main",
+                "base_sync": "local",
+                "mode": "pr",
+                "skipped_no_diff_expected": false,
+                "allowed_crews": [],
+            }),
+        )
+    }
+
+    /// Admit the re-review that follows `complete_pr` in the delivery run.
+    pub(super) fn re_admit(&self, completion: &str) -> Result<Value, orbit_engine::DispatchError> {
+        review_gate_admit(
+            &self.fixture.runtime,
+            "review_gate_admit",
+            &json!({
+                "job_run_id": self.run_id,
+                "completed_task_ids": self.bundle,
+                "workspace_path": self.fixture.repo,
+                "base": "main",
+                "base_sync": "local",
+                "mode": "pr",
+                "completion": completion,
+                "skipped_no_diff_expected": false,
+                "re_review_after": "complete_pr",
+                "allowed_crews": [],
+            }),
+        )
+    }
+
+    /// Checkpoint `output` as the delivery run's `complete_pr` step.
+    pub(super) fn record_completion(&self, output: Value) {
+        let mut state = PipelineState::new(
+            self.run_id.clone(),
+            "task_pr_pipeline".to_string(),
+            Value::Null,
+        );
+        state.record_pipeline_output("complete_pr", output);
+        crate::admission_audit::store_support::jobs(&self.fixture.runtime)
+            .write_run_state(&self.run_id, &state)
+            .expect("checkpoint complete_pr");
+    }
+
+    pub(super) fn settle(&self, admission: &Value) -> Result<Value, orbit_engine::DispatchError> {
+        self.settle_in(&self.run_id, admission)
+    }
+
+    pub(super) fn settle_in(
+        &self,
+        run_id: &str,
+        admission: &Value,
+    ) -> Result<Value, orbit_engine::DispatchError> {
+        review_gate_settle(
+            &self.fixture.runtime,
+            "review_gate_settle",
+            &json!({
+                "job_run_id": run_id,
+                "completed_task_ids": self.bundle,
+                "workspace_path": self.fixture.repo,
+                "base": "main",
+                "base_sync": "local",
+                "admission": admission,
+            }),
+        )
+    }
+
+    /// What the reviewer does in the worktree: edit the source file, left
+    /// uncommitted for settlement to commit.
+    pub(super) fn reviewer_edits(&self, contents: &str) {
+        fs::write(self.fixture.repo.join("src.txt"), contents).expect("reviewer fix");
+    }
+
+    /// `git log -1` of `revision` in `format`.
+    pub(super) fn log(&self, revision: &str, format: &str) -> String {
+        git(
+            &self.fixture.repo,
+            &["log", "-1", &format!("--format={format}"), revision],
+        )
+    }
+
+    /// The task's comments, oldest first.
+    pub(super) fn comments(&self) -> Vec<String> {
+        task::get_task_comments(self.fixture.runtime.stored(), &self.task_id)
+            .expect("read comments")
+            .into_iter()
+            .map(|comment| comment.message)
+            .collect()
+    }
+
+    /// The lineage ledger an admission reserved in.
+    pub(super) fn ledger(&self, admission: &Value) -> ReviewLedger {
+        let runtime = &self.fixture.runtime;
+        runtime
+            .sqlite_store()
+            .expect("store")
+            .read()
+            .and_then(|snapshot| {
+                snapshot.review().ledger(
+                    &runtime.workspace_id().expect("workspace"),
+                    admission["lineage_key"].as_str().expect("lineage key"),
+                )
+            })
+            .expect("read ledger")
+            .expect("ledger exists")
+    }
+
+    /// Release the attempt `admission` reserved, as the failure handoff of
+    /// `run_id` does.
+    pub(super) fn release(&self, run_id: &str, admission: &Value) {
+        release_review_attempt(
+            &self.fixture.runtime,
+            &ReviewReleaseRequest {
+                run_id: run_id.to_string(),
+                lineage_key: admission["lineage_key"].as_str().expect("lineage").into(),
+                attempt_id: admission["attempt_id"].as_str().expect("attempt").into(),
+            },
+        )
+        .expect("release attempt");
+    }
+
+    /// Report one reviewer invocation of `run_id` for the admitted attempt
+    /// that ran `runtime_seconds`, as the engine does around the dispatch.
+    pub(super) fn reviewer_ran(&self, run_id: &str, admission: &Value, runtime_seconds: u64) {
+        for event in [
+            ReviewerInvocationEvent::Started,
+            ReviewerInvocationEvent::Finished { runtime_seconds },
+        ] {
+            record_reviewer_invocation(
+                &self.fixture.runtime,
+                &ReviewerInvocationRequest {
+                    run_id: run_id.to_string(),
+                    lineage_key: admission["lineage_key"].as_str().expect("lineage").into(),
+                    attempt_id: admission["attempt_id"].as_str().expect("attempt").into(),
+                    event,
+                },
+            )
+            .expect("record reviewer invocation");
+        }
+    }
+
+    pub(super) fn certificate(&self) -> ReviewCertificate {
+        let artifact = task::get_task_artifact(
+            self.fixture.runtime.stored(),
+            &self.task_id,
+            REVIEW_GATE_ARTIFACT,
+        )
+        .expect("read")
+        .expect("certificate artifact");
+        serde_json::from_slice(&artifact.content).expect("certificate json")
+    }
+}
+
 /// A workspace runtime with the given config over a git checkout whose
 /// `main` branch has one commit.
 fn fixture(config_toml: &str) -> Fixture {
@@ -272,16 +486,6 @@ pub(super) fn write_report_bytes(runtime: &OrbitRuntime, task_id: &str, content:
     .expect("write review report");
 }
 
-/// Fixture with a task bundle, its admitted run, and a checked-out
-/// candidate. `task_id` is the bundle's first task.
-pub(super) struct Gated {
-    pub(super) fixture: Fixture,
-    pub(super) task_id: String,
-    pub(super) bundle: Vec<String>,
-    pub(super) run_id: String,
-    pub(super) implementation_sha: String,
-}
-
 pub(super) fn gated_fixture(config: &str) -> Gated {
     gated_bundle_fixture(config, 1)
 }
@@ -300,210 +504,6 @@ pub(super) fn gated_bundle_fixture(config: &str, tasks: usize) -> Gated {
         bundle,
         run_id: run.run_id,
         implementation_sha,
-    }
-}
-
-impl Gated {
-    /// A resume of `source`: a new run carrying the source's input, linked
-    /// by `retry_source_run_id`, started now and owning the bundle.
-    pub(super) fn resume(&self, source: &str) -> String {
-        let runtime = &self.fixture.runtime;
-        let input = orbit_core::test_support::EngineHost::new(runtime)
-            .get_job_run(source)
-            .expect("read source run")
-            .and_then(|run| run.input);
-        let run = RunLifecycle::insert_job_run(
-            &orbit_core::test_support::EngineHost::new(runtime),
-            "task_pr_pipeline",
-            2,
-            Utc::now(),
-            input,
-            Some(source.to_string()),
-        )
-        .expect("insert resumed run");
-        self.start(&run.run_id, Utc::now());
-        bind_tasks(runtime, &self.bundle, &run.run_id);
-        run.run_id
-    }
-
-    /// A fresh delivery run of the same bundle, as re-admission dispatches.
-    pub(super) fn fresh_run(&self) -> String {
-        let run = admitted_run(&self.fixture.runtime, "task_pr_pipeline", &self.bundle);
-        self.start(&run.run_id, Utc::now());
-        run.run_id
-    }
-
-    /// Record `run_id` as running since `started_at`.
-    pub(super) fn start(&self, run_id: &str, started_at: chrono::DateTime<Utc>) {
-        RunLifecycle::mark_job_run_running(
-            &orbit_core::test_support::EngineHost::new(&self.fixture.runtime),
-            run_id,
-            started_at,
-            std::process::id(),
-        )
-        .expect("mark run running");
-    }
-
-    pub(super) fn admit(&self) -> Result<Value, orbit_engine::DispatchError> {
-        self.admit_in(&self.run_id)
-    }
-
-    pub(super) fn admit_in(&self, run_id: &str) -> Result<Value, orbit_engine::DispatchError> {
-        review_gate_admit(
-            &self.fixture.runtime,
-            "review_gate_admit",
-            &json!({
-                "job_run_id": run_id,
-                "completed_task_ids": self.bundle,
-                "workspace_path": self.fixture.repo,
-                "base": "main",
-                "base_sync": "local",
-                "mode": "pr",
-                "skipped_no_diff_expected": false,
-                "allowed_crews": [],
-            }),
-        )
-    }
-
-    /// Admit the re-review that follows `complete_pr` in the delivery run.
-    pub(super) fn re_admit(&self, completion: &str) -> Result<Value, orbit_engine::DispatchError> {
-        review_gate_admit(
-            &self.fixture.runtime,
-            "review_gate_admit",
-            &json!({
-                "job_run_id": self.run_id,
-                "completed_task_ids": self.bundle,
-                "workspace_path": self.fixture.repo,
-                "base": "main",
-                "base_sync": "local",
-                "mode": "pr",
-                "completion": completion,
-                "skipped_no_diff_expected": false,
-                "re_review_after": "complete_pr",
-                "allowed_crews": [],
-            }),
-        )
-    }
-
-    /// Checkpoint `output` as the delivery run's `complete_pr` step.
-    pub(super) fn record_completion(&self, output: Value) {
-        let mut state = PipelineState::new(
-            self.run_id.clone(),
-            "task_pr_pipeline".to_string(),
-            Value::Null,
-        );
-        state.record_pipeline_output("complete_pr", output);
-        crate::admission_audit::store_support::jobs(&self.fixture.runtime)
-            .write_run_state(&self.run_id, &state)
-            .expect("checkpoint complete_pr");
-    }
-
-    pub(super) fn settle(&self, admission: &Value) -> Result<Value, orbit_engine::DispatchError> {
-        self.settle_in(&self.run_id, admission)
-    }
-
-    pub(super) fn settle_in(
-        &self,
-        run_id: &str,
-        admission: &Value,
-    ) -> Result<Value, orbit_engine::DispatchError> {
-        review_gate_settle(
-            &self.fixture.runtime,
-            "review_gate_settle",
-            &json!({
-                "job_run_id": run_id,
-                "completed_task_ids": self.bundle,
-                "workspace_path": self.fixture.repo,
-                "base": "main",
-                "base_sync": "local",
-                "admission": admission,
-            }),
-        )
-    }
-
-    /// What the reviewer does in the worktree: edit the source file, left
-    /// uncommitted for settlement to commit.
-    pub(super) fn reviewer_edits(&self, contents: &str) {
-        fs::write(self.fixture.repo.join("src.txt"), contents).expect("reviewer fix");
-    }
-
-    /// `git log -1` of `revision` in `format`.
-    pub(super) fn log(&self, revision: &str, format: &str) -> String {
-        git(
-            &self.fixture.repo,
-            &["log", "-1", &format!("--format={format}"), revision],
-        )
-    }
-
-    /// The task's comments, oldest first.
-    pub(super) fn comments(&self) -> Vec<String> {
-        task::get_task_comments(self.fixture.runtime.stored(), &self.task_id)
-            .expect("read comments")
-            .into_iter()
-            .map(|comment| comment.message)
-            .collect()
-    }
-
-    /// The lineage ledger an admission reserved in.
-    pub(super) fn ledger(&self, admission: &Value) -> ReviewLedger {
-        let runtime = &self.fixture.runtime;
-        runtime
-            .sqlite_store()
-            .expect("store")
-            .read()
-            .and_then(|snapshot| {
-                snapshot.review().ledger(
-                    &runtime.workspace_id().expect("workspace"),
-                    admission["lineage_key"].as_str().expect("lineage key"),
-                )
-            })
-            .expect("read ledger")
-            .expect("ledger exists")
-    }
-
-    /// Release the attempt `admission` reserved, as the failure handoff of
-    /// `run_id` does.
-    pub(super) fn release(&self, run_id: &str, admission: &Value) {
-        release_review_attempt(
-            &self.fixture.runtime,
-            &ReviewReleaseRequest {
-                run_id: run_id.to_string(),
-                lineage_key: admission["lineage_key"].as_str().expect("lineage").into(),
-                attempt_id: admission["attempt_id"].as_str().expect("attempt").into(),
-            },
-        )
-        .expect("release attempt");
-    }
-
-    /// Report one reviewer invocation of `run_id` for the admitted attempt
-    /// that ran `runtime_seconds`, as the engine does around the dispatch.
-    pub(super) fn reviewer_ran(&self, run_id: &str, admission: &Value, runtime_seconds: u64) {
-        for event in [
-            ReviewerInvocationEvent::Started,
-            ReviewerInvocationEvent::Finished { runtime_seconds },
-        ] {
-            record_reviewer_invocation(
-                &self.fixture.runtime,
-                &ReviewerInvocationRequest {
-                    run_id: run_id.to_string(),
-                    lineage_key: admission["lineage_key"].as_str().expect("lineage").into(),
-                    attempt_id: admission["attempt_id"].as_str().expect("attempt").into(),
-                    event,
-                },
-            )
-            .expect("record reviewer invocation");
-        }
-    }
-
-    pub(super) fn certificate(&self) -> ReviewCertificate {
-        let artifact = task::get_task_artifact(
-            self.fixture.runtime.stored(),
-            &self.task_id,
-            REVIEW_GATE_ARTIFACT,
-        )
-        .expect("read")
-        .expect("certificate artifact");
-        serde_json::from_slice(&artifact.content).expect("certificate json")
     }
 }
 

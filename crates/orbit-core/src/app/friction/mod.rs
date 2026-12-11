@@ -148,14 +148,6 @@ pub struct Input {
     session: orbit_types::tool::ToolSessionContext,
 }
 
-/// Who a command is attributed to.
-enum Reporter {
-    /// Whoever the calling session resolves to.
-    Session,
-    /// A label the entry has already established, never read from the fields.
-    Trusted(String),
-}
-
 impl Input {
     /// Fields from a caller the session identifies.
     pub fn new(fields: Map<String, Value>) -> Self {
@@ -188,6 +180,14 @@ impl Input {
             session,
         }
     }
+}
+
+/// Who a command is attributed to.
+enum Reporter {
+    /// Whoever the calling session resolves to.
+    Session,
+    /// A label the entry has already established, never read from the fields.
+    Trusted(String),
 }
 
 /// What a command produced: the record JSON its verb's spec documents.

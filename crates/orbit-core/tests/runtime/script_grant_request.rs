@@ -37,37 +37,6 @@ struct Fixture {
     runtime: OrbitRuntime,
 }
 
-fn fixture() -> Fixture {
-    crate::scenarios::require_isolated_mutable_fixture("script_grant_request::fixture");
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit/resources/scripts")).unwrap();
-    std::fs::create_dir_all(repo.join("tools")).unwrap();
-    std::fs::write(
-        repo.join(".orbit/config.toml"),
-        "[decision_channel]\nenabled = true\n",
-    )
-    .unwrap();
-    std::fs::write(
-        repo.join("sweep.yaml"),
-        format!(
-            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: sweep\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    - id: run\n      target: script:{SCRIPT}\n"
-        ),
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let fx = Fixture {
-        _root: root,
-        repo,
-        runtime,
-    };
-    fx.write_manifest("");
-    fx.write_entry("echo '{}'\n");
-    fx
-}
-
 impl Fixture {
     fn write_manifest(&self, requests: &str) {
         std::fs::write(
@@ -151,6 +120,37 @@ impl Fixture {
             Err(error) => error.to_string(),
         }
     }
+}
+
+fn fixture() -> Fixture {
+    crate::scenarios::require_isolated_mutable_fixture("script_grant_request::fixture");
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit/resources/scripts")).unwrap();
+    std::fs::create_dir_all(repo.join("tools")).unwrap();
+    std::fs::write(
+        repo.join(".orbit/config.toml"),
+        "[decision_channel]\nenabled = true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("sweep.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: sweep\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    - id: run\n      target: script:{SCRIPT}\n"
+        ),
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let fx = Fixture {
+        _root: root,
+        repo,
+        runtime,
+    };
+    fx.write_manifest("");
+    fx.write_entry("echo '{}'\n");
+    fx
 }
 
 fn agent_session() -> ToolSessionContext {

@@ -14,6 +14,20 @@ struct TempExecutorStore {
     store: FileStore<ExecutorDefDir>,
 }
 
+impl TempExecutorStore {
+    fn list_executor_defs(&self) -> Result<Vec<ExecutorDef>, OrbitError> {
+        self.store.read().executor_def().list()
+    }
+
+    fn get_executor_def(&self, name: &str) -> Result<Option<ExecutorDef>, OrbitError> {
+        self.store.read().executor_def().get(name)
+    }
+
+    fn upsert_executor_def(&self, def: &ExecutorDef) -> Result<(), OrbitError> {
+        self.store.write(|tx| tx.executor_def().put(def))
+    }
+}
+
 impl Default for TempExecutorStore {
     fn default() -> Self {
         let dir = tempfile::tempdir().expect("executor tempdir");
@@ -27,20 +41,6 @@ impl std::ops::Deref for TempExecutorStore {
 
     fn deref(&self) -> &Self::Target {
         &self.store
-    }
-}
-
-impl TempExecutorStore {
-    fn list_executor_defs(&self) -> Result<Vec<ExecutorDef>, OrbitError> {
-        self.store.read().executor_def().list()
-    }
-
-    fn get_executor_def(&self, name: &str) -> Result<Option<ExecutorDef>, OrbitError> {
-        self.store.read().executor_def().get(name)
-    }
-
-    fn upsert_executor_def(&self, def: &ExecutorDef) -> Result<(), OrbitError> {
-        self.store.write(|tx| tx.executor_def().put(def))
     }
 }
 

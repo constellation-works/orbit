@@ -144,16 +144,6 @@ pub struct Task {
     pub hold: Option<crate::task::TaskHold>,
 }
 
-impl Display for Task {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}\t{}\t{}\t{}",
-            self.id, self.status, self.priority, self.title
-        )
-    }
-}
-
 impl Task {
     /// Digest of what a candidate implementation answers to: the description
     /// and acceptance criteria. A preserved or held candidate is resumed only
@@ -282,6 +272,16 @@ impl Task {
             .filter(|relation| relation.relation_type == relation_type)
             .map(|relation| relation.target.clone())
             .collect()
+    }
+}
+
+impl Display for Task {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}\t{}\t{}\t{}",
+            self.id, self.status, self.priority, self.title
+        )
     }
 }
 

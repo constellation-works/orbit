@@ -112,19 +112,6 @@ impl Serialize for ActorIdentity {
     }
 }
 
-/// Payload of the tagged `{"agent": {...}}` form.
-///
-/// `name` carried the agent family for writers that predate the model-only
-/// convention. It is still read as a fallback when `model` is absent, but it
-/// is no longer written, since the family is derived from the model.
-#[derive(Serialize, Deserialize)]
-struct AgentFields {
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    name: String,
-    #[serde(default)]
-    model: String,
-}
-
 impl<'de> Deserialize<'de> for ActorIdentity {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         use serde::de;
@@ -193,6 +180,19 @@ impl<'de> Deserialize<'de> for ActorIdentity {
 
         deserializer.deserialize_any(ActorVisitor)
     }
+}
+
+/// Payload of the tagged `{"agent": {...}}` form.
+///
+/// `name` carried the agent family for writers that predate the model-only
+/// convention. It is still read as a fallback when `model` is absent, but it
+/// is no longer written, since the family is derived from the model.
+#[derive(Serialize, Deserialize)]
+struct AgentFields {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    name: String,
+    #[serde(default)]
+    model: String,
 }
 
 /// Infer Orbit's agent family from a model identifier.

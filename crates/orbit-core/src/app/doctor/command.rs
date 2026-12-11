@@ -294,24 +294,6 @@ pub struct DoctorProbe {
     operator_run: bool,
 }
 
-/// What one probe reads: the workspace runtime, the caller's environment,
-/// whether to scan every database page, the host reads above this crate, and
-/// whether the operator ran `orbit doctor`, the only run whose checks may make
-/// GitHub requests.
-pub(crate) struct Probe<'a> {
-    pub(crate) runtime: &'a OrbitRuntime,
-    pub(crate) env: &'a orbit_common::Env,
-    pub(crate) deep: bool,
-    pub(crate) host: &'a dyn Host,
-    pub(crate) operator_run: bool,
-}
-
-#[derive(Clone, Copy)]
-enum ProbeCheck {
-    One(fn(&Probe<'_>) -> WorkspaceDoctorResult),
-    Many(fn(&Probe<'_>) -> Vec<WorkspaceDoctorResult>),
-}
-
 impl DoctorProbe {
     pub(crate) const fn one(
         name: &'static str,
@@ -381,6 +363,24 @@ impl DoctorProbe {
             ProbeCheck::Many(check) => WorkspaceDoctorResult::timed_many(|| check(&probe)),
         }
     }
+}
+
+/// What one probe reads: the workspace runtime, the caller's environment,
+/// whether to scan every database page, the host reads above this crate, and
+/// whether the operator ran `orbit doctor`, the only run whose checks may make
+/// GitHub requests.
+pub(crate) struct Probe<'a> {
+    pub(crate) runtime: &'a OrbitRuntime,
+    pub(crate) env: &'a orbit_common::Env,
+    pub(crate) deep: bool,
+    pub(crate) host: &'a dyn Host,
+    pub(crate) operator_run: bool,
+}
+
+#[derive(Clone, Copy)]
+enum ProbeCheck {
+    One(fn(&Probe<'_>) -> WorkspaceDoctorResult),
+    Many(fn(&Probe<'_>) -> Vec<WorkspaceDoctorResult>),
 }
 
 /// Clear stale lock records while preserving locks held by live processes.

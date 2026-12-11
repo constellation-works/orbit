@@ -767,6 +767,7 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/architecture/test-report-runtime-layers.py"
   run_guard "$repo_root/scripts/rust-style/test-check-source-style-diff.py"
   run_guard "$repo_root/scripts/rust-style/test-fix-super-super.py"
+  run_guard "$repo_root/scripts/rust-style/test-fix-impl-order.py"
   run_guard "$repo_root/scripts/codeql/test-codeql-extension-schema.py"
   run_guard "$repo_root/scripts/codeql/test-codeql-production-paths.py"
   run_guard "$repo_root/scripts/assets/test-auto-task-body-history.py"

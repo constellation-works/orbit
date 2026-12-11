@@ -39,39 +39,6 @@ pub(super) struct WorkspaceRuntimeCache {
     observation: Mutex<HashMap<String, CachedRuntime>>,
 }
 
-/// One built workspace core together with the facts it was composed from.
-struct CachedRuntime {
-    workspace: Workspace,
-    checkout: WorkspaceCheckout,
-    stamp: RegisteredRuntimeStamp,
-    value: Arc<Core>,
-}
-
-impl CachedRuntime {
-    /// `ResolvedWorkspaceSelection::local_root` is deliberately not compared:
-    /// the writable open and the observation open both compose against the
-    /// registered checkout's own `.orbit` for both roots, so a selection that
-    /// differs only there yields the same runtime.
-    fn matches(
-        &self,
-        selected: &ResolvedWorkspaceSelection,
-        stamp: &RegisteredRuntimeStamp,
-    ) -> bool {
-        self.workspace == selected.workspace
-            && self.checkout == selected.checkout
-            && self.stamp == *stamp
-    }
-}
-
-impl Default for WorkspaceRuntimeCache {
-    fn default() -> Self {
-        Self {
-            writable: Mutex::new(HashMap::new()),
-            observation: Mutex::new(HashMap::new()),
-        }
-    }
-}
-
 impl WorkspaceRuntimeCache {
     /// Reuse the writable runtime already built for `selected`, or build one
     /// and keep it.
@@ -104,6 +71,39 @@ impl WorkspaceRuntimeCache {
             host_plugins,
             build,
         )
+    }
+}
+
+impl Default for WorkspaceRuntimeCache {
+    fn default() -> Self {
+        Self {
+            writable: Mutex::new(HashMap::new()),
+            observation: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+/// One built workspace core together with the facts it was composed from.
+struct CachedRuntime {
+    workspace: Workspace,
+    checkout: WorkspaceCheckout,
+    stamp: RegisteredRuntimeStamp,
+    value: Arc<Core>,
+}
+
+impl CachedRuntime {
+    /// `ResolvedWorkspaceSelection::local_root` is deliberately not compared:
+    /// the writable open and the observation open both compose against the
+    /// registered checkout's own `.orbit` for both roots, so a selection that
+    /// differs only there yields the same runtime.
+    fn matches(
+        &self,
+        selected: &ResolvedWorkspaceSelection,
+        stamp: &RegisteredRuntimeStamp,
+    ) -> bool {
+        self.workspace == selected.workspace
+            && self.checkout == selected.checkout
+            && self.stamp == *stamp
     }
 }
 

@@ -87,17 +87,17 @@ pub(crate) enum WorkerLaunchError {
     Uncertain(OrbitError),
 }
 
-impl From<OrbitError> for WorkerLaunchError {
-    fn from(error: OrbitError) -> Self {
-        Self::NotStarted(error)
-    }
-}
-
 impl WorkerLaunchError {
     pub(crate) fn into_error(self) -> OrbitError {
         match self {
             Self::NotStarted(error) | Self::Uncertain(error) => error,
         }
+    }
+}
+
+impl From<OrbitError> for WorkerLaunchError {
+    fn from(error: OrbitError) -> Self {
+        Self::NotStarted(error)
     }
 }
 

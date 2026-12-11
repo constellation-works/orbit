@@ -31,123 +31,6 @@ pub struct HostPluginMcpCache {
     cached: Mutex<Option<CachedHost>>,
 }
 
-struct CachedHost {
-    global_root: PathBuf,
-    config_stamp: FileStamp,
-    config: ResolvedConfig,
-    database_identity: FileIdentity,
-    store: Store,
-    surface: Option<(PluginStamp, Arc<HostPluginMcpSurface>)>,
-}
-
-#[derive(PartialEq, Eq)]
-struct PluginStamp {
-    rows: Vec<InstalledPlugin>,
-    files: Vec<FileStamp>,
-    definitions: Vec<Option<Vec<DefinitionStamp>>>,
-}
-
-#[derive(PartialEq, Eq)]
-struct DefinitionStamp {
-    path: PathBuf,
-    digest: Option<String>,
-}
-
-impl PluginStamp {
-    fn read(store: &Store, global_root: &Path) -> Result<Self, OrbitError> {
-        let rows = store.read().and_then(|snapshot| snapshot.plugin().list())?;
-        let files = rows
-            .iter()
-            .flat_map(|row| {
-                [
-                    FileStamp::read(&Path::new(&row.install_path).join(MANIFEST_FILE_NAME)),
-                    FileStamp::read(&grants::plugin_grant_witness_path(global_root, &row.name)),
-                    FileStamp::read(&build_witness::plugin_build_witness_path(
-                        global_root,
-                        &row.name,
-                    )),
-                ]
-            })
-            .collect();
-        let definitions = rows
-            .iter()
-            .map(|row| {
-                let plugin = cache::load_installed_plugin(row).ok()?;
-                // Resolve membership even for a refused contribution, so fixing
-                // an invalid file or a missing literal restores admission. Read
-                // bytes rather than relying on mtime/length: permission changes
-                // and same-sized edits must also invalidate the surface.
-                Some(
-                    plugin
-                        .definitions
-                        .activities
-                        .iter()
-                        .chain(&plugin.definitions.jobs)
-                        .chain(&plugin.definitions.routines)
-                        .chain(&plugin.definitions.auto_tasks)
-                        .map(|path| DefinitionStamp {
-                            path: path.clone(),
-                            digest: std::fs::read(path)
-                                .ok()
-                                .map(|bytes| manifest_digest(&bytes)),
-                        })
-                        .collect(),
-                )
-            })
-            .collect();
-        Ok(Self {
-            rows,
-            files,
-            definitions,
-        })
-    }
-}
-
-#[derive(PartialEq, Eq)]
-pub(crate) struct FileStamp {
-    link: Option<(SystemTime, u64, bool)>,
-    target: Option<(SystemTime, u64)>,
-}
-
-impl FileStamp {
-    pub(crate) fn read(path: &Path) -> Self {
-        Self {
-            link: std::fs::symlink_metadata(path).ok().and_then(|metadata| {
-                Some((
-                    metadata.modified().ok()?,
-                    metadata.len(),
-                    metadata.file_type().is_symlink(),
-                ))
-            }),
-            target: std::fs::metadata(path)
-                .ok()
-                .and_then(|metadata| Some((metadata.modified().ok()?, metadata.len()))),
-        }
-    }
-}
-
-/// Detect database replacement without treating every audit write as a change.
-#[derive(PartialEq, Eq)]
-pub(crate) struct FileIdentity {
-    created: Option<SystemTime>,
-    #[cfg(unix)]
-    device_inode: (u64, u64),
-}
-
-impl FileIdentity {
-    pub(crate) fn read(path: &Path) -> Result<Self, OrbitError> {
-        let metadata = std::fs::metadata(path)?;
-        Ok(Self {
-            created: metadata.created().ok(),
-            #[cfg(unix)]
-            device_inode: {
-                use std::os::unix::fs::MetadataExt;
-                (metadata.dev(), metadata.ino())
-            },
-        })
-    }
-}
-
 impl HostPluginMcpCache {
     /// An empty cache that opens the host store through `opener`.
     pub fn new(opener: StoreOpener) -> Self {
@@ -224,6 +107,123 @@ impl HostPluginMcpCache {
             host.surface = Some((stamp, Arc::clone(&surface)));
         }
         Ok(surface)
+    }
+}
+
+struct CachedHost {
+    global_root: PathBuf,
+    config_stamp: FileStamp,
+    config: ResolvedConfig,
+    database_identity: FileIdentity,
+    store: Store,
+    surface: Option<(PluginStamp, Arc<HostPluginMcpSurface>)>,
+}
+
+#[derive(PartialEq, Eq)]
+struct PluginStamp {
+    rows: Vec<InstalledPlugin>,
+    files: Vec<FileStamp>,
+    definitions: Vec<Option<Vec<DefinitionStamp>>>,
+}
+
+impl PluginStamp {
+    fn read(store: &Store, global_root: &Path) -> Result<Self, OrbitError> {
+        let rows = store.read().and_then(|snapshot| snapshot.plugin().list())?;
+        let files = rows
+            .iter()
+            .flat_map(|row| {
+                [
+                    FileStamp::read(&Path::new(&row.install_path).join(MANIFEST_FILE_NAME)),
+                    FileStamp::read(&grants::plugin_grant_witness_path(global_root, &row.name)),
+                    FileStamp::read(&build_witness::plugin_build_witness_path(
+                        global_root,
+                        &row.name,
+                    )),
+                ]
+            })
+            .collect();
+        let definitions = rows
+            .iter()
+            .map(|row| {
+                let plugin = cache::load_installed_plugin(row).ok()?;
+                // Resolve membership even for a refused contribution, so fixing
+                // an invalid file or a missing literal restores admission. Read
+                // bytes rather than relying on mtime/length: permission changes
+                // and same-sized edits must also invalidate the surface.
+                Some(
+                    plugin
+                        .definitions
+                        .activities
+                        .iter()
+                        .chain(&plugin.definitions.jobs)
+                        .chain(&plugin.definitions.routines)
+                        .chain(&plugin.definitions.auto_tasks)
+                        .map(|path| DefinitionStamp {
+                            path: path.clone(),
+                            digest: std::fs::read(path)
+                                .ok()
+                                .map(|bytes| manifest_digest(&bytes)),
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        Ok(Self {
+            rows,
+            files,
+            definitions,
+        })
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct DefinitionStamp {
+    path: PathBuf,
+    digest: Option<String>,
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    link: Option<(SystemTime, u64, bool)>,
+    target: Option<(SystemTime, u64)>,
+}
+
+impl FileStamp {
+    pub(crate) fn read(path: &Path) -> Self {
+        Self {
+            link: std::fs::symlink_metadata(path).ok().and_then(|metadata| {
+                Some((
+                    metadata.modified().ok()?,
+                    metadata.len(),
+                    metadata.file_type().is_symlink(),
+                ))
+            }),
+            target: std::fs::metadata(path)
+                .ok()
+                .and_then(|metadata| Some((metadata.modified().ok()?, metadata.len()))),
+        }
+    }
+}
+
+/// Detect database replacement without treating every audit write as a change.
+#[derive(PartialEq, Eq)]
+pub(crate) struct FileIdentity {
+    created: Option<SystemTime>,
+    #[cfg(unix)]
+    device_inode: (u64, u64),
+}
+
+impl FileIdentity {
+    pub(crate) fn read(path: &Path) -> Result<Self, OrbitError> {
+        let metadata = std::fs::metadata(path)?;
+        Ok(Self {
+            created: metadata.created().ok(),
+            #[cfg(unix)]
+            device_inode: {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.dev(), metadata.ino())
+            },
+        })
     }
 }
 

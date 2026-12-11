@@ -151,43 +151,6 @@ pub struct AgentBlocker {
     pub requires_os: Option<HostOs>,
 }
 
-/// What a blocker's kind says stopped the agent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentBlockerClass {
-    /// The task needs a human before it continues. Every kind not named
-    /// below.
-    Task,
-    /// An Orbit upgrade refused the agent's own `orbit` commands: the host
-    /// is mid-upgrade, and the step can run again once it settles.
-    UpgradePending,
-}
-
-impl AgentBlockerClass {
-    /// Classify a kind token.
-    ///
-    /// Agents spell an upgrade refusal many ways (`upgrade_pending`,
-    /// `upgrade_admission_refused`, `orbit_upgrade_admission_refused`,
-    /// `orbit.generation_switch_pending`), so the kind is read by its words:
-    /// split on `_`, `.`, `:` and `-`, case-insensitively. `upgrade` with
-    /// `admission`, `pending` or `quiesce`, or `generation` with `switch`,
-    /// is an upgrade refusal.
-    #[must_use]
-    pub fn of_kind(kind: &str) -> Self {
-        let words: Vec<String> = kind
-            .split(['_', '.', ':', '-'])
-            .map(str::to_ascii_lowercase)
-            .collect();
-        let has = |word: &str| words.iter().any(|candidate| candidate == word);
-        if (has("upgrade") && (has("admission") || has("pending") || has("quiesce")))
-            || (has("generation") && has("switch"))
-        {
-            Self::UpgradePending
-        } else {
-            Self::Task
-        }
-    }
-}
-
 impl AgentBlocker {
     /// The class of this blocker's kind.
     #[must_use]
@@ -234,6 +197,43 @@ impl AgentBlocker {
                 requires_os_suffix(self.requires_os),
                 self.evidence
             ),
+        }
+    }
+}
+
+/// What a blocker's kind says stopped the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentBlockerClass {
+    /// The task needs a human before it continues. Every kind not named
+    /// below.
+    Task,
+    /// An Orbit upgrade refused the agent's own `orbit` commands: the host
+    /// is mid-upgrade, and the step can run again once it settles.
+    UpgradePending,
+}
+
+impl AgentBlockerClass {
+    /// Classify a kind token.
+    ///
+    /// Agents spell an upgrade refusal many ways (`upgrade_pending`,
+    /// `upgrade_admission_refused`, `orbit_upgrade_admission_refused`,
+    /// `orbit.generation_switch_pending`), so the kind is read by its words:
+    /// split on `_`, `.`, `:` and `-`, case-insensitively. `upgrade` with
+    /// `admission`, `pending` or `quiesce`, or `generation` with `switch`,
+    /// is an upgrade refusal.
+    #[must_use]
+    pub fn of_kind(kind: &str) -> Self {
+        let words: Vec<String> = kind
+            .split(['_', '.', ':', '-'])
+            .map(str::to_ascii_lowercase)
+            .collect();
+        let has = |word: &str| words.iter().any(|candidate| candidate == word);
+        if (has("upgrade") && (has("admission") || has("pending") || has("quiesce")))
+            || (has("generation") && has("switch"))
+        {
+            Self::UpgradePending
+        } else {
+            Self::Task
         }
     }
 }

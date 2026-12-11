@@ -29,14 +29,6 @@ pub struct ClockSettings {
     pub cadence_seconds: u64,
 }
 
-impl Default for ClockSettings {
-    fn default() -> Self {
-        Self {
-            cadence_seconds: DEFAULT_CLOCK_CADENCE_SECONDS,
-        }
-    }
-}
-
 impl ClockSettings {
     /// Require a whole-minute cadence between 60 and 3,600 seconds inclusive.
     pub fn validate(self) -> Result<Self, OrbitError> {
@@ -49,6 +41,14 @@ impl ClockSettings {
             )));
         }
         Ok(self)
+    }
+}
+
+impl Default for ClockSettings {
+    fn default() -> Self {
+        Self {
+            cadence_seconds: DEFAULT_CLOCK_CADENCE_SECONDS,
+        }
     }
 }
 

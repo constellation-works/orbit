@@ -76,16 +76,6 @@ pub(in crate::app::run::pr_repair) struct PassReads {
     pub(super) catalog: Option<Result<(), String>>,
 }
 
-/// Facts learned before a candidate is refused. A policy hold can precede
-/// the forge read, so a missing blocker must remain unknown.
-#[derive(Default)]
-pub(in crate::app::run::pr_repair) struct RepairObservation {
-    pub(in crate::app::run::pr_repair) pr_number: Option<String>,
-    pub(in crate::app::run::pr_repair) blocker: Option<PrAutoFixBlocker>,
-    /// The delivery hold of a held leaf the pass considered.
-    pub(in crate::app::run::pr_repair) hold_code: Option<&'static str>,
-}
-
 impl PassReads {
     /// Reads for one operator request, which ignore [`CLEAN_RECHECK`].
     pub(in crate::app::run::pr_repair) fn fresh() -> Self {
@@ -94,6 +84,16 @@ impl PassReads {
             ..Self::default()
         }
     }
+}
+
+/// Facts learned before a candidate is refused. A policy hold can precede
+/// the forge read, so a missing blocker must remain unknown.
+#[derive(Default)]
+pub(in crate::app::run::pr_repair) struct RepairObservation {
+    pub(in crate::app::run::pr_repair) pr_number: Option<String>,
+    pub(in crate::app::run::pr_repair) blocker: Option<PrAutoFixBlocker>,
+    /// The delivery hold of a held leaf the pass considered.
+    pub(in crate::app::run::pr_repair) hold_code: Option<&'static str>,
 }
 
 pub(in crate::app::run::pr_repair) enum BlockerRead {

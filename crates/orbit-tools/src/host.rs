@@ -244,6 +244,18 @@ impl From<WorkflowVerb> for OrbitBuiltinAction {
     }
 }
 
+impl From<SearchVerb> for OrbitBuiltinAction {
+    fn from(verb: SearchVerb) -> Self {
+        Self::Search(verb)
+    }
+}
+
+impl From<AttentionVerb> for OrbitBuiltinAction {
+    fn from(verb: AttentionVerb) -> Self {
+        Self::Attention(verb)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OrbitTaskScope {
     pub orbit_root: Option<PathBuf>,
@@ -325,17 +337,5 @@ pub trait OrbitToolHost: Send + Sync {
     /// observe drain readiness (`orbit.workflow.auto` action `status`).
     fn allows_resident_drain_status(&self) -> bool {
         false
-    }
-}
-
-impl From<SearchVerb> for OrbitBuiltinAction {
-    fn from(verb: SearchVerb) -> Self {
-        Self::Search(verb)
-    }
-}
-
-impl From<AttentionVerb> for OrbitBuiltinAction {
-    fn from(verb: AttentionVerb) -> Self {
-        Self::Attention(verb)
     }
 }

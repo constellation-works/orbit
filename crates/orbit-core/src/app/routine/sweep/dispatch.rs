@@ -21,6 +21,21 @@ pub(super) struct RuntimeDispatch<'a> {
     pub(super) source_cache: SourceCache,
 }
 
+impl RuntimeDispatch<'_> {
+    fn shown_job_run(&self, source_orbit_dir: &Path, run_id: &str) -> Option<JobRun> {
+        let key = (source_orbit_dir.to_path_buf(), run_id.to_string());
+        if let Some(run) = self.shown_runs.borrow().get(&key) {
+            return Some(run.clone());
+        }
+        let run = self
+            .runtimes
+            .get(source_orbit_dir)
+            .and_then(|runtime| crate::app::run::show_job_run(runtime, run_id).ok())?;
+        self.shown_runs.borrow_mut().insert(key, run.clone());
+        Some(run)
+    }
+}
+
 impl RoutineDispatch for RuntimeDispatch<'_> {
     fn evaluate_delivery(
         &self,
@@ -190,20 +205,5 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             Some(commit) => format!("{}+{commit}", build.version),
             None => build.version,
         })
-    }
-}
-
-impl RuntimeDispatch<'_> {
-    fn shown_job_run(&self, source_orbit_dir: &Path, run_id: &str) -> Option<JobRun> {
-        let key = (source_orbit_dir.to_path_buf(), run_id.to_string());
-        if let Some(run) = self.shown_runs.borrow().get(&key) {
-            return Some(run.clone());
-        }
-        let run = self
-            .runtimes
-            .get(source_orbit_dir)
-            .and_then(|runtime| crate::app::run::show_job_run(runtime, run_id).ok())?;
-        self.shown_runs.borrow_mut().insert(key, run.clone());
-        Some(run)
     }
 }

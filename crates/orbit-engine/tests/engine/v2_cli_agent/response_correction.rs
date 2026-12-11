@@ -160,13 +160,6 @@ struct Fixture {
     fake: FakeCli,
 }
 
-struct Dispatched {
-    outcome: orbit_engine::DispatchOutcome,
-    sandbox_requests: Vec<(String, Option<String>)>,
-    superseded_traces: Vec<orbit_engine::DispatchInvocationTrace>,
-    omitted_requirement_notes: Vec<String>,
-}
-
 impl Fixture {
     /// Invocation 1 runs `first` and each later one runs `later`, both shell.
     fn new(first: &str, later: &str) -> Self {
@@ -325,6 +318,13 @@ impl Fixture {
             || self.dispatch(policy, wall_clock_timeout_seconds),
         )
     }
+}
+
+struct Dispatched {
+    outcome: orbit_engine::DispatchOutcome,
+    sandbox_requests: Vec<(String, Option<String>)>,
+    superseded_traces: Vec<orbit_engine::DispatchInvocationTrace>,
+    omitted_requirement_notes: Vec<String>,
 }
 
 fn admitted(max_rounds: u32) -> Option<ResponseCorrectionPolicy> {

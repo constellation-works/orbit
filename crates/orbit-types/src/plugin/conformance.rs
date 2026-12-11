@@ -31,50 +31,6 @@ pub struct PluginTestFile {
     pub tests: Vec<PluginTestCase>,
 }
 
-/// One golden: call `tool` with `input`, expect output or plugin error fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PluginTestCase {
-    pub name: String,
-    /// The manifest verb, not the canonical `<ns>.<verb>` name: a golden
-    /// travels with the plugin and must not depend on whether the host
-    /// verified a first-party origin.
-    pub tool: String,
-    #[serde(default)]
-    pub input: Value,
-    /// Fixture values for the plugin's declared `spec.secrets`, by name. A
-    /// conformance run delivers these — and only these — exactly as the host
-    /// delivers stored secrets, each at version [`FIXTURE_SECRET_VERSION`];
-    /// it never reads the host's secret store. A declared secret the case
-    /// leaves out is unset for that case.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub secrets: BTreeMap<String, String>,
-    pub expect: PluginTestExpectation,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum PluginTestExpectation {
-    /// The exact tool output. Compared as JSON, so key order does not matter.
-    Output { output: Value },
-    /// A backend-declared error, with optional retryability and detail checks.
-    Error { error: PluginTestErrorExpectation },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PluginTestErrorExpectation {
-    pub code: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retryable: Option<bool>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_json"
-    )]
-    pub detail: Option<Value>,
-}
-
 impl PluginTestFile {
     /// Structural validation: versions, kinds, verb spelling, duplicate test
     /// names. `field` prefixes each diagnostic with the file it came from.
@@ -140,6 +96,50 @@ impl PluginTestFile {
         }
         Ok(())
     }
+}
+
+/// One golden: call `tool` with `input`, expect output or plugin error fields.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginTestCase {
+    pub name: String,
+    /// The manifest verb, not the canonical `<ns>.<verb>` name: a golden
+    /// travels with the plugin and must not depend on whether the host
+    /// verified a first-party origin.
+    pub tool: String,
+    #[serde(default)]
+    pub input: Value,
+    /// Fixture values for the plugin's declared `spec.secrets`, by name. A
+    /// conformance run delivers these — and only these — exactly as the host
+    /// delivers stored secrets, each at version [`FIXTURE_SECRET_VERSION`];
+    /// it never reads the host's secret store. A declared secret the case
+    /// leaves out is unset for that case.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub secrets: BTreeMap<String, String>,
+    pub expect: PluginTestExpectation,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum PluginTestExpectation {
+    /// The exact tool output. Compared as JSON, so key order does not matter.
+    Output { output: Value },
+    /// A backend-declared error, with optional retryability and detail checks.
+    Error { error: PluginTestErrorExpectation },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginTestErrorExpectation {
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retryable: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_json"
+    )]
+    pub detail: Option<Value>,
 }
 
 /// Keep an explicitly expected JSON null distinct from an omitted detail.

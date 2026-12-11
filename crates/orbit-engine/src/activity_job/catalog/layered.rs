@@ -9,15 +9,6 @@ pub(super) struct LayeredCatalog<T> {
     pub(super) sources: BTreeMap<String, PathBuf>,
 }
 
-impl<T> Default for LayeredCatalog<T> {
-    fn default() -> Self {
-        Self {
-            entries: BTreeMap::new(),
-            sources: BTreeMap::new(),
-        }
-    }
-}
-
 impl<T> LayeredCatalog<T> {
     pub(super) fn load_dir<A, F>(
         &mut self,
@@ -126,6 +117,15 @@ impl<T> LayeredCatalog<T> {
             }
             self.sources.insert(name.clone(), path);
             self.entries.insert(name, spec);
+        }
+    }
+}
+
+impl<T> Default for LayeredCatalog<T> {
+    fn default() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            sources: BTreeMap::new(),
         }
     }
 }

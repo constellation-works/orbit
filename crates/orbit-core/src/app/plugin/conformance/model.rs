@@ -38,16 +38,6 @@ pub struct PluginTestReport {
     pub deferral: Option<PluginTestDeferral>,
 }
 
-/// A run deferred to the host because `sandbox-exec` cannot apply the
-/// backend's profile where it ran.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PluginTestDeferral {
-    /// The Seatbelt apply probe's refusal.
-    pub reason: String,
-    /// One `SKIP: sandbox-exec cannot apply a profile:` line per case.
-    pub notices: Vec<String>,
-}
-
 impl PluginTestReport {
     pub fn passed(&self) -> bool {
         !self.results.is_empty() && self.results.iter().all(|result| result.passed)
@@ -67,6 +57,16 @@ impl PluginTestReport {
             .map(|result| result.name.as_str())
             .collect()
     }
+}
+
+/// A run deferred to the host because `sandbox-exec` cannot apply the
+/// backend's profile where it ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginTestDeferral {
+    /// The Seatbelt apply probe's refusal.
+    pub reason: String,
+    /// One `SKIP: sandbox-exec cannot apply a profile:` line per case.
+    pub notices: Vec<String>,
 }
 
 /// How `orbit plugin test` was asked to treat a manifest's requested profile.

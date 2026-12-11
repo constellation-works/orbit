@@ -20,6 +20,15 @@ pub enum ScopeArg {
     Workspace,
 }
 
+impl ScopeArg {
+    pub(super) fn client_scope(self) -> McpClientScope {
+        match self {
+            Self::Home => McpClientScope::Home,
+            Self::Workspace => McpClientScope::Workspace,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
 pub(super) enum McpProvider {
     Claude,
@@ -43,15 +52,6 @@ impl McpProvider {
             Self::Cursor => McpClient::Cursor,
             Self::Vscode => McpClient::Vscode,
             Self::Windsurf => McpClient::Windsurf,
-        }
-    }
-}
-
-impl ScopeArg {
-    pub(super) fn client_scope(self) -> McpClientScope {
-        match self {
-            Self::Home => McpClientScope::Home,
-            Self::Workspace => McpClientScope::Workspace,
         }
     }
 }

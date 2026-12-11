@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Self-test for the R21 fixer: impls move whole to follow their type, in the checker's order."""
+
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPTS = Path(__file__).resolve().parent
+
+SOURCE = """\
+//! Doc.
+
+/// A ledger.
+pub struct Ledger;
+
+pub fn between() {}
+
+/// Shown.
+impl std::fmt::Display for Ledger {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ledger")
+    }
+}
+
+#[cfg(unix)]
+impl Ledger {
+    /// Opens it.
+    pub fn open(&self) {}
+}
+
+impl From<Ledger> for String {
+    fn from(_: Ledger) -> String {
+        String::new()
+    }
+}
+
+impl crate::Other for Ledger {}
+
+mod inner {
+    struct Entry;
+
+    fn gap() {}
+
+    impl Default for Entry {
+        fn default() -> Self {
+            Entry
+        }
+    }
+
+    impl Entry {
+        fn new() -> Self {
+            Entry
+        }
+    }
+}
+"""
+
+FIXED = """\
+//! Doc.
+
+/// A ledger.
+pub struct Ledger;
+
+#[cfg(unix)]
+impl Ledger {
+    /// Opens it.
+    pub fn open(&self) {}
+}
+
+/// Shown.
+impl std::fmt::Display for Ledger {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ledger")
+    }
+}
+
+impl From<Ledger> for String {
+    fn from(_: Ledger) -> String {
+        String::new()
+    }
+}
+
+impl crate::Other for Ledger {}
+
+pub fn between() {}
+
+mod inner {
+    struct Entry;
+
+    impl Entry {
+        fn new() -> Self {
+            Entry
+        }
+    }
+
+    impl Default for Entry {
+        fn default() -> Self {
+            Entry
+        }
+    }
+
+    fn gap() {}
+}
+"""
+
+MACRO = """\
+struct Loud;
+
+macro_rules! shout {
+    () => {};
+}
+
+impl Loud {
+    fn go(&self) {
+        shout!();
+    }
+}
+"""
+
+HOIST = """\
+fn helper() {}
+
+struct Late;
+
+fn other() {}
+
+impl Late {
+    fn go(&self) {}
+}
+"""
+
+HOISTED = """\
+struct Late;
+
+impl Late {
+    fn go(&self) {}
+}
+
+fn helper() {}
+
+fn other() {}
+"""
+
+VARIANTS = """\
+#[cfg(unix)]
+struct Watch;
+
+#[cfg(unix)]
+impl Watch {
+    fn arm() {}
+}
+
+#[cfg(not(unix))]
+struct Watch;
+
+#[cfg(not(unix))]
+impl Watch {
+    fn arm() {}
+}
+"""
+
+
+class FixImplOrder(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        (self.root / "scripts/rust-style").mkdir(parents=True)
+        for name in ("check-source-style.py", "fix-impl-order.py"):
+            shutil.copy(SCRIPTS / name, self.root / "scripts/rust-style" / name)
+        for name, text in {
+            "src/moved.rs": SOURCE,
+            "src/macro_use.rs": MACRO,
+            "src/variants.rs": VARIANTS,
+            "src/hoist.rs": HOIST,
+        }.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def run_fixer(self, *args):
+        return subprocess.run(
+            [sys.executable, str(self.root / "scripts/rust-style/fix-impl-order.py"), *args],
+            cwd=self.root, capture_output=True, text=True,
+        )
+
+    def read(self, name):
+        return (self.root / name).read_text()
+
+    def test_impls_follow_their_type_in_order(self):
+        result = self.run_fixer("src/moved.rs")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read("src/moved.rs"), FIXED)
+
+    def test_second_run_changes_nothing(self):
+        self.run_fixer("src/moved.rs")
+        result = self.run_fixer("src/moved.rs")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("rewrote 0 file(s)", result.stdout)
+        self.assertEqual(self.read("src/moved.rs"), FIXED)
+
+    def test_dry_run_rewrites_nothing(self):
+        result = self.run_fixer("--dry-run", "src/moved.rs")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("would rewrite 1 file(s)", result.stdout)
+        self.assertEqual(self.read("src/moved.rs"), SOURCE)
+
+    def test_impl_using_a_macro_defined_above_it_stays_put(self):
+        result = self.run_fixer("src/macro_use.rs")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("src/macro_use.rs:7: left in place", result.stderr)
+        self.assertEqual(self.read("src/macro_use.rs"), MACRO)
+
+    def test_a_type_group_goes_above_the_functions_before_it(self):
+        result = self.run_fixer("src/hoist.rs")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read("src/hoist.rs"), HOISTED)
+
+    def test_cfg_variants_keep_their_impls(self):
+        result = self.run_fixer("src/variants.rs")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read("src/variants.rs"), VARIANTS)
+
+    def test_operand_outside_the_repository_exits_2(self):
+        result = self.run_fixer("/nonexistent/file.rs")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(self.read("src/moved.rs"), SOURCE)
+
+
+if __name__ == "__main__":
+    unittest.main()
