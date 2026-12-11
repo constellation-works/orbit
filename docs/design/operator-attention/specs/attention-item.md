@@ -133,6 +133,12 @@ Notes that bind implementations:
 - **`ci_red` and repair tasks.** When Orbit's CI sweep has already filed a repair task for the
   failing run (the filing evidence in `task/ci_sweep_filing.rs`), the item sets `refs.task_id`
   to it and `next` points at that task instead of suggesting another filing.
+  When that task is a `backlog` repair tagged `os:<platform>`, filed over an hour ago, and
+  no live host of that OS serves the workspace (this host, or a follower with a live
+  executor census row), the item adds `detail.os_stranded_repair` (`task_id`, `required_os`,
+  `age_seconds`, `waits_for`), appends the wait to `reason`, and makes `next` a drain start
+  with the task's `orbit.task.show` under `also`; the fingerprint carries the task id, not
+  the age.
 - **Progress, not just age.** The pilot found no durable "last activity" heartbeat on job
   runs, but a workflow run's pipeline state is durable progress: its `updated_at` advances
   with step activity, and recorded steps carry their own start/finish times. `run_stuck`
@@ -229,7 +235,7 @@ The task-level implementation returns at most 32 warning findings in `detail.fin
 | `run_stuck` | `orbit.run` action `show`; `also`: `orbit.pipeline.cancel` (`confirm: true`, CLI `orbit run cancel`) |
 | `delivery_stale_base` | inspect owner-only commits and preserve them and tracked changes before reconciling the base with origin, then retry delivery |
 | `claim_stale` | `orbit.task.recover` action `recover_claim` (needs exact tool keys `reason`, `request_key`, `expected_phase`, `status`; CLI flags `--reason`, `--request`, `--phase`, `--status`); its `summary` says it needs an operator, or a resident cycle holding `recover` once the reservation has expired and the claiming host reports no live run ([mandate and authority](../../resident-orchestrator/specs/mandate-and-authority.md#claim-recovery)); `also`: the claim inspection |
-| `ci_red` | the repair task's `orbit.task.show` when one exists, else `github.run.view` on the failing run |
+| `ci_red` | the repair task's `orbit.task.show` when one exists, else `github.run.view` on the failing run; for an OS-stranded repair (`detail.os_stranded_repair`), `orbit.workflow` `action: auto`, `mode: start` with `orbit.task.show` under `also` |
 | `friction_untriaged` | `orbit.friction` action `update` with `status: triaged` (the operator edits tags or body first when needed) |
 | `host_unhealthy` | `orbit.drain.probe` or `orbit host show` for diagnosis, plus the failing doctor check's own fix hint when it names one |
 | `notice_open` | `orbit.notice.show`; `also`: `orbit.notice.close` (needs `reason`) |

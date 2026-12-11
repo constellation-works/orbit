@@ -16,11 +16,13 @@ use super::source::{
     AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
     workspace_degraded,
 };
+use super::stranded_repair::{StrandedRepair, stranded_repair};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Base;
 use crate::runtime::Stored;
+use crate::unit::host_label::fleet_label_hosts;
 
 const CI_BRANCH_RUN_LIMIT: usize = 100;
 
@@ -29,6 +31,15 @@ struct CachedRuns {
     base_branch: String,
     head_sha: String,
     runs: Vec<Value>,
+}
+
+/// An open CI repair task as the `ci_red` item reads it.
+#[derive(Clone)]
+struct RepairTask {
+    id: String,
+    meta: AttentionTask,
+    /// Set when no live host of the task's required OS can start it.
+    stranded: Option<StrandedRepair>,
 }
 
 fn ci_cache() -> &'static Mutex<HashMap<String, CachedRuns>> {
@@ -200,7 +211,8 @@ fn call_provider(
 fn build_repair_lookup(
     runtime: &Stored,
     open_tasks: &SharedOpenTasks,
-) -> BTreeMap<String, (String, Option<AttentionTask>)> {
+    now: DateTime<Utc>,
+) -> BTreeMap<String, RepairTask> {
     use orbit_types::task::CiFailureIdentity;
     let mut lookup = BTreeMap::new();
     let Ok(tasks) = open_tasks.get(runtime) else {
@@ -216,10 +228,15 @@ fn build_repair_lookup(
         let Ok(Some(identity)) = CiFailureIdentity::from_history(&history) else {
             continue;
         };
+        let stranded = stranded_repair(task, || fleet_label_hosts(runtime), now);
         for source in &identity.sources {
             lookup
                 .entry(source.run_id.clone())
-                .or_insert_with(|| (task.id.clone(), Some(attention_task(task))));
+                .or_insert_with(|| RepairTask {
+                    id: task.id.to_string(),
+                    meta: attention_task(task),
+                    stranded: stranded.clone(),
+                });
         }
     }
     lookup
@@ -475,7 +492,7 @@ pub(super) fn read_ci_attention(
     // is still safe to report, degraded explicitly below.
     let pending_commit = super::source::pending_commit_message(runtime.stored());
     let mut repair_lookup_degraded = false;
-    let mut repair_lookup: Option<BTreeMap<String, (String, Option<AttentionTask>)>> = None;
+    let mut repair_lookup: Option<BTreeMap<String, RepairTask>> = None;
     for (workflow_key, run) in newest_by_workflow {
         let conclusion = value_string(&run["conclusion"]);
         if conclusion != "failure" && conclusion != "timed_out" {
@@ -514,26 +531,44 @@ pub(super) fn read_ci_attention(
             None
         } else {
             let lookup = repair_lookup
-                .get_or_insert_with(|| build_repair_lookup(runtime.stored(), open_tasks));
+                .get_or_insert_with(|| build_repair_lookup(runtime.stored(), open_tasks, now));
             lookup.get(&run_id).cloned()
         };
-        let (next, refs_task, task_meta) = if let Some((task_id, task_meta)) = &repair {
-            (
-                AttentionNext {
-                    summary: "Inspect the CI repair task".into(),
-                    tool: Some("orbit.task.show".into()),
-                    input: Some(json!({"id": task_id, "workspace": workspace.id})),
-                    command: format!(
-                        "orbit --workspace '{}' task show {}",
-                        workspace.id.replace('\'', "'\\''"),
-                        task_id
+        let stranded = repair.as_ref().and_then(|repair| repair.stranded.clone());
+        let (next, refs_task, task_meta) = if let Some(repair) = &repair {
+            let task_id = &repair.id;
+            let show = AttentionNext {
+                summary: "Inspect the CI repair task".into(),
+                tool: Some("orbit.task.show".into()),
+                input: Some(json!({"id": task_id, "workspace": workspace.id})),
+                command: format!(
+                    "orbit --workspace '{}' task show {}",
+                    workspace.id.replace('\'', "'\\''"),
+                    task_id
+                ),
+                needs: Vec::new(),
+                also: Vec::new(),
+            };
+            let next = match &stranded {
+                Some(stranded) => AttentionNext {
+                    summary: format!(
+                        "Start a drain on a {} host to run the stranded repair task {task_id}, or escalate it",
+                        stranded.required_os_label()
                     ),
+                    tool: Some("orbit.workflow".into()),
+                    input: Some(json!({
+                        "action": "auto",
+                        "mode": "start",
+                        "for_seconds": 86_400,
+                        "workspace": workspace.id,
+                    })),
+                    command: "orbit run auto --for 24h".into(),
                     needs: Vec::new(),
-                    also: Vec::new(),
+                    also: vec![show],
                 },
-                Some(task_id.clone()),
-                task_meta.clone(),
-            )
+                None => show,
+            };
+            (next, Some(task_id.clone()), Some(repair.meta.clone()))
         } else {
             (
                 AttentionNext {
@@ -559,6 +594,13 @@ pub(super) fn read_ci_attention(
             format!("CI workflow {workflow} failed on {base_branch}")
         } else {
             title
+        };
+        let reason = match &stranded {
+            Some(stranded) => format!(
+                "{reason}; repair {} waits for {} and none is serving",
+                stranded.task_id, stranded.waits_for
+            ),
+            None => reason,
         };
         let mut item = AttentionItem {
             id: cursor::attention_item_id(
@@ -590,10 +632,15 @@ pub(super) fn read_ci_attention(
             next,
             fingerprint: String::new(),
         };
-        item.fingerprint = cursor::attention_fingerprint(
-            &item,
-            json!({"workflow": workflow, "run_id": run_id, "conclusion": conclusion}),
-        );
+        let mut fingerprint_state =
+            json!({"workflow": workflow, "run_id": run_id, "conclusion": conclusion});
+        if let Some(stranded) = &stranded {
+            // The task id, not its age: the item re-surfaces when a stranded
+            // repair appears or changes, not on every read as the wait grows.
+            item.detail["os_stranded_repair"] = stranded.detail();
+            fingerprint_state["os_stranded_repair"] = json!(stranded.task_id);
+        }
+        item.fingerprint = cursor::attention_fingerprint(&item, fingerprint_state);
         candidates.items.push(item);
     }
     candidates

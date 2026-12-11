@@ -28,6 +28,7 @@ mod routine_source;
 mod runtime_source;
 mod source;
 mod stale_base_source;
+mod stranded_repair;
 mod wait;
 mod wait_grant;
 
@@ -147,3 +148,6 @@ impl App for AttentionApp {
 pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
     exec::run::<AttentionApp>(core, command)
 }
+
+#[cfg(test)]
+mod tests;
