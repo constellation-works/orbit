@@ -17,9 +17,10 @@ use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
+use orbit_types::identity::RecordActorKind;
 use orbit_types::task::{
     DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, DecisionRiskTier, TaskArtifact,
-    TaskComment, TaskHistoryEntry, TaskRelation, TaskRelationType, TaskStatus,
+    TaskComment, TaskDecision, TaskHistoryEntry, TaskRelation, TaskRelationType, TaskStatus,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::ResidentLiveCycle;
@@ -1638,6 +1639,147 @@ fn escalation_buckets_sum_to_count_and_per_human_day_uses_window_days() {
     }
 }
 
+/// Automated drain promotions, agent-session writes and the comment and status
+/// change that answering a decision request applies are not manual
+/// interventions even under the operator's `human:` label, while a real human
+/// comment and status change still count.
+fn automated_and_decision_answer_writes_are_not_manual_interventions() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    let now = Utc::now();
+    let (mandate_id, watched) = mandate_with_human_watched(&runtime, "automated writes leaf");
+    seed_cycle_grant(&runtime, &mandate_id, now - Duration::days(2), "rcy-auto");
+
+    let status_entry = |at: DateTime<Utc>, event: &str, from, to| {
+        let mut entry = TaskHistoryEntry::new(at, "human:daniel", event);
+        entry.from_status = Some(from);
+        entry.to_status = Some(to);
+        entry
+    };
+
+    // An auto drain promoting a resident-filed task under the operator label.
+    let mut drain = status_entry(
+        now - Duration::hours(10),
+        "proposal_approved",
+        TaskStatus::Proposed,
+        TaskStatus::Backlog,
+    );
+    drain.decision = Some(TaskDecision::DrainApproved {
+        drain_run_id: "jrun-drain".into(),
+        operation_id: None,
+    });
+
+    // Answering a decision request: a comment, a status change and the
+    // `decision_answered` record, all by the answerer.
+    let answered_at = now - Duration::hours(8);
+    let effect = status_entry(
+        answered_at - Duration::seconds(1),
+        "status_change",
+        TaskStatus::Proposed,
+        TaskStatus::Done,
+    );
+    let mut answered = TaskHistoryEntry::new(answered_at, "human:daniel", "decision_answered");
+    answered.operation_id = Some("dr-answered".into());
+
+    // The positive controls: a real status change and comment.
+    let real_status = status_entry(
+        now - Duration::hours(3),
+        "status_change",
+        TaskStatus::Backlog,
+        TaskStatus::Proposed,
+    );
+    append_history(
+        &runtime,
+        &watched,
+        vec![drain, effect, answered, real_status],
+    );
+    append_comment(
+        &runtime,
+        &watched,
+        answered_at - Duration::seconds(1),
+        "human:daniel",
+        "Decision answer: Ship (`opt-2`) for decision request dr-answered via cli.\nShips.",
+    );
+    append_comment(
+        &runtime,
+        &watched,
+        now - Duration::hours(2),
+        "human:daniel",
+        "real steering comment",
+    );
+
+    let report = metrics(&runtime, json!({"mandate": mandate_id, "since": "7d"}));
+    let interventions = &report["mandates"][0]["interventions"];
+    assert_eq!(interventions["count"], 2, "{report}");
+    let kinds: Vec<_> = interventions["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| (item["at"].clone(), item["kind"].clone()))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (json!(now - Duration::hours(3)), json!("status_change")),
+            (json!(now - Duration::hours(2)), json!("comment")),
+        ],
+        "{report}"
+    );
+}
+
+/// A control action an agent session wrote under the operator's `human:` label
+/// is not a human intervention, while the same action from a human session is.
+fn agent_session_control_under_human_label_is_not_a_manual_intervention() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = human_runtime_at(root.path());
+    let (agent_stopped, _) = mandate_with_human_watched(&runtime, "agent session stop leaf");
+    let (human_stopped, _) = mandate_with_human_watched(&runtime, "human session stop leaf");
+
+    let mut agent_session = operator();
+    agent_session.agent_session.provider = Some("anthropic".into());
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        &runtime,
+        "orbit.resident.control",
+        json!({"task_id": agent_stopped, "action": "stop", "reason": "agent stop"}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        agent_session,
+    )
+    .unwrap();
+    call(
+        &runtime,
+        "orbit.resident.control",
+        json!({"task_id": human_stopped, "action": "stop", "reason": "operator stop"}),
+    )
+    .unwrap();
+
+    let history = task::get_task_history(runtime.stored(), &agent_stopped).unwrap();
+    let control = history
+        .iter()
+        .find(|entry| entry.event == "resident_control")
+        .unwrap();
+    assert_eq!(control.by, "human:daniel", "{control:?}");
+    assert_eq!(
+        control.actor.as_ref().map(|actor| actor.actor_kind),
+        Some(RecordActorKind::AgentSession),
+        "{control:?}"
+    );
+
+    let report = metrics(&runtime, json!({"since": "7d"}));
+    let interventions = |task_id: &str| {
+        report["mandates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|mandate| mandate["task_id"] == task_id)
+            .unwrap()["interventions"]
+            .clone()
+    };
+    assert_eq!(interventions(&agent_stopped)["count"], 0, "{report}");
+    assert_eq!(interventions(&human_stopped)["count"], 1, "{report}");
+}
+
 crate::scenario_table!(
     resident_metrics,
     invalid_and_day_windows_at_tool_boundary,
@@ -1654,4 +1796,6 @@ crate::scenario_table!(
     escalation_buckets_sum_to_count_and_per_human_day_uses_window_days,
     human_stop_and_takeover_count_once_while_wake_and_system_stop_do_not,
     custom_human_actor_control_counts_but_agent_and_system_controls_do_not,
+    automated_and_decision_answer_writes_are_not_manual_interventions,
+    agent_session_control_under_human_label_is_not_a_manual_intervention,
 );
