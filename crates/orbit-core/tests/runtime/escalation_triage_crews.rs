@@ -468,6 +468,55 @@ fn a_pilot_warning_draws_its_author_when_the_pool_offers_no_other_member() {
     assert_eq!(source, "purpose:pilot_warning_triage");
 }
 
+/// With no crew that can inspect source, the real job run fails at prepare,
+/// and the persisted failed step carries the typed `inspection_crew_unavailable`
+/// code beside its human-readable reason.
+fn a_triage_without_an_inspection_capable_crew_records_the_typed_step_code() {
+    let fx = fixture_with_config(
+        "[workflow]\ndefault_crew = \"pilot_gemini\"\nhard_complexity_crews = [\"pilot_gemini\"]\n\
+         [crews.pilot_gemini]\nprovider = \"gemini\"\nmodel = \"fixture-pilot-gemini\"\n",
+    );
+    let task = held_pilot_warning(&fx, None);
+    for (dir, name) in [
+        ("activities", "prepare_escalation_triage"),
+        ("activities", "triage_escalation"),
+    ] {
+        let target = fx.global.join("resources").join(dir);
+        orbit_common::fs::io::create_private_dir_all(&target).unwrap();
+        let file = format!("{name}.yaml");
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(dir)
+                .join(&file),
+            target.join(&file),
+        )
+        .unwrap();
+    }
+    let job = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets/jobs/escalation_triage_pipeline.yaml");
+    let outcome = orbit_core::app::run::run_job_v2_from_yaml(
+        &fx.runtime,
+        &job,
+        json!({
+            "subject": "pilot_warning", "task_ids": [task],
+            "workspace_path": fx.repo, "base_branch": "main",
+        }),
+    )
+    .unwrap();
+    assert!(!outcome.success, "no crew can triage: {outcome:?}");
+    let stored = orbit_core::app::run::show_job_run(&fx.runtime, &outcome.run_id).unwrap();
+    assert_eq!(stored.state, JobRunState::Failed, "{:?}", stored.steps);
+    let step = stored.steps.last().expect("a failure step");
+    assert_eq!(
+        step.error_code.as_deref(),
+        Some("inspection_crew_unavailable"),
+        "{step:?}"
+    );
+    let message = step.error_message.as_deref().unwrap();
+    assert!(message.contains("inspection_crew_unavailable"), "{message}");
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     a_pilot_warning_draws_from_its_purpose_pool_and_records_it_as_the_source,
@@ -478,6 +527,7 @@ crate::scenario_table!(
     a_capped_automatic_pass_reports_its_tail_as_unexamined,
     a_pilot_warning_passes_over_the_assessments_author_while_the_pool_has_another,
     a_pilot_warning_draws_its_author_when_the_pool_offers_no_other_member,
+    a_triage_without_an_inspection_capable_crew_records_the_typed_step_code,
 );
 
 crate::scenario_table!(
