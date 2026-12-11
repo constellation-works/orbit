@@ -21,8 +21,9 @@
 # 2. cycle is the resident's agent. Core scopes every tool call it makes to
 #    the cycle's grant and keys each write `resident:<mandate>:<cycle>:<n>`.
 #    It ends by writing one checkpoint through `orbit.resident.checkpoint`.
-#    Observe creates a detached managed worktree of the workspace HEAD and
-#    the cycle launches in it (`workspace_path` and matching `repo_root`):
+#    Observe creates a detached managed worktree of the workspace integration
+#    base and the cycle launches in it (`workspace_path` and matching
+#    `repo_root`):
 #    a direct launch in the registered checkout cannot enforce the policy's
 #    non-subtree
 #    `denyModify **/.env` under linux-bwrap, so the sandbox refused it

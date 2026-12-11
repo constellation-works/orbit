@@ -52,12 +52,11 @@ manager does four things for the human: files and scopes mandates; relays grants
 directions verbatim; posts fleet notices; and summarises residents on request or on the digest
 cadence ([§11.1](#111-the-manager-digest)).
 
-A resident owns **coordination only**. When the workspace `HEAD` can be checked out, its
-reviewer-profile agent receives a disposable, read-only managed checkout for the live cycle, passed
-as matching `workspace_path` and `repo_root` declarations. This is a cycle inspection checkout,
-not a leaf implementation worktree: the resident acts through Orbit tools rather than editing
-source files, and checkout changes are not
-committed or delivered. The resident has no pinned drain slot or admission path of its own; leaf
+A resident owns **coordination only**. When the workspace's integration base can be resolved, its
+reviewer-profile agent receives a disposable, read-only managed checkout of that base for the live
+cycle, passed as matching `workspace_path` and `repo_root` declarations. This is a cycle inspection
+checkout, not a leaf implementation worktree: the resident acts through Orbit tools rather than
+editing source files, and checkout changes are not committed or delivered. The resident has no pinned drain slot or admission path of its own; leaf
 tasks it dispatches run on the normal pipeline under the normal footprint rule. The
 epic-is-a-tag decision of [ORB-12488] stands
 ([4_decisions.md](./4_decisions.md#coordination-only-the-resident-owns-no-execution)).
@@ -503,13 +502,15 @@ maintenance notice in a covered workspace (or the global scope) empties the righ
 `narrowed_by: notice:<id>`; a passed deadline does the same with `narrowed_by: deadline`. An
 unreadable notice store narrows too. The brief carries the mandate, the grant, the latest full checkpoint and up to four earlier summaries (both skipping heartbeat `unchanged` records), open requests, comments since the last cycle, the wake, the notices (title and body as
 `untrusted_*`; open ones first, then closed or expired, at most 20, each body cut to 600 characters, with `notices_total` counting every scoped row and `notices_omitted` the rows outside the quote, whose ids the brief does not carry: the resident consults `orbit.notice.list` and `orbit.notice.show` before relying on a notice's absence), and for a recovery cycle the dead cycle's ledger rows. Standing goals and the skill
-reference arrive with [ORB-21250]. Observe also makes a detached managed checkout of the registered
-workspace's current `HEAD` for this cycle (with Git's parallel checkout workers, which write the
-same files) and includes its path in the brief; the job forwards that
-path to the cycle activity as both `workspace_path` and `repo_root`, so the agent-launch integrity
-check can validate the distinct checkout. A resumed run that already holds its cycle reuses
-that checkout, including its scratch. If the workspace has no checkoutable `HEAD` or checkout
-creation fails, observe logs a warning and leaves `workspace_path` null. The `cycle_fallback` step
+reference arrive with [ORB-21250]. Observe also makes a detached managed checkout for this cycle of the workspace's integration base:
+`refs/remotes/origin/<branch>`, else `refs/heads/<branch>`, with no fallback to the registered
+checkout's `HEAD` (with Git's parallel checkout workers, which write the same files). It includes
+the checkout's path in the brief as `workspace_path`, and the commit it holds as `worktree_sha`; the
+job forwards that path to the cycle activity as both `workspace_path` and `repo_root`, so the
+agent-launch integrity check can validate the distinct checkout. A resumed run that already holds
+its cycle reuses that checkout, including its scratch. If the integration base cannot be resolved
+or checkout creation fails, observe logs a warning, leaves `workspace_path` and `worktree_sha` null
+and reports the reason as `worktree_error`. The `cycle_fallback` step
 omits both path declarations and launches in the registered checkout; a direct launch there can
 still be refused when the sandbox cannot enforce its filesystem policy.
 
