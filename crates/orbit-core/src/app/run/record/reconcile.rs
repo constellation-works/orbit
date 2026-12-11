@@ -111,7 +111,6 @@ pub(crate) fn reconcile_stale_job_runs_on_open(rt: &OrbitRuntime) {
 /// Read-only orphan probe for `orbit doctor`: `running` runs whose
 /// recorded owner process is conclusively gone, without mutating any
 /// state. The mutating counterpart is `reconcile_stale_job_runs`.
-/// `pub` for the workspace doctor in `orbit-cmd` [ORB-10016].
 pub(crate) fn list_orphaned_running_job_runs(rt: &Stored) -> Result<Vec<JobRun>, OrbitError> {
     Ok(rt
         .stores()
