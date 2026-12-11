@@ -331,9 +331,11 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
         // `orbit.experiment.readout` plus the primary metric's cumulative
         // series).
         // Operator authoring: create a draft, edit a draft, start one, and
-        // pause or resume a running or paused one. Each handler authorizes its
-        // `experiment.*` dashboard operation and then calls the same core
-        // lifecycle function as the CLI.
+        // pause or resume a running or paused one. Each handler extracts its
+        // body first, then the experiment app authorizes the `experiment.*`
+        // dashboard operation before the malformed response; a valid write
+        // declares the same requirement and audit row in the experiment app
+        // and calls the same core lifecycle function as the CLI.
         .route(
             "/diagnostics/experiments",
             get(diagnostics::diagnostics_experiments)

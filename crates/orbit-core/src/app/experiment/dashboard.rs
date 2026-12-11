@@ -206,9 +206,10 @@ impl<'a> Command<'a, ExperimentReadout> {
     }
 }
 
-/// Authorize a malformed dashboard write before its body is read, recording a
-/// refused session's audit row, so a non-operator is refused before the
-/// request is called bad. [`exec`] decides the same requirement again.
+/// Authorize a malformed dashboard write after its body is extracted,
+/// recording a refused session's audit row, so a non-operator is refused
+/// before the malformed response. The experiment app stays the authority for
+/// valid writes: [`exec`] decides the same requirement again.
 pub fn admit_malformed_dashboard(
     core: &Core,
     operation: DashboardOperation,
