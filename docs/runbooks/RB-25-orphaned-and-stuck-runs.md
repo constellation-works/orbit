@@ -34,16 +34,7 @@ Replace `<run_id>` with the run you are checking. To confirm the run ID and stat
 
 ## Check whether the agent is still alive
 
-Check the agent before you cancel anything. An agent is the provider subprocess, such as `codex`, that does a step's work. Two separate execution channels spawn agents, and they do not share a run store:
-
-| Channel | Spawned by | Observable through |
-| --- | --- | --- |
-| ship pipeline (`workflow_ship`) `agent_implement` | the pipeline worker process | this runbook's surfaces below |
-| bridge agent runs | the bridge's worker daemon | `agent_run_list` |
-
-**Bridge `agent_run_list` does not cover the ship pipeline.** A `workflow_ship` implementation agent is a direct child of the pipeline worker, so `agent_run_list` reports no matching run and `busy=false` for a perfectly healthy one. Do not read that as a lost child [ORB-10496].
-
-Ask the pipeline instead. `orbit run show` prints one `Agent:` line per provider subprocess that has not reported an exit:
+Check the agent before you cancel anything. Pipeline workers spawn provider subprocesses, such as `codex`, to do an implementation step's work. Inspect each subprocess's recorded liveness with `orbit run show <run_id>`, which prints one `Agent:` line per provider subprocess that has not reported an exit:
 
 ```text
 $ orbit run show jrun-20260727-0241-2
