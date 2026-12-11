@@ -91,6 +91,17 @@ Inspection needs all of these:
 
 Missing, contradictory or ambiguous evidence refuses before any source effect. No replacement PR is created.
 
+### Reviewer corrections with no required commands
+
+A review correction's host revalidation normally needs a passing check that binds the reviewed head and the publication branch. When `workflow.required_validation_commands` is empty, the revalidation runs nothing and records `skipped_no_required_commands`. That is not a passing check. Inspection accepts it only when all of these hold:
+
+- The current required list is still empty. If the workspace now requires commands, the correction stays refused, because they never ran on it.
+- The checkpoint lists no command and no receipt.
+- Its `owned_paths` are exactly the paths the settled correction changes from its implementation head.
+- Any recorded `tested_head`, `branch` and `base_sha` name the reviewed head, the publication branch and the synchronized base. A recorded head without a branch refuses.
+
+Checkpoints written before the skip recorded its head name neither head nor branch, as in ORB-35175 and its PR #358. Their identities come from the authenticated settlement, the publication checkpoint's branch, head and lease, and the origin branch and PR head. Every other reviewer-correction check still applies. If one fails, inspection refuses and names the disagreement, and the publication stays held for an operator decision.
+
 ### Base-only merge and the local branch
 
 Explicit operator source repair can authenticate a **base-only merge** commit M on the remote branch and PR head. M is a two-parent merge. Its first parent is P. Its second parent is an advancing commit on the first-parent lineage of `origin/<base_branch>`. Its tree must be clean and equal to `git merge-tree --write-tree --no-messages P M^2`. The task specification must be unchanged, and nothing may be discarded since the source started.

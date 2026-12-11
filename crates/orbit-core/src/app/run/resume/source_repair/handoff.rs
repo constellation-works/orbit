@@ -353,7 +353,13 @@ pub(super) fn observe_handoff_publication_with(
                 &checkpoint,
                 false,
                 implementation,
-                (branch, base_sha),
+                super::publication::ReviewBinding::new(
+                    branch,
+                    base_sha,
+                    &crate::app::run::host_validation_gates(rt)
+                        .gates
+                        .required_validation_commands,
+                ),
                 repo,
             )?;
             allowed.push(reviewed.into());
