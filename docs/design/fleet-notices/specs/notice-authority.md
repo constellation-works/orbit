@@ -105,7 +105,8 @@ input. A resident differs from other managed agents in these ways only:
 - **Reserved keys.** Keys under `resident:` may be written only by the mandate they name; any
   other poster is refused with `notice_invalid_field`.
 - **Limits.** No linked task or evidence is required. A mandate can hold 10 open non-status
-  notices; its mandatory status line is exempt from that per-mandate count. All open notices,
+  asks: a warn and the `resident:<mandate>:escalated:*` incident it escalated into count as one.
+  Its mandatory status line is exempt from that per-mandate count. All open notices,
   including the status line, still count toward the 20-per-workspace limit. The rate is 30 posts
   an hour per mandate.
 - **Close.** The cycle guard admits `orbit.notice.close`; the close still admits only notices the

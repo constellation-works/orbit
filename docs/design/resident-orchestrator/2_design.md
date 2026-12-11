@@ -1005,5 +1005,6 @@ Slices 1–9 have landed (slice 3 as [§5.1](#51-slice-3-as-implemented) describ
 - [ORB-27591] — excluded the resident's mandatory status-line notice key from the `max_open_per_resident` warning cap
 - [ORB-34717] — added the `accept_shortfall` right to complete a landed task held on partly met criteria
 - [ORB-34718] — added the `archive_superseded` right to archive a queued task the base branch already resolved
+- [ORB-35421] — counted a resident's standing warn and its `escalated` incident as one ask against `max_open_per_resident`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

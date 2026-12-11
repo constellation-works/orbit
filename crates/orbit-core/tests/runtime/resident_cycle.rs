@@ -31,6 +31,7 @@ mod friction_update;
 mod landing;
 #[cfg(unix)]
 mod launch;
+mod open_cap;
 mod promote_held;
 mod recover;
 mod refresh;
