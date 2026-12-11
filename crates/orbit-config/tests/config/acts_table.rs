@@ -193,19 +193,50 @@ fn a_council_resolves_against_the_global_crew_a_workspace_overlays() {
     let (global, workspace) = write_layers(
         "[workflow]\ndefault_crew = \"sol\"\n\n[crews.fast]\nprovider = \"grok\"\nmodel = \"grok-4.7\"\n\n\
          [crews.sol]\nmodel = \"gpt-5.5\"\nprovider = \"codex\"\n\n\
-         [acts]\ncouncil = [\"fast@xhigh\"]\n",
+         [acts]\ncouncil = [\"fast@xhigh\", \"sol\"]\n",
         "[crews.fast]\nmodel = \"grok-4.5\"\n",
     );
     let env = orbit_common::Env::capture();
     let layered = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
         .expect("the council follows the global crew, not the overlay");
-    assert_eq!(layered.snapshot.acts().council, ["fast@xhigh"]);
+    assert_eq!(layered.snapshot.acts().council, ["fast@xhigh", "sol"]);
     let host = ResolvedConfig::load(&env, &ConfigRoots::global_only(global.path()))
         .expect("the host load admits the same council");
     assert_eq!(
         host.snapshot.acts().council,
         layered.snapshot.acts().council
     );
+}
+
+#[test]
+fn a_council_refuses_multiple_efforts_of_the_same_global_crew() {
+    let env = orbit_common::Env::capture();
+    for council in [
+        "council = [\"fast\", \"fast@xhigh\"]\n",
+        "council = [\"fast@high\", \"fast@xhigh\"]\n",
+    ] {
+        let (global, workspace) = write_layers(
+            &format!(
+                "{CREWS}[crews.fast]\nprovider = \"grok\"\nmodel = \"grok-4.7\"\n\n\
+                 [acts]\n{council}"
+            ),
+            WORKSPACE_CREW,
+        );
+        let roots = ConfigRoots::new(global.path(), workspace.path());
+        let layered = ResolvedConfig::load(&env, &roots)
+            .expect_err("a layered council cannot seat multiple efforts of one crew")
+            .to_string();
+        let global_only = ResolvedConfig::load(&env, &ConfigRoots::global_only(global.path()))
+            .expect_err("a global-only council cannot seat multiple efforts of one crew")
+            .to_string();
+
+        for error in [&layered, &global_only] {
+            assert!(
+                error.contains("acts.council") && error.contains("crew 'fast'"),
+                "{error}"
+            );
+        }
+    }
 }
 
 #[test]
