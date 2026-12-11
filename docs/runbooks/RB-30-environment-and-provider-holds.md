@@ -56,7 +56,7 @@ The tick itself never runs the command, so a long check does not stall routines 
 
 A stopped clock leaves the task held; inspect it with `orbit clock status`. Find refresh runs with `orbit run history -j baseline_hold_refresh_pipeline`. Only one runs per workspace at a time, and a tip with an inconclusive check gets a new run after the previous one ends.
 
-The next delivery resumes the kept candidate. A claimed leaf on a follower releases its claim the same way, and the owner withholds the task from pulls until its own refresh run sees the base pass. Both runs' logs are attached to the task: `validation/<run>/<n>.json` and `validation/<run>/<n>.baseline.json`. See the [configuration reference](../config/05-workflow-validation.md#a-red-base-is-held-not-blocked).
+The next delivery resumes the kept candidate. A claimed leaf on a follower releases its claim the same way, and the owner withholds the task from pulls until its own refresh run sees the base pass. Both runs' logs are attached to the task: `validation/<run>/<n>.json` and `validation/<run>/<n>.baseline.json`. See the [configuration reference](../config/30-validation-holds.md#a-red-base-is-held-not-blocked).
 
 ## A task held after a provider failure
 

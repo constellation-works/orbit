@@ -379,12 +379,12 @@ no origin or PR credentials.
   the base and the failures, and the owner accepts it only when that base is in the history of the
   base branch it captured at admission and its own run of that required command on the base fails
   every reported test
-  ([configuration reference](../../config/05-workflow-validation.md#a-red-base-is-held-not-blocked), Followers). Any other command that
+  ([configuration reference](../../config/30-validation-holds.md#red-base-checks-on-followers)). Any other command that
   fails the same way on the candidate's base is a typed `baseline_red` failure. The drain releases the claim with
   `ClaimEvidence.baseline_red`, and the owner records a `baseline_red_hold` in the task's history.
   Owner pull admission defers the task until the held command passes on a new
   base tip ([ORB-14258];
-  [configuration reference](../../config/05-workflow-validation.md#a-red-base-is-held-not-blocked)).
+  [configuration reference](../../config/30-validation-holds.md#a-red-base-is-held-not-blocked)).
 - `claim_handoff` re-observes the same identity, refuses a worktree that moved or became dirty, and
   records the typed `TaskHandoff` as the claim's durable pending settlement *before* any owner
   call. The leaf's worker delivers it as the run terminalizes; a disconnect leaves one immutable

@@ -20,7 +20,8 @@ For an ordinary key, a workspace value overrides the global one, and built-in de
 | [Workflow light delivery](config/23-workflow-light-delivery.md) | Light-delivery exemptions, landed line classification and regression fix layers |
 | [Workflow budgets and pilot](config/24-workflow-budgets-and-pilot.md) | Agent time budgets, task-pilot freshness, mid-run steering and riskiness scores |
 | [Workflow tags](config/04-workflow-tags.md) | Task tags that change delivery, review and pilot behaviour |
-| [Workflow validation](config/05-workflow-validation.md) | Required validation, its toolchain, and how failures are held |
+| [Workflow validation](config/05-workflow-validation.md) | Required validation, build output, incremental builds, PATH, and post-sync checks |
+| [Validation holds and failure handling](config/30-validation-holds.md) | What happens when validation fails, flakes, or hits a hold |
 | [Crews](config/06-crews.md) | `[crews.<name>]`, which crew runs a task and how to change that |
 | [Crew purposes](config/16-crew-purposes.md) | Pools for Orbit's own work, such as task piloting and recovery |
 | [Crew effort](config/17-crew-effort.md) | How hard a crew reasons, and how to set it |

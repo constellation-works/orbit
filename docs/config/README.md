@@ -38,7 +38,8 @@ Pick the subject, then open its page. Every page in this folder is listed once.
 | Delivery defaults | [Light delivery and diff classification](23-workflow-light-delivery.md) | `light_delivery_paths`, `review_skip_tags`, `test_paths`, `non_code_paths`, `non_reviewable_paths` and `regression_layers` |
 | Delivery defaults | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) | `[workflow.task_pilot_freshness]`, `[workflow.activity_timeouts]`, `[workflow.mid_run_steering]` and riskiness scores |
 | Delivery defaults | [Workflow tags](04-workflow-tags.md) | Task tags that change how a task is delivered, reviewed or piloted |
-| Delivery defaults | [Workflow validation](05-workflow-validation.md) | Required validation, the toolchain it runs with, and how its failures are held |
+| Delivery defaults | [Workflow validation](05-workflow-validation.md) | Required validation, build output, incremental builds, PATH, and post-sync checks |
+| Delivery defaults | [Validation holds and failure handling](30-validation-holds.md) | What happens when validation fails, flakes, or hits a hold |
 | Delivery defaults | [Review and completion](11-review.md) | Automatic review before landing (`[review]`, `[operation]`) and completion holds |
 | Delivery defaults | [Pull requests, commits, and branches](12-delivery.md) | `[pr]`, `[commit]` and `[branch]` settings and their templates |
 | Crews and providers | [Crews and crew selection](06-crews.md) | Which crew runs a task and how to change that: how Orbit picks one, how to define crews and pools, and how to name or switch off a crew |
