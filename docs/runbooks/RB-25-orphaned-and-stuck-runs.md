@@ -428,12 +428,24 @@ An operator cancellation has its own outcome. See [What happens to the task afte
 
 ### Find the next step for a blocked task
 
-`orbit task show <task-id>`, local or routed to the host the id names, prints a `Next:` line for a blocked task. It is one of these:
+`orbit task show <task-id>`, local or routed to the host the id names, prints a `Next:` line for a blocked task whose current block came from a failed or interrupted run, or a final-recovery escalation. The requeue command depends on what currently prevents a safe return to the backlog:
 
-- the exact `orbit job resume <run-id>`, when that run is resumable (`failed`, `timeout`, `interrupted`); or
-- the `orbit task update <task-id> --status backlog` command, for other blocks.
+- `orbit run cancel <live-run-id> --confirm` when a non-terminal run still owns or blocks the task. This choice suppresses resume guidance until the live run is cancelled.
+- `orbit task update <task-id> --status backlog --discard-candidate` when a preserved candidate cannot be resumed.
+- `orbit task update <task-id> --status backlog` otherwise.
 
-`--json`, `orbit.task.show` and `GET /api/tasks/:id` carry the same object in `next_step`. It is absent for a task that is not blocked by a run.
+A resume command is available for a local run in `failed`, `timeout`, or `interrupted`, for an operator-stopped `held` run (its last step error is `operator_stopped`), or for a held delivery whose read-only forge observation can be resumed from local evidence. When resume is available, `Next:` gives both `orbit job resume <run-id>` and the requeue command, so the operator can retry the failed work or return the task to the backlog.
+
+`--json`, `orbit.task.show` and `GET /api/tasks/:id` carry the same object in `next_step`:
+
+- `run_id` identifies the blocking run.
+- `requeue_command` gives the command, and `requeue` gives its registered tool call with `tool`, `input`, and `needs` when operator input is required:
+  - For a live run, `requeue` uses `orbit.pipeline.cancel` with `run_id` and `confirm: true`.
+  - For a preserved candidate, it uses `orbit.task.recover` with `action: "requeue"`, task `id`, and `discard_candidate: true`; `needs` is `["reason"]`.
+  - Otherwise, it uses `orbit.task.update` with the task `id` and `status: "backlog"`.
+- When a resume is available, `resume_command` gives the command and `resume` gives its tool call: `tool` is `orbit.run` and `input` has `action: "resume"` and the target run `id`.
+
+`next_step` is absent when the task is not blocked, or its current block is not a run failure or final-recovery escalation.
 
 The same show prints `Final Recovery:` when a final-recovery decision is recorded. Those JSON surfaces carry `final_recovery` with `run_id`, `decision`, `outcome` and `at`. A task list does not include these show-only fields.
 
