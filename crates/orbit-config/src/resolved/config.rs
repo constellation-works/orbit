@@ -29,6 +29,20 @@ struct DocumentAdmissionOptions {
     operation_layer_source: OperationLayerSource,
     auto_memory_threshold: AutoConcurrencyMemoryThreshold,
     consensus: Option<crate::ConsensusSettings>,
+    /// The global file's crews, when `acts.council` must resolve against
+    /// them instead of the merged registry (a layered load).
+    acts_crews: Option<BTreeMap<String, Crew>>,
+}
+
+/// What a layered load resolves from its layers rather than from the merged
+/// document.
+pub(crate) struct LayeredInputs {
+    /// The global layer's `workflow.resource_throttle.memory_high_percent`.
+    pub(crate) global_memory_high_percent: u8,
+    /// The consensus settings, resolved per layer.
+    pub(crate) consensus: crate::ConsensusSettings,
+    /// The global file's crews, when `acts.council` names any.
+    pub(crate) acts_crews: Option<BTreeMap<String, Crew>>,
 }
 
 /// PR rendering and lifecycle settings owned by configuration.
@@ -200,6 +214,7 @@ impl ResolvedConfig {
                     AutoConcurrencyMemoryThreshold::Skip
                 },
                 consensus: None,
+                acts_crews: None,
             },
         )?;
         // A merged layered document is checked once its layers resolve, with
@@ -220,9 +235,13 @@ impl ResolvedConfig {
         config_path: &Path,
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
         persistence: PersistenceConfig,
-        global_memory_high_percent: u8,
-        consensus: crate::ConsensusSettings,
+        layers: LayeredInputs,
     ) -> Result<Self, OrbitError> {
+        let LayeredInputs {
+            global_memory_high_percent,
+            consensus,
+            acts_crews,
+        } = layers;
         Self::from_document_with_warnings(
             env,
             document,
@@ -237,6 +256,7 @@ impl ResolvedConfig {
                     global_memory_high_percent,
                 ),
                 consensus: Some(consensus),
+                acts_crews,
             },
         )
     }
@@ -262,6 +282,7 @@ impl ResolvedConfig {
                 operation_layer_source: OperationLayerSource::Workspace,
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Skip,
                 consensus: None,
+                acts_crews: None,
             },
         )
     }
@@ -303,6 +324,7 @@ impl ResolvedConfig {
                 } else {
                     AdmissionScope::Layered
                 },
+                acts_crews: options.acts_crews.as_ref(),
             },
         );
         // A pool, default or review crew naming a human crew fails as an
@@ -391,6 +413,28 @@ impl ResolvedConfig {
             review_skip_tags,
             consensus,
         })
+    }
+
+    /// The crews a host reading the global file alone would load, for
+    /// resolving `acts.council` in a layered load: the host reads `[acts]`
+    /// from that file only, so a crew only a workspace defines cannot seat
+    /// a council. An absent file or `[crews]` table yields the built-in
+    /// crews, as that host load does.
+    pub(crate) fn global_crews(
+        global: Option<&toml::Value>,
+        global_path: &Path,
+    ) -> Result<BTreeMap<String, Crew>, OrbitError> {
+        let Some(document) = global else {
+            return Ok(builtin_default_crews());
+        };
+        let parsed = document
+            .clone()
+            .try_into::<RawRuntimeConfig>()
+            .map_err(|err| config_document::invalid_runtime_config(global_path, err))?;
+        let (crews, _ignored) = crews_from_raw(parsed.crews.as_ref(), global_path, &|_, _| {
+            global_path.to_path_buf()
+        })?;
+        Ok(crews)
     }
 }
 

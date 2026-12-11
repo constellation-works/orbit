@@ -21,7 +21,7 @@ use crate::plugin_enablement::{
 use crate::registry::{
     CONFIG_KEY_REGISTRY, GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range,
 };
-use crate::resolved::{ResolvedConfig, warn_compatibility_keys};
+use crate::resolved::{LayeredInputs, ResolvedConfig, warn_compatibility_keys};
 
 pub(super) struct ConfigDocument {
     pub(super) path: PathBuf,
@@ -273,14 +273,34 @@ fn load_layered_resolved_with_staged(
             .unwrap_or_else(|| config_path.to_path_buf())
     };
     let consensus = resolve_consensus_layers(global.as_ref(), workspace.as_ref())?;
+    // The host reads `[acts]` from the global file alone, so the council must
+    // resolve against the global crews here too: a crew only the workspace
+    // defines would admit now and fail every host-side read.
+    let council_named = config_document::config_value_at_path(&merged, "acts.council")
+        .and_then(toml::Value::as_array)
+        .is_some_and(|council| !council.is_empty());
+    let acts_crews = if council_named {
+        let global_path = global
+            .as_ref()
+            .map_or(config_path, |document| document.path.as_path());
+        Some(ResolvedConfig::global_crews(
+            global.as_ref().map(|document| &document.value),
+            global_path,
+        )?)
+    } else {
+        None
+    };
     let mut resolved = ResolvedConfig::from_layered_value(
         env,
         merged,
         config_path,
         &crew_field_path,
         persistence,
-        global_memory_high_percent,
-        consensus,
+        LayeredInputs {
+            global_memory_high_percent,
+            consensus,
+            acts_crews,
+        },
     )?;
     for document in [global.as_ref(), workspace.as_ref()].into_iter().flatten() {
         warn_compatibility_keys(&document.value, &document.path);

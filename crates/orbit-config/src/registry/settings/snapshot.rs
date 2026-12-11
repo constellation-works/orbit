@@ -118,13 +118,18 @@ pub(crate) enum AutoConcurrencyMemoryThreshold {
 
 /// How one admission view checks the snapshot it builds.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct AdmissionOptions {
+pub(crate) struct AdmissionOptions<'a> {
     /// Whether the view requires a default-crew selection from this layer.
     pub(crate) require_default_crew: bool,
     /// Host-wide auto-concurrency memory check.
     pub(crate) auto_memory_threshold: AutoConcurrencyMemoryThreshold,
     /// Which document the admission sees.
     pub(crate) scope: AdmissionScope,
+    /// The crews `acts.council` resolves against when they are not the
+    /// view's own: a layered load passes the global file's crews, because
+    /// the host reads `[acts]` from the global file alone. `None` resolves
+    /// the council against the same crews as every other setting.
+    pub(crate) acts_crews: Option<&'a BTreeMap<String, Crew>>,
 }
 
 impl ConfigSnapshot {
@@ -134,6 +139,7 @@ impl ConfigSnapshot {
         env_default: Option<&str>,
         require_default_crew: bool,
         scope: AdmissionScope,
+        acts_crews: Option<&BTreeMap<String, Crew>>,
     ) -> Result<(), OrbitError> {
         crate::crew_auto_effort::admit_auto_effort_bands(&self.workflow_auto_effort_bands, crews)?;
         // `<crew>@auto` needs bands for its crew. A single-file view may
@@ -219,7 +225,10 @@ impl ConfigSnapshot {
             env_default,
             require_default_crew,
         )?;
-        self.admit_acts(crews)?;
+        match acts_crews {
+            Some(global_crews) => self.admit_acts(global_crews, true)?,
+            None => self.admit_acts(crews, false)?,
+        }
         for (seat, crew_ref) in &mut self.resident_seats {
             let resolved =
                 orbit_types::identity::resolve_crew(crew_ref, crews).map_err(|error| {
@@ -372,6 +381,7 @@ impl Default for ConfigSnapshot {
                 require_default_crew: true,
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::EffectiveLayer,
                 scope: AdmissionScope::Layered,
+                acts_crews: None,
             },
         )
         .unwrap_or_else(|error| panic!("built-in configuration defaults must admit: {error}"))
