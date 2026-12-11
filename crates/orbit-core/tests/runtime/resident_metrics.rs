@@ -17,10 +17,11 @@ use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
-use orbit_types::identity::RecordActorKind;
+use orbit_types::identity::{RecordActor, RecordActorKind};
 use orbit_types::task::{
     DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, DecisionRiskTier, TaskArtifact,
     TaskComment, TaskDecision, TaskHistoryEntry, TaskRelation, TaskRelationType, TaskStatus,
+    TaskWriteProvenance, TaskWriteSurface,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::ResidentLiveCycle;
@@ -1818,6 +1819,138 @@ fn agent_session_control_under_human_label_is_not_a_manual_intervention() {
     assert_eq!(interventions(&human_stopped)["count"], 1, "{report}");
 }
 
+/// Agent-session relays count when unprompted, while request answers and
+/// plain comments carrying a human-prefixed writer label do not.
+fn agent_session_unprompted_relay_counts_but_other_agent_comments_do_not() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = human_runtime_at(root.path());
+    let (mandate_id, watched) = mandate_with_human_watched(&runtime, "agent relay leaf");
+    let workspace = runtime.workspace_id().unwrap();
+    let relay_mandate = json!({
+        "schema": "resident.mandate/v1",
+        "goal": "Receive a relayed direction",
+        "exit_criteria": ["The direction is recorded"],
+        "workspaces": [workspace],
+        "watch": {"tasks": []},
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
+    });
+    task::update_task_as_human(
+        &runtime,
+        &watched,
+        TaskUpdateParams {
+            tags: Some(vec!["resident".into()]),
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                relay_mandate.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+
+    let mut agent_session = operator();
+    agent_session.agent_session.provider = Some("anthropic".into());
+    agent_session.origin_session_id = Some("manager-session-1".into());
+
+    let relay = |request_id: Option<&str>, quote: &str| {
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            &runtime,
+            "orbit.resident.relay",
+            json!({
+                "task_id": watched,
+                "quote": quote,
+                "request_id": request_id,
+                "source": {
+                    "human": "daniel",
+                    "via": "manager-session",
+                    "session": "manager-session-1",
+                    "said_at": Utc::now().to_rfc3339()
+                }
+            }),
+            None,
+            None,
+            ToolEntryPoint::Mcp,
+            agent_session.clone(),
+        )
+        .unwrap();
+    };
+    relay(None, "Keep the schema stable.");
+    relay(Some("request-1"), "Use the requested schema.");
+
+    let mut plain_actor = RecordActor::new(RecordActorKind::AgentSession, "human:daniel");
+    plain_actor.session_id = Some("manager-session-1".into());
+    plain_actor.provider = Some("anthropic".into());
+    let mut plain_write = TaskWriteProvenance::new(
+        Some(TaskWriteSurface::Mcp),
+        Some("manager-session-1".into()),
+    );
+    plain_write.actor = Some(Box::new(plain_actor));
+    task::with_task_write_provenance(plain_write, || {
+        task::update_task_with_identity(
+            &runtime,
+            &watched,
+            TaskUpdateParams {
+                comment: Some("plain agent-session note with human writer label".into()),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+    })
+    .unwrap();
+
+    let comments = task::get_task_comments(runtime.stored(), &watched).unwrap();
+    let answers: Vec<_> = comments
+        .iter()
+        .filter_map(|comment| {
+            let record: Value = serde_json::from_str(&comment.message).ok()?;
+            (record["kind"] == "resident.answer").then_some((comment, record))
+        })
+        .collect();
+    assert_eq!(answers.len(), 2, "{comments:?}");
+    assert_eq!(answers[0].1["request_id"], Value::Null);
+    assert_eq!(answers[1].1["request_id"], "request-1");
+    for (comment, _) in answers {
+        assert_eq!(
+            comment.actor.as_ref().map(|actor| actor.actor_kind),
+            Some(RecordActorKind::AgentSession),
+            "{comment:?}"
+        );
+    }
+    let plain = comments
+        .iter()
+        .find(|comment| comment.message == "plain agent-session note with human writer label")
+        .unwrap();
+    assert_eq!(plain.by, "human:daniel", "{plain:?}");
+    assert_eq!(
+        plain.actor.as_ref().map(|actor| actor.actor_kind),
+        Some(RecordActorKind::AgentSession),
+        "{plain:?}"
+    );
+
+    let report = metrics(&runtime, json!({"since": "7d"}));
+    let interventions = report["mandates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|mandate| mandate["task_id"] == mandate_id)
+        .unwrap()["manual_interventions"]
+        .clone();
+    assert_eq!(interventions["count"], 1, "{report}");
+    assert_eq!(
+        interventions["items"].as_array().unwrap().len(),
+        1,
+        "{report}"
+    );
+    assert_eq!(interventions["items"][0]["task_id"], watched, "{report}");
+    assert_eq!(
+        interventions["items"][0]["kind"], "unprompted_relay",
+        "{report}"
+    );
+}
+
 crate::scenario_table!(
     resident_metrics,
     invalid_and_day_windows_at_tool_boundary,
@@ -1836,4 +1969,5 @@ crate::scenario_table!(
     custom_human_actor_control_counts_but_agent_and_system_controls_do_not,
     automated_and_decision_answer_writes_are_not_manual_interventions,
     agent_session_control_under_human_label_is_not_a_manual_intervention,
+    agent_session_unprompted_relay_counts_but_other_agent_comments_do_not,
 );
