@@ -53,7 +53,8 @@ Pick the subject, then open its page. Every page in this folder is listed once.
 | Crews and providers | [Final recovery](26-final-recovery.md) | How to configure final recovery when a task exhausts retries, what a resume carries, and when a task stays blocked |
 | Crews and providers | [Pull-request repair](27-pr-repair.md) | How to configure automatic and manual pull-request repair on drains and from the dashboard |
 | Crews and providers | [Crew recovery details](28-crew-recovery-details.md) | Exactly what Orbit does in crew-recovery edge cases, for someone changing Orbit or debugging one |
-| Crews and providers | [Providers and executors](08-providers.md) | Provider names and how they resolve, provider CLI notes, and executor probes and inputs |
+| Crews and providers | [Providers and executors](08-providers.md) | Provider names and how they resolve, provider CLI notes, retired providers, and authentication probes |
+| Crews and providers | [Provider capabilities and executor settings](31-provider-capabilities.md) | MCP registration, executor OS targets, pilot source inspection, image input and audit labels |
 | Running agents safely | [Sandbox configuration](09-sandbox.md) | What the worker sandboxes allow: shared Cargo caches and macOS pseudo-ttys |
 | Running agents safely | [Execution configuration](10-execution.md) | `[execution]`: the agent subprocess, its environment and provider credentials |
 | Upkeep and extras | [Operational settings and limits](13-operations.md) | Housekeeping, failing-job warnings, fixed limits, the security sweep and resident consensus |
