@@ -12,7 +12,7 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;
 use orbit_tools::ReservationOwnerContext;
-use orbit_types::task::{DecisionRequest, ScriptAct};
+use orbit_types::task::{DecisionRequest, FreeFormAct, ScriptAct};
 use orbit_types::workflow::{HostValidationGates, JobRunTrigger, ShipMode};
 use serde_json::Value;
 
@@ -124,6 +124,30 @@ pub(crate) trait TaskDispatchPort {
         &self,
         request_id: &str,
         act: &ScriptAct,
+        approver: &str,
+        via: &str,
+    ) -> Result<String, ActFailure>;
+
+    /// Check what only this host can say of a proposed `free_form` act:
+    /// `cwd` resolves, on its physical path, inside a checkout or linked
+    /// worktree registered here, and each `env` name is in the host's
+    /// `acts.env_pass`. Returns the directory's physical path, or why the
+    /// act is refused.
+    fn check_free_form_act(&self, cwd: &str, env: &[String]) -> Result<String, String>;
+
+    /// The card an open request shows for a `free_form` act: the line
+    /// whole, then the host, the user, the directory with its workspace,
+    /// branch and head read now, the `env` names, the timeout and what it
+    /// runs with.
+    fn free_form_act_card(&self, act: &FreeFormAct) -> Value;
+
+    /// Start the approved `free_form` act of `request_id` as one run of the
+    /// shipped act job. Returns the run ID, or the code that stopped it
+    /// with nothing run.
+    fn start_free_form_act(
+        &self,
+        request_id: &str,
+        act: &FreeFormAct,
         approver: &str,
         via: &str,
     ) -> Result<String, ActFailure>;

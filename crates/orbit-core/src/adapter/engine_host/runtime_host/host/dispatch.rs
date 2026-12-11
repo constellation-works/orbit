@@ -29,6 +29,15 @@ impl Dispatch for EngineHost<'_> {
         crate::app::run::run_script_step(self.runtime, request)
     }
 
+    fn run_script_line(
+        &self,
+        run_id: &str,
+        step_id: &str,
+        line: &orbit_engine::ScriptStepLine,
+    ) -> orbit_engine::ScriptStepRun {
+        crate::app::run::run_script_line(self.runtime.stored(), run_id, step_id, line)
+    }
+
     fn load_script_act(
         &self,
         run_id: &str,

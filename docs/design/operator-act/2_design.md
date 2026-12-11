@@ -22,7 +22,7 @@ who may raise one and the build order. It builds on decision requests
 ([human-decision-channel](../human-decision-channel/2_design.md)) and leaves every existing gate
 as it is.
 
-**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), stage 2's no-task raise and `acts.host_workspace` routing are built ([ORB-34927]), stage 3's `script` acts are built ([ORB-34929]), stage 6's "why stuck" buttons are built ([ORB-34939]), and stage 8's Doctor page buttons are built ([ORB-34940]); §9 says what stands and where the build stops short of this text. Code and documents were read at
+**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), stage 2's no-task raise and `acts.host_workspace` routing are built ([ORB-34927]), stage 3's `script` acts are built ([ORB-34929]), stage 4's `free_form` acts are built in core and on the command line ([ORB-34930]), stage 6's "why stuck" buttons are built ([ORB-34939]), and stage 8's Doctor page buttons are built ([ORB-34940]); §9 says what stands and where the build stops short of this text. Code and documents were read at
 `eb80845ccf` (agent-main, 2026-12-10). Counts come from text searches over non-test Rust and the
 dashboard's JavaScript and are upper bounds within about a tenth. Figures marked as an estimate
 are not measured. §11 lists what was not checked.
@@ -76,7 +76,7 @@ An option of an agent request gains `acts`: one to eight entries, run in order.
 | `kind` | all | `orbit`, `script` or `free_form` |
 | `tool`, `input` | `orbit` | One registered tool and its input as a JSON object |
 | `script`, `input` | `script` | One script in the workspace's catalogue and its input as a JSON object (§4.1) |
-| `command` | `free_form` | One command line, at most 2,000 characters, no control characters |
+| `command` | `free_form` | One command line, at most 2,000 characters, no control characters and none that is invisible or reorders text |
 | `cwd` | `free_form` | Absolute directory. Required |
 | `timeout_seconds` | `free_form` | Optional. Default 120, at most 3,600 |
 | `env` | `free_form` | Optional names to pass, each from the operator's list (§4) |
@@ -630,7 +630,7 @@ tagged `operator-act`.
 | 1 | **An `orbit` act, the operator's press.** `acts` on an option, the gate, the raise checks, the digest and bindings, the two-phase apply, the card on the command line and the dashboard, the operator-session check on the dashboard's answer. Core/CLI and dashboard built ([ORB-34921], [ORB-34926]); raise-time input checks have an open fix ([ORB-35478]) | The measured cases done with one press: four rejections, four plugin filings |
 | 2 | **Raise without a task.** The auto-filed holder, `host` and `acts.host_workspace`, an `act_open` attention item, and the skill and refusal text that name the raise. Raise, holder and `host` built ([ORB-34927]); attention and raise guidance filed ([ORB-34928]) | An interactive session raises one and the operator presses |
 | 3 | **A `script` act, the operator's press.** The act job and its step over the script step's executor, the card with the grant's state, "Grant and run". Built ([ORB-34929]) | A granted script runs with new input on one press, with no new confinement to build |
-| 4 | **A `free_form` act, the operator's press.** The unsaved script, the `host` capability on a one-run grant, `acts.env_pass`, the card. The human-task copy panel goes. Filed ([ORB-34930], [ORB-34931]) | A command that was pasted is pressed |
+| 4 | **A `free_form` act, the operator's press.** The unsaved script, the `host` capability on a one-run grant, `acts.env_pass`, the card. The human-task copy panel goes. Core and command line built ([ORB-34930]); the dashboard card and the panel's removal are filed ([ORB-34931]) | A command that was pasted is pressed |
 | 5 | **Pre-approved lines.** `[[acts.allow]]`, the word reader and matcher, the run with no shell, `orbit act check`, the settled record. Filed ([ORB-34932], [ORB-34933]) | A resident installs a build and tags a release with no press |
 | 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one. Data and the "why stuck" buttons built ([ORB-34935], [ORB-34939]); the attention page is filed ([ORB-34941]) | `orbit attention` stops being a list of things to type |
 | 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report. Filed ([ORB-34937], [ORB-34938]) | Shadow first: what the council would have approved beside what the operator did |
@@ -682,6 +682,48 @@ uses, with the operator as grantor. One point stands short of the text above:
 
 - **A `script` act is the option's last act.** Its run outlasts the press, and nothing waits for
   it to start the acts after it, so a raise with an act after a `script` act is refused.
+
+Stage 4 in core and on the command line ([ORB-34930]): a `free_form` act carries `command`,
+`cwd`, and optionally `timeout_seconds` (120 by default, at most 3,600), `env` and `at_head`. The
+raise binds `cwd` to its physical path and refuses one outside every checkout and linked
+worktree registered on the host: the workspace the request lives in, and each checkout in the
+host's workspace registry. It refuses an `env` name that is not in the global `acts.env_pass`,
+and any `ORBIT_*` name. The approval starts one run of `decision_act_pipeline`, bound as a
+`script` act's is. The step loads the line from the approved request and checks the binding,
+the directory, `acts.env_pass` and `at_head` again; a failed check is the row's `failed` code
+(`script_act_unavailable`, `script_root_unavailable`, `script_act_head_moved`) and nothing runs.
+The line then runs as `/bin/sh -c <line>` under no profile, in its own session with no stdin,
+with the allowlisted baseline and the act's `env` names and every `ORBIT_*` name removed. The
+run's `script_execution` entry holds the line, the act's digest, the one-run grant (its id is
+the run's action key, its grantor the approver, its provenance `act_request`), `capabilities:
+["host"]`, the directory, its head commit, the names passed, the exit code or signal, the
+duration and the log, with passed values redacted. The row reads `applied` with the exit code,
+or `failed` with `script_exited`, `script_signaled` or `script_timeout`. The `host` capability
+exists only there: a manifest cannot request it, `ScriptGrant` has no field for it, and the
+script step's request type cannot carry a line. The card in `orbit decision show` has the line
+whole, the host, the user, the directory with its workspace, branch and head read now, the
+`env` names, the timeout, what it runs with, and how many times the digest was approved before.
+These points stand short of the text above:
+
+- **A `free_form` act is the option's last act**, as a `script` act is.
+- **`at_head` is a full commit id.** The step compares it with `git rev-parse HEAD` in `cwd`.
+- **The step does not read the workspace claim.** A line runs in a checkout a drain is using, as
+  a pasted command did. What it should do there is still not designed (§11).
+- **The dashboard card is not built** ([ORB-34931]). Until it is, the dashboard shows a line in
+  the "Command" row of the card it draws for an `orbit` call, without the directory, the user
+  or the `env` names. Approve a line from the command line until then.
+- **A dead worker's run can read `failed`.** When the process that pressed is still there to see
+  the worker die, it settles the run `failed`, naming the signal. A read reconciles it to
+  `Interrupted` otherwise. The row reads `unknown` either way, and nothing runs the line again:
+  a run executes only from `Pending`, and a resumed or hand-submitted run has another id, which
+  the binding refuses.
+- **A line can name the operator override itself.** An `orbit` command a line starts is an
+  unidentified local caller with no capability, and an operator-only command refuses it. A line
+  written `ORBIT_OPERATOR=1 orbit …` is honoured as the operator's, because the cleared
+  environment carries nothing that marks the command as an agent's. The card shows the line
+  whole, and today every approval is the operator's own press. Stages 5 and 7 must not let an
+  entry or a council approve such a line.
+- **A timeout kills the line's process group.** A child that starts its own session outlives it.
 
 Stage 6 data ([ORB-34935]): every attention `next` write that has a registered tool (`review_waiting` approval and completion hold via `orbit.task.update`, `held_ready` ship via `orbit.workflow`, `run_stuck` cancel via `orbit.pipeline.cancel`, `drain_paused` / `drain_breaker_open` via `orbit.workflow`) and both `BlockedNextStep` steps (`resume` via `orbit.run`, `requeue` via `orbit.task.update`, `orbit.pipeline.cancel` or `orbit.task.recover`) now carry their tool and input, with existing commands unchanged. `routine_tripped`'s `routine breaker reset` and `routine breaker bypass` stay without a tool because no registered tool performs routine breaker writes yet. The dashboard buttons are [ORB-34939] and [ORB-34941].
 
@@ -819,9 +861,6 @@ operator sets `machine_approval` to `on`.
 
 - Whether a resident's caller envelope names its mandate and workspace in a form `by =
   "resident"` can test. §5.1 assumes it does, as the rights checks do.
-- What capability the Orbit command line gives a child that an act started with a cleared
-  environment. If it is the operator's, an entry or an approved line beginning `orbit` runs
-  that command as the operator.
 - Whether the host process's `PATH` finds `cargo` and `git` credentials for the worked cases
   of §5.2, and whether a running host needs a restart after `make install`.
 - The two waits of 18 and 19 hours are taken from the brief, not re-measured.
@@ -829,8 +868,6 @@ operator sets `machine_approval` to `on`.
   they should.
 - The floor's added operations are named by subject. Their ids are to be read from the governed
   catalogue at build.
-- Whether the script step's executor can take an entry that is not a file in the workspace, and
-  run with no profile. §4.2 assumes both can be added to it.
 - Whether a job a resident may start with the `jobs` right can contain a script step.
 - Whether the script profile can run an arbitrary line: its `PATH` is built from a grant's
   recorded interpreters, and what `git`, `make` or a compiler need there was not tried.
@@ -845,6 +882,18 @@ operator sets `machine_approval` to `on`.
   measured.
 - The embedded skill files were counted, not read.
 - No test was run and nothing was executed against a live store.
+
+**Checked at stage 4** ([ORB-34930]).
+
+- The script step's executor takes an entry that is not a workspace file and runs it with no
+  profile. Both were added beside the profiled path, not inside it: the act step hands a line
+  loaded from the approved request to a host call that only that step reaches, and the
+  supervisor that runs a sandboxed script runs `/bin/sh -c <line>` with no launcher. A line
+  settles through the same code as a script: the same record, log and failure codes.
+- An `orbit` command started by an approved line is not the operator. With the cleared
+  environment, no stdin and no terminal it resolves as a local caller with no capability. A line
+  running `orbit decision answer` on an act request was refused and the request stayed open.
+  The same line prefixed `ORBIT_OPERATOR=1` was accepted (§9, stage 4).
 
 ## Task References
 
@@ -862,7 +911,7 @@ operator sets `machine_approval` to `on`.
 - [ORB-34927] — built stage 2 no-task raises, single-option `"Leave it"`, `host` routing and `acts.host_workspace`.
 - [ORB-34928] — filed stage 2 attention items and raise guidance.
 - [ORB-34929] — built stage 3 script acts.
-- [ORB-34930] — filed stage 4 free-form execution.
+- [ORB-34930] — built stage 4 `free_form` acts in core and on the command line.
 - [ORB-34931] — filed stage 4 dashboard support.
 - [ORB-34932] — filed stage 5 allowlist entries and matching.
 - [ORB-34933] — filed stage 5 pre-approved execution.

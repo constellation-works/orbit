@@ -15,6 +15,19 @@ pub const ORBIT_ACT_KIND: &str = "orbit";
 /// The act kind that runs a granted script from the workspace's catalogue.
 pub const SCRIPT_ACT_KIND: &str = "script";
 
+/// The act kind that runs one command line on the host that holds the
+/// request.
+pub const FREE_FORM_ACT_KIND: &str = "free_form";
+
+/// The longest command line a `free_form` act carries, in characters.
+pub const FREE_FORM_COMMAND_MAX_CHARS: usize = 2_000;
+
+/// The timeout a `free_form` act gets when it names none, in seconds.
+pub const FREE_FORM_DEFAULT_TIMEOUT_SECONDS: u64 = 120;
+
+/// The longest timeout a `free_form` act may ask for, in seconds.
+pub const FREE_FORM_MAX_TIMEOUT_SECONDS: u64 = 3_600;
+
 /// One act of a decision option. Acts of one option run in order.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -23,15 +36,27 @@ pub enum DecisionAct {
     Orbit(OrbitAct),
     /// One run of a granted script with one input.
     Script(ScriptAct),
+    /// One run of a command line, with no script in the catalogue.
+    FreeForm(FreeFormAct),
 }
 
 impl DecisionAct {
-    /// What the act runs, as its row names it: the tool, or
-    /// `script:<name>`.
+    /// What the act runs, as its row names it: the tool, `script:<name>`
+    /// or `free_form`.
     pub fn target(&self) -> String {
         match self {
             Self::Orbit(act) => act.tool.clone(),
             Self::Script(act) => act.target(),
+            Self::FreeForm(_) => FREE_FORM_ACT_KIND.to_string(),
+        }
+    }
+
+    /// Whether the act runs as its own run after the press, so nothing
+    /// waits for it to start an act after it.
+    pub fn runs_after_press(&self) -> bool {
+        match self {
+            Self::Orbit(_) => false,
+            Self::Script(_) | Self::FreeForm(_) => true,
         }
     }
 
@@ -40,6 +65,7 @@ impl DecisionAct {
         match self {
             Self::Orbit(act) => &act.digest,
             Self::Script(act) => &act.digest,
+            Self::FreeForm(act) => &act.digest,
         }
     }
 
@@ -47,7 +73,7 @@ impl DecisionAct {
     pub fn bindings(&self) -> &[DecisionActBinding] {
         match self {
             Self::Orbit(act) => &act.bindings,
-            Self::Script(_) => &[],
+            Self::Script(_) | Self::FreeForm(_) => &[],
         }
     }
 }
@@ -96,6 +122,32 @@ impl ScriptAct {
     }
 }
 
+/// One command line, as checked and bound at the raise. It has no manifest
+/// and no standing grant: the approval is its grant, for one run of exactly
+/// what the digest covers.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FreeFormAct {
+    /// The line, exactly as `/bin/sh -c` receives it.
+    pub command: String,
+    /// The directory the line runs in: the physical path, inside a checkout
+    /// or linked worktree registered on the host at the raise.
+    pub cwd: String,
+    /// Seconds the line may run before its process group is killed.
+    pub timeout_seconds: u64,
+    /// Names of host environment variables the line is passed, each from
+    /// the host's `acts.env_pass` at the raise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<String>,
+    /// The commit the directory's checkout must be at when the line runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_head: Option<String>,
+    /// The raiser's words for why the run is asked.
+    pub reason: String,
+    /// `sha256:v2:` digest over the line, the directory and what it asks
+    /// for.
+    pub digest: String,
+}
+
 /// One target of an act as it stood at the raise. An approval is refused
 /// once any of them has moved.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -134,8 +186,8 @@ pub enum DecisionActState {
     /// An earlier act of the option did not apply, so this one was not called.
     NotRun,
     /// The process that recorded the approval is gone with no outcome
-    /// written, or a script act's run ended without writing one. Never
-    /// retried.
+    /// written, or a script or free-form act's run ended without writing
+    /// one. Never retried.
     Unknown,
 }
 
@@ -156,7 +208,8 @@ impl DecisionActState {
 /// effective state on read.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DecisionActRow {
-    /// What the act runs: the tool it calls, or `script:<name>`.
+    /// What the act runs: the tool it calls, `script:<name>` or
+    /// `free_form`.
     pub tool: String,
     /// The act's digest.
     pub digest: String,
@@ -171,12 +224,13 @@ pub struct DecisionActRow {
     /// When the outcome was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
-    /// The run a script act's approval started. The row stays `pending`
-    /// until that run records the outcome.
+    /// The run a script or free-form act's approval started. The row
+    /// stays `pending` until that run records the outcome.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
     /// A script act's output: the JSON the script printed on success, or
-    /// its exit code and signal on failure.
+    /// its exit code and signal on failure. A free-form act's is its exit
+    /// code and signal either way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<serde_json::Value>,
 }
@@ -239,6 +293,21 @@ pub struct DecisionActInput {
     /// The tool's or the script's input object.
     #[serde(default)]
     pub input: Option<serde_json::Value>,
+    /// The command line to run (`free_form`).
+    #[serde(default)]
+    pub command: Option<String>,
+    /// The absolute directory the line runs in (`free_form`).
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// Seconds the line may run (`free_form`).
+    #[serde(default)]
+    pub timeout_seconds: Option<u64>,
+    /// Host environment variable names to pass (`free_form`).
+    #[serde(default)]
+    pub env: Option<Vec<String>>,
+    /// The commit the directory's checkout must be at (`free_form`).
+    #[serde(default)]
+    pub at_head: Option<String>,
     /// The raiser's words for why the call is asked.
     #[serde(default)]
     pub reason: Option<String>,

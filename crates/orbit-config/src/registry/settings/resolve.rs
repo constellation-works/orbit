@@ -916,6 +916,29 @@ pub(super) fn resolve_standing_drain_concurrency(
     .transpose()
 }
 
+/// `acts.env_pass`: sorted, deduplicated environment variable names a
+/// `free_form` operator act may ask for. An `ORBIT_*` name is refused: such
+/// a name carries Orbit authority or session context, and an act's child
+/// never gets one.
+pub(super) fn resolve_acts_env_pass(pass: Vec<String>) -> Result<Vec<String>, OrbitError> {
+    let mut normalized = BTreeSet::new();
+    for entry in pass {
+        let value = entry.trim();
+        if !is_env_var_name(value) {
+            return Err(OrbitError::InvalidInput(format!(
+                "acts.env_pass contains invalid variable name '{value}'"
+            )));
+        }
+        if value.starts_with("ORBIT_") {
+            return Err(OrbitError::InvalidInput(format!(
+                "acts.env_pass cannot list '{value}': an operator act's command is never passed an ORBIT_* variable"
+            )));
+        }
+        normalized.insert(value.to_string());
+    }
+    Ok(normalized.into_iter().collect())
+}
+
 /// `resident.default_rights`: canonicalized rights from [`ResidentRight`],
 /// refusing any unknown entry. Empty when unset.
 pub(super) fn resolve_resident_default_rights(

@@ -16,11 +16,15 @@
 //! against its digest and the script's bytes, runs the script through the
 //! script step's executor unchanged, and records the run id and the
 //! script's output, or the step's code, on the act's row.
+//!
+//! A `free_form` act (`line.rs`) starts the same job the same way. Its step
+//! loads the line in place of a script and hands it to the unconfined run
+//! that only an approved line reaches.
 
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_sensitive_env_text;
 use orbit_engine::activity_job::{ScriptSnapshot, render_script_args};
-use orbit_engine::{ScriptActEnd, ScriptActLoaded, ScriptActRefusal};
+use orbit_engine::{ScriptActEnd, ScriptActLoaded, ScriptActRefusal, ScriptStepLine};
 use orbit_types::task::{
     DecisionAct, DecisionActRow, DecisionActState, DecisionRequest, ScriptAct,
 };
@@ -127,8 +131,9 @@ impl GrantStanding {
     }
 }
 
-/// The run an approval starts for its `script` act: the shipped job, its
-/// input and the durable action key that binds the run to the act.
+/// The run an approval starts for its `script` or `free_form` act: the
+/// shipped job, its input and the durable action key that binds the run to
+/// the act.
 pub(crate) struct ScriptActStart {
     pub(crate) job: &'static str,
     pub(crate) input: Value,
@@ -136,19 +141,41 @@ pub(crate) struct ScriptActStart {
     pub(crate) trigger: JobRunTrigger,
 }
 
-/// An approved `script` act, with the request that holds it.
+impl ScriptActStart {
+    /// The one run of the shipped act job that the approval of
+    /// `request_id` starts for its act of `digest`, pressed `via` a
+    /// surface.
+    pub(super) fn of(request_id: &str, digest: &str, via: &str) -> Self {
+        Self {
+            job: DECISION_ACT_JOB,
+            input: json!({ DECISION_ACT_REQUEST_KEY: request_id }),
+            key: script_act_key(request_id, digest),
+            trigger: if via == "dashboard" {
+                JobRunTrigger::dashboard()
+            } else {
+                JobRunTrigger::cli()
+            },
+        }
+    }
+}
+
+/// An approved `script` or `free_form` act, with the request that holds
+/// it.
 struct ApprovedScriptAct {
     /// The task holding the request.
     task_id: String,
     request: DecisionRequest,
-    act: ScriptAct,
+    /// The act that runs as its own run: a script or a line.
+    act: DecisionAct,
+    /// Who approved it.
+    approver: String,
     /// The act's row as the request records it.
     state: Option<DecisionActState>,
 }
 
 /// The durable action key that binds the run an approval starts to the
 /// act: one run per request and act.
-fn script_act_key(request_id: &str, digest: &str) -> String {
+pub(super) fn script_act_key(request_id: &str, digest: &str) -> String {
     format!("{DECISION_ACT_REF_PREFIX}{request_id}:{digest}")
 }
 
@@ -305,20 +332,11 @@ pub(crate) fn prepare_script_act(
         )
         .map_err(ActFailure::of_error)?;
     }
-    Ok(ScriptActStart {
-        job: DECISION_ACT_JOB,
-        input: json!({ DECISION_ACT_REQUEST_KEY: request_id }),
-        key: script_act_key(request_id, &act.digest),
-        trigger: if via == "dashboard" {
-            JobRunTrigger::dashboard()
-        } else {
-            JobRunTrigger::cli()
-        },
-    })
+    Ok(ScriptActStart::of(request_id, &act.digest, via))
 }
 
-/// The approved `script` act of `request_id` whose approval started
-/// `run_id`, from `found`, the lookup of that request.
+/// The approved `script` or `free_form` act of `request_id` whose approval
+/// started `run_id`, from `found`, the lookup of that request.
 fn approved_script_act(
     rt: &Stored,
     run_id: &str,
@@ -334,19 +352,17 @@ fn approved_script_act(
         .ok_or_else(|| format!("decision request `{request_id}` is not approved"))?;
     let act = request
         .answer(&resolution.answer_id)
-        .and_then(|answer| {
-            answer.acts.iter().find_map(|act| match act {
-                DecisionAct::Script(act) => Some(act.clone()),
-                DecisionAct::Orbit(_) => None,
-            })
-        })
+        .and_then(|answer| answer.acts.iter().find(|act| act.runs_after_press()))
+        .cloned()
         .ok_or_else(|| {
-            format!("the approved answer of decision request `{request_id}` carries no script act")
+            format!(
+                "the approved answer of decision request `{request_id}` carries no script or free_form act"
+            )
         })?;
     let bound = rt
         .stores()
         .jobs()
-        .automation_job_for_key(&script_act_key(request_id, &act.digest))
+        .automation_job_for_key(&script_act_key(request_id, act.digest()))
         .map_err(|error| error.to_string())?;
     if bound.as_deref() != Some(run_id) {
         return Err(format!(
@@ -356,12 +372,14 @@ fn approved_script_act(
     let state = resolution
         .act_apply
         .as_ref()
-        .and_then(|apply| apply.rows.iter().find(|row| row.digest == act.digest))
+        .and_then(|apply| apply.rows.iter().find(|row| row.digest == act.digest()))
         .map(|row| row.state);
+    let approver = resolution.answered_by.clone();
     Ok(ApprovedScriptAct {
         task_id,
         request,
         act,
+        approver,
         state,
     })
 }
@@ -369,7 +387,7 @@ fn approved_script_act(
 /// The act `run_id` runs, for its step, from `found`, the lookup of
 /// `request_id`: refused, with nothing run, when the run was not started by
 /// the approval, the act was already recorded or no longer matches its
-/// digest, or the script's bytes changed since the raise.
+/// digest, or a script's bytes changed since the raise.
 pub(crate) fn load_script_act(
     rt: &Stored,
     run_id: &str,
@@ -381,23 +399,68 @@ pub(crate) fn load_script_act(
         message: format!("{message}; nothing was run"),
         script: script.map(str::to_string),
     };
-    let ApprovedScriptAct { act, state, .. } = approved_script_act(rt, run_id, request_id, found)
+    let ApprovedScriptAct {
+        act,
+        approver,
+        state,
+        ..
+    } = approved_script_act(rt, run_id, request_id, found)
         .map_err(|message| unavailable(message, None))?;
-    let script = Some(act.script.as_str());
+    let script = match &act {
+        DecisionAct::Script(act) => Some(act.script.as_str()),
+        DecisionAct::Orbit(_) | DecisionAct::FreeForm(_) => None,
+    };
+    let kind = act.target();
     if state.is_some_and(|state| {
         !matches!(state, DecisionActState::Pending | DecisionActState::Unknown)
     }) {
         return Err(unavailable(
-            format!("the script act of decision request `{request_id}` was already recorded"),
+            format!("the `{kind}` act of decision request `{request_id}` was already recorded"),
             script,
         ));
     }
-    if task::script_act_digest(&act.script, &act.script_digest, &act.input) != act.digest {
+    let digest = match &act {
+        DecisionAct::Script(act) => {
+            task::script_act_digest(&act.script, &act.script_digest, &act.input)
+        }
+        DecisionAct::FreeForm(act) => task::free_form_act_digest(
+            &act.command,
+            &act.cwd,
+            act.timeout_seconds,
+            &act.env,
+            act.at_head.as_deref(),
+        ),
+        DecisionAct::Orbit(act) => act.digest.clone(),
+    };
+    if digest != act.digest() {
         return Err(unavailable(
-            format!("the script act of decision request `{request_id}` does not match its digest"),
+            format!(
+                "the `{kind}` act of decision request `{request_id}` does not match its digest"
+            ),
             script,
         ));
     }
+    let act = match act {
+        DecisionAct::Script(act) => act,
+        DecisionAct::FreeForm(act) => {
+            return Ok(ScriptActLoaded::Line(ScriptStepLine {
+                request_id: request_id.to_string(),
+                digest: act.digest,
+                command: act.command,
+                cwd: act.cwd,
+                timeout_seconds: act.timeout_seconds,
+                env: act.env,
+                at_head: act.at_head,
+                grantor: approver,
+            }));
+        }
+        DecisionAct::Orbit(_) => {
+            return Err(unavailable(
+                format!("decision request `{request_id}` carries no act that runs as a run"),
+                None,
+            ));
+        }
+    };
     let snapshot =
         workspace_script_snapshot(rt.base(), &act.script).map_err(|refusal| ScriptActRefusal {
             code: refusal.code,
@@ -416,7 +479,7 @@ pub(crate) fn load_script_act(
             script: Some(act.script.clone()),
         });
     }
-    Ok(ScriptActLoaded {
+    Ok(ScriptActLoaded::Script {
         script: act.script,
         input: act.input,
     })
@@ -437,12 +500,12 @@ pub(crate) fn record_script_act(
             tracing::warn!(
                 run = %run_id,
                 request = %request_id,
-                "the script act's outcome was not recorded: {why}"
+                "the act's outcome was not recorded: {why}"
             );
             return;
         }
     };
-    let mut row = DecisionActRow::pending(&DecisionAct::Script(approved.act));
+    let mut row = DecisionActRow::pending(&approved.act);
     row.run_id = Some(run_id.to_string());
     row.finished_at = Some(chrono::Utc::now());
     match end {
@@ -466,7 +529,7 @@ pub(crate) fn record_script_act(
         tracing::warn!(
             run = %run_id,
             request = %request_id,
-            "the script act's outcome could not be recorded: {error}"
+            "the act's outcome could not be recorded: {error}"
         );
         return;
     }

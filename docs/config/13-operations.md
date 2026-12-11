@@ -141,22 +141,33 @@ See [worktree reclamation](../runbooks/RB-24-worktree-reclaim.md).
 
 ## Configure operator acts
 
-The `[acts]` section configures host-level settings for operator act requests (`act_request` decisions whose options carry `orbit` or `script` acts).
+The `[acts]` section configures host-level settings for operator act requests (`act_request` decisions whose options carry `orbit`, `script` or `free_form` acts).
 
 ```toml
 [acts]
 host_workspace = "ws_01abc..."
+env_pass = ["GH_TOKEN"]
 ```
 
 | Key | Default | Allowed | What it sets |
 |---|---|---|---|
 | `acts.host_workspace` | unset | Owned workspace name or `ws_*` ID | Workspace this machine owns that holds act requests about the machine itself or raised from a replica checkout |
+| `acts.env_pass` | `[]` | Environment variable names, none starting `ORBIT_` | Names a `free_form` act may ask to have passed to its command line |
 
 - `[acts]` is read from the host's global `~/.orbit/config.toml` only. A workspace `config.toml` that sets `[acts]` is refused at load, and `orbit config set` requires `--global` (`orbit config set --global acts.host_workspace <workspace>`).
 - An act request targeting a task lives in that task's workspace on the host that owns it, and an act request raised inside an owned workspace lives there.
 - A raise with no task and no owned workspace — such as an unbound MCP session raising a host-level act, a raise from a replica checkout, or a call naming `host` without `workspace` or a target task — lives in `acts.host_workspace`.
 - Without `acts.host_workspace`, a raise that needs it is refused, naming `acts.host_workspace`. Setting it to a missing workspace or a replica checkout this machine does not own is also refused.
 - Every `[acts]` key sits on the resident configuration floor: a resident agent's write is refused.
+
+### Let a command line ask for an environment variable
+
+A `free_form` act is one command line the operator approves on its card. Orbit runs it once with `/bin/sh -c`, in the directory the act names, as the OS user the Orbit host process runs as, with no sandbox profile, no stdin and no terminal.
+
+- The line's environment is cleared, then given `HOME`, `LANG`, `LC_ALL`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `TMPDIR`, `TZ` and `USER` from the Orbit process. It never gets an `ORBIT_*` variable.
+- An act may list more names in its `env`. Each must be in `acts.env_pass`, or the raise is refused naming it. A name removed from `acts.env_pass` after the raise fails the approved act as `script_act_unavailable` and runs nothing.
+- A listed name the Orbit process does not hold is left unset. The values of passed names are redacted from the run's log and record.
+- The act's directory must be inside a checkout registered on this host (`orbit workspace list`) or one of its linked worktrees, after symlinks are resolved.
 
 ## Retry CI infrastructure failures and auto-archive sweep tasks
 

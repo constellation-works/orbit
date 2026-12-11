@@ -4,6 +4,8 @@
 //! task and unblocks its `blocked_by` dependents.
 
 mod act;
+#[cfg(unix)]
+mod free_form_act;
 mod history;
 mod listing;
 mod script_act;

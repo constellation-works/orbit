@@ -7,6 +7,13 @@
     "workspace_exists": true
   },
   "provenance": {
+    "acts.env_pass": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "acts.host_workspace": {
       "scope": "built-in",
       "state": "unset",

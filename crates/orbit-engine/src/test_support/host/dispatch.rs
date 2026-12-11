@@ -35,6 +35,15 @@ macro_rules! __orbit_test_host_dispatch {
                 fixture::refuse_script_step(request)
             }
 
+            fn run_script_line(
+                &self,
+                _run_id: &str,
+                _step_id: &str,
+                _line: &$crate::ScriptStepLine,
+            ) -> $crate::ScriptStepRun {
+                fixture::refuse_script_line()
+            }
+
             fn load_script_act(
                 &self,
                 _run_id: &str,

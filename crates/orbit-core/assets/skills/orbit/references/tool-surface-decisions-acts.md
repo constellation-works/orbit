@@ -6,10 +6,12 @@ Contents:
 - [What the operator reads](#what-the-operator-reads)
 - [Approval and what it records](#approval-and-what-it-records)
 
-An act is one Orbit tool call, or one run of a workspace script, that an option
-of a decision request carries. The operator approves the option once and Orbit
-makes its calls. Use one when the answer you need is itself a write you may not
-make, such as rejecting tasks, or a script only the operator may let run.
+An act is one Orbit tool call, one run of a workspace script, or one command
+line, that an option of a decision request carries. The operator approves the
+option once and Orbit makes its calls. Use one when the answer you need is
+itself a write you may not make, such as rejecting tasks, a script only the
+operator may let run, or a command you would otherwise ask the operator to
+paste.
 
 ## Raising
 
@@ -31,8 +33,9 @@ archives it when the request ends):
 - Pass two to four options, or a single option carrying `acts` (which gains a
   core-written `"Leave it"` option beside it).
 - An option carries one to eight acts, called in the order given.
-- `kind` is `orbit`. `tool` is a registered tool, `input` the JSON object it
-  takes, and `reason` one line in your own words.
+- `kind` is `orbit`, `script` or `free_form`. For `orbit`, `tool` is a
+  registered tool, `input` the JSON object it takes, and `reason` one line in
+  your own words.
 - Omit `workspace` from each act's `input`: an act runs in the workspace that
   holds the request.
 - Pass `host` on `raise` when addressing another registered host or an unbound
@@ -53,6 +56,34 @@ A `script` act names a script in the workspace's catalogue instead of a tool:
 - A script act must be the option's last act: it runs once, as its own run,
   after the press.
 
+A `free_form` act carries one command line and the directory it runs in:
+
+```json
+{"kind": "free_form", "command": "git push origin release-2026-12",
+ "cwd": "/home/me/work/site", "timeout_seconds": 300, "env": ["GH_TOKEN"],
+ "at_head": "<full commit id>", "reason": "Publish the release branch."}
+```
+
+- `command` is one line of at most 2,000 characters with no control, invisible
+  or text-reordering characters. It runs through `/bin/sh -c`, so `&&` and pipes work. Orbit shows
+  it to the operator whole and describes none of it.
+- `cwd` is required and absolute. After symlinks are resolved it must be inside
+  a checkout registered on the host that holds the request, or one of its
+  linked worktrees.
+- `timeout_seconds` is 1 to 3,600 and defaults to 120.
+- `env` lists environment variable names to pass. Each must be in the host's
+  global `acts.env_pass`; none may start with `ORBIT_`.
+- `at_head` is optional: the full commit id the directory's checkout must be at
+  when the line runs.
+- It runs once, as its own run, as the OS user of the Orbit host process, with
+  no sandbox profile, no stdin and no terminal. Its environment is `HOME`,
+  `LANG`, `LC_ALL`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `TMPDIR`, `TZ` and
+  `USER` plus the `env` names, and never an `ORBIT_*` variable. A line that
+  prompts fails. An `orbit` command it starts is an unidentified local caller,
+  not the operator.
+- It must be the option's last act. A line you would raise twice belongs in a
+  script: raise a `script` act instead.
+
 The request gets gate `act_request`. An option with acts is tiered `authority`
 whatever tier you declare, so no precedent rule and no resident answers it. It
 counts toward the per-workspace, per-filer and per-MCP-session caps, and needs
@@ -69,8 +100,11 @@ The raise is refused, naming the act, when:
   manifest's input schema, its granted interpreter changed
   (`interpreter_changed`), this host has no script sandbox
   (`script_sandbox_unavailable`), or another act follows it;
-- the kind is not `orbit` or `script`, or the act carries a field this page
-  does not list.
+- a `free_form` act's `cwd` is outside every registered checkout, an `env`
+  name is not in `acts.env_pass`, its `command`, `timeout_seconds` or `at_head`
+  is out of the bounds above, or another act follows it;
+- the kind is not `orbit`, `script` or `free_form`, or the act carries a field
+  this page does not list for its kind.
 
 ## What the operator reads
 
@@ -88,6 +122,12 @@ the diff against the granted bytes and the requested against the granted
 capabilities, and the press reads "Grant and run": approving writes the grant,
 with the operator as grantor, then runs the script once. An act never widens a
 grant without that press.
+
+For a `free_form` act the card shows the line whole, then the host, the OS
+user, the directory with its workspace, branch and head commit as they read
+now, the `env` names, the timeout and that it runs with the `host` capability
+for that one run. A line whose digest was approved before says how many times.
+Your reason comes last.
 
 ## Approval and what it records
 
@@ -111,13 +151,30 @@ as the operator, and stops at the first call a tool refuses. The request's
 | `applied` | The tool accepted the call |
 | `failed` | The tool refused it; `code` and `message` are the tool's own |
 | `not_run` | An earlier act did not apply |
-| `pending` with `run_id` | A `script` act's run started and has not ended |
+| `pending` with `run_id` | A `script` or `free_form` act's run started and has not ended |
 | `unknown` | The process making the calls ended first. Read the target before raising again |
 
 A `script` act's row gains the run's `run_id` at the press. When the run ends,
 the row reads `applied` with the script's JSON `output`, or `failed` with the
 script step's code, such as `grant_stale` when the script's bytes changed after
 the raise, in which case nothing ran.
+
+A `free_form` act's row gains its `run_id` the same way. When the run ends it
+reads `applied` with `output` `{"exit_code": 0, …}`, or `failed` with
+`script_exited`, `script_signaled` or `script_timeout` and the exit code or
+signal in `output`. `orbit run show <run_id>` lists the line, its directory,
+head commit, exit and log.
+
+A refused line ran nothing:
+
+| `failed` code | Cause |
+| --- | --- |
+| `script_act_head_moved` | The checkout is not at `at_head` |
+| `script_root_unavailable` | The directory is gone or no longer registered |
+| `script_act_unavailable` | An `env` name left `acts.env_pass` |
+
+If the host or its worker died first, the row reads `unknown`: the line may
+have run in part, and nothing runs it again.
 
 The task holding the request completes only when every act applied. Nothing
 retries an act. Read the rows with `orbit.decision` action `show`.

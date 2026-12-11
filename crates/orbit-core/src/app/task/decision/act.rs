@@ -1,13 +1,13 @@
 //! Acts on a decision option: what the raise checks and binds, what an
 //! approval reads again, and what the approver's card says about each call.
 //!
-//! An act is one registered tool call, or one run of a granted script, that
-//! the operator approves with the option that carries it. The raise refuses
-//! an act that cannot run as written, and stores a digest of the call and
-//! what its targets looked like. The approval (`answering::act`) reads the
-//! targets again and makes the calls. What a `script` act checks, shows and
-//! starts is the script step's own (`app::run`), reached through
-//! [`TaskDispatchPort`].
+//! An act is one registered tool call, one run of a granted script, or one
+//! command line, that the operator approves with the option that carries
+//! it. The raise refuses an act that cannot run as written, and stores a
+//! digest of the call and what its targets looked like. The approval
+//! (`answering::act`) reads the targets again and makes the calls. What a
+//! `script` or `free_form` act checks on the host, shows and starts is the
+//! script step's own (`app::run`), reached through [`TaskDispatchPort`].
 
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::governed_tool;
@@ -20,8 +20,10 @@ use orbit_config::{ConfigRoots, load_effective_config};
 use orbit_tools::ToolExecutionKind;
 use orbit_types::task::{
     AgentDecisionOptionInput, DecisionAct, DecisionActBinding, DecisionActInput, DecisionActState,
-    DecisionAnswer, DecisionRequest, DecisionRequestState, MAX_DECISION_ACTS, ORBIT_ACT_KIND,
-    OrbitAct, SCRIPT_ACT_KIND, ScriptAct, decision_answer_line,
+    DecisionAnswer, DecisionRequest, DecisionRequestState, FREE_FORM_ACT_KIND,
+    FREE_FORM_COMMAND_MAX_CHARS, FREE_FORM_DEFAULT_TIMEOUT_SECONDS, FREE_FORM_MAX_TIMEOUT_SECONDS,
+    FreeFormAct, MAX_DECISION_ACTS, ORBIT_ACT_KIND, OrbitAct, SCRIPT_ACT_KIND, ScriptAct,
+    decision_answer_line,
 };
 use orbit_types::tool::{McpCapability, McpIdRoute, ToolSessionContext};
 use serde_json::{Value, json};
@@ -69,18 +71,25 @@ pub(super) fn bind_option_acts(
                     option.acts.len()
                 )));
             }
-            // A script act's run outlasts the press, and nothing waits for it
-            // to start the acts after it.
-            let is_script = |act: &Value| {
-                act.get("kind").and_then(Value::as_str).map(str::trim) == Some(SCRIPT_ACT_KIND)
+            // A script's or a line's run outlasts the press, and nothing
+            // waits for it to start the acts after it.
+            let run_kind = |act: &Value| {
+                let kind = act.get("kind").and_then(Value::as_str).map(str::trim);
+                [SCRIPT_ACT_KIND, FREE_FORM_ACT_KIND]
+                    .into_iter()
+                    .find(|run| kind == Some(run))
             };
-            if let Some(script) = option.acts.iter().position(is_script)
-                && script + 1 < option.acts.len()
+            if let Some((run, kind)) = option
+                .acts
+                .iter()
+                .enumerate()
+                .find_map(|(index, act)| run_kind(act).map(|kind| (index, kind)))
+                && run + 1 < option.acts.len()
             {
                 return Err(OrbitError::InvalidInput(format!(
-                    "act {} of option \"{label}\" is refused: act {} is a `{SCRIPT_ACT_KIND}` act, which runs as its own run after the press, so it must be the option's last act. Nothing was raised",
-                    script + 2,
-                    script + 1
+                    "act {} of option \"{label}\" is refused: act {} is a `{kind}` act, which runs as its own run after the press, so it must be the option's last act. Nothing was raised",
+                    run + 2,
+                    run + 1
                 )));
             }
             let mut bound: Vec<DecisionAct> = Vec::with_capacity(option.acts.len());
@@ -115,21 +124,24 @@ fn bind_act(
     jobs: &impl TaskDispatchPort,
     proposed: &Value,
 ) -> Result<DecisionAct, String> {
-    let kinds = format!("the kind is `{ORBIT_ACT_KIND}` or `{SCRIPT_ACT_KIND}`");
-    let script = match proposed.get("kind").and_then(Value::as_str).map(str::trim) {
-        Some(ORBIT_ACT_KIND) => false,
-        Some(SCRIPT_ACT_KIND) => true,
-        Some(kind @ "free_form") => {
-            return Err(format!(
-                "kind `{kind}` cannot be raised yet; only `{ORBIT_ACT_KIND}` and `{SCRIPT_ACT_KIND}` acts can"
-            ));
-        }
+    let kinds =
+        format!("the kind is `{ORBIT_ACT_KIND}`, `{SCRIPT_ACT_KIND}` or `{FREE_FORM_ACT_KIND}`");
+    let kind = match proposed.get("kind").and_then(Value::as_str).map(str::trim) {
+        Some(kind @ (ORBIT_ACT_KIND | SCRIPT_ACT_KIND | FREE_FORM_ACT_KIND)) => kind,
         Some(kind) => return Err(format!("unknown kind `{kind}`; {kinds}")),
         None => return Err(format!("it names no `kind`; {kinds}")),
     };
     let proposed: DecisionActInput =
         serde_json::from_value(proposed.clone()).map_err(|error| error.to_string())?;
-    if script {
+    if kind == FREE_FORM_ACT_KIND {
+        return bind_free_form_act(jobs, proposed).map(DecisionAct::FreeForm);
+    }
+    if let Some(field) = line_field(&proposed) {
+        return Err(format!(
+            "`{field}` belongs to a `{FREE_FORM_ACT_KIND}` act, not a `{kind}` act"
+        ));
+    }
+    if kind == SCRIPT_ACT_KIND {
         return bind_script_act(jobs, proposed).map(DecisionAct::Script);
     }
     if proposed.script.is_some() {
@@ -307,6 +319,166 @@ pub(crate) fn script_act_digest(script: &str, script_digest: &str, input: &Value
     )
 }
 
+/// The first field of `proposed` that only a `free_form` act takes.
+fn line_field(proposed: &DecisionActInput) -> Option<&'static str> {
+    [
+        ("command", proposed.command.is_some()),
+        ("cwd", proposed.cwd.is_some()),
+        ("timeout_seconds", proposed.timeout_seconds.is_some()),
+        ("env", proposed.env.is_some()),
+        ("at_head", proposed.at_head.is_some()),
+    ]
+    .into_iter()
+    .find_map(|(field, given)| given.then_some(field))
+}
+
+/// One proposed `free_form` act, checked and bound: a command line, the
+/// directory it runs in, a timeout, the environment names it asks for and,
+/// optionally, the commit the directory must be at. The host's part of the
+/// check, that the directory is inside a registered checkout and each name
+/// is one the operator lets a line ask for, is the script step's. Orbit
+/// reads nothing into the line: it is bound whole, as written.
+fn bind_free_form_act(
+    jobs: &impl TaskDispatchPort,
+    proposed: DecisionActInput,
+) -> Result<FreeFormAct, String> {
+    for (field, given) in [
+        ("tool", proposed.tool.is_some()),
+        ("script", proposed.script.is_some()),
+        ("input", proposed.input.is_some()),
+    ] {
+        if given {
+            return Err(format!(
+                "a `{FREE_FORM_ACT_KIND}` act carries a `command` and a `cwd`, not `{field}`"
+            ));
+        }
+    }
+    let command = proposed
+        .command
+        .as_deref()
+        .map(str::trim)
+        .filter(|command| !command.is_empty())
+        .ok_or("it carries no `command`")?
+        .to_string();
+    let length = command.chars().count();
+    if length > FREE_FORM_COMMAND_MAX_CHARS {
+        return Err(format!(
+            "`command` is {length} characters; a line is at most {FREE_FORM_COMMAND_MAX_CHARS}. Save a longer one as a script and raise a `{SCRIPT_ACT_KIND}` act"
+        ));
+    }
+    // The card shows the line whole: nothing in it may be invisible there,
+    // or move the cursor.
+    if command.chars().any(char::is_control) {
+        return Err(
+            "`command` is one line: it carries no newline, tab or other control character"
+                .to_string(),
+        );
+    }
+    if let Some(hidden) = command.chars().find(|c| hides_or_reorders_text(*c)) {
+        return Err(format!(
+            "`command` carries U+{:04X}, a character that is invisible or reorders the text around it, so the line would not read as it runs",
+            u32::from(hidden)
+        ));
+    }
+    let cwd = proposed
+        .cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|cwd| !cwd.is_empty())
+        .ok_or("it names no `cwd`, the directory the line runs in")?;
+    let timeout_seconds = proposed
+        .timeout_seconds
+        .unwrap_or(FREE_FORM_DEFAULT_TIMEOUT_SECONDS);
+    if !(1..=FREE_FORM_MAX_TIMEOUT_SECONDS).contains(&timeout_seconds) {
+        return Err(format!(
+            "`timeout_seconds` is {timeout_seconds}; it is from 1 to {FREE_FORM_MAX_TIMEOUT_SECONDS}"
+        ));
+    }
+    let mut env: Vec<String> = Vec::new();
+    for name in proposed.env.unwrap_or_default() {
+        let name = name.trim();
+        if !orbit_types::identity::is_env_var_name(name) {
+            return Err(format!(
+                "`env` lists '{name}', which is not an environment variable name"
+            ));
+        }
+        if name.starts_with("ORBIT_") {
+            return Err(format!(
+                "`env` lists `{name}`; a line is never given an `ORBIT_*` name"
+            ));
+        }
+        if !env.iter().any(|listed| listed == name) {
+            env.push(name.to_string());
+        }
+    }
+    env.sort();
+    let at_head = match proposed.at_head.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(head) => {
+            let full = matches!(head.len(), 40 | 64)
+                && head.chars().all(|digit| digit.is_ascii_hexdigit());
+            if !full {
+                return Err(format!(
+                    "`at_head` is '{head}'; it is a full commit id, as `git rev-parse HEAD` prints it"
+                ));
+            }
+            Some(head.to_ascii_lowercase())
+        }
+    };
+    let reason = decision_answer_line(proposed.reason.as_deref().unwrap_or_default(), "`reason`")
+        .map_err(|error| error.to_string())?;
+    let cwd = jobs.check_free_form_act(cwd, &env)?;
+    Ok(FreeFormAct {
+        digest: free_form_act_digest(&command, &cwd, timeout_seconds, &env, at_head.as_deref()),
+        command,
+        cwd,
+        timeout_seconds,
+        env,
+        at_head,
+        reason,
+    })
+}
+
+/// Whether a character shows nothing on a card or changes the order the
+/// characters around it are drawn in: the zero-width and bidirectional
+/// formatting characters, which `char::is_control` does not cover.
+fn hides_or_reorders_text(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
+}
+
+/// `sha256:v2:` digest of a `free_form` act: over the line and everything
+/// that says where and how it runs.
+pub(crate) fn free_form_act_digest(
+    command: &str,
+    cwd: &str,
+    timeout_seconds: u64,
+    env: &[String],
+    at_head: Option<&str>,
+) -> String {
+    canonical_call_digest(
+        FREE_FORM_ACT_KIND,
+        &json!({
+            "command": command,
+            "cwd": cwd,
+            "timeout_seconds": timeout_seconds,
+            "env": env,
+            "at_head": at_head,
+        }),
+    )
+}
+
 /// Why a check refused, without the error kind's own prefix: the raise's
 /// refusal already says the input is invalid.
 fn plain_reason(error: OrbitError) -> String {
@@ -439,13 +611,16 @@ pub(super) fn moved_bindings(rt: &Stored, acts: &[DecisionAct]) -> Result<Vec<St
 /// answer; the card is Orbit's own account, and a surface renders it first.
 /// A request that is no longer open gets none: its rows say what happened.
 /// `dry_run` asks the tool dispatch whether one act's call would be admitted,
-/// without running it.
+/// without running it. `approved_before` counts the earlier approvals of a
+/// line's digest in this workspace; a line approved before belongs in a
+/// script.
 pub(super) fn attach_act_cards(
     rt: &Host,
     jobs: &impl TaskDispatchPort,
     request: &DecisionRequest,
     value: &mut Value,
     dry_run: &dyn Fn(&OrbitAct) -> Result<ToolAdmission, OrbitError>,
+    approved_before: &dyn Fn(&str) -> Option<usize>,
 ) {
     if request.state != DecisionRequestState::Open {
         return;
@@ -455,6 +630,16 @@ pub(super) fn attach_act_cards(
             let card = match act {
                 DecisionAct::Orbit(act) => call_card(rt, &act.tool, &act.input, dry_run(act)),
                 DecisionAct::Script(act) => jobs.script_act_card(act),
+                DecisionAct::FreeForm(act) => {
+                    let mut card = jobs.free_form_act_card(act);
+                    if let Some(shown) = card.as_object_mut() {
+                        shown.insert(
+                            "approved_before".to_string(),
+                            json!(approved_before(&act.digest)),
+                        );
+                    }
+                    card
+                }
             };
             if let Some(shown) = value
                 .pointer_mut(&format!("/answers/{index}/acts/{position}"))

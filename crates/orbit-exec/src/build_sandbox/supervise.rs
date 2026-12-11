@@ -118,9 +118,9 @@ pub(super) struct Phase<'a> {
     pub(super) env: &'a [(String, String)],
     pub(super) cwd: &'a Path,
     pub(super) timeout: Duration,
-    /// The directory whose size is bounded, polled every second.
-    pub(super) size_root: &'a Path,
-    pub(super) size_cap: u64,
+    /// The directory whose size is bounded, polled every second, and its
+    /// cap in bytes; `None` bounds no directory.
+    pub(super) size: Option<(&'a Path, u64)>,
     /// Bytes written to the child's stdin, then closed; `None` is no stdin.
     pub(super) stdin: Option<Vec<u8>>,
     /// Keep stdout apart from the log, up to this many bytes; `None` sends
@@ -222,8 +222,7 @@ pub(super) fn run<G>(
         env: request.env,
         cwd: request.cwd,
         timeout: request.timeout,
-        size_root: request.sandbox.build_dir,
-        size_cap: request.build_dir_cap_bytes,
+        size: Some((request.sandbox.build_dir, request.build_dir_cap_bytes)),
         stdin: None,
         stdout_cap: None,
         grace: crate::supervision::TERMINATION_GRACE_PERIOD,
@@ -316,8 +315,13 @@ pub(super) fn run_phase<G>(
     // Both pipe workers append to the same capped log, including prior phase
     // output and Orbit's notes. Restore it even if supervision returns an error.
     let shared = Arc::new(Mutex::new(std::mem::take(log)));
+    let over_size = || {
+        request
+            .size
+            .is_some_and(|(root, cap)| tree_exceeds(root, cap))
+    };
     let mut check_size = || {
-        tree_exceeds(request.size_root, request.size_cap).then_some(ProcessStopCause::Requested {
+        over_size().then_some(ProcessStopCause::Requested {
             reason: BUILD_DIR_CAP_REASON,
         })
     };
@@ -374,8 +378,7 @@ pub(super) fn run_phase<G>(
     };
     // A phase can finish between polls. Do not accept a build whose
     // directory is already over the cap.
-    if matches!(end, BuildPhaseEnd::Exited(_)) && tree_exceeds(request.size_root, request.size_cap)
-    {
+    if matches!(end, BuildPhaseEnd::Exited(_)) && over_size() {
         end = BuildPhaseEnd::BuildDirCapExceeded;
     }
     // Only script runs consume a separate stdout answer. Build phases

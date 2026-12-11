@@ -1,0 +1,238 @@
+//! A `free_form` act over the real command line: what `orbit decision show`
+//! tells the approver, and what an `orbit` command started by an approved
+//! line may do. The line's shell gets a cleared environment with no
+//! `ORBIT_*` name, no stdin and no terminal, so the command it starts is an
+//! unidentified local caller, not the operator who pressed.
+
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
+use orbit_core::runtime::context::ActorIdentity;
+use orbit_types::task::TaskStatus;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+use crate::isolated_cli_fixture::Fixture;
+
+/// Give the fixture a human crew and return a holder for each request, then
+/// one task for an act to reject.
+fn tasks(fixture: &Fixture, holders: usize) -> (Vec<String>, String) {
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let config_path = workspace_root.join("config.toml");
+    let mut config = std::fs::read_to_string(&config_path).unwrap_or_default();
+    config.push_str("\n[crews.dk]\nkind = \"human\"\n");
+    std::fs::write(&config_path, config).unwrap();
+
+    let _authority = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied(),
+    );
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("decision-fixture"),
+    );
+    let add = |title: &str, crew: Option<&str>| {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: title.into(),
+                crew: crew.map(str::to_string),
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
+    };
+    (
+        (0..holders)
+            .map(|index| add(&format!("Decide part {index}"), Some("dk")))
+            .collect(),
+        add("Design part one", None),
+    )
+}
+
+/// An agent's raise of one option carrying `act`; returns the request id.
+fn raise(fixture: &Fixture, holder: &str, act: Value) -> String {
+    let input = json!({
+        "action": "raise",
+        "model": "codex",
+        "task_id": holder,
+        "question": "Run it?",
+        "options": [
+            {"label": "Run it", "consequence": "It runs once.", "recommended": true,
+                "acts": [act]},
+            {"label": "Leave it", "consequence": "Nothing runs."},
+        ],
+    })
+    .to_string();
+    let raised = fixture.json(&["tool", "run", "orbit.decision", "--input", &input]);
+    assert_eq!(raised["gate"], "act_request", "{raised}");
+    raised["id"].as_str().unwrap().to_string()
+}
+
+fn line(command: &str, cwd: &Path) -> Value {
+    json!({"kind": "free_form", "command": command, "cwd": cwd,
+        "reason": "Settle the design from the host."})
+}
+
+/// The operator's `orbit decision answer <id> 1`, then the act's row once
+/// its run has recorded it.
+fn approve_and_settle(fixture: &Fixture, request_id: &str) -> Value {
+    fixture
+        .command(&["decision", "answer", request_id, "1", "--json"])
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .success();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        let request = fixture.json(&["decision", "show", request_id, "--json"]);
+        let row = request["resolution"]["act_apply"]["rows"][0].clone();
+        if row["state"] != "pending" {
+            return row;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the act's run never recorded it: {request}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+fn evidence(fixture: &Fixture, name: &str) -> PathBuf {
+    let dir = fixture.home.canonicalize().unwrap().join("line-evidence");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
+
+#[test]
+fn the_card_shows_the_line_whole_then_where_it_runs_then_the_raisers_words() {
+    if crate::isolated_test::run_in_child(
+        "free_form_act_cli::the_card_shows_the_line_whole_then_where_it_runs_then_the_raisers_words",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let (holders, _) = tasks(&fixture, 1);
+    let cwd = fixture.repo.canonicalize().unwrap();
+    let command = "git fetch origin && make install";
+    let mut act = line(command, &cwd);
+    act["timeout_seconds"] = json!(900);
+    let request_id = raise(&fixture, &holders[0], act);
+
+    let output = fixture
+        .command(&["decision", "show", &request_id])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let card = String::from_utf8(output).unwrap();
+    let parts = [
+        format!("line: {command}"),
+        "host: audit-qa · user: ".to_string(),
+        format!("directory: {}", cwd.display()),
+        "read now: workspace ".to_string(),
+        "environment names: none".to_string(),
+        "timeout: 900s".to_string(),
+        "runs with: the `host` capability, for this one run".to_string(),
+        "digest: sha256:v2:".to_string(),
+        "The raiser's words (raised by codex). Orbit did not write or check these:".to_string(),
+        "label: Run it".to_string(),
+        "reason for call 1: Settle the design from the host.".to_string(),
+    ];
+    let mut from = 0;
+    for part in &parts {
+        let at = card[from..]
+            .find(part.as_str())
+            .unwrap_or_else(|| panic!("`{part}` is missing or out of order in:\n{card}"));
+        from += at + part.len();
+    }
+    // Orbit describes none of the line, and a first approval says nothing
+    // of earlier ones.
+    let heading = card.find("The raiser's words").unwrap();
+    for words in [
+        "preview:",
+        "dry run:",
+        "approved before",
+        "Settle the design",
+    ] {
+        assert!(!card[..heading].contains(words), "`{words}` in:\n{card}");
+    }
+}
+
+#[test]
+fn an_orbit_command_started_by_an_approved_line_is_not_the_operators() {
+    if crate::isolated_test::run_in_child(
+        "free_form_act_cli::an_orbit_command_started_by_an_approved_line_is_not_the_operators",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let (holders, target) = tasks(&fixture, 3);
+    let cwd = fixture.repo.canonicalize().unwrap();
+    // A request only the operator may approve: its option rejects `target`.
+    let guarded = raise(
+        &fixture,
+        &holders[0],
+        json!({"kind": "orbit", "tool": "orbit.task.update",
+            "input": {"id": target, "status": "rejected", "note": "Withdrawn"},
+            "reason": "The expectations proposal replaced it."}),
+    );
+    let orbit = format!(
+        "{} --root {}",
+        env!("CARGO_BIN_EXE_orbit"),
+        fixture.root.display()
+    );
+    let attempt = |prefix: &str, name: &str| {
+        format!(
+            "{prefix}{orbit} decision answer {guarded} 1 --json > {out} 2>&1; echo $? > {out}.code",
+            out = evidence(&fixture, name).display()
+        )
+    };
+    let read = |name: &str| {
+        (
+            std::fs::read_to_string(evidence(&fixture, name)).unwrap(),
+            std::fs::read_to_string(evidence(&fixture, &format!("{name}.code")))
+                .unwrap()
+                .trim()
+                .to_string(),
+        )
+    };
+    let status_of = |id: &str| fixture.json(&["task", "show", id, "--json"])["status"].clone();
+
+    // The operator approves a line that tries the operator's own command.
+    let request_id = raise(&fixture, &holders[1], line(&attempt("", "plain"), &cwd));
+    let row = approve_and_settle(&fixture, &request_id);
+    assert_eq!(row["state"], "applied", "{row}");
+    let (output, code) = read("plain");
+    assert_ne!(code, "0", "{output}");
+    assert!(output.contains("operator"), "{output}");
+    let request = fixture.json(&["decision", "show", &guarded, "--json"]);
+    assert_eq!(request["state"], "open", "{request}");
+    assert_eq!(status_of(&target), "backlog");
+
+    // The operator override is the line's to spell out, where the card
+    // shows it whole. Nothing in the environment marks the command as an
+    // agent's, so Orbit honours it as it does in the operator's own shell.
+    let overridden = attempt("ORBIT_OPERATOR=1 ", "override");
+    let request_id = raise(&fixture, &holders[2], line(&overridden, &cwd));
+    let card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &request_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(card.contains(&format!("line: {overridden}")), "{card}");
+    let row = approve_and_settle(&fixture, &request_id);
+    assert_eq!(row["state"], "applied", "{row}");
+    let (output, code) = read("override");
+    assert_eq!(code, "0", "{output}");
+    assert_eq!(status_of(&target), "rejected");
+}

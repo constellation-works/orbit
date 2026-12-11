@@ -416,6 +416,17 @@ pub fn decision_request_shown(
                         let session = super::act::operator_session(rt.base());
                         rt.dry_run_tool(&act.tool, &act.input, session)
                     },
+                    // From local records; `None` when they cannot be read.
+                    &|digest| {
+                        let scan = DecisionScan {
+                            include_closed: true,
+                            tolerate_corrupt: true,
+                            derive: false,
+                        };
+                        scan_decision_projections(rt, &[DecisionGate::ActRequest], None, scan)
+                            .ok()
+                            .map(|scanned| approvals_of_act(&scanned, digest))
+                    },
                 );
                 value
             })
@@ -487,6 +498,23 @@ pub(crate) fn open_decision_summaries_json(requests: &[DecisionRequest]) -> Valu
             .map(board_decision_json)
             .collect(),
     )
+}
+
+/// How many of the scanned act requests were approved with an act of
+/// `digest`.
+fn approvals_of_act(scanned: &ScannedDecisions, digest: &str) -> usize {
+    scanned
+        .requests
+        .iter()
+        .filter(|scanned| {
+            let request = &scanned.request;
+            request
+                .resolution
+                .as_ref()
+                .and_then(|resolution| request.answer(&resolution.answer_id))
+                .is_some_and(|answer| answer.acts.iter().any(|act| act.digest() == digest))
+        })
+        .count()
 }
 
 fn scan_decision_requests(

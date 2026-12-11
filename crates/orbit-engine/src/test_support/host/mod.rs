@@ -13,8 +13,8 @@ mod review;
 pub use chrono;
 pub use error::{unsupported_dispatch_capability, unsupported_runtime_capability};
 pub use execution::{
-    baseline_activity_tools, overlay_crew_env, refuse_script_act, refuse_script_step,
-    unavailable_deferral_probe, validate_input_crew,
+    baseline_activity_tools, overlay_crew_env, refuse_script_act, refuse_script_line,
+    refuse_script_step, unavailable_deferral_probe, validate_input_crew,
 };
 pub use orbit_common;
 pub use orbit_common::OrbitError;
