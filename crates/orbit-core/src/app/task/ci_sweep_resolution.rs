@@ -8,8 +8,8 @@ use orbit_store::contract::{JobRunQuery, TaskRow};
 use orbit_types::task::{
     CI_FAILURE_KEY_TAG_PREFIX, CiFailureCheck, CiFailureIdentity, Task, TaskComment, TaskStatus,
 };
+use orbit_types::workflow::{BaseJobRuns, CiEvidenceSnapshot, CiFailureRow};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::task::{self, SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
@@ -27,22 +27,6 @@ pub(crate) struct CiCompilerObservation {
     pub(crate) failure_key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) check: Option<CiFailureCheck>,
-}
-
-#[derive(Deserialize)]
-struct PassingRun {
-    run_id: u64,
-    url: String,
-    created_at: DateTime<Utc>,
-    head_sha: String,
-    passed_jobs: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct BaseJobRuns {
-    branch: String,
-    tip: String,
-    workflows: BTreeMap<String, Vec<PassingRun>>,
 }
 
 pub(crate) struct CiSweepResolution {
@@ -80,29 +64,35 @@ impl CiSweepResolution {
         let Some(state) = runtime.stores().jobs().read_run_state(&run.run_id)? else {
             return Ok(None);
         };
-        let evidence = &state
+        let Some(snapshot) = state
             .pipeline_step_output("collect")
-            .unwrap_or(&Value::Null)["ci_evidence"];
-        let observed_at = evidence["collected_at"]
-            .as_str()
+            .and_then(|output| output.get("ci_evidence"))
+            .filter(|value| value.is_object())
+            .and_then(|value| CiEvidenceSnapshot::deserialize(value).ok())
+            .filter(|snapshot| snapshot.collected)
+        else {
+            return Ok(None);
+        };
+        let observed_at = snapshot
+            .collected_at
+            .as_deref()
             .and_then(|at| at.parse().ok());
-        let runs = BaseJobRuns::deserialize(&evidence["base_job_runs"]).ok();
-        Ok(match (runs, observed_at) {
-            (Some(runs), Some(observed_at))
-                if evidence["collected"] == true
-                    && !runs.workflows.is_empty()
-                    && runs.branch == branch
-                    && !runs.tip.is_empty() =>
-            {
-                Some(Self {
-                    runs,
-                    threshold,
-                    sweep_run_id: run.run_id,
-                    observed_at,
+        let runs = snapshot.base_job_runs.into_option().filter(|runs| {
+            !runs.workflows.is_empty()
+                && runs.branch == branch
+                && !runs.tip.is_empty()
+                && runs.workflows.values().flatten().all(|run| {
+                    run.url.is_some()
+                        && run.head_sha.is_some()
+                        && run.created_at.as_ref().and_then(|at| at.utc()).is_some()
                 })
-            }
-            _ => None,
-        })
+        });
+        Ok(runs.zip(observed_at).map(|(runs, observed_at)| Self {
+            runs,
+            threshold,
+            sweep_run_id: run.run_id,
+            observed_at,
+        }))
     }
 
     pub(crate) fn archive_if_green(
@@ -256,26 +246,26 @@ impl CiSweepResolution {
             .workflows
             .get(&check.workflow)?
             .get(..self.threshold)?;
-        if runs.first()?.head_sha != self.runs.tip {
+        if runs.first()?.head_sha.as_deref() != Some(self.runs.tip.as_str()) {
             return None;
         }
         let mut seen = BTreeSet::new();
         let mut passed = Vec::new();
         for run in runs {
+            let created_at = run.created_at.as_ref()?.utc()?;
+            let head_sha = run.head_sha.as_deref()?;
+            let url = run.url.as_deref()?;
             if run.run_id == check.run_id
-                || run.created_at <= check.created_at
-                || run.created_at > self.observed_at
-                || run.head_sha.is_empty()
-                || run.url.is_empty()
+                || created_at <= check.created_at
+                || created_at > self.observed_at
+                || head_sha.is_empty()
+                || url.is_empty()
                 || !seen.insert(run.run_id)
             {
                 return None;
             }
             let job_url = run.passed_jobs.get(&check.job)?;
-            passed.push(format!(
-                "[run {} at `{}`]({job_url})",
-                run.run_id, run.head_sha
-            ));
+            passed.push(format!("[run {} at `{}`]({job_url})", run.run_id, head_sha));
         }
         Some(format!(
             "- `{}` / `{}`: {}",
@@ -326,26 +316,27 @@ pub(crate) fn refuse_resolved_repair(runtime: &Stored, id: &str) -> Result<(), O
     Ok(())
 }
 
-pub(crate) fn ci_failure_check(row: &Value) -> Option<CiFailureCheck> {
-    let job = row["failed_jobs"].as_array()?.first()?;
-    let named = |value: &Value| {
-        value
-            .as_str()
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-    };
-    if !row["event"].as_str().is_some_and(is_branch_event)
-        || row["actual_checkout_shas"][0] != row["event_reported_head_sha"]
+pub(crate) fn ci_failure_check(row: &CiFailureRow) -> Option<CiFailureCheck> {
+    let job = row.failed_jobs.as_ref()?.first()?;
+    let run = &row.run;
+    let named = |value: Option<&str>| value.filter(|name| !name.is_empty()).map(str::to_owned);
+    if !run.event.as_deref().is_some_and(is_branch_event)
+        || run
+            .actual_checkout_shas
+            .as_ref()?
+            .first()
+            .map(String::as_str)
+            != run.event_reported_head_sha.as_deref()
     {
         return None;
     }
     Some(CiFailureCheck {
-        branch: named(&row["head_branch"])?,
-        workflow: named(&row["workflow"])?,
-        job: named(&job["name"])?,
-        run_id: row["run_id"].as_u64()?,
-        job_id: job["job_id"].as_u64()?,
-        created_at: row["created_at"].as_str()?.parse().ok()?,
+        branch: named(run.head_branch.as_deref())?,
+        workflow: named(run.workflow.as_deref())?,
+        job: named(job.name.as_deref())?,
+        run_id: run.run_id.as_u64()?,
+        job_id: job.job_id.as_u64()?,
+        created_at: run.created_at.as_deref()?.parse().ok()?,
     })
 }
 

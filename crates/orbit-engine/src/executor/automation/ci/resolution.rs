@@ -1,6 +1,7 @@
 //! Positive job observations for retiring repairs during backlog admission.
 
-use serde_json::{Value, json};
+use orbit_types::workflow::{BaseJobRuns, PassingRun};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::partition::{run_branch, run_is_completed, run_order};
@@ -17,13 +18,9 @@ pub(super) fn observe_base_jobs<Q: CiQueries + ?Sized>(
     queries: &Q,
     refs: &[ScannedRef],
     runs: &[Value],
-) -> Value {
-    let Some(base) = refs.iter().find(|head| head.kind == RefKind::Integration) else {
-        return Value::Null;
-    };
-    let Some(tip) = base.head_sha.as_deref().filter(|sha| !sha.is_empty()) else {
-        return Value::Null;
-    };
+) -> Option<BaseJobRuns> {
+    let base = refs.iter().find(|head| head.kind == RefKind::Integration)?;
+    let tip = base.head_sha.as_deref().filter(|sha| !sha.is_empty())?;
     let mut workflows: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
     for run in runs.iter().filter(|run| {
         run_branch(run) == base.branch && run["event"].as_str().is_some_and(is_branch_event)
@@ -40,7 +37,7 @@ pub(super) fn observe_base_jobs<Q: CiQueries + ?Sized>(
         }
     }
 
-    let mut observations: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
+    let mut observations: BTreeMap<String, Vec<PassingRun>> = BTreeMap::new();
     let mut reads = 0;
     // Read the newest run of each workflow before advancing their histories.
     // A missing job verdict ends that workflow's usable prefix.
@@ -61,17 +58,20 @@ pub(super) fn observe_base_jobs<Q: CiQueries + ?Sized>(
                 workflow_runs.truncate(index);
                 continue;
             };
-            observations.entry(workflow).or_default().push(observed);
+            observations
+                .entry((*workflow).to_owned())
+                .or_default()
+                .push(observed);
         }
     }
-    json!({
-        "branch": base.branch,
-        "tip": tip,
-        "workflows": observations,
+    Some(BaseJobRuns {
+        branch: base.branch.clone(),
+        tip: tip.to_owned(),
+        workflows: observations,
     })
 }
 
-fn observe_run<Q: CiQueries + ?Sized>(queries: &Q, run: &Value) -> Option<Value> {
+fn observe_run<Q: CiQueries + ?Sized>(queries: &Q, run: &Value) -> Option<PassingRun> {
     let id = run["run_id"].as_u64()?;
     let view = queries.run_job_statuses(&id.to_string()).ok()?;
     if !run_is_completed(&view)
@@ -97,14 +97,14 @@ fn observe_run<Q: CiQueries + ?Sized>(queries: &Q, run: &Value) -> Option<Value>
             && job["conclusion"] == "success"
             && let Some(url) = job["url"].as_str().filter(|url| !url.is_empty())
         {
-            passed.insert(name, url);
+            passed.insert(name.to_owned(), url.to_owned());
         }
     }
-    Some(json!({
-        "run_id": id,
-        "url": run["url"],
-        "created_at": run["created_at"],
-        "head_sha": run["reported_head_sha"],
-        "passed_jobs": passed,
-    }))
+    Some(PassingRun {
+        run_id: id,
+        url: run["url"].as_str().map(str::to_owned),
+        created_at: run["created_at"].as_str().map(|at| at.to_owned().into()),
+        head_sha: run["reported_head_sha"].as_str().map(str::to_owned),
+        passed_jobs: passed,
+    })
 }

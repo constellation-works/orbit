@@ -339,7 +339,7 @@ fn a_run_scoped_error_repeated_on_three_sweeps_becomes_a_persistent_note() {
 
     for (sweep, sweep_id) in [(1, "scheduled-1"), (2, "scheduled-2")] {
         let evidence =
-            collect_for_sweep(&queries, &input(), &mut history, sweep_id).expect("collect");
+            json!(collect_for_sweep(&queries, &input(), &mut history, sweep_id).expect("collect"));
         assert_eq!(
             evidence["outcome_hint"],
             json!("retryable_error"),
@@ -349,7 +349,7 @@ fn a_run_scoped_error_repeated_on_three_sweeps_becomes_a_persistent_note() {
     }
 
     let evidence =
-        collect_for_sweep(&queries, &input(), &mut history, "scheduled-3").expect("collect");
+        json!(collect_for_sweep(&queries, &input(), &mut history, "scheduled-3").expect("collect"));
     assert_eq!(evidence["outcome_hint"], json!("no_current_failure"));
     assert_eq!(evidence["retryable_errors"], json!([]));
     assert!(sorted_run_ids(&evidence, "current_failures").is_empty());
@@ -381,8 +381,9 @@ fn repeated_collection_for_one_sweep_does_not_advance_persistence() {
     let mut history = RetryableHistory::default();
 
     for retry in 1..=3 {
-        let evidence =
-            collect_for_sweep(&queries, &input(), &mut history, "scheduled-1").expect("collect");
+        let evidence = json!(
+            collect_for_sweep(&queries, &input(), &mut history, "scheduled-1").expect("collect")
+        );
         assert_eq!(
             evidence["outcome_hint"],
             json!("retryable_error"),
@@ -392,19 +393,20 @@ fn repeated_collection_for_one_sweep_does_not_advance_persistence() {
     }
 
     let evidence =
-        collect_for_sweep(&queries, &input(), &mut history, "scheduled-2").expect("collect");
+        json!(collect_for_sweep(&queries, &input(), &mut history, "scheduled-2").expect("collect"));
     assert_eq!(evidence["outcome_hint"], json!("retryable_error"));
     assert_eq!(evidence["persistent_retryable_errors"], json!([]));
 }
 
 #[test]
 fn unavailable_collection_breaks_a_consecutive_error_streak() {
-    let error = json!({
+    let error: orbit_types::workflow::CiEvidenceError = serde_json::from_value(json!({
         "run_id": 42,
         "job_id": 24,
         "operation": "job_log_truncated",
         "retryable": true,
-    });
+    }))
+    .expect("error fixture");
     let mut history = RetryableHistory::default();
     assert!(
         history
@@ -419,13 +421,15 @@ fn unavailable_collection_breaks_a_consecutive_error_streak() {
             .is_empty()
     );
 
-    let evidence = collect_for_sweep(
-        &FakeQueries::unauthenticated(),
-        &input(),
-        &mut history,
-        "scheduled-3",
-    )
-    .expect("collect unavailable capability");
+    let evidence = json!(
+        collect_for_sweep(
+            &FakeQueries::unauthenticated(),
+            &input(),
+            &mut history,
+            "scheduled-3",
+        )
+        .expect("collect unavailable capability")
+    );
     assert_eq!(evidence["collected"], json!(false));
 
     let after_gap = history.observe(vec![error], "scheduled-4");
@@ -554,14 +558,16 @@ fn query_errors_in_snapshot_notes_are_redacted_without_losing_operation_context(
         .with_timezone(&chrono::Utc);
     let mut leaked = Vec::new();
     for (case, queries, operation) in cases {
-        let evidence = collect_at(
-            &queries,
-            &input(),
-            &mut RetryableHistory::default(),
-            "redaction-regression",
-            now,
-        )
-        .expect("collect partial evidence");
+        let evidence = json!(
+            collect_at(
+                &queries,
+                &input(),
+                &mut RetryableHistory::default(),
+                "redaction-regression",
+                now,
+            )
+            .expect("collect partial evidence")
+        );
         let notes = evidence["truncation"]["notes"].as_array().expect("notes");
         assert!(
             notes

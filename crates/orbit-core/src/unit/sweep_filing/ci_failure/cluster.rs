@@ -2,11 +2,12 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{CiFailureSource, HostOs};
+use orbit_types::workflow::{CiEvidenceSnapshot, CiFailureRow, CiPendingRun, CiRunSummary};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::evidence::CapturedFailure;
-use super::fields::{truncate_bytes, value_string};
+use super::fields::{scalar_text, text, truncate_bytes};
 use super::filing::{
     CI_FAILURE_KEY_TAG_PREFIX, CI_FAILURE_SWEEP_TITLE_PREFIX, DESCRIPTION_LOG_BYTES,
     MAX_LISTED_RUNS,
@@ -259,8 +260,8 @@ impl FailureCluster {
         };
         for run in &self.runs {
             let row = &run.row;
-            let run_id = value_string(row, "run_id");
-            let job_id = value_string(row, "job_id");
+            let run_id = row.run.run_id.display();
+            let job_id = row.job_id.display();
             // A run can contain several independent failing jobs (and one job
             // can have several causes). Its ID alone never proves coverage.
             if !run_id.is_empty()
@@ -283,11 +284,11 @@ impl FailureCluster {
             // the generated workflow / failing-job labels keeps the match to
             // tasks that actually describe this failure on this commit.
             for sha in [
-                value_string(row, "event_reported_head_sha"),
-                value_string(row, "current_ref_head_sha"),
-                tested_commit(row),
+                text(row.run.event_reported_head_sha.as_deref()),
+                text(row.run.current_ref_head_sha.as_deref()),
+                &tested_commit(row),
             ] {
-                if !sha.is_empty() && seen.insert(("head_sha", sha.clone())) {
+                if !sha.is_empty() && seen.insert(("head_sha", sha.to_owned())) {
                     fingerprints.push(CoverageFingerprint::new(
                         "ci_failure_head_sha",
                         vec![
@@ -316,7 +317,7 @@ impl FailureCluster {
     pub(super) fn run_urls(&self) -> Vec<String> {
         self.runs
             .iter()
-            .filter_map(|run| run.row.get("url").and_then(Value::as_str))
+            .filter_map(|run| run.row.run.url.as_deref())
             .map(ToOwned::to_owned)
             .collect()
     }
@@ -324,7 +325,7 @@ impl FailureCluster {
     pub(super) fn run_ids(&self) -> Vec<Value> {
         self.runs
             .iter()
-            .filter_map(|run| run.row.get("run_id").cloned())
+            .filter_map(|run| run.row.run.run_id.present().map(|id| id.to_json()))
             .collect()
     }
 
@@ -341,19 +342,21 @@ impl FailureCluster {
             sources: self
                 .runs
                 .iter()
-                .map(|run| CiSweepFilingSource::decode_legacy(&run.row))
+                .map(|run| CiSweepFilingSource::from_failure(&run.row))
                 .collect(),
             run_ids: self.run_ids(),
             run_urls: self.run_urls(),
-            head_branches: json!(self.distinct_run_strings("head_branch")),
-            ..CiSweepFilingEvidence::with_ref_kinds(self.distinct_run_strings("ref_kind"))
+            head_branches: json!(self.distinct_run_strings(|run| run.head_branch.as_deref())),
+            ..CiSweepFilingEvidence::with_ref_kinds(
+                self.distinct_run_strings(|run| run.ref_kind.as_deref()),
+            )
         }
     }
 
-    fn distinct_run_strings(&self, field: &str) -> Vec<String> {
+    fn distinct_run_strings(&self, field: impl Fn(&CiRunSummary) -> Option<&str>) -> Vec<String> {
         self.runs
             .iter()
-            .filter_map(|run| run.row.get(field).and_then(Value::as_str))
+            .filter_map(|run| field(&run.row.run))
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned)
@@ -432,7 +435,7 @@ impl FailureCluster {
     /// tags.
     pub(super) fn description(
         &self,
-        evidence: &Value,
+        evidence: &CiEvidenceSnapshot,
         runners: &[RunnerOsEvidence],
     ) -> (String, Option<FailedStepExcerpt>) {
         let mut out = String::new();
@@ -485,17 +488,17 @@ impl FailureCluster {
         } else {
             out.push_str(&format!("{SIGNATURE_LINE}{}`\n", display(&self.signature)));
         }
-        if let Some(repository) = evidence.get("repository").and_then(Value::as_object) {
-            if let Some(full_name) = repository.get("full_name").and_then(Value::as_str) {
+        if let Some(repository) = evidence.repository.as_ref() {
+            if let Some(full_name) = repository.full_name.as_deref() {
                 out.push_str(&format!("- Repository: `{full_name}`\n"));
             }
-            if let Some(default_branch) = repository.get("default_branch").and_then(Value::as_str) {
+            if let Some(default_branch) = repository.default_branch.as_deref() {
                 out.push_str(&format!(
                     "- Release branch as GitHub reports it: `{default_branch}`\n"
                 ));
             }
         }
-        if let Some(collected_at) = evidence.get("collected_at").and_then(Value::as_str) {
+        if let Some(collected_at) = evidence.collected_at.as_deref() {
             out.push_str(&format!("- Evidence collected at: {collected_at}\n"));
         }
 
@@ -521,16 +524,15 @@ impl FailureCluster {
                 "_No log excerpt was captured for this cluster. Reproduce the failing job's \
                  command locally instead of guessing from the step name._\n",
             );
-            let run_rows: Vec<Value> = self.runs.iter().map(|run| run.row.clone()).collect();
-            let relevant = relevant_log_query_errors(evidence, &run_rows);
+            let relevant = relevant_log_query_errors(evidence, &self.runs);
             if !relevant.is_empty() {
                 out.push('\n');
                 for error in relevant {
                     out.push_str(&format!(
                         "- `{}` for run `{}`: {}\n",
-                        display(&value_string(error, "query")),
-                        display(&value_string(error, "run_id")),
-                        truncate_chars(&value_string(error, "error"), 300),
+                        display(&scalar_text(error.query.as_ref())),
+                        display(&scalar_text(error.run_id.as_ref())),
+                        truncate_chars(&scalar_text(error.error.as_ref()), 300),
                     ));
                 }
             }
@@ -585,15 +587,15 @@ impl FailureCluster {
             for entry in &stale {
                 out.push_str(&format!(
                     "- `{}` run {} — {}: {}\n",
-                    display(&value_string(entry, "workflow")),
-                    display(&value_string(entry, "url")),
-                    display(&value_string(entry, "reason")),
-                    display(&value_string(entry, "evidence")),
+                    display(text(entry.run.workflow.as_deref())),
+                    display(text(entry.run.url.as_deref())),
+                    display(text(entry.reason.as_deref())),
+                    display(text(entry.evidence.as_deref())),
                 ));
             }
         }
 
-        if let Some(truncation) = evidence.get("truncation") {
+        if let Some(truncation) = evidence.truncation.as_ref() {
             out.push_str("\n## Collection bounds\n\n");
             out.push_str(
                 "Reported so \"no more failures\" is never mistaken for \"we stopped \
@@ -607,15 +609,14 @@ impl FailureCluster {
             out.push_str("\n```\n");
         }
 
-        let query_errors = evidence
-            .get("query_errors")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let query_errors = evidence.query_errors.as_deref().unwrap_or_default();
         if !query_errors.is_empty() {
             out.push_str("\n## Queries that failed during collection\n\n");
             for error in query_errors {
-                out.push_str(&format!("- {}\n", truncate_chars(&error.to_string(), 300)));
+                out.push_str(&format!(
+                    "- {}\n",
+                    truncate_chars(&json!(error).to_string(), 300)
+                ));
             }
         }
 
@@ -695,19 +696,14 @@ impl FailureCluster {
 
     /// Stale/superseded runs of the same workflow, so the description can say
     /// why they were excluded rather than leaving them unexplained.
-    fn stale_evidence(&self, evidence: &Value) -> Vec<Value> {
+    fn stale_evidence<'a>(&self, evidence: &'a CiEvidenceSnapshot) -> Vec<&'a CiFailureRow> {
         evidence
-            .get("stale_or_superseded")
-            .and_then(Value::as_array)
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter(|entry| value_string(entry, "workflow") == self.workflow)
-                    .take(MAX_LISTED_RUNS)
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
+            .stale_or_superseded
+            .iter()
+            .flatten()
+            .filter(|row| text(row.run.workflow.as_deref()) == self.workflow)
+            .take(MAX_LISTED_RUNS)
+            .collect()
     }
 }
 
@@ -756,128 +752,115 @@ fn runner_os_line(runners: &[RunnerOsEvidence]) -> String {
 
 /// The job whose own log supplied this failure's excerpt, if the run-scoped
 /// read produced nothing and collection fell back per job.
-pub(super) fn job_log_source(failure: &Value) -> Option<String> {
-    if value_string(failure, "log_source") != "job_api_log" {
+pub(super) fn job_log_source(failure: &CiFailureRow) -> Option<String> {
+    if text(failure.log_source.as_deref()) != "job_api_log" {
         return None;
     }
-    let job = failure.get("log_source_jobs")?.as_array()?.first()?;
+    let job = failure.log_source_jobs.as_ref()?.first()?;
     Some(format!(
         "`{}` (id `{}`)",
-        display(&value_string(job, "name")),
-        display(&value_string(job, "job_id")),
+        display(text(job.name.as_deref())),
+        display(&job.job_id.display()),
     ))
 }
 
 /// The newer in-flight run a held failure waited on.
-fn pending_run(pending_on: &Value) -> String {
+fn pending_run(pending_on: Option<&CiPendingRun>) -> String {
     format!(
         "newer run `{}` ({}) at `{}`, still `{}`",
-        display(&value_string(pending_on, "run_id")),
-        display(&value_string(pending_on, "url")),
-        display(&value_string(pending_on, "reported_head_sha")),
-        display(&value_string(pending_on, "status")),
+        display(
+            &pending_on
+                .map(|run| run.run_id.display())
+                .unwrap_or_default()
+        ),
+        display(text(pending_on.and_then(|run| run.url.as_deref()))),
+        display(text(
+            pending_on.and_then(|run| run.reported_head_sha.as_deref())
+        )),
+        display(text(pending_on.and_then(|run| run.status.as_deref()))),
     )
 }
 
-fn render_run(run: &Value) -> String {
+fn render_run(row: &CiFailureRow) -> String {
+    let run = &row.run;
     let mut out = format!(
         "- {} run `{}` ({} on `{}`) — status `{}`, conclusion `{}`\n",
-        display(&value_string(run, "url")),
-        display(&value_string(run, "run_id")),
-        display(&value_string(run, "event")),
-        display(&value_string(run, "head_branch")),
-        display(&value_string(run, "status")),
-        display(&value_string(run, "conclusion")),
+        display(text(run.url.as_deref())),
+        display(&run.run_id.display()),
+        display(text(run.event.as_deref())),
+        display(text(run.head_branch.as_deref())),
+        display(text(run.status.as_deref())),
+        display(text(run.conclusion.as_deref())),
     );
     out.push_str(&format!(
         "  - event-reported head SHA: `{}`\n",
-        display(&value_string(run, "event_reported_head_sha"))
+        display(text(run.event_reported_head_sha.as_deref()))
     ));
     out.push_str(&format!(
         "  - current head of that ref: `{}`\n",
-        display(&value_string(run, "current_ref_head_sha"))
+        display(text(run.current_ref_head_sha.as_deref()))
     ));
     let checkout = run
-        .get("actual_checkout_shas")
-        .and_then(Value::as_array)
-        .map(|shas| {
-            shas.iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_default();
+        .actual_checkout_shas
+        .as_deref()
+        .unwrap_or_default()
+        .join(", ");
     out.push_str(&format!(
         "  - commit actually checked out: `{}`\n",
         display(&checkout)
     ));
-    if let Some(pr) = run.get("pr_number").and_then(Value::as_u64) {
+    if let Some(pr) = run.pr_number.as_ref() {
         out.push_str(&format!("  - pull request: #{pr}\n"));
     }
-    // Collection files a red run despite a newer run in flight at a descendant
-    // commit only for one of these reasons; name the run either way.
-    if let Some(previous) = run.get("reproduced_on").filter(|value| value.is_object()) {
+    // The failure was filed without waiting for the descendant, either
+    // because it reproduced or because its hold expired.
+    if let Some(previous) = &row.reproduced_on {
+        let cause = previous.shared_cause.as_ref();
         out.push_str(&format!(
             "  - reproduced on the previous completed run `{}` ({}) at `{}`, which failed job \
              `{}` with the same normalized error signature `{}`; filed without waiting for {}\n",
-            display(&value_string(previous, "run_id")),
-            display(&value_string(previous, "url")),
-            display(&value_string(previous, "event_reported_head_sha")),
-            display(&value_string(&previous["shared_cause"], "job")),
-            display(&value_string(
-                &previous["shared_cause"],
-                "normalized_error_signature"
+            display(&previous.run_id.display()),
+            display(text(previous.url.as_deref())),
+            display(text(previous.event_reported_head_sha.as_deref())),
+            display(text(cause.and_then(|cause| cause.job.as_deref()))),
+            display(text(
+                cause.and_then(|cause| cause.normalized_error_signature.as_deref())
             )),
-            pending_run(&previous["pending_on"]),
+            pending_run(previous.pending_on.as_ref()),
         ));
     }
-    if let Some(held) = run
-        .get("held_past_window")
-        .filter(|value| value.is_object())
-    {
+    if let Some(held) = &row.held_past_window {
         out.push_str(&format!(
             "  - held in `pending_supersession` since {} waiting on {}; filed after the \
              {}-minute window\n",
-            display(&value_string(held, "pending_since")),
-            pending_run(&held["pending_on"]),
-            display(&value_string(held, "window_minutes")),
+            display(text(held.pending_since.as_deref())),
+            pending_run(held.pending_on.as_ref()),
+            display(
+                &held
+                    .window_minutes
+                    .map(|minutes| minutes.to_string())
+                    .unwrap_or_default()
+            ),
         ));
     }
-    for line in run
-        .get("checkout_evidence")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(Value::as_str)
-        .take(3)
-    {
+    for line in row.checkout_evidence.iter().flatten().take(3) {
         out.push_str(&format!(
             "  - checkout evidence: `{}`\n",
             truncate_chars(line, 200)
         ));
     }
-    for job in run
-        .get("failed_jobs")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .take(3)
-    {
+    for job in row.failed_jobs.iter().flatten().take(3) {
         out.push_str(&format!(
             "  - failed job `{}` (id `{}`): {}\n",
-            display(&value_string(job, "name")),
-            display(&value_string(job, "job_id")),
-            display(&value_string(job, "url")),
+            display(text(job.name.as_deref())),
+            display(&job.job_id.display()),
+            display(text(job.url.as_deref())),
         ));
         let steps = job
-            .get("failed_steps")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+            .failed_steps
             .iter()
-            .map(|step| display(&value_string(step, "name")).to_owned())
+            .flatten()
+            .map(|step| display(text(step.name.as_deref())))
             .collect::<Vec<_>>()
             .join(", ");
         if !steps.is_empty() {

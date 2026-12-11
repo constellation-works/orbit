@@ -1,4 +1,5 @@
-//! CI evidence snapshot wire contracts: retryable error entries
+//! CI evidence snapshot wire contracts, including [`CiEvidenceSnapshot`],
+//! [`CiFailureRow`], retryable error entries
 //! (`retryable_errors[]` / deferred `reasons[]`) and the job- and step-bound
 //! `diagnostic_unit` carried on current failure rows, and the one rule that
 //! classifies a cancelled job or run as inconclusive evidence
@@ -43,10 +44,16 @@
 //!     `byte_ranges` (when present), `step_attribution` (when present),
 //!     `job_id`, `step`.
 
+mod row;
+mod snapshot;
+
 use serde::de::Deserializer;
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+pub use row::*;
+pub use snapshot::*;
 
 /// Defines a string-backed enum that preserves unknown wire literals in its
 /// `Other` variant.

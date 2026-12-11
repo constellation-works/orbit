@@ -18,9 +18,10 @@
 //! The counts live in one small file under the workspace data root. Each
 //! distinct sweep is one sighting; an error absent from a sweep starts over.
 
+use orbit_types::workflow::CiEvidenceError;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -61,15 +62,15 @@ struct RetryableHistoryFile {
 
 /// One collection's errors after [`RetryableHistory::observe`].
 pub(super) struct Observed {
-    pub(super) retryable: Vec<Value>,
-    pub(super) persistent: Vec<Value>,
+    pub(super) retryable: Vec<CiEvidenceError>,
+    pub(super) persistent: Vec<CiEvidenceError>,
 }
 
 impl RetryableHistory {
     /// Record this sweep's errors, replacing the previous sightings.
     /// Repeated activity calls for one job run count once; only errors seen in
     /// distinct consecutive sweeps reach [`PERSISTENT_AFTER_SWEEPS`].
-    pub(super) fn observe(&mut self, errors: Vec<Value>, sweep_id: &str) -> Observed {
+    pub(super) fn observe(&mut self, errors: Vec<CiEvidenceError>, sweep_id: &str) -> Observed {
         let previous = std::mem::take(&mut self.counts);
         let mut seen = BTreeSet::new();
         let mut observed = Observed {
@@ -95,9 +96,7 @@ impl RetryableHistory {
                 observed.retryable.push(error);
                 continue;
             }
-            error["retryable"] = json!(false);
-            error["persistent"] = json!(true);
-            error["consecutive_sweeps"] = json!(sweeps);
+            error.mark_persistent(sweeps);
             observed.persistent.push(error);
         }
         observed
@@ -157,55 +156,6 @@ enum LenientCounts {
     Other(IgnoredAny),
 }
 
-/// Fields [`error_key`] reads. `run_id` and `job_id` stay in JSON display
-/// form so a string id remains quoted and a number stays bare.
-#[derive(Deserialize)]
-struct ErrorKeyFields {
-    #[serde(default)]
-    run_id: Option<JsonRendered>,
-    #[serde(default)]
-    job_id: Option<JsonRendered>,
-    #[serde(default)]
-    operation: LenientText,
-}
-
-/// `Value`'s display text. Existing streak keys were built from that display.
-struct JsonRendered(String);
-
-impl JsonRendered {
-    fn raw(text: &str) -> Self {
-        Self(text.to_string())
-    }
-
-    fn text(&self) -> &str {
-        &self.0
-    }
-}
-
-impl<'de> Deserialize<'de> for JsonRendered {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let value = Value::deserialize(deserializer)?;
-        Ok(Self(value.to_string()))
-    }
-}
-
-/// A string operation, or any other JSON value, which counts as no operation.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum LenientText {
-    Text(String),
-    Other(IgnoredAny),
-}
-
-impl Default for LenientText {
-    fn default() -> Self {
-        Self::Text(String::new())
-    }
-}
-
 fn history_schema_version() -> u64 {
     HISTORY_SCHEMA_VERSION
 }
@@ -240,18 +190,19 @@ where
 
 /// The run, job and operation an error is about, or `None` for one that
 /// names no run.
-fn error_key(error: &Value) -> Option<String> {
-    let fields = ErrorKeyFields::deserialize(error).ok()?;
-    let run_id = fields.run_id?;
-    let job_id = match fields.job_id {
-        Some(job_id) => job_id,
-        None => JsonRendered::raw("-"),
-    };
-    let operation = match fields.operation {
-        LenientText::Text(text) => text,
-        LenientText::Other(_) => String::new(),
-    };
-    Some(format!("{}/{}/{}", run_id.text(), job_id.text(), operation))
+fn error_key(error: &CiEvidenceError) -> Option<String> {
+    // Keep Value's JSON rendering for the persisted streak key.
+    let run_id = error.run_id.as_ref().filter(|id| !id.is_null())?;
+    let job_id = error
+        .job_id
+        .as_ref()
+        .filter(|id| !id.is_null())
+        .map_or_else(|| "-".to_string(), Value::to_string);
+    let operation = error
+        .operation
+        .as_ref()
+        .map_or("", |operation| operation.as_str());
+    Some(format!("{run_id}/{job_id}/{operation}"))
 }
 
 /// Where the counts persist, or `None` when the host has no data root.

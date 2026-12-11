@@ -8,9 +8,10 @@ use orbit_engine::ci_run_event::is_branch_event;
 use orbit_store::contract::BranchObservationOutcome;
 use orbit_types::task::{CiFailureCheck, is_valid_orb_task_id};
 use orbit_types::workflow::{
-    CiErrorOperation, CiErrorStage, CiRetryableError, ConventionTemplate, DEFAULT_BRANCH_PREFIX,
+    CiErrorOperation, CiErrorStage, CiEvidenceSnapshot, CiFailureRow, CiRetryableError,
+    ConventionTemplate, DEFAULT_BRANCH_PREFIX,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::CI_FAILURE_KEY_TAG_PREFIX;
 use crate::app::task;
@@ -21,23 +22,25 @@ use crate::unit::sweep_filing::ci_failure::branch_observation::{
     claimed_entry, retain_owner_receipt,
 };
 use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
-use crate::unit::sweep_filing::ci_failure::evidence::{CapturedFailure, DeferredFailure};
-use crate::unit::sweep_filing::ci_failure::fields::value_string;
+use crate::unit::sweep_filing::ci_failure::evidence::{
+    CapturedFailure, DeferralKind, DeferredFailure,
+};
+use crate::unit::sweep_filing::ci_failure::fields::text;
 
 /// Current failures split by checkout: the landing failures left to file, the
 /// task-branch failures retained on their owner, and the branch failures
 /// with no owner.
 pub(super) struct BranchPartition {
     pub(super) complete: Vec<CapturedFailure>,
-    pub(super) branch_observations: Vec<(String, Value)>,
-    pub(super) excluded_branch_failures: Vec<Value>,
+    pub(super) branch_observations: Vec<(String, CiFailureRow)>,
+    pub(super) excluded_branch_failures: Vec<CiFailureRow>,
 }
 
 /// An owner lookup that fails is deferred, so `deferred` gains one entry per
 /// such failure.
 pub(super) fn partition_branch_failures(
     runtime: &Stored,
-    evidence: &Value,
+    evidence: &CiEvidenceSnapshot,
     complete: Vec<CapturedFailure>,
     deferred: &mut Vec<DeferredFailure>,
 ) -> BranchPartition {
@@ -64,19 +67,17 @@ pub(super) fn partition_branch_failures(
         match task::get_task(runtime, &owner) {
             Ok(_) => branch_observations.push((owner, failure.row)),
             Err(error) => deferred.push(DeferredFailure {
-                row: json!({
-                    "run_id": failure.row.get("run_id"), "job_id": failure.row.get("job_id"),
-                    "head_branch": failure.row.get("head_branch"), "retryable": true,
-                }),
+                row: failure.row.clone(),
                 reasons: vec![
                     CiRetryableError::new(
                         CiErrorStage::Registration,
                         CiErrorOperation::TaskBranchOwner,
                         bounded_error(&error.to_string()),
                     )
-                    .with_run_id(failure.row.get("run_id"))
-                    .with_job_id(failure.row.get("job_id")),
+                    .with_run_id(Some(&failure.row.run.run_id.to_json()))
+                    .with_job_id(Some(&failure.row.job_id.to_json())),
                 ],
+                kind: DeferralKind::BranchOwner,
             }),
         }
     }
@@ -90,33 +91,30 @@ pub(super) fn partition_branch_failures(
 /// Branch-event runs (push, schedule or dispatch) may describe an older
 /// landing commit; PR/queue checkouts must match a currently observed landing
 /// tip. Never substitute the PR's source SHA.
-fn landing_checkout(evidence: &Value, failure: &Value) -> bool {
-    let Some(checkout) = failure["actual_checkout_shas"]
-        .as_array()
-        .filter(|shas| shas.len() == 1)
-        .and_then(|shas| shas[0].as_str())
-        .filter(|sha| !sha.is_empty())
-    else {
+fn landing_checkout(evidence: &CiEvidenceSnapshot, failure: &CiFailureRow) -> bool {
+    let Some([checkout]) = failure.run.actual_checkout_shas.as_deref() else {
         return false;
     };
-    evidence["heads"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|head| {
-            matches!(head["kind"].as_str(), Some("integration" | "release"))
-                && (head["current_head_sha"].as_str() == Some(checkout)
-                    || (failure["event"].as_str().is_some_and(is_branch_event)
-                        && head["branch"].as_str().is_some()
-                        && head["branch"] == failure["head_branch"]
-                        && failure["event_reported_head_sha"].as_str() == Some(checkout)))
-        })
+    if checkout.is_empty() {
+        return false;
+    }
+    evidence.heads.iter().flatten().any(|head| {
+        matches!(head.kind.as_deref(), Some("integration" | "release"))
+            && (head.current_head_sha.as_deref() == Some(checkout.as_str())
+                || (failure.run.event.as_deref().is_some_and(is_branch_event)
+                    && head.branch.is_some()
+                    && head.branch.as_deref() == failure.run.head_branch.as_deref()
+                    && failure.run.event_reported_head_sha.as_deref() == Some(checkout.as_str())))
+    })
 }
 
 /// The task a failing run's head branch belongs to, read through the
 /// workspace's branch template (`orbit/<TASK-ID>-…` by default).
-fn task_branch_owner(branch_template: &ConventionTemplate, failure: &Value) -> Option<String> {
-    let branch = failure["head_branch"].as_str()?;
+fn task_branch_owner(
+    branch_template: &ConventionTemplate,
+    failure: &CiFailureRow,
+) -> Option<String> {
+    let branch = failure.run.head_branch.as_deref()?;
     branch_template.branch_task_id(branch, DEFAULT_BRANCH_PREFIX, &is_valid_orb_task_id)
 }
 
@@ -143,8 +141,8 @@ pub(super) fn retain_compiler_observations(
             continue;
         }
         let observation = CiCompilerObservation {
-            run_id: value_string(row, "run_id"),
-            run_url: value_string(row, "url"),
+            run_id: row.run.run_id.display(),
+            run_url: text(row.run.url.as_deref()).to_owned(),
             checkout: cluster.tested_commit.clone(),
             failure_key: cluster.failure_key.clone(),
             check,
@@ -178,7 +176,8 @@ pub(super) fn retain_compiler_observations(
             continue;
         }
         let comment = (!already_commented).then_some(message);
-        let outcome = retain_owner_receipt(runtime, owner, row, path.clone(), content, comment)?;
+        let outcome =
+            retain_owner_receipt(runtime, owner, Some(row), path.clone(), content, comment)?;
         if matches!(outcome, BranchObservationOutcome::Deferred { .. }) {
             deferred.push(claimed_entry(owner, row, &path));
         }

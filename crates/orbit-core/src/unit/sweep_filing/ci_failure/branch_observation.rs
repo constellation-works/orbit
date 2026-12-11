@@ -8,6 +8,7 @@
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::{BranchObservationOutcome, DeferredBranchObservation};
+use orbit_types::workflow::CiFailureRow;
 use serde_json::{Value, json};
 
 use crate::app::task;
@@ -39,7 +40,7 @@ pub(super) fn note_branch_retention(audit: &mut Value, retention: &BranchRetenti
 /// Retain each observation on its own. Never returns an error for one item.
 pub(super) fn retain_branch_observations(
     runtime: &Stored,
-    observations: &[(String, Value)],
+    observations: &[(String, CiFailureRow)],
 ) -> BranchRetention {
     let mut attributed = Vec::new();
     let mut deferred_attribution = Vec::new();
@@ -75,7 +76,7 @@ pub(super) fn retain_branch_observations(
                 continue;
             }
         }
-        match retain_owner_receipt(runtime, owner, failure, path.clone(), content, None) {
+        match retain_owner_receipt(runtime, owner, Some(failure), path.clone(), content, None) {
             Ok(BranchObservationOutcome::Retained) => {
                 attributed.push(attributed_entry(owner, failure, &path));
             }
@@ -100,7 +101,7 @@ pub(super) fn retain_branch_observations(
 pub(super) fn retain_owner_receipt(
     runtime: &Stored,
     owner: &str,
-    run: &Value,
+    run: Option<&CiFailureRow>,
     artifact_path: String,
     content: String,
     comment: Option<String>,
@@ -110,8 +111,8 @@ pub(super) fn retain_owner_receipt(
         &DeferredBranchObservation {
             schema_version: 1,
             task_id: owner.to_string(),
-            run_id: run.get("run_id").cloned().unwrap_or(Value::Null),
-            job_id: run.get("job_id").cloned().unwrap_or(Value::Null),
+            run_id: run.map_or(Value::Null, |row| row.run.run_id.to_json()),
+            job_id: run.map_or(Value::Null, |row| row.job_id.to_json()),
             artifact_path,
             content,
             claiming_run_id: None,
@@ -122,16 +123,21 @@ pub(super) fn retain_owner_receipt(
 }
 
 /// The `deferred_attribution` entry for a receipt a claim is holding.
-pub(super) fn claimed_entry(owner: &str, run: &Value, path: &str) -> Value {
+pub(super) fn claimed_entry(owner: &str, run: &CiFailureRow, path: &str) -> Value {
     json!({
         "task_id": owner,
-        "run_id": run.get("run_id").cloned().unwrap_or(Value::Null),
+        "run_id": run.run.run_id.to_json(),
         "artifact": path,
         "reason": "claimed",
     })
 }
 
-fn observation_content(failure: &Value) -> Option<String> {
+fn observation_content(failure: &CiFailureRow) -> Option<String> {
+    if let Some(row) = &failure.receipt_json {
+        return Some(format!(
+            r#"{{"schema_version":1,"kind":"task_branch_ci_failure","failure":{row}}}"#
+        ));
+    }
     serde_json::to_string(&json!({
         "schema_version": 1,
         "kind": "task_branch_ci_failure",
@@ -140,20 +146,20 @@ fn observation_content(failure: &Value) -> Option<String> {
     .ok()
 }
 
-fn attributed_entry(owner: &str, failure: &Value, path: &str) -> Value {
+fn attributed_entry(owner: &str, failure: &CiFailureRow, path: &str) -> Value {
     json!({
         "task_id": owner,
-        "run_id": failure.get("run_id"),
-        "job_id": failure.get("job_id"),
+        "run_id": failure.run.run_id,
+        "job_id": failure.job_id,
         "artifact": path,
     })
 }
 
-fn observation_error(owner: &str, failure: &Value, message: &str) -> Value {
+fn observation_error(owner: &str, failure: &CiFailureRow, message: &str) -> Value {
     json!({
         "task_id": owner,
-        "run_id": failure.get("run_id").cloned().unwrap_or(Value::Null),
-        "job_id": failure.get("job_id").cloned().unwrap_or(Value::Null),
+        "run_id": failure.run.run_id.to_json(),
+        "job_id": failure.job_id.to_json(),
         "message": bounded_error(message),
     })
 }

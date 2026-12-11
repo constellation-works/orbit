@@ -9,10 +9,11 @@ use orbit_engine::ci_log_signature::{
     is_run_command_payload, log_payload, normalize_signature,
 };
 use orbit_tools::github_cli::strip_ansi_sequences;
-use serde_json::Value;
+use orbit_types::workflow::{CiEvidenceError, CiEvidenceSnapshot};
 use std::collections::BTreeSet;
 
-use super::fields::{truncate_bytes, value_string};
+use super::evidence::CapturedFailure;
+use super::fields::{scalar_text, truncate_bytes};
 
 pub(super) use orbit_engine::ci_log_signature::{
     classify_log_lines, error_signature, is_libtest_stdout_header, signature_payload,
@@ -510,27 +511,25 @@ fn cap_bytes_around_line(
 }
 
 /// `query_errors` entries for this cluster's failed-step log fetch, if any.
-pub(super) fn relevant_log_query_errors<'a>(evidence: &'a Value, runs: &[Value]) -> Vec<&'a Value> {
+pub(super) fn relevant_log_query_errors<'a>(
+    evidence: &'a CiEvidenceSnapshot,
+    runs: &[CapturedFailure],
+) -> Vec<&'a CiEvidenceError> {
     let run_ids: BTreeSet<String> = runs
         .iter()
-        .map(|run| value_string(run, "run_id"))
+        .map(|run| run.row.run.run_id.display())
         .filter(|id| !id.is_empty())
         .collect();
     evidence
-        .get("query_errors")
-        .and_then(Value::as_array)
-        .map(|errors| {
-            errors
-                .iter()
-                .filter(|error| {
-                    let query = value_string(error, "query");
-                    let run_id = value_string(error, "run_id");
-                    matches!(query.as_str(), "run_logs" | "run_logs_all")
-                        && run_ids.contains(&run_id)
-                })
-                .collect()
+        .query_errors
+        .iter()
+        .flatten()
+        .filter(|error| {
+            let query = scalar_text(error.query.as_ref());
+            let run_id = scalar_text(error.run_id.as_ref());
+            matches!(query.as_str(), "run_logs" | "run_logs_all") && run_ids.contains(&run_id)
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// Where the excerpt names a source file in a compiler or test-panic location

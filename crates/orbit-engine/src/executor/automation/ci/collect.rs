@@ -27,9 +27,11 @@ use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_tools::github_cli;
 use orbit_types::workflow::{
-    CiErrorOperation, CiErrorStage, CiRetryableError, is_inconclusive_cancellation,
+    CiErrorOperation, CiErrorStage, CiEvidenceCapability, CiEvidenceError, CiEvidenceRepository,
+    CiEvidenceSnapshot, CiEvidenceSummary, CiEvidenceTruncation, CiFailureRow, CiRetryableError,
 };
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::Value;
 
 use super::history::{Observed, PERSISTENT_AFTER_SWEEPS, RetryableHistory};
 use super::investigate::{
@@ -37,14 +39,14 @@ use super::investigate::{
     mark_concurrency_cancellations,
 };
 use super::partition::{
-    RunPartition, is_actionable_current_failure, is_landing_failure, partition_runs, run_branch,
-    run_is_cancelled, run_is_completed, sort_current_failures,
-    supersede_older_when_cancelled_run_is_actionable, superseded_cancellation_entry,
+    RunPartition, is_actionable_current_failure, is_landing_failure, partition_runs,
+    sort_current_failures, supersede_older_when_cancelled_run_is_actionable,
+    superseded_cancellation_entry,
 };
 use super::pending::{Supersession, hold_for_in_flight_descendants};
 use super::query::{CiQueries, RemoteBranchHeads, RunViewMemo};
 use super::rate_limit::{ThrottleWatch, rate_limit_record, rate_limited_snapshot};
-use super::refs::{RefKind, ScannedRef, derive_refs, head_json, probe_branches};
+use super::refs::{RefKind, ScannedRef, derive_refs, evidence_head, probe_branches};
 use super::{
     OUTCOME_CAPABILITY_UNAVAILABLE, OUTCOME_CURRENT_FAILURES, OUTCOME_NO_CURRENT_FAILURE,
     OUTCOME_RETRYABLE_ERROR, bounded_u64,
@@ -200,6 +202,7 @@ pub(super) fn collect<Q: CiQueries + ?Sized>(
     history: &mut RetryableHistory,
 ) -> Result<Value, OrbitError> {
     collect_for_sweep(queries, input, history, "direct-collection")
+        .map(|snapshot| serde_json::json!(snapshot))
 }
 
 pub(super) fn collect_for_sweep<Q: CiQueries + ?Sized>(
@@ -207,7 +210,7 @@ pub(super) fn collect_for_sweep<Q: CiQueries + ?Sized>(
     input: &Value,
     history: &mut RetryableHistory,
     sweep_id: &str,
-) -> Result<Value, OrbitError> {
+) -> Result<CiEvidenceSnapshot, OrbitError> {
     collect_at(queries, input, history, sweep_id, chrono::Utc::now())
 }
 
@@ -221,7 +224,7 @@ pub(super) fn collect_at<Q: CiQueries + ?Sized>(
     history: &mut RetryableHistory,
     sweep_id: &str,
     now: chrono::DateTime<chrono::Utc>,
-) -> Result<Value, OrbitError> {
+) -> Result<CiEvidenceSnapshot, OrbitError> {
     let auth = queries.auth_status();
     let watch = ThrottleWatch::new(queries);
     let before = history.clone();
@@ -233,7 +236,7 @@ pub(super) fn collect_at<Q: CiQueries + ?Sized>(
     let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or_default();
     Ok(rate_limited_snapshot(
         CI_EVIDENCE_SCHEMA_VERSION,
-        auth.to_json(),
+        evidence_capability(&auth),
         rate_limit_record(&throttle, &reason, now_ms),
         &now.to_rfc3339(),
     ))
@@ -246,7 +249,7 @@ fn collect_observed<Q: CiQueries + ?Sized>(
     history: &mut RetryableHistory,
     sweep_id: &str,
     now: chrono::DateTime<chrono::Utc>,
-) -> Result<Value, OrbitError> {
+) -> Result<CiEvidenceSnapshot, OrbitError> {
     let bounds = bounds_from_input(input)?;
     if !auth.usable() {
         // Stop here on purpose. Every later field would be an empty list that
@@ -254,21 +257,25 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         // requires queries this host could not run.
         history.observe(Vec::new(), sweep_id);
         history.observe_landing_gaps(&std::collections::BTreeSet::new(), sweep_id);
-        return Ok(json!({
-            "schema_version": CI_EVIDENCE_SCHEMA_VERSION,
-            "collected": false,
-            "outcome_hint": OUTCOME_CAPABILITY_UNAVAILABLE,
-            "capability": auth.to_json(),
-            "collected_at": now.to_rfc3339(),
-        }));
+        return Ok(CiEvidenceSnapshot {
+            schema_version: CI_EVIDENCE_SCHEMA_VERSION,
+            collected: false,
+            outcome_hint: Some(OUTCOME_CAPABILITY_UNAVAILABLE.into()),
+            capability: Some(evidence_capability(auth)).into(),
+            collected_at: Some(now.to_rfc3339()),
+            ..Default::default()
+        });
     }
 
     // One view read per run for the whole sweep: investigation and the
     // base-job observation share it rather than each asking GitHub.
     let memo = RunViewMemo::new(queries);
     let queries = &memo;
-    let mut retryable_errors: Vec<Value> = Vec::new();
-    let repository = match queries.repo_view() {
+    let mut retryable_errors: Vec<CiEvidenceError> = Vec::new();
+    let repository = match queries.repo_view().and_then(|value| {
+        CiEvidenceRepository::deserialize(value)
+            .map_err(|error| OrbitError::Execution(error.to_string()))
+    }) {
         Ok(repository) => repository,
         Err(error) => {
             push_retryable_error(
@@ -278,12 +285,12 @@ fn collect_observed<Q: CiQueries + ?Sized>(
                 None,
                 &error.to_string(),
             );
-            json!({})
+            CiEvidenceRepository::default()
         }
     };
     let default_branch = repository
-        .get("default_branch")
-        .and_then(Value::as_str)
+        .default_branch
+        .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned);
@@ -364,13 +371,16 @@ fn collect_observed<Q: CiQueries + ?Sized>(
     let mut reproduced_jobs = held.reproduced_jobs;
 
     for failure in &mut deferred {
-        failure["investigated"] = json!(false);
-        if let Some((operation, message)) = probes.unverified.get(run_branch(failure)) {
+        failure.run.investigated = Some(false);
+        if let Some((operation, message)) = probes
+            .unverified
+            .get(failure.run.head_branch.as_deref().unwrap_or_default())
+        {
             push_retryable_error(
                 &mut retryable_errors,
                 CiErrorStage::Discovery,
                 operation.clone(),
-                failure.get("run_id"),
+                Some(&failure.run.run_id.to_json()),
                 message,
             );
         }
@@ -393,7 +403,7 @@ fn collect_observed<Q: CiQueries + ?Sized>(
     let mut screened_views = held.views;
     let mut seen_run_ids = std::collections::BTreeSet::new();
     for failure in current.iter().chain(mixed_candidates.iter()) {
-        let Some(run_id) = failure.get("run_id").and_then(Value::as_u64) else {
+        let Some(run_id) = failure.run.run_id.as_u64() else {
             // Report invalid identities before applying investigation budgets:
             // dropping the run here would turn missing evidence into a clean sweep.
             push_retryable_error(
@@ -408,7 +418,9 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         if !seen_run_ids.insert(run_id) {
             continue;
         }
-        if run_is_completed(failure) && run_is_cancelled(failure) {
+        if failure.run.status.as_deref() == Some("completed")
+            && failure.run.conclusion.as_deref() == Some("cancelled")
+        {
             // A failed screen leaves the run to ordinary investigation, which
             // queries and reports the view itself.
             let view = screened_views
@@ -463,7 +475,7 @@ fn collect_observed<Q: CiQueries + ?Sized>(
             // An unexpanded in-flight summary carries no `failed_jobs`, so the
             // actionable filter below drops it. Without this error the skipped
             // mixed-state candidate would vanish without a trace.
-            let message = if run_is_completed(failure) {
+            let message = if failure.run.status.as_deref() == Some("completed") {
                 "current failure was not investigated because max_investigated_runs was exhausted"
             } else {
                 "in-flight run was not investigated because max_investigated_runs was exhausted"
@@ -472,7 +484,7 @@ fn collect_observed<Q: CiQueries + ?Sized>(
                 &mut retryable_errors,
                 CiErrorStage::Investigation,
                 CiErrorOperation::InvestigationBudget,
-                failure.get("run_id"),
+                Some(&failure.run.run_id.to_json()),
                 message,
             );
         }
@@ -482,11 +494,11 @@ fn collect_observed<Q: CiQueries + ?Sized>(
     let mut findings = Vec::new();
     for (index, failure) in inspect.iter_mut().enumerate() {
         if !selected.contains(&index) {
-            failure["investigated"] = json!(false);
+            failure.run.investigated = Some(false);
             findings.push(failure.clone());
             continue;
         }
-        let run_id = failure.get("run_id").and_then(Value::as_u64);
+        let run_id = failure.run.run_id.as_u64();
         let cached_view = run_id.and_then(|run_id| screened_views.remove(&run_id));
         let run_reproduced = run_id.and_then(|run_id| reproduced_jobs.remove(&run_id));
         findings.extend(investigate(
@@ -504,7 +516,7 @@ fn collect_observed<Q: CiQueries + ?Sized>(
     }
     let mut remaining = Vec::new();
     for finding in findings {
-        if is_inconclusive_cancellation(&finding) {
+        if finding.is_inconclusive_cancellation() {
             inconclusive.push(finding);
             continue;
         }
@@ -529,33 +541,32 @@ fn collect_observed<Q: CiQueries + ?Sized>(
     let investigated_ids = current
         .iter()
         .chain(branch_failures.iter())
-        .filter(|failure| failure.get("investigated").and_then(Value::as_bool) == Some(true))
-        .filter_map(|failure| failure.get("run_id").cloned())
+        .filter(|failure| failure.run.investigated == Some(true))
+        .filter_map(|failure| failure.run.run_id.present().cloned())
         .collect::<Vec<_>>();
     let latest_ids = latest
         .iter()
-        .filter_map(|run| run.get("run_id").cloned())
+        .filter_map(|run| run.run.run_id.present().cloned())
         .collect::<Vec<_>>();
     let current_ids = current
         .iter()
-        .filter_map(|run| run.get("run_id").cloned())
+        .filter_map(|run| run.run.run_id.present().cloned())
         .collect::<Vec<_>>();
     let pending_ids = pending_supersession
         .iter()
-        .filter_map(|run| run.get("run_id").cloned())
+        .filter_map(|entry| entry.run.run_id.present().cloned())
         .collect::<Vec<_>>();
     let deferred_ids = deferred
         .iter()
-        .filter_map(|run| run.get("run_id").cloned())
+        .filter_map(|run| run.run.run_id.present().cloned())
         .collect::<Vec<_>>();
     let inconclusive_ids = inconclusive
         .iter()
-        .filter_map(|run| run.get("run_id").cloned())
+        .filter_map(|run| run.run.run_id.present().cloned())
         .collect::<Vec<_>>();
     let inconclusive_job_ids = inconclusive
         .iter()
-        .filter_map(|run| run.get("job_id").cloned())
-        .filter(|value| !value.is_null())
+        .filter_map(|run| run.job_id.as_ref().cloned())
         .collect::<Vec<_>>();
     let inconclusive_count = inconclusive.len();
     if inconclusive_count > 0 {
@@ -601,110 +612,136 @@ fn collect_observed<Q: CiQueries + ?Sized>(
     let retryable_error_count = retryable_errors.len();
     let unverified_refs = probes.unverified.keys().cloned().collect::<Vec<_>>();
 
-    let summary = json!({
-        "skipped_runs": skipped.len(),
-        "latest_runs_discovered": latest_ids.len(),
-        "latest_run_ids": latest_ids,
-        "current_failures": current_ids.len(),
-        "current_failure_run_ids": current_ids,
-        "branch_failures": branch_failures.len(),
-        "branch_failure_run_ids": branch_failures.iter()
-            .filter_map(|failure| failure.get("run_id").cloned()).collect::<Vec<_>>(),
-        "investigated_failures": investigated_count,
-        "investigated_failure_run_ids": investigated_ids,
-        "deferred_failures": deferred_ids.len(),
-        "deferred_failure_run_ids": deferred_ids,
-        "pending_supersession": pending_ids.len(),
-        "pending_supersession_run_ids": pending_ids,
-        "inconclusive": inconclusive_count,
-        "inconclusive_run_ids": inconclusive_ids,
-        "superseded_cancellations": superseded_cancellations,
-        "inconclusive_job_ids": inconclusive_job_ids,
-        "retryable_errors": retryable_error_count,
-        "persistent_retryable_errors": persistent_errors.len(),
-        "persistently_incomplete_run_ids": persistently_incomplete.iter()
-            .filter_map(|failure| failure.get("run_id").cloned()).collect::<Vec<_>>(),
-        "landing_evidence_incomplete_run_ids": landing_evidence_incomplete.iter()
-            .filter_map(|failure| failure.get("run_id").cloned()).collect::<Vec<_>>(),
-    });
-    let truncation = json!({
-        "refs_scanned": refs.len(),
-        "runs_listed": runs_listed,
-        "max_runs": bounds.max_runs,
-        "pull_requests_scanned": refs
-            .iter()
-            .filter(|scanned| scanned.kind == RefKind::PullRequest)
-            .count(),
-        "max_pull_requests": bounds.max_pull_requests,
-        "current_failures_discovered": discovered,
-        "current_failures_investigation_attempted": attempted,
-        "current_failures_investigated": investigated_count,
-        "inconclusive": inconclusive_count,
-        "log_max_bytes": bounds.log_max_bytes,
-        "job_log_reads": job_log_reads,
-        "max_job_log_reads": bounds.max_job_log_reads,
-        "checkout_log_reads": checkout_log_reads,
-        "max_checkout_log_reads": bounds.max_checkout_log_reads,
-        "retired_refs": probes.retired.iter().collect::<Vec<_>>(),
-        "closed_pull_request_refs": probes.closed.keys().collect::<Vec<_>>(),
-        "cancellation_annotation_reads": annotation_reads,
-        "max_cancellation_annotation_reads": MAX_CANCELLATION_ANNOTATION_READS,
-        "unverified_refs": unverified_refs,
-        "max_retired_ref_probes": bounds.max_retired_ref_probes,
-        "investigation_cursor": bounds.investigation_cursor,
-        "pending_supersession_window_minutes": bounds.pending_supersession_window_minutes,
-        "notes": notes,
-    });
+    let summary = CiEvidenceSummary {
+        skipped_runs: Some(skipped.len()),
+        latest_runs_discovered: Some(latest_ids.len()),
+        latest_run_ids: Some(latest_ids),
+        current_failures: Some(current_ids.len()),
+        current_failure_run_ids: Some(current_ids),
+        branch_failures: Some(branch_failures.len()),
+        branch_failure_run_ids: Some(
+            branch_failures
+                .iter()
+                .filter_map(|failure| failure.run.run_id.present().cloned())
+                .collect::<Vec<_>>(),
+        ),
+        investigated_failures: Some(investigated_count),
+        investigated_failure_run_ids: Some(investigated_ids),
+        deferred_failures: Some(deferred_ids.len()),
+        deferred_failure_run_ids: Some(deferred_ids),
+        pending_supersession: Some(pending_ids.len()),
+        pending_supersession_run_ids: Some(pending_ids),
+        inconclusive: Some(inconclusive_count),
+        inconclusive_run_ids: Some(inconclusive_ids),
+        superseded_cancellations: Some(superseded_cancellations),
+        inconclusive_job_ids: Some(inconclusive_job_ids),
+        retryable_errors: Some(retryable_error_count),
+        persistent_retryable_errors: Some(persistent_errors.len()),
+        persistently_incomplete_run_ids: Some(
+            persistently_incomplete
+                .iter()
+                .filter_map(|failure| failure.run.run_id.present().cloned())
+                .collect::<Vec<_>>(),
+        ),
+        landing_evidence_incomplete_run_ids: Some(
+            landing_evidence_incomplete
+                .iter()
+                .filter_map(|failure| failure.run.run_id.present().cloned())
+                .collect::<Vec<_>>(),
+        ),
+        ..Default::default()
+    };
+    let truncation = CiEvidenceTruncation {
+        refs_scanned: Some(refs.len()),
+        runs_listed: Some(runs_listed),
+        max_runs: Some(bounds.max_runs),
+        pull_requests_scanned: Some(
+            refs.iter()
+                .filter(|scanned| scanned.kind == RefKind::PullRequest)
+                .count(),
+        ),
+        max_pull_requests: Some(bounds.max_pull_requests),
+        current_failures_discovered: Some(discovered),
+        current_failures_investigation_attempted: Some(attempted),
+        current_failures_investigated: Some(investigated_count),
+        inconclusive: Some(inconclusive_count),
+        log_max_bytes: Some(bounds.log_max_bytes),
+        job_log_reads: Some(job_log_reads),
+        max_job_log_reads: Some(bounds.max_job_log_reads),
+        checkout_log_reads: Some(checkout_log_reads),
+        max_checkout_log_reads: Some(bounds.max_checkout_log_reads),
+        retired_refs: Some(probes.retired.iter().cloned().collect()),
+        closed_pull_request_refs: Some(probes.closed.keys().cloned().collect()),
+        cancellation_annotation_reads: Some(annotation_reads),
+        max_cancellation_annotation_reads: Some(MAX_CANCELLATION_ANNOTATION_READS),
+        unverified_refs: Some(unverified_refs),
+        max_retired_ref_probes: Some(bounds.max_retired_ref_probes),
+        investigation_cursor: Some(bounds.investigation_cursor),
+        pending_supersession_window_minutes: Some(bounds.pending_supersession_window_minutes),
+        notes: Some(notes),
+        ..Default::default()
+    };
     let base_job_runs = super::resolution::observe_base_jobs(queries, &refs, &runs);
-    Ok(json!({
-        "schema_version": CI_EVIDENCE_SCHEMA_VERSION,
-        "collected": true,
-        "base_job_runs": base_job_runs,
-        "outcome_hint": if retryable_error_count > 0 {
-            OUTCOME_RETRYABLE_ERROR
-        } else if current.is_empty()
-            && branch_failures.is_empty()
-            && landing_evidence_incomplete.is_empty()
-        {
-            OUTCOME_NO_CURRENT_FAILURE
-        } else {
-            OUTCOME_CURRENT_FAILURES
-        },
-        "capability": auth.to_json(),
-        "repository": repository,
-        "heads": refs.iter().map(head_json).collect::<Vec<_>>(),
-        "latest_runs": latest,
-        "skipped_runs": skipped,
-        "current_failures": current,
-        "branch_failures": branch_failures,
-        "stale_or_superseded": stale,
-        "in_flight": in_flight,
-        "deferred": deferred,
-        "pending_supersession": pending_supersession,
-        "inconclusive": inconclusive,
-        "retryable_errors": retryable_errors,
-        "persistent_retryable_errors": persistent_errors,
-        "persistently_incomplete": persistently_incomplete,
-        "landing_evidence_incomplete": landing_evidence_incomplete,
-        "summary": summary,
-        "truncation": truncation,
-        "collected_at": now.to_rfc3339(),
-    }))
+    let outcome = if retryable_error_count > 0 {
+        OUTCOME_RETRYABLE_ERROR
+    } else if current.is_empty()
+        && branch_failures.is_empty()
+        && landing_evidence_incomplete.is_empty()
+    {
+        OUTCOME_NO_CURRENT_FAILURE
+    } else {
+        OUTCOME_CURRENT_FAILURES
+    };
+    Ok(CiEvidenceSnapshot {
+        schema_version: CI_EVIDENCE_SCHEMA_VERSION,
+        collected: true,
+        base_job_runs: base_job_runs.into(),
+        outcome_hint: Some(outcome.into()),
+        capability: Some(evidence_capability(auth)).into(),
+        repository: Some(repository),
+        heads: Some(refs.iter().map(evidence_head).collect()),
+        latest_runs: Some(latest),
+        skipped_runs: Some(skipped),
+        current_failures: Some(current),
+        branch_failures: Some(branch_failures),
+        stale_or_superseded: Some(stale),
+        in_flight: Some(in_flight),
+        deferred: Some(deferred),
+        pending_supersession: Some(pending_supersession),
+        inconclusive: Some(inconclusive),
+        retryable_errors: Some(retryable_errors),
+        persistent_retryable_errors: Some(persistent_errors),
+        persistently_incomplete: Some(persistently_incomplete),
+        landing_evidence_incomplete: Some(landing_evidence_incomplete),
+        summary: Some(summary),
+        truncation: Some(truncation),
+        collected_at: Some(now.to_rfc3339()),
+        ..Default::default()
+    })
+}
+
+fn evidence_capability(auth: &AuthStatus) -> CiEvidenceCapability {
+    CiEvidenceCapability {
+        available: Some(auth.available).into(),
+        authenticated: Some(auth.authenticated).into(),
+        detail: Some(auth.detail.clone()),
+        ..Default::default()
+    }
 }
 
 /// Move each incomplete finding whose evidence gap has become persistent out
 /// of the failure list. A finding that still has a retryable error of its own
 /// stays, so filing keeps deferring it until that error degrades as well.
 fn split_persistently_incomplete(
-    findings: Vec<Value>,
-    persistent: &[Value],
-    retryable: &[Value],
-) -> (Vec<Value>, Vec<Value>) {
+    findings: Vec<CiFailureRow>,
+    persistent: &[CiEvidenceError],
+    retryable: &[CiEvidenceError],
+) -> (Vec<CiFailureRow>, Vec<CiFailureRow>) {
     if persistent.is_empty() {
         return (findings, Vec::new());
     }
     findings.into_iter().partition(|finding| {
-        finding.get("investigated").and_then(Value::as_bool) == Some(true)
+        finding.run.investigated == Some(true)
             || !persistent.iter().any(|error| error_covers(error, finding))
             || retryable.iter().any(|error| error_covers(error, finding))
     })
@@ -712,24 +749,22 @@ fn split_persistently_incomplete(
 
 /// Whether a run-scoped error is about this finding: its run, and its job
 /// when the error names one.
-fn error_covers(error: &Value, finding: &Value) -> bool {
-    error.get("run_id").filter(|value| !value.is_null()) == finding.get("run_id")
+fn error_covers(error: &CiEvidenceError, finding: &CiFailureRow) -> bool {
+    error.run_id.as_ref().filter(|id| !id.is_null()) == Some(&finding.run.run_id.to_json())
         && error
-            .get("job_id")
-            .filter(|value| !value.is_null())
-            .is_none_or(|job_id| finding.get("job_id") == Some(job_id))
+            .job_id
+            .as_ref()
+            .filter(|id| !id.is_null())
+            .is_none_or(|id| *id == finding.job_id.to_json())
 }
 
 /// Branch and workflow: what stays red on a landing branch while each push
 /// replaces the run it is observed on.
-fn landing_identity(finding: &Value) -> String {
+fn landing_identity(finding: &CiFailureRow) -> String {
     format!(
         "{}\n{}",
-        run_branch(finding),
-        finding
-            .get("workflow")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
+        finding.run.head_branch.as_deref().unwrap_or_default(),
+        finding.run.workflow.as_deref().unwrap_or_default(),
     )
 }
 
@@ -742,11 +777,11 @@ fn landing_identity(finding: &Value) -> String {
 /// `landing_evidence_incomplete` for filing to escalate.
 fn escalate_landing_gaps(
     refs: &[ScannedRef],
-    findings: &[Value],
+    findings: &[CiFailureRow],
     observed: Observed,
     history: &mut RetryableHistory,
     sweep_id: &str,
-) -> (Vec<Value>, Vec<Value>) {
+) -> (Vec<CiEvidenceError>, Vec<CiEvidenceError>) {
     let Observed {
         mut retryable,
         mut persistent,
@@ -754,7 +789,7 @@ fn escalate_landing_gaps(
     let unfileable = findings
         .iter()
         .filter(|finding| {
-            finding.get("investigated").and_then(Value::as_bool) != Some(true)
+            finding.run.investigated != Some(true)
                 && is_landing_failure(refs, finding)
                 && retryable
                     .iter()
@@ -779,9 +814,7 @@ fn escalate_landing_gaps(
             .partition(|error| error_covers(error, finding));
         retryable = kept;
         for mut error in escalated {
-            error["retryable"] = json!(false);
-            error["persistent"] = json!(true);
-            error["consecutive_sweeps"] = json!(sweeps);
+            error.mark_persistent(sweeps);
             persistent.push(error);
         }
     }
@@ -792,9 +825,9 @@ fn escalate_landing_gaps(
 /// gaps that kept it unfileable and for how many sweeps.
 fn landing_evidence_incomplete(
     refs: &[ScannedRef],
-    persistently_incomplete: &[Value],
-    persistent: &[Value],
-) -> Vec<Value> {
+    persistently_incomplete: &[CiFailureRow],
+    persistent: &[CiEvidenceError],
+) -> Vec<CiFailureRow> {
     persistently_incomplete
         .iter()
         .filter(|finding| is_landing_failure(refs, finding))
@@ -805,13 +838,13 @@ fn landing_evidence_incomplete(
                 .cloned()
                 .collect::<Vec<_>>();
             let mut entry = finding.clone();
-            entry["consecutive_sweeps"] = json!(
+            entry.consecutive_sweeps = Some(
                 gaps.iter()
-                    .filter_map(|error| error["consecutive_sweeps"].as_u64())
+                    .filter_map(|error| error.consecutive_sweeps)
                     .max()
-                    .unwrap_or(PERSISTENT_AFTER_SWEEPS)
+                    .unwrap_or(PERSISTENT_AFTER_SWEEPS),
             );
-            entry["evidence_gaps"] = json!(gaps);
+            entry.evidence_gaps = Some(gaps);
             entry
         })
         .collect()
@@ -847,7 +880,7 @@ pub(super) fn investigation_slots(
 /// Record one retryable gap. Every collection entry is built here, so its
 /// shape is [`CiRetryableError`]'s.
 pub(super) fn push_retryable_error(
-    errors: &mut Vec<Value>,
+    errors: &mut Vec<CiEvidenceError>,
     stage: CiErrorStage,
     operation: CiErrorOperation,
     run_id: Option<&Value>,
@@ -861,8 +894,11 @@ pub(super) fn push_retryable_error(
 
 /// Record a gap built by the caller, such as one carrying a [`CiErrorGap`],
 /// after redacting and bounding its message.
-pub(super) fn push_typed_retryable_error(errors: &mut Vec<Value>, mut error: CiRetryableError) {
+pub(super) fn push_typed_retryable_error(
+    errors: &mut Vec<CiEvidenceError>,
+    mut error: CiRetryableError,
+) {
     let redacted = redact_all(&error.message);
     error.message = redacted.chars().take(MAX_RETRYABLE_ERROR_CHARS).collect();
-    errors.push(error.to_json());
+    errors.push(error.into());
 }

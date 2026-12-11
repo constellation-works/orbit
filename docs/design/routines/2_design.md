@@ -555,6 +555,10 @@ and `overlap: forbid`. The pipeline runs every GitHub query on the host, files e
 current, non-stale landing failure cluster as a proposed bug task carrying that evidence inline,
 using the actual job checkout: a landing-ref push must test its event commit,
 while a PR or merge-queue checkout must match an observed landing tip.
+Collection writes the shared `CiEvidenceSnapshot` and `CiFailureRow` contracts
+from `orbit-types` in the existing `ci_evidence` step output. Filing and base-job
+resolution decode the snapshot at intake. Sparse stored rows remain readable,
+and branch observation receipts preserve the original row bytes for deduplication.
 Unmerged `orbit/<task>` branch failures are recorded as idempotent evidence artifacts
 on the owning task, with no remediation task or pilot candidate. Retention checks
 for a protecting execution claim inside the same exclusive commit boundary as

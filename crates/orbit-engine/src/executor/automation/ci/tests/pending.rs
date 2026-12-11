@@ -28,14 +28,16 @@ fn at(time: &str) -> DateTime<Utc> {
 
 /// Collect as of `now`, so the hold window is measured against a fixed clock.
 fn collect_as_of(queries: &FakeQueries, input: &Value, now: &str) -> Value {
-    collect_at(
-        queries,
-        input,
-        &mut RetryableHistory::default(),
-        "direct-collection",
-        at(now),
+    json!(
+        collect_at(
+            queries,
+            input,
+            &mut RetryableHistory::default(),
+            "direct-collection",
+            at(now),
+        )
+        .expect("collect")
     )
-    .expect("collect")
 }
 
 fn completed_at(mut run: Value, time: &str) -> Value {

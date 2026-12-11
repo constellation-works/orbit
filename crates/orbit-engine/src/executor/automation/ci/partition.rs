@@ -1,8 +1,10 @@
 //! Classification of repository-wide runs into current, stale, in-flight and
 //! deferred evidence.
 
-use orbit_types::workflow::job_is_inconclusive_cancellation;
-use serde_json::{Value, json};
+use orbit_types::workflow::{
+    CiEvidenceField, CiEvidenceId, CiFailedJob, CiFailureRow, CiRunSummary, CiSupersedingRun,
+};
+use serde_json::Value;
 
 use super::refs::{CandidateProbeResults, RefKind, ScannedRef};
 use super::run_event::is_branch_event;
@@ -11,13 +13,13 @@ use super::unsuccessful_conclusion;
 /// Where each run lands once it has been classified.
 #[derive(Default)]
 pub(super) struct RunPartition {
-    pub(super) latest: Vec<Value>,
-    pub(super) skipped: Vec<Value>,
-    pub(super) current: Vec<Value>,
-    pub(super) stale: Vec<Value>,
-    pub(super) in_flight: Vec<Value>,
-    pub(super) mixed_candidates: Vec<Value>,
-    pub(super) deferred: Vec<Value>,
+    pub(super) latest: Vec<CiFailureRow>,
+    pub(super) skipped: Vec<CiFailureRow>,
+    pub(super) current: Vec<CiFailureRow>,
+    pub(super) stale: Vec<CiFailureRow>,
+    pub(super) in_flight: Vec<CiFailureRow>,
+    pub(super) mixed_candidates: Vec<CiFailureRow>,
+    pub(super) deferred: Vec<CiFailureRow>,
     /// Cancelled current runs keyed by run id, mapped to the newest run of the
     /// same workflow on the same branch. GitHub concurrency cancels a run in
     /// favour of exactly such a successor, so once expansion shows the
@@ -85,10 +87,11 @@ pub(super) fn partition_runs(
                 return true;
             }
             let mut entry = run_summary(ref_for_run(refs, run), run);
-            entry["reason"] = json!("github_managed_dependabot_update");
-            entry["evidence"] = json!(
+            entry.reason = Some("github_managed_dependabot_update".into());
+            entry.evidence = Some(
                 "GitHub-managed dependency update job, not repository CI; security alerts \
                  are handled by the Dependabot alert sweep"
+                    .into(),
             );
             out.skipped.push(entry);
             false
@@ -255,19 +258,23 @@ fn landing_branch_names(refs: &[ScannedRef]) -> std::collections::BTreeSet<&str>
 /// a landing tip (including PR/merge queue). Missing checkout evidence keeps
 /// branch-event candidates here for ordinary deferral; it never makes an
 /// unmerged PR a landing failure.
-pub(super) fn is_landing_failure(refs: &[ScannedRef], failure: &Value) -> bool {
-    let checkout = failure["actual_checkout_shas"]
-        .as_array()
-        .filter(|shas| shas.len() == 1)
-        .and_then(|shas| shas[0].as_str());
+pub(super) fn is_landing_failure(refs: &[ScannedRef], failure: &CiFailureRow) -> bool {
+    let run = &failure.run;
+    let checkout = run
+        .actual_checkout_shas
+        .as_deref()
+        .and_then(|shas| match shas {
+            [sha] => Some(sha.as_str()),
+            _ => None,
+        });
     refs.iter()
         .filter(|scanned| matches!(scanned.kind, RefKind::Integration | RefKind::Release))
         .any(|scanned| {
             checkout.is_some_and(|sha| scanned.head_sha.as_deref() == Some(sha))
-                || (run_branch(failure) == scanned.branch
-                    && failure["event"].as_str().is_some_and(is_branch_event)
+                || (run.head_branch.as_deref().unwrap_or_default() == scanned.branch
+                    && run.event.as_deref().is_some_and(is_branch_event)
                     && checkout
-                        .is_none_or(|sha| failure["event_reported_head_sha"].as_str() == Some(sha)))
+                        .is_none_or(|sha| run.event_reported_head_sha.as_deref() == Some(sha)))
         })
 }
 
@@ -287,37 +294,22 @@ pub(super) fn run_is_cancelled(run: &Value) -> bool {
     run.get("conclusion").and_then(Value::as_str) == Some("cancelled")
 }
 
-fn has_failed_jobs(failure: &Value) -> bool {
-    failure
-        .get("failed_jobs")
-        .and_then(Value::as_array)
-        .is_some_and(|jobs| !jobs.is_empty())
-}
-
-/// Expansion listed a job that is not a zero-step cancellation.
-fn has_observed_failed_step(failure: &Value) -> bool {
-    failure
-        .get("failed_jobs")
-        .and_then(Value::as_array)
-        .is_some_and(|jobs| {
-            jobs.iter()
-                .any(|job| !job_is_inconclusive_cancellation(job))
-        })
-}
-
-pub(super) fn is_actionable_current_failure(failure: &Value) -> bool {
-    if run_is_completed(failure) {
-        return run_is_unsuccessful(failure);
+pub(super) fn is_actionable_current_failure(failure: &CiFailureRow) -> bool {
+    if failure.run.status.as_deref() == Some("completed") {
+        return unsuccessful_conclusion(failure.run.conclusion.as_deref());
     }
-    has_failed_jobs(failure)
+    failure
+        .failed_jobs
+        .as_ref()
+        .is_some_and(|jobs| !jobs.is_empty())
 }
 
 /// A red run on a branch origin no longer has. Not superseded by a newer run —
 /// there is simply no ref left for the failure to be current on.
-fn retired_ref_entry(refs: &[ScannedRef], run: &Value) -> Value {
+fn retired_ref_entry(refs: &[ScannedRef], run: &Value) -> CiFailureRow {
     let mut entry = run_summary(ref_for_run(refs, run), run);
-    entry["reason"] = json!("ref_no_longer_exists");
-    entry["evidence"] = json!(format!(
+    entry.reason = Some("ref_no_longer_exists".into());
+    entry.evidence = Some(format!(
         "branch '{}' has no head on origin: its pull request was merged or the branch was \
          deleted, so this run describes code that is either already landed — where the landing \
          branch's own runs are the current evidence — or abandoned",
@@ -329,13 +321,17 @@ fn retired_ref_entry(refs: &[ScannedRef], run: &Value) -> Value {
 /// A red run on a branch whose pull request was closed or merged while the
 /// branch still points at that pull request's head. Nobody is going to land
 /// this code from this branch, so the failure has no ref left to repair.
-fn closed_pull_request_entry(refs: &[ScannedRef], run: &Value, pull_request: &Value) -> Value {
+fn closed_pull_request_entry(
+    refs: &[ScannedRef],
+    run: &Value,
+    pull_request: &Value,
+) -> CiFailureRow {
     let mut entry = run_summary(ref_for_run(refs, run), run);
-    entry["reason"] = json!("pull_request_closed");
-    entry["pr_number"] = pull_request.get("number").cloned().unwrap_or(Value::Null);
-    entry["pr_url"] = pull_request.get("url").cloned().unwrap_or(Value::Null);
-    entry["pr_state"] = pull_request.get("state").cloned().unwrap_or(Value::Null);
-    entry["evidence"] = json!(format!(
+    entry.reason = Some("pull_request_closed".into());
+    entry.run.pr_number = pull_request["number"].as_u64().into();
+    entry.run.pr_url = provider_text(&pull_request["url"]);
+    entry.pr_state = provider_text(&pull_request["state"]);
+    entry.evidence = Some(format!(
         "pull request #{} for branch '{}' is {} and the branch head is still the pull \
          request's head, so this run describes code that is not going to land from this branch",
         pull_request
@@ -359,39 +355,42 @@ fn closed_pull_request_entry(refs: &[ScannedRef], run: &Value, pull_request: &Va
 /// the investigation budget has no observed failed step either, so it stays
 /// retryable beside the older failure instead of hiding it.
 pub(super) fn supersede_older_when_cancelled_run_is_actionable(
-    findings: Vec<Value>,
-    stale: &mut Vec<Value>,
-) -> Vec<Value> {
-    let mut newest_cancelled: std::collections::BTreeMap<(String, String), (String, u64, Value)> =
-        std::collections::BTreeMap::new();
+    findings: Vec<CiFailureRow>,
+    stale: &mut Vec<CiFailureRow>,
+) -> Vec<CiFailureRow> {
+    let mut newest_cancelled = std::collections::BTreeMap::new();
     for finding in &findings {
-        if !run_is_cancelled(finding) || !has_observed_failed_step(finding) {
+        if finding.run.conclusion.as_deref() != Some("cancelled")
+            || !finding.failed_jobs.as_ref().is_some_and(|jobs| {
+                jobs.iter()
+                    .any(|job| !CiFailedJob::is_inconclusive_cancellation(job))
+            })
+        {
             continue;
         }
         let key = workflow_ref_key(finding);
-        let order = run_order(finding);
-        let replace = newest_cancelled
+        let order = summary_order(&finding.run);
+        if newest_cancelled
             .get(&key)
-            .is_none_or(|(existing_time, existing_id, _)| {
-                order > (existing_time.clone(), *existing_id)
-            });
-        if replace {
-            newest_cancelled.insert(key, (order.0, order.1, finding.clone()));
+            .is_none_or(|(existing, _)| order > *existing)
+        {
+            newest_cancelled.insert(key, (order, superseding_summary(&finding.run)));
         }
     }
 
     let mut kept = Vec::new();
     let mut superseded_runs = std::collections::BTreeSet::new();
-    for finding in findings {
+    for mut finding in findings {
         let key = workflow_ref_key(&finding);
-        let Some((_, _, newer)) = newest_cancelled.get(&key) else {
+        let Some((order, newer)) = newest_cancelled.get(&key) else {
             kept.push(finding);
             continue;
         };
-        if run_order(&finding) < run_order(newer) {
-            let run_id = finding.get("run_id").and_then(Value::as_u64).unwrap_or(0);
-            if superseded_runs.insert((key.0.clone(), key.1.clone(), run_id)) {
-                stale.push(stale_from_findings(&finding, newer));
+        if summary_order(&finding.run) < *order {
+            let run_id = finding.run.run_id.as_u64().unwrap_or_default();
+            if superseded_runs.insert((key, run_id)) {
+                annotate_supersession(&mut finding, newer.clone());
+                stale.push(finding);
             }
             continue;
         }
@@ -400,66 +399,67 @@ pub(super) fn supersede_older_when_cancelled_run_is_actionable(
     kept
 }
 
-/// A cancelled run whose expansion found no failed step, on a workflow/ref
-/// that already has a newer run. It is neither a failure nor inconclusive: the
-/// newer run is the evidence for that identity.
-pub(super) fn superseded_cancellation_entry(cancelled: &Value, newer: &Value) -> Value {
-    let mut entry = stale_from_findings(cancelled, newer);
-    entry["reason"] = json!("cancelled_superseded_by_newer_workflow_run");
-    entry["investigated"] = json!(true);
+/// A cancelled run with no failed step is superseded when it has a newer
+/// run on the same workflow and ref.
+pub(super) fn superseded_cancellation_entry(
+    cancelled: &CiFailureRow,
+    newer: &Value,
+) -> CiFailureRow {
+    let mut entry = cancelled.clone();
+    annotate_supersession(&mut entry, superseding_run(newer));
+    entry.reason = Some("cancelled_superseded_by_newer_workflow_run".into());
+    entry.run.investigated = Some(true);
     entry
 }
 
-fn workflow_ref_key(failure: &Value) -> (String, String) {
+fn workflow_ref_key(failure: &CiFailureRow) -> (String, String) {
+    let run = &failure.run;
     (
-        failure
-            .get("workflow")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        run_branch(failure).to_string(),
+        run.workflow.as_deref().unwrap_or_default().to_owned(),
+        run.head_branch.as_deref().unwrap_or_default().to_owned(),
     )
 }
 
-fn stale_from_findings(older: &Value, newer: &Value) -> Value {
-    let mut entry = older.clone();
-    annotate_supersession(&mut entry, newer);
-    entry
-}
-
-fn annotate_supersession(entry: &mut Value, newer: &Value) {
-    entry["reason"] = json!("superseded_by_newer_workflow_run");
-    entry["evidence"] = json!(format!(
+fn annotate_supersession(entry: &mut CiFailureRow, newer: CiSupersedingRun) {
+    entry.reason = Some("superseded_by_newer_workflow_run".into());
+    entry.evidence = Some(format!(
         "newer relevant run {} at {} is {} with conclusion {}",
         newer
-            .get("run_id")
-            .and_then(Value::as_u64)
+            .run_id
+            .as_u64()
             .map_or_else(|| "unknown".to_string(), |id| id.to_string()),
-        newer
-            .get("created_at")
-            .and_then(Value::as_str)
-            .unwrap_or("an unknown time"),
-        newer
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("in an unknown state"),
-        newer
-            .get("conclusion")
-            .and_then(Value::as_str)
-            .unwrap_or("not yet completed"),
+        newer.created_at.as_deref().unwrap_or("an unknown time"),
+        newer.status.as_deref().unwrap_or("in an unknown state"),
+        newer.conclusion.as_deref().unwrap_or("not yet completed"),
     ));
-    entry["superseded_by"] = json!({
-        "run_id": newer.get("run_id"),
-        "url": newer.get("url"),
-        "created_at": newer.get("created_at"),
-        "status": newer.get("status"),
-        "conclusion": newer.get("conclusion"),
-    });
+    entry.superseded_by = Some(newer);
 }
 
-fn stale_entry(refs: &[ScannedRef], older: &Value, newer: &Value) -> Value {
+fn superseding_run(run: &Value) -> CiSupersedingRun {
+    CiSupersedingRun {
+        run_id: CiEvidenceId::from_provider(&run["run_id"]).into(),
+        url: provider_text(&run["url"]),
+        created_at: provider_text(&run["created_at"]),
+        status: provider_text(&run["status"]),
+        conclusion: provider_text(&run["conclusion"]),
+        ..Default::default()
+    }
+}
+
+fn superseding_summary(run: &CiRunSummary) -> CiSupersedingRun {
+    CiSupersedingRun {
+        run_id: run.run_id.clone(),
+        url: run.url.clone(),
+        created_at: run.created_at.clone(),
+        status: run.status.clone(),
+        conclusion: run.conclusion.clone(),
+        ..Default::default()
+    }
+}
+
+fn stale_entry(refs: &[ScannedRef], older: &Value, newer: &Value) -> CiFailureRow {
     let mut entry = run_summary(ref_for_run(refs, older), older);
-    annotate_supersession(&mut entry, newer);
+    annotate_supersession(&mut entry, superseding_run(newer));
     entry
 }
 
@@ -479,37 +479,55 @@ fn ref_for_run<'a>(refs: &'a [ScannedRef], run: &Value) -> Option<&'a ScannedRef
     refs.iter().find(|scanned| scanned.branch == branch)
 }
 
-fn run_summary(scanned: Option<&ScannedRef>, run: &Value) -> Value {
-    json!({
-        "run_id": run.get("run_id"),
-        "workflow": run.get("workflow"),
-        "title": run.get("title"),
-        "status": run.get("status"),
-        "conclusion": run.get("conclusion"),
-        "event": run.get("event"),
-        "url": run.get("url"),
-        "created_at": run.get("created_at"),
-        "updated_at": run.get("updated_at"),
-        "head_branch": run.get("head_branch"),
-        "ref_kind": scanned.map(|scanned| scanned.kind.as_str()).unwrap_or("other"),
-        "pr_number": scanned.and_then(|scanned| scanned.pr_number.clone()),
-        "pr_url": scanned.and_then(|scanned| scanned.pr_url.clone()),
-        // Three commits that are routinely conflated and are kept apart here:
-        // what the event reported, what the ref points at now, and — filled in
-        // by `investigate` — what the runner actually checked out.
-        "event_reported_head_sha": run.get("reported_head_sha"),
-        "current_ref_head_sha": scanned.and_then(|scanned| scanned.head_sha.clone()),
-        "actual_checkout_shas": Value::Array(Vec::new()),
-        "investigated": false,
-    })
+fn run_summary(scanned: Option<&ScannedRef>, run: &Value) -> CiFailureRow {
+    CiFailureRow {
+        run: CiRunSummary {
+            run_id: CiEvidenceId::from_provider(&run["run_id"]).into(),
+            workflow: provider_text(&run["workflow"]),
+            title: provider_text(&run["title"]),
+            status: provider_text(&run["status"]),
+            conclusion: provider_text(&run["conclusion"]),
+            event: provider_text(&run["event"]),
+            url: provider_text(&run["url"]),
+            created_at: provider_text(&run["created_at"]),
+            updated_at: provider_text(&run["updated_at"]),
+            head_branch: provider_text(&run["head_branch"]),
+            ref_kind: Some(scanned.map_or("other", |head| head.kind.as_str()).into()),
+            pr_number: scanned
+                .and_then(|head| head.pr_number.as_ref())
+                .and_then(Value::as_u64)
+                .into(),
+            pr_url: scanned
+                .and_then(|head| head.pr_url.as_ref())
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .into(),
+            event_reported_head_sha: provider_text(&run["reported_head_sha"]),
+            current_ref_head_sha: scanned.and_then(|head| head.head_sha.clone()).into(),
+            actual_checkout_shas: Some(Vec::new()),
+            investigated: Some(false),
+        },
+        ..Default::default()
+    }
+}
+
+pub(super) fn provider_text(value: &Value) -> CiEvidenceField<String> {
+    value.as_str().map(str::to_owned).into()
+}
+
+fn summary_order(run: &CiRunSummary) -> (String, u64) {
+    (
+        run.created_at.as_deref().unwrap_or_default().to_owned(),
+        run.run_id.as_u64().unwrap_or_default(),
+    )
 }
 
 /// Integration first, then release, then pull requests, then other refs;
 /// newest run first within each. Investigation budget therefore lands on the
 /// heads that gate delivery before pull requests, and on verified pull
 /// requests before any other branch.
-pub(super) fn sort_current_failures(failures: &mut [Value]) {
-    let rank = |value: &Value| match value.get("ref_kind").and_then(Value::as_str) {
+pub(super) fn sort_current_failures(failures: &mut [CiFailureRow]) {
+    let rank = |value: &CiFailureRow| match value.run.ref_kind.as_deref() {
         Some("integration") => 0,
         Some("release") => 1,
         Some("pull_request") => 2,
@@ -518,6 +536,6 @@ pub(super) fn sort_current_failures(failures: &mut [Value]) {
     failures.sort_by(|left, right| {
         rank(left)
             .cmp(&rank(right))
-            .then_with(|| run_order(right).cmp(&run_order(left)))
+            .then_with(|| summary_order(&right.run).cmp(&summary_order(&left.run)))
     });
 }
