@@ -4,7 +4,8 @@ use chrono::Utc;
 use orbit_types::workflow::{
     ChildCancellation, ChildCancellationPolicy, ChildDispatch, FailureHandoffDecision,
     FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome, FinalRecoveryKey, PipelineState,
-    PullDrainState,
+    PullDrainState, ResidentCheckpointRefusal, ResidentCheckpointRefusalCode, ResidentComment,
+    SHORTFALL_DEFERRAL_ACTION_KIND,
 };
 
 fn state() -> PipelineState {
@@ -195,6 +196,257 @@ fn pre_grouping_state_files_keep_their_exact_bytes() {
             "{name}: persisted names, order, values and omission rules must survive grouping"
         );
     }
+}
+
+#[test]
+fn resident_checkpoint_refusal_fixture_keeps_exact_bytes_and_typed_code() {
+    let bytes = include_str!("fixtures/pipeline-with-resident-checkpoint-refusal.json");
+    let state: PipelineState = serde_json::from_str(bytes).unwrap();
+    let refusal = state
+        .resident_checkpoint_refusal
+        .as_ref()
+        .expect("fixture must carry resident_checkpoint_refusal");
+    assert_eq!(refusal.cycle, "cycle-2026-12-11-01");
+    assert_eq!(
+        refusal.code,
+        ResidentCheckpointRefusalCode::ResidentRecordInvalid
+    );
+    assert_eq!(refusal.code.as_str(), "resident_record_invalid");
+    assert_eq!(refusal.code.to_string(), "resident_record_invalid");
+    assert_eq!(refusal.field.as_deref(), Some("decisions.p_wrong"));
+    assert_eq!(
+        refusal.message,
+        "resident_record_invalid: unsupported `decisions.p_wrong`: certain"
+    );
+    assert_eq!(
+        serde_json::to_string_pretty(&state).unwrap().as_bytes(),
+        bytes.as_bytes(),
+        "persisted PipelineState JSON for ResidentCheckpointRefusal must be byte-identical"
+    );
+
+    for (code, wire) in [
+        (
+            ResidentCheckpointRefusalCode::ResidentRecordInvalid,
+            "resident_record_invalid",
+        ),
+        (
+            ResidentCheckpointRefusalCode::ResidentRecordRedactionRefused,
+            "resident_record_redaction_refused",
+        ),
+        (
+            ResidentCheckpointRefusalCode::ResidentCheckpointInvalid,
+            "resident_checkpoint_invalid",
+        ),
+    ] {
+        assert_eq!(code.as_str(), wire);
+        assert_eq!(code.to_string(), wire);
+        let mut s = state.clone();
+        s.resident_checkpoint_refusal = Some(ResidentCheckpointRefusal {
+            cycle: "cycle-2".into(),
+            code,
+            field: None,
+            message: "refused".into(),
+        });
+        let value = serde_json::to_value(&s).unwrap();
+        assert_eq!(value["resident_checkpoint_refusal"]["code"], wire);
+        assert!(value["resident_checkpoint_refusal"].get("field").is_none());
+        let round_trip: PipelineState = serde_json::from_value(value).unwrap();
+        assert_eq!(round_trip.resident_checkpoint_refusal.unwrap().code, code);
+    }
+
+    let mut bad = serde_json::to_value(&state).unwrap();
+    bad["resident_checkpoint_refusal"]["code"] = serde_json::json!("unknown_refusal_code");
+    assert!(
+        serde_json::from_value::<PipelineState>(bad).is_err(),
+        "unknown refusal code must fail deserialization"
+    );
+}
+
+#[test]
+fn resident_comment_error_carries_structured_field_metadata() {
+    let base_checkpoint = || {
+        serde_json::json!({
+            "kind": "resident.checkpoint",
+            "schema": 1,
+            "mandate": "ORB-12345",
+            "cycle": "cycle-1",
+            "run_id": "run-1",
+            "crew": "sol",
+            "recovery_of": null,
+            "wake": {
+                "reasons": ["heartbeat"],
+                "digest": format!("sha256:{}", "0".repeat(64))
+            },
+            "authority": {
+                "rights": [],
+                "observe_only": true,
+                "narrowed_by": null
+            },
+            "actions": [],
+            "decisions": [],
+            "requests": [],
+            "notes": "short delta",
+            "next_wake": {
+                "reason": "heartbeat",
+                "not_before": "2030-01-01T00:00:00Z"
+            },
+            "continuity": "off",
+            "outcome": "idle",
+            "probe": false
+        })
+    };
+
+    // parse_for_write checks
+    let mut bad_notes = base_checkpoint();
+    bad_notes["notes"] = serde_json::json!("x".repeat(601));
+    let err = ResidentComment::parse_for_write(&bad_notes.to_string()).unwrap_err();
+    assert_eq!(err.field(), Some("notes"));
+    assert!(err.to_string().starts_with("resident_record_invalid: "));
+
+    let mut reserved_outcome = base_checkpoint();
+    reserved_outcome["outcome"] = serde_json::json!("unchanged");
+    let err = ResidentComment::parse_for_write(&reserved_outcome.to_string()).unwrap_err();
+    assert_eq!(err.field(), Some("outcome"));
+
+    // size bound
+    let oversized = " ".repeat(64 * 1024 + 1);
+    let err = ResidentComment::parse_for_write(&oversized).unwrap_err();
+    assert_eq!(err.field(), Some("record"));
+    assert_eq!(
+        err.to_string(),
+        "resident_record_invalid: record exceeds 64 KiB"
+    );
+
+    // schema and mandate
+    let mut bad_schema = base_checkpoint();
+    bad_schema["schema"] = serde_json::json!(2);
+    assert_eq!(
+        ResidentComment::parse(&bad_schema.to_string())
+            .unwrap_err()
+            .field(),
+        Some("schema")
+    );
+
+    let mut bad_mandate = base_checkpoint();
+    bad_mandate["mandate"] = serde_json::json!("not-a-task");
+    assert_eq!(
+        ResidentComment::parse(&bad_mandate.to_string())
+            .unwrap_err()
+            .field(),
+        Some("mandate")
+    );
+
+    // wake, recovery_of, actions, decisions
+    let mut empty_reasons = base_checkpoint();
+    empty_reasons["wake"]["reasons"] = serde_json::json!([]);
+    assert_eq!(
+        ResidentComment::parse(&empty_reasons.to_string())
+            .unwrap_err()
+            .field(),
+        Some("wake.reasons")
+    );
+
+    let mut bad_digest = base_checkpoint();
+    bad_digest["wake"]["digest"] = serde_json::json!("sha256:nothex");
+    assert_eq!(
+        ResidentComment::parse(&bad_digest.to_string())
+            .unwrap_err()
+            .field(),
+        Some("wake.digest")
+    );
+
+    let mut self_recovery = base_checkpoint();
+    self_recovery["recovery_of"] = serde_json::json!("cycle-1");
+    assert_eq!(
+        ResidentComment::parse(&self_recovery.to_string())
+            .unwrap_err()
+            .field(),
+        Some("recovery_of")
+    );
+
+    let mut bad_action_key = base_checkpoint();
+    bad_action_key["actions"] = serde_json::json!([{
+        "key": "bad-key",
+        "kind": "orbit.task.update",
+        "subject": "ORB-12345",
+        "result": "ok",
+        "ref": null
+    }]);
+    assert_eq!(
+        ResidentComment::parse(&bad_action_key.to_string())
+            .unwrap_err()
+            .field(),
+        Some("actions")
+    );
+
+    let mut dup_deferral = base_checkpoint();
+    dup_deferral["actions"] = serde_json::json!([
+        {
+            "key": "resident:ORB-12345:cycle-1:1",
+            "kind": SHORTFALL_DEFERRAL_ACTION_KIND,
+            "subject": "ORB-99999",
+            "result": "ok",
+            "ref": "waiting"
+        },
+        {
+            "key": "resident:ORB-12345:cycle-1:2",
+            "kind": SHORTFALL_DEFERRAL_ACTION_KIND,
+            "subject": "ORB-99999",
+            "result": "ok",
+            "ref": "still waiting"
+        }
+    ]);
+    assert_eq!(
+        ResidentComment::parse(&dup_deferral.to_string())
+            .unwrap_err()
+            .field(),
+        Some("actions.subject")
+    );
+
+    let mut dup_decision = base_checkpoint();
+    dup_decision["decisions"] = serde_json::json!([
+        {
+            "id": "d1",
+            "summary": "one",
+            "class": "routine",
+            "reversible": true,
+            "p_wrong": "low",
+            "rework_units": 0,
+            "precedent": null
+        },
+        {
+            "id": "d1",
+            "summary": "two",
+            "class": "routine",
+            "reversible": true,
+            "p_wrong": "low",
+            "rework_units": 0,
+            "precedent": null
+        }
+    ]);
+    assert_eq!(
+        ResidentComment::parse(&dup_decision.to_string())
+            .unwrap_err()
+            .field(),
+        Some("decisions")
+    );
+
+    let mut bad_p_wrong = base_checkpoint();
+    bad_p_wrong["decisions"] = serde_json::json!([{
+        "id": "d1",
+        "summary": "one",
+        "class": "routine",
+        "reversible": true,
+        "p_wrong": "certain",
+        "rework_units": 0,
+        "precedent": null
+    }]);
+    assert_eq!(
+        ResidentComment::parse(&bad_p_wrong.to_string())
+            .unwrap_err()
+            .field(),
+        Some("decisions.p_wrong")
+    );
 }
 
 #[test]

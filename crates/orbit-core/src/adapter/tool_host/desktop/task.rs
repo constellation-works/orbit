@@ -80,6 +80,7 @@ pub(in crate::adapter::tool_host) fn write(
         Err(
             error @ (OrbitError::InvalidInput(_)
             | OrbitError::InvalidInputDiagnostic { .. }
+            | OrbitError::ResidentCheckpointRefused(_)
             | OrbitError::UnknownWorkspaceSelector(_)
             | OrbitError::RequeueReasonRequired
             | OrbitError::ClaimRefused { .. }
@@ -106,6 +107,7 @@ pub(in crate::adapter::tool_host) fn write(
         Err(
             error @ (OrbitError::InvalidInput(_)
             | OrbitError::InvalidInputDiagnostic { .. }
+            | OrbitError::ResidentCheckpointRefused(_)
             | OrbitError::UnknownWorkspaceSelector(_)
             | OrbitError::RequeueReasonRequired
             | OrbitError::ClaimRefused { .. }

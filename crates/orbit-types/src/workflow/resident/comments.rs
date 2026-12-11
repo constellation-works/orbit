@@ -222,16 +222,22 @@ impl ResidentComment {
         let record = Self::decode_resident_comment(message)?;
         if let Self::Checkpoint(checkpoint) = &record {
             if checkpoint.notes.chars().count() > RESIDENT_CHECKPOINT_NOTES_MAX_CHARS {
-                return Err(invalid(format!(
-                    "`notes` exceeds {RESIDENT_CHECKPOINT_NOTES_MAX_CHARS} characters; notes are the cycle's delta: what changed this cycle and what is next"
-                )));
+                return Err(invalid_field(
+                    "notes",
+                    format!(
+                        "`notes` exceeds {RESIDENT_CHECKPOINT_NOTES_MAX_CHARS} characters; notes are the cycle's delta: what changed this cycle and what is next"
+                    ),
+                ));
             }
             // Core alone writes the heartbeat skip, through `parse`; an agent
             // observation carrying it would be hidden from later briefs.
             if checkpoint.outcome == HEARTBEAT_SKIP_OUTCOME {
-                return Err(invalid(format!(
-                    "`outcome` `{HEARTBEAT_SKIP_OUTCOME}` is reserved for the system heartbeat skip; use `idle` when the cycle found nothing to do"
-                )));
+                return Err(invalid_field(
+                    "outcome",
+                    format!(
+                        "`outcome` `{HEARTBEAT_SKIP_OUTCOME}` is reserved for the system heartbeat skip; use `idle` when the cycle found nothing to do"
+                    ),
+                ));
             }
         }
         record.validate()?;
@@ -240,7 +246,7 @@ impl ResidentComment {
 
     fn decode_resident_comment(message: &str) -> Result<Self, ResidentCommentError> {
         if message.len() > RESIDENT_COMMENT_MAX_BYTES {
-            return Err(invalid("record exceeds 64 KiB"));
+            return Err(invalid_field("record", "record exceeds 64 KiB"));
         }
         serde_json::from_str(message).map_err(|e| invalid(e.to_string()))
     }
@@ -268,7 +274,7 @@ impl ResidentComment {
             Self::Answer(record) => record.schema,
         };
         if schema != 1 {
-            return Err(invalid("`schema` must be 1"));
+            return Err(invalid_field("schema", "`schema` must be 1"));
         }
         task_id(self.mandate(), "mandate")?;
         if let Some(cycle) = self.cycle() {
@@ -291,7 +297,7 @@ impl ResidentComment {
             Self::Answer(record) => {
                 nonempty(&record.quote, "quote")?;
                 if record.quote.chars().count() > 4000 {
-                    return Err(invalid("`quote` exceeds 4000 characters"));
+                    return Err(invalid_field("quote", "`quote` exceeds 4000 characters"));
                 }
                 nonempty(&record.source.human, "source.human")?;
                 nonempty(&record.source.via, "source.via")?;
@@ -318,20 +324,34 @@ impl ResidentCheckpoint {
         nonempty(&self.run_id, "run_id")?;
         nonempty(&self.crew, "crew")?;
         if self.actions.len() > 50 || self.decisions.len() > 20 {
-            return Err(invalid("record allows at most 50 actions and 20 decisions"));
+            let field = if self.actions.len() > 50 {
+                "actions"
+            } else {
+                "decisions"
+            };
+            return Err(invalid_field(
+                field,
+                "record allows at most 50 actions and 20 decisions",
+            ));
         }
         if self.notes.chars().count() > 2000 {
-            return Err(invalid("`notes` exceeds 2000 characters"));
+            return Err(invalid_field("notes", "`notes` exceeds 2000 characters"));
         }
         if self.wake.reasons.is_empty() {
-            return Err(invalid("`wake.reasons` must not be empty"));
+            return Err(invalid_field(
+                "wake.reasons",
+                "`wake.reasons` must not be empty",
+            ));
         }
         for reason in &self.wake.reasons {
             nonempty(reason, "wake.reasons")?;
         }
         let digest = self.wake.digest.strip_prefix("sha256:").unwrap_or_default();
         if !crate::identity::is_sha256_hex(digest) {
-            return Err(invalid("`wake.digest` must be a sha256 digest"));
+            return Err(invalid_field(
+                "wake.digest",
+                "`wake.digest` must be a sha256 digest",
+            ));
         }
         nonempty(&self.next_wake.reason, "next_wake.reason")?;
         member(
@@ -358,7 +378,10 @@ impl ResidentCheckpoint {
         if let Some(recovery_of) = &self.recovery_of {
             nonempty(recovery_of, "recovery_of")?;
             if recovery_of == &self.cycle {
-                return Err(invalid("`recovery_of` must name a different cycle"));
+                return Err(invalid_field(
+                    "recovery_of",
+                    "`recovery_of` must name a different cycle",
+                ));
             }
         }
         let prefix = format!("resident:{}:{}:", self.mandate, self.cycle);
@@ -379,7 +402,8 @@ impl ResidentCheckpoint {
                 })
                 .and_then(|suffix| suffix.parse::<u64>().ok());
             if !index.is_some_and(|index| index > 0) || !keys.insert(&action.key) {
-                return Err(invalid(
+                return Err(invalid_field(
+                    "actions",
                     "action keys must be unique resident:<mandate>:<cycle>:<positive integer> keys for this cycle or recovery_of",
                 ));
             }
@@ -395,15 +419,21 @@ impl ResidentCheckpoint {
                 let reason = action.reference.as_deref().unwrap_or_default();
                 nonempty(reason, "actions.ref")?;
                 if reason.chars().count() > RESIDENT_CHECKPOINT_NOTES_MAX_CHARS {
-                    return Err(invalid(format!(
-                        "`actions.ref` for `{SHORTFALL_DEFERRAL_ACTION_KIND}` exceeds {RESIDENT_CHECKPOINT_NOTES_MAX_CHARS} characters"
-                    )));
+                    return Err(invalid_field(
+                        "actions.ref",
+                        format!(
+                            "`actions.ref` for `{SHORTFALL_DEFERRAL_ACTION_KIND}` exceeds {RESIDENT_CHECKPOINT_NOTES_MAX_CHARS} characters"
+                        ),
+                    ));
                 }
                 if !deferred_tasks.insert(&action.subject) {
-                    return Err(invalid(format!(
-                        "`{SHORTFALL_DEFERRAL_ACTION_KIND}` must name task `{}` at most once",
-                        action.subject
-                    )));
+                    return Err(invalid_field(
+                        "actions.subject",
+                        format!(
+                            "`{SHORTFALL_DEFERRAL_ACTION_KIND}` must name task `{}` at most once",
+                            action.subject
+                        ),
+                    ));
                 }
             }
         }
@@ -411,7 +441,7 @@ impl ResidentCheckpoint {
         for decision in &self.decisions {
             nonempty(&decision.id, "decisions.id")?;
             if !ids.insert(&decision.id) {
-                return Err(invalid("decision ids must be unique"));
+                return Err(invalid_field("decisions", "decision ids must be unique"));
             }
             nonempty(&decision.summary, "decisions.summary")?;
             if !["routine", "reversible"].contains(&decision.class.as_str()) {
@@ -433,26 +463,42 @@ impl ResidentCheckpoint {
 }
 
 fn invalid(reason: impl Into<String>) -> ResidentCommentError {
-    ResidentCommentError::Invalid(reason.into())
+    ResidentCommentError::Invalid {
+        field: None,
+        message: reason.into(),
+    }
+}
+
+fn invalid_field(field: &str, reason: impl Into<String>) -> ResidentCommentError {
+    ResidentCommentError::Invalid {
+        field: Some(field.to_string()),
+        message: reason.into(),
+    }
 }
 
 fn nonempty(value: &str, field: &str) -> RecordResult {
     if value.trim().is_empty() {
-        return Err(invalid(format!("`{field}` must not be empty")));
+        return Err(invalid_field(field, format!("`{field}` must not be empty")));
     }
     Ok(())
 }
 
 fn member(value: &str, allowed: &[&str], field: &str) -> RecordResult {
     if !allowed.contains(&value) {
-        return Err(invalid(format!("unsupported `{field}`: {value}")));
+        return Err(invalid_field(
+            field,
+            format!("unsupported `{field}`: {value}"),
+        ));
     }
     Ok(())
 }
 
 fn task_id(value: &str, field: &str) -> RecordResult {
     if !is_valid_orb_task_id(value) {
-        return Err(invalid(format!("`{field}` must be an assignment task id")));
+        return Err(invalid_field(
+            field,
+            format!("`{field}` must be an assignment task id"),
+        ));
     }
     Ok(())
 }

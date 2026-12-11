@@ -592,3 +592,84 @@ fn inspection_crew_unavailable_keeps_invalid_input_wire_and_serde_contract() {
         OrbitError::InspectionCrewUnavailable(_)
     ));
 }
+
+#[test]
+fn resident_checkpoint_refused_keeps_invalid_input_wire_and_serde_contract() {
+    use orbit_types::workflow::{ResidentCheckpointRefusalCode, ResidentCommentError};
+
+    let raw_message = "resident_record_invalid: unsupported `decisions.p_wrong`: certain";
+    let typed = OrbitError::resident_checkpoint_refused(
+        ResidentCheckpointRefusalCode::ResidentRecordInvalid,
+        Some("decisions.p_wrong".into()),
+        raw_message,
+    );
+    let legacy = OrbitError::InvalidInput(raw_message.into());
+
+    assert_eq!(typed.to_string(), format!("invalid input: {raw_message}"));
+    assert_eq!(typed.to_string(), legacy.to_string());
+    assert_eq!(typed.wire_code(), legacy.wire_code());
+    assert_eq!(typed.wire_details(), legacy.wire_details());
+    assert_eq!(
+        serde_json::to_value(&typed).expect("serialize typed"),
+        serde_json::to_value(&legacy).expect("serialize legacy"),
+        "ResidentCheckpointRefused must serialize identically to InvalidInput"
+    );
+
+    let suffixed = OrbitError::resident_checkpoint_refused(
+        ResidentCheckpointRefusalCode::ResidentCheckpointInvalid,
+        Some("kind".into()),
+        "checkpoint requires a resident.checkpoint record",
+    )
+    .with_message_suffix("; retry with kind resident.checkpoint");
+    match suffixed {
+        OrbitError::ResidentCheckpointRefused(refusal) => {
+            assert_eq!(
+                refusal.code,
+                ResidentCheckpointRefusalCode::ResidentCheckpointInvalid
+            );
+            assert_eq!(refusal.field.as_deref(), Some("kind"));
+            assert!(refusal.message.ends_with("; retry with kind resident.checkpoint"));
+        }
+        other => panic!("expected ResidentCheckpointRefused, got {other:?}"),
+    }
+
+    let secret_refusal = OrbitError::resident_checkpoint_refused(
+        ResidentCheckpointRefusalCode::ResidentRecordRedactionRefused,
+        None,
+        "Bearer sk-secret-token-1234567890",
+    );
+    match orbit_common::security::redaction::redact_all_error(secret_refusal) {
+        OrbitError::ResidentCheckpointRefused(refusal) => {
+            assert_eq!(
+                refusal.code,
+                ResidentCheckpointRefusalCode::ResidentRecordRedactionRefused
+            );
+            assert!(!refusal.message.contains("sk-secret-token-1234567890"));
+        }
+        other => panic!("expected ResidentCheckpointRefused, got {other:?}"),
+    }
+
+    let comment_err = ResidentCommentError::Invalid {
+        field: Some("notes".into()),
+        message: "`notes` exceeds 600 characters".into(),
+    };
+    let converted = OrbitError::from(comment_err);
+    match &converted {
+        OrbitError::ResidentCheckpointRefused(refusal) => {
+            assert_eq!(
+                refusal.code,
+                ResidentCheckpointRefusalCode::ResidentRecordInvalid
+            );
+            assert_eq!(refusal.field.as_deref(), Some("notes"));
+            assert_eq!(
+                refusal.message,
+                "resident_record_invalid: `notes` exceeds 600 characters"
+            );
+        }
+        other => panic!("expected ResidentCheckpointRefused, got {other:?}"),
+    }
+    assert_eq!(
+        converted.to_string(),
+        "invalid input: resident_record_invalid: `notes` exceeds 600 characters"
+    );
+}

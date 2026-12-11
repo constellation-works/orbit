@@ -5,9 +5,10 @@ use super::{
     ArtifactOrigin, CandidateAbsorbed, ClaimRefusalKind, DecisionRefusalCode,
     DependencyNotDelivered, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
     HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure, RecoverableVcsConflict,
-    RemoteToolCode, SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal, SqliteContention,
-    StorageLayer, TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
-    WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
+    RemoteToolCode, ResidentCheckpointRefused, SourceRepairAuthorityRefusal,
+    SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
+    UnknownWorkspaceSelector, UpgradeAdmissionRefusal, WorkflowEvidenceUnavailable,
+    WorkspaceClaimHeld,
 };
 use crate::governance::authorization::AuthorizationDenial;
 
@@ -712,6 +713,13 @@ pub enum OrbitError {
     )]
     #[serde(untagged, serialize_with = "serialize_inspection_crew_unavailable")]
     InspectionCrewUnavailable(String),
+    /// A resident checkpoint or record failed validation or redaction safety.
+    /// Displays, reports and serializes identically to [`Self::InvalidInput`];
+    /// callers read its typed `code` and `field` directly instead of parsing
+    /// diagnostic prose.
+    #[error("invalid input: {}", .0.message)]
+    #[serde(untagged, serialize_with = "serialize_resident_checkpoint_refused")]
+    ResidentCheckpointRefused(Box<ResidentCheckpointRefused>),
 }
 
 const _: () = assert!(
@@ -742,6 +750,10 @@ impl OrbitError {
             Self::InvalidInput(message) => Self::InvalidInput(format!("{message}{suffix}")),
             Self::InspectionCrewUnavailable(message) => {
                 Self::InspectionCrewUnavailable(format!("{message}{suffix}"))
+            }
+            Self::ResidentCheckpointRefused(mut refusal) => {
+                refusal.message.push_str(suffix);
+                Self::ResidentCheckpointRefused(refusal)
             }
             Self::Execution(message) => Self::Execution(format!("{message}{suffix}")),
             Self::WorktreeMetadataUnavailable(message) => {
@@ -1146,6 +1158,13 @@ fn serialize_inspection_crew_unavailable<S: serde::Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     OrbitError::InvalidInput(inspection_crew_unavailable_message(reason)).serialize(serializer)
+}
+
+fn serialize_resident_checkpoint_refused<S: serde::Serializer>(
+    refusal: &ResidentCheckpointRefused,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    OrbitError::InvalidInput(refusal.message.clone()).serialize(serializer)
 }
 
 fn serialize_requeue_reason_required<S: serde::Serializer>(

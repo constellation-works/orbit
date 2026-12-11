@@ -111,6 +111,7 @@ from_registry=(
   "PolicyError:orbit-types"
   "ProviderModelError:orbit-types"
   "RecordError:orbit-types"
+  "ResidentCommentError:orbit-types"
   "ResourceError:orbit-types"
   "RetiredBackendError:orbit-types"
   "ReviewAdmissionError:orbit-types"

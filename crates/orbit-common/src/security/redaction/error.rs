@@ -160,6 +160,11 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
         OrbitError::InspectionCrewUnavailable(m) => {
             OrbitError::InspectionCrewUnavailable(redact(&m))
         }
+        OrbitError::ResidentCheckpointRefused(mut refusal) => {
+            refusal.field = refusal.field.map(|field| redact(&field));
+            refusal.message = redact(&refusal.message);
+            OrbitError::ResidentCheckpointRefused(refusal)
+        }
         OrbitError::UnknownWorkspaceSelector(mut unknown) => {
             unknown.selector = redact(&unknown.selector);
             if let Some(bound) = unknown.bound.as_mut() {
