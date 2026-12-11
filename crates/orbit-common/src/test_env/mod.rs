@@ -63,7 +63,9 @@ pub use process::{
 #[cfg(unix)]
 pub use process::{UnrelatedProcess, spawn_unrelated_process};
 pub use process_scrub::{SCRUBBED_MARKER_ENV, scrub_inherited_authority};
-pub use temp_dir::{bulk_write_temp_dir, canonical_temp_dir};
+pub use temp_dir::{
+    bulk_write_temp_dir, canonical_temp_dir, short_socket_temp_dir, unenclosed_temp_dir,
+};
 
 /// Clock seam for tests of callers that use fixed supervision deadlines.
 #[cfg(feature = "test-support")]

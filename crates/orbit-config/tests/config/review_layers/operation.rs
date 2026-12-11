@@ -419,7 +419,7 @@ fn invalid_review_timing_names_the_file_key_value_and_accepted_spellings() {
         .expect_err("invalid timing is refused")
         .to_string();
         for required in [
-            root.join("config.toml").display().to_string(),
+            crate::redact_home_dir(&root.join("config.toml").display().to_string()),
             "review.timing".into(),
             "invalid-timing".into(),
             "off".into(),

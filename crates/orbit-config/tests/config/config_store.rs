@@ -43,14 +43,14 @@ fn global_only_workspace_key_refusal_points_to_global_config_and_leaves_workspac
         .set_value("machine.worker_cpu_quota", "16")
         .expect_err("a global-only key must be refused in the workspace config")
         .to_string();
-    let global_path_text = global_path.to_string_lossy();
-    let workspace_path_text = workspace_path.to_string_lossy();
+    let global_path_text = redact_home_dir(&global_path.display().to_string());
+    let workspace_path_text = redact_home_dir(&workspace_path.display().to_string());
     assert!(
-        refusal.contains(global_path_text.as_ref()),
+        refusal.contains(&global_path_text),
         "the refusal must identify the config file selected by --global: {refusal}"
     );
     assert!(
-        !refusal.contains(workspace_path_text.as_ref()),
+        !refusal.contains(&workspace_path_text),
         "the refusal must not identify the workspace file as the machine config: {refusal}"
     );
     assert_eq!(

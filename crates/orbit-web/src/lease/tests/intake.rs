@@ -34,7 +34,10 @@ impl FrameLimitFixture {
     }
 
     fn start_with(limits: IntakeLimits) -> Self {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = tempfile::tempdir_in(orbit_common::test_env::short_socket_temp_dir(
+            "intake-restarted.sock",
+        ))
+        .expect("tempdir");
         std::fs::create_dir_all(tmp.path().join("global")).expect("global root");
         seed_registered_workspace(tmp.path(), "ws_frame_limit");
         Self::serve(tmp, limits, "intake.sock")
@@ -1299,7 +1302,8 @@ fn token_renews_and_releases_only_its_own_principals_leases() {
         ("ORBIT_AGENT_NAME", Some("orbit-web-test")),
         ("ORBIT_AGENT_MODEL", Some("orbit-web-test")),
     ]);
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = tempfile::tempdir_in(orbit_common::test_env::short_socket_temp_dir("intake.sock"))
+        .expect("tempdir");
     let global_root = tmp.path().join("global");
     let repo_root = tmp.path().join("repo");
     let workspace_root = repo_root.join(".orbit");
@@ -1407,7 +1411,8 @@ fn ambiguous_workspace_id_name_selector_is_refused_without_touching_either_works
         ("ORBIT_AGENT_NAME", Some("orbit-web-test")),
         ("ORBIT_AGENT_MODEL", Some("orbit-web-test")),
     ]);
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = tempfile::tempdir_in(orbit_common::test_env::short_socket_temp_dir("intake.sock"))
+        .expect("tempdir");
     let global_root = tmp.path().join("global");
     std::fs::create_dir_all(&global_root).expect("create global root");
     let first_repo = seed_registered_workspace(tmp.path(), "ws_alpha");

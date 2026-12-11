@@ -15,8 +15,9 @@ fn assert_refused(error: OrbitError, path: &Path, cause: &str) {
         panic!("expected config path admission refusal, got {error}");
     };
     assert!(message.contains(cause), "wrong admission cause: {message}");
+    let expected_path = redact_home_dir(&path.display().to_string());
     assert!(
-        message.contains(path.to_string_lossy().as_ref()),
+        message.contains(&expected_path),
         "refusal must name the selected config: {message}"
     );
 }

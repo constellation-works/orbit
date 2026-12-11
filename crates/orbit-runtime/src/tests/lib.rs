@@ -12,7 +12,8 @@ pub(crate) fn run_isolated_test(function_name: &str) -> bool {
         return false;
     }
 
-    let home = tempfile::tempdir().expect("isolated test home");
+    let home = tempfile::tempdir_in(orbit_common::test_env::unenclosed_temp_dir())
+        .expect("isolated test home");
     let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
     orbit_common::test_env::clear_inherited_authority(|name| {
         command.env_remove(name);
