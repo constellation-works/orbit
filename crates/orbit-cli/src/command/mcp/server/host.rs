@@ -917,6 +917,86 @@ impl ServerMcpHost {
 }
 
 impl ServerMcpHost {
+    /// Active local checkouts that can lend an observation runtime, skipping
+    /// any checkout whose observational open fails (for example, a pending
+    /// rebind) so healthy siblings remain readable.
+    fn open_local_aggregate_observation_runtime(
+        &self,
+        name: &str,
+        class: federated::McpToolClass,
+        mut first_open_error: Option<OrbitError>,
+    ) -> Result<(ResolvedWorkspaceSelection, Arc<Core>), OrbitError> {
+        let registry_path =
+            orbit_registry::workspace_registry::registry_path_for(&self.global_root);
+        let registry = orbit_registry::workspace_registry::load_validated_registry_from(
+            &registry_path,
+            orbit_registry::workspace_registry::WorkspaceValidationMode::InMemory,
+        )?;
+        let candidates: Vec<String> =
+            orbit_registry::workspace_registry::local_workspaces(&registry)
+                .filter(|(workspace, checkout)| {
+                    workspace.status == orbit_types::workspace::WorkspaceStatus::Active
+                        && federated::CapabilityClasses::for_checkout(workspace, checkout)
+                            .holds(class)
+                })
+                .map(|(workspace, _)| workspace.id.clone())
+                .collect();
+        for workspace_id in candidates {
+            let selected = match RegisteredRuntimeFactory::resolve_workspace_selector(
+                &self.global_root,
+                &workspace_id,
+            ) {
+                Ok(selected) => selected,
+                Err(error) => {
+                    first_open_error.get_or_insert(error);
+                    continue;
+                }
+            };
+            match self.open_observation_runtime(&selected) {
+                Ok(core) => return Ok((selected, core)),
+                Err(error) => {
+                    first_open_error.get_or_insert(error);
+                }
+            }
+        }
+        Err(first_open_error.unwrap_or_else(|| self.workspace_required(name)))
+    }
+
+    /// Resolve and observationally open the first selector in a `candidate_read`
+    /// batch that can lend a runtime, falling back to any other openable local
+    /// checkout so `orbit.attention` can read healthy siblings and report
+    /// checkout-scoped degradation for the failing ones.
+    fn open_candidate_attention_runtime(
+        &self,
+        selectors: &[String],
+        forward_warnings: &mut Vec<String>,
+    ) -> Result<(ResolvedWorkspaceSelection, Arc<Core>), OrbitError> {
+        let mut first_open_error: Option<OrbitError> = None;
+        for selector in selectors {
+            let Ok(selected) =
+                RegisteredRuntimeFactory::resolve_workspace_selector(&self.global_root, selector)
+            else {
+                continue;
+            };
+            match self.open_observation_runtime(&selected) {
+                Ok(core) => {
+                    if let Some(warning) = selected.forward_warning() {
+                        forward_warnings.push(warning);
+                    }
+                    return Ok((selected, core));
+                }
+                Err(error) => {
+                    first_open_error.get_or_insert(error);
+                }
+            }
+        }
+        self.open_local_aggregate_observation_runtime(
+            "orbit.attention",
+            federated::McpToolClass::Unclassified,
+            first_open_error,
+        )
+    }
+
     // Attention owns a list-valued scope, unlike the ordinary single-selector route.
     // Validate the original binding before opening any other workspace.
     fn call_attention_tool(
@@ -929,7 +1009,7 @@ impl ServerMcpHost {
             orbit_common::protocol::tool_input::optional_string_list_alias(&input, &["workspace"])?
                 .unwrap_or_default();
         let mut forward_warnings: Vec<String> = Vec::new();
-        let selected = if let Some(bound) = bound {
+        let (selected, core) = if let Some(bound) = bound {
             let selected =
                 RegisteredRuntimeFactory::resolve_workspace_selector(&self.global_root, &bound)?;
             if let Some(warning) = selected.forward_warning() {
@@ -959,7 +1039,8 @@ impl ServerMcpHost {
             }
             context.workspace_id = Some(selected.workspace.id.clone());
             context.workspace = Some(selected.checkout.repo_root.to_string_lossy().into_owned());
-            selected
+            let core = self.open_observation_runtime(&selected)?;
+            (selected, core)
         } else {
             context.workspace_id = None;
             context.workspace = None;
@@ -967,23 +1048,7 @@ impl ServerMcpHost {
                 && context.mcp_client_name.as_deref()
                     == Some(orbit_common::governance::attention::ATTENTION_AGGREGATOR_CLIENT);
             if candidate_read && !selectors.is_empty() {
-                if let Some(selected) = selectors.iter().find_map(|selector| {
-                    RegisteredRuntimeFactory::resolve_workspace_selector(
-                        &self.global_root,
-                        selector,
-                    )
-                    .ok()
-                }) {
-                    if let Some(warning) = selected.forward_warning() {
-                        forward_warnings.push(warning);
-                    }
-                    selected
-                } else {
-                    self.local_aggregate_selection(
-                        "orbit.attention",
-                        federated::McpToolClass::Unclassified,
-                    )?
-                }
+                self.open_candidate_attention_runtime(&selectors, &mut forward_warnings)?
             } else if let Some(selector) = selectors.first() {
                 let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
                     &self.global_root,
@@ -992,16 +1057,17 @@ impl ServerMcpHost {
                 if let Some(warning) = selected.forward_warning() {
                     forward_warnings.push(warning);
                 }
-                selected
+                let core = self.open_observation_runtime(&selected)?;
+                (selected, core)
             } else {
                 input["all"] = Value::Bool(true);
-                self.local_aggregate_selection(
+                self.open_local_aggregate_observation_runtime(
                     "orbit.attention",
                     federated::McpToolClass::Unclassified,
+                    None,
                 )?
             }
         };
-        let core = self.open_observation_runtime(&selected)?;
         context.process_machine_id = Some(self.process_machine_id.clone());
         context.process_machine_name = Some(self.process_machine_name.clone());
         let mut output = execute_core_tool(&core, "orbit.attention", input, context, None)?;

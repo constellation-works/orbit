@@ -126,6 +126,7 @@ pub struct RegisteredRuntimeStamp {
     registry: FileStamp,
     host_registry: FileStamp,
     workspace_binding: FileStamp,
+    pending_rebind: FileStamp,
     config: ConfigLayerStamp,
     /// The host plugin rows. A host `orbit plugin enable|disable` writes the
     /// plugin store, not a config file, so without this a cached runtime would
@@ -162,6 +163,9 @@ impl RegisteredRuntimeStamp {
             registry: FileStamp::read(&workspace_registry::registry_path_for(global_root)),
             host_registry: FileStamp::read(&orbit_registry::hosts::hosts_path(global_root)),
             workspace_binding: FileStamp::read(&workspace_config_path(&checkout.orbit_dir)),
+            pending_rebind: FileStamp::read(
+                &global_root.join(crate::workspace_rebind::PENDING_REBIND),
+            ),
             config: ConfigLayerStamp::read(global_root, &checkout.orbit_dir),
             host_plugins,
         }

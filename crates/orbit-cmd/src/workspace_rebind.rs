@@ -16,7 +16,7 @@ use orbit_types::workspace::{WorkspaceCheckout, git_remotes_equivalent};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-const PENDING_REBIND: &str = "workspace-rebind-pending.json";
+pub(crate) const PENDING_REBIND: &str = "workspace-rebind-pending.json";
 
 /// Options supplied by the invoking surface.
 #[derive(Clone)]

@@ -1222,6 +1222,83 @@ fn available_workspace_survives_a_stale_selector_in_the_same_batch() {
     }
 }
 
+/// When a destination refuses a batch containing a checkout with an open error
+/// (`WorkspaceError` locally or `workspace_error` remotely), splitting the batch
+/// delivers the available sibling alongside `attention_read_refused`.
+#[test]
+fn available_workspace_survives_a_checkout_workspace_error_in_the_same_batch() {
+    for remote in [false, true] {
+        for workspaces in [
+            vec!["ws_orbit".to_string(), "ws_rebind".to_string()],
+            vec!["ws_rebind".to_string(), "ws_orbit".to_string()],
+        ] {
+            let fleet = Fleet::default();
+            fleet.set(FOLLOWER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
+            let warning = item("pilot_warning", OWNER_MACHINE, "ORB-1", "fp_1");
+            fleet.set(
+                OWNER_MACHINE,
+                Behaviour::ScriptedCalls {
+                    workspaces: workspaces.clone(),
+                    handler: Arc::new(move |arguments| {
+                        let batch = arguments["workspace"].as_array().unwrap();
+                        if batch.iter().any(|ws| ws == "ws_rebind") {
+                            let msg = "an interrupted checkout rebind needs recovery";
+                            if remote {
+                                return Err(OrbitError::RemoteTool {
+                                    code: "workspace_error".into(),
+                                    message: msg.into(),
+                                    payload: json!({"code": "workspace_error", "message": msg}),
+                                });
+                            }
+                            return Err(OrbitError::WorkspaceError(msg.into()));
+                        }
+                        Ok(candidate_read(vec![warning.clone()]))
+                    }),
+                },
+            );
+            let response = attention(&mux(&fleet, Duration::from_secs(20)), json!({"all": true}));
+            let mut got = kinds(&response);
+            got.sort_unstable();
+            assert_eq!(
+                got,
+                ["host_unhealthy", "pilot_warning"],
+                "available workspace must survive workspace_error sibling for {workspaces:?} (remote={remote}): {response}"
+            );
+            let unhealthy = response["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["kind"] == "host_unhealthy")
+                .unwrap();
+            assert_eq!(
+                unhealthy["detail"]["cause"], "attention_read_refused",
+                "{response}"
+            );
+            assert!(
+                response["hosts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|host| host["reachability"] == "reachable"),
+                "workspace_error refusal must leave the destination reachable: {response}"
+            );
+            assert!(
+                response["degraded"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| {
+                        entry["code"] == "attention_read_refused"
+                            && entry["message"]
+                                .as_str()
+                                .is_some_and(|m| m.contains("ws_rebind"))
+                    }),
+                "degraded must identify the refused checkout: {response}"
+            );
+        }
+    }
+}
+
 /// Deterministic boundary fixture: one completed workspace and one stalled
 /// workspace in the first batch preserve completed items and identify
 /// incomplete coverage within the existing outer deadline.

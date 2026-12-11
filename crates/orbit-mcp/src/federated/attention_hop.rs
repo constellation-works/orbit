@@ -554,10 +554,15 @@ fn failure_cause(error: &OrbitError) -> &'static str {
         OrbitError::ToolNotOnThisHost(_) => TOOL_MISSING,
         OrbitError::InvalidInput(_)
         | OrbitError::UnknownWorkspaceSelector(_)
+        | OrbitError::WorkspaceError(_)
         | OrbitError::RemoteTool {
             code: RemoteToolCode::InvalidInput,
             ..
         } => READ_REFUSED,
+        OrbitError::RemoteTool {
+            code: RemoteToolCode::Other(code),
+            ..
+        } if code == "workspace_error" => READ_REFUSED,
         _ => UNREACHABLE,
     }
 }
