@@ -7,7 +7,7 @@ question: "how do I configure validation commands, build output, incremental bui
 
 # Workflow validation
 
-Configure validation by setting `workflow.required_validation_commands`, `workflow.post_sync_check_commands`, `workflow.unlocked_path_validation_commands`, and `[workflow.validation_env]` (`path` and `build_output_env`) in workspace configuration; incremental compilation (`CARGO_INCREMENTAL=0`) is applied automatically when `build_output_env` is configured.
+Configure validation by setting `workflow.required_validation_commands`, `workflow.post_sync_check_commands`, `workflow.unlocked_path_validation_commands`, and `[workflow.validation_env]` (`path` and `build_output_env`) in workspace configuration; when `build_output_env` is configured, Orbit disables Cargo incremental compilation (`CARGO_INCREMENTAL=0`) for host validation that binds managed output, and without a binding it leaves the variable unset.
 
 Required validation runs configured commands on the candidate, the proposed tree for delivery. A pipeline is the sequence of steps that delivers it; a drain admits and runs tasks. When validation fails, flakes, or hits a hold, see [Validation holds and failure handling](30-validation-holds.md).
 
