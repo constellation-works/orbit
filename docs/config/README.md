@@ -53,9 +53,10 @@ Pick the subject, then open its page. Every page in this folder is listed once.
 | Crews and providers | [Pull-request repair](27-pr-repair.md) | How to configure automatic and manual pull-request repair on drains and from the dashboard |
 | Crews and providers | [Crew recovery details](28-crew-recovery-details.md) | Exactly what Orbit does in crew-recovery edge cases, for someone changing Orbit or debugging one |
 | Crews and providers | [Providers and executors](08-providers.md) | Provider names and how they resolve, provider CLI notes, and executor probes and inputs |
-| Running agents safely | [Sandbox configuration](09-sandbox.md) | What the worker sandboxes allow, and the weekly host-health check |
+| Running agents safely | [Sandbox configuration](09-sandbox.md) | What the worker sandboxes allow: shared Cargo caches and macOS pseudo-ttys |
 | Running agents safely | [Execution configuration](10-execution.md) | `[execution]`: the agent subprocess, its environment and provider credentials |
 | Upkeep and extras | [Operational settings and limits](13-operations.md) | Housekeeping, failing-job warnings, fixed limits, the security sweep and resident consensus |
+| Upkeep and extras | [Host-health configuration](29-host-health.md) | The weekly `host-health` auto-task: schedule, collection, service discovery, findings and artifacts |
 | Upkeep and extras | [Experiments, workspace seeding, and plugins](14-extensions.md) | Experiments, workspace seeding and plugins |
 | Errors | [Validation and errors](15-validation.md) | Config load errors, deprecated keys and how to fix each |
 
