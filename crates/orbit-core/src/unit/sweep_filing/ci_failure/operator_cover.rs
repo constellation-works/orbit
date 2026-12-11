@@ -144,7 +144,9 @@ impl<'a> OperatorCovers<'a> {
                 if matches!(task.status, TaskStatus::Archived | TaskStatus::Rejected)
                     && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
                 {
-                    let task = lookup.get_task(&task.id)?;
+                    // Judge identity on the listed read: an unrelated archive's
+                    // unreadable payload must not fail the batch first.
+                    let task = lookup.get_listed_task(&task.id)?;
                     if identities.for_task(&task)?.is_some_and(|record| {
                         record.identity.open_compiler_set.as_ref() == Some(&identity)
                     }) {

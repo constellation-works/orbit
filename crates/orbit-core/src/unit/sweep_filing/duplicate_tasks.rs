@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::app::task;
+use crate::runtime::stored::task_access::ListedRow;
 
 const MAX_EVIDENCE_FIELDS: usize = 6;
 
@@ -73,7 +74,15 @@ pub(crate) trait DuplicateTaskLookup {
         self.list_tasks()
     }
 
+    /// The canonical task, every artifact payload verified. Use it for any
+    /// decision that reads a payload.
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError>;
+
+    /// The task as its listed row reads it: envelope, bodies, history,
+    /// comments and manifest validated, artifact payloads not hashed. For a
+    /// scan that judges identity and history before it may need a payload,
+    /// so an unrelated task's unreadable payload cannot fail the batch.
+    fn get_listed_task(&self, task_id: &str) -> Result<Task, OrbitError>;
 
     fn get_task_comments(&self, task_id: &str) -> Result<Rc<[TaskComment]>, OrbitError>;
 
@@ -109,6 +118,19 @@ impl DuplicateTaskLookup for crate::OrbitRuntime {
         task::get_task(self.stored(), task_id)
     }
 
+    fn get_listed_task(&self, task_id: &str) -> Result<Task, OrbitError> {
+        match task::listed_task_row(self.stored(), task_id)? {
+            ListedRow::Row(row) => Ok(row.task),
+            ListedRow::Absent => Err(OrbitError::not_found(
+                NotFoundKind::Task,
+                task_id.to_string(),
+            )),
+            // Older claimed owners that do not serve `listed_task` fall back
+            // to the canonical task projection.
+            ListedRow::Unserved(_) => task::get_task(self.stored(), task_id),
+        }
+    }
+
     fn get_task_comments(&self, task_id: &str) -> Result<Rc<[TaskComment]>, OrbitError> {
         task::get_task_comments(self.stored(), task_id).map(Rc::from)
     }
@@ -139,6 +161,7 @@ pub(crate) struct SnapshotDuplicateLookup<'a, L: ?Sized> {
     searchable: RefCell<BTreeMap<String, Rc<str>>>,
     by_id: RefCell<BTreeMap<String, Task>>,
     by_tags: RefCell<BTreeMap<Vec<String>, Rc<[Task]>>>,
+    listed: RefCell<BTreeMap<String, Task>>,
     listed_by_id: OnceCell<BTreeMap<String, Task>>,
 }
 
@@ -153,8 +176,21 @@ impl<'a, L: DuplicateTaskLookup + ?Sized> SnapshotDuplicateLookup<'a, L> {
             searchable: RefCell::new(BTreeMap::new()),
             by_id: RefCell::new(BTreeMap::new()),
             by_tags: RefCell::new(BTreeMap::new()),
+            listed: RefCell::new(BTreeMap::new()),
             listed_by_id: OnceCell::new(),
         }
+    }
+
+    /// A task from the hydrated listing, which already read every bundle.
+    fn hydrated_task(&self, task_id: &str) -> Option<Task> {
+        let tasks = self.tasks.get()?;
+        let listed = self.listed_by_id.get_or_init(|| {
+            tasks
+                .iter()
+                .map(|task| (task.id.clone(), task.clone()))
+                .collect()
+        });
+        listed.get(task_id).cloned()
     }
 }
 
@@ -211,19 +247,29 @@ impl<L: DuplicateTaskLookup + ?Sized> DuplicateTaskLookup for SnapshotDuplicateL
         }
         // A hydrated listing already read every bundle, so a keyed read
         // would only repeat it.
-        if let Some(tasks) = self.tasks.get() {
-            let listed = self.listed_by_id.get_or_init(|| {
-                tasks
-                    .iter()
-                    .map(|task| (task.id.clone(), task.clone()))
-                    .collect()
-            });
-            if let Some(task) = listed.get(task_id) {
-                return Ok(task.clone());
-            }
+        if let Some(task) = self.hydrated_task(task_id) {
+            return Ok(task);
         }
         let task = self.inner.get_task(task_id)?;
         self.by_id
+            .borrow_mut()
+            .insert(task_id.to_string(), task.clone());
+        Ok(task)
+    }
+
+    fn get_listed_task(&self, task_id: &str) -> Result<Task, OrbitError> {
+        // A canonical read already validated everything a listed read does.
+        if let Some(task) = self.by_id.borrow().get(task_id) {
+            return Ok(task.clone());
+        }
+        if let Some(task) = self.hydrated_task(task_id) {
+            return Ok(task);
+        }
+        if let Some(task) = self.listed.borrow().get(task_id) {
+            return Ok(task.clone());
+        }
+        let task = self.inner.get_listed_task(task_id)?;
+        self.listed
             .borrow_mut()
             .insert(task_id.to_string(), task.clone());
         Ok(task)
