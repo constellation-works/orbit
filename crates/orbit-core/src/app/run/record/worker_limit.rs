@@ -331,7 +331,7 @@ fn apply_drain_worker_limit(
 /// The drain a resize without an explicit run ID targets: the one auto or
 /// pull drain pending or running in this workspace. None running, or more
 /// than one, is refused rather than guessed, so the caller names the run.
-pub fn active_drain_run_id(rt: &Stored) -> Result<String, OrbitError> {
+pub(crate) fn active_drain_run_id(rt: &Stored) -> Result<String, OrbitError> {
     let mut active = Vec::new();
     for job_id in DRAIN_JOBS.iter().copied() {
         active.extend(

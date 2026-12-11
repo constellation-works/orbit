@@ -59,7 +59,7 @@ pub fn show_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<JobRun, OrbitErro
 /// Show a run after stale-run reconciliation without settling its drain
 /// leaves. Read projections that separately display live child outcomes
 /// can use this to keep the parent's dispatch checkpoint unchanged.
-pub fn show_job_run_without_drain_leaf_settlement(
+pub(crate) fn show_job_run_without_drain_leaf_settlement(
     rt: &OrbitRuntime,
     run_id: &str,
 ) -> Result<JobRun, OrbitError> {
@@ -71,8 +71,8 @@ pub fn show_job_run_without_drain_leaf_settlement(
     })
 }
 
-/// The provider/model evidence each of a run's activities recorded, for
-/// [`super::job_run_to_json_with_activity_provenance`].
+/// The provider/model evidence each of a run's activities recorded for run
+/// JSON projections.
 ///
 /// Evidence is one row per completed invocation: its agent/model is the
 /// provider-reported identity stored at completion (which wins when the
@@ -130,8 +130,8 @@ pub fn list_job_runs_observed(
     list_job_runs_filtered_backend(rt.stored(), &job_run_query(params))
 }
 
-/// [`count_job_runs`] without its stale-run reconciliation, for the
-/// same no-mutation readers as [`list_job_runs_observed`].
+/// Count matching runs without stale-run reconciliation, for the same
+/// no-mutation readers as [`list_job_runs_observed`].
 pub fn count_job_runs_observed(rt: &Stored, params: JobRunListParams) -> Result<u64, OrbitError> {
     rt.stores()
         .jobs()
@@ -186,7 +186,10 @@ pub(super) fn list_job_runs_filtered_backend(
 
 /// How many runs match `params`, without hydrating any of them. `limit`
 /// is ignored: a count is a count.
-pub fn count_job_runs(rt: &OrbitRuntime, params: JobRunListParams) -> Result<u64, OrbitError> {
+pub(crate) fn count_job_runs(
+    rt: &OrbitRuntime,
+    params: JobRunListParams,
+) -> Result<u64, OrbitError> {
     super::reconcile::reconcile_stale_job_runs(rt, params.job_id.as_deref())?;
     rt.stores()
         .jobs()
@@ -195,7 +198,7 @@ pub fn count_job_runs(rt: &OrbitRuntime, params: JobRunListParams) -> Result<u64
 
 /// Recorded wall-clock durations of every run matching `params`, for
 /// percentile baselines. `limit` is ignored.
-pub fn list_job_run_durations(
+pub(crate) fn list_job_run_durations(
     rt: &OrbitRuntime,
     params: JobRunListParams,
 ) -> Result<Vec<u64>, OrbitError> {

@@ -80,7 +80,7 @@ pub fn cancel_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<JobRunCancelRes
     cancel_job_run_with_context(rt, run_id, "system", "runtime")
 }
 
-pub fn cancel_job_run_with_context(
+pub(crate) fn cancel_job_run_with_context(
     rt: &OrbitRuntime,
     run_id: &str,
     actor: &str,

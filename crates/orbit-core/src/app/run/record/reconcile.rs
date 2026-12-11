@@ -112,7 +112,7 @@ pub(crate) fn reconcile_stale_job_runs_on_open(rt: &OrbitRuntime) {
 /// recorded owner process is conclusively gone, without mutating any
 /// state. The mutating counterpart is `reconcile_stale_job_runs`.
 /// `pub` for the workspace doctor in `orbit-cmd` [ORB-10016].
-pub fn list_orphaned_running_job_runs(rt: &Stored) -> Result<Vec<JobRun>, OrbitError> {
+pub(crate) fn list_orphaned_running_job_runs(rt: &Stored) -> Result<Vec<JobRun>, OrbitError> {
     Ok(rt
         .stores()
         .jobs()
@@ -126,7 +126,7 @@ pub fn list_orphaned_running_job_runs(rt: &Stored) -> Result<Vec<JobRun>, OrbitE
 /// [ORB-10070] Read-only orphan probe for `orbit doctor`: `pending` runs
 /// with no live worker (claimed owner conclusively gone, or never claimed
 /// past the grace window), without mutating any state.
-pub fn list_orphaned_pending_job_runs(rt: &Stored) -> Result<Vec<JobRun>, OrbitError> {
+pub(crate) fn list_orphaned_pending_job_runs(rt: &Stored) -> Result<Vec<JobRun>, OrbitError> {
     Ok(rt
         .stores()
         .jobs()
@@ -152,7 +152,9 @@ fn orphaned_job_run_ids(rt: &Stored) -> Result<BTreeSet<String>, OrbitError> {
 
 /// Read-only stale-reservation classification used by `orbit doctor`:
 /// the kernel's classifier, given the runs the orphan probes report.
-pub fn list_stale_task_reservations(rt: &Stored) -> Result<Vec<StaleTaskReservation>, OrbitError> {
+pub(crate) fn list_stale_task_reservations(
+    rt: &Stored,
+) -> Result<Vec<StaleTaskReservation>, OrbitError> {
     let reservations = rt.inspect_active_reservations()?;
     let orphaned_run_ids = orphaned_job_run_ids(rt)?;
     rt.list_stale_task_reservations_among(reservations, orphaned_run_ids)
@@ -229,7 +231,7 @@ pub fn reconcile_stale_owned_reservations_for_files(
 
 /// Grant a lock request the kernel prepared, after releasing the stale
 /// owners on the surface it is about to judge.
-pub fn grant_after_stale_owner_reconcile<T>(
+pub(crate) fn grant_after_stale_owner_reconcile<T>(
     rt: &OrbitRuntime,
     prepared: PreparedGrant<'_, T>,
 ) -> Result<T, OrbitError> {
@@ -284,7 +286,7 @@ pub fn expand_lease(
 }
 
 /// Expand a lease under a lease token's grant.
-pub fn expand_lease_with_token(
+pub(crate) fn expand_lease_with_token(
     rt: &OrbitRuntime,
     input: Value,
     grant: &LeaseTokenGrant,

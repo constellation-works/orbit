@@ -15,10 +15,10 @@ use crate::runtime::audit::run_logs::bounded_redacted_text;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Byte cap on a bounded read's agent answer.
-pub const BOUNDED_RUN_ANSWER_MAX_BYTES: usize = 4096;
+const BOUNDED_RUN_ANSWER_MAX_BYTES: usize = 4096;
 
 /// Step cap on a bounded read's displayed steps.
-pub const BOUNDED_RUN_STEP_LIMIT: usize = 50;
+const BOUNDED_RUN_STEP_LIMIT: usize = 50;
 
 /// Durable provider/model evidence for one completed agent invocation.
 ///
@@ -135,7 +135,7 @@ pub struct JobRunProjectionEvidence<'a> {
 /// and their retry sources'. An empty page reads nothing. A failed read
 /// is returned, so each surface keeps its own policy for a listing
 /// without states.
-pub fn read_job_run_list_states(
+pub(crate) fn read_job_run_list_states(
     rt: &Stored,
     runs: &[JobRun],
 ) -> Result<JobRunListStates, OrbitError> {
@@ -380,7 +380,7 @@ pub fn job_run_to_json(run: &JobRun, state: Option<&PipelineState>) -> Value {
 /// because that would turn a requested route into a false claim about token
 /// usage. A deterministic workflow wrapper has no activity evidence of its
 /// own.
-pub fn job_run_to_json_with_activity_provenance(
+fn job_run_to_json_with_activity_provenance(
     run: &JobRun,
     state: Option<&PipelineState>,
     evidence: &[ActivityInvocationEvidence],
@@ -538,7 +538,7 @@ pub fn project_job_run(
 /// Drop the raw answer duplicates a full tool-show run carries: the parsed
 /// answer already holds the useful fields, while `final_message` repeats
 /// the provider envelope and `preview` its head. Durable blob refs stay.
-pub fn trim_full_show_agent_invocation_answer(value: &mut Value) {
+pub(crate) fn trim_full_show_agent_invocation_answer(value: &mut Value) {
     if let Some(invocation) = value["agent_invocation"].as_object_mut()
         && invocation.get("answer").is_some_and(Value::is_object)
     {
@@ -552,7 +552,7 @@ pub fn trim_full_show_agent_invocation_answer(value: &mut Value) {
 
 /// What a run is doing right now: active step and provider processes.
 /// Shared by the full tool show and the bounded read [ORB-11752].
-pub fn run_execution_progress_to_json(progress: &RunExecutionProgress) -> Value {
+pub(crate) fn run_execution_progress_to_json(progress: &RunExecutionProgress) -> Value {
     json!({
         "state": progress.state,
         "complete": progress.complete,
@@ -578,7 +578,7 @@ pub fn run_execution_progress_to_json(progress: &RunExecutionProgress) -> Value 
 /// steps, `steps_source`, `steps_total` (null when the trail is
 /// incomplete) and `steps_truncated`. Provider responses and original
 /// inputs stay absent; error messages are bounded and redacted.
-pub fn add_bounded_display_steps_to_json(
+pub(crate) fn add_bounded_display_steps_to_json(
     value: &mut Value,
     steps: &RunDisplaySteps,
     state: Option<&PipelineState>,
@@ -620,7 +620,7 @@ pub fn add_bounded_display_steps_to_json(
 /// summary first, then whole fields that still fit; dropped fields are
 /// named and `answer_retrieval` (built by the caller from its own routing
 /// input) points at the full read. Persisted/full-view answers stay intact.
-pub fn bound_bounded_agent_invocation_answer(
+pub(crate) fn bound_bounded_agent_invocation_answer(
     invocation: &mut Value,
     answer_retrieval: Value,
 ) -> Result<(), OrbitError> {
