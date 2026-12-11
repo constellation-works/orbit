@@ -10,7 +10,7 @@ use crate::app::run::JobDrainPort;
 use crate::app::run::{DrainClaimedLeaf, PullCrewWindow, PullLeafClaim, RefusedPullSettlement};
 
 /// Whether the run has a registered runtime capable of reading live evidence.
-pub enum RunPullDrainSource<'a> {
+pub(crate) enum RunPullDrainSource<'a> {
     Registered(&'a OrbitRuntime),
     /// Stored runs retain their checkpoint breaker, but have no live sections.
     Recorded,
@@ -54,7 +54,7 @@ impl RunPullDrainEvidence {
 /// The checkpoint is supplied by the caller so the breaker agrees with the
 /// rest of that response. Recorded-only reads never consult a different
 /// workspace's live admissions or capacity.
-pub fn read_run_pull_drain_evidence(
+pub(crate) fn read_run_pull_drain_evidence(
     source: RunPullDrainSource<'_>,
     run_id: &str,
     state: Option<&PipelineState>,

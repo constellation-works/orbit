@@ -175,7 +175,7 @@ impl RunDisplayStep {
     }
 
     /// A step's recorded launches, including retries, beside its normal output.
-    pub fn to_json_with_agent_execution(
+    pub(crate) fn to_json_with_agent_execution(
         &self,
         state: Option<&PipelineState>,
         evidence: &[super::ActivityInvocationEvidence],
@@ -224,7 +224,7 @@ impl RunDisplayStep {
     }
 
     /// Render step metadata together with its bounded command result.
-    pub fn to_json_with_command_output(&self, state: Option<&PipelineState>) -> Value {
+    fn to_json_with_command_output(&self, state: Option<&PipelineState>) -> Value {
         let mut value = self.to_json();
         let output = self.command_output_summary(state);
         if self.exit_code.is_none()

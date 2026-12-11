@@ -32,7 +32,7 @@ const LATEST_ERROR_CHARS: usize = 200;
 /// failing.
 ///
 /// The former `jobs.failure_streak_warn` default, fixed when the key was removed [ORB-22808].
-pub const JOB_FAILURE_STREAK_WARN: u32 = 5;
+pub(crate) const JOB_FAILURE_STREAK_WARN: u32 = 5;
 
 /// What the inspected error signatures of a streak show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -143,7 +143,7 @@ pub fn finalize_job_run_with_reservation_cleanup_and_diagnostic(
 /// pending-only cancel: the same release, coupled-task and settlement
 /// steps [`finalize_job_run_with_reservation_cleanup`] runs after a
 /// `Finalized` outcome.
-pub fn cleanup_after_job_run_finalized(
+pub(crate) fn cleanup_after_job_run_finalized(
     rt: &OrbitRuntime,
     run_id: &str,
     state: JobRunState,

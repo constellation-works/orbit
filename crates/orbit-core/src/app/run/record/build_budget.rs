@@ -14,7 +14,7 @@ const ADMISSION_WRAPPER: &str = "scripts/build-budget.py";
 /// Compare each running drain's effective worker ceiling with host build
 /// slots, for a checkout that ships the admission wrapper. This observation
 /// never reconciles, resizes, or reserves work.
-pub fn build_budget_capacity_warnings(rt: &Host) -> Result<Vec<Value>, OrbitError> {
+pub(crate) fn build_budget_capacity_warnings(rt: &Host) -> Result<Vec<Value>, OrbitError> {
     // Read settings before the participation check, so an invalid setting
     // is still reported as an advisory error in every checkout.
     let budget = BuildBudgetCapacity::read(&orbit_common::Env::capture())?;

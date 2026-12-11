@@ -137,7 +137,7 @@ pub(crate) fn record_hand_drain_intent(
 /// `off`, `on` or `paused`; `by`, `source`, `at` and `reason` say who set it,
 /// from which surface, when and why (absent while `off`).
 #[must_use]
-pub fn drain_intent_json(record: Option<&DrainIntentRecord>) -> Value {
+pub(crate) fn drain_intent_json(record: Option<&DrainIntentRecord>) -> Value {
     match record {
         None => json!({ "intent": "off" }),
         Some(record) => json!({

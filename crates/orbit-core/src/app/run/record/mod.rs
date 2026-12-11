@@ -68,8 +68,8 @@ mod worker_scope;
 #[cfg(unix)]
 pub(crate) use action::{CANCELLATION_WORKER_EXIT_AUDIT, active_cancellation_request};
 pub use action::{
-    archive_job_run, cancel_job_run, cancel_job_run_with_context, cancel_job_run_with_reason,
-    delete_job_run, read_run_state, read_run_states, read_run_states_exact, write_run_state,
+    archive_job_run, cancel_job_run, cancel_job_run_with_reason, delete_job_run, read_run_state,
+    read_run_states, read_run_states_exact, write_run_state,
 };
 pub(crate) use action::{read_run_state_json, read_run_state_jsons};
 pub(crate) use admissions_stop::drain_admissions_stopped;
@@ -84,7 +84,7 @@ pub(crate) use audit_record::{
     PipelineAuditRow, SupervisedRuns, diagnostic_step, pipeline_audit, record_pipeline_audit,
     record_pipeline_diagnostic_step, record_workspace_pipeline_audit,
 };
-pub use build_budget::build_budget_capacity_warnings;
+pub(crate) use build_budget::build_budget_capacity_warnings;
 pub(crate) use child_timeout::{cancel_timed_out_child, kept_candidate, kept_clause};
 pub use conflict::{
     finalize_job_run_with_reservation_cleanup,
@@ -103,36 +103,40 @@ pub use delivery::{observe_run_delivery, observe_task_delivery};
 pub use display_steps::{RunDisplayStep, RunDisplaySteps, RunStepSource, run_display_steps};
 pub(crate) use drain_cancel::complete_graceful_drain_cancel;
 pub use drain_cancel::{cancel_job_run_with_options, cancel_job_run_with_options_and_policy};
-pub use failure_streak::{
-    JOB_FAILURE_STREAK_WARN, JobFailureStreak, StreakErrorAgreement, job_failure_streaks,
-};
+pub(crate) use failure_streak::JOB_FAILURE_STREAK_WARN;
+pub use failure_streak::{JobFailureStreak, StreakErrorAgreement, job_failure_streaks};
 pub(crate) use owner::{
     RunOwnerLiveness, run_owner_liveness, running_run_has_verified_owner,
     running_run_owner_is_stale,
 };
 pub use projection::{
-    ActivityInvocationEvidence, BOUNDED_RUN_ANSWER_MAX_BYTES, BOUNDED_RUN_STEP_LIMIT,
-    JobRunListStates, JobRunProjectionEvidence, JobRunProjectionProfile,
+    ActivityInvocationEvidence, JobRunListStates, JobRunProjectionEvidence,
+    JobRunProjectionProfile, display_steps_with_agent_execution_to_json, job_run_task_ids,
+    job_run_to_json, project_job_run, run_error_step,
+};
+pub(crate) use projection::{
     add_bounded_display_steps_to_json, bound_bounded_agent_invocation_answer,
-    display_steps_with_agent_execution_to_json, job_run_task_ids, job_run_to_json,
-    job_run_to_json_with_activity_provenance, project_job_run, read_job_run_list_states,
-    run_error_step, run_execution_progress_to_json, trim_full_show_agent_invocation_answer,
+    read_job_run_list_states, run_execution_progress_to_json,
+    trim_full_show_agent_invocation_answer,
 };
-pub use pull_drain_detail::{
-    RunPullDrainEvidence, RunPullDrainSource, RunPullDrainWarning, read_run_pull_drain_evidence,
-};
+pub use pull_drain_detail::{RunPullDrainEvidence, RunPullDrainWarning};
+pub(crate) use pull_drain_detail::{RunPullDrainSource, read_run_pull_drain_evidence};
 pub use query::{
-    activity_invocation_evidence, count_job_runs, count_job_runs_observed, get_job_runs_by_id,
-    job_history, list_job_run_durations, list_job_runs, list_job_runs_observed, show_job_run,
-    show_job_run_observed, show_job_run_without_drain_leaf_settlement,
+    activity_invocation_evidence, count_job_runs_observed, get_job_runs_by_id, job_history,
+    list_job_runs, list_job_runs_observed, show_job_run, show_job_run_observed,
+};
+pub(crate) use query::{
+    count_job_runs, list_job_run_durations, show_job_run_without_drain_leaf_settlement,
 };
 pub(crate) use query::{get_job_run_backend, get_job_run_state_backend, job_run_query};
 pub use queued_cancel::cancel_queued_job_run;
 pub use reconcile::{
-    expand_lease, expand_lease_with_token, grant_after_stale_owner_reconcile,
-    list_orphaned_pending_job_runs, list_orphaned_running_job_runs, list_stale_task_reservations,
-    reconcile_stale_owned_reservations_for_files, release_stale_task_reservations, request_lease,
-    request_lease_with_token, reserve_task_locks,
+    expand_lease, reconcile_stale_owned_reservations_for_files, release_stale_task_reservations,
+    request_lease, request_lease_with_token, reserve_task_locks,
+};
+pub(crate) use reconcile::{
+    expand_lease_with_token, grant_after_stale_owner_reconcile, list_orphaned_pending_job_runs,
+    list_orphaned_running_job_runs, list_stale_task_reservations,
 };
 pub(crate) use reconcile::{
     provider_evidence_allows_orphan_finalization, reconcile_stale_job_run,
@@ -142,10 +146,10 @@ pub use recorded::{
     JobRunHolder, RecordedJobRun, job_run_holder, job_run_recording_workspaces, recorded_job_run,
 };
 pub(crate) use rescue_candidate::keep_rescue_candidate;
-pub use root_cause::{
-    RunFailureCause, RunFailureContext, RunFailureContextProfile, RunFailureContextWarning,
-    RunFailureEvidence, RunFailureRead, RunIncident, fold_run_incidents, run_failure_cause,
-    run_failure_context, run_root_cause, run_upgrade_paused,
+pub use root_cause::{RunFailureCause, RunIncident, fold_run_incidents, run_upgrade_paused};
+pub(crate) use root_cause::{
+    RunFailureContextProfile, RunFailureContextWarning, RunFailureEvidence, RunFailureRead,
+    run_failure_cause, run_failure_context, run_root_cause,
 };
 pub(crate) use root_cause::{record_run_root_cause, run_outcome_reason};
 pub use standing_drain::workspace_drain_intent;
@@ -174,9 +178,10 @@ pub(crate) use worker_exit::{
 pub(crate) use worker_exit::{
     SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path,
 };
+pub(crate) use worker_limit::active_drain_run_id;
 pub use worker_limit::{
     DrainWorkerLimitChange, DrainWorkerLimitChangeProfile, DrainWorkerLimitOutcome,
-    DrainWorkerLimitRequest, active_drain_run_id, set_drain_worker_limit,
+    DrainWorkerLimitRequest, set_drain_worker_limit,
 };
 pub(crate) use worker_scope::{
     SCOPE_UNIT_PREFIX, SCOPE_UNIT_SUFFIX, WorkerScopeCgroup, event_count, stat_value,
