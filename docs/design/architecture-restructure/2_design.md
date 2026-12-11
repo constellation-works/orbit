@@ -2,7 +2,7 @@
 title: Architecture Restructure — Design
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-09
+updated_date: 2026-12-11
 last_validated: 2026-12-04
 status: Accepted
 feature: architecture-restructure
@@ -185,7 +185,7 @@ pub(crate) fn run<A: App>(core: &Core, command: A::Command) -> Result<A::Outcome
 - **Two session hooks on `App`, not one.** The auto-task, resident, routine, review, config and plugin rows record what the admitted write did (a refusal's code, a write that owes no row), so `dashboard_row` reads the result. The task app's `session_audit` writes a different row (`task.mutation`).
 - **`dashboard_authorize` is still exported.** Some dashboard handlers call it before they open a workspace or read a body, so a refused caller gets the same refusal as before [ORB-28415]. The chokepoint still authorizes the command they then send.
 - **The session is one flag for the server.** `orbit-web` sets it when it starts, so a request's `Core` costs what `WsCore::over` cost before: one clone of the cached runtime handle.
-- **Outside this chokepoint.** Host, browser-kit and update commands open no workspace and do not reach an `exec`; the dashboard's host routes keep their session check in `orbit-web` (`api/host.rs`).
+- **Outside this chokepoint.** Host, browser-kit and update commands open no workspace and do not reach an `exec`. The host app owns the dashboard's host-edit session authorization and denial auditing. `host::admit_dashboard_edit` authorizes the session against `host.edit` before the request body is read, and `host::dashboard_edit` authorizes the edit it runs and writes its `dashboard.operations` row, denied or not, through `GlobalDashboardAudit`. Both call `authorize_session` (`app/exec/admit.rs`), the decision `exec` makes for a session. `orbit-web`'s `api/host.rs` calls them in request order (root check, admission, then the body where there is one) and maps their results to HTTP. Its list's `host_edit` verdict reads the same shared decision, `dashboard_authorize`.
 
 ### The remote command gets its own app
 
