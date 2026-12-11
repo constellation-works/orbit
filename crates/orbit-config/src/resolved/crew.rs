@@ -177,16 +177,34 @@ pub(crate) fn crews_from_raw(
     config_path: &Path,
     crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
 ) -> Result<(BTreeMap<String, Crew>, Vec<IgnoredCrewProperty>), OrbitError> {
+    crews_from_raw_filtered(raw, config_path, crew_field_path, None)
+}
+
+/// Like [`crews_from_raw`], but when `selected` is `Some`, only constructs and
+/// validates agent crews whose trimmed table name is in `selected`, while still
+/// counting all agent vs. human crew tables so human-only `[crews]` tables keep
+/// the built-in defaults.
+pub(crate) fn crews_from_raw_filtered(
+    raw: Option<&BTreeMap<String, RawCrewEntry>>,
+    config_path: &Path,
+    crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
+    selected: Option<&BTreeSet<&str>>,
+) -> Result<(BTreeMap<String, Crew>, Vec<IgnoredCrewProperty>), OrbitError> {
     let Some(raw_crews) = raw else {
         return Ok((builtin_default_crews(), Vec::new()));
     };
     let mut crews = BTreeMap::new();
     let mut ignored = Vec::new();
     let mut human_tables = 0;
+    let mut agent_tables = 0;
     for (name, entry) in raw_crews {
         let trimmed = admitted_crew_table_name(name, config_path)?;
         if crew_table_is_human(trimmed, entry)? {
             human_tables += 1;
+            continue;
+        }
+        agent_tables += 1;
+        if selected.is_some_and(|names| !names.contains(trimmed)) {
             continue;
         }
         let crew = Crew {
@@ -207,7 +225,7 @@ pub(crate) fn crews_from_raw(
     // Human crews are not agent crews. A `[crews]` table that declares only
     // human crews keeps the built-in agent crews, as an absent table does, so
     // `orbit init` seeding the operator's crew never empties the registry.
-    if crews.is_empty() && human_tables > 0 {
+    if agent_tables == 0 && human_tables > 0 {
         return Ok((builtin_default_crews(), ignored));
     }
     Ok((crews, ignored))
