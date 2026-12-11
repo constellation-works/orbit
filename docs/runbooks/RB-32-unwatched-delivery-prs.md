@@ -33,7 +33,7 @@ A delivery leaf is the run (`task_pr_pipeline`) that opens a task's pull request
 
 If the leaf's worker dies after `pr_open` (the step that opens the pull request) and the task is already in `review`, nothing is watching the pull request. Orphan reconciliation, the sweep that finds runs whose worker has gone, then ends the run as `interrupted`. If the host manager sent the terminating signal, it ends the run as `held` with `operator_stopped` instead. A held run is stopped but not failed. The task waits in `review`.
 
-A leaf that dies before it moves its task to `review` leaves the task `blocked`, with a `workflow_run_interrupted` history entry. The blocked-task backstop, the [final recovery pool](../config/07-crew-recovery.md#final-recovery-pool), decides that case. It is not the owner drain (`orbit run auto`, the loop that admits queued work).
+A leaf that dies before it moves its task to `review` leaves the task `blocked`, with a `workflow_run_interrupted` history entry. The blocked-task backstop, the [final recovery pool](../config/26-final-recovery.md#final-recovery-pool), decides that case. It is not the owner drain (`orbit run auto`, the loop that admits queued work).
 
 ### Check why the drain left a leaf alone
 

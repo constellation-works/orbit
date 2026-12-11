@@ -34,8 +34,8 @@ baseline_red_repair = ["opus"]
 |---|---|---|---|
 | Task pilot | `workflow.purpose_crews.task_pilot` | `task_pilot_pipeline`'s pilot activities | `workflow.low_complexity_crews` |
 | Failure recovery | `workflow.purpose_crews.failure_recovery` | Step-failure and PR conflict recovery | `workflow.medium_complexity_crews` |
-| Final recovery | `workflow.purpose_crews.final_recovery` | The [final-recovery](07-crew-recovery.md#final-recovery-pool) activity | Its own default. There is no other route |
-| PR auto-fix | `workflow.purpose_crews.auto_fix` | [`--auto-fix`](07-crew-recovery.md#pr-auto-fix-repairs) repairs | `workflow.low_complexity_crews` |
+| Final recovery | `workflow.purpose_crews.final_recovery` | The [final-recovery](26-final-recovery.md#final-recovery-pool) activity | Its own default. There is no other route |
+| PR auto-fix | `workflow.purpose_crews.auto_fix` | [`--auto-fix`](27-pr-repair.md#pr-auto-fix-repairs) repairs | `workflow.low_complexity_crews` |
 | Automatic review | `workflow.purpose_crews.review` | [Automatic review](11-review.md#review-and-operation--automatic-review): after-landing review tasks, and the reviewer before landing while the next row is unset | The review's existing rules |
 | Pre-landing review | `workflow.purpose_crews.pre_landing_review` | Before-PR and before-landing review | `workflow.purpose_crews.review` |
 | Red-base repair | `workflow.purpose_crews.baseline_red_repair` | Tasks the red-base re-check files (`baseline-red-repair` tag) | The task's matching [type pool](06-crews.md#pools-for-a-kind-of-task), when it has one, then its complexity pool, then `default_crew` |
@@ -122,7 +122,7 @@ while its purpose pool is unset.
 | Shipped auto-task templates, such as code review, QA sweeps and doc duties | The template's `complexity` | The minted task carries no crew, so it draws like any crew-less task |
 | Task pilot (`task_pilot_pipeline`) | `low` | Piloting reads tasks and writes a bounded proposal |
 | Step-failure recovery and PR conflict recovery | `medium` | Recovery diagnoses failures in work of any tier, so it is not low work. Medium is also the tier an unassessed task is verified on |
-| [`orbit run auto --auto-fix`](07-crew-recovery.md#pr-auto-fix-repairs) repairs of failed required checks and merge conflicts on the drain's PRs | `low` | The repair is bounded to one named blocker, on a candidate that already passed its gates |
+| [`orbit run auto --auto-fix`](27-pr-repair.md#pr-auto-fix-repairs) repairs of failed required checks and merge conflicts on the drain's PRs | `low` | The repair is bounded to one named blocker, on a candidate that already passed its gates |
 
 For an auto-task template, a `template.crew` setting or an explicit template `crew`
 still wins. For `delivery-code-review`, a set `workflow.purpose_crews.review` wins over

@@ -596,7 +596,7 @@ recent failures and 200 recent successes. Each item has these fields:
   For a crew account, it names the variables its `env` passes.
 
 Crew attribution uses the same recorded draws and verifier partitions as the routine's
-[provider failure hold](07-crew-recovery.md#which-crew-a-pipelines-failure-counts-against). So a successful
+[provider failure hold](28-crew-recovery-details.md#which-crew-a-pipelines-failure-counts-against). So a successful
 pilot or recovery on another provider cannot clear the card. A failure or success outside
 the 7-day window is not part of the projection.
 

@@ -48,7 +48,10 @@ Pick the subject, then open its page. Every page in this folder is listed once.
 | Crews and providers | [Crew accounts](19-crew-accounts.md) | How to give one crew its own provider account |
 | Crews and providers | [Provider usage limits](20-provider-limits.md) | What happens as an account nears its limit, and how to set the threshold, usage pressure and budgets |
 | Crews and providers | [Crew details](21-crew-details.md) | Exactly what Orbit does in the odd cases of crews, for someone changing Orbit or debugging one |
-| Crews and providers | [Crew routing for failure and recovery](07-crew-recovery.md) | Which crews take over after a provider fails: failure holds, final recovery and PR auto-fix |
+| Crews and providers | [Provider failure holds and recovery](07-crew-recovery.md) | What happens when a provider or account fails a run, and how holds and recovery route tasks around failed crews and accounts |
+| Crews and providers | [Final recovery](26-final-recovery.md) | How to configure final recovery when a task exhausts retries, what a resume carries, and when a task stays blocked |
+| Crews and providers | [Pull-request repair](27-pr-repair.md) | How to configure automatic and manual pull-request repair on drains and from the dashboard |
+| Crews and providers | [Crew recovery details](28-crew-recovery-details.md) | Exactly what Orbit does in crew-recovery edge cases, for someone changing Orbit or debugging one |
 | Crews and providers | [Providers and executors](08-providers.md) | Provider names and how they resolve, provider CLI notes, and executor probes and inputs |
 | Running agents safely | [Sandbox configuration](09-sandbox.md) | What the worker sandboxes allow, and the weekly host-health check |
 | Running agents safely | [Execution configuration](10-execution.md) | `[execution]`: the agent subprocess, its environment and provider credentials |

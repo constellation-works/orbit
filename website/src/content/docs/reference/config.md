@@ -137,7 +137,7 @@ and [Workflow configuration](https://github.com/constellation-works/orbit/blob/m
 Each purpose's fallback and pick order are in
 [Crew pools for Orbit's own work](https://github.com/constellation-works/orbit/blob/main/docs/config/16-crew-purposes.md).
 Final recovery is in
-[Crew routing for failure and recovery](https://github.com/constellation-works/orbit/blob/main/docs/config/07-crew-recovery.md),
+[Final recovery](https://github.com/constellation-works/orbit/blob/main/docs/config/26-final-recovery.md),
 and the review pools are in
 [Review and completion](https://github.com/constellation-works/orbit/blob/main/docs/config/11-review.md).
 

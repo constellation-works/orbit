@@ -375,7 +375,7 @@ The `agent-main` ruleset is a repository ruleset (Settings → Rules), not class
 
 The merge gate stays the same either way. What changes is who repairs the failure. Compare the failed check with the newest `agent-main` run of the same workflow (`gh run list --branch agent-main`, then `gh run view <run-id> --log-failed`). If the same check fails there with the same error, it is a confirmed shared-base failure. Otherwise it is candidate-caused, and you treat it that way until the base shows the same error.
 
-- **Candidate-caused:** commit the repair to the release branch, push it, and wait for all four checks to pass on the new head. Orbit's [PR auto-fix](docs/config/07-crew-recovery.md#pr-auto-fix-repairs) can repair such a failure on the PR branch when Orbit watches the PR.
+- **Candidate-caused:** commit the repair to the release branch, push it, and wait for all four checks to pass on the new head. Orbit's [PR auto-fix](docs/config/27-pr-repair.md#pr-auto-fix-repairs) can repair such a failure on the PR branch when Orbit watches the PR.
 - **Confirmed shared-base failure:** do not change the release branch to get past it. Land the repair on `agent-main` in its own PR, then update the release branch onto the repaired tip and push, so the four checks run again. A release PR that Orbit watches holds with a `base_red` reason and runs no repair agent until the base's check passes. That hold is not a pass.
 
 `qa-sweep` validates recent changes by hand and does not triage CI results, so the release operator owns each failed check until the PR merges.
