@@ -60,10 +60,24 @@ scope ─▶ select kinds ─▶ read sources ─▶ derive items ─▶ fold �
 - **Sources** are small adapters, one per kind, each wrapping the predicate the existing
   surface already uses (`held_pilot_warnings`, `pilot_admission_hold`, `triage_candidacy`,
   `decision_requests_from_history`, the claim inspection, the friction store). The adapters
-  call these; they do not re-implement them, so `orbit attention --kind pilot_warning` and
-  `orbit task list --pilot-warnings` agree on every task except one assigned to a configured
+  call these; they do not re-implement them. For readable pilot evidence both surfaces
+  share the same classifier (`task_pilot_warnings` / `classify_warning_audit` over the
+  resolved receipt audit, reached as `held_pilot_warnings` by the list residual and as
+  `observe_held_pilot_warnings` by `derive_pilot_warning`), so
+  `orbit attention --kind pilot_warning` and `orbit task list --pilot-warnings` agree on
+  every such task. Two documented exceptions remain. One is a task assigned to a configured
   human crew: `derive_pilot_warning` emits no attention item for it, while
-  `held_pilot_warnings` (`orbit task list --pilot-warnings`) still lists it. Where a source has
+  `held_pilot_warnings` (`orbit task list --pilot-warnings`) still lists it. The other is
+  unavailable pilot evidence: when a proposed agent-crew task's latest pilot receipt points
+  at an assessment artifact that is missing, unreadable, or does not match the receipt, the
+  explicit `--pilot-warnings` listing residual (`app/task/row.rs`, via
+  `task_pilot_warning_findings` / `observe_task_pilot_warning_findings` in
+  `app/task/pilot/promotion.rs`) keeps the task listed with a per-task
+  `pilot_assessment_unavailable` warning finding, degrading only that task's readout; the
+  Attention task adapter instead fails to hydrate that subject (`hydrate_task_subject` in
+  `app/attention/source/read.rs`, whose `observe_task_pilot_comments` receipt resolution
+  errors) and contributes a `pilot_warning` `source_unavailable` degraded entry for the
+  task instead of an item for it. Where a source has
   to be made reusable (some are `pub(crate)` or `pub(super)`), the slice widens it minimally
   and adds the shared predicate's regression check at the public boundary.
 - **Fold** merges decision requests into subject items (one pass over the derived list).
