@@ -4,8 +4,8 @@ use std::path::Path;
 
 use super::checkpoint::RebaseRecoveryCheckpoint;
 use super::git::{
-    completion_recovery_base_ref, recovery_conflicting_paths, stopped_head_on_pin, unmerged_paths,
-    validate_failed_step_identity,
+    CompletionAuthority, completion_recovery_base_ref, recovery_conflicting_paths,
+    stopped_head_on_pin, unmerged_paths, validate_failed_step_identity,
 };
 use super::intent::ResolutionIntentSlot;
 use super::metadata::RecoveryMetadata;
@@ -17,7 +17,7 @@ use crate::context::{
     RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostProcessEnvironment,
 };
 use crate::executor::automation::vcs::absorbed::task_scope_digest;
-use crate::executor::automation::vcs::recovery_published_head;
+use crate::executor::automation::vcs::{admitted_conflict_repair, recovery_published_head};
 
 impl WorktreeBoundaryGuard {
     /// Admit file repair for the already stopped, checkpoint-matching rebase.
@@ -74,7 +74,8 @@ impl WorktreeBoundaryGuard {
             .get("base_sha")
             .and_then(Value::as_str)
             .unwrap_or(target);
-        let step_id = validate_failed_step_identity(input, prepared, original).map_err(invalid)?;
+        let (step_id, authority) =
+            validate_failed_step_identity(input, prepared, original).map_err(invalid)?;
         // Completion's rendered input retains the initial publication even
         // after its watcher publishes a check repair. Authenticate that input
         // first, then bind Git's original head (and the publication lease) to
@@ -91,16 +92,28 @@ impl WorktreeBoundaryGuard {
                 .and_then(|ids| ids.iter().filter_map(Value::as_str).min())
                 .or_else(|| self.recovery_task_id(input))
                 .ok_or_else(|| invalid("missing completion primary task"))?;
-            recovery_published_head(
-                host,
-                &self.run_id,
-                primary_task,
-                prepared["pr_number"]
-                    .as_str()
-                    .ok_or_else(|| invalid("missing prepared pr_number"))?,
-                original,
-            )
-            .map_err(|error| invalid(&format!("published head lookup failed: {error}")))?
+            let pr_number = prepared["pr_number"]
+                .as_str()
+                .ok_or_else(|| invalid("missing prepared pr_number"))?;
+            let head =
+                recovery_published_head(host, &self.run_id, primary_task, pr_number, original)
+                    .map_err(|error| invalid(&format!("published head lookup failed: {error}")))?;
+            // A review-only completion holds no merge authority; the conflict
+            // repair its watcher admitted on this exact head is what lets
+            // this leaf resolve the rebase. The run keeps `completion:
+            // review`, so its retry still only watches the pull request.
+            if authority == CompletionAuthority::AutoFixRepair
+                && !admitted_conflict_repair(host, &self.run_id, primary_task, pr_number, &head)
+                    .map_err(|error| invalid(&format!("auto-fix ledger read failed: {error}")))?
+            {
+                return Err(invalid(&format!(
+                    "without completion == 'done', pr_complete recovery requires the --auto-fix \
+                     conflict repair run '{}' admitted for pull request #{pr_number} on \
+                     published head '{head}'",
+                    self.run_id
+                )));
+            }
+            head
         } else {
             original.to_string()
         };

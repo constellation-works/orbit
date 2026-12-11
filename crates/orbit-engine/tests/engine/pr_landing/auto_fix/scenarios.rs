@@ -2899,6 +2899,15 @@ fn published_ci_repair_conflict_refresh_keeps_authenticated_head_and_guards() {
                         "conflict recovery retains the owned H1 lease"
                     );
                     assert_eq!(conflict.conflicting_paths, vec![FEATURE.to_string()]);
+                    // [ORB-35410] The review-only watcher spent its conflict
+                    // attempt on exactly the head the stopped rebase holds:
+                    // the record the conflict-recovery leaf's admission
+                    // requires in place of `completion: done`.
+                    let attempt = repair_attempts(&host).pop().unwrap();
+                    assert_eq!(attempt.blocker, PrAutoFixBlocker::Conflict);
+                    assert_eq!(attempt.head_sha, repaired);
+                    assert_eq!(attempt.run_id, RUN_ID);
+                    assert_eq!(input["completion"], "review");
                     let recovered_fx = Fixture {
                         candidate: repaired.clone(),
                         ..fx

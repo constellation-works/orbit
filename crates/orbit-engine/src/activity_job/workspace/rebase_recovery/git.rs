@@ -12,6 +12,19 @@ use crate::activity_job::workspace::recovery::safe_relative_path;
 use crate::context::ReviewGate;
 use crate::executor::automation::vcs::git::{BaseSyncMode, GitBytesOutcome, git_run_bytes};
 
+/// What lets a conflict recovery resolve a completion's stopped rebase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CompletionAuthority {
+    /// The failed step is not a completion (`sync_base`).
+    None,
+    /// The run was granted completion (`completion: done`).
+    Done,
+    /// A review-only `--auto-fix` completion. Admission must still find the
+    /// conflict repair the watcher recorded for this run and head; the flag
+    /// alone grants nothing.
+    AutoFixRepair,
+}
+
 /// Whether the provider left the index as it found it. The fingerprint's
 /// index identity covers only dirty paths, so a companion edit that dirties a
 /// clean tracked file changes it without any staging; compare per path
@@ -47,7 +60,7 @@ pub(super) fn validate_failed_step_identity<'a>(
     input: &'a Value,
     prepared: &Value,
     original: &str,
-) -> Result<&'a str, &'static str> {
+) -> Result<(&'a str, CompletionAuthority), &'static str> {
     let activity_name = input
         .get("activity_name")
         .and_then(Value::as_str)
@@ -64,10 +77,18 @@ pub(super) fn validate_failed_step_identity<'a>(
     ) {
         return Err("failed_step_id and activity_name do not name a supported rebase step");
     }
+    let mut authority = CompletionAuthority::None;
     if activity_name == "pr_complete" {
-        if prepared.get("completion").and_then(Value::as_str) != Some("done") {
-            return Err("pr_complete recovery requires prepared completion == 'done'");
-        }
+        authority = if prepared.get("completion").and_then(Value::as_str) == Some("done") {
+            CompletionAuthority::Done
+        } else if prepared.get("auto_fix").and_then(Value::as_bool) == Some(true) {
+            CompletionAuthority::AutoFixRepair
+        } else {
+            return Err(
+                "pr_complete recovery requires prepared completion == 'done' or an \
+                 --auto-fix conflict repair",
+            );
+        };
         if prepared.get("published_head_sha").and_then(Value::as_str) != Some(original) {
             return Err("prepared published_head_sha does not match original HEAD");
         }
@@ -79,7 +100,7 @@ pub(super) fn validate_failed_step_identity<'a>(
             return Err("missing prepared pr_number");
         }
     }
-    Ok(failed_step_id)
+    Ok((failed_step_id, authority))
 }
 
 pub(super) fn recovery_conflicting_paths(input: &Value) -> Result<Vec<String>, &'static str> {

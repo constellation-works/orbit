@@ -60,7 +60,9 @@ activities, final validation and push do the repair.
 
 - **Checks fail.** The watcher waits until all reported required checks conclude, then
   admits a repair. See [How the watcher reads checks](28-crew-recovery-details.md#how-the-watcher-reads-checks).
-- **The branch conflicts.** PR conflict recovery rebases it onto the current base.
+- **The branch conflicts.** PR conflict recovery rebases it onto the current base. Without
+  `--complete`, the recovery runs only under the conflict repair the run recorded in the
+  ledger for that head, and the run still never merges.
 - **Budget.** Each pull request gets at most three repairs across all heads and runs. See
   [The attempt ledger](28-crew-recovery-details.md#the-attempt-ledger).
 - **Publishing.** The repaired candidate passes required validation and is pushed only
