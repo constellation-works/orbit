@@ -5,13 +5,14 @@ use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, post_notice};
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::runtime::scripts::ScriptGrantOptions;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_core::test_support::with_notice_post_time;
 use orbit_types::record::NoticeKind;
 use orbit_types::task::{
-    DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, PluginApply, TaskArtifact,
-    TaskStatus,
+    DecisionAct, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, PluginApply,
+    ScriptAct, TaskArtifact, TaskStatus,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use std::path::Path;
@@ -1477,4 +1478,140 @@ fn decision_digest_cli_lists_standing_notices_in_terminal_output() {
         !human.contains("Standing notices"),
         "a disabled selection shows no notice section: {human}"
     );
+}
+
+/// `orbit decision show` on a `script` act renders the output file caps the
+/// operator is asked to grant: the `requested:` line of a missing grant and
+/// the `capabilities:` line once granted both name `output_max_files` and
+/// `output_max_file_bytes` [ORB-35672].
+#[test]
+fn decision_cli_shows_script_act_output_caps() {
+    if crate::isolated_test::run_in_child("decision_cli::decision_cli_shows_script_act_output_caps")
+    {
+        return;
+    }
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap()).to_path_buf();
+    let repo = fixture.repo.clone();
+    std::fs::create_dir_all(repo.join("tools")).unwrap();
+    std::fs::write(repo.join("tools/report.sh"), "#!/bin/sh\necho '{}'\n").unwrap();
+    // This fixture's orbit root sits outside the repo: the catalog reads the
+    // root's manifests and a step snapshot the checkout's, so write both.
+    for scripts in [
+        workspace_root.join("resources/scripts"),
+        repo.join(".orbit/resources/scripts"),
+    ] {
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(
+            scripts.join("report.yaml"),
+            "schemaVersion: 1\nkind: Script\nmetadata:\n  name: report\nspec:\n  description: Fixture report.\n  entry: tools/report.sh\n  files:\n    outputs:\n      max_files: 3\n      max_file_bytes: 2048\n",
+        )
+        .unwrap();
+    }
+    let request_id = {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, &workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
+        let holder = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Run the capped report".into(),
+                description: "script act output caps fixture".into(),
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let digest = runtime
+            .script_status("report")
+            .unwrap()
+            .unwrap()
+            .asset
+            .unwrap()
+            .digest;
+        let task_record = task::get_task(runtime.stored(), &holder.id).unwrap();
+        let mut approve = DecisionAnswer::plain("1", "Run it", "The script runs once.");
+        approve.acts.push(DecisionAct::Script(ScriptAct {
+            script: "report".into(),
+            input: serde_json::json!({}),
+            reason: "Check the capped outputs.".into(),
+            script_digest: digest,
+            digest: "script-act-output-caps".into(),
+        }));
+        let request = DecisionRequest::new(
+            holder.id.to_string(),
+            DecisionGate::ActRequest,
+            vec![
+                approve,
+                DecisionAnswer::plain("2", "Leave it", "Nothing runs."),
+            ],
+            DecisionBinding::for_task(&task_record, None),
+            "agent_request".into(),
+            chrono::Utc::now(),
+        )
+        .with_summary("Run the capped report?".into(), Some("1".into()))
+        .with_topic_and_filer(None, "codex".into());
+        let request_id = request.id.clone();
+        orbit_core::test_support::EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &holder.id,
+                TaskAutomationUpdate {
+                    append_history: vec![request.history_entry("codex")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        request_id
+    };
+
+    // A missing grant offers "Grant and run": the requested caps show.
+    let output = fixture
+        .command(&["decision", "show", &request_id])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let plain = String::from_utf8(output).unwrap();
+    for expected in ["requested:", "≤3 outputs", "≤2048 B/output"] {
+        assert!(plain.contains(expected), "want {expected:?}: {plain}");
+    }
+
+    // Once granted at those caps, the single capabilities line shows them.
+    {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::composition::from_roots(&fixture.root, &workspace_root).unwrap();
+        runtime
+            .grant_script(
+                "report",
+                &ScriptGrantOptions {
+                    output_max_files: Some(3),
+                    output_max_file_bytes: Some(2048),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let output = fixture
+        .command(&["decision", "show", &request_id])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let plain = String::from_utf8(output).unwrap();
+    for expected in ["capabilities:", "≤3 outputs", "≤2048 B/output"] {
+        assert!(plain.contains(expected), "want {expected:?}: {plain}");
+    }
 }
