@@ -10,6 +10,7 @@ use orbit_types::workspace::{
 };
 use std::path::{Path, PathBuf};
 
+use super::pagination::task_pages_match;
 use super::support::{isolated, json_ok, spawn_server};
 
 fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, PathBuf) {
@@ -579,54 +580,6 @@ fn aggregate_fan_out_preserves_row_order_and_payloads_across_polls() {
             );
         },
     );
-}
-
-// Compare all full projections across polls, not only against the first poll:
-// the first itself may have missed its deadline. Summary fields that are
-// available on both sides still have to agree, including ordered identity.
-fn task_pages_match(left: &serde_json::Value, right: &serde_json::Value) -> bool {
-    let (Some(left_rows), Some(right_rows)) = (left["items"].as_array(), right["items"].as_array())
-    else {
-        return false;
-    };
-    let mut left_page = left.clone();
-    let mut right_page = right.clone();
-    left_page["items"] = serde_json::Value::Null;
-    right_page["items"] = serde_json::Value::Null;
-    left_page == right_page
-        && left_rows.len() == right_rows.len()
-        && left_rows.iter().zip(right_rows).all(|(a, b)| {
-            let degraded = |row: &serde_json::Value| row["degraded"] == true;
-            if !degraded(a) && !degraded(b) {
-                return a == b;
-            }
-            for row in [a, b].into_iter().filter(|row| degraded(row)) {
-                if row["projection"] != "summary" {
-                    return false;
-                }
-            }
-            [
-                "id",
-                "status",
-                "workspace_id",
-                "workspace_name",
-                "workspace_root",
-            ]
-            .into_iter()
-            .all(|key| a.get(key).is_some() && a.get(key) == b.get(key))
-                && a["created_at"]
-                    .as_str()
-                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-                    .zip(
-                        b["created_at"]
-                            .as_str()
-                            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok()),
-                    )
-                    .is_some_and(|(a, b)| a == b)
-                && (a.get("title").is_none()
-                    || b.get("title").is_none()
-                    || a["title"] == b["title"])
-        })
 }
 
 /// Regression check for ORB-21847: `/api/tasks/all` selects each pinned
