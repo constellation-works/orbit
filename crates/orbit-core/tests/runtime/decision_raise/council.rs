@@ -55,7 +55,7 @@ const OPUS: Seat = ("claude", "claude-test");
 const GRK: Seat = ("grok", "grok-test");
 
 /// Every variable that names a caller, set only through [`with_env`].
-const CALLER_ENV: [&str; 11] = [
+const CALLER_ENV: [&str; 12] = [
     "ORBIT_PLUGIN_BROKER",
     "ORBIT_MANAGED_RUN_CONTEXT",
     "ORBIT_RUN_ID",
@@ -64,6 +64,7 @@ const CALLER_ENV: [&str; 11] = [
     "ORBIT_ACTIVE_TASK_ID",
     "ORBIT_AGENT_NAME",
     "ORBIT_AGENT_MODEL",
+    "ORBIT_AGENT_CREW",
     "ORBIT_ACTIVITY_ID",
     "ORBIT_STEP_INDEX",
     "ORBIT_OPERATOR",
@@ -728,6 +729,151 @@ fn a_disabled_crew_is_never_seated() {
     assert!(council.request(&holder).act_council.is_none());
 }
 
+/// The crews of [`CREWS`] with `grk` on a model that takes `xhigh`.
+fn crews_with_effort_grok() -> String {
+    CREWS.replace("grok-test", "grok-4.7")
+}
+
+/// An effort-qualified `acts.council` entry names its base crew's table: it
+/// seats at the configured effort, and a disabled base crew is refused under
+/// its own name.
+fn an_effort_qualified_crew_is_seated_under_its_base_crew() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"all\"\n");
+    let global = council.fx.global.join("config.toml");
+    let listed = std::fs::read_to_string(&global).unwrap().replace(
+        "council = [\"sol\", \"gem\", \"opus\", \"grk\"]",
+        "council = [\"sol\", \"gem\", \"opus@high\", \"grk\"]",
+    );
+    std::fs::write(&global, listed).unwrap();
+    let target = council.fx.task("Design part", "sol");
+    let (holder, _request) = council.raise_reject(&target);
+    let run = council.council_run(&holder, "council-effort");
+
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], true, "{seated}");
+    let crews: Vec<&str> = seated["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|member| member["crew"].as_str().unwrap())
+        .collect();
+    assert_eq!(crews, ["gem", "opus@high", "grk"], "{seated}");
+    let recorded = council.request(&holder).act_council.unwrap();
+    assert_eq!(recorded.sat_out, ["sol"]);
+    assert_eq!(recorded.members[1].crew, "opus@high");
+    assert_eq!(recorded.members[1].model, "claude-test");
+
+    // The base crew's table is what a disabled refusal names.
+    let (holder, _request) = council.raise_reject(&council.fx.task("Design more", "sol"));
+    let run = council.council_run(&holder, "council-effort-disabled");
+    let disabled = CREWS.replace("[crews.opus]\n", "[crews.opus]\nenabled = false\n");
+    std::fs::write(council.fx.repo.join(".orbit/config.toml"), disabled).unwrap();
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], false, "{seated}");
+    let reason = seated["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("[crews.opus] enabled = false")
+            && reason.contains("crews.opus.enabled true")
+            && !reason.contains("opus@high"),
+        "{reason}"
+    );
+    assert!(council.request(&holder).act_council.is_none());
+}
+
+/// The effort is validated against the workspace's crews, so a workspace that
+/// overlays the crew onto a model that cannot run it refuses the seating.
+fn an_effort_the_workspace_crew_cannot_run_is_never_seated() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"all\"\n");
+    let global = format!(
+        "{}\n[acts]\ncouncil = [\"sol\", \"gem\", \"grk@xhigh\"]\n\
+         machine_approval = \"on\"\norbit = \"all\"\n",
+        crews_with_effort_grok()
+    );
+    std::fs::write(council.fx.global.join("config.toml"), global).unwrap();
+    let target = council.fx.task("Design part", "sol");
+    let (holder, _request) = council.raise_reject(&target);
+    let run = council.council_run(&holder, "council-effort-overlay");
+    std::fs::write(
+        council.fx.repo.join(".orbit/config.toml"),
+        "[crews.grk]\nmodel = \"grok-4.5\"\n",
+    )
+    .unwrap();
+
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], false, "{seated}");
+    let reason = seated["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("`grk@xhigh`") && reason.contains("xhigh") && reason.contains("grok-4.5"),
+        "{reason}"
+    );
+    assert!(council.request(&holder).act_council.is_none());
+
+    // Where the workspace keeps the model, the same entry seats at `xhigh`.
+    std::fs::write(
+        council.fx.repo.join(".orbit/config.toml"),
+        crews_with_effort_grok(),
+    )
+    .unwrap();
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], true, "{seated}");
+    assert_eq!(seated["members"][1]["crew"], "grk@xhigh", "{seated}");
+}
+
+/// A raiser whose record names its crew but no model sits out for every
+/// effort of that crew.
+fn a_raiser_on_one_effort_of_a_crew_sits_out_for_the_family() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"all\"\n");
+    let global = council.fx.global.join("config.toml");
+    let listed = std::fs::read_to_string(&global).unwrap().replace(
+        "council = [\"sol\", \"gem\", \"opus\", \"grk\"]",
+        "council = [\"opus@xhigh\", \"gem\", \"grk\"]",
+    );
+    std::fs::write(&global, listed).unwrap();
+    let target = council.fx.task("Design part", "sol");
+    let holder = council.fx.task("Withdraw the design", "dk");
+    let run = council.council_run(&holder, "council-effort-raiser");
+    // A managed run on crew `opus`, whose record carries the crew alone.
+    let vars = [
+        ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
+        ("ORBIT_RUN_ID", Some(run.as_str())),
+        ("ORBIT_AGENT_CREW", Some("opus")),
+    ];
+    with_env(&vars, || {
+        let rt = orbit_core::test_support::with_runtime_env(
+            council.fx.runtime.clone(),
+            orbit_common::Env::capture(),
+        );
+        orbit_core::adapter::tool_execution::run_tool(
+            &rt,
+            "orbit.decision.raise",
+            json!({
+                "task_id": holder,
+                "question": "Withdraw the task?",
+                "options": [
+                    {
+                        "label": "Reject it",
+                        "consequence": "The design is withdrawn.",
+                        "recommended": true,
+                        "acts": [rejects(&target)],
+                    },
+                    {"label": "Leave it", "consequence": "Nothing changes."},
+                ],
+            }),
+        )
+        .unwrap();
+    });
+    let raiser = council.request(&holder).actor.unwrap();
+    assert_eq!(raiser.crew.as_deref(), Some("opus"), "{raiser:?}");
+    assert!(raiser.model.is_none(), "{raiser:?}");
+
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], true, "{seated}");
+    let recorded = council.request(&holder).act_council.unwrap();
+    assert_eq!(recorded.sat_out, ["opus@xhigh"], "{seated}");
+    let crews: Vec<&str> = recorded.members.iter().map(|m| m.crew.as_str()).collect();
+    assert_eq!(crews, ["gem", "grk"]);
+}
+
 /// A council hand-recorded as seated on `holder`'s request for `run`: what
 /// the table would never seat, to prove the gate itself.
 fn seat_by_hand(
@@ -1286,4 +1432,7 @@ crate::scenario_table!(
     the_trigger_yields_one_council_for_each_request_a_council_may_approve,
     a_crew_that_would_fail_at_launch_is_never_seated,
     a_disabled_crew_is_never_seated,
+    an_effort_qualified_crew_is_seated_under_its_base_crew,
+    an_effort_the_workspace_crew_cannot_run_is_never_seated,
+    a_raiser_on_one_effort_of_a_crew_sits_out_for_the_family,
 );

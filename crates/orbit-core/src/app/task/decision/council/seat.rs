@@ -1,7 +1,7 @@
 //! Seating a council on an open act request, and reading where it stands.
 
 use orbit_common::OrbitError;
-use orbit_types::identity::infer_agent_family_from_model;
+use orbit_types::identity::{infer_agent_family_from_model, resolve_crew, same_crew_family};
 use orbit_types::task::{
     ACT_COUNCIL_ACTOR, ACT_COUNCIL_SEATED_EVENT, ActCouncil, ActCouncilMember, ActCouncilState,
     DecisionGate, DecisionRequest, DecisionRequestState, MachineApproval, TaskHistoryEntry,
@@ -57,10 +57,13 @@ impl Raiser {
     }
 
     /// Whether the raiser runs on the crew `name`, which dispatches `model`
-    /// on `provider`.
+    /// on `provider`. A crew is its family: `fast` and `fast@xhigh` share one
+    /// model and account, so a raiser on either sits out for both.
     fn runs_on(&self, name: &str, provider: &str, model: &str) -> bool {
         let model = model.trim().to_lowercase();
-        self.crew.as_deref() == Some(name)
+        self.crew
+            .as_deref()
+            .is_some_and(|crew| same_crew_family(crew, name))
             || self.labels.contains(&model)
             // A raiser known only by family could be any crew of it.
             || (!self.names_model()
@@ -262,13 +265,18 @@ fn seating(
     let mut members = Vec::new();
     let mut sat_out = Vec::new();
     for name in &plan.acts.council {
-        let crew = crews.crews.get(name).ok_or_else(|| {
-            format!("acts.council lists crew `{name}`, which this workspace cannot dispatch")
+        // An entry is a crew name or `<crew>@<effort>`; the registry holds
+        // only the base tables, so resolve it as member dispatch does.
+        let crew = resolve_crew(name, &crews.crews).map_err(|error| {
+            format!(
+                "acts.council lists crew `{name}`, which this workspace cannot dispatch: {error}"
+            )
         })?;
+        let crew = &crew;
         if !crew.enabled {
             return Err(format!(
                 "acts.council lists {}",
-                orbit_config::disabled_crew_message(name)
+                orbit_config::disabled_crew_message(crew.base_name())
             ));
         }
         let model = crew.assignment.model.as_str();
