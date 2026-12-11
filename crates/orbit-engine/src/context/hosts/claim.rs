@@ -34,6 +34,8 @@ pub struct ClaimExecutionContext {
 /// candidate to look for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandoffLandingContext {
+    /// The current candidate-scoped landing authorization is an operator approval.
+    pub operator_approved: bool,
     pub handoff_id: String,
     pub task_id: String,
     pub claim_id: String,

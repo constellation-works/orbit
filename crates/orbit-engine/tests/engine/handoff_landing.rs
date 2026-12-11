@@ -1117,6 +1117,7 @@ fn owner_checkout(repo: &Path) -> LandingHost {
             workspace_path: repo.to_path_buf(),
             owed_hosted_checks: Vec::new(),
             automatic_repair_spent: false,
+            operator_approved: false,
             owner_distributed_completion_done: false,
         },
         steps: Mutex::default(),
@@ -3498,6 +3499,7 @@ scenario_family! {
         externally_merged_base_chain_lands_after_fetching_the_retained_pull_ref,
         handoff_merge_in_progress_contracts,
         recovered_merge_intent_carries_post_handoff_evidence,
+        approved_handoff_with_bubblewrap_partial_lands,
 }
 
 #[cfg(unix)]
@@ -3744,6 +3746,41 @@ fn externally_merged_base_chain_lands_after_fetching_the_retained_pull_ref() {
         ev["external_merge"], true,
         "completion records external merge"
     );
+}
+
+fn approved_handoff_with_bubblewrap_partial_lands() {
+    let report = json!({"run_id": "run-1", "criteria": [
+        {"criterion": 1, "status": "partial", "reason": "deferred",
+         "owed_to": "bubblewrap_tests", "bubblewrap_tests": ["orbit-engine example::test"]},
+        {"criterion": 2, "status": "unmet", "reason": "operator accepted"}
+    ]});
+    for (approved, blocked) in [(true, false), (false, false), (true, true)] {
+        let (_sb, mut forge, head, _) = forge_fixture(false, false);
+        forge.context.operator_approved = approved;
+        forge.job(&head, passed(1, 11));
+        forge.push_history(history_row(
+            "system",
+            UNMET_CRITERIA_REPORTED_EVENT,
+            Some(report.to_string()),
+        ));
+        if blocked {
+            forge.with_state(|s| {
+                s.merge_states = ["BLOCKED"].into();
+                s.review_decision = Some("REVIEW_REQUIRED");
+            });
+        }
+        let outcome = land_now(&forge);
+        if approved && !blocked {
+            assert_landed(outcome, "approved partial");
+            forge.assert_sent("pr.merge", 1, "approved handoff merges once");
+        } else {
+            assert!(
+                outcome.is_err(),
+                "unapproved coverage or required review must hold"
+            );
+            forge.assert_none(&["pr.merge"], "landing must not bypass its gates");
+        }
+    }
 }
 
 /// A current unmet-criteria report with one partial criterion owed to each kind.

@@ -3,8 +3,8 @@
 use orbit_common::OrbitError;
 use orbit_engine::{HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate};
 use orbit_store::contract::{ClaimMutation, HandoffObservation, LandingStopDisposition};
-use orbit_types::workflow::handoff::AcceptedHandoff;
 use orbit_types::workflow::handoff::HandoffDelivery;
+use orbit_types::workflow::handoff::{AcceptedHandoff, HandoffAuthorizationSource};
 use serde_json::{Value, json};
 
 use super::attempt;
@@ -47,7 +47,10 @@ pub(crate) fn handoff_landing_context(
     let security_state_review_required = orbit_types::task::requires_security_state_review(
         &task::get_task(rt, &accepted.handoff.task_id)?.tags,
     );
+    let authorization =
+        crate::unit::distributed::admission_claims(rt)?.current_landing_authorization(&accepted)?;
     Ok(HandoffLandingContext {
+        operator_approved: matches!(authorization.source, HandoffAuthorizationSource::Operator),
         security_state_review_required,
         handoff_id: accepted.handoff_id,
         task_id: accepted.handoff.task_id,
