@@ -7,6 +7,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
+use orbit_runtime::stored::audit::run::RunScriptExecution;
 use orbit_types::task::{DecisionActState, DecisionRequestState, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use orbit_types::workflow::activity_job::{
@@ -110,6 +111,15 @@ fn execution(fx: &Fixture, run_id: &str) -> ScriptExecutionRecord {
         panic!("one script execution: {:?}", view.script_executions);
     };
     execution.record.clone()
+}
+
+/// The operator-facing audit description for the one `script_execution` entry.
+fn execution_description(fx: &Fixture, run_id: &str) -> String {
+    let view = fx.runtime.collect_run_audit_view(run_id).unwrap();
+    let [execution] = view.script_executions.as_slice() else {
+        panic!("one script execution: {:?}", view.script_executions);
+    };
+    execution.describe()
 }
 
 /// Every file under `root` that holds `needle`.
@@ -247,6 +257,20 @@ fn an_approved_line_runs_once_with_only_the_allowed_environment() {
     assert_eq!(record.cwd.as_deref(), Some(cwd.as_path()), "{record:?}");
     assert_eq!(record.head, Some(head(&cwd)), "{record:?}");
     assert_eq!(record.capabilities, [SCRIPT_CAPABILITY_HOST], "{record:?}");
+    let description = execution_description(&fx, &run_id);
+    let expected_head = head(&cwd);
+    assert!(
+        description.contains(&format!("line `{command}`")),
+        "{description}"
+    );
+    assert!(
+        description.contains(&format!(
+            "; ran with host in {} at {}",
+            cwd.display(),
+            &expected_head[..12]
+        )),
+        "{description}"
+    );
     assert_eq!(record.profile, None, "{record:?}");
     assert_eq!(record.env_pass, [PASSED], "{record:?}");
     assert_eq!(record.grantor.as_deref(), Some("human:operator"));
@@ -698,7 +722,8 @@ fn a_raise_binds_a_line_to_a_registered_directory() {
 }
 
 fn a_line_that_fails_or_cannot_start_records_why() {
-    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    let _operator =
+        orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1")), (PASSED, Some(SECRET))]);
     let fx = Fixture::new();
     allow_passed(&fx);
     install_worker(&fx);
@@ -776,11 +801,20 @@ fn a_line_that_fails_or_cannot_start_records_why() {
         "{record:?}"
     );
     assert_eq!(record.exit_code, None, "{record:?}");
+    assert_eq!(record.entry, marked("true"), "{record:?}");
+    assert!(record.capabilities.is_empty(), "{record:?}");
+    let description = execution_description(&fx, &run_id);
+    assert!(
+        description.contains(&format!("line `{}`", marked("true"))),
+        "{description}"
+    );
+    assert!(!description.contains("; ran with host"), "{description}");
     assert_eq!(lines(&ran).len(), 2, "nothing ran");
 
     // A name the operator stopped passing after the raise runs nothing.
     let holder = fx.task("Rebuild the index with a token", "dk");
-    let mut act = line_act(&marked("true"), &cwd);
+    let refused_line = marked(&format!("printf '{SECRET}'"));
+    let mut act = line_act(&refused_line, &cwd);
     act["env"] = json!([PASSED]);
     let request_id = raised(&fx, &holder, act);
     std::fs::write(fx.global.join("config.toml"), "[acts]\nenv_pass = []\n").unwrap();
@@ -790,13 +824,22 @@ fn a_line_that_fails_or_cannot_start_records_why() {
         script_refusal::ACT_UNAVAILABLE,
         "{shown}"
     );
-    let (row, _) = approve_and_settle(&fx, &holder, &request_id);
+    let (row, run_id) = approve_and_settle(&fx, &holder, &request_id);
     assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
     assert_eq!(
         row.code.as_deref(),
         Some(script_refusal::ACT_UNAVAILABLE),
         "{row:?}"
     );
+    let record = execution(&fx, &run_id);
+    assert!(record.entry.contains("printf"), "{record:?}");
+    assert!(!record.entry.contains(SECRET), "{record:?}");
+    assert!(record.capabilities.is_empty(), "{record:?}");
+    let description = execution_description(&fx, &run_id);
+    assert!(description.contains("line `"), "{description}");
+    assert!(description.contains("printf"), "{description}");
+    assert!(!description.contains(SECRET), "{description}");
+    assert!(!description.contains("; ran with host"), "{description}");
     assert_eq!(lines(&ran).len(), 2, "nothing ran");
 
     // A directory that is gone by the press runs nothing.
@@ -805,13 +848,17 @@ fn a_line_that_fails_or_cannot_start_records_why() {
     let holder = fx.task("Rebuild the build directory", "dk");
     let request_id = raised(&fx, &holder, line_act(&marked("true"), &gone));
     std::fs::remove_dir(&gone).unwrap();
-    let (row, _) = approve_and_settle(&fx, &holder, &request_id);
+    let (row, run_id) = approve_and_settle(&fx, &holder, &request_id);
     assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
     assert_eq!(
         row.code.as_deref(),
         Some(script_refusal::ROOT_UNAVAILABLE),
         "{row:?}"
     );
+    let record = execution(&fx, &run_id);
+    assert_eq!(record.entry, marked("true"), "{record:?}");
+    assert!(record.capabilities.is_empty(), "{record:?}");
+    assert!(!execution_description(&fx, &run_id).contains("; ran with host"));
     assert_eq!(lines(&ran).len(), 2, "nothing ran");
 }
 
@@ -851,6 +898,37 @@ fn a_council_never_approves_a_line_naming_an_orbit_variable() {
     );
 }
 
+fn refused_audit_projections_suppress_stale_host_capabilities() {
+    for refusal in [
+        script_refusal::ACT_UNAVAILABLE,
+        script_refusal::ROOT_UNAVAILABLE,
+        script_refusal::ACT_HEAD_MOVED,
+        script_refusal::LINE_START_FAILED,
+    ] {
+        let execution = RunScriptExecution {
+            event_id: "event".into(),
+            run_id: "run".into(),
+            step_id: "line".into(),
+            timestamp: None,
+            record: ScriptExecutionRecord {
+                entry: "printf hello".into(),
+                capabilities: vec![SCRIPT_CAPABILITY_HOST.into()],
+                refusal_code: Some(refusal.into()),
+                ..ScriptExecutionRecord::default()
+            },
+        };
+
+        let description = execution.describe();
+        assert!(description.contains("line `printf hello`"), "{description}");
+        assert!(!description.contains("; ran with host"), "{description}");
+        assert!(
+            execution.to_json()["capabilities"].is_null(),
+            "{}",
+            execution.to_json()
+        );
+    }
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     an_approved_line_runs_once_with_only_the_allowed_environment,
@@ -860,4 +938,5 @@ crate::scenario_table!(
     a_raise_binds_a_line_to_a_registered_directory,
     a_line_that_fails_or_cannot_start_records_why,
     a_council_never_approves_a_line_naming_an_orbit_variable,
+    refused_audit_projections_suppress_stale_host_capabilities,
 );
