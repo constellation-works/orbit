@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::support::{Fixture, isolated, json_ok};
@@ -103,6 +103,7 @@ fn doctor_returns_the_cli_report_rows_with_remediation() {
         "doctor::doctor_returns_the_cli_report_rows_with_remediation",
         || {
             let fixture = Fixture::new();
+            init_remoteless_repo(&fixture.path("repo"));
             // A forced warning: a lock file whose recorded holder is dead.
             let lock = plant_stale_lock(&fixture);
             let server = fixture.server(false);
@@ -143,6 +144,18 @@ fn doctor_returns_the_cli_report_rows_with_remediation() {
                     assert_eq!(row["message"], cli["message"], "{row} vs {cli}");
                 }
             }
+
+            // No `origin`: the github-auth probes never run, so the parity
+            // above compares two skipped rows and no GitHub request is sent.
+            let github = row(checks, "github-auth");
+            assert_eq!(github["status"], "skipped", "{github}");
+            assert!(
+                github["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("no `origin` remote"),
+                "{github}"
+            );
 
             let stale = row(checks, "stale-locks");
             assert_eq!(stale["status"], "warning", "{stale}");
@@ -444,6 +457,23 @@ fn row<'a>(rows: &'a [Value], check: &str) -> &'a Value {
     rows.iter()
         .find(|row| row["check"] == check)
         .unwrap_or_else(|| panic!("no {check} row"))
+}
+
+/// Make `path` a Git repository with no remote. Its own `.git` ends Git's
+/// upward search at the fixture: under a nested TMPDIR, a plain directory
+/// would discover the enclosing checkout and its `origin`. A process-wide
+/// `GIT_CEILING_DIRECTORIES` would not reach the github-auth probe, which
+/// clears its environment before its `git` call.
+#[cfg(unix)]
+fn init_remoteless_repo(path: &Path) {
+    assert!(
+        crate::git_test_support::command()
+            .current_dir(path)
+            .args(["init", "--quiet"])
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 /// A lock file whose holder record names a process that has exited.
