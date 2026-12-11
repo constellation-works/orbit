@@ -7,7 +7,9 @@ use orbit_config::{
     ConfigStore, ConfigValueSourceKind, ConfigValueState, EffectiveConfigValue, ShadowReason,
     describe_config_key,
 };
-use orbit_core::app::config::{ConfigGetResult, ConfigShowData, ConfigShowRoots};
+use orbit_core::app::config::{
+    ConfigGetResult, ConfigKeyCatalog, ConfigKeysProfile, ConfigShowData, ConfigShowRoots,
+};
 use serde_json::{Map, Value as JsonValue, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -344,20 +346,9 @@ pub(crate) fn set_requested_payload(
 }
 
 /// Build the payload for `orbit config keys`.
-pub(crate) fn keys_payload() -> Payload {
-    let keys: Vec<_> = CONFIG_KEY_REGISTRY
-        .iter()
-        .map(|entry| {
-            json!({
-                "key": entry.key,
-                "type": entry.value_type,
-                "section": entry.section.token(),
-                "description": entry.description,
-                "detail": entry.detail,
-                "allowed": entry.allowed.to_json(),
-            })
-        })
-        .collect();
+pub(crate) fn keys_payload(catalog: &ConfigKeyCatalog) -> Payload {
+    let document = catalog.json(ConfigKeysProfile::Cli).clone();
+    let keys = document["keys"].as_array().cloned().unwrap_or_default();
     let mut table = Table::new(vec![
         Column::new("KEY").fixed(),
         Column::new("TYPE").fixed(),
@@ -367,18 +358,18 @@ pub(crate) fn keys_payload() -> Payload {
     ])
     .empty_message("no config keys registered");
 
-    for entry in CONFIG_KEY_REGISTRY.iter() {
-        let allowed = entry.allowed.summary().unwrap_or_default();
+    for entry in catalog.entries() {
+        let allowed = entry.allowed_summary.as_deref().unwrap_or_default();
         table.add_row(vec![
             entry.key,
             entry.value_type,
-            entry.section.token(),
+            entry.section,
             entry.description,
-            allowed.as_str(),
+            allowed,
         ]);
     }
 
-    Payload::enveloped_list(json!({ "keys": keys.clone() }), keys, table)
+    Payload::enveloped_list(document, keys, table)
 }
 
 /// Build the payload for `orbit config path`.
