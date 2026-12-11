@@ -19,6 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::host_tunnels::{HostTarget, HostTunnels, TunnelConfig};
+use crate::state::HostApiErrorCode;
 
 const STUB_SSH: &str = include_str!("../../tests/http_api/stub_ssh.py");
 
@@ -350,7 +351,7 @@ fn shutdown_stops_every_child_and_refuses_new_tunnels() {
         .acquire(&target("remote"), false)
         .err()
         .expect("no tunnel after shutdown");
-    assert_eq!(refused.code, "unreachable_destination");
+    assert_eq!(refused.code, HostApiErrorCode::UnreachableDestination);
     assert_eq!(pids(&stub).len(), 2, "no ssh starts after shutdown");
 }
 
@@ -384,7 +385,11 @@ fn a_paced_identity_body_cannot_outlive_its_deadline() {
             panic!("a paced identity body held establish past the identity deadline")
         });
     let error = outcome.expect_err("an unfinished identity body must not open a tunnel");
-    assert_eq!(error.code, "unreachable_destination", "{error:?}");
+    assert_eq!(
+        error.code,
+        HostApiErrorCode::UnreachableDestination,
+        "{error:?}"
+    );
     let children = pids(&stub);
     assert_eq!(children.len(), 1, "attach succeeded and spawn did not run");
     assert!(!alive(children[0]), "the owned ssh child was not reaped");
