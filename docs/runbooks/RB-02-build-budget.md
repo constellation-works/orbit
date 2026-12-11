@@ -7,7 +7,7 @@ question: "how do I run a Cargo build inside the host's build budget, and how do
 tags: [operations, performance, rust]
 paths: ["Makefile", "scripts/build-budget.py"]
 related_artifacts: [ORB-11754, ORB-11760]
-last_validated: 2026-10-18
+last_validated: 2026-12-10
 ---
 
 # Run Builds Within the Build Budget
@@ -41,16 +41,17 @@ A slot is one of the host's simultaneous build places. Each slot is a kernel `fl
 |---|---|
 | `build`, `release`, `install`, `check`, `test`, `goldens` | One slot around the target's build or test command. |
 | `ci` | One slot around the whole CI script. Its nested Cargo commands inherit that admission and do not take another slot. |
-| `ci-test-affected` | It selects packages without a slot, then admits each runtime test command. It never requests doctests, which are disabled workspace-wide. |
+| `ci-test-affected` | It selects packages without a slot, then admits each runtime test command. A diff that selects no package takes no slot. It never requests doctests, which are disabled workspace-wide. |
 | `ci-lint`, `clippy` | One slot for each check command. |
 | `run` | A slot only while it compiles the CLI binary. It then launches the resolved executable without a slot and without `cargo run`. |
 | `watch` | No slot while idle. Each `check` and `test` iteration is admitted separately. |
 | `dev` | The budget-wrapped `cargo build` in its own recipe. |
 | `ci-fast` | One slot for its MSRV (minimum supported Rust version) compile check. |
-| `ci-lint-affected` | One slot for each wrapper check, run in sequence, for each changed crate. |
+| `ci-lint-affected` | One slot for each wrapper check, run in sequence, for each changed crate. A diff that changes no workspace crate takes no slot. |
 | `check-ci-macos` | One slot around its script. |
+| `web-memory-soak` | One slot around its release build of `orbit`. The soak run after it holds no slot. |
 
-A docs-only diff does not acquire a build slot.
+Only `ci-test-affected` and `ci-lint-affected` depend on the diff, and each skips its slot only when the diff selects no crate. No other row depends on the diff, so a docs-only diff still takes a slot there. In those two gates a Markdown file selects a crate, and so takes a slot, when it sits under `crates/<crate>/`, or when `ci-test-affected` reads it through a `FILE_READERS` entry in `scripts/ci/ci-test-affected.py`.
 
 Wrapping a whole `cargo run` or `cargo watch` process would starve other worktrees for as long as it lives. That is why `run` and `watch` hold a slot only while they build.
 
