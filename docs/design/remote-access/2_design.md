@@ -123,10 +123,10 @@ The forwarding client speaks HTTP/1.1, one connection per request, and streams b
 
 Each forwarded request uses one of two transports:
 
-- **TCP tunnel.** Reads, and every write when the remote advertises no private socket. That covers an older build, a non-Unix host, or a dashboard without operator capability. A write sent this way is attributed to the receiving dashboard's own session.
+- **TCP tunnel.** Reads. The tunnel also carries the identity re-read that precedes a private-socket write.
 - **Private socket.** A write from the serving dashboard's operator session, when the remote advertises one. The sender first re-reads the remote identity over the TCP tunnel, to refresh the advertisement and check `machine_id`. It then starts a new `ssh` child with the unattended options and `-L <local socket>:<remote socket>`, for that write alone. The request carries the caller's session in `x-orbit-forwarded-session`, and the child lives only as long as that HTTP exchange. The receiving dashboard honors the header only on its owner-only listener, where the peer's Unix user must match its own.
 
-A failure on the private path is reported and never retried over TCP, so a healthy TCP tunnel does not rule that path out. The socket transport's contract is in [host-forward spec, Authority](./specs/host-forward.md#authority).
+A write with no current private socket — no operator session on the serving dashboard, no advertised socket, a legacy or invalid socket, or a non-Unix host — is refused with `forward_socket_unavailable` (HTTP 403) before anything is sent over TCP. A failure on the private path is reported and never retried over TCP, so a healthy TCP tunnel does not rule that path out. The socket transport's contract is in [host-forward spec, Authority](./specs/host-forward.md#authority).
 
 `GET /api/hosts/<host>/connection` reports the tunnel's state from that identity read, plus whether this session may forward writes. The dashboard's host picker reads it to show a host-level failure, version skew or a read-only host ([user-interface 2_design.md §6](../user-interface/2_design.md#6-top-level-navigation)).
 
