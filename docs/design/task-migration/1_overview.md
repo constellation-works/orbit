@@ -2,7 +2,7 @@
 title: Task Migration — Overview
 owner: claude
 created_date: 2026-07-04
-updated_date: 2026-11-27
+updated_date: 2026-12-11
 last_validated: 2026-11-01
 status: Draft
 stage: shipped
@@ -78,11 +78,11 @@ machine a disjoint id range).
 | Concern | File | Task |
 |---------|------|------|
 | Archive pack/unpack (tar.zst) | [crates/orbit-store/src/migrate/task/archive.rs](../../../crates/orbit-store/src/migrate/task/archive.rs) | [ORB-00034] |
-| Export / validated import + renumber | [crates/orbit-store/src/migrate/task/export.rs](../../../crates/orbit-store/src/migrate/task/export.rs), [crates/orbit-store/src/migrate/task/import.rs](../../../crates/orbit-store/src/migrate/task/import.rs) | [ORB-00034], [ORB-20828] |
-| Reindex from disk | [crates/orbit-store/src/migrate/task/reindex.rs](../../../crates/orbit-store/src/migrate/task/reindex.rs) | [ORB-00034] |
+| Export / validated import + renumber | [crates/orbit-store/src/migrate/task/export.rs](../../../crates/orbit-store/src/migrate/task/export.rs), [crates/orbit-store/src/migrate/task/import.rs](../../../crates/orbit-store/src/migrate/task/import.rs) | [ORB-00034], [ORB-20828], [ORB-32779] |
+| Reindex from disk | [crates/orbit-store/src/migrate/task/reindex.rs](../../../crates/orbit-store/src/migrate/task/reindex.rs) | [ORB-00034], [ORB-32779] |
 | Allocator seed/bump + prefix primitives | [crates/orbit-store/src/repository/task_index/allocator.rs](../../../crates/orbit-store/src/repository/task_index/allocator.rs) | [ORB-00034], [ORB-10721] |
 | Prefix projection into the allocator | [crates/orbit-cmd/src/registry/runtime/selection.rs](../../../crates/orbit-cmd/src/registry/runtime/selection.rs) | [ORB-10721] |
-| Request-time runtime facades | [crates/orbit-core/src/migrate/task_bundle.rs](../../../crates/orbit-core/src/migrate/task_bundle.rs) | [ORB-24534] moved export/import/reindex into application |
+| Request-time runtime facades | [crates/orbit-core/src/migrate/task_bundle.rs](../../../crates/orbit-core/src/migrate/task_bundle.rs) | [ORB-24534] moved export/import/reindex out of bootstrap; [ORB-28450] moved them to `migrate/task_bundle.rs` |
 | Open-time allocator seeding | [crates/orbit-core/src/bootstrap/task_migration.rs](../../../crates/orbit-core/src/bootstrap/task_migration.rs) | [ORB-00034] introduced seeding; [ORB-24534] kept only open-time code here |
 | CLI surfaces | [crates/orbit-cli/src/command/task/export.rs](../../../crates/orbit-cli/src/command/task/export.rs), [import.rs](../../../crates/orbit-cli/src/command/task/import.rs) | [ORB-00034] |
 | `[tasks] id_start` config | [crates/orbit-config/src/registry/settings/table/key_head.rs](../../../crates/orbit-config/src/registry/settings/table/key_head.rs) | [ORB-00034] |
@@ -96,8 +96,10 @@ foreign-prefix reindex entries from advancing the local allocator, and
 recovery guidance, while [ORB-15668] reconciled the authority rules with
 shipped follower claims. [ORB-12725] moved machine identity configuration
 from `host.toml` into global `config.toml`. [ORB-24534] moved the request-time
-`OrbitRuntime::{export_tasks, import_tasks, reindex_tasks}` facades into
-`application/task_bundle/migration.rs`; bootstrap now keeps allocator seeding only.
+`export_tasks`, `import_tasks` and `reindex_tasks` facades out of bootstrap, and
+[ORB-28450] placed them in `crates/orbit-core/src/migrate/task_bundle.rs`; bootstrap
+now keeps allocator seeding only. [ORB-32779] moved task import, restore and
+reindex from `boundary/` into `migrate/task/`.
 
 ## 4. The migration recipe
 
@@ -337,6 +339,8 @@ that record and the current [distributed-drain setup procedure](../../runbooks/R
 - [ORB-15666] corrected the lost-registry recovery procedure.
 - [ORB-15668] reconciled task authority guidance with claimed follower execution.
 - [ORB-20828] preflighted unresolved import relation targets before any registry or bundle write.
-- [ORB-24534] moved request-time bundle migration into the application layer.
+- [ORB-24534] moved request-time bundle migration out of bootstrap.
+- [ORB-28450] dissolved `application/` and placed request-time `export_tasks`, `import_tasks` and `reindex_tasks` in `crates/orbit-core/src/migrate/task_bundle.rs`.
+- [ORB-32779] moved task import, restore and reindex from `boundary/` into `migrate/task/`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

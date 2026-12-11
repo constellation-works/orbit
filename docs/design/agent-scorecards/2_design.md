@@ -2,8 +2,8 @@
 title: Agent Scorecards — Design
 owner: claude
 created_date: 2026-10-18
-updated_date: 2026-12-04
-last_validated: 2026-12-04
+updated_date: 2026-12-11
+last_validated: 2026-12-11
 status: Draft
 feature: agent-scorecards
 doc_role: design
@@ -76,7 +76,7 @@ with no median subtracted.
 - Expectation-adjusted axes place the row by `row.contributions[key]`, the
   signed excess the score sums (`weight × (full-precision rate −
   full-precision expected rate)`) at full `f64` precision, with floating-point
-  ULP noise around zero mapped to positive zero. It is not a difference of the
+  ULP noise around zero mapped to positive zero [ORB-26791]. It is not a difference of the
   two-decimal display rates. A positive or negative excess that those display
   rates would turn into zero still plots on that side of the middle ring. Exact
   zero excess, including a raw count equal to its expected count, sits at radius
@@ -109,7 +109,7 @@ with no median subtracted.
   when every axis is expectation-adjusted, **Expected / fleet median** when the
   chart mixes the two kinds, and **Fleet median** when none is. The plot's
   accessible name says the same. When an axis has no data, the legend also
-  shows **No data (no marker)**; a radar with every axis scored has no such key.
+  shows **No data (no marker)** [ORB-29763]; a radar with every axis scored has no such key.
 - Roles with fewer than five scored terms add count-valued **Shown, not
   scored** axes, stopping at five. The fixed preference order is unclassified
   rework/regressions, dropped initiative, unknown origin, infrastructure
@@ -225,7 +225,7 @@ Every problem counts against exactly one role, or against none (**Not scored**).
 | Lock wait on a path the holder reserved through a selector that covered none of its landed files | lock-wait episodes, pilot receipt | Pilot | the holder task's pilot run |
 | Rework with cause `infrastructure`, `other` or no recorded cause | history | Not scored | — |
 
-A rework's **cause** is the cause of the status change that ended the attempt (an operator's requeue is passed over for the change before it). A run failure is cause `crew` only while nothing judged it otherwise: when final recovery recorded a fault for the run that change names, the fault decides (`implementer` → `crew`, `specification` → `spec`, `infrastructure` → `infrastructure`; `review`, `orbit`, `external` and `unknown` → `other`), and a final-recovery escalation with no recorded fault is `other`, because an escalation hands the task to a person rather than judging the work. So an infrastructure interruption, a recovery refusal and a requeue of the unchanged candidate are never implementer rework, and in a mixed history each restart keeps the cause of its own run [ORB-23642]. Before its retirement, the crew-memory evidence builder mapped these same charges to `crew_rework`; the current implementer scorecard still uses these rules to attribute crew-caused rework.
+A rework's **cause** is the cause of the status change that ended the attempt (an operator's requeue is passed over for the change before it). A run failure is cause `crew` only while nothing judged it otherwise: when final recovery recorded a fault for the run that change names, the fault decides (`implementer` → `crew`, `specification` → `spec`, `infrastructure` → `infrastructure`; `review`, `orbit`, `external` and `unknown` → `other`), and a final-recovery escalation with no recorded fault is `other`, because an escalation hands the task to a person rather than judging the work. So an infrastructure interruption, a recovery refusal and a requeue of the unchanged candidate are never implementer rework, and in a mixed history each restart keeps the cause of its own run [ORB-23642]. Before its retirement, the crew-memory evidence builder mapped these same charges to `crew_rework`; the current implementer scorecard still uses these rules to attribute crew-caused rework [ORB-33030].
 
 A regression's **escape** decides its owner, because the escape records which safeguard failed. Its **nature** takes precedence: `merge_reintroduced` and `contract_drift` go to Not scored regardless of escape. Every other nature follows the escape's owner. Ownership does not by itself make a problem a scored term; `no_test` regressions are scored for Implementers as escaped regressions (§5.2) [ORB-21789]. Two consequences follow:
 
@@ -288,7 +288,7 @@ Shrinking toward the average can reverse the order of rows with different suppor
 
 Rows with fewer than 10 units (`min_support`, default 10, at least 1) are `below_support`. They are greyed, listed after every supported row, and have no rank. Their scores are still computed and shown.
 
-A row with no supported outcome to score is `unjudged`: a reviewer row none of whose units has a verdict (§5.3), or a pilot row with zero assessed tasks and no term meeting its support (§5.4). It has no rank and no score (`raw` and `score` are null), is greyed with an `unjudged` tag, is listed after every other row, and is left out of the fleet average. For pilots, settled warning assessments can exist even with no assessed tasks; their warning terms need 10 settled assessments (`warning_min_support`) and remain provisional below that threshold. With enough settled assessments, warning terms can score without assessed tasks, but the row remains below assessed-task `min_support` and unranked. Pilot calibration separately needs `min_support` placed tasks.
+A row with no supported outcome to score is `unjudged`: a reviewer row none of whose units has a verdict (§5.3), or a pilot row with zero assessed tasks and no term meeting its support (§5.4) [ORB-32022]. It has no rank and no score (`raw` and `score` are null), is greyed with an `unjudged` tag, is listed after every other row, and is left out of the fleet average. For pilots, settled warning assessments can exist even with no assessed tasks; their warning terms need 10 settled assessments (`warning_min_support`) and remain provisional below that threshold. With enough settled assessments, warning terms can score without assessed tasks, but the row remains below assessed-task `min_support` and unranked. Pilot calibration separately needs `min_support` placed tasks.
 
 ### 4.3a Score interval
 
@@ -378,8 +378,7 @@ contribution, with a null rate rather than a measured zero.
 can exceed one per reviewed task. Other terms include unreviewed and unlanded
 implemented tasks, not just tasks with the outcome.
 
-**Sparse tiers:** below 30 fleet row-task observations, a tier retains its own
-observations and borrows evidence from the nearest supported assessed tier in
+**Sparse tiers [ORB-23071]:** below 30 fleet row-task observations, a tier retains its own observations and borrows evidence from the nearest supported assessed tier in
 `low < medium < hard < xhard` order. Equal distances prefer the lower tier;
 size does not choose the reference. If no assessed tier is supported, or the
 sparse tier is unassessed, use the supported tiers together, weighted by their
@@ -592,7 +591,7 @@ return 400 as on the other scorecard routes.
 
 **Current.**
 
-Unit: **settled reviews**, meaning review gate attempts by the row's model at the row's recorded effort whose verdict settled in the window. Review jobs that file findings as tasks count too: each attempt of a review job task that filed at least one finding (a bug tagged `code-review`, `delivery-code-review`, `qa-full-sweep`, `qa-sweep` or `security-review`, linked `spawned_from` the job) is one unit, in the window of the attempt's start, under the attempt's model and recorded effort.
+Unit: **settled reviews**, meaning review gate attempts by the row's model at the row's recorded effort whose verdict settled in the window. Review jobs that file findings as tasks count too: each attempt of a review job task that filed at least one finding (a bug tagged `code-review`, `delivery-code-review`, `qa-full-sweep`, `qa-sweep` or `security-review`, linked `spawned_from` the job) is one unit, in the window of the attempt's start, under the attempt's model and recorded effort [ORB-32058].
 
 | Term | Weight | Definition |
 |---|---|---|
@@ -643,7 +642,7 @@ The role panel, **How verdicts turned out**, splits each reviewer's settled revi
 
 Unit: **assessed tasks**, meaning done tasks with a landed commit whose newest task-pilot receipt was written in the window. Bulk tasks (more than 12 landed files) and `no-diff-expected` tasks are left out. A row is the model and recorded effort of the pilot run the newest receipt names (`pilot_run_id`), with the contributing crews as detail; an older receipt without that field is matched to the one task-pilot run active when it was written, or among several, the one whose step outputs carry its operation id. The pilot crew comes from the run’s frozen `workflow.purpose_crews.task_pilot` draw, falling back to its `workflow.low_complexity_crews` draw for older runs. This is the same lookup readiness authentication failures and routine provider holds use. A missing draw or a receipt whose run is not found is ranked as `crew unknown`. The model comes from the invocation of the worker paired with the apply report carrying the receipt’s exact operation id. Task links distinguish fan-out invocations; a task-linked retry uses its latest recorded model, including an explicitly missing model. Without a matching report, only one recorded worker can identify the round; legacy invocations without task links must also be unique. Missing or ambiguous evidence is `model unknown`, never a different pilot or repair round. Neither field falls back to the run’s `resolved_crew` or `crew_model`, which describe the wrapper. Crew-draw and apply-report state is batch-read as a slim projection. One accounting-invocation read is grouped by run, preserving the per-run 1,000-record limit and model-selection semantics; failed or truncated evidence leaves the model unknown [ORB-24977]. The task detail’s **Handled by** pilot badges share this resolver, deriving historical identities on read while keeping the receipt’s original run and time. Linked task-detail receipts load only their named runs. No task history, settings or stored actor attribution is rewritten.
 
-The pilot's selectors are the newest receipt's `context_files_after`; the filer's are the oldest receipt's `context_files_before`. Both are graded against the files the landed commit changed. Recall is landed files a selector covers ÷ landed files; precision is selectors that cover a landed file ÷ selectors; F1 is their harmonic mean. A `dir:` selector covers the files beneath it and a wildcard selector the files it matches. A mirrored or generated output counts as covered when a selector covers its source: `plugin/skills/**` through `crates/orbit-core/assets/skills/**`, the CLI help, output and MCP snapshot goldens through any CLI, MCP, tools or governance source, and `docs/INDEX.md` through any `docs/` file. These rules live in `application/agents/roles/pilots.rs`; Analytics › Codebase no longer grades pilots.
+The pilot's selectors are the newest receipt's `context_files_after`; the filer's are the oldest receipt's `context_files_before`. Both are graded against the files the landed commit changed. Recall is landed files a selector covers ÷ landed files; precision is selectors that cover a landed file ÷ selectors; F1 is their harmonic mean. A `dir:` selector covers the files beneath it and a wildcard selector the files it matches. A mirrored or generated output counts as covered when a selector covers its source: `plugin/skills/**` through `crates/orbit-core/assets/skills/**`, the CLI help, output and MCP snapshot goldens through any CLI, MCP, tools or governance source, and `docs/INDEX.md` through any `docs/` file. These rules live in `crates/orbit-core/src/app/agent/role/pilots.rs`; Analytics › Codebase no longer grades pilots.
 
 | Term | Weight | Definition |
 |---|---|---|
@@ -661,7 +660,7 @@ The **observed tier** ranks the window's assessed tasks that have an assessed ti
 
 Tier calibration uses only **placed tasks** as its denominator and support (`term_units.tier_calibration`), leaving unplaced tasks out of both the credit and denominator. The tier matrix reports placement coverage as `placed` and `not_placed`. Below the query's `min_support` placed tasks, calibration is provisional and contributes nothing to the score even if the row has enough assessed tasks to rank. Zero placements therefore mean unmeasured calibration: its displayed rate is 0 with support 0 and a provisional marker, never evidence of incorrect assessments. F1 lift, costly misses and lock-wait hours retain all assessed tasks as their denominator; warning terms retain settled assessments and their independent minimum of 10. With full placement coverage and sufficient support, calibration and the score are unchanged.
 
-**Pilot warnings.** F1 lift, tier calibration, costly misses and lock-wait hours grade done tasks; the three warning terms grade every assessment, held or clean, by how it settled. They live in `application/agents/roles/pilot_warnings.rs`. An assessment is one task-pilot receipt: the receipt comment the apply step seals with the assessment artifact it persisted (legacy receipts contain the audit inline). It is **held** when that assessment has at least one finding that holds promotion (`blocked_by`, `adr_conflicts`, `contract_conflicts`, `utility_warnings`, `surface_warnings` or `validation_tool_warnings`), and **clean** otherwise. A finding marked `holds_promotion: false` is advisory and never counts. A `blocked_by`, `utility_warnings` or `surface_warnings` finding is judged against the task's current dependency edges, never against which prerequisites are done now: the done state at assessment time is not stored, and a prerequisite finishing later must not turn a past hold clean. The receipt says only whether the assessment held. How it settled comes from task history (edits and status transitions) and block-triage markers, never from agent output.
+**Pilot warnings.** F1 lift, tier calibration, costly misses and lock-wait hours grade done tasks; the three warning terms grade every assessment, held or clean, by how it settled. They live in `crates/orbit-core/src/app/agent/role/pilot_warnings.rs`. An assessment is one task-pilot receipt: the receipt comment the apply step seals with the assessment artifact it persisted (legacy receipts contain the audit inline). It is **held** when that assessment has at least one finding that holds promotion (`blocked_by`, `adr_conflicts`, `contract_conflicts`, `utility_warnings`, `surface_warnings` or `validation_tool_warnings`), and **clean** otherwise. A finding marked `holds_promotion: false` is advisory and never counts. A `blocked_by`, `utility_warnings` or `surface_warnings` finding is judged against the task's current dependency edges, never against which prerequisites are done now: the done state at assessment time is not stored, and a prerequisite finishing later must not turn a past hold clean. The receipt says only whether the assessment held. How it settled comes from task history (edits and status transitions) and block-triage markers, never from agent output.
 
 A **scope edit** is an `updated` history entry written by someone other than `task-pilot` or `system` whose note names `description` or `acceptance_criteria`. A **bare-note edit** is one whose note names no document. Every envelope-only write leaves that bare note: context files, dependencies and relations, but also tags, title, priority and crew. So history cannot tell a scope fix from bookkeeping there.
 
@@ -910,5 +909,11 @@ Each track updates the docs its change makes stale in the same PR. That includes
 - [ORB-24640] — preserved explicit provider-default effort through stored-facts reuse.
 - [ORB-23728] — indexed invocations by run to bound cached scorecard projections.
 - [ORB-24977] — batched scan inputs and narrowed invalidation to cut uncached scan cost.
+- [ORB-23071] — replaced largest-tier fallback with conservative exchange shrinkage for sparse tiers.
+- [ORB-26791] — retained full `f64` precision for genuine expectation-adjusted excesses while snapping ULP noise around zero.
+- [ORB-29763] — added the `No data (no marker)` radar legend key when an axis lacks data.
+- [ORB-32022] — documented `unjudged` pilot rows when assessed tasks are zero and warning terms are below support.
+- [ORB-32058] — documented `qa-full-sweep` findings as reviewer scorecard review-job units.
+- [ORB-33030] — updated the crew-memory rework note after crew-memory evidence retirement.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -2,8 +2,8 @@
 title: Agent Scorecards — Overview
 owner: claude
 created_date: 2026-10-18
-updated_date: 2026-11-15
-last_validated: 2026-11-15
+updated_date: 2026-12-11
+last_validated: 2026-12-11
 status: Draft
 stage: shipped
 next: "—"
@@ -12,7 +12,7 @@ doc_role: overview
 type: design
 summary: One scorecard per agent role (implementers, reviewers, task pilots), ranked by model and recorded effort, where each problem counts against exactly one role.
 tags: [agent-scorecards, dashboard, analytics]
-paths: ["crates/orbit-core/src/application/agents/**", "crates/orbit-web/src/api/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-core/src/app/codebase/pilot/**", "crates/orbit-web/assets/dashboard/js/agents.js"]
+paths: ["crates/orbit-core/src/app/agent/**", "crates/orbit-web/src/api/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-core/src/app/codebase/pilot/**", "crates/orbit-web/assets/dashboard/js/agents.js"]
 related_features: [user-interface, review-gate, finding-verification]
 related_artifacts: []
 ---
