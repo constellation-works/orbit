@@ -203,11 +203,11 @@ Adding a key to `experiments.config_keys` alone cannot enable it; both code and 
 
 ### Audit rows and `orbit run show`
 
-Each dispatch changed by a live arm records an `activity.experiment_overlay_applied` audit row. It stores the arm, instruction hash and source, tools added and removed, skill names mapped to bundle digests, and a `sha256:` digest over received surfaces.
+Each dispatch changed by a live arm records one `activity.experiment_overlay_applied` audit row holding one record per applied overlay. Each record stores the arm, instruction hash and source, tools added and removed, skill names mapped to bundle digests, and a `sha256:` digest over received surfaces.
 
 A skill bundle digest covers sorted relative paths, file contents and executable bits.
 
-`orbit run show` prints each captured arm as `shadow` or `live` with its overlay digest. It also prints one `Experiment applied:` line per row, including each skill's digest, after `Tag instructions:`; its JSON includes the same map.
+`orbit run show` prints each captured arm as `shadow` or `live` with its overlay digest. It also prints one `Experiment applied:` line per applied overlay, including each skill's digest, after `Tag instructions:`; its JSON includes the same map. A dispatch with two applied overlays therefore produces two `Experiment applied:` lines from its single audit row.
 
 ## How enrollment and crew overrides work
 
