@@ -190,7 +190,9 @@ pub(super) fn execute(
     input: Value,
 ) -> Result<Value, OrbitError> {
     let runtime = core.runtime();
-    let requested_field = task::singular_field(&input);
+    let requested_field = matches!(action, OrbitBuiltinAction::Task(TaskVerb::Show))
+        .then(|| task::singular_field(&input))
+        .flatten();
     let (mut input, mut redaction_report) =
         super::artifact_redaction::sanitize_tool_input(action, input)?;
     let resident_response = super::artifact_redaction::ResidentResponse::for_call(

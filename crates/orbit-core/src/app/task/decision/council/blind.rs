@@ -7,6 +7,7 @@
 //! crew, model, provider or writer, on the record and in JSON a record
 //! carries as text. Free text a person or agent wrote is left as it is.
 
+use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
 use orbit_types::task::{ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_SEATED_EVENT};
 use serde_json::{Value, json};
 
@@ -18,7 +19,7 @@ const HIDDEN: &str = "hidden";
 /// read answers that field's bare value with no key to judge it by, so the
 /// selector names it.
 pub(crate) fn council_member_read(shown: &mut Value, field: Option<&str>) {
-    if let (Value::String(_), Some(field)) = (&*shown, field) {
+    if let Some(field) = field {
         let mut keyed = json!({ field: shown.take() });
         project(&mut keyed);
         *shown = keyed.get_mut(field).map(Value::take).unwrap_or_default();
@@ -36,14 +37,10 @@ pub(crate) fn singular_field(requested: &Value) -> Option<String> {
     {
         return None;
     }
-    let mut names = match requested.get("field")? {
-        Value::String(text) => text.split(',').map(str::trim).map(str::to_owned).collect(),
-        Value::Array(items) => items
-            .iter()
-            .filter_map(|item| item.as_str().map(|name| name.trim().to_owned()))
-            .collect(),
-        _ => Vec::new(),
-    };
+    let mut names = optional_csv_or_string_list_alias(requested, &["field"])
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     names.retain(|name: &String| !name.is_empty());
     (names.len() == 1).then(|| names.remove(0))
 }
