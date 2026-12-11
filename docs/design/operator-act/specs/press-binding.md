@@ -142,16 +142,17 @@ No token crosses hosts.
 2. The write travels over the SSH stream-local forward to the remote's forward socket. The
    remote already marks such a request (`AuthenticatedForward`,
    `crates/orbit-web/src/api/write_caller.rs`) and takes its attribution from the forwarded
-   session header. With this spec that mark also passes the gate.
-3. A write is never sent over the TCP forward. Today `send_forwarded` falls back to it when
-   the remote has no forward socket. The remote would now refuse it, so the serving side
-   refuses first and names the cause.
-4. The forward socket's directory moves from `/tmp` into `~/.orbit/run`, and the macOS mask
+   session header. That mark passes the gate.
+3. A write is never sent over the TCP forward. `send_forwarded`
+   (`crates/orbit-web/src/api/forward.rs`) refuses first with `forward_socket_unavailable`
+   (HTTP 403) when the remote has no current forward socket — no advertised socket, or a
+   legacy or invalid socket — and names the cause. The remote refuses such a write as well.
+4. The forward socket lives in `~/.orbit/run` (relocated from `/tmp`), and the macOS mask
    for that directory also denies a Unix-socket connection. A Linux sandbox already hides
    `/tmp`. A macOS worker's profile does not.
 
-Without the forward socket, reads still work on every path. Writes need a remote on a build
-with this spec, started with `--operator`.
+Without the forward socket, reads still work on every path. Writes need a remote on a current
+build, started with `--operator`.
 
 ## What it stops and what it leaves open
 
