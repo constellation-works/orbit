@@ -118,7 +118,7 @@ Internal worker reads and typed claim updates use host-owned session provenance.
 
 Managed worker processes cannot launch that mode, even after removing their activity environment. Neither initialize metadata nor tool arguments can grant it.
 
-Ordinary agent calls containing `_worker_read` or `_worker_update` are refused before routing and again at the owner. Allowed worker updates still pass through input redaction and record any redaction audit against the claimed task.
+Ordinary agent calls containing `_worker_read`, `_worker_update` or `_worker_steering` are refused before routing and again at the owner. Allowed worker updates still pass through input redaction and record any redaction audit against the claimed task.
 
 ### Routing worker MCP calls
 
