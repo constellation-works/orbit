@@ -118,6 +118,7 @@ impl MemberHost for Host<'_> {
             | StateTriggerKind::PilotWarningsHeld
             | StateTriggerKind::BlockEscalated
             | StateTriggerKind::DecisionRequested
+            | StateTriggerKind::ActRequested
             | StateTriggerKind::NoticeStanding
             | StateTriggerKind::ResidentDue => None,
         };
@@ -173,6 +174,7 @@ impl MemberHost for Host<'_> {
                 "escalation_triage"
             }
             StateTriggerKind::DecisionRequested => "decision_request",
+            StateTriggerKind::ActRequested => "act_council",
             StateTriggerKind::NoticeStanding => "notice_standing",
             StateTriggerKind::ResidentDue => "resident_cycle",
         };
@@ -315,6 +317,15 @@ impl Host<'_> {
                 TaskStatus::Proposed,
                 TaskStatus::Review,
             ],
+            // An act request sits on a human crew's task, most often the
+            // holder Orbit filed for it in the backlog.
+            StateTriggerKind::ActRequested => vec![
+                TaskStatus::Backlog,
+                TaskStatus::Proposed,
+                TaskStatus::InProgress,
+                TaskStatus::Blocked,
+                TaskStatus::Review,
+            ],
             // A mandate cycles while its assignment is open and not handed
             // off; review, done, archived and rejected end its cycles.
             StateTriggerKind::ResidentDue => vec![
@@ -341,6 +352,7 @@ impl Host<'_> {
             | StateTriggerKind::ExecutionFailed
             | StateTriggerKind::FindingUnverified
             | StateTriggerKind::DecisionRequested
+            | StateTriggerKind::ActRequested
             | StateTriggerKind::NoticeStanding
             | StateTriggerKind::ResidentDue => None,
         }
@@ -451,7 +463,13 @@ impl Host<'_> {
         let [task_id] = member.task_ids.as_slice() else {
             return Ok(None);
         };
-        Ok(task::get_task_decision_requests(self.runtime, task_id)?
+        // An act request derives nothing from review or forge evidence.
+        let requests = if self.trigger.kind == StateTriggerKind::ActRequested {
+            task::local_task_decision_requests(self.runtime, task_id)?.requests
+        } else {
+            task::get_task_decision_requests(self.runtime, task_id)?
+        };
+        Ok(requests
             .into_iter()
             .find(|request| request.id == member.fingerprint))
     }

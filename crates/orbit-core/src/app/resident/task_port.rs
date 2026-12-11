@@ -39,6 +39,10 @@ impl TaskResidentPort for TaskPort<'_> {
         ConsensusHold(self.0).apply_answer(request, answer_id, actor_label)
     }
 
+    fn refuse_identity_in_text(&self, fields: &[(&str, &str)]) -> Result<(), OrbitError> {
+        super::blind::BlindSeats(self.0.host()).check_text(fields.iter().copied())
+    }
+
     fn raise_consensus_as_resident(
         &self,
         action_key: &str,

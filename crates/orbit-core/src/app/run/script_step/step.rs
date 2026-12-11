@@ -44,8 +44,8 @@ use crate::app::run::{ScriptScopeLauncher, script_containment_is_strict, script_
 use crate::runtime::{Base, Run};
 
 /// Why `machine.worker_containment = strict` refuses a script step on macOS.
-const MACOS_STRICT_REFUSAL: &str = "machine.worker_containment is strict, and macOS gives a \
-     script step no kernel containment (no memory or task limits), so strict refuses every \
+pub(super) const MACOS_STRICT_REFUSAL: &str = "machine.worker_containment is strict, and macOS \
+     gives a script step no kernel containment (no memory or task limits), so strict refuses every \
      script step on macOS; set machine.worker_containment to warn to run it under the profile \
      alone";
 
@@ -336,7 +336,7 @@ fn prepare_and_run(
         }
     };
 
-    let scratch = ScriptScratch::create(runtime.base(), request)?;
+    let scratch = ScriptScratch::create(runtime.base(), &request.run_id, &request.step_id)?;
     let mut result = run_in_scratch(RunPlan {
         env,
         request,
@@ -433,7 +433,7 @@ pub(super) fn script_cwd(
 
 /// The trees a script must not see: the cwd's `.orbit/`, the global root
 /// and the workspace's own `.orbit/`.
-fn script_masked_trees(runtime: &Base, cwd: &Path) -> Vec<PathBuf> {
+pub(super) fn script_masked_trees(runtime: &Base, cwd: &Path) -> Vec<PathBuf> {
     let mut masked = vec![cwd.join(".orbit"), runtime.global_root()];
     if let Ok(orbit_dir) = runtime.paths().orbit_dir.canonicalize() {
         masked.push(orbit_dir);

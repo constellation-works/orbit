@@ -280,12 +280,14 @@ fn agent_label_round_trips(model: &str) -> bool {
 /// an operator. Other labels include `human:<user>`, `operator`, an
 /// `ORBIT_ACTOR` or dashboard author. Shared by recovery and pilot admission.
 /// The decision `model` actor is automation, so no guard that needs a human
-/// resolution accepts a model answer.
+/// resolution accepts a model answer; the act council (`act:council`) is
+/// automation for the same reason.
 pub fn is_automation_actor(label: &str) -> bool {
     let label = label.trim();
     label == "system"
         || label == crate::task::MODEL_ANSWER_ACTOR
         || label == crate::workflow::CONSENSUS_PEER_ACTOR
+        || label == crate::task::ACT_COUNCIL_ACTOR
         || label == "task-pilot"
         || label == "finding-verification"
         || label.starts_with(MACHINE_ID_PREFIX)

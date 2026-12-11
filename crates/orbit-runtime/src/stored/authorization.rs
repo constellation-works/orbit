@@ -49,6 +49,31 @@ impl RuntimeKernel {
         )
     }
 
+    /// Routing hint for the nested client of an act council member: its
+    /// ballot goes to the run's broker, which alone authenticates the run,
+    /// and what it reads is shown blind. A member reads a pinned source
+    /// inspection, whose invocation names its run as the session and
+    /// carries no job-run authority.
+    pub fn env_names_act_council(&self, env: &orbit_common::Env) -> bool {
+        let named = |value: Option<&std::ffi::OsStr>| {
+            value
+                .and_then(std::ffi::OsStr::to_str)
+                .and_then(crate::base::managed_env::non_empty)
+                .is_some_and(|run_id| self.is_act_council_run(run_id))
+        };
+        crate::base::managed_env::managed_dispatch_context_from_env(env)
+            && (named(env.orbit_run_id()) || named(env.orbit_session_id()))
+    }
+
+    /// Whether `run_id` is an act council's run in this workspace. A failed
+    /// lookup is not one.
+    pub fn is_act_council_run(&self, run_id: &str) -> bool {
+        matches!(
+            self.stores().jobs().get_job_run(run_id),
+            Ok(Some(run)) if run.job_id == orbit_types::task::ACT_COUNCIL_JOB
+        )
+    }
+
     /// Admit one governed operator operation against the process envelope as
     /// well as the session, so a managed run shelling out to the CLI resolves
     /// as `agent` and is refused. Returns how the operator was identified.

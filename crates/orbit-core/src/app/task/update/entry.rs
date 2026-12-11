@@ -6,6 +6,7 @@ use orbit_types::task::{CrewSource, Task, TaskHistoryEntry, TaskStatus};
 
 use crate::OrbitRuntime;
 use crate::app::task::CreationCrewAssignment;
+use crate::app::task::decision::ActCouncils;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRow, TaskUpdateParams};
 
 /// Which lifecycle rules a status change on this write must satisfy
@@ -91,6 +92,31 @@ pub(crate) enum TaskFieldWriter {
     Agent,
     /// In-process machinery that is neither an operator nor an agent.
     Machinery,
+}
+
+impl ActCouncils<'_> {
+    /// The holder write of an act council's approval: the answer comment, and
+    /// the completion once every approved act applied. The writer is
+    /// `act:council`, an automation actor; only the council's own answer entry
+    /// calls this, after admitting the approval against the host's table.
+    pub(crate) fn write_holder(
+        &self,
+        id: &str,
+        params: TaskUpdateParams,
+    ) -> Result<Task, OrbitError> {
+        let rt = self.0;
+        rt.ensure_coordination_task_write_permitted()?;
+        super::locked::update_task_with_context(
+            rt,
+            id,
+            params,
+            TaskUpdateContext {
+                actor_override: Some(orbit_types::task::ACT_COUNCIL_ACTOR.to_string()),
+                status_authority: StatusAuthority::Internal,
+                ..Default::default()
+            },
+        )
+    }
 }
 
 /// The in-crate task setter. Status changes are *not* checked against the

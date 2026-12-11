@@ -90,6 +90,7 @@ A state trigger watches for members of its `kind` (tasks, resident mandates or w
 | `preparation_eligible` | `job:task_pilot_pipeline` | Proposed or backlog tasks that need a task-pilot assessment. |
 | `resident_due` | `job:resident_cycle_pipeline` | Resident mandates that are due. `batch_size` is optional; if set it must be 1, and omitted it admits one mandate per cycle. |
 | `decision_requested` | `job:decision_request_pipeline` (not shipped) | Tasks with an open decision request that has not been notified. |
+| `act_requested` | `job:act_council_pipeline` | Open act requests the host's `[acts]` table lets a council approve. One member per request; none while `acts.machine_approval` is `off`. `batch_size` must be 1. |
 | `notice_standing` | `job:notice_standing_pipeline` (not shipped) | Warn notices that an operator did not post and that have stood for `decision_channel.notice_after`. One member per notice. |
 | `finding_unverified`, `pilot_warnings_held`, `block_escalated`, `execution_failed` | Retired | An old file still loads, and the routine is skipped as retired. |
 

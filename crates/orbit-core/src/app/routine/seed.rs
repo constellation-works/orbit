@@ -67,6 +67,10 @@ pub(crate) const DEFAULT_ROUTINE_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/routines/resident_cycle.yaml"),
     ),
     (
+        "act_council",
+        include_str!("../../../assets/routines/act_council.yaml"),
+    ),
+    (
         "worktree_gc",
         include_str!("../../../assets/routines/worktree_gc.yaml"),
     ),

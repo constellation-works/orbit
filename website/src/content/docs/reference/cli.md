@@ -319,6 +319,7 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit decision list` | List open decision requests. `--all` adds closed ones; narrow with `--state`, `--gate`, `--task`, `--topic`, or `--q`. See [Filter and page decision lists](#filter-and-page-decision-lists). |
 | `orbit decision show <id>` \| `answer <id> <answer>` | Show one request with its allowed answers, or answer one as the operator. |
 | `orbit decision raise --task <id> --question <text> --options <json>` | [Raise a multiple-choice decision](/how-to/decision-channels/#decisions-an-agent-raises-on-a-human-task) on a human-crew task. |
+| `orbit decision council-report` | Show how often the act council agreed with the operator, by request, act kind and ballot. Operator only. |
 | `orbit decision reverse <id>` | Re-open a request that a precedent, model, or peer answer settled. Operator only. |
 | `orbit decision rule-auto <rule> <on\|off>` | Turn auto on or off for one corpus rule. |
 | `orbit decision submit <id> <answer> --channel <channel> --token <token>` | Submit a human's answer through a registered decision channel. |

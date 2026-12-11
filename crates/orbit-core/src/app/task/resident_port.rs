@@ -84,6 +84,11 @@ pub(crate) trait TaskResidentPort {
         actor_label: &str,
     ) -> Result<(), OrbitError>;
 
+    /// Refuse `seat_identity_in_text` when any `(field, text)` names a crew,
+    /// model or provider: the check that keeps consensus seats blind, which
+    /// an act council's ballots share.
+    fn refuse_identity_in_text(&self, fields: &[(&str, &str)]) -> Result<(), OrbitError>;
+
     /// Raise a tagged decision through a live resident ledger ticket.
     fn raise_consensus_as_resident(
         &self,

@@ -142,12 +142,13 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             // and recommended answer are low risk and reversible, answered
             // with its recommended answer.
             DecisionVerb::Answer => Gated(AnswerTriage),
-            // Every other answer, reversals, channel administration and
-            // apply-tool consent are the human's.
+            // Every other answer, reversals, the council report, channel
+            // administration and apply-tool consent are the human's.
             DecisionVerb::Reverse
             | DecisionVerb::RuleAuto
             | DecisionVerb::Submit
             | DecisionVerb::PluginRaise
+            | DecisionVerb::CouncilReport
             | DecisionVerb::ChannelRegister
             | DecisionVerb::ChannelRevoke
             | DecisionVerb::ChannelRotateKey

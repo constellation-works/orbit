@@ -25,7 +25,7 @@ const DEFAULT_SCRIPT_TIMEOUT_SECONDS: u64 = 600;
 
 /// The names [`script_env_with_env`] sets itself; a grant's `env_pass` never
 /// replaces them.
-const SCRIPT_FIXED_ENV: [&str; 5] = [
+pub(super) const SCRIPT_FIXED_ENV: [&str; 5] = [
     env_vars::PATH,
     env_vars::HOME,
     env_vars::TMPDIR,
@@ -40,15 +40,15 @@ pub(super) struct ScriptScratch {
 }
 
 impl ScriptScratch {
-    pub(super) fn create(runtime: &Base, request: &ScriptStepRequest) -> Result<Self, Refusal> {
+    pub(super) fn create(runtime: &Base, run_id: &str, step_id: &str) -> Result<Self, Refusal> {
         let nonce = getrandom::u32().unwrap_or_else(|_| std::process::id());
         let path = runtime
             .paths()
             .state_dir
             .join("scripts")
             .join("runs")
-            .join(path_segment(&request.run_id))
-            .join(format!("{}-{nonce:08x}", path_segment(&request.step_id)));
+            .join(path_segment(run_id))
+            .join(format!("{}-{nonce:08x}", path_segment(step_id)));
         let unavailable = |error: std::io::Error| {
             refuse(
                 script_refusal::ROOT_UNAVAILABLE,

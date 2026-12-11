@@ -3,6 +3,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::act_council::{
+    ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_SEATED_EVENT, ActCouncil,
+    ActCouncilBallot,
+};
 use super::binding::{self, DecisionBinding};
 use super::gates::{CONSENSUS_CALL_APPROVE, CONSENSUS_CALL_DECLINE, DecisionGate};
 use super::model::{
@@ -83,7 +87,34 @@ pub fn decision_requests_from_history(
     let mut superseded = BTreeSet::new();
     let mut last_close = None;
     let mut actions_by_key: BTreeMap<String, ResidentActionRow> = BTreeMap::new();
+    // The latest council seated on each act request, with its run's ballots.
+    let mut councils: BTreeMap<String, ActCouncil> = BTreeMap::new();
     for entry in history {
+        if entry.by == ACT_COUNCIL_ACTOR
+            && let Some(note) = entry.note.as_deref()
+        {
+            match entry.event.as_str() {
+                // A later run's seating replaces an earlier one, whose
+                // ballots no longer count.
+                ACT_COUNCIL_SEATED_EVENT => {
+                    if let Ok(mut council) = serde_json::from_str::<ActCouncil>(note) {
+                        council.panel.ballots.clear();
+                        council.panel.tally.clear();
+                        council.state = Default::default();
+                        council.to_operator = None;
+                        councils.insert(council.request_id.clone(), council);
+                    }
+                }
+                ACT_COUNCIL_BALLOT_EVENT => {
+                    if let Ok(ballot) = serde_json::from_str::<ActCouncilBallot>(note)
+                        && let Some(council) = councils.get_mut(&ballot.ballot.request_id)
+                    {
+                        council.record(ballot);
+                    }
+                }
+                _ => {}
+            }
+        }
         if entry.event == CONSENSUS_VERDICT_EVENT
             && entry.by == CONSENSUS_PEER_ACTOR
             && let Some(verdict) = entry
@@ -371,6 +402,12 @@ pub fn decision_requests_from_history(
         }
     }
     for (index, request) in requests.iter_mut().enumerate() {
+        if request.gate == DecisionGate::ActRequest
+            && let Some(mut council) = councils.remove(&request.id)
+        {
+            council.settle_at(now);
+            request.act_council = Some(Box::new(council));
+        }
         let mut changes = route_changes.remove(&request.id).unwrap_or_default();
         let mut election_closed = None;
         if let Some(decision) = request.consensus_decision.as_deref_mut() {

@@ -174,6 +174,10 @@ pub(crate) fn live_local_run_owning_except(
         .find(|run| {
             !run.state.is_terminal()
                 && Some(run.run_id.as_str()) != selecting_run
+                // An act council reads the task that holds its request and
+                // never works it: the operator's answer completes the task
+                // while the council still sits.
+                && run.job_id != orbit_types::task::ACT_COUNCIL_JOB
                 && run
                     .input
                     .as_ref()

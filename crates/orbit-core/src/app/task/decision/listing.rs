@@ -3,7 +3,7 @@
 use orbit_common::{DecisionRefusalCode, NotFoundKind, OrbitError};
 use orbit_store::contract::TaskDecisionSnapshot;
 use orbit_types::task::{
-    DecisionGate, DecisionHistoryProjection, DecisionRequest, DecisionRequestState,
+    ActCouncilState, DecisionGate, DecisionHistoryProjection, DecisionRequest, DecisionRequestState,
 };
 use serde_json::{Value, json};
 
@@ -779,7 +779,10 @@ pub(crate) fn open_decisions_compact_json(requests: &[DecisionRequest]) -> Value
 /// JSON for one request as the decision surfaces serve it: the stored
 /// record with its effective (derived) state. An answered plugin request
 /// also carries its derived `apply_state`, with the plugin's `apply_code`
-/// and `apply_summary` once the apply step recorded them.
+/// and `apply_summary` once the apply step recorded them. An act council's
+/// ballots are sealed until the request closes: while it is open the panel
+/// shows `votes_cast` in their place, and the tally only once a council
+/// that is not in shadow has handed the request to the operator.
 pub(crate) fn decision_request_json(request: &DecisionRequest) -> Value {
     let mut value = serde_json::to_value(request).unwrap_or_else(|_| {
         json!({
@@ -799,6 +802,18 @@ pub(crate) fn decision_request_json(request: &DecisionRequest) -> Value {
         if let Some(summary) = &apply.summary {
             fields.insert("apply_summary".into(), json!(summary));
         }
+    }
+    if request.state == DecisionRequestState::Open
+        && let Some(council) = &request.act_council
+        && let Some(panel) = value
+            .pointer_mut("/act_council/panel")
+            .and_then(Value::as_object_mut)
+    {
+        panel.remove("ballots");
+        if council.shadow || council.state == ActCouncilState::Open {
+            panel.remove("tally");
+        }
+        panel.insert("votes_cast".into(), json!(council.panel.ballots.len()));
     }
     value
 }

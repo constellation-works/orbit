@@ -289,11 +289,17 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                         }))
             }
         };
+    // An act council member's ballot is admitted only from its run's
+    // broker, which authenticates the run; the nested client just routes.
+    #[cfg(unix)]
+    let council_ballot = name == crate::runtime::plugin::broker::BROKERED_RESIDENT_ANSWER_TOOL
+        && rt.env_names_act_council(env);
     #[cfg(unix)]
     if let Some(socket) = env.orbit_plugin_broker()
         && (host_read
             || notice_write
             || resident_call
+            || council_ballot
             || rt.tool_registry().plugin_binding(name).is_some())
     {
         let forwarded = input.clone();

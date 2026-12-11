@@ -195,7 +195,7 @@ The table says who may approve an act while the operator is away. With `machine_
 - `on` lets the council release an act at its kind's value.
 - `machine_approval` set to `shadow` or `on` with an empty `acts.council` fails the load, naming both keys. Each council entry must name a crew the global config defines, at the definition the global config gives it (a workspace overlay of that crew does not change it); a crew only a workspace file defines, an unknown crew or one listed twice also fails the load, naming `acts.council` and the crew. Set `acts.council` before `acts.machine_approval`.
 - `orbit decision show <id>` prints each act's `approval` line: who may approve it now and why. A host whose `[acts]` table cannot be read shows `operator`.
-- The council itself is not built yet: under any value, only your press approves an act.
+- A council sits only while the `act-council` routine is enabled in the workspace that holds the request. See [The act council](#the-act-council).
 
 **What no table lowers.** Whatever the table says, these acts stay `operator`:
 
@@ -205,6 +205,49 @@ The table says who may approve an act while the operator is away. With `machine_
 - An act with `needs`. Such an act is refused at the raise today.
 
 `council_runs = "host"` is the bypass mode. A council-approved line then runs unconfined, as your own press runs it, and can edit this table, the store and the grants. With `sandbox`, the default, it runs in the script sandbox at `[acts.council_ceiling]`, which by default can write nowhere and reach no network.
+
+### The act council
+
+The council is the shipped `act_council_pipeline` job, started by the `act-council` routine. `orbit workspace init` seeds the routine disabled, pinned to this host. Turning the council on takes three steps, in this order:
+
+```bash
+orbit config set --global acts.council '["crew-a","crew-b","crew-c"]'
+orbit config set --global acts.machine_approval shadow
+orbit routine enable act-council
+```
+
+Each council crew must also be dispatchable in the workspace that holds the request.
+
+| Step | What happens |
+|---|---|
+| Start | One run for each open act request whose recommended option carries only acts the table gives to a council. A request with no recommended option, or with one act on the floor, stays yours |
+| Members | One for each crew in `acts.council`, on that crew, with read tools only: tasks, artifacts, requests, search and a read-only checkout. A crew the raiser runs on sits out |
+| Ballot | `approve`, `decline` or `pass_up`, each with `checked`: the records the member opened and what each confirmed. Admitted only from the member's own council run |
+| Threshold | The strictest value among the option's acts, counted against the members who sat |
+| To you | Any `pass_up`, a decline under `all` or `single`, a split that cannot reach the threshold, or two hours. The request stays open with the tally |
+| Approved, under `on` | The request is answered by `act:council`, with the council run as provenance. Each `orbit` call is audited as `act.council_call` |
+
+- Your answer wins at any time. The ballots stay on the record.
+- Ballots are sealed while the request is open: `orbit decision show <id> --json` gives the members and the count cast under `act_council`, and the ballots once the request closes.
+- A member is told the raiser's role only. Orbit hides crews, models and providers from the task and request records it reads; text the raiser wrote can still name one.
+- With `council_runs = "sandbox"`, a `free_form` line that asks for a name outside `acts.council_ceiling.env_pass` gets no council, and neither does any line on a host with no script sandbox.
+- Changing any `[acts]` key while a council sits voids its approval: the request stays open for you.
+
+`orbit decision council-report` compares the council with you over every act request both judged. Read it in `shadow` before you set `machine_approval = "on"`:
+
+```bash
+orbit decision council-report
+orbit decision council-report --json
+```
+
+| Row | Counts |
+|---|---|
+| Requests | Requests where the council and you both approved the judged option, or neither did |
+| Requests in shadow | The same, for councils that sat under `shadow` |
+| Requests with a `<kind>` act | The same, by the kinds of the judged option's acts |
+| Ballots | Each ballot against your answer, split by whether the member shares the raiser's model family |
+
+A council that passed the request up, or had not settled when you answered, counts as not approving. The report is yours alone: an agent session is refused.
 
 ### Let a command line ask for an environment variable
 

@@ -199,9 +199,11 @@ pub(crate) use crew_draw::{
     PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_effort_note, auto_task_minted,
 };
 pub use decision::DecisionListQuery;
+pub(crate) use decision::host_acts;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::raise::AgentDecisionRaise;
 pub(crate) use decision::raise::AgentDecisionRaised;
+pub(crate) use decision::{ActCouncils, CouncilCaller, act_councils_sit, council_member_read};
 pub(crate) use decision::{
     DecisionHistoryMatches, DecisionRaiseInput, DecisionWakeReads,
     archive_ended_act_request_holders, decision_holder_params, decision_human_crew,

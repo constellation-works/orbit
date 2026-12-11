@@ -72,6 +72,7 @@ ticks stop while `orbit clock status` can still report the clock as enabled.
 | `ci-failure-sweep` | Disabled | Files failing CI runs as proposed repair tasks. |
 | `dependabot-alert-sweep` | Disabled | Files dependency alerts as tasks. |
 | `resident-cycle` | Disabled | Runs a cycle for each [resident](/reference/resident-mandates/) that is due. |
+| `act-council` | Disabled | Seats a council of models on each open act request the host's `[acts]` table lets one approve. It starts nothing while `acts.machine_approval` is `off`. |
 | `task-publication` | Disabled | [Publishes task snapshots](/how-to/task-publication/#scheduled-publication) weekly, Sunday at 04:47 host-local time. Leave it off until you opt into publishing task prose. |
 
 For stored backlog forecasts, `store-gc` keeps each workspace's newest 60

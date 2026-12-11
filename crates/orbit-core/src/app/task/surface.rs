@@ -489,6 +489,16 @@ pub(super) fn decision_fields(
         DecisionVerb::ChannelList => {
             super::list_decision_channels(runtime.base()).map(Outcome::Channels)
         }
+        DecisionVerb::CouncilReport => {
+            if agent_context_declared(runtime.env()) {
+                return Err(OrbitError::PolicyDenied(
+                    "the act council report is the operator's: it shows ballots a council \
+                     member must not read while a request is open"
+                        .into(),
+                ));
+            }
+            super::ActCouncils(runtime).report().map(Outcome::Answer)
+        }
         DecisionVerb::ChannelRegister
         | DecisionVerb::ChannelRevoke
         | DecisionVerb::ChannelRotateKey => {

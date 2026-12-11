@@ -137,11 +137,12 @@ writes nothing.
 ## Scheduling and claims
 
 Cron routines have no machine pin: every host with a registered owner checkout
-and an enabled clock evaluates them against its own store. These two seeded
+and an enabled clock evaluates them against its own store. These three seeded
 state routines declare `trigger.state.owner_machine` and `trigger.state.branch`:
 
 - `task-pilot`
 - `resident-cycle`
+- `act-council`
 
 The pins come from the seeding host's stable machine id and the registered base
 branch, and only that machine evaluates their state triggers; copy those

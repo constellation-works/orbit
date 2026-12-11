@@ -1,0 +1,42 @@
+# Default act council routine. Seeded into `.orbit/routines/` on `orbit init`
+# with the routine name, this host's registered machine id (`owner_machine`)
+# and the workspace's registered base branch resolved at seed time. It is
+# intentionally disabled: letting a council approve acts is an explicit,
+# versioned workspace decision, on top of the host's own switch.
+#
+# Each open act request whose approval the host's global `[acts]` table gives
+# to a council is one member of this trigger, and gets one
+# `act_council_pipeline` run. A request is no member while
+# `acts.machine_approval` is `off`, while an act of its recommended option is
+# the operator's under any table, or once a council has settled it. With
+# `acts.machine_approval = "shadow"` the council runs and records its
+# ballots while the operator decides; `orbit decision council-report`
+# compares the two.
+#
+# Only this host evaluates the trigger (`owner_machine`), and only its global
+# `[acts]` table is read.
+schemaVersion: 1
+name: __ORBIT_ROUTINE_NAME__
+description: >
+  Seat a council on each open act request the host's `[acts]` table lets a
+  council approve: one read-only member per crew in `acts.council`, each
+  casting one ballot. Disabled by default; set enabled to true in this
+  versioned definition to opt this workspace in. It starts nothing while
+  `acts.machine_approval` is off.
+enabled: false
+trigger:
+  state:
+    kind: act_requested
+    owner_machine: __ORBIT_OWNER_MACHINE__
+    branch: __ORBIT_BASE_BRANCH__
+    debounce_minutes: 1
+    max_wait_minutes: 5
+    max_items: 50
+    batch_size: 1
+    retries: 1
+    deadline_minutes: 120
+target: job:act_council_pipeline
+policy:
+  timeout_minutes: 120
+  overlap: forbid
+  retries: {max: 0, backoff_minutes: 5}
