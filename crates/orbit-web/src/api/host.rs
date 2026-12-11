@@ -14,7 +14,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use super::blocking;
-use super::routines::{action_capability, authorization_denied, authorized_caller};
+use super::routines::{action_capability, authorization_denied};
 use crate::state::DashboardState;
 
 // Compatibility shim. Retirement: callers import `crate::state::host_error_code`.
@@ -33,6 +33,13 @@ pub(super) struct HostRemoveQuery {
     force: bool,
 }
 
+/// Metadata needed to authorize and audit a host-edit request before reading its JSON body.
+pub(super) trait HostEditRequest: DeserializeOwned + Send {
+    const OPERATION: &'static str;
+
+    fn target(request: &Request) -> String;
+}
+
 /// `orbit host add <ssh> [--name <name>]`. Nothing else is accepted: no
 /// command, and no ssh options.
 #[derive(Debug, Deserialize)]
@@ -43,6 +50,14 @@ pub(super) struct HostAddBody {
     name: Option<String>,
 }
 
+impl HostEditRequest for HostAddBody {
+    const OPERATION: &'static str = "add";
+
+    fn target(_request: &Request) -> String {
+        "unread".to_string()
+    }
+}
+
 /// `orbit host rename <host> <name>`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,12 +65,27 @@ pub(super) struct HostRenameBody {
     name: String,
 }
 
+impl HostEditRequest for HostRenameBody {
+    const OPERATION: &'static str = "rename";
+
+    fn target(request: &Request) -> String {
+        request
+            .uri()
+            .path()
+            .rsplit('/')
+            .next()
+            .filter(|segment| !segment.is_empty())
+            .unwrap_or("unread")
+            .to_string()
+    }
+}
+
 /// A typed host-edit body that authorizes the caller before reading its body.
 pub(super) struct AuthorizedHostJson<T>(pub(super) T);
 
 impl<T> FromRequest<DashboardState> for AuthorizedHostJson<T>
 where
-    T: DeserializeOwned + Send,
+    T: HostEditRequest,
 {
     type Rejection = Response;
 
@@ -63,8 +93,36 @@ where
         request: Request,
         state: &DashboardState,
     ) -> Result<Self, Self::Rejection> {
-        if let Err(denial) = authorized_caller(&DASHBOARD_HOST_EDIT, state.operator_session()) {
-            return Err(authorization_denied(denial));
+        let origin = host_origin(state);
+        let target = T::target(&request);
+        let state_cloned = state.clone();
+        let admitted = tokio::task::spawn_blocking(move || {
+            let root = validated_host_root(state_cloned.global_root())?;
+            host::admit_dashboard_edit(
+                &root,
+                state_cloned.env(),
+                state_cloned.session(),
+                origin,
+                T::OPERATION,
+                &target,
+            )
+        })
+        .await;
+        match admitted {
+            Ok(Ok(())) => {}
+            Ok(Err(OrbitError::AuthorizationDenied(denial))) => {
+                return Err(authorization_denied(*denial));
+            }
+            Ok(Err(error)) => {
+                return Err(failure(host_error_code(&error), error.to_string(), None));
+            }
+            Err(join) => {
+                return Err(failure(
+                    "internal_error",
+                    format!("host admission panicked: {join}"),
+                    None,
+                ));
+            }
         }
 
         let body = Json::<T>::from_request(request, state).await;
@@ -187,14 +245,8 @@ pub(super) async fn show_host(
     .await
 }
 
-/// Run one admitted host edit and leave its `dashboard.operations` row, for
-/// the session this server answers on.
-fn audited_edit(
-    state: &DashboardState,
-    root: &Path,
-    edit: DashboardHostEdit<'_>,
-) -> Result<host::HostChange, OrbitError> {
-    let origin = DashboardOrigin {
+fn host_origin(state: &DashboardState) -> DashboardOrigin {
+    DashboardOrigin {
         host: state
             .env()
             .hostname()
@@ -202,13 +254,22 @@ fn audited_edit(
             .map(str::to_string),
         session: Some(state.web_session_id().to_string()),
         ..Default::default()
-    };
+    }
+}
+
+/// Run one host edit (authorizing `state.session()` in `host::dashboard_edit`)
+/// and leave its `dashboard.operations` row.
+fn audited_edit(
+    state: &DashboardState,
+    root: &Path,
+    edit: DashboardHostEdit<'_>,
+) -> Result<host::HostChange, OrbitError> {
     host::dashboard_edit(
         orbit_cmd::hosts::ports(),
         root,
         state.env(),
         state.session(),
-        origin,
+        host_origin(state),
         edit,
     )
 }
@@ -268,9 +329,6 @@ pub(super) async fn remove_host(
     UrlPath(host): UrlPath<String>,
     Query(query): Query<HostRemoveQuery>,
 ) -> Response {
-    if let Err(denial) = authorized_caller(&DASHBOARD_HOST_EDIT, state.operator_session()) {
-        return authorization_denied(denial);
-    }
     host_blocking("host remove", move || {
         let root = validated_host_root(state.global_root())?;
         let edit = DashboardHostEdit::Remove {
@@ -357,6 +415,7 @@ where
 {
     match tokio::task::spawn_blocking(op).await {
         Ok(Ok(response)) => response,
+        Ok(Err(OrbitError::AuthorizationDenied(denial))) => authorization_denied(*denial),
         Ok(Err(error)) => failure(host_error_code(&error), error.to_string(), None),
         Err(join) => failure("internal_error", format!("{label} panicked: {join}"), None),
     }

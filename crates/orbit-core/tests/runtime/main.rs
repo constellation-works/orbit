@@ -112,6 +112,7 @@ mod granted_mutation_proposals;
 mod granted_tools;
 mod granted_tools_window;
 mod held_child_guard;
+mod host_dashboard;
 mod host_labels;
 mod host_os_executor;
 mod host_os_routing;

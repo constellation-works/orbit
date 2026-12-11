@@ -55,9 +55,39 @@ impl DashboardHostEdit<'_> {
     }
 }
 
-/// Run one host-file edit the caller was already admitted for, and record it:
-/// a success (an add names the host it registered), or a failure with the refusal's text, which
-/// leads with the registry's code (such as `host_in_use`).
+/// Authorize `session` against `&DASHBOARD_HOST_EDIT` before reading a
+/// request body, recording one denied `dashboard.operations` row on refusal.
+///
+/// An authorized session records nothing here; [`dashboard_edit`] records the
+/// write outcome once the edit runs.
+pub fn admit_dashboard_edit(
+    global_root: &Path,
+    env: &Env,
+    session: Session,
+    origin: DashboardOrigin,
+    operation: &str,
+    target: &str,
+) -> Result<(), OrbitError> {
+    match crate::app::exec::authorize_session(session, &DASHBOARD_HOST_EDIT) {
+        Ok(()) => Ok(()),
+        Err(denial) => {
+            GlobalDashboardAudit::start(
+                session,
+                &DASHBOARD_HOST_EDIT,
+                target.to_string(),
+                json!({ "operation": operation }),
+                origin,
+            )
+            .deny(global_root, env, &denial);
+            Err(OrbitError::AuthorizationDenied(Box::new(denial)))
+        }
+    }
+}
+
+/// Authorize `session` against `&DASHBOARD_HOST_EDIT` and run one host-file
+/// edit, recording it: a success (an add names the host it registered), a
+/// failure with the refusal's text, which leads with the registry's code (such
+/// as `host_in_use`), or a denied row when authorization fails.
 ///
 /// The host file is machine-global and opens no workspace, so the row goes to
 /// the global store.
@@ -70,6 +100,10 @@ pub fn dashboard_edit(
     edit: DashboardHostEdit<'_>,
 ) -> Result<HostChange, OrbitError> {
     let audit = edit.audit(session, origin);
+    if let Err(denial) = crate::app::exec::authorize_session(session, &DASHBOARD_HOST_EDIT) {
+        audit.deny(global_root, env, &denial);
+        return Err(OrbitError::AuthorizationDenied(Box::new(denial)));
+    }
     let result = match edit {
         DashboardHostEdit::Add { ssh, name } => add_host(ports, global_root, ssh, name),
         DashboardHostEdit::Rename { host, name } => rename_host(global_root, host, name),

@@ -13,10 +13,12 @@
 //! validation and writes have one implementation.
 //!
 //! Host-registry commands start machine-global without selecting a workspace,
-//! so they run outside the chokepoint in `app/exec.rs`: a surface calls [`run`]
-//! or the named functions directly and keeps its own authorization. The
-//! dashboard's edits go through [`dashboard_edit`], which leaves the
-//! `dashboard.operations` row in the global store. When show
+//! so they run outside the chokepoint in `app/exec.rs`: CLI surfaces call
+//! [`run`] or the named functions directly and keep their own authorization.
+//! The dashboard's edits go through [`dashboard_edit`] (with
+//! [`admit_dashboard_edit`] for pre-body admission), which authorizes the
+//! session against `host.edit` and leaves the `dashboard.operations` row in
+//! the global store. When show
 //! or remove reports a remote host's dependents, the app reads the global
 //! workspace registry and uses [`PullDrains`] to inspect matching registered
 //! replica checkouts read-only for pending or running pull drains. Those
@@ -41,7 +43,7 @@ use std::path::{Path, PathBuf};
 
 use dependent::{host_dependents, replica_owners};
 
-pub use dashboard::{DashboardHostEdit, dashboard_edit};
+pub use dashboard::{DashboardHostEdit, admit_dashboard_edit, dashboard_edit};
 pub use dependent::dependents_of;
 pub use doctor::doctor_hosts_row;
 pub use list::{
