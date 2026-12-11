@@ -69,22 +69,36 @@ def rank(item):
 
 def macro_pinned(lines, items, assigned_to, order, kept):
     """Impl indexes that would lose sight of a `macro_rules!` macro they use."""
-    macros = {}
+    definitions = {}
     for index, item in enumerate(items):
         found = MACRO_RULES.match(item.head) if item.kind == "other" else None
         if found:
-            macros[found.group(1)] = index
-    if not macros:
+            definitions.setdefault(found.group(1), []).append(index)
+    if not definitions:
         return set()
     position = {index: at for at, index in enumerate(order)}
     pinned = set()
     for index in assigned_to:
         item = items[index]
         text = "\n".join(line.code_text for line in lines[item.start : item.end + 1])
-        for name, defined in macros.items():
-            if re.search(r"\b" + re.escape(name) + r"\s*!", text):
-                if defined < index and position[defined] > position[index]:
-                    pinned.add(index)
+        for name, defined in definitions.items():
+            if not re.search(r"\b" + re.escape(name) + r"\s*!", text):
+                continue
+            before = None
+            for at in defined:
+                if at < index:
+                    before = at
+                else:
+                    break
+            after = None
+            for at in sorted(defined, key=lambda at: position[at]):
+                if position[at] < position[index]:
+                    after = at
+                else:
+                    break
+            if before != after:
+                pinned.add(index)
+                break
     return pinned
 
 

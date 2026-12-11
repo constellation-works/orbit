@@ -121,6 +121,24 @@ impl Loud {
 }
 """
 
+MACRO_SHADOWED = """\
+struct Loud;
+
+macro_rules! shout {
+    () => {};
+}
+
+impl Loud {
+    fn go(&self) {
+        shout!();
+    }
+}
+
+macro_rules! shout {
+    () => {};
+}
+"""
+
 HOIST = """\
 fn helper() {}
 
@@ -174,6 +192,7 @@ class FixImplOrder(unittest.TestCase):
         for name, text in {
             "src/moved.rs": SOURCE,
             "src/macro_use.rs": MACRO,
+            "src/macro_shadowed.rs": MACRO_SHADOWED,
             "src/variants.rs": VARIANTS,
             "src/hoist.rs": HOIST,
         }.items():
@@ -218,6 +237,12 @@ class FixImplOrder(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("src/macro_use.rs:7: left in place", result.stderr)
         self.assertEqual(self.read("src/macro_use.rs"), MACRO)
+
+    def test_impl_between_two_same_named_macros_stays_put(self):
+        result = self.run_fixer("src/macro_shadowed.rs")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("src/macro_shadowed.rs:7: left in place", result.stderr)
+        self.assertEqual(self.read("src/macro_shadowed.rs"), MACRO_SHADOWED)
 
     def test_a_type_group_goes_above_the_functions_before_it(self):
         result = self.run_fixer("src/hoist.rs")
