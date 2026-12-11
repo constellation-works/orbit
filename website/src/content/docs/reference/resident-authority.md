@@ -357,15 +357,16 @@ refused as `mutation_mismatch`.
 
 ### Invoke or cancel a job
 
-With `jobs`, a cycle can invoke a catalog job or cancel a run, but only in a
-covered workspace. `orbit.pipeline.invoke` takes an `input` object, or
-`default_input: true` to run the job with its defaults. `orbit.pipeline.cancel`
-takes the `run_id` with `confirm: true`.
+With `jobs`, a cycle can invoke an eligible catalog job or cancel a run, but
+only in a covered workspace. A resident invocation of `orbit.pipeline.invoke`
+must pass an explicit `input` object, such as `{}`. The `default_input: true`
+form requires operator capability and is not available to resident cycles.
+`orbit.pipeline.cancel` takes the `run_id` with `confirm: true`.
 
-A cycle cannot invoke a resident cycle
-or drain job, or cancel a run of one. The default-input form also refuses a
-subroutine, a disabled job, a task-delivery job and a `workspace_`, `epic_` or
-`task_` job other than the task pilot; those need their ordinary route.
+A cycle cannot invoke a resident cycle or drain job, or cancel a run of one.
+Resident `orbit.pipeline.invoke` calls also refuse subroutines, disabled jobs,
+task-delivery jobs, and `workspace_`, `epic_` or `task_` jobs other than the
+task pilot, even when the call passes explicit input.
 
 Under the shipped consensus, a `store_gc_pipeline` invocation needs approval first;
 see [Decision channels](/how-to/decision-channels/).
