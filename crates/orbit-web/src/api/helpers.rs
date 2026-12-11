@@ -351,6 +351,9 @@ pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
             .into_response(),
         orbit_common::OrbitError::InvalidInput(msg)
         | orbit_common::OrbitError::ClaimRefused { message: msg, .. } => bad_request_shown(msg),
+        orbit_common::OrbitError::ResidentCheckpointRefused(refusal) => {
+            bad_request_shown(refusal.message)
+        }
         orbit_common::OrbitError::UnknownWorkspaceSelector(unknown) => {
             bad_request_shown(unknown.message())
         }

@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec]
 related_features: [resident-orchestrator, activity-job, mid-run-steering]
 related_artifacts: [ORB-21229, ORB-21243, ORB-21246]
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 ---
 
 # Spec: Checkpoint and resume contract
@@ -183,7 +183,7 @@ can arrive between cycles. The reported checkpoint authority never changes actua
 When the agent wrote no valid checkpoint, `resident_finalize` writes one with `outcome:
 incomplete`, `actions[]` rebuilt from the cycle's action ledger rows (the last phase of each key gives its
 `result`), empty `decisions` and `notes`, and an
-`error` field naming why (agent failed, budget exhausted, invalid record refused [ORB-28027]). If finalize
+`error` field naming why (agent failed, budget exhausted, invalid record refused [ORB-28027]). Live checkpoint validation and redaction refusals carry a typed `ResidentCheckpointRefusalCode` (`resident_record_invalid`, `resident_record_redaction_refused`, `resident_checkpoint_invalid`) and structured offending field metadata from `ResidentCommentError` through `OrbitError::ResidentCheckpointRefused` into `PipelineState.resident_checkpoint_refusal` without prose parsing; the legacy audit-log text fallback applies only to pre-existing historical runs recorded without a typed refusal [ORB-35373]. If finalize
 itself never ran (process killed), the next observe treats the cycle as dead, writes the same
 synthesized checkpoint for it, and starts a recovery cycle whose grant and checkpoint carry
 `recovery_of`. A stop, deadline or automation tick that finds a stopped mandate's cycle dead writes the same synthesized checkpoint, unless the cycle already has one, and clears the cycle. The mandate has ended, so it starts no recovery cycle; the assignment goes to review.
@@ -258,5 +258,6 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21243] and [
 - [ORB-28027] — preserved the cause of a rejected resident checkpoint in the synthesized `error` field
 - [ORB-28711] — typed `ResidentCycleChange::Started` and `Cleared` in `resident_cycle_changed` history
 - [ORB-31631] — separated `publish_resident_live_cycle` and `clear_resident_live_cycle` from the `test-support` setter
+- [ORB-35373] — carried typed resident checkpoint refusal codes and fields through `OrbitError::ResidentCheckpointRefused` into `PipelineState`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

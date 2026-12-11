@@ -571,7 +571,14 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
         .unwrap();
     let recorded_refusal = run_state.resident_checkpoint_refusal.unwrap();
     assert_eq!(recorded_refusal.cycle, dead_cycle);
-    assert_eq!(recorded_refusal.code, "resident_record_invalid");
+    assert_eq!(
+        recorded_refusal.code,
+        orbit_types::workflow::ResidentCheckpointRefusalCode::ResidentRecordInvalid
+    );
+    assert_eq!(
+        serde_json::to_value(&recorded_refusal).unwrap()["code"],
+        "resident_record_invalid"
+    );
     assert_eq!(recorded_refusal.field.as_deref(), Some("decisions.p_wrong"));
 
     // Exited before finalize (step failure); next observe synthesizes incomplete.
@@ -792,6 +799,167 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
         "audit fallback must preserve cause and field: {audit_error}"
     );
     fx.stop_run(&audit_dead_run, JobRunState::Success);
+
+    // Case 5: Legacy audit-log fallback ignores non-validation refusals
+    // (`resident_cycle_stale` / `resident_checkpoint_exists`) and falls back to `unknown`.
+    fx.update_task(
+        &watched,
+        TaskUpdateParams {
+            comment: Some("Trigger stale audit fallback case".into()),
+            ..Default::default()
+        },
+    );
+    let stale_audit_run = fx.cycle_run(&mandate, "resident-stale-audit-fallback");
+    let stale_audit_brief = fx.begin_cycle(&stale_audit_run, now + Duration::minutes(80));
+    let stale_audit_cycle = stale_audit_brief["cycle"].as_str().unwrap().to_owned();
+    orbit_core::app::audit::record_audit_event(
+        fx.runtime.stored(),
+        &orbit_store::contract::AuditEventInsertParams {
+            execution_id: format!("exec-{stale_audit_run}"),
+            command: "tool".into(),
+            subcommand: Some("run".into()),
+            tool_name: Some("orbit.resident.checkpoint".into()),
+            target_type: Some("task".into()),
+            target_id: Some(mandate.clone()),
+            role: "agent".into(),
+            status: orbit_types::telemetry::AuditEventStatus::Denied,
+            exit_code: 1,
+            duration_ms: 5,
+            working_directory: fx.runtime.paths().repo_root.to_string_lossy().into_owned(),
+            arguments_json: None,
+            stdout_truncated: None,
+            stderr_truncated: None,
+            error_message: Some(
+                "policy denied: resident_cycle_stale: record is not for the mandate's live cycle"
+                    .into(),
+            ),
+            host: None,
+            pid: std::process::id(),
+            session_id: None,
+            workspace_id: Some(fx.runtime.workspace_id().unwrap()),
+            caller_machine_id: None,
+            caller_machine_name: None,
+            process_machine_id: None,
+            process_machine_name: None,
+            transport: None,
+            effective_capabilities: Default::default(),
+            origin_session_id: None,
+            mcp_call_id: None,
+            lease_id: None,
+            task_id: Some(mandate.clone()),
+            job_run_id: Some(stale_audit_run.clone()),
+            activity_id: None,
+            step_index: None,
+        },
+    )
+    .unwrap();
+    let stale_finalize = resident::finish_resident_cycle(&fx.runtime, &stale_audit_run).unwrap();
+    assert_eq!(stale_finalize["synthesized"], true, "{stale_finalize}");
+    let stale_checkpoints = checkpoints_for_cycle(&stale_audit_cycle);
+    assert_eq!(stale_checkpoints.len(), 1);
+    let stale_error = stale_checkpoints[0].error.as_deref().unwrap();
+    assert!(
+        stale_error.contains("unknown") && !stale_error.contains("resident_cycle_stale"),
+        "stale audit row must not classify as checkpoint validation refusal: {stale_error}"
+    );
+    fx.stop_run(&stale_audit_run, JobRunState::Success);
+
+    // Case 6: Live non-checkpoint kind refusal carries typed `ResidentCheckpointInvalid`
+    // and `field: Some("kind")`, while stale-cycle refusal does not record a refusal.
+    fx.update_task(
+        &watched,
+        TaskUpdateParams {
+            comment: Some("Trigger kind and stale refusal case".into()),
+            ..Default::default()
+        },
+    );
+    let typed_run = fx.cycle_run(&mandate, "resident-typed-kind-refusal");
+    let typed_brief = fx.begin_cycle(&typed_run, now + Duration::minutes(95));
+    let typed_cycle = typed_brief["cycle"].as_str().unwrap().to_owned();
+    let stale_record = json!({
+        "kind": "resident.checkpoint",
+        "schema": 1,
+        "mandate": mandate,
+        "cycle": "stale-other-cycle",
+        "run_id": typed_run,
+        "crew": "sol",
+        "recovery_of": null,
+        "wake": typed_brief["wake"],
+        "authority": {
+            "rights": typed_brief["authority"]["rights"],
+            "observe_only": typed_brief["authority"]["observe_only"],
+            "narrowed_by": typed_brief["authority"]["narrowed_by"]
+        },
+        "actions": [],
+        "decisions": [],
+        "requests": [],
+        "notes": "stale cycle attempt",
+        "next_wake": {
+            "reason": "heartbeat",
+            "not_before": now + Duration::hours(2)
+        },
+        "continuity": "rebuilt",
+        "outcome": "idle",
+        "probe": false
+    });
+    let stale_err = fx.as_cycle_agent(&typed_run, || {
+        call(
+            &fx.runtime,
+            "orbit.resident.checkpoint",
+            json!({"task_id": mandate, "record": stale_record}),
+            McpCapability::Agent,
+        )
+        .unwrap_err()
+    });
+    assert!(stale_err.contains("resident_cycle_stale"), "{stale_err}");
+    assert!(
+        orbit_core::app::run::read_run_state(fx.runtime.stored(), &typed_run)
+            .unwrap()
+            .and_then(|state| state.resident_checkpoint_refusal)
+            .is_none(),
+        "stale cycle refusal must never record a checkpoint validation refusal"
+    );
+
+    let wrong_kind_record = json!({
+        "kind": "resident.request",
+        "schema": 1,
+        "mandate": mandate,
+        "cycle": typed_cycle,
+        "id": "req-1",
+        "decision_request": "dreq-1",
+        "task": watched,
+        "class": "product_scope",
+        "question": "Proceed?",
+        "recommended": "Yes",
+        "blocking": false,
+        "blocks": []
+    });
+    let kind_err = fx.as_cycle_agent(&typed_run, || {
+        call(
+            &fx.runtime,
+            "orbit.resident.checkpoint",
+            json!({"task_id": mandate, "record": wrong_kind_record}),
+            McpCapability::Agent,
+        )
+        .unwrap_err()
+    });
+    assert!(
+        kind_err.contains("checkpoint requires a resident.checkpoint record"),
+        "{kind_err}"
+    );
+    let kind_refusal = orbit_core::app::run::read_run_state(fx.runtime.stored(), &typed_run)
+        .unwrap()
+        .unwrap()
+        .resident_checkpoint_refusal
+        .unwrap();
+    assert_eq!(kind_refusal.cycle, typed_cycle);
+    assert_eq!(
+        kind_refusal.code,
+        orbit_types::workflow::ResidentCheckpointRefusalCode::ResidentCheckpointInvalid
+    );
+    assert_eq!(kind_refusal.field.as_deref(), Some("kind"));
+    fx.write_checkpoint(&typed_brief, &typed_run, json!({"outcome": "idle"}));
+    fx.finish_cycle(&typed_run);
 }
 
 #[test]

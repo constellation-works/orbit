@@ -6,8 +6,9 @@ use orbit_types::resource::ResourceError;
 use orbit_types::task::TaskError;
 use orbit_types::tool::WorkerBindingError;
 use orbit_types::workflow::{
-    FinalRecoveryError, JobRunStateError, RetiredBackendError, ReviewAdmissionError,
-    ReviewHistoryError, ReviewReportError, WorkflowError,
+    FinalRecoveryError, JobRunStateError, ResidentCheckpointRefusalCode, ResidentCommentError,
+    RetiredBackendError, ReviewAdmissionError, ReviewHistoryError, ReviewReportError,
+    WorkflowError,
 };
 
 use super::OrbitError;
@@ -163,5 +164,17 @@ impl From<ReviewHistoryError> for OrbitError {
 impl From<ReviewAdmissionError> for OrbitError {
     fn from(error: ReviewAdmissionError) -> Self {
         Self::InvalidInput(error.to_string())
+    }
+}
+
+impl From<ResidentCommentError> for OrbitError {
+    fn from(error: ResidentCommentError) -> Self {
+        let message = error.to_string();
+        let field = error.field().map(ToOwned::to_owned);
+        Self::resident_checkpoint_refused(
+            ResidentCheckpointRefusalCode::ResidentRecordInvalid,
+            field,
+            message,
+        )
     }
 }

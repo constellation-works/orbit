@@ -13,13 +13,13 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{
     RESIDENT_BRIEF_CHECKPOINTS, RESIDENT_CHECKPOINT_NOTES_MAX_CHARS, RESIDENT_CYCLE_GRANTED_EVENT,
     ResidentCheckpoint, ResidentCheckpointAction, ResidentCheckpointAuthority,
-    ResidentCheckpointWake, ResidentComment, ResidentCycleGrant, ResidentLiveCycle,
-    ResidentMandate, ResidentNextWake,
+    ResidentCheckpointRefusal, ResidentCheckpointRefusalCode, ResidentCheckpointWake,
+    ResidentComment, ResidentCycleGrant, ResidentLiveCycle, ResidentMandate, ResidentNextWake,
 };
 use serde_json::{Value, json};
 
 use super::comment::{
-    checkpoint_refusal_from_error_text, format_checkpoint_refusal_error, is_checkpoint_comment_json,
+    format_checkpoint_refusal_error, is_checkpoint_comment_json, sanitize_refusal_message,
 };
 use super::cycle::live_cycle_from_history;
 use super::due::{checkpoints, cycle_grant, started_cycles};
@@ -1018,12 +1018,80 @@ fn resolve_synthesized_checkpoint_error(
             let Some(raw_error) = event.error_message.as_deref() else {
                 continue;
             };
-            if let Some(refusal) = checkpoint_refusal_from_error_text(&cycle.cycle, raw_error) {
+            if let Some(refusal) =
+                legacy_checkpoint_refusal_from_audit_error_text(&cycle.cycle, raw_error)
+            {
                 return format_checkpoint_refusal_error(&refusal);
             }
         }
     }
     fallback.to_string()
+}
+
+/// Legacy audit-log fallback strictly for historical runs written before
+/// `PipelineState.resident_checkpoint_refusal` was persisted as a typed record.
+/// Live checkpoint refusals never enter this parser; they carry typed
+/// [`OrbitError::ResidentCheckpointRefused`] directly into run state.
+fn legacy_checkpoint_refusal_from_audit_error_text(
+    cycle: &str,
+    raw_error: &str,
+) -> Option<ResidentCheckpointRefusal> {
+    let trimmed = raw_error.trim();
+    let stripped = trimmed
+        .strip_prefix("invalid input: ")
+        .or_else(|| trimmed.strip_prefix("policy denied: "))
+        .unwrap_or(trimmed);
+    if stripped.starts_with("resident_cycle_stale:")
+        || stripped.starts_with("resident_checkpoint_exists:")
+        || stripped == "the resident mandate has ended"
+        || stripped == "resident records belong on a resident mandate's assignment task"
+        || stripped.starts_with("the mandate is not usable:")
+    {
+        return None;
+    }
+    let code = if stripped.starts_with("resident_record_invalid:") {
+        ResidentCheckpointRefusalCode::ResidentRecordInvalid
+    } else if stripped.starts_with("resident records must be supplied without sensitive text") {
+        ResidentCheckpointRefusalCode::ResidentRecordRedactionRefused
+    } else {
+        ResidentCheckpointRefusalCode::ResidentCheckpointInvalid
+    };
+    let text = sanitize_refusal_message(stripped);
+    let field = legacy_extract_audit_refusal_field(&text);
+    Some(ResidentCheckpointRefusal {
+        cycle: cycle.to_string(),
+        code,
+        field,
+        message: text,
+    })
+}
+
+fn legacy_extract_audit_refusal_field(text: &str) -> Option<String> {
+    let mut rest = text;
+    while let Some(start) = rest.find('`') {
+        let after_start = &rest[start + 1..];
+        let Some(end) = after_start.find('`') else {
+            break;
+        };
+        let token = after_start[..end].trim();
+        if !token.is_empty() && token != "resident_record_invalid" {
+            return Some(token.to_string());
+        }
+        rest = &after_start[end + 1..];
+    }
+    if text.contains("action keys must be unique") {
+        return Some("actions".to_string());
+    }
+    if text.contains("decision ids must be unique") {
+        return Some("decisions".to_string());
+    }
+    if text.contains("checkpoint requires a resident.checkpoint record") {
+        return Some("kind".to_string());
+    }
+    if text.contains("record exceeds 64 KiB") {
+        return Some("record".to_string());
+    }
+    None
 }
 
 /// Write the `incomplete` checkpoint for `cycle` unless it already has

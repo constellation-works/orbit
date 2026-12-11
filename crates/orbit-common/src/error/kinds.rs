@@ -1017,3 +1017,21 @@ impl UnknownWorkspaceSelector {
         }
     }
 }
+
+/// Structured details behind [`crate::OrbitError::ResidentCheckpointRefused`]:
+/// the typed refusal code, the optional offending field name, and the
+/// reader-facing diagnostic message without the `invalid input: ` enum prefix.
+///
+/// Boxed into the error enum so adding it stays well within
+/// [`crate::OrbitError`]'s 128-byte size budget.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResidentCheckpointRefused {
+    /// Machine-readable classification of why the resident checkpoint or record was refused.
+    pub code: orbit_types::workflow::ResidentCheckpointRefusalCode,
+    /// Offending field name when validation identified a specific field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// Reader-facing diagnostic text, matching the [`crate::OrbitError::InvalidInput`]
+    /// payload it replaces.
+    pub message: String,
+}

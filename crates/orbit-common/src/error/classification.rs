@@ -4,9 +4,9 @@ use super::{
     ArtifactOrigin, BoundWorkspace, BoundWorkspaceRemedy, ClaimRefusalKind, DecisionRefusalCode,
     ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
     HostRegistryCode, NotFoundKind, NoticeRefusalCode, OrbitError, PrivateVcsFailure,
-    RemoteToolCode, SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal, SqliteContention,
-    StorageLayer, TaskPilotRefusalCode, UnknownWorkspaceSelector, WorkflowEvidenceUnavailable,
-    WorkspaceClaimHeld,
+    RemoteToolCode, ResidentCheckpointRefused, SourceRepairAuthorityRefusal,
+    SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
+    UnknownWorkspaceSelector, WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
 
 /// The JSON-RPC invalid-params code. An owner whose internal drain
@@ -24,6 +24,20 @@ const UNKNOWN_INTERNAL_DRAIN_OPERATION_RPC_MESSAGE: &str = "unknown internal dra
 pub const LOCK_BUSY_ERROR_CODE: &str = RemoteToolCode::LockBusy.as_str();
 
 impl OrbitError {
+    /// Construct a typed resident checkpoint validation or redaction refusal
+    /// carrying its refusal code and optional offending field directly.
+    pub fn resident_checkpoint_refused(
+        code: orbit_types::workflow::ResidentCheckpointRefusalCode,
+        field: Option<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::ResidentCheckpointRefused(Box::new(ResidentCheckpointRefused {
+            code,
+            field,
+            message: message.into(),
+        }))
+    }
+
     /// Whether this is a store refusal from an observation-only open whose
     /// remedy is one ordinary writable open (for example `orbit task list`).
     /// An unsupported or corrupt store is a store error too, but a writable
@@ -81,6 +95,7 @@ impl OrbitError {
             OrbitError::ForceOverridable(_) => "force_overridable",
             OrbitError::InvalidInput(_)
             | OrbitError::InspectionCrewUnavailable(_)
+            | OrbitError::ResidentCheckpointRefused(_)
             | OrbitError::UnknownWorkspaceSelector(_)
             | OrbitError::TaskDeliveryUnavailable(_)
             | OrbitError::RequeueReasonRequired

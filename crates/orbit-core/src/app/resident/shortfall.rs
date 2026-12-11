@@ -11,8 +11,8 @@ use orbit_types::identity::is_automation_actor;
 use orbit_types::record::{EffectiveStatus, Notice, NoticeKind, resident_notice_key_prefix};
 use orbit_types::task::{NO_AUTO_APPROVE_TAG, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    CriterionShortfall, ResidentCheckpoint, ResidentCycleGrant, ResidentRight,
-    SHORTFALL_DEFERRAL_ACTION_KIND, ShortfallAcceptance, ShortfallAcceptedNote,
+    CriterionShortfall, ResidentCheckpoint, ResidentCheckpointRefusalCode, ResidentCycleGrant,
+    ResidentRight, SHORTFALL_DEFERRAL_ACTION_KIND, ShortfallAcceptance, ShortfallAcceptedNote,
     UNMET_CRITERIA_HELD_EVENT, UnmetCriteriaReport, UnmetCriterion,
 };
 use serde_json::{Value, json};
@@ -228,13 +228,17 @@ impl ShortfallHolds<'_> {
             .filter(|task_id| !deferred.contains(task_id))
             .collect();
         if !missing.is_empty() {
-            return Err(OrbitError::InvalidInput(format!(
-                "resident_record_invalid: eligible partial-criteria hold(s) {} were not \
-                 settled under `accept_shortfall`; settle each or record a \
-                 `{SHORTFALL_DEFERRAL_ACTION_KIND}` entry in `actions` with `subject` and \
-                 a non-empty `ref` reason",
-                missing.join(", ")
-            )));
+            return Err(OrbitError::resident_checkpoint_refused(
+                ResidentCheckpointRefusalCode::ResidentRecordInvalid,
+                Some("actions".to_string()),
+                format!(
+                    "resident_record_invalid: eligible partial-criteria hold(s) {} were not \
+                     settled under `accept_shortfall`; settle each or record a \
+                     `{SHORTFALL_DEFERRAL_ACTION_KIND}` entry in `actions` with `subject` and \
+                     a non-empty `ref` reason",
+                    missing.join(", ")
+                ),
+            ));
         }
         Ok(())
     }

@@ -234,6 +234,7 @@ where
         Err(
             OrbitError::InvalidInput(_)
             | OrbitError::InvalidInputDiagnostic { .. }
+            | OrbitError::ResidentCheckpointRefused(_)
             | OrbitError::UnknownWorkspaceSelector(_)
             | OrbitError::RequeueReasonRequired,
         ) => Some(refused_arguments_json(refused_input)),
