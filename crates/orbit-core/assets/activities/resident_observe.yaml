@@ -45,14 +45,19 @@ spec:
       worktree_sha:
         type: [string, "null"]
         description: >
-          The commit the cycle's managed worktree holds (the workspace
-          integration base), or null when observe could not create or resume
-          it; see `worktree_error`. Absent when no cycle launches.
+          The resolved commit at HEAD of the cycle's managed worktree (the
+          workspace integration base). Null when observe could not create or
+          resume the worktree, with the reason in `worktree_error`, or when
+          the checkout exists but HEAD could not be resolved; in that case
+          `workspace_path` can still be present and `worktree_error` is absent.
+          Absent when no cycle launches.
       worktree_error:
         type: string
         description: >
           Present when observe could not create or resume this cycle's managed
           worktree; the path is preserved when ownership cannot be proven.
+          Absent when a checkout exists but its HEAD could not be resolved,
+          and when no cycle launches.
       worktree_removal_error:
         type: string
         description: >
