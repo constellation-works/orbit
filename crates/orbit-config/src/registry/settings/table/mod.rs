@@ -180,6 +180,7 @@ macro_rules! define_config_settings {
                 key: &str,
                 config_path: &Path,
                 crews: &BTreeMap<String, Crew>,
+                acts_crews: Option<&BTreeMap<String, Crew>>,
             ) -> Result<Option<JsonValue>, OrbitError> {
                 let mut snapshot = self.clone();
                 match key {
@@ -189,7 +190,13 @@ macro_rules! define_config_settings {
                     },)+
                     _ => return Ok(None),
                 }
-                snapshot.finish_admission(crews, None, false, AdmissionScope::Layered, None)?;
+                snapshot.finish_admission(
+                    crews,
+                    None,
+                    false,
+                    AdmissionScope::Layered,
+                    acts_crews,
+                )?;
                 Ok(snapshot.value_for(key))
             }
 

@@ -23,7 +23,7 @@ use crate::registry::{
     AdmissionOptions, AdmissionScope, AutoConcurrencyMemoryThreshold, ConfigSnapshot,
 };
 
-struct DocumentAdmissionOptions {
+struct DocumentAdmissionOptions<'a> {
     emit_compatibility_warnings: bool,
     scoped: bool,
     operation_layer_source: OperationLayerSource,
@@ -31,18 +31,18 @@ struct DocumentAdmissionOptions {
     consensus: Option<crate::ConsensusSettings>,
     /// The global file's crews, when `acts.council` must resolve against
     /// them instead of the merged registry (a layered load).
-    acts_crews: Option<BTreeMap<String, Crew>>,
+    acts_crews: Option<&'a BTreeMap<String, Crew>>,
 }
 
 /// What a layered load resolves from its layers rather than from the merged
 /// document.
-pub(crate) struct LayeredInputs {
+pub(crate) struct LayeredInputs<'a> {
     /// The global layer's `workflow.resource_throttle.memory_high_percent`.
     pub(crate) global_memory_high_percent: u8,
     /// The consensus settings, resolved per layer.
     pub(crate) consensus: crate::ConsensusSettings,
     /// The global file's crews, when `acts.council` names any.
-    pub(crate) acts_crews: Option<BTreeMap<String, Crew>>,
+    pub(crate) acts_crews: Option<&'a BTreeMap<String, Crew>>,
 }
 
 /// PR rendering and lifecycle settings owned by configuration.
@@ -235,7 +235,7 @@ impl ResolvedConfig {
         config_path: &Path,
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
         persistence: PersistenceConfig,
-        layers: LayeredInputs,
+        layers: LayeredInputs<'_>,
     ) -> Result<Self, OrbitError> {
         let LayeredInputs {
             global_memory_high_percent,
@@ -293,7 +293,7 @@ impl ResolvedConfig {
         config_path: &Path,
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
         persistence: PersistenceConfig,
-        options: DocumentAdmissionOptions,
+        options: DocumentAdmissionOptions<'_>,
     ) -> Result<Self, OrbitError> {
         let parsed = document
             .clone()
@@ -324,7 +324,7 @@ impl ResolvedConfig {
                 } else {
                     AdmissionScope::Layered
                 },
-                acts_crews: options.acts_crews.as_ref(),
+                acts_crews: options.acts_crews,
             },
         );
         // A pool, default or review crew naming a human crew fails as an
