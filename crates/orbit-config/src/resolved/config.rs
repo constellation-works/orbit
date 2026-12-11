@@ -488,6 +488,10 @@ impl ResolvedConfig {
         // Placeholders keep each unrelated human crew's `kind`, so this names
         // every global human crew, not only the council's.
         let human_crews = human_crews_from_raw(parsed.crews.as_ref(), global_path)?;
+        // A human-only global table keeps the built-in crews, so a human crew
+        // sharing a built-in's name is refused here as the host load refuses
+        // it, whatever the workspace layers on top.
+        reject_human_crew_name_collisions(&crews, &human_crews)?;
         Ok(GlobalCouncilCrews { crews, human_crews })
     }
 }
