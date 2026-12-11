@@ -161,7 +161,10 @@ test-compiler-cache-namespaces: not applicable inside the Orbit agent sandbox, w
 
 The parenthesis holds Bubblewrap's own refusal.
 
-**That line is not a validation gap either**, and it is not a deferral to hand off. `make ci-fast` is a required command. So the owner's `candidate_validate`, or the claim host's `claim_validate` for a claimed leaf, runs it again outside any agent sandbox before delivery. There Bubblewrap creates the namespaces and this regression runs in full ([deferred sandbox validation](../development/deferred-sandbox-validation.md#how-orbit-replays-the-gate)).
+**That line is not a validation gap either**, and it is not a deferral to hand off. The regression runs in full outside the agent sandbox, where Bubblewrap can create the namespaces:
+
+- **Hosted CI.** The `CI guardrails` job runs `scripts/ci/ci-guardrails.sh --guards-core` with `ORBIT_COMPILER_CACHE_REQUIRE_NS=1`, so the namespace test must pass there. `Check / Clippy / Test` runs only `--checks`, which runs no guard pool, so the test does not run in that job.
+- **Managed replay, when configured.** A workspace that lists `scripts/build/test-compiler-cache-namespaces.sh` in `required_validation_commands` gets it replayed: the owner's `candidate_validate`, or the claim host's `claim_validate` for a claimed leaf, runs that list outside any agent sandbox before delivery ([deferred sandbox validation](../development/deferred-sandbox-validation.md#how-orbit-replays-the-gate)). This repository's list is empty (`config/orbit-workspace.toml`), so no managed replay runs it here. `make ci-guards` skips it (`--static`). To run it by hand, use a host that can create user namespaces, as [set up the cache](#set-up-the-cache) step 3 describes.
 
 The script identifies the lane by `ORBIT_SCRATCH_DIR`. Orbit's CLI runner sets it to an existing directory for every agent it dispatches into a worktree, and nothing else in Orbit sets it.
 
