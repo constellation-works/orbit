@@ -5,7 +5,7 @@
 mod parked_lock;
 mod stalled_review;
 
-use chrono::{Duration, SecondsFormat, Utc};
+use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
@@ -15,16 +15,19 @@ use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{DispatchError, V2AuditWriter, execute_job_with_resume};
 use orbit_store::contract::{
     AdmissionRunContext, ClaimInspection, ClaimRun, ExecutionClaim, ExecutionClaimPhase,
-    ExecutionLocation, JobRunOrder, JobRunQuery, JobRunStepParams, LocalPullAdmission,
-    LocalPullPhase, PullDestination,
+    ExecutionLocation, FrictionAddParams, JobRunStepParams, LocalPullAdmission, LocalPullPhase,
+    PullDestination,
 };
 use orbit_tools::ToolContext;
+use orbit_types::record::FrictionStatus;
 use orbit_types::task::TaskStatus;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::PipelineState;
-use orbit_types::workflow::activity_job::JobV2;
+use orbit_types::workflow::activity_job::{JobV2, ScriptOutputSet};
 use orbit_types::workflow::{JobRunState, JobTargetType};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, mpsc};
 
 const ATTENTION_HOST: &str = "attention-host";
@@ -33,38 +36,6 @@ const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Operator work\"\n";
 
-struct SetupRun<'a> {
-    job_id: &'a str,
-    input: Value,
-    run_started_at: chrono::DateTime<Utc>,
-    setup_started_at: chrono::DateTime<Utc>,
-    setup_finished_at: chrono::DateTime<Utc>,
-    run_finished_at: chrono::DateTime<Utc>,
-    state: JobRunState,
-    error: Option<String>,
-}
-
-impl<'a> SetupRun<'a> {
-    fn at(
-        job_id: &'a str,
-        input: Value,
-        at: chrono::DateTime<Utc>,
-        state: JobRunState,
-        error: Option<String>,
-    ) -> Self {
-        Self {
-            job_id,
-            input,
-            run_started_at: at,
-            setup_started_at: at,
-            setup_finished_at: at,
-            run_finished_at: at,
-            state,
-            error,
-        }
-    }
-}
-
 struct PausingHost {
     runtime: OrbitRuntime,
     pause_step: String,
@@ -72,25 +43,15 @@ struct PausingHost {
     release: Mutex<Option<mpsc::Receiver<()>>>,
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for PausingHost {}
-}
+impl_test_host! { impl RuntimeHostProcessEnvironment for PausingHost {} }
 
-impl_test_host! {
-    impl RuntimeHostRunSettings for PausingHost {}
-}
+impl_test_host! { impl RuntimeHostRunSettings for PausingHost {} }
 
-impl_test_host! {
-    impl HostEnvironment for PausingHost {}
-}
+impl_test_host! { impl HostEnvironment for PausingHost {} }
 
-impl_test_host! {
-    impl ReviewGate for PausingHost {}
-}
+impl_test_host! { impl ReviewGate for PausingHost {} }
 
-impl_test_host! {
-    impl RunLifecycle for PausingHost {}
-}
+impl_test_host! { impl RunLifecycle for PausingHost {} }
 
 impl_test_host! {
     impl Recovery for PausingHost {
@@ -100,11 +61,8 @@ impl_test_host! {
             step_index: u32,
             step_id: &str,
             output: &Value,
-            compound_outputs: &std::collections::BTreeMap<String, Value>,
-            script_outputs: &std::collections::BTreeMap<
-                String,
-                orbit_types::workflow::activity_job::ScriptOutputSet,
-            >,
+            compound_outputs: &BTreeMap<String, Value>,
+            script_outputs: &BTreeMap<String, ScriptOutputSet>,
         ) -> Result<(), DispatchError> {
             orbit_engine::Recovery::checkpoint_step(
                 &orbit_core::test_support::EngineHost::new(&self.runtime),
@@ -132,1170 +90,436 @@ impl_test_host! {
             let label = input["label"].as_str().unwrap_or_default();
             if label == self.pause_step {
                 let _ = self.entered.send(());
-                if let Some(rx) = self.release.lock().unwrap().take() {
-                    let _ = rx.recv();
-                }
+                if let Some(rx) = self.release.lock().unwrap().take() { let _ = rx.recv(); }
             }
             Ok(json!({ "probed": label }))
         }
     }
 }
 
-fn session(capability: McpCapability) -> ToolSessionContext {
+struct StaleBaseFx {
+    _root: tempfile::TempDir,
+    runtime: OrbitRuntime,
+    repo: PathBuf,
+    base: String,
+    local: String,
+    remote: String,
+    now: DateTime<Utc>,
+}
+
+impl StaleBaseFx {
+    fn new() -> Self {
+        let (root, runtime) = attention_runtime();
+        let repo = root.path().join("repo");
+        let (base, local, remote) = setup_diverged_owner_base(&repo);
+        Self {
+            _root: root,
+            runtime,
+            repo,
+            base,
+            local,
+            remote,
+            now: Utc::now() - Duration::minutes(10),
+        }
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        run_git(&self.repo, args)
+    }
+
+    fn reset(&self, sha: &str) {
+        self.git(&["reset", "--hard", sha]);
+    }
+
+    fn dirty(&self, text: &str) {
+        std::fs::write(self.repo.join("tracked.txt"), text).unwrap();
+    }
+
+    fn query(&self) -> Value {
+        op_kind(&self.runtime, "delivery_stale_base")
+    }
+
+    fn at(&self, secs: i64) -> DateTime<Utc> {
+        self.now + Duration::seconds(secs)
+    }
+
+    fn ok(&self, branch: &str, secs: i64) -> String {
+        self.local_run(branch, secs, None)
+    }
+
+    fn hold(&self, branch: &str, secs: i64) -> String {
+        let msg = self.msg(&self.repo, branch, &self.local);
+        self.local_run(branch, secs, Some(msg))
+    }
+
+    fn msg(&self, dir: &Path, branch: &str, local: &str) -> String {
+        let (d, rem) = (dir.display(), &self.remote);
+        format!(
+            "worktree setup refusing stale base: owner checkout '{d}' holds '{branch}' at {local}, and origin/{branch} is at {rem}; the checkout has diverged"
+        )
+    }
+
+    fn local_run(&self, branch: &str, secs: i64, err: Option<String>) -> String {
+        self.rec("task_local_pipeline", sync_in(branch, "local"), secs, err)
+    }
+
+    fn rec(&self, job: &str, inp: Value, secs: i64, err: Option<String>) -> String {
+        record_setup(&self.runtime, job, inp, [self.at(secs); 4], err)
+    }
+
+    fn rec_series(&self, specs: &[(&str, Value)]) {
+        for (i, (job, inp)) in specs.iter().enumerate() {
+            let t = [self.now + Duration::seconds((i + 1) as i64); 4];
+            record_setup(&self.runtime, job, inp.clone(), t, None);
+        }
+    }
+
+    fn assert_hold(&self, branch: &str, ctx: &str) -> Value {
+        let r = self.query();
+        let item = one_item(&r, ctx);
+        assert_eq!(item["detail"]["base"], branch, "{ctx}: {r}");
+        assert_eq!(item["detail"]["ahead"], 1, "{ctx}: {r}");
+        assert_eq!(item["detail"]["behind"], 1, "{ctx}: {r}");
+        r
+    }
+
+    fn assert_cleared(&self, ctx: &str) {
+        empty(&self.query()["items"], ctx);
+    }
+
+    fn setup_crowded_release(&self, count: usize, prefix: &str) {
+        self.git(&["checkout", "-b", "release", &self.base]);
+        self.git(&["commit", "--allow-empty", "-m", "release local [ORB-298]"]);
+        let rel_local = self.git(&["rev-parse", "HEAD"]);
+        self.git(&["update-ref", "refs/remotes/origin/release", &self.remote]);
+        self.git(&["checkout", "agent-main"]);
+        self.local_run(
+            "release",
+            0,
+            Some(self.msg(&self.repo, "release", &rel_local)),
+        );
+        let (mut db, ws) = (open_db(&self.runtime), self.runtime.workspace_id().unwrap());
+        let tx = db.transaction().unwrap();
+        let (inp, msg) = (
+            sync_in("agent-main", "local").to_string(),
+            self.msg(&self.repo, "agent-main", &self.local),
+        );
+        for i in 0..count {
+            let ts = (self.at(1) + Duration::milliseconds(i as i64)).to_rfc3339();
+            let id = format!("{prefix}-{i:04}");
+            raw_run(&tx, &ws, (&id, "task_local_pipeline", "held"), &ts, &inp);
+            raw_step(
+                &tx,
+                &ws,
+                &id,
+                (0, "worktree_setup", "held"),
+                &ts,
+                Some(("delivery_stale_branch", &msg)),
+            );
+        }
+        tx.commit().unwrap();
+        self.ok("agent-main", 300);
+    }
+}
+
+fn base_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let (global, orbit) = (
+        root.path().join("home/.orbit"),
+        root.path().join("repo/.orbit"),
+    );
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&orbit).unwrap();
+    std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
+    (
+        root,
+        orbit_core::composition::from_roots(&global, &orbit).unwrap(),
+    )
+}
+
+fn attention_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+    let (root, rt) = base_runtime();
+    (
+        root,
+        orbit_core::runtime::with_automation_machine_identity(rt, Some(ATTENTION_HOST.into())),
+    )
+}
+
+fn replica_rt(rt: OrbitRuntime) -> OrbitRuntime {
+    orbit_core::runtime::with_coordination_write_owner(rt, Some("hm_owner".into()))
+}
+
+fn open_db(rt: &OrbitRuntime) -> rusqlite::Connection {
+    rusqlite::Connection::open(rt.global_root().join("orbit.db")).unwrap()
+}
+
+fn session(cap: McpCapability) -> ToolSessionContext {
     ToolSessionContext {
-        effective_capabilities: [capability].into(),
+        effective_capabilities: [cap].into(),
         ..Default::default()
     }
 }
 
-fn call(runtime: &OrbitRuntime, input: Value, session: &ToolSessionContext) -> Value {
+fn call(rt: &OrbitRuntime, input: Value, sess: &ToolSessionContext) -> Value {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime,
+        rt,
         "orbit.attention",
         input,
         None,
         None,
         ToolEntryPoint::Mcp,
-        session.clone(),
+        sess.clone(),
     )
-    .map(|outcome| outcome.value)
-    .unwrap_or_else(|error| panic!("attention call failed: {error}"))
+    .map(|o| o.value)
+    .unwrap_or_else(|e| panic!("attention call failed: {e}"))
 }
 
-fn journal_state(runtime: &OrbitRuntime, journal_id: &str) -> Option<String> {
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
-    connection
+fn op_kind(rt: &OrbitRuntime, kind: &str) -> Value {
+    call(rt, json!({"kind": kind}), &session(McpCapability::Operator))
+}
+
+fn one_item<'a>(r: &'a Value, ctx: &str) -> &'a Value {
+    let items = r["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{ctx}: {r}");
+    &items[0]
+}
+
+fn empty(arr: &Value, ctx: &str) {
+    assert!(arr.as_array().unwrap().is_empty(), "{ctx}: {arr}");
+}
+
+fn has(v: &Value, sub: &str) {
+    assert!(
+        v.as_str().is_some_and(|s| s.contains(sub)),
+        "missing {sub:?} in {v}"
+    );
+}
+
+fn unavail<'a>(r: &'a Value, kind: Option<&str>, ctx: &str) -> &'a Value {
+    let d = r["degraded"].as_array().unwrap();
+    assert_eq!(d.len(), 1, "{ctx}: {r}");
+    if let Some(k) = kind {
+        assert_eq!(d[0]["kind"], k, "{ctx}: {r}");
+    }
+    assert_eq!(d[0]["code"], "source_unavailable", "{ctx}: {r}");
+    &d[0]
+}
+
+fn counters() -> (u64, u64) {
+    (
+        orbit_core::test_support::job_run_full_step_reads(),
+        orbit_core::test_support::job_run_rows_hydrated(),
+    )
+}
+
+fn qdelta(before: (u64, u64), steps: u64, rows: Option<u64>, ctx: &str) -> u64 {
+    let (s, r) = counters();
+    assert_eq!(s - before.0, steps, "{ctx}");
+    let delta = r - before.1;
+    if let Some(exp) = rows {
+        assert_eq!(delta, exp, "{ctx}");
+    }
+    delta
+}
+
+fn journal_state(rt: &OrbitRuntime, journal_id: &str) -> Option<String> {
+    open_db(rt)
         .query_row(
             "SELECT state FROM task_commit_journal WHERE journal_id = ?1",
             [journal_id],
-            |row| row.get(0),
+            |r| r.get(0),
         )
         .ok()
 }
 
-fn degraded_kinds(response: &Value) -> Vec<String> {
-    response["degraded"]
-        .as_array()
+fn insert_pending_journal_at(db: &Path, ws_id: &str, journal_id: &str, task_id: &str) {
+    rusqlite::Connection::open(db)
         .unwrap()
-        .iter()
-        .map(|entry| entry["kind"].as_str().unwrap_or_default().to_string())
-        .collect()
+        .execute(
+            "INSERT INTO task_commit_journal (journal_id, workspace_id, task_id, state, intent_json, created_at) VALUES (?1, ?2, ?3, 'prepared', '{}', ?4)",
+            rusqlite::params![journal_id, ws_id, task_id, Utc::now().to_rfc3339()],
+        )
+        .unwrap();
 }
 
-fn attention_does_not_recover_a_pending_task_commit() {
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let orbit = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&orbit).unwrap();
-    std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
-    let operator = session(McpCapability::Operator);
-
-    let task = task::add_task(
-        &runtime,
-        TaskAddParams {
-            title: "Pending commit attention fixture".into(),
-            description: "Fixture task.".into(),
-            acceptance_criteria: vec!["Fixture task is observable.".into()],
-            status: Some(TaskStatus::Backlog),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
-
-    // A committed-transition committer that died before applying leaves an
-    // unsettled journal row nobody holds a lease for. A `prepared` row is
-    // the same pending state recovery would abort on an ordinary read.
-    {
-        let connection = rusqlite::Connection::open(global.join("orbit.db")).unwrap();
-        connection
-            .execute(
-                "INSERT INTO task_commit_journal \
-                     (journal_id, workspace_id, task_id, state, intent_json, created_at) \
-                 VALUES (?1, ?2, ?3, 'prepared', '{}', ?4)",
-                rusqlite::params![
-                    "attention-pending-1",
-                    workspace_id,
-                    task.id,
-                    chrono::Utc::now().to_rfc3339()
-                ],
-            )
-            .unwrap();
-    }
-    assert_eq!(
-        journal_state(&runtime, "attention-pending-1").as_deref(),
-        Some("prepared")
+fn check_pending_journal(
+    rt: &OrbitRuntime,
+    title: &str,
+    jid: &str,
+    observe: impl FnOnce(&OrbitRuntime),
+) {
+    let tid = add_named_task(rt, title, TaskStatus::Backlog);
+    insert_pending_journal_at(
+        &rt.global_root().join("orbit.db"),
+        &rt.workspace_id().unwrap(),
+        jid,
+        &tid,
     );
-    let before = task::observe_task_metadata(runtime.stored()).unwrap();
+    assert_eq!(journal_state(rt, jid).as_deref(), Some("prepared"));
+    let before = task::observe_task_metadata(rt.stored()).unwrap();
     assert!(
-        task::inspect_execution_claims(runtime.stored()).is_err(),
+        task::inspect_execution_claims(rt.stored()).is_err(),
         "the pending journal makes claim inspection unavailable"
     );
 
-    // Runtime-only selection: degraded, and the journal/task state is left
-    // exactly as the interrupted commit left it.
-    for kind in ["claim_stale", "run_failed", "run_stuck"] {
-        let response = call(&runtime, json!({"kind": kind}), &operator);
-        assert!(
-            degraded_kinds(&response)
-                .iter()
-                .any(|degraded| degraded == kind),
-            "{kind} must degrade while a commit is pending: {response}"
-        );
-        assert_eq!(
-            journal_state(&runtime, "attention-pending-1").as_deref(),
-            Some("prepared"),
-            "{kind} attention must not abort or replay the pending commit"
-        );
-    }
+    observe(rt);
 
-    // Default/task-level selection preserves the same guarantee.
-    let response = call(&runtime, json!({}), &operator);
-    assert!(
-        degraded_kinds(&response)
-            .iter()
-            .any(|kind| kind == "pilot_hold"),
-        "default attention must degrade task-level sources: {response}"
-    );
     assert_eq!(
-        journal_state(&runtime, "attention-pending-1").as_deref(),
+        journal_state(rt, jid).as_deref(),
         Some("prepared"),
-        "default attention must not recover the pending commit"
+        "attention must not abort or replay the pending commit"
     );
-    assert_eq!(
-        task::observe_task_metadata(runtime.stored()).unwrap(),
-        before
-    );
+    assert_eq!(task::observe_task_metadata(rt.stored()).unwrap(), before);
     assert!(
-        task::inspect_execution_claims(runtime.stored()).is_err(),
+        task::inspect_execution_claims(rt.stored()).is_err(),
         "attention left the pending commit for an ordinary read"
     );
 
-    // Ordinary operational reads retain recovery behavior.
-    task::list_task_metadata(runtime.stored()).unwrap();
+    task::list_task_metadata(rt.stored()).unwrap();
     assert_eq!(
-        journal_state(&runtime, "attention-pending-1").as_deref(),
+        journal_state(rt, jid).as_deref(),
         Some("aborted"),
         "an ordinary metadata read aborts the prepared journal row"
     );
-    assert!(task::inspect_execution_claims(runtime.stored()).is_ok());
+    assert!(task::inspect_execution_claims(rt.stored()).is_ok());
 }
 
-fn pilot_warning_distinguishes_operator_held_proposals() {
-    let (_root, runtime) = attention_runtime();
-    let mut ids = Vec::new();
-    for tags in [
-        vec!["no-auto-approve".to_string()],
-        vec!["no-drain".to_string()],
-        vec![],
-    ] {
-        let proposal = task::add_task(
-            &runtime,
-            TaskAddParams {
-                title: "Proposed warning".into(),
-                status: Some(TaskStatus::Proposed),
-                tags,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        task::update_task_as_human(
-            &runtime,
-            &proposal.id,
-            TaskUpdateParams {
-                comment: Some(format!(
-                    "operation_id={}\n{}",
-                    "a".repeat(64),
-                    json!({"assessment": {"contract_conflicts": [{
-                        "criterion": 1, "evidence": "Conflicting requirement"
-                    }]}}),
-                )),
-                ..Default::default()
-            },
-            "task-pilot".into(),
-        )
-        .unwrap();
-        ids.push(proposal.id);
-    }
-    let response = call(
-        &runtime,
-        json!({"kind": "pilot_warning"}),
-        &session(McpCapability::Operator),
+fn degraded_kinds(r: &Value) -> Vec<String> {
+    r["degraded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap_or_default().into())
+        .collect()
+}
+
+fn add_named_task(rt: &OrbitRuntime, title: &str, status: TaskStatus) -> String {
+    add_task_with(rt, title, status, &[], &[])
+}
+
+fn add_task_with(
+    rt: &OrbitRuntime,
+    title: &str,
+    status: TaskStatus,
+    tags: &[&str],
+    deps: &[&str],
+) -> String {
+    let params = TaskAddParams {
+        title: title.into(),
+        description: "Fixture task.".into(),
+        acceptance_criteria: vec!["Fixture task is observable.".into()],
+        status: Some(status),
+        tags: tags.iter().map(|&s| s.into()).collect(),
+        dependencies: deps.iter().map(|&s| s.into()).collect(),
+        ..Default::default()
+    };
+    task::add_task(rt, params).unwrap().id
+}
+
+fn add_proposed_warning(
+    rt: &OrbitRuntime,
+    title: &str,
+    tags: &[&str],
+    deps: &[&str],
+    a: Value,
+) -> String {
+    let id = add_task_with(rt, title, TaskStatus::Proposed, tags, deps);
+    let comment = format!(
+        "operation_id={}\n{}",
+        "a".repeat(64),
+        json!({"assessment": a})
     );
-    let items = response["items"].as_array().unwrap();
-    assert_eq!(items.len(), 3, "{response}");
-    for (index, id) in ids.iter().enumerate() {
-        let item = items
-            .iter()
-            .find(|item| item["refs"]["task_id"] == *id)
-            .unwrap();
-        assert_eq!(item["kind"], "pilot_warning");
-        assert_eq!(item["detail"]["held"], index < 2);
-        assert_eq!(item["severity"], if index < 2 { "low" } else { "high" });
-    }
-}
-
-fn pilot_warning_attention_disappears_after_reassignment_to_human_crew() {
-    let (_root, runtime) = attention_runtime();
-    let proposal = task::add_task(
-        &runtime,
-        TaskAddParams {
-            title: "Proposed warning reassigned to an operator".into(),
-            status: Some(TaskStatus::Proposed),
-            ..Default::default()
-        },
-    )
-    .unwrap();
     task::update_task_as_human(
-        &runtime,
-        &proposal.id,
+        rt,
+        &id,
         TaskUpdateParams {
-            comment: Some(format!(
-                "operation_id={}\n{}",
-                "a".repeat(64),
-                json!({"assessment": {"contract_conflicts": [{
-                    "criterion": 1, "evidence": "Conflicting requirement"
-                }]}}),
-            )),
+            comment: Some(comment),
             ..Default::default()
         },
         "task-pilot".into(),
     )
     .unwrap();
-
-    let operator = session(McpCapability::Operator);
-    let before = call(&runtime, json!({"kind": "pilot_warning"}), &operator);
-    let warning = before["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["refs"]["task_id"] == proposal.id)
-        .expect("agent-owned proposal has pilot warning attention");
-    assert_eq!(warning["next"]["tool"], "orbit.task.recover");
-    assert_eq!(warning["next"]["input"]["action"], "repilot");
-
-    task::update_task_as_human(
-        &runtime,
-        &proposal.id,
-        TaskUpdateParams {
-            crew: Some(Some("dk".into())),
-            ..Default::default()
-        },
-        "human:daniel".into(),
-    )
-    .unwrap();
-
-    let after = call(&runtime, json!({"kind": "pilot_warning"}), &operator);
-    assert!(
-        after["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item["refs"]["task_id"] != proposal.id),
-        "human-owned proposal must not expose stale pilot attention: {after}"
-    );
-
-    let comments = task::get_task_comments(runtime.stored(), &proposal.id).unwrap();
-    let assessment = comments
-        .iter()
-        .find(|comment| comment.by == "task-pilot")
-        .and_then(|comment| comment.receipt())
-        .and_then(|receipt| serde_json::from_str::<Value>(receipt.body).ok())
-        .expect("the original pilot assessment remains readable in task history");
-    assert_eq!(
-        assessment["assessment"]["contract_conflicts"][0]["evidence"],
-        "Conflicting requirement"
-    );
+    id
 }
 
-fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use tracing_subscriber::layer::Context;
-    use tracing_subscriber::prelude::*;
+fn settle_task(rt: &OrbitRuntime, id: &str) {
+    let params = TaskUpdateParams {
+        status: Some(TaskStatus::Done),
+        execution_summary: Some("Landed through a later run.".into()),
+        ..Default::default()
+    };
+    task::update_task_with_identity(rt, id, params, Some("codex".into()), None).unwrap();
+}
 
-    struct InterruptOnPrerequisiteRead<F> {
-        interrupted: AtomicBool,
-        interrupt: F,
+fn seed_job_run(
+    rt: &OrbitRuntime,
+    job_id: &str,
+    at: DateTime<Utc>,
+    input: Option<Value>,
+    final_state: Option<JobRunState>,
+) -> String {
+    let jobs = rt.stores().jobs();
+    let run = jobs.insert_job_run(job_id, 1, at, input, None).unwrap();
+    jobs.mark_job_run_running(&run.run_id, at, std::process::id())
+        .unwrap();
+    if let Some(state) = final_state {
+        jobs.finalize_job_run(&run.run_id, state, at, None).unwrap();
     }
-
-    impl<S, F> tracing_subscriber::Layer<S> for InterruptOnPrerequisiteRead<F>
-    where
-        S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
-        F: Fn() + Send + Sync + 'static,
-    {
-        fn on_enter(&self, id: &tracing::Id, context: Context<'_, S>) {
-            if context
-                .span(id)
-                .is_some_and(|span| span.name() == "task_bundle_canonical_read")
-                && !self.interrupted.swap(true, Ordering::Relaxed)
-            {
-                (self.interrupt)();
-            }
-        }
-    }
-
-    let (_root, runtime) = attention_runtime();
-    let prerequisite = add_named_task(&runtime, "Warning prerequisite", TaskStatus::Backlog);
-    let direct = task::add_task(
-        &runtime,
-        TaskAddParams {
-            title: "Direct prerequisite".into(),
-            status: Some(TaskStatus::Backlog),
-            dependencies: vec![prerequisite.clone()],
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let proposal = task::add_task(
-        &runtime,
-        TaskAddParams {
-            title: "Proposed warning subject".into(),
-            status: Some(TaskStatus::Proposed),
-            dependencies: vec![direct.id],
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    task::update_task_as_human(
-        &runtime,
-        &proposal.id,
-        TaskUpdateParams {
-            comment: Some(format!(
-                "operation_id={}\n{}",
-                "a".repeat(64),
-                json!({"assessment": {"blocked_by": ["Confirm the operator workflow"]}}),
-            )),
-            ..Default::default()
-        },
-        "task-pilot".into(),
-    )
-    .unwrap();
-
-    use orbit_core::test_support::fixture_store::maintenance::task_registry::{
-        TaskRegistryStore, task_registry_path,
-    };
-    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
-    let binding = registry.find_task_binding(&prerequisite).unwrap().unwrap();
-    let lease = binding
-        .canonical_path
-        .parent()
-        .unwrap()
-        .join(".task-commit-applying")
-        .join(&prerequisite);
-    std::fs::create_dir_all(lease.parent().unwrap()).unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
-    let database = runtime.global_root().join("orbit.db");
-    let journal = "attention-pilot-warning";
-    let interrupt = {
-        let lease = lease.clone();
-        let task_id = prerequisite.clone();
-        move || {
-            // The direct prerequisite is already being read. Interrupt the
-            // transitive prerequisite before the walk reaches it.
-            std::fs::File::create(&lease).unwrap();
-            rusqlite::Connection::open(&database)
-                .unwrap()
-                .execute(
-                    "INSERT INTO task_commit_journal \
-                     (journal_id, workspace_id, task_id, state, intent_json, created_at) \
-                     VALUES (?1, ?2, ?3, 'prepared', '{}', ?4)",
-                    rusqlite::params![journal, workspace_id, task_id, Utc::now().to_rfc3339()],
-                )
-                .unwrap();
-        }
-    };
-    let subscriber = tracing_subscriber::registry().with(InterruptOnPrerequisiteRead {
-        interrupted: AtomicBool::new(false),
-        interrupt,
-    });
-    let operator = session(McpCapability::Operator);
-    let query = || call(&runtime, json!({"kind": "pilot_warning"}), &operator);
-    let response = tracing::subscriber::with_default(subscriber, query);
-    assert_eq!(
-        journal_state(&runtime, journal).as_deref(),
-        Some("prepared"),
-        "{response}"
-    );
-    assert!(lease.exists());
-    assert_eq!(response["items"], json!([]));
-    let degraded = response["degraded"].as_array().unwrap();
-    assert_eq!(degraded.len(), 1, "{response}");
-    assert_eq!(degraded[0]["kind"], "pilot_warning");
-    assert_eq!(degraded[0]["code"], "source_unavailable");
-    assert!(
-        degraded[0]["message"]
-            .as_str()
-            .unwrap()
-            .contains(&prerequisite)
-    );
-
-    task::get_task(runtime.stored(), &proposal.id).unwrap();
-    assert_eq!(journal_state(&runtime, journal).as_deref(), Some("aborted"));
-    assert!(!lease.exists());
-    let response = query();
-    assert_eq!(response["degraded"], json!([]));
-    assert_eq!(response["items"][0]["refs"]["task_id"], proposal.id);
-}
-
-fn friction_attention_does_not_recover_a_pending_task_commit() {
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let orbit = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&orbit).unwrap();
-    std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
-    let operator = session(McpCapability::Operator);
-
-    let task = task::add_task(
-        &runtime,
-        TaskAddParams {
-            title: "Pending commit friction fixture".into(),
-            description: "Fixture task.".into(),
-            acceptance_criteria: vec!["Fixture task is observable.".into()],
-            status: Some(TaskStatus::Backlog),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
-
-    use orbit_store::contract::FrictionAddParams;
-    let store = orbit_core::runtime::stored::friction::store_for(runtime.stored()).unwrap();
-    let open = store
-        .add(FrictionAddParams {
-            actor: None,
-            model: "test".into(),
-            title: Some("Open friction".into()),
-            body: "Open friction body".into(),
-            tags: vec!["other".into()],
-            status: orbit_types::record::FrictionStatus::Open,
-            during_task: None,
-            applicable_workspace_ids: Vec::new(),
-            created_at: chrono::Utc::now(),
-        })
-        .unwrap();
-    store
-        .add(FrictionAddParams {
-            actor: None,
-            model: "test".into(),
-            title: Some("Triaged friction".into()),
-            body: "Triaged body".into(),
-            tags: vec!["other".into()],
-            status: orbit_types::record::FrictionStatus::Triaged,
-            during_task: None,
-            applicable_workspace_ids: Vec::new(),
-            created_at: chrono::Utc::now(),
-        })
-        .unwrap();
-
-    {
-        let connection = rusqlite::Connection::open(global.join("orbit.db")).unwrap();
-        connection
-            .execute(
-                "INSERT INTO task_commit_journal \
-                     (journal_id, workspace_id, task_id, state, intent_json, created_at) \
-                 VALUES (?1, ?2, ?3, 'prepared', '{}', ?4)",
-                rusqlite::params![
-                    "attention-pending-friction-1",
-                    workspace_id,
-                    task.id,
-                    chrono::Utc::now().to_rfc3339()
-                ],
-            )
-            .unwrap();
-    }
-    assert_eq!(
-        journal_state(&runtime, "attention-pending-friction-1").as_deref(),
-        Some("prepared")
-    );
-    let before = task::observe_task_metadata(runtime.stored()).unwrap();
-    assert!(task::inspect_execution_claims(runtime.stored()).is_err());
-
-    // Friction reads use a separate workspace-partitioned store, so a
-    // friction-only query must return the open record (never an empty
-    // all-clear) without settling the pending task journal.
-    let response = call(&runtime, json!({"kind": "friction_untriaged"}), &operator);
-    let items = response["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{response}");
-    assert_eq!(items[0]["kind"], "friction_untriaged", "{response}");
-    assert_eq!(
-        items[0]["refs"]["friction_id"], open.record.id,
-        "{response}"
-    );
-    assert_eq!(
-        journal_state(&runtime, "attention-pending-friction-1").as_deref(),
-        Some("prepared"),
-        "friction attention must not abort or replay the pending commit: {response}"
-    );
-    assert_eq!(
-        task::observe_task_metadata(runtime.stored()).unwrap(),
-        before
-    );
-    assert!(
-        task::inspect_execution_claims(runtime.stored()).is_err(),
-        "attention left the pending commit for an ordinary read"
-    );
-
-    // Once an ordinary read settles the journal, settled friction status
-    // filtering continues to list only the open record.
-    task::list_task_metadata(runtime.stored()).unwrap();
-    assert_eq!(
-        journal_state(&runtime, "attention-pending-friction-1").as_deref(),
-        Some("aborted")
-    );
-    let response = call(&runtime, json!({"kind": "friction_untriaged"}), &operator);
-    let items = response["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{response}");
-    assert_eq!(
-        items[0]["refs"]["friction_id"], open.record.id,
-        "{response}"
-    );
-}
-
-fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
-    for (code, expected_action, expected_verb) in [
-        (
-            "delivery_forge_observation_unavailable",
-            "resume",
-            "job resume",
-        ),
-        ("delivery_pr_draft", "show", "run show"),
-        ("delivery_repair_dispatched", "show", "run show"),
-    ] {
-        let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-        let global = root.path().join("home/.orbit");
-        let orbit = root.path().join("repo/.orbit");
-        std::fs::create_dir_all(&global).unwrap();
-        std::fs::create_dir_all(&orbit).unwrap();
-        std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-        let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
-        let operator = session(McpCapability::Operator);
-        let workspace_id = runtime.workspace_id().unwrap();
-
-        let task = task::add_task(
-            &runtime,
-            TaskAddParams {
-                title: "Delivery hold attention fixture".into(),
-                description: "Fixture task.".into(),
-                acceptance_criteria: vec!["Fixture task is observable.".into()],
-                status: Some(TaskStatus::Review),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
-        let jobs = runtime.stores().jobs();
-        let now = Utc::now();
-        let run = jobs
-            .insert_job_run(
-                "task_pr_pipeline",
-                1,
-                now,
-                Some(json!({"task_ids": [task.id]})),
-                None,
-            )
-            .unwrap();
-        jobs.mark_job_run_running(&run.run_id, now, std::process::id())
-            .unwrap();
-        jobs.complete_job_run_step(
-            &run.run_id,
-            &JobRunStepParams {
-                lock_wait_ms: None,
-                step_index: 1,
-                target_type: JobTargetType::Activity,
-                target_id: "complete".into(),
-                started_at: now,
-                finished_at: now,
-                duration_ms: Some(1),
-                exit_code: None,
-                agent_response_json: None,
-                state: JobRunState::Held,
-                error_code: Some(code.into()),
-                error_message: Some("held".into()),
-            },
-        )
-        .unwrap();
-        jobs.finalize_job_run(&run.run_id, JobRunState::Held, now, None)
-            .unwrap();
-
-        let response = call(&runtime, json!({"kind": "review_waiting"}), &operator);
-        let items = response["items"].as_array().unwrap();
-        assert_eq!(items.len(), 1, "{code}: {response}");
-        let item = &items[0];
-        assert_eq!(item["kind"], "review_waiting", "{code}: {response}");
-        assert_eq!(
-            item["detail"]["waiting_on"], "delivery_hold",
-            "{code}: {response}"
-        );
-        assert_eq!(item["detail"]["code"], code, "{code}: {response}");
-        assert_eq!(item["detail"]["run_id"], run.run_id, "{code}: {response}");
-        if code == "delivery_repair_dispatched" {
-            let summary = item["next"]["summary"].as_str().unwrap();
-            // A spent no-edit rerun holds again on the same head even with repair budget.
-            assert!(
-                summary.contains("inspect the hold reason"),
-                "ORB-27293: {response}"
-            );
-            assert!(
-                summary.contains("unchanged-head rerun is spent"),
-                "ORB-27293: {response}"
-            );
-            assert!(
-                summary.contains("repair and publish a new head"),
-                "ORB-27293: {response}"
-            );
-            assert!(
-                summary.contains("no-edit rerun is not spent"),
-                "ORB-27293: {response}"
-            );
-            assert!(
-                summary.contains("remaining per-PR repair budget on the same head"),
-                "ORB-27293: {response}"
-            );
-        }
-
-        assert_eq!(
-            item["next"]["command"],
-            format!(
-                "orbit --workspace '{workspace_id}' {expected_verb} {}",
-                run.run_id
-            ),
-            "{code}: next.command must carry --workspace"
-        );
-        assert_eq!(
-            item["next"]["tool"], "orbit.run",
-            "{code}: next.tool must name the MCP tool"
-        );
-        assert_eq!(
-            item["next"]["input"],
-            json!({"action": expected_action, "id": run.run_id, "workspace": workspace_id}),
-            "{code}: next.input must carry run id and workspace"
-        );
-    }
-}
-
-fn run_stuck_respects_declared_windows_and_progress() {
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let orbit = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&orbit).unwrap();
-    std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
-    let operator = session(McpCapability::Operator);
-    let jobs = runtime.stores().jobs();
-    let now = Utc::now();
-
-    // Seed a running run started `started` ago. When `deadline` is set the
-    // pipeline state stamps it as `open_window` (as `drain_window` does)
-    // and `progress` becomes the state's `updated_at`.
-    let seed = |job: &str,
-                input: Value,
-                started: chrono::DateTime<Utc>,
-                deadline: Option<chrono::DateTime<Utc>>,
-                progress: Option<chrono::DateTime<Utc>>|
-     -> String {
-        let run = jobs
-            .insert_job_run(job, 1, started, Some(input.clone()), None)
-            .unwrap();
-        jobs.mark_job_run_running(&run.run_id, started, std::process::id())
-            .unwrap();
-        if let Some(deadline) = deadline {
-            let mut state = PipelineState::new(run.run_id.clone(), job.to_string(), input);
-            state.record_pipeline_output(
-                "open_window",
-                json!({"deadline": deadline.to_rfc3339_opts(SecondsFormat::Secs, true)}),
-            );
-            state.updated_at = progress.unwrap_or(now);
-            jobs.write_run_state(&run.run_id, &state).unwrap();
-        }
-        run.run_id
-    };
-
-    // Long drain inside its 5h window, pipeline advancing now: healthy.
-    let healthy = seed(
-        "workspace_auto_pipeline",
-        json!({"for_seconds": 18000}),
-        now - Duration::hours(3),
-        Some(now + Duration::hours(2)),
-        Some(now),
-    );
-    // Drain 5h past its 1h deadline (beyond the grace bound), even though
-    // its pipeline still advances: stuck.
-    let past_deadline = seed(
-        "workspace_auto_pipeline",
-        json!({"for_seconds": 3600}),
-        now - Duration::hours(6),
-        Some(now - Duration::hours(5)),
-        Some(now),
-    );
-    // Drain inside its window whose progress stalled at its start: stuck.
-    let stalled = seed(
-        "workspace_auto_pipeline",
-        json!({"for_seconds": 18000}),
-        now - Duration::hours(3),
-        Some(now + Duration::hours(2)),
-        Some(now - Duration::hours(3)),
-    );
-    // No declared bound, running for 3h: fixed fallback still flags it.
-    let boundless = seed("some_job", json!({}), now - Duration::hours(3), None, None);
-
-    let response = call(&runtime, json!({"kind": "run_stuck"}), &operator);
-    let flagged: Vec<&str> = response["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| item["refs"]["run_id"].as_str().unwrap())
-        .collect();
-    assert!(
-        !flagged.contains(&healthy.as_str()),
-        "drain inside its window with advancing pipeline must not be run_stuck: {response}"
-    );
-    for expected in [&past_deadline, &stalled, &boundless] {
-        assert!(
-            flagged.contains(&expected.as_str()),
-            "run {expected} must be run_stuck: {response}"
-        );
-    }
-    let past = response["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["refs"]["run_id"] == past_deadline)
-        .unwrap();
-    assert!(
-        past["detail"]["declared_deadline"].is_string(),
-        "past-deadline item names its declared deadline: {response}"
-    );
-}
-
-/// A stuck run's item names the run's latest recorded step, so a caller
-/// without the operator-only run read can tell an active run from an
-/// abandoned one. A run with no recorded step reports null.
-fn run_stuck_names_the_current_step() {
-    let (_root, runtime) = attention_runtime();
-    let operator = session(McpCapability::Operator);
-    let jobs = runtime.stores().jobs();
-    let now = Utc::now();
-    let started = now - Duration::hours(3);
-
-    let record_step = |run_id: &str, index: usize, target: &str, state: JobRunState| {
-        jobs.complete_job_run_step(
-            run_id,
-            &JobRunStepParams {
-                lock_wait_ms: None,
-                step_index: index,
-                target_type: JobTargetType::Activity,
-                target_id: target.into(),
-                started_at: started,
-                finished_at: started,
-                duration_ms: Some(1),
-                exit_code: None,
-                agent_response_json: Some(json!({"log": "never copied into attention"})),
-                state,
-                error_code: None,
-                error_message: None,
-            },
-        )
-        .unwrap();
-    };
-
-    // Over its bound with the live owner (this process) and two steps.
-    let slow = jobs
-        .insert_job_run("some_job", 1, started, Some(json!({})), None)
-        .unwrap();
-    jobs.mark_job_run_running(&slow.run_id, started, std::process::id())
-        .unwrap();
-    record_step(&slow.run_id, 0, "worktree_setup", JobRunState::Success);
-    record_step(&slow.run_id, 1, "implement", JobRunState::Success);
-
-    // An owner that is gone, with one recorded step, and another with none.
-    let mut child = std::process::Command::new("true").spawn().unwrap();
-    let dead_pid = child.id();
-    child.wait().unwrap();
-    let dead = jobs
-        .insert_job_run("some_job", 1, started, Some(json!({})), None)
-        .unwrap();
-    jobs.mark_job_run_running(&dead.run_id, started, dead_pid)
-        .unwrap();
-    record_step(&dead.run_id, 0, "worktree_setup", JobRunState::Failed);
-    let fresh = jobs
-        .insert_job_run("some_job", 1, started, Some(json!({})), None)
-        .unwrap();
-    jobs.mark_job_run_running(&fresh.run_id, started, dead_pid)
-        .unwrap();
-
-    let first_step_run = jobs
-        .insert_job_run("some_job", 1, started, Some(json!({})), None)
-        .unwrap();
-    jobs.mark_job_run_running(&first_step_run.run_id, started, std::process::id())
-        .unwrap();
-    let first_state =
-        PipelineState::new(first_step_run.run_id.clone(), "some_job".into(), json!({}));
-    jobs.write_run_state(&first_step_run.run_id, &first_state)
-        .unwrap();
-
-    let second_step_run = jobs
-        .insert_job_run("some_job", 1, started, Some(json!({})), None)
-        .unwrap();
-    jobs.mark_job_run_running(&second_step_run.run_id, started, std::process::id())
-        .unwrap();
-    let second_state =
-        PipelineState::new(second_step_run.run_id.clone(), "some_job".into(), json!({}));
-    jobs.write_run_state(&second_step_run.run_id, &second_state)
-        .unwrap();
-
-    #[cfg(unix)]
-    let foreign = {
-        let run = jobs
-            .insert_job_run("some_job", 1, started, Some(json!({})), None)
-            .unwrap();
-        jobs.mark_job_run_running(&run.run_id, started, std::process::id())
-            .unwrap();
-        let foreign_namespace = match orbit_common::process::identity::current_pid_namespace() {
-            Some("999999999999") => "999999999998",
-            _ => "999999999999",
-        };
-        let connection =
-            rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
-        connection
-            .execute(
-                "UPDATE job_runs SET pid_start_time = ?1 WHERE run_id = ?2",
-                rusqlite::params![
-                    format!("ps-lstart-utc-v2:pidns={foreign_namespace}:1"),
-                    run.run_id
-                ],
-            )
-            .unwrap();
-        run
-    };
-
-    let build_job = |step_ids: &[&str]| -> JobV2 {
-        let steps: Vec<Value> = step_ids
-            .iter()
-            .map(|id| {
-                json!({
-                    "id": id,
-                    "default_input": { "label": id },
-                    "spec": { "type": "deterministic", "action": "probe", "config": {} },
-                })
-            })
-            .collect();
-        load_job_asset(
-            &json!({
-                "schemaVersion": 2,
-                "kind": "Job",
-                "metadata": { "name": "some_job" },
-                "spec": { "state": "enabled", "kind": "workflow", "steps": steps },
-            })
-            .to_string(),
-        )
-        .unwrap()
-        .spec
-    };
-    let first_job = build_job(&["execute"]);
-    let second_job = build_job(&["prepare", "execute"]);
-    let parallel_run = jobs
-        .insert_job_run("some_job", 1, started, Some(json!({})), None)
-        .unwrap();
-    jobs.mark_job_run_running(&parallel_run.run_id, started, std::process::id())
-        .unwrap();
-    let parallel_state =
-        PipelineState::new(parallel_run.run_id.clone(), "some_job".into(), json!({}));
-    jobs.write_run_state(&parallel_run.run_id, &parallel_state)
-        .unwrap();
-    let parallel_job = load_job_asset(
-        &json!({
-            "schemaVersion": 2,
-            "kind": "Job",
-            "metadata": { "name": "some_job" },
-            "spec": {
-                "state": "enabled",
-                "kind": "workflow",
-                "steps": [{
-                    "id": "fan",
-                    "parallel": {
-                        "join": { "mode": "all" },
-                        "branches": [
-                            {
-                                "id": "branch_a",
-                                "default_input": { "label": "branch_a" },
-                                "spec": {
-                                    "type": "deterministic",
-                                    "action": "probe",
-                                    "config": {},
-                                },
-                            }
-                        ]
-                    }
-                }]
-            },
-        })
-        .to_string(),
-    )
-    .unwrap()
-    .spec;
-    let audit_for = |run_id: &str| {
-        V2AuditWriter::with_disk_sinks(
-            &runtime.paths().audit_dir,
-            runtime.stores().host_store().clone(),
-            runtime.workspace_id().unwrap(),
-            run_id,
-            "system",
-            Some(runtime.paths().repo_root.as_path()),
-        )
-        .unwrap()
-    };
-    let (first_entered_tx, first_entered_rx) = mpsc::channel();
-    let (first_release_tx, first_release_rx) = mpsc::channel();
-    let first_host = PausingHost {
-        runtime: runtime.clone(),
-        pause_step: "execute".into(),
-        entered: first_entered_tx,
-        release: Mutex::new(Some(first_release_rx)),
-    };
-    let (second_entered_tx, second_entered_rx) = mpsc::channel();
-    let (second_release_tx, second_release_rx) = mpsc::channel();
-    let second_host = PausingHost {
-        runtime: runtime.clone(),
-        pause_step: "execute".into(),
-        entered: second_entered_tx,
-        release: Mutex::new(Some(second_release_rx)),
-    };
-    let (parallel_entered_tx, parallel_entered_rx) = mpsc::channel();
-    let (parallel_release_tx, parallel_release_rx) = mpsc::channel();
-    let parallel_host = PausingHost {
-        runtime: runtime.clone(),
-        pause_step: "branch_a".into(),
-        entered: parallel_entered_tx,
-        release: Mutex::new(Some(parallel_release_rx)),
-    };
-    let first_audit = audit_for(&first_step_run.run_id);
-    let second_audit = audit_for(&second_step_run.run_id);
-    let parallel_audit = audit_for(&parallel_run.run_id);
-
-    let (response, after_finish) = std::thread::scope(|scope| {
-        let first_handle = scope.spawn(|| {
-            execute_job_with_resume(
-                &first_job,
-                json!({}),
-                &first_step_run.run_id,
-                first_audit,
-                &first_host,
-                None,
-            )
-            .unwrap()
-        });
-        let second_handle = scope.spawn(|| {
-            execute_job_with_resume(
-                &second_job,
-                json!({}),
-                &second_step_run.run_id,
-                second_audit,
-                &second_host,
-                None,
-            )
-            .unwrap()
-        });
-        let parallel_handle = scope.spawn(|| {
-            execute_job_with_resume(
-                &parallel_job,
-                json!({}),
-                &parallel_run.run_id,
-                parallel_audit,
-                &parallel_host,
-                None,
-            )
-            .unwrap()
-        });
-        first_entered_rx.recv().unwrap();
-        second_entered_rx.recv().unwrap();
-        parallel_entered_rx.recv().unwrap();
-        let response = call(&runtime, json!({"kind": "run_stuck"}), &operator);
-        let _ = first_release_tx.send(());
-        let _ = second_release_tx.send(());
-        let _ = parallel_release_tx.send(());
-        first_handle.join().unwrap();
-        second_handle.join().unwrap();
-        parallel_handle.join().unwrap();
-        let after_finish = call(&runtime, json!({"kind": "run_stuck"}), &operator);
-        (response, after_finish)
-    });
-    let item = |run_id: &str| -> Value {
-        response["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|item| item["refs"]["run_id"] == run_id)
-            .unwrap_or_else(|| panic!("run {run_id} must be run_stuck: {response}"))
-            .clone()
-    };
-
-    let slow_item = item(&slow.run_id);
-    let workspace_id = runtime.workspace_id().unwrap();
-    let cancel = &slow_item["next"]["also"][0];
-    assert_eq!(cancel["tool"], "orbit.pipeline.cancel", "{slow_item}");
-    assert_eq!(
-        cancel["input"],
-        json!({"run_id": slow.run_id, "confirm": true, "workspace": workspace_id}),
-        "{slow_item}"
-    );
-    assert_eq!(
-        cancel["command"],
-        format!(
-            "orbit --workspace '{workspace_id}' run cancel {}",
-            slow.run_id
-        ),
-        "{slow_item}"
-    );
-    let registry = runtime.tool_registry();
-    let (cancel_op, cancel_call) = registry
-        .resolve_tool_call(cancel["tool"].as_str().unwrap(), cancel["input"].clone())
-        .unwrap();
-    assert_eq!(
-        registry.check_input(&cancel_op, &cancel_call).unwrap(),
-        Vec::<String>::new()
-    );
-    assert_eq!(slow_item["detail"]["cause"], "wall_clock_bound");
-    #[cfg(unix)]
-    assert_eq!(slow_item["detail"]["owner_liveness"], "alive");
-    #[cfg(not(unix))]
-    assert_eq!(slow_item["detail"]["owner_liveness"], "unknown");
-    assert_eq!(slow_item["detail"]["current_step_source"], "step_row");
-    assert_eq!(slow_item["detail"]["current_step_id"], "implement");
-    assert_eq!(slow_item["detail"]["current_step_status"], "success");
-    assert!(slow_item["detail"]["last_progress_at"].is_string());
-    assert!(
-        !slow_item
-            .to_string()
-            .contains("never copied into attention"),
-        "step output stays out of attention: {slow_item}"
-    );
-
-    let dead_item = item(&dead.run_id);
-    #[cfg(unix)]
-    assert_eq!(dead_item["detail"]["cause"], "dead_owner");
-    #[cfg(unix)]
-    assert_eq!(dead_item["detail"]["owner_liveness"], "stopped");
-    assert_eq!(dead_item["detail"]["current_step_id"], "worktree_setup");
-    assert_eq!(dead_item["detail"]["current_step_status"], "failed");
-
-    let fresh_item = item(&fresh.run_id);
-    #[cfg(unix)]
-    assert_eq!(fresh_item["detail"]["cause"], "dead_owner");
-    assert_eq!(fresh_item["detail"]["current_step_source"], "none");
-    assert!(fresh_item["detail"]["current_step_id"].is_null());
-    assert!(fresh_item["detail"]["current_step_status"].is_null());
-
-    let first_item = item(&first_step_run.run_id);
-    assert_eq!(first_item["detail"]["current_step_id"], "execute");
-    assert_eq!(first_item["detail"]["current_step_source"], "audit");
-    assert!(first_item["detail"]["current_step_status"].is_null());
-
-    let second_item = item(&second_step_run.run_id);
-    assert_eq!(second_item["detail"]["current_step_id"], "execute");
-    assert_eq!(second_item["detail"]["current_step_source"], "audit");
-    assert!(second_item["detail"]["current_step_status"].is_null());
-
-    let parallel_item = item(&parallel_run.run_id);
-    assert_eq!(parallel_item["detail"]["current_step_id"], "branch_a");
-    assert_eq!(parallel_item["detail"]["current_step_source"], "audit");
-    assert!(parallel_item["detail"]["current_step_status"].is_null());
-
-    let finished_first_item = after_finish["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["refs"]["run_id"] == first_step_run.run_id)
-        .unwrap()
-        .clone();
-    assert_eq!(finished_first_item["detail"]["current_step_id"], "execute");
-    assert_eq!(
-        finished_first_item["detail"]["current_step_source"],
-        "audit"
-    );
-    assert_eq!(
-        finished_first_item["detail"]["current_step_status"],
-        "success"
-    );
-    #[cfg(unix)]
-    if !cfg!(target_os = "linux")
-        || orbit_common::process::identity::current_pid_namespace().is_some()
-    {
-        let foreign_item = item(&foreign.run_id);
-        assert_eq!(foreign_item["detail"]["owner_liveness"], "unknown");
-        assert_eq!(foreign_item["detail"]["cause"], "wall_clock_bound");
-    }
-}
-
-fn attention_runtime() -> (tempfile::TempDir, OrbitRuntime) {
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let orbit = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&orbit).unwrap();
-    std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let runtime = orbit_core::runtime::with_automation_machine_identity(
-        orbit_core::composition::from_roots(&global, &orbit).unwrap(),
-        Some(ATTENTION_HOST.into()),
-    );
-    (root, runtime)
-}
-
-fn add_named_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> String {
-    task::add_task(
-        runtime,
-        TaskAddParams {
-            title: title.into(),
-            description: "Fixture task.".into(),
-            acceptance_criteria: vec!["Fixture task is observable.".into()],
-            status: Some(status),
-            ..Default::default()
-        },
-    )
-    .unwrap()
-    .id
-}
-
-fn settle_task(runtime: &OrbitRuntime, id: &str) {
-    task::update_task_with_identity(
-        runtime,
-        id,
-        TaskUpdateParams {
-            status: Some(TaskStatus::Done),
-            execution_summary: Some("Landed through a later run.".into()),
-            ..Default::default()
-        },
-        Some("codex".into()),
-        None,
-    )
-    .unwrap();
-}
-
-fn fail_run(runtime: &OrbitRuntime, task_id: Option<&str>) -> String {
-    let jobs = runtime.stores().jobs();
-    let now = Utc::now();
-    let input = task_id.map(|id| json!({"task_id": id}));
-    let run = jobs
-        .insert_job_run("task_pr_pipeline", 1, now, input, None)
-        .unwrap();
-    jobs.mark_job_run_running(&run.run_id, now, std::process::id())
-        .unwrap();
-    jobs.finalize_job_run(&run.run_id, JobRunState::Failed, now, None)
-        .unwrap();
     run.run_id
 }
 
-fn run_item<'a>(response: &'a Value, run_id: &str) -> &'a Value {
-    response["items"]
+fn record_step(
+    rt: &OrbitRuntime,
+    run_id: &str,
+    step: (usize, &str, JobRunState),
+    times: (DateTime<Utc>, DateTime<Utc>),
+    err: Option<(&str, String)>,
+    resp: Option<Value>,
+) {
+    let (error_code, error_message) = err.map_or((None, None), |(c, m)| (Some(c.into()), Some(m)));
+    let params = JobRunStepParams {
+        lock_wait_ms: None,
+        step_index: step.0,
+        target_type: JobTargetType::Activity,
+        target_id: step.1.into(),
+        started_at: times.0,
+        finished_at: times.1,
+        duration_ms: Some(1),
+        exit_code: None,
+        agent_response_json: resp,
+        state: step.2,
+        error_code,
+        error_message,
+    };
+    rt.stores()
+        .jobs()
+        .complete_job_run_step(run_id, &params)
+        .unwrap();
+}
+
+fn fail_run(rt: &OrbitRuntime, task_id: Option<&str>) -> String {
+    seed_job_run(
+        rt,
+        "task_pr_pipeline",
+        Utc::now(),
+        task_id.map(|id| json!({"task_id": id})),
+        Some(JobRunState::Failed),
+    )
+}
+
+fn fail_task_run(rt: &OrbitRuntime, title: &str, status: TaskStatus) -> (String, String) {
+    let task = add_named_task(rt, title, status);
+    let run_id = fail_run(rt, Some(&task));
+    (task, run_id)
+}
+
+fn run_item<'a>(r: &'a Value, run_id: &str) -> &'a Value {
+    r["items"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["refs"]["run_id"] == run_id)
-        .unwrap_or_else(|| panic!("missing run {run_id} in {response}"))
+        .find(|i| i["refs"]["run_id"] == run_id)
+        .unwrap_or_else(|| panic!("missing run {run_id} in {r}"))
 }
 
 fn assert_run_failed_claim(item: &Value, held: bool, leaf: bool, severity: &str) {
@@ -1304,170 +528,29 @@ fn assert_run_failed_claim(item: &Value, held: bool, leaf: bool, severity: &str)
     assert_eq!(item["detail"]["claimed_leaf"], json!(leaf), "{item}");
     assert_eq!(item["severity"], severity, "{item}");
     if leaf {
-        // Resume advice stays on the claimed-leaf flag, including after settlement.
         assert_eq!(item["next"]["input"]["action"], "show", "{item}");
     }
 }
 
-fn run_failed_degraded(response: &Value) -> Vec<&Value> {
-    response["degraded"]
+fn run_failed_degraded(r: &Value) -> Vec<&Value> {
+    r["degraded"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|entry| entry["kind"] == "run_failed")
+        .filter(|e| e["kind"] == "run_failed")
         .collect()
 }
 
-fn owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one() {
-    let (_root, runtime) = attention_runtime();
-    let operator = session(McpCapability::Operator);
-    let done = add_named_task(&runtime, "Settled owner task", TaskStatus::Review);
-    settle_task(&runtime, &done);
-    let open = add_named_task(&runtime, "Open owner task", TaskStatus::Backlog);
-    let done_run = fail_run(&runtime, Some(&done));
-    let open_run = fail_run(&runtime, Some(&open));
-
-    let response = call(&runtime, json!({"kind": "run_failed"}), &operator);
-    let items = response["items"].as_array().unwrap();
-    assert!(
-        !items.iter().any(|item| item["refs"]["run_id"] == done_run),
-        "a terminal owner task suppresses its failed run: {response}"
-    );
-    assert_eq!(items.len(), 1, "{response}");
-    let item = run_item(&response, &open_run);
-    assert_eq!(item["refs"]["task_id"], open, "{response}");
-    assert_run_failed_claim(item, false, false, "medium");
-    assert!(
-        run_failed_degraded(&response).is_empty(),
-        "the owner can read task status, so run_failed is not degraded: {response}"
-    );
-}
-
-fn follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read() {
-    let (_root, runtime) = attention_runtime();
-    let operator = session(McpCapability::Operator);
-    let done = add_named_task(&runtime, "Done on the shared store", TaskStatus::Review);
-    settle_task(&runtime, &done);
-    let open = add_named_task(&runtime, "Open on the shared store", TaskStatus::Backlog);
-    let done_run = fail_run(&runtime, Some(&done));
-    let open_run = fail_run(&runtime, Some(&open));
-    let replica = orbit_core::runtime::with_coordination_write_owner(
-        runtime.clone(),
-        Some("hm_owner".into()),
-    );
-
-    let response = call(&replica, json!({"kind": "run_failed"}), &operator);
-    let items = response["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2, "{response}");
-    let settled = run_item(&response, &done_run);
-    assert_eq!(settled["refs"]["task_id"], done, "{response}");
-    assert_run_failed_claim(settled, false, false, "medium");
-    assert_run_failed_claim(run_item(&response, &open_run), false, false, "medium");
-    let degraded = run_failed_degraded(&response);
-    assert_eq!(degraded.len(), 1, "{response}");
-    assert_eq!(degraded[0]["code"], "source_unavailable", "{response}");
-    assert_eq!(
-        degraded[0]["message"],
-        "Task records on a replica are not authoritative; read the workspace owner",
-        "{response}"
-    );
-
-    // A failed run that names no task does not, by itself, degrade the kind.
-    let (_taskless_root, taskless) = attention_runtime();
-    let taskless =
-        orbit_core::runtime::with_coordination_write_owner(taskless, Some("hm_owner".into()));
-    let bare = fail_run(&taskless, None);
-    let response = call(&taskless, json!({"kind": "run_failed"}), &operator);
-    let item = run_item(&response, &bare);
-    assert!(!item["refs"]["task_id"].is_string(), "{response}");
-    assert_run_failed_claim(item, false, false, "medium");
-    assert!(
-        run_failed_degraded(&response).is_empty(),
-        "a taskless follower failure is not an owner-status gap: {response}"
-    );
-}
-
-fn watcher_supersession_requires_a_newer_verified_delivery() {
-    let (_root, runtime) = attention_runtime();
-    let operator = session(McpCapability::Operator);
-    let jobs = runtime.stores().jobs();
-    let now = Utc::now();
-    for (title, newer, delivery, matches_task) in [
-        ("Replaced", true, true, true),
-        ("Current parent", false, true, true),
-        ("Different job", true, false, true),
-        ("Different task", true, true, false),
-    ] {
-        let task = add_named_task(&runtime, title, TaskStatus::Backlog);
-        let watcher = jobs
-            .insert_job_run(
-                "task_pr_watch_pipeline",
-                1,
-                now,
-                Some(json!({"task_ids": [task]})),
-                None,
-            )
-            .unwrap();
-        jobs.mark_job_run_running(&watcher.run_id, now, std::process::id())
-            .unwrap();
-        jobs.finalize_job_run(&watcher.run_id, JobRunState::Failed, now, None)
-            .unwrap();
-        let before = call(&runtime, json!({"kind": "run_failed"}), &operator);
-        let original_next = run_item(&before, &watcher.run_id)["next"].clone();
-        let owner = jobs
-            .insert_job_run(
-                if delivery {
-                    "task_pr_pipeline"
-                } else {
-                    "other_job"
-                },
-                1,
-                now,
-                Some(json!({"task_ids": [if matches_task { task.as_str() } else { "other" }]})),
-                None,
-            )
-            .unwrap();
-        // Explicit timestamps make ordering independent of clock resolution.
-        let connection =
-            rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
-        let owner_time = if newer {
-            now + Duration::minutes(1)
-        } else {
-            now - Duration::minutes(1)
-        };
-        connection
-            .execute(
-                "UPDATE job_runs SET created_at = ?1 WHERE run_id = ?2",
-                rusqlite::params![owner_time.to_rfc3339(), owner.run_id],
-            )
-            .unwrap();
-        task::update_task_with_identity(
-            &runtime,
-            &task,
-            TaskUpdateParams {
-                job_run_id: Some(Some(owner.run_id)),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
-        let response = call(&runtime, json!({"kind": "run_failed"}), &operator);
-        let item = run_item(&response, &watcher.run_id);
-        if newer && delivery && matches_task {
-            assert_eq!(item["detail"]["superseded"], true, "{item}");
-            assert_eq!(item["next"]["tool"], "orbit.task.show", "{item}");
-            assert_eq!(item["next"]["input"]["id"], task, "{item}");
-            assert!(!item["next"].to_string().contains("resume"), "{item}");
-        } else {
-            assert!(item["detail"]["superseded"].is_null(), "{item}");
-            assert_eq!(item["next"], original_next, "{item}");
-        }
+fn parent_run_ctx(run_id: &str) -> AdmissionRunContext {
+    AdmissionRunContext {
+        run_id: format!("parent-{run_id}"),
+        job_name: "workspace_auto_pipeline".into(),
+        machine_name: None,
     }
 }
 
 pub(crate) fn seed_bound_claim(
-    runtime: &OrbitRuntime,
+    rt: &OrbitRuntime,
     task_id: &str,
     run_id: &str,
     phase: ExecutionClaimPhase,
@@ -1476,17 +559,13 @@ pub(crate) fn seed_bound_claim(
     let now = Utc::now().to_rfc3339();
     let claim = ExecutionClaim {
         claim_id: format!("claim-{run_id}"),
-        task_id: task_id.to_string(),
+        task_id: task_id.into(),
         request_id: format!("request-{run_id}"),
         executed_on: ExecutionLocation {
-            machine_id: machine_id.to_string(),
+            machine_id: machine_id.into(),
             machine_name: None,
         },
-        run_context: AdmissionRunContext {
-            run_id: format!("parent-{run_id}"),
-            job_name: "workspace_auto_pipeline".into(),
-            machine_name: None,
-        },
+        run_context: parent_run_ctx(run_id),
         footprint: Vec::new(),
         reservation_id: format!("reservation-{run_id}"),
         reservation_expires_at: (Utc::now() + Duration::minutes(30)).to_rfc3339(),
@@ -1496,8 +575,8 @@ pub(crate) fn seed_bound_claim(
     let inspection = ClaimInspection {
         claim: claim.clone(),
         bound_run: Some(ClaimRun {
-            machine_id: machine_id.to_string(),
-            run_id: run_id.to_string(),
+            machine_id: machine_id.into(),
+            run_id: run_id.into(),
         }),
         created_at: now.clone(),
         updated_at: now.clone(),
@@ -1513,8 +592,9 @@ pub(crate) fn seed_bound_claim(
         late_leaf_effort: None,
         late_leaf_model: None,
     };
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
+    let (conn, ws_id) = (open_db(rt), rt.workspace_id().unwrap());
+    let sql = "INSERT INTO task_coordination_rows (workspace_id, kind, row_id, payload_json, \
+               journal_id, created_at) VALUES (?1, ?2, ?3, ?4, 'fixture', ?5)";
     for (kind, payload) in [
         (
             "distributed-execution-claim-v1",
@@ -1525,83 +605,36 @@ pub(crate) fn seed_bound_claim(
             serde_json::to_string(&inspection).unwrap(),
         ),
     ] {
-        connection
-            .execute(
-                "INSERT INTO task_coordination_rows \
-                     (workspace_id, kind, row_id, payload_json, journal_id, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, 'fixture', ?5)",
-                rusqlite::params![workspace_id, kind, claim.claim_id, payload, now],
-            )
-            .unwrap();
+        conn.execute(
+            sql,
+            rusqlite::params![ws_id, kind, claim.claim_id, payload, now],
+        )
+        .unwrap();
     }
-}
-
-fn run_failed_settled_claims_are_not_held_and_a_live_claim_is() {
-    let (_root, runtime) = attention_runtime();
-    let operator = session(McpCapability::Operator);
-    let mut seeded = Vec::new();
-    for (title, phase, held, severity) in [
-        ("Failed claim", ExecutionClaimPhase::Failed, false, "medium"),
-        ("Landed claim", ExecutionClaimPhase::Landed, false, "medium"),
-        (
-            "Revoked claim",
-            ExecutionClaimPhase::Revoked,
-            false,
-            "medium",
-        ),
-        ("Running claim", ExecutionClaimPhase::Running, true, "high"),
-    ] {
-        let task = add_named_task(&runtime, title, TaskStatus::Backlog);
-        let run_id = fail_run(&runtime, Some(&task));
-        seed_bound_claim(&runtime, &task, &run_id, phase, ATTENTION_HOST);
-        seeded.push((run_id, held, severity));
-    }
-    let foreign_task = add_named_task(&runtime, "Other host claim", TaskStatus::Backlog);
-    let foreign_run = fail_run(&runtime, Some(&foreign_task));
-    seed_bound_claim(
-        &runtime,
-        &foreign_task,
-        &foreign_run,
-        ExecutionClaimPhase::Running,
-        "other-host",
-    );
-
-    let response = call(&runtime, json!({"kind": "run_failed"}), &operator);
-    assert_eq!(response["items"].as_array().unwrap().len(), 5, "{response}");
-    for (run_id, held, severity) in seeded {
-        assert_run_failed_claim(run_item(&response, &run_id), held, true, severity);
-    }
-    assert_run_failed_claim(run_item(&response, &foreign_run), false, false, "medium");
-    assert!(
-        run_failed_degraded(&response).is_empty(),
-        "owner claim inspection is not a replica status gap: {response}"
-    );
 }
 
 pub(crate) fn seed_local_pull(
-    runtime: &OrbitRuntime,
+    rt: &OrbitRuntime,
     run_id: &str,
     phase: LocalPullPhase,
-    request_id: &str,
+    req_id: &str,
 ) {
+    let dest = PullDestination {
+        owner_machine_id: "owner-m".into(),
+        owner_workspace_id: "owner-ws".into(),
+        selector: "owner-m/owner-ws".into(),
+        execution_machine_id: "exec-m".into(),
+    };
+    let req = crate::admission_test_support::admission_request(
+        req_id.into(),
+        parent_run_ctx(run_id),
+        crate::admission_test_support::admission_ship_contract(),
+    );
     let admission = LocalPullAdmission {
-        destination: PullDestination {
-            owner_machine_id: "owner-m".into(),
-            owner_workspace_id: "owner-ws".into(),
-            selector: "owner-m/owner-ws".into(),
-            execution_machine_id: "exec-m".into(),
-        },
-        request: crate::admission_test_support::admission_request(
-            request_id.to_string(),
-            AdmissionRunContext {
-                run_id: format!("parent-{run_id}"),
-                job_name: "workspace_auto_pipeline".into(),
-                machine_name: None,
-            },
-            crate::admission_test_support::admission_ship_contract(),
-        ),
+        destination: dest,
+        request: req,
         receipt: None,
-        leaf_run_id: Some(run_id.to_string()),
+        leaf_run_id: Some(run_id.into()),
         phase,
         settlement: None,
         refusal: None,
@@ -1609,56 +642,1142 @@ pub(crate) fn seed_local_pull(
         settlement_phase: None,
         build_output_reclaim_complete: false,
     };
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
-    connection
+    let rec = serde_json::to_string(&admission).unwrap();
+    open_db(rt)
         .execute(
-            "INSERT INTO local_pull_admissions (
-                workspace_id, owner_machine, owner_workspace, execution_machine,
-                request_id, claim_id, leaf_run_id, record_json
-             ) VALUES (?1, 'owner-m', 'owner-ws', 'exec-m', ?2, NULL, ?3, ?4)",
-            rusqlite::params![
-                runtime.workspace_id().unwrap(),
-                request_id,
-                run_id,
-                serde_json::to_string(&admission).unwrap()
-            ],
+            "INSERT INTO local_pull_admissions (workspace_id, owner_machine, owner_workspace, execution_machine, request_id, claim_id, leaf_run_id, record_json) \
+             VALUES (?1, 'owner-m', 'owner-ws', 'exec-m', ?2, NULL, ?3, ?4)",
+            rusqlite::params![rt.workspace_id().unwrap(), req_id, run_id, rec],
         )
         .unwrap();
 }
 
-fn follower_run_failed_settled_local_pull_is_not_a_held_claim() {
-    let (_root, runtime) = attention_runtime();
-    let operator = session(McpCapability::Operator);
-    let settled_task = add_named_task(&runtime, "Settled pull", TaskStatus::Backlog);
-    let live_task = add_named_task(&runtime, "Live pull", TaskStatus::Backlog);
-    let settled_run = fail_run(&runtime, Some(&settled_task));
-    let live_run = fail_run(&runtime, Some(&live_task));
-    seed_local_pull(
+fn attention_does_not_recover_a_pending_task_commit() {
+    let (_root, runtime) = base_runtime();
+    // A committed-transition committer that died before applying leaves an
+    // unsettled journal row nobody holds a lease for.
+    check_pending_journal(
         &runtime,
-        &settled_run,
-        LocalPullPhase::Settled,
-        "pull-settled",
+        "Pending commit attention fixture",
+        "attention-pending-1",
+        |rt| {
+            for kind in ["claim_stale", "run_failed", "run_stuck"] {
+                let r = op_kind(rt, kind);
+                assert!(
+                    degraded_kinds(&r).iter().any(|d| d == kind),
+                    "{kind} must degrade while a commit is pending: {r}"
+                );
+                assert_eq!(
+                    journal_state(rt, "attention-pending-1").as_deref(),
+                    Some("prepared"),
+                    "{kind} attention must not abort or replay the pending commit"
+                );
+            }
+            let r = call(rt, json!({}), &session(McpCapability::Operator));
+            assert!(
+                degraded_kinds(&r).iter().any(|k| k == "pilot_hold"),
+                "default attention must degrade task-level sources: {r}"
+            );
+        },
     );
-    seed_local_pull(
-        &runtime,
-        &live_run,
-        LocalPullPhase::Launched,
-        "pull-launched",
-    );
-    let replica =
-        orbit_core::runtime::with_coordination_write_owner(runtime, Some("hm_owner".into()));
+}
 
-    let response = call(&replica, json!({"kind": "run_failed"}), &operator);
-    assert_eq!(response["items"].as_array().unwrap().len(), 2, "{response}");
-    assert_run_failed_claim(run_item(&response, &settled_run), false, true, "medium");
-    assert_run_failed_claim(run_item(&response, &live_run), true, true, "high");
-    let degraded = run_failed_degraded(&response);
+fn pilot_warning_distinguishes_operator_held_proposals() {
+    let (_root, runtime) = attention_runtime();
+    let msg =
+        json!({"contract_conflicts": [{"criterion": 1, "evidence": "Conflicting requirement"}]});
+    let ids: Vec<String> = [vec!["no-auto-approve"], vec!["no-drain"], vec![]]
+        .into_iter()
+        .map(|tags| add_proposed_warning(&runtime, "Proposed warning", &tags, &[], msg.clone()))
+        .collect();
+
+    let r = op_kind(&runtime, "pilot_warning");
+    let items = r["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{r}");
+    for (idx, id) in ids.iter().enumerate() {
+        let item = items.iter().find(|i| i["refs"]["task_id"] == *id).unwrap();
+        assert_eq!(item["kind"], "pilot_warning");
+        assert_eq!(item["detail"]["held"], idx < 2);
+        assert_eq!(item["severity"], if idx < 2 { "low" } else { "high" });
+    }
+}
+
+fn pilot_warning_attention_disappears_after_reassignment_to_human_crew() {
+    let (_root, runtime) = attention_runtime();
+    let msg =
+        json!({"contract_conflicts": [{"criterion": 1, "evidence": "Conflicting requirement"}]});
+    let id = add_proposed_warning(
+        &runtime,
+        "Proposed warning reassigned to an operator",
+        &[],
+        &[],
+        msg,
+    );
+
+    let before = op_kind(&runtime, "pilot_warning");
+    let warning = before["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["refs"]["task_id"] == id)
+        .expect("agent-owned proposal has pilot warning attention");
+    assert_eq!(warning["next"]["tool"], "orbit.task.recover");
+    assert_eq!(warning["next"]["input"]["action"], "repilot");
+
+    let params = TaskUpdateParams {
+        crew: Some(Some("dk".into())),
+        ..Default::default()
+    };
+    task::update_task_as_human(&runtime, &id, params, "human:daniel".into()).unwrap();
+
+    let after = op_kind(&runtime, "pilot_warning");
+    assert!(
+        after["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["refs"]["task_id"] != id),
+        "human-owned proposal must not expose stale pilot attention: {after}"
+    );
+
+    let comments = task::get_task_comments(runtime.stored(), &id).unwrap();
+    let assessment = comments
+        .iter()
+        .find(|c| c.by == "task-pilot")
+        .and_then(|c| c.receipt())
+        .and_then(|r| serde_json::from_str::<Value>(r.body).ok())
+        .expect("the original pilot assessment remains readable in task history");
+    assert_eq!(
+        assessment["assessment"]["contract_conflicts"][0]["evidence"],
+        "Conflicting requirement"
+    );
+}
+
+fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
+    use orbit_core::test_support::fixture_store::maintenance::task_registry::{
+        TaskRegistryStore, task_registry_path,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tracing_subscriber::layer::Context;
+    use tracing_subscriber::prelude::*;
+
+    struct InterruptOnRead<F>(AtomicBool, F);
+    impl<
+        S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+        F: Fn() + Send + Sync + 'static,
+    > tracing_subscriber::Layer<S> for InterruptOnRead<F>
+    {
+        fn on_enter(&self, id: &tracing::Id, ctx: Context<'_, S>) {
+            let span = ctx
+                .span(id)
+                .is_some_and(|s| s.name() == "task_bundle_canonical_read");
+            if span && !self.0.swap(true, Ordering::Relaxed) {
+                (self.1)();
+            }
+        }
+    }
+
+    let (_root, runtime) = attention_runtime();
+    let prereq = add_named_task(&runtime, "Warning prerequisite", TaskStatus::Backlog);
+    let direct = add_task_with(
+        &runtime,
+        "Direct prerequisite",
+        TaskStatus::Backlog,
+        &[],
+        &[&prereq],
+    );
+    let blocked = json!({"blocked_by": ["Confirm the operator workflow"]});
+    let proposal = add_proposed_warning(
+        &runtime,
+        "Proposed warning subject",
+        &[],
+        &[&direct],
+        blocked,
+    );
+
+    let reg = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
+    let bdir = reg
+        .find_task_binding(&prereq)
+        .unwrap()
+        .unwrap()
+        .canonical_path;
+    let dir = bdir.parent().unwrap().join(".task-commit-applying");
+    let lease = dir.join(&prereq);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (ws_id, db, journal) = (
+        runtime.workspace_id().unwrap(),
+        runtime.global_root().join("orbit.db"),
+        "attention-pilot-warning",
+    );
+    let interrupt = {
+        let (lease, tid) = (lease.clone(), prereq.clone());
+        move || {
+            // The direct prerequisite is already read; interrupt the transitive one first.
+            std::fs::File::create(&lease).unwrap();
+            insert_pending_journal_at(&db, &ws_id, journal, &tid);
+        }
+    };
+    let sub =
+        tracing_subscriber::registry().with(InterruptOnRead(AtomicBool::new(false), interrupt));
+    let query = || op_kind(&runtime, "pilot_warning");
+    let r = tracing::subscriber::with_default(sub, query);
+    assert_eq!(
+        journal_state(&runtime, journal).as_deref(),
+        Some("prepared"),
+        "{r}"
+    );
+    assert!(lease.exists());
+    empty(&r["items"], "interrupted pilot_warning");
+    has(
+        &unavail(&r, Some("pilot_warning"), "interrupted")["message"],
+        &prereq,
+    );
+
+    task::get_task(runtime.stored(), &proposal).unwrap();
+    assert_eq!(journal_state(&runtime, journal).as_deref(), Some("aborted"));
+    assert!(!lease.exists());
+    let r = query();
+    empty(&r["degraded"], "after get_task");
+    assert_eq!(r["items"][0]["refs"]["task_id"], proposal);
+}
+
+fn friction_attention_does_not_recover_a_pending_task_commit() {
+    let (_root, runtime) = base_runtime();
+    let store = orbit_core::runtime::stored::friction::store_for(runtime.stored()).unwrap();
+    let add_f = |title: &str, body: &str, status| {
+        let p = FrictionAddParams {
+            actor: None,
+            model: "test".into(),
+            title: Some(title.into()),
+            body: body.into(),
+            tags: vec!["other".into()],
+            status,
+            during_task: None,
+            applicable_workspace_ids: Vec::new(),
+            created_at: Utc::now(),
+        };
+        store.add(p).unwrap().record.id
+    };
+    let open_id = add_f("Open friction", "Open friction body", FrictionStatus::Open);
+    add_f("Triaged friction", "Triaged body", FrictionStatus::Triaged);
+
+    check_pending_journal(
+        &runtime,
+        "Pending commit friction fixture",
+        "attention-pending-friction-1",
+        |rt| {
+            // Friction reads use a separate workspace-partitioned store, so a
+            // friction-only query must return the open record.
+            let r = op_kind(rt, "friction_untriaged");
+            let item = one_item(&r, "friction_untriaged before settle");
+            assert_eq!(item["kind"], "friction_untriaged", "{r}");
+            assert_eq!(item["refs"]["friction_id"], open_id, "{r}");
+        },
+    );
+
+    let r = op_kind(&runtime, "friction_untriaged");
+    let item = one_item(&r, "friction_untriaged after settle");
+    assert_eq!(item["refs"]["friction_id"], open_id, "{r}");
+}
+
+fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
+    for (code, action, verb) in [
+        (
+            "delivery_forge_observation_unavailable",
+            "resume",
+            "job resume",
+        ),
+        ("delivery_pr_draft", "show", "run show"),
+        ("delivery_repair_dispatched", "show", "run show"),
+    ] {
+        let (_root, rt) = base_runtime();
+        let (ws, now) = (rt.workspace_id().unwrap(), Utc::now());
+        let tid = add_named_task(&rt, "Delivery hold attention fixture", TaskStatus::Review);
+        let run_id = seed_job_run(
+            &rt,
+            "task_pr_pipeline",
+            now,
+            Some(json!({"task_ids": [tid]})),
+            None,
+        );
+        record_step(
+            &rt,
+            &run_id,
+            (1, "complete", JobRunState::Held),
+            (now, now),
+            Some((code, "held".into())),
+            None,
+        );
+        rt.stores()
+            .jobs()
+            .finalize_job_run(&run_id, JobRunState::Held, now, None)
+            .unwrap();
+
+        let r = op_kind(&rt, "review_waiting");
+        let item = one_item(&r, code);
+        let (detail, next, ctx) = (&item["detail"], &item["next"], format!("{code}: {r}"));
+        assert_eq!(item["kind"], "review_waiting", "{ctx}");
+        assert_eq!(detail["waiting_on"], "delivery_hold", "{ctx}");
+        assert_eq!(detail["code"], code, "{ctx}");
+        assert_eq!(detail["run_id"], run_id, "{ctx}");
+        if code == "delivery_repair_dispatched" {
+            // A spent no-edit rerun holds again on the same head even with repair budget.
+            for f in [
+                "inspect the hold reason",
+                "unchanged-head rerun is spent",
+                "repair and publish a new head",
+                "no-edit rerun is not spent",
+                "remaining per-PR repair budget on the same head",
+            ] {
+                has(&next["summary"], f);
+            }
+        }
+        let (cmd, exp) = (
+            format!("orbit --workspace '{ws}' {verb} {run_id}"),
+            json!({"action": action, "id": run_id, "workspace": ws}),
+        );
+        assert_eq!(
+            next["command"], cmd,
+            "{code}: next.command must carry --workspace"
+        );
+        assert_eq!(
+            next["tool"], "orbit.run",
+            "{code}: next.tool must name the MCP tool"
+        );
+        assert_eq!(
+            next["input"], exp,
+            "{code}: next.input must carry run id and workspace"
+        );
+    }
+}
+
+fn run_stuck_respects_declared_windows_and_progress() {
+    let (_root, runtime) = base_runtime();
+    let (jobs, now) = (runtime.stores().jobs(), Utc::now());
+
+    // Seed running run started `started` ago; `dl` stamps window, `prog` sets `updated_at`.
+    let seed = |job: &str, secs: Option<u64>, started: i64, dl: Option<i64>, prog: Option<i64>| {
+        let input = secs.map_or_else(|| json!({}), |s| json!({"for_seconds": s}));
+        let id = seed_job_run(
+            &runtime,
+            job,
+            now + Duration::hours(started),
+            Some(input.clone()),
+            None,
+        );
+        if let Some(dl_h) = dl {
+            let mut st = PipelineState::new(id.clone(), job.into(), input);
+            let stamp = (now + Duration::hours(dl_h)).to_rfc3339_opts(SecondsFormat::Secs, true);
+            st.record_pipeline_output("open_window", json!({"deadline": stamp}));
+            st.updated_at = prog.map_or(now, |h| now + Duration::hours(h));
+            jobs.write_run_state(&id, &st).unwrap();
+        }
+        id
+    };
+
+    let healthy = seed("workspace_auto_pipeline", Some(18000), -3, Some(2), Some(0));
+    let past_dl = seed("workspace_auto_pipeline", Some(3600), -6, Some(-5), Some(0));
+    let stalled = seed(
+        "workspace_auto_pipeline",
+        Some(18000),
+        -3,
+        Some(2),
+        Some(-3),
+    );
+    let boundless = seed("some_job", None, -3, None, None);
+
+    let r = op_kind(&runtime, "run_stuck");
+    let flagged: Vec<&str> = r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["refs"]["run_id"].as_str().unwrap())
+        .collect();
+    assert!(
+        !flagged.contains(&healthy.as_str()),
+        "healthy window run flagged: {r}"
+    );
+    for exp in [&past_dl, &stalled, &boundless] {
+        assert!(flagged.contains(&exp.as_str()), "missing run {exp}: {r}");
+    }
+    assert!(
+        run_item(&r, &past_dl)["detail"]["declared_deadline"].is_string(),
+        "missing declared_deadline: {r}"
+    );
+}
+
+fn run_paused_probes(rt: &OrbitRuntime, specs: &[(&str, &[&str], bool)]) -> (Value, Value) {
+    let pstep = |id: &str| {
+        json!({"id": id, "default_input": {"label": id},
+               "spec": {"type": "deterministic", "action": "probe", "config": {}}})
+    };
+    let build_job = |ids: &[&str], parallel: bool| -> JobV2 {
+        let steps = if parallel {
+            json!([{"id": "fan",
+                    "parallel": {"join": {"mode": "all"}, "branches": [pstep(ids[0])]}}])
+        } else {
+            json!(ids.iter().map(|id| pstep(id)).collect::<Vec<_>>())
+        };
+        let doc = json!({"schemaVersion": 2, "kind": "Job", "metadata": {"name": "some_job"},
+                         "spec": {"state": "enabled", "kind": "workflow", "steps": steps}});
+        load_job_asset(&doc.to_string()).unwrap().spec
+    };
+    let (mut hosts, mut audits) = (Vec::new(), Vec::new());
+    let (ws, host_st) = (rt.workspace_id().unwrap(), rt.stores().host_store().clone());
+    let (adir, repo) = (&rt.paths().audit_dir, Some(rt.paths().repo_root.as_path()));
+    for &(run_id, ids, parallel) in specs {
+        let ((etx, erx), (rtx, rrx)) = (mpsc::channel(), mpsc::channel());
+        let host = PausingHost {
+            runtime: rt.clone(),
+            pause_step: (*ids.last().unwrap()).into(),
+            entered: etx,
+            release: Mutex::new(Some(rrx)),
+        };
+        hosts.push((run_id, build_job(ids, parallel), host, erx, rtx));
+        audits.push(
+            V2AuditWriter::with_disk_sinks(adir, host_st.clone(), &ws, run_id, "system", repo)
+                .unwrap(),
+        );
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = hosts
+            .iter()
+            .zip(audits)
+            .map(|((id, job, host, _, _), audit)| {
+                scope.spawn(move || {
+                    execute_job_with_resume(job, json!({}), id, audit, host, None).unwrap()
+                })
+            })
+            .collect();
+        for (_, _, _, erx, _) in &hosts {
+            erx.recv().unwrap();
+        }
+        let r = op_kind(rt, "run_stuck");
+        for (_, _, _, _, rtx) in &hosts {
+            let _ = rtx.send(());
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        (r, op_kind(rt, "run_stuck"))
+    })
+}
+
+fn step_eq(item: &Value, src: &str, id: Option<&str>, st: Option<&str>) {
+    assert_eq!(item["detail"]["current_step_source"], src, "{item}");
+    assert_eq!(item["detail"]["current_step_id"], json!(id), "{item}");
+    assert_eq!(item["detail"]["current_step_status"], json!(st), "{item}");
+}
+
+/// A stuck run's item names the run's latest recorded step, so a caller
+/// without the operator-only run read can tell an active run from an
+/// abandoned one. A run with no recorded step reports null.
+fn run_stuck_names_the_current_step() {
+    let (_root, runtime) = attention_runtime();
+    let jobs = runtime.stores().jobs();
+    let started = Utc::now() - Duration::hours(3);
+
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let dead_pid = child.id();
+    child.wait().unwrap();
+    let seed = |pid: u32, with_state: bool| -> String {
+        let run = jobs
+            .insert_job_run("some_job", 1, started, Some(json!({})), None)
+            .unwrap();
+        jobs.mark_job_run_running(&run.run_id, started, pid)
+            .unwrap();
+        if with_state {
+            let st = PipelineState::new(run.run_id.clone(), "some_job".into(), json!({}));
+            jobs.write_run_state(&run.run_id, &st).unwrap();
+        }
+        run.run_id
+    };
+
+    let (slow, dead, fresh) = (
+        seed(std::process::id(), false),
+        seed(dead_pid, false),
+        seed(dead_pid, false),
+    );
+    let [first, second, parallel] = [(); 3].map(|()| seed(std::process::id(), true));
+    let resp = json!({"log": "never copied into attention"});
+    for (id, idx, target, st) in [
+        (&slow, 0, "worktree_setup", JobRunState::Success),
+        (&slow, 1, "implement", JobRunState::Success),
+        (&dead, 0, "worktree_setup", JobRunState::Failed),
+    ] {
+        record_step(
+            &runtime,
+            id,
+            (idx, target, st),
+            (started, started),
+            None,
+            Some(resp.clone()),
+        );
+    }
+
+    #[cfg(unix)]
+    let foreign = {
+        let id = seed(std::process::id(), false);
+        let ns = match orbit_common::process::identity::current_pid_namespace() {
+            Some("999999999999") => "999999999998",
+            _ => "999999999999",
+        };
+        let s = format!("ps-lstart-utc-v2:pidns={ns}:1");
+        open_db(&runtime)
+            .execute(
+                "UPDATE job_runs SET pid_start_time = ?1 WHERE run_id = ?2",
+                rusqlite::params![s, id],
+            )
+            .unwrap();
+        id
+    };
+
+    let probes: &[(&str, &[&str], bool)] = &[
+        (&first, &["execute"], false),
+        (&second, &["prepare", "execute"], false),
+        (&parallel, &["branch_a"], true),
+    ];
+    let (r, after_finish) = run_paused_probes(&runtime, probes);
+
+    let slow_item = run_item(&r, &slow);
+    let (ws, cancel) = (
+        runtime.workspace_id().unwrap(),
+        &slow_item["next"]["also"][0],
+    );
+    let cancel_in = json!({"run_id": slow, "confirm": true, "workspace": ws});
+    assert_eq!(cancel["tool"], "orbit.pipeline.cancel", "{slow_item}");
+    assert_eq!(cancel["input"], cancel_in, "{slow_item}");
+    let cancel_cmd = format!("orbit --workspace '{ws}' run cancel {slow}");
+    assert_eq!(cancel["command"], cancel_cmd, "{slow_item}");
+    let reg = runtime.tool_registry();
+    let (op, call) = reg
+        .resolve_tool_call(cancel["tool"].as_str().unwrap(), cancel_in)
+        .unwrap();
+    assert_eq!(reg.check_input(&op, &call).unwrap(), Vec::<String>::new());
+    let slow_live = if cfg!(unix) { "alive" } else { "unknown" };
+    assert_eq!(slow_item["detail"]["owner_liveness"], slow_live);
+    assert!(slow_item["detail"]["last_progress_at"].is_string());
+    assert!(
+        !slow_item
+            .to_string()
+            .contains("never copied into attention"),
+        "step output stays out of attention: {slow_item}"
+    );
+
+    let (dead_item, fresh_item) = (run_item(&r, &dead), run_item(&r, &fresh));
+    #[cfg(unix)]
+    {
+        assert_eq!(dead_item["detail"]["cause"], "dead_owner");
+        assert_eq!(dead_item["detail"]["owner_liveness"], "stopped");
+        assert_eq!(fresh_item["detail"]["cause"], "dead_owner");
+    }
+    assert_eq!(slow_item["detail"]["cause"], "wall_clock_bound");
+
+    step_eq(slow_item, "step_row", Some("implement"), Some("success"));
+    step_eq(
+        dead_item,
+        "step_row",
+        Some("worktree_setup"),
+        Some("failed"),
+    );
+    step_eq(fresh_item, "none", None, None);
+    for (id, exp) in [
+        (&first, "execute"),
+        (&second, "execute"),
+        (&parallel, "branch_a"),
+    ] {
+        step_eq(run_item(&r, id), "audit", Some(exp), None);
+    }
+    step_eq(
+        run_item(&after_finish, &first),
+        "audit",
+        Some("execute"),
+        Some("success"),
+    );
+    #[cfg(unix)]
+    if !cfg!(target_os = "linux")
+        || orbit_common::process::identity::current_pid_namespace().is_some()
+    {
+        let foreign_item = run_item(&r, &foreign);
+        assert_eq!(foreign_item["detail"]["owner_liveness"], "unknown");
+        assert_eq!(foreign_item["detail"]["cause"], "wall_clock_bound");
+    }
+}
+
+fn owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one() {
+    let (_root, runtime) = attention_runtime();
+    let (done, done_run) = fail_task_run(&runtime, "Settled owner task", TaskStatus::Review);
+    settle_task(&runtime, &done);
+    let (open, open_run) = fail_task_run(&runtime, "Open owner task", TaskStatus::Backlog);
+
+    let r = op_kind(&runtime, "run_failed");
+    assert!(
+        !r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["refs"]["run_id"] == done_run),
+        "a terminal owner task suppresses its failed run: {r}"
+    );
+    let item = one_item(&r, "owner run_failed");
+    assert_eq!(item["refs"]["run_id"], open_run, "{r}");
+    assert_eq!(item["refs"]["task_id"], open, "{r}");
+    assert_run_failed_claim(item, false, false, "medium");
+    assert!(
+        run_failed_degraded(&r).is_empty(),
+        "the owner can read task status, so run_failed is not degraded: {r}"
+    );
+}
+
+fn follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read() {
+    let (_root, runtime) = attention_runtime();
+    let (done, done_run) = fail_task_run(&runtime, "Done on the shared store", TaskStatus::Review);
+    settle_task(&runtime, &done);
+    let (_, open_run) = fail_task_run(&runtime, "Open on the shared store", TaskStatus::Backlog);
+    let replica = replica_rt(runtime);
+
+    let r = op_kind(&replica, "run_failed");
+    assert_eq!(r["items"].as_array().unwrap().len(), 2, "{r}");
+    let settled = run_item(&r, &done_run);
+    assert_eq!(settled["refs"]["task_id"], done, "{r}");
+    assert_run_failed_claim(settled, false, false, "medium");
+    assert_run_failed_claim(run_item(&r, &open_run), false, false, "medium");
+    let degraded = run_failed_degraded(&r);
+    assert_eq!(degraded.len(), 1, "{r}");
+    assert_eq!(degraded[0]["code"], "source_unavailable", "{r}");
+    let msg = "Task records on a replica are not authoritative; read the workspace owner";
+    assert_eq!(degraded[0]["message"], msg, "{r}");
+
+    // A failed run that names no task does not, by itself, degrade the kind.
+    let (_taskless_root, taskless) = attention_runtime();
+    let taskless = replica_rt(taskless);
+    let bare = fail_run(&taskless, None);
+    let r = op_kind(&taskless, "run_failed");
+    let item = run_item(&r, &bare);
+    assert!(!item["refs"]["task_id"].is_string(), "{r}");
+    assert_run_failed_claim(item, false, false, "medium");
+    assert!(
+        run_failed_degraded(&r).is_empty(),
+        "a taskless follower failure is not an owner-status gap: {r}"
+    );
+}
+
+fn watcher_supersession_requires_a_newer_verified_delivery() {
+    let (_root, rt) = attention_runtime();
+    let (jobs, db, now) = (rt.stores().jobs(), open_db(&rt), Utc::now());
+    for (title, newer, delivery, matches_task) in [
+        ("Replaced", true, true, true),
+        ("Current parent", false, true, true),
+        ("Different job", true, false, true),
+        ("Different task", true, true, false),
+    ] {
+        let task = add_named_task(&rt, title, TaskStatus::Backlog);
+        let inp = Some(json!({"task_ids": [task]}));
+        let wid = seed_job_run(
+            &rt,
+            "task_pr_watch_pipeline",
+            now,
+            inp,
+            Some(JobRunState::Failed),
+        );
+        let before = op_kind(&rt, "run_failed");
+        let original_next = run_item(&before, &wid)["next"].clone();
+        let job_id = if delivery {
+            "task_pr_pipeline"
+        } else {
+            "other_job"
+        };
+        let target = if matches_task { task.as_str() } else { "other" };
+        let owner = jobs
+            .insert_job_run(job_id, 1, now, Some(json!({"task_ids": [target]})), None)
+            .unwrap();
+        // Explicit timestamps make ordering independent of clock resolution.
+        let ow_time = (now + Duration::minutes(if newer { 1 } else { -1 })).to_rfc3339();
+        db.execute(
+            "UPDATE job_runs SET created_at = ?1 WHERE run_id = ?2",
+            rusqlite::params![ow_time, owner.run_id],
+        )
+        .unwrap();
+        let p = TaskUpdateParams {
+            job_run_id: Some(Some(owner.run_id)),
+            ..Default::default()
+        };
+        task::update_task_with_identity(&rt, &task, p, Some("codex".into()), None).unwrap();
+        let r = op_kind(&rt, "run_failed");
+        let item = run_item(&r, &wid);
+        if newer && delivery && matches_task {
+            assert_eq!(item["detail"]["superseded"], true, "{item}");
+            assert_eq!(item["next"]["tool"], "orbit.task.show", "{item}");
+            assert_eq!(item["next"]["input"]["id"], task, "{item}");
+            assert!(!item["next"].to_string().contains("resume"), "{item}");
+        } else {
+            assert!(item["detail"]["superseded"].is_null(), "{item}");
+            assert_eq!(item["next"], original_next, "{item}");
+        }
+    }
+}
+
+fn run_failed_settled_claims_are_not_held_and_a_live_claim_is() {
+    use ExecutionClaimPhase::{Failed, Landed, Revoked, Running};
+    let (_root, runtime) = attention_runtime();
+    let seeded: Vec<_> = [
+        (
+            "Failed claim",
+            Failed,
+            ATTENTION_HOST,
+            false,
+            true,
+            "medium",
+        ),
+        (
+            "Landed claim",
+            Landed,
+            ATTENTION_HOST,
+            false,
+            true,
+            "medium",
+        ),
+        (
+            "Revoked claim",
+            Revoked,
+            ATTENTION_HOST,
+            false,
+            true,
+            "medium",
+        ),
+        ("Running claim", Running, ATTENTION_HOST, true, true, "high"),
+        (
+            "Other host claim",
+            Running,
+            "other-host",
+            false,
+            false,
+            "medium",
+        ),
+    ]
+    .into_iter()
+    .map(|(title, phase, host, held, leaf, sev)| {
+        let (task, run_id) = fail_task_run(&runtime, title, TaskStatus::Backlog);
+        seed_bound_claim(&runtime, &task, &run_id, phase, host);
+        (run_id, held, leaf, sev)
+    })
+    .collect();
+
+    let r = op_kind(&runtime, "run_failed");
+    assert_eq!(r["items"].as_array().unwrap().len(), 5, "{r}");
+    for (run_id, held, leaf, sev) in seeded {
+        assert_run_failed_claim(run_item(&r, &run_id), held, leaf, sev);
+    }
+    assert!(
+        run_failed_degraded(&r).is_empty(),
+        "owner claim inspection is not a replica status gap: {r}"
+    );
+}
+
+fn follower_run_failed_settled_local_pull_is_not_a_held_claim() {
+    use LocalPullPhase::{Launched, Settled};
+    let (_root, rt) = attention_runtime();
+    let (_, settled_run) = fail_task_run(&rt, "Settled pull", TaskStatus::Backlog);
+    let (_, live_run) = fail_task_run(&rt, "Live pull", TaskStatus::Backlog);
+    seed_local_pull(&rt, &settled_run, Settled, "pull-settled");
+    seed_local_pull(&rt, &live_run, Launched, "pull-launched");
+    let replica = replica_rt(rt);
+
+    let r = op_kind(&replica, "run_failed");
+    assert_eq!(r["items"].as_array().unwrap().len(), 2, "{r}");
+    assert_run_failed_claim(run_item(&r, &settled_run), false, true, "medium");
+    assert_run_failed_claim(run_item(&r, &live_run), true, true, "high");
+    let degraded = run_failed_degraded(&r);
     assert_eq!(
         degraded.len(),
         1,
-        "task-naming follower runs still say the owner status was not read: {response}"
+        "task-naming follower runs still say the owner status was not read: {r}"
     );
-    assert_eq!(degraded[0]["code"], "source_unavailable", "{response}");
+    assert_eq!(degraded[0]["code"], "source_unavailable", "{r}");
+}
+
+fn run_git(repo: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .current_dir(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn setup_diverged_owner_base(repo: &Path) -> (String, String, String) {
+    run_git(repo, &["init", "-b", "agent-main"]);
+    run_git(repo, &["config", "user.email", "test@example.com"]);
+    run_git(repo, &["config", "user.name", "Test"]);
+    std::fs::write(repo.join("tracked.txt"), "base").unwrap();
+    for args in [
+        vec!["add", "tracked.txt"],
+        vec!["commit", "-m", "base"],
+        vec!["commit", "--allow-empty", "-m", "local delivery [ORB-123]"],
+    ] {
+        run_git(repo, &args);
+    }
+    let (local, base) = (
+        run_git(repo, &["rev-parse", "HEAD"]),
+        run_git(repo, &["rev-parse", "HEAD~1"]),
+    );
+    run_git(repo, &["checkout", "--detach", &base]);
+    run_git(repo, &["commit", "--allow-empty", "-m", "remote change"]);
+    let remote = run_git(repo, &["rev-parse", "HEAD"]);
+    run_git(
+        repo,
+        &["update-ref", "refs/remotes/origin/agent-main", &remote],
+    );
+    run_git(repo, &["checkout", "agent-main"]);
+    (base, local, remote)
+}
+
+fn record_setup(
+    rt: &OrbitRuntime,
+    job: &str,
+    inp: Value,
+    t: [DateTime<Utc>; 4],
+    err: Option<String>,
+) -> String {
+    let st = if err.is_some() {
+        JobRunState::Held
+    } else {
+        JobRunState::Success
+    };
+    let run_id = seed_job_run(rt, job, t[0], Some(inp), None);
+    let err = err.map(|m| ("delivery_stale_branch", m));
+    record_step(
+        rt,
+        &run_id,
+        (0, "worktree_setup", st),
+        (t[1], t[2]),
+        err,
+        None,
+    );
+    rt.stores()
+        .jobs()
+        .finalize_job_run(&run_id, st, t[3], None)
+        .unwrap();
+    run_id
+}
+
+fn sync_in(branch: &str, sync: &str) -> Value {
+    json!({"base_branch": branch, "base_sync": sync})
+}
+
+fn raw_step(
+    conn: &rusqlite::Connection,
+    ws: &str,
+    run_id: &str,
+    step: (usize, &str, &str),
+    ts: &str,
+    err: Option<(&str, &str)>,
+) {
+    let (ec, em) = (err.map(|e| e.0), err.map(|e| e.1));
+    conn.execute(
+        "INSERT INTO job_run_steps(workspace_id, run_id, step_index, target_type, target_id, state, started_at, finished_at, duration_ms, error_code, error_message, agent_response_json) \
+         VALUES (?1, ?2, ?3, 'activity', ?4, ?5, ?6, ?6, 1, ?7, ?8, '{malformed')",
+        rusqlite::params![ws, run_id, step.0, step.1, step.2, ts, ec, em],
+    ).unwrap();
+}
+
+fn raw_run(
+    tx: &rusqlite::Transaction<'_>,
+    ws: &str,
+    run: (&str, &str, &str),
+    ts: &str,
+    input: &str,
+) {
+    tx.execute(
+        "INSERT INTO job_runs(run_id, workspace_id, job_id, attempt, state, scheduled_at, started_at, finished_at, duration_ms, created_at, input_json) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?5, ?5, 1, ?5, ?6)",
+        rusqlite::params![run.0, ws, run.1, run.2, ts, input],
+    ).unwrap();
+}
+
+fn insert_historical_setup_runs(rt: &OrbitRuntime, at: DateTime<Utc>, count: usize) {
+    let (mut db, ws, ts) = (open_db(rt), rt.workspace_id().unwrap(), at.to_rfc3339());
+    let tx = db.transaction().unwrap();
+    let jobs = [
+        "task_pr_pipeline",
+        "task_local_pipeline",
+        "task_claimed_pr_pipeline",
+        "task_claimed_local_pipeline",
+    ];
+    let states = ["held", "failed", "success", "success", "success", "success"];
+    let blob = "x".repeat(512);
+    for i in 0..count {
+        let (st, id) = (states[i % 6], format!("hist-run-{i}"));
+        let sync = if i % 4 == 1 { "local" } else { "remote" };
+        let input = json!({
+            "base_branch": "agent-main", "base_sync": sync,
+            "task_ids": ["ORB-99999", "ORB-99998"], "huge_unprojected_blob": blob,
+        })
+        .to_string();
+        raw_run(&tx, &ws, (&id, jobs[i % 4], st), &ts, &input);
+        raw_step(&tx, &ws, &id, (0, "worktree_setup", "success"), &ts, None);
+        raw_step(
+            &tx,
+            &ws,
+            &id,
+            (1, "implement", st),
+            &ts,
+            (st == "held").then_some(("baseline_red", "baseline is red")),
+        );
+    }
+    tx.commit().unwrap();
+}
+
+#[test]
+fn stale_owner_base_attention_deduplicates_and_clears() {
+    let fx = StaleBaseFx::new();
+    fx.hold("agent-main", 0);
+    fx.hold("agent-main", 1);
+
+    let r = fx.assert_hold("agent-main", "deduplicated hold");
+    let item = &r["items"][0];
+    assert_eq!(item["detail"]["owner_only_commits"][0]["sha"], fx.local);
+    assert_eq!(
+        item["detail"]["owner_only_commits"][0]["task_id"],
+        "ORB-123"
+    );
+
+    fx.dirty("dirty diverged");
+    assert_eq!(fx.query()["items"][0]["detail"]["tracked_changes"], true);
+
+    fx.reset(&fx.local);
+    assert_eq!(fx.query()["items"][0]["id"], item["id"]);
+
+    fx.reset(&fx.base);
+    fx.dirty("dirty");
+    let dirty = fx.query();
+    let d_item = &dirty["items"][0];
+    assert_eq!(d_item["detail"]["ahead"], 0, "{dirty}");
+    assert_eq!(d_item["detail"]["tracked_changes"], true);
+    has(&d_item["reason"], "tracked changes");
+    has(
+        &d_item["next"]["command"],
+        "status --short --untracked-files=no",
+    );
+    has(&d_item["next"]["command"], fx.repo.to_str().unwrap());
+
+    fx.reset(&fx.base);
+    fx.assert_cleared("clean checkout");
+    fx.reset(&fx.local);
+    fx.ok("agent-main", 2);
+    fx.assert_cleared("cleared after success");
+}
+
+#[test]
+fn stale_owner_base_attention_keeps_diverged_alert_when_checkout_is_gone() {
+    let fx = StaleBaseFx::new();
+    let msg = fx.msg(
+        &fx._root.path().join("moved-checkout"),
+        "agent-main",
+        &fx.local,
+    );
+    fx.local_run("agent-main", 0, Some(msg));
+
+    let r = fx.assert_hold("agent-main", "checkout gone");
+    let item = &r["items"][0];
+    assert!(item["detail"]["tracked_changes"].is_null(), "{r}");
+    assert_eq!(item["detail"]["tracked_status"], "unavailable");
+    has(&item["reason"], "tracked status unavailable");
+    let d = unavail(&r, None, "gone checkout");
+    assert_eq!(d["subject"], "agent-main", "{r}");
+    has(&d["message"], "recorded checkout");
+
+    // A behind-only hold whose cleanliness cannot be read stays degraded.
+    fx.reset(&fx.base);
+    let behind_only = fx.query();
+    empty(&behind_only["items"], "behind_only");
+    unavail(&behind_only, None, "behind_only");
+}
+
+#[test]
+fn stale_owner_base_attention_bounds_commits_and_reads_trailers() {
+    let fx = StaleBaseFx::new();
+    for i in 0..21 {
+        let msg = format!("delivery {i}");
+        fx.git(&[
+            "commit",
+            "--allow-empty",
+            "-m",
+            &msg,
+            "-m",
+            "Orbit-Task: ORB-456",
+        ]);
+    }
+    let local = fx.git(&["rev-parse", "HEAD"]);
+    let msg = fx.msg(&fx.repo, "agent-main", &local);
+    fx.local_run("agent-main", 0, Some(msg));
+    let r = fx.query();
+    let detail = &r["items"][0]["detail"];
+    assert_eq!(detail["ahead"], 22, "{r}");
+    let commits = detail["owner_only_commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 20);
+    assert_eq!(commits[0]["task_id"], "ORB-456");
+}
+
+#[test]
+fn stale_owner_base_attention_continues_after_unavailable_newer_base() {
+    let fx = StaleBaseFx::new();
+    fx.hold("agent-main", 0);
+    fx.hold("missing-base", 1);
+
+    let r = fx.assert_hold("agent-main", "older valid base survives");
+    let d = unavail(&r, Some("delivery_stale_base"), "missing");
+    assert_eq!(d["subject"], "missing-base", "{r}");
+    has(&d["message"], "missing-base");
+    has(&d["message"], "refs/heads/missing-base");
+}
+
+#[test]
+fn stale_owner_base_attention_ignores_earlier_admitted_overlapping_run_finishing_later() {
+    let fx = StaleBaseFx::new();
+    let timed = |r0, s0, s1, r1| {
+        let t = [fx.at(r0), fx.at(s0), fx.at(s1), fx.at(r1)];
+        record_setup(
+            &fx.runtime,
+            "task_local_pipeline",
+            sync_in("agent-main", "local"),
+            t,
+            None,
+        );
+    };
+
+    // Run 1 passed setup before the t2 hold and finished at t3 > t2; run 2 overlapped it.
+    timed(0, 0, 1, 10);
+    timed(0, 1, 6, 12);
+    fx.hold("agent-main", 5);
+    fx.assert_hold("agent-main", "overlapping setup ignored");
+
+    timed(20, 20, 21, 25);
+    fx.assert_cleared("cleared by newer local-base admission");
+}
+
+#[test]
+fn stale_owner_base_attention_ignores_later_remote_sync_runs() {
+    let fx = StaleBaseFx::new();
+    fx.hold("agent-main", 0);
+    let (remote, bare) = (
+        sync_in("agent-main", "remote"),
+        json!({"base_branch": "agent-main"}),
+    );
+    fx.rec_series(&[
+        ("task_pr_pipeline", remote.clone()),
+        ("task_claimed_pr_pipeline", remote.clone()),
+        ("task_local_pipeline", remote),
+        ("task_local_pipeline", bare.clone()),
+    ]);
+    fx.assert_hold("agent-main", "remote sync does not clear");
+
+    fx.ok("agent-main", 10);
+    fx.assert_cleared("cleared by local sync");
+
+    // A claimed local leaf (defaulting base_sync to local) also clears a newer hold.
+    let (job, msg) = (
+        "task_claimed_local_pipeline",
+        fx.msg(&fx.repo, "agent-main", &fx.local),
+    );
+    fx.rec(job, bare.clone(), 20, Some(msg));
+    fx.assert_hold("agent-main", "reheld by claimed local leaf");
+
+    fx.rec(job, bare, 21, None);
+    fx.assert_cleared("cleared by claimed local leaf");
+}
+
+#[test]
+fn stale_owner_base_attention_bounds_queries_across_historical_runs() {
+    let fx = StaleBaseFx::new();
+    insert_historical_setup_runs(&fx.runtime, fx.now - Duration::hours(2), 240);
+
+    let before = counters();
+    let r = fx.query();
+    empty(&r["items"], "empty history");
+    empty(&r["degraded"], "empty history");
+    qdelta(before, 0, Some(0), "empty history");
+
+    let (db, ws) = (open_db(&fx.runtime), fx.runtime.workspace_id().unwrap());
+    let local_in =
+        json!({"base_branch": "agent-main", "base_sync": "local", "extra_payload": "ignored"});
+    let rec_bad = |secs, step_st, err| {
+        let id = fx.rec("task_local_pipeline", local_in.clone(), secs, err);
+        raw_step(
+            &db,
+            &ws,
+            &id,
+            (1, "implement", step_st),
+            &fx.at(secs).to_rfc3339(),
+            None,
+        );
+    };
+    rec_bad(0, "failed", Some(fx.msg(&fx.repo, "agent-main", &fx.local)));
+    fx.rec_series(&[
+        ("task_pr_pipeline", sync_in("agent-main", "remote")),
+        ("task_local_pipeline", sync_in("other-branch", "local")),
+    ]);
+
+    let before = counters();
+    fx.assert_hold("agent-main", "held under historical runs");
+    qdelta(before, 0, Some(1), "only matching held run hydrated");
+
+    rec_bad(10, "success", None);
+    let before = counters();
+    fx.assert_cleared("cleared under historical runs");
+    qdelta(before, 0, Some(2), "only held + clearing run hydrated");
+}
+
+#[test]
+fn stale_owner_base_attention_keeps_older_unresolved_base_when_another_is_crowded() {
+    let fx = StaleBaseFx::new();
+    fx.setup_crowded_release(200, "crowded-main");
+
+    let before = counters();
+    let r = fx.assert_hold("release", "older release survives crowded main");
+    empty(&r["degraded"], "complete observation within scan budget");
+    qdelta(before, 0, None, "crowded full step reads");
+
+    let replica = replica_rt(fx.runtime.clone());
+    let mut agg = session(McpCapability::Operator);
+    agg.mcp_client_name = Some("orbit-federated-mux".into());
+    let cand = call(
+        &replica,
+        json!({"kind": "delivery_stale_base", "candidate_read": true}),
+        &agg,
+    );
+    empty(&cand["items"], "candidate replica");
+    empty(&cand["degraded"], "candidate replica");
+    let direct = op_kind(&replica, "delivery_stale_base");
+    empty(&direct["items"], "direct replica");
+    unavail(&direct, None, "direct replica");
+
+    fx.ok("release", 360);
+    let cleared = fx.query();
+    empty(&cleared["items"], "cleared release");
+    empty(&cleared["degraded"], "cleared release");
+}
+
+#[test]
+fn stale_owner_base_attention_reports_incomplete_coverage_when_scan_budget_exhausted() {
+    let fx = StaleBaseFx::new();
+    // Older unresolved hold on `release` sits beyond the 1024-row scan budget.
+    fx.setup_crowded_release(1050, "budget-main");
+
+    let before = counters();
+    let r = fx.query();
+    empty(&r["items"], "holds past the scan budget are not observed");
+    let deg = &unavail(&r, Some("delivery_stale_base"), "exhausted scan budget")["message"];
+    has(deg, "scan budget");
+    let hydrated = qdelta(before, 0, None, "scan budget full step reads");
+    assert!(
+        hydrated <= 1025,
+        "scan must stay bounded at 1024 held rows plus 1 clearing row, got {hydrated}"
+    );
 }
 
 crate::scenario_table!(
@@ -1677,935 +1796,3 @@ crate::scenario_table!(
     run_failed_settled_claims_are_not_held_and_a_live_claim_is,
     follower_run_failed_settled_local_pull_is_not_a_held_claim,
 );
-
-fn run_git(repo: &std::path::Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
-        .current_dir(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
-
-fn setup_diverged_owner_base(repo: &std::path::Path) -> (String, String, String) {
-    run_git(repo, &["init", "-b", "agent-main"]);
-    run_git(repo, &["config", "user.email", "test@example.com"]);
-    run_git(repo, &["config", "user.name", "Test"]);
-    std::fs::write(repo.join("tracked.txt"), "base").unwrap();
-    run_git(repo, &["add", "tracked.txt"]);
-    run_git(repo, &["commit", "-m", "base"]);
-    let base = run_git(repo, &["rev-parse", "HEAD"]);
-    run_git(
-        repo,
-        &["commit", "--allow-empty", "-m", "local delivery [ORB-123]"],
-    );
-    let local = run_git(repo, &["rev-parse", "HEAD"]);
-    run_git(repo, &["checkout", "--detach", &base]);
-    run_git(repo, &["commit", "--allow-empty", "-m", "remote change"]);
-    let remote = run_git(repo, &["rev-parse", "HEAD"]);
-    run_git(
-        repo,
-        &["update-ref", "refs/remotes/origin/agent-main", &remote],
-    );
-    run_git(repo, &["checkout", "agent-main"]);
-    (base, local, remote)
-}
-
-fn record_setup_run(runtime: &OrbitRuntime, spec: SetupRun<'_>) {
-    let jobs = runtime.stores().jobs();
-    let run = jobs
-        .insert_job_run(spec.job_id, 1, spec.run_started_at, Some(spec.input), None)
-        .unwrap();
-    jobs.mark_job_run_running(&run.run_id, spec.run_started_at, std::process::id())
-        .unwrap();
-    jobs.complete_job_run_step(
-        &run.run_id,
-        &JobRunStepParams {
-            lock_wait_ms: None,
-            step_index: 0,
-            target_type: JobTargetType::Activity,
-            target_id: "worktree_setup".into(),
-            started_at: spec.setup_started_at,
-            finished_at: spec.setup_finished_at,
-            duration_ms: Some(1),
-            exit_code: None,
-            agent_response_json: None,
-            state: spec.state,
-            error_code: spec
-                .error
-                .as_ref()
-                .map(|_| "delivery_stale_branch".to_string()),
-            error_message: spec.error,
-        },
-    )
-    .unwrap();
-    jobs.finalize_job_run(&run.run_id, spec.state, spec.run_finished_at, None)
-        .unwrap();
-}
-
-fn diverged_hold_message(
-    repo: &std::path::Path,
-    branch: &str,
-    local: &str,
-    remote: &str,
-) -> String {
-    format!(
-        "worktree setup refusing stale base: owner checkout '{}' holds '{branch}' at {local}, and origin/{branch} is at {remote}; the checkout has diverged",
-        repo.display()
-    )
-}
-
-#[test]
-fn stale_owner_base_attention_deduplicates_and_clears() {
-    let (root, runtime) = attention_runtime();
-    let repo = root.path().join("repo");
-    let (base, local, remote) = setup_diverged_owner_base(&repo);
-    let now = Utc::now() - Duration::minutes(1);
-    let record = |at, state, error: Option<String>| {
-        record_setup_run(
-            &runtime,
-            SetupRun::at(
-                "task_local_pipeline",
-                json!({"base_branch": "agent-main", "base_sync": "local"}),
-                at,
-                state,
-                error,
-            ),
-        );
-    };
-    let message = diverged_hold_message(&repo, "agent-main", &local, &remote);
-    record(now, JobRunState::Held, Some(message.clone()));
-    record(now + Duration::seconds(1), JobRunState::Held, Some(message));
-    let operator = session(McpCapability::Operator);
-    let response = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    let items = response["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{response}");
-    assert_eq!(items[0]["detail"]["ahead"], 1);
-    assert_eq!(items[0]["detail"]["behind"], 1);
-    assert_eq!(items[0]["detail"]["owner_only_commits"][0]["sha"], local);
-    assert_eq!(
-        items[0]["detail"]["owner_only_commits"][0]["task_id"],
-        "ORB-123"
-    );
-    std::fs::write(repo.join("tracked.txt"), "dirty diverged").unwrap();
-    let diverged_dirty = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert_eq!(
-        diverged_dirty["items"][0]["detail"]["tracked_changes"],
-        true
-    );
-    run_git(&repo, &["reset", "--hard", &local]);
-    let id = items[0]["id"].clone();
-    let again = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert_eq!(again["items"][0]["id"], id);
-    run_git(&repo, &["reset", "--hard", &base]);
-    std::fs::write(repo.join("tracked.txt"), "dirty").unwrap();
-    let dirty = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert_eq!(dirty["items"][0]["detail"]["ahead"], 0, "{dirty}");
-    assert_eq!(dirty["items"][0]["detail"]["tracked_changes"], true);
-    assert!(
-        dirty["items"][0]["reason"]
-            .as_str()
-            .unwrap()
-            .contains("tracked changes")
-    );
-    let command = dirty["items"][0]["next"]["command"].as_str().unwrap();
-    assert!(
-        command.contains("status --short --untracked-files=no"),
-        "{command}"
-    );
-    assert!(command.contains(repo.to_str().unwrap()), "{command}");
-    run_git(&repo, &["reset", "--hard", &base]);
-    let clean = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert!(clean["items"].as_array().unwrap().is_empty(), "{clean}");
-    run_git(&repo, &["reset", "--hard", &local]);
-    record(now + Duration::seconds(2), JobRunState::Success, None);
-    let cleared = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert!(cleared["items"].as_array().unwrap().is_empty(), "{cleared}");
-}
-
-#[test]
-fn stale_owner_base_attention_keeps_diverged_alert_when_checkout_is_gone() {
-    let (root, runtime) = attention_runtime();
-    let repo = root.path().join("repo");
-    let (base, local, remote) = setup_diverged_owner_base(&repo);
-    let gone = root.path().join("moved-checkout");
-    let record = |message: String| {
-        record_setup_run(
-            &runtime,
-            SetupRun::at(
-                "task_local_pipeline",
-                json!({"base_branch": "agent-main", "base_sync": "local"}),
-                Utc::now() - Duration::minutes(1),
-                JobRunState::Held,
-                Some(message),
-            ),
-        );
-    };
-    record(diverged_hold_message(&gone, "agent-main", &local, &remote));
-    let operator = session(McpCapability::Operator);
-    let response = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    let items = response["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{response}");
-    assert_eq!(items[0]["detail"]["ahead"], 1, "{response}");
-    assert_eq!(items[0]["detail"]["behind"], 1, "{response}");
-    assert!(
-        items[0]["detail"]["tracked_changes"].is_null(),
-        "{response}"
-    );
-    assert_eq!(items[0]["detail"]["tracked_status"], "unavailable");
-    assert!(
-        items[0]["reason"]
-            .as_str()
-            .unwrap()
-            .contains("tracked status unavailable"),
-        "{response}"
-    );
-    let degraded = response["degraded"].as_array().unwrap();
-    assert_eq!(degraded.len(), 1, "{response}");
-    assert_eq!(degraded[0]["code"], "source_unavailable", "{response}");
-    assert_eq!(degraded[0]["subject"], "agent-main", "{response}");
-    assert!(
-        degraded[0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("recorded checkout"),
-        "{response}"
-    );
-
-    // A behind-only hold whose cleanliness cannot be read stays degraded.
-    run_git(&repo, &["reset", "--hard", &base]);
-    let behind_only = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert!(
-        behind_only["items"].as_array().unwrap().is_empty(),
-        "{behind_only}"
-    );
-    let degraded = behind_only["degraded"].as_array().unwrap();
-    assert_eq!(degraded.len(), 1, "{behind_only}");
-    assert_eq!(degraded[0]["code"], "source_unavailable", "{behind_only}");
-}
-
-#[test]
-fn stale_owner_base_attention_bounds_commits_and_reads_trailers() {
-    let (root, runtime) = attention_runtime();
-    let repo = root.path().join("repo");
-    let (_, _, remote) = setup_diverged_owner_base(&repo);
-    for index in 0..21 {
-        run_git(
-            &repo,
-            &[
-                "commit",
-                "--allow-empty",
-                "-m",
-                &format!("delivery {index}"),
-                "-m",
-                "Orbit-Task: ORB-456",
-            ],
-        );
-    }
-    let local = run_git(&repo, &["rev-parse", "HEAD"]);
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_local_pipeline",
-            json!({"base_branch": "agent-main", "base_sync": "local"}),
-            Utc::now() - Duration::minutes(1),
-            JobRunState::Held,
-            Some(diverged_hold_message(&repo, "agent-main", &local, &remote)),
-        ),
-    );
-    let response = call(
-        &runtime,
-        json!({"kind": "delivery_stale_base"}),
-        &session(McpCapability::Operator),
-    );
-    let detail = &response["items"][0]["detail"];
-    assert_eq!(detail["ahead"], 22, "{response}");
-    let commits = detail["owner_only_commits"].as_array().unwrap();
-    assert_eq!(commits.len(), 20);
-    assert_eq!(commits[0]["task_id"], "ORB-456");
-}
-
-#[test]
-fn stale_owner_base_attention_continues_after_unavailable_newer_base() {
-    let (root, runtime) = attention_runtime();
-    let repo = root.path().join("repo");
-    let (_, local, remote) = setup_diverged_owner_base(&repo);
-    let now = Utc::now() - Duration::minutes(1);
-    let record = |at, branch: &str| {
-        record_setup_run(
-            &runtime,
-            SetupRun::at(
-                "task_local_pipeline",
-                json!({"base_branch": branch, "base_sync": "local"}),
-                at,
-                JobRunState::Held,
-                Some(diverged_hold_message(&repo, branch, &local, &remote)),
-            ),
-        );
-    };
-    record(now, "agent-main");
-    record(now + Duration::seconds(1), "missing-base");
-
-    let operator = session(McpCapability::Operator);
-    let response = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    let items = response["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{response}");
-    assert_eq!(items[0]["detail"]["base"], "agent-main", "{response}");
-    assert_eq!(items[0]["detail"]["ahead"], 1, "{response}");
-    assert_eq!(items[0]["detail"]["behind"], 1, "{response}");
-
-    let degraded = response["degraded"].as_array().unwrap();
-    assert_eq!(degraded.len(), 1, "{response}");
-    assert_eq!(degraded[0]["kind"], "delivery_stale_base", "{response}");
-    assert_eq!(degraded[0]["code"], "source_unavailable", "{response}");
-    assert_eq!(degraded[0]["subject"], "missing-base", "{response}");
-    let message = degraded[0]["message"].as_str().unwrap();
-    assert!(message.contains("missing-base"), "{response}");
-    assert!(message.contains("refs/heads/missing-base"), "{response}");
-}
-
-#[test]
-fn stale_owner_base_attention_ignores_earlier_admitted_overlapping_run_finishing_later() {
-    let (root, runtime) = attention_runtime();
-    let repo = root.path().join("repo");
-    let (_, local, remote) = setup_diverged_owner_base(&repo);
-    let now = Utc::now() - Duration::minutes(2);
-    let operator = session(McpCapability::Operator);
-    let hold_message = diverged_hold_message(&repo, "agent-main", &local, &remote);
-
-    // Run 1 passed worktree_setup at t0 before the hold at t2, and finished
-    // implementation/validation later at t3 > t2.
-    record_setup_run(
-        &runtime,
-        SetupRun {
-            job_id: "task_local_pipeline",
-            input: json!({"base_branch": "agent-main", "base_sync": "local"}),
-            run_started_at: now,
-            setup_started_at: now,
-            setup_finished_at: now + Duration::seconds(1),
-            run_finished_at: now + Duration::seconds(10),
-            state: JobRunState::Success,
-            error: None,
-        },
-    );
-    // Overlapping setup that started before the hold at t2 and finished after it.
-    record_setup_run(
-        &runtime,
-        SetupRun {
-            job_id: "task_local_pipeline",
-            input: json!({"base_branch": "agent-main", "base_sync": "local"}),
-            run_started_at: now,
-            setup_started_at: now + Duration::seconds(1),
-            setup_finished_at: now + Duration::seconds(6),
-            run_finished_at: now + Duration::seconds(12),
-            state: JobRunState::Success,
-            error: None,
-        },
-    );
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_local_pipeline",
-            json!({"base_branch": "agent-main", "base_sync": "local"}),
-            now + Duration::seconds(5),
-            JobRunState::Held,
-            Some(hold_message),
-        ),
-    );
-
-    let response = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    let items = response["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{response}");
-    assert_eq!(items[0]["detail"]["base"], "agent-main", "{response}");
-
-    // A genuinely newer local-base admission whose worktree_setup started and
-    // succeeded after the hold clears the item.
-    record_setup_run(
-        &runtime,
-        SetupRun {
-            job_id: "task_local_pipeline",
-            input: json!({"base_branch": "agent-main", "base_sync": "local"}),
-            run_started_at: now + Duration::seconds(20),
-            setup_started_at: now + Duration::seconds(20),
-            setup_finished_at: now + Duration::seconds(21),
-            run_finished_at: now + Duration::seconds(25),
-            state: JobRunState::Success,
-            error: None,
-        },
-    );
-    let cleared = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert!(cleared["items"].as_array().unwrap().is_empty(), "{cleared}");
-}
-
-#[test]
-fn stale_owner_base_attention_ignores_later_remote_sync_runs() {
-    let (root, runtime) = attention_runtime();
-    let repo = root.path().join("repo");
-    let (_, local, remote) = setup_diverged_owner_base(&repo);
-    let now = Utc::now() - Duration::minutes(2);
-    let operator = session(McpCapability::Operator);
-    let hold_message = diverged_hold_message(&repo, "agent-main", &local, &remote);
-
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_local_pipeline",
-            json!({"base_branch": "agent-main", "base_sync": "local"}),
-            now,
-            JobRunState::Held,
-            Some(hold_message.clone()),
-        ),
-    );
-
-    for (offset, (job_id, input)) in [
-        (
-            "task_pr_pipeline",
-            json!({"base_branch": "agent-main", "base_sync": "remote"}),
-        ),
-        (
-            "task_claimed_pr_pipeline",
-            json!({"base_branch": "agent-main", "base_sync": "remote"}),
-        ),
-        (
-            "task_local_pipeline",
-            json!({"base_branch": "agent-main", "base_sync": "remote"}),
-        ),
-        ("task_local_pipeline", json!({"base_branch": "agent-main"})),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let at = now + Duration::seconds((offset + 1) as i64);
-        record_setup_run(
-            &runtime,
-            SetupRun::at(job_id, input, at, JobRunState::Success, None),
-        );
-    }
-
-    let still_held = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    let items = still_held["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{still_held}");
-    assert_eq!(items[0]["detail"]["base"], "agent-main", "{still_held}");
-
-    let local_at = now + Duration::seconds(10);
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_local_pipeline",
-            json!({"base_branch": "agent-main", "base_sync": "local"}),
-            local_at,
-            JobRunState::Success,
-            None,
-        ),
-    );
-    let cleared = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert!(cleared["items"].as_array().unwrap().is_empty(), "{cleared}");
-
-    // A claimed local leaf (defaulting base_sync to local) also clears a newer hold.
-    let newer_hold_at = now + Duration::seconds(20);
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_claimed_local_pipeline",
-            json!({"base_branch": "agent-main"}),
-            newer_hold_at,
-            JobRunState::Held,
-            Some(hold_message),
-        ),
-    );
-    let reheld = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert_eq!(reheld["items"].as_array().unwrap().len(), 1, "{reheld}");
-
-    let claimed_local_at = now + Duration::seconds(21);
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_claimed_local_pipeline",
-            json!({"base_branch": "agent-main"}),
-            claimed_local_at,
-            JobRunState::Success,
-            None,
-        ),
-    );
-    let cleared_by_claimed = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert!(
-        cleared_by_claimed["items"].as_array().unwrap().is_empty(),
-        "{cleared_by_claimed}"
-    );
-}
-
-#[test]
-fn stale_owner_base_attention_bounds_queries_across_historical_runs() {
-    let (root, runtime) = attention_runtime();
-    let repo = root.path().join("repo");
-    let (_, local, remote) = setup_diverged_owner_base(&repo);
-    let now = Utc::now() - Duration::minutes(10);
-    let operator = session(McpCapability::Operator);
-    let jobs = runtime.stores().jobs();
-
-    // Seed 240 unrelated historical delivery runs across all four leaf jobs
-    // (successes, failures, and non-stale-base holds like baseline_red) with
-    // unprojected input fields and malformed agent_response_json payloads on
-    // both worktree_setup and implement steps.
-    let db = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
-    let ws_id = runtime.workspace_id().unwrap();
-    let history_at = (now - Duration::hours(2)).to_rfc3339();
-    for index in 0..240 {
-        let job_id = match index % 4 {
-            0 => "task_pr_pipeline",
-            1 => "task_local_pipeline",
-            2 => "task_claimed_pr_pipeline",
-            _ => "task_claimed_local_pipeline",
-        };
-        let state = match index % 6 {
-            0 => "held",
-            1 => "failed",
-            _ => "success",
-        };
-        let run_id = format!("hist-run-{index}");
-        let input = json!({
-            "base_branch": "agent-main",
-            "base_sync": if index % 4 == 1 { "local" } else { "remote" },
-            "task_ids": ["ORB-99999", "ORB-99998"],
-            "huge_unprojected_blob": "x".repeat(512),
-        });
-        db.execute(
-            "INSERT INTO job_runs(
-                run_id, workspace_id, job_id, attempt, state, scheduled_at,
-                started_at, finished_at, duration_ms, created_at, input_json
-             ) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?5, ?5, 1, ?5, ?6)",
-            rusqlite::params![run_id, ws_id, job_id, state, history_at, input.to_string()],
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO job_run_steps(
-                workspace_id, run_id, step_index, target_type, target_id, state,
-                started_at, finished_at, duration_ms, agent_response_json
-             ) VALUES (?1, ?2, 0, 'activity', 'worktree_setup', 'success', ?3, ?3, 1, '{malformed')",
-            rusqlite::params![ws_id, run_id, history_at],
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO job_run_steps(
-                workspace_id, run_id, step_index, target_type, target_id, state,
-                started_at, finished_at, duration_ms, error_code, error_message, agent_response_json
-             ) VALUES (?1, ?2, 1, 'activity', 'implement', ?3, ?4, ?4, 1, ?5, ?6, '{malformed')",
-            rusqlite::params![
-                ws_id,
-                run_id,
-                state,
-                history_at,
-                if state == "held" {
-                    Some("baseline_red")
-                } else {
-                    None
-                },
-                if state == "held" {
-                    Some("baseline is red")
-                } else {
-                    None
-                },
-            ],
-        )
-        .unwrap();
-    }
-
-    // With no stale-base holds, default attention read does zero full step
-    // hydrations and hydrates zero run rows.
-    let full_steps_before = orbit_core::test_support::job_run_full_step_reads();
-    let rows_before = orbit_core::test_support::job_run_rows_hydrated();
-    let empty = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert!(empty["items"].as_array().unwrap().is_empty(), "{empty}");
-    assert!(empty["degraded"].as_array().unwrap().is_empty(), "{empty}");
-    assert_eq!(
-        orbit_core::test_support::job_run_full_step_reads() - full_steps_before,
-        0
-    );
-    assert_eq!(
-        orbit_core::test_support::job_run_rows_hydrated() - rows_before,
-        0
-    );
-
-    // Record an active stale-base hold plus an extra implement step with
-    // malformed agent_response_json, then record newer remote-sync runs and
-    // another branch's local run.
-    let hold_message = diverged_hold_message(&repo, "agent-main", &local, &remote);
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_local_pipeline",
-            json!({
-                "base_branch": "agent-main",
-                "base_sync": "local",
-                "extra_payload": "ignored"
-            }),
-            now,
-            JobRunState::Held,
-            Some(hold_message),
-        ),
-    );
-    let held_run_id = jobs
-        .list_job_runs_filtered(&JobRunQuery {
-            job_id: Some("task_local_pipeline".into()),
-            state: Some(JobRunState::Held),
-            order_by: JobRunOrder::Recency,
-            limit: Some(1),
-            include_steps: false,
-            ..Default::default()
-        })
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap()
-        .run_id;
-    db.execute(
-        "INSERT INTO job_run_steps(
-            workspace_id, run_id, step_index, target_type, target_id, state,
-            started_at, finished_at, duration_ms, agent_response_json
-         ) VALUES (?1, ?2, 1, 'activity', 'implement', 'failed', ?3, ?3, 1, '{malformed')",
-        rusqlite::params![ws_id, held_run_id, now.to_rfc3339()],
-    )
-    .unwrap();
-
-    for (offset, (job_id, input)) in [
-        (
-            "task_pr_pipeline",
-            json!({"base_branch": "agent-main", "base_sync": "remote"}),
-        ),
-        (
-            "task_local_pipeline",
-            json!({"base_branch": "other-branch", "base_sync": "local"}),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        record_setup_run(
-            &runtime,
-            SetupRun::at(
-                job_id,
-                input,
-                now + Duration::seconds((offset + 1) as i64),
-                JobRunState::Success,
-                None,
-            ),
-        );
-    }
-
-    let full_steps_before = orbit_core::test_support::job_run_full_step_reads();
-    let rows_before = orbit_core::test_support::job_run_rows_hydrated();
-    let held = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert_eq!(held["items"].as_array().unwrap().len(), 1, "{held}");
-    assert_eq!(held["items"][0]["detail"]["base"], "agent-main", "{held}");
-    assert_eq!(held["items"][0]["detail"]["ahead"], 1, "{held}");
-    assert_eq!(held["items"][0]["detail"]["behind"], 1, "{held}");
-    assert_eq!(
-        orbit_core::test_support::job_run_full_step_reads() - full_steps_before,
-        0
-    );
-    assert_eq!(
-        orbit_core::test_support::job_run_rows_hydrated() - rows_before,
-        1,
-        "only the matching held run should be hydrated"
-    );
-
-    // Clearing via a later local-sync worktree_setup success (even with a
-    // malformed implement step payload) clears the hold with bounded reads.
-    let clear_at = now + Duration::seconds(10);
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_local_pipeline",
-            json!({
-                "base_branch": "agent-main",
-                "base_sync": "local",
-                "extra_payload": "ignored"
-            }),
-            clear_at,
-            JobRunState::Success,
-            None,
-        ),
-    );
-    let clear_run_id = jobs
-        .list_job_runs_filtered(&JobRunQuery {
-            job_id: Some("task_local_pipeline".into()),
-            state: Some(JobRunState::Success),
-            order_by: JobRunOrder::Recency,
-            limit: Some(1),
-            include_steps: false,
-            ..Default::default()
-        })
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap()
-        .run_id;
-    db.execute(
-        "INSERT INTO job_run_steps(
-            workspace_id, run_id, step_index, target_type, target_id, state,
-            started_at, finished_at, duration_ms, agent_response_json
-         ) VALUES (?1, ?2, 1, 'activity', 'implement', 'success', ?3, ?3, 1, '{malformed')",
-        rusqlite::params![ws_id, clear_run_id, clear_at.to_rfc3339()],
-    )
-    .unwrap();
-
-    let full_steps_before = orbit_core::test_support::job_run_full_step_reads();
-    let rows_before = orbit_core::test_support::job_run_rows_hydrated();
-    let cleared = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert!(cleared["items"].as_array().unwrap().is_empty(), "{cleared}");
-    assert_eq!(
-        orbit_core::test_support::job_run_full_step_reads() - full_steps_before,
-        0
-    );
-    assert_eq!(
-        orbit_core::test_support::job_run_rows_hydrated() - rows_before,
-        2,
-        "only the held run and clearing run should be hydrated"
-    );
-}
-
-fn insert_held_setup_runs_batch(
-    runtime: &OrbitRuntime,
-    count: usize,
-    start_at: chrono::DateTime<Utc>,
-    branch: &str,
-    message: &str,
-    prefix: &str,
-) {
-    let mut db = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
-    let ws_id = runtime.workspace_id().unwrap();
-    let tx = db.transaction().unwrap();
-    let input = json!({"base_branch": branch, "base_sync": "local"}).to_string();
-    for index in 0..count {
-        let run_id = format!("{prefix}-{index:04}");
-        let ts = (start_at + Duration::milliseconds(index as i64)).to_rfc3339();
-        tx.execute(
-            "INSERT INTO job_runs(
-                run_id, workspace_id, job_id, attempt, state, scheduled_at,
-                started_at, finished_at, duration_ms, created_at, input_json
-             ) VALUES (?1, ?2, 'task_local_pipeline', 1, 'held', ?3, ?3, ?3, 1, ?3, ?4)",
-            rusqlite::params![run_id, ws_id, ts, input],
-        )
-        .unwrap();
-        tx.execute(
-            "INSERT INTO job_run_steps(
-                workspace_id, run_id, step_index, target_type, target_id, state,
-                started_at, finished_at, duration_ms, error_code, error_message, agent_response_json
-             ) VALUES (?1, ?2, 0, 'activity', 'worktree_setup', 'held', ?3, ?3, 1, 'delivery_stale_branch', ?4, '{malformed')",
-            rusqlite::params![ws_id, run_id, ts, message],
-        )
-        .unwrap();
-    }
-    tx.commit().unwrap();
-}
-
-#[test]
-fn stale_owner_base_attention_keeps_older_unresolved_base_when_another_is_crowded() {
-    let (root, runtime) = attention_runtime();
-    let repo = root.path().join("repo");
-    let (base, local, remote) = setup_diverged_owner_base(&repo);
-
-    run_git(&repo, &["checkout", "-b", "release", &base]);
-    run_git(
-        &repo,
-        &["commit", "--allow-empty", "-m", "release local [ORB-298]"],
-    );
-    let release_local = run_git(&repo, &["rev-parse", "HEAD"]);
-    run_git(
-        &repo,
-        &["update-ref", "refs/remotes/origin/release", &remote],
-    );
-    run_git(&repo, &["checkout", "agent-main"]);
-
-    let now = Utc::now() - Duration::minutes(10);
-    // Older unresolved hold on `release`.
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_local_pipeline",
-            json!({"base_branch": "release", "base_sync": "local"}),
-            now,
-            JobRunState::Held,
-            Some(diverged_hold_message(
-                &repo,
-                "release",
-                &release_local,
-                &remote,
-            )),
-        ),
-    );
-
-    // Crowd `agent-main` beyond the 128-row page limit and resolve it with a
-    // newer local-sync setup admission.
-    let crowded_count = 200;
-    insert_held_setup_runs_batch(
-        &runtime,
-        crowded_count,
-        now + Duration::seconds(1),
-        "agent-main",
-        &diverged_hold_message(&repo, "agent-main", &local, &remote),
-        "crowded-main",
-    );
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_local_pipeline",
-            json!({"base_branch": "agent-main", "base_sync": "local"}),
-            now + Duration::minutes(5),
-            JobRunState::Success,
-            None,
-        ),
-    );
-
-    let operator = session(McpCapability::Operator);
-    let full_steps_before = orbit_core::test_support::job_run_full_step_reads();
-    let response = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    let items = response["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{response}");
-    assert_eq!(items[0]["detail"]["base"], "release", "{response}");
-    assert_eq!(items[0]["detail"]["ahead"], 1, "{response}");
-    assert_eq!(items[0]["detail"]["behind"], 1, "{response}");
-    assert!(
-        response["degraded"].as_array().unwrap().is_empty(),
-        "complete observation within scan budget should not degrade: {response}"
-    );
-    assert_eq!(
-        orbit_core::test_support::job_run_full_step_reads() - full_steps_before,
-        0
-    );
-
-    // Replica behavior stays intact under crowded history.
-    let replica = orbit_core::runtime::with_coordination_write_owner(
-        runtime.clone(),
-        Some("hm_owner".into()),
-    );
-    let mut aggregator = operator.clone();
-    aggregator.mcp_client_name = Some("orbit-federated-mux".into());
-    let candidate = call(
-        &replica,
-        json!({"kind": "delivery_stale_base", "candidate_read": true}),
-        &aggregator,
-    );
-    assert!(
-        candidate["items"].as_array().unwrap().is_empty(),
-        "{candidate}"
-    );
-    assert!(
-        candidate["degraded"].as_array().unwrap().is_empty(),
-        "{candidate}"
-    );
-    let direct = call(&replica, json!({"kind": "delivery_stale_base"}), &operator);
-    assert!(direct["items"].as_array().unwrap().is_empty(), "{direct}");
-    assert_eq!(
-        direct["degraded"][0]["code"], "source_unavailable",
-        "{direct}"
-    );
-
-    // Resolving `release` clears the alert cleanly.
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_local_pipeline",
-            json!({"base_branch": "release", "base_sync": "local"}),
-            now + Duration::minutes(6),
-            JobRunState::Success,
-            None,
-        ),
-    );
-    let cleared = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert!(cleared["items"].as_array().unwrap().is_empty(), "{cleared}");
-    assert!(
-        cleared["degraded"].as_array().unwrap().is_empty(),
-        "{cleared}"
-    );
-}
-
-#[test]
-fn stale_owner_base_attention_reports_incomplete_coverage_when_scan_budget_exhausted() {
-    let (root, runtime) = attention_runtime();
-    let repo = root.path().join("repo");
-    let (base, local, remote) = setup_diverged_owner_base(&repo);
-
-    run_git(&repo, &["checkout", "-b", "release", &base]);
-    run_git(
-        &repo,
-        &["commit", "--allow-empty", "-m", "release local [ORB-298]"],
-    );
-    let release_local = run_git(&repo, &["rev-parse", "HEAD"]);
-    run_git(
-        &repo,
-        &["update-ref", "refs/remotes/origin/release", &remote],
-    );
-    run_git(&repo, &["checkout", "agent-main"]);
-
-    let now = Utc::now() - Duration::minutes(10);
-    // Older unresolved hold on `release` sits beyond the 1024-row scan budget.
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_local_pipeline",
-            json!({"base_branch": "release", "base_sync": "local"}),
-            now,
-            JobRunState::Held,
-            Some(diverged_hold_message(
-                &repo,
-                "release",
-                &release_local,
-                &remote,
-            )),
-        ),
-    );
-
-    insert_held_setup_runs_batch(
-        &runtime,
-        1050,
-        now + Duration::seconds(1),
-        "agent-main",
-        &diverged_hold_message(&repo, "agent-main", &local, &remote),
-        "budget-main",
-    );
-    record_setup_run(
-        &runtime,
-        SetupRun::at(
-            "task_local_pipeline",
-            json!({"base_branch": "agent-main", "base_sync": "local"}),
-            now + Duration::minutes(5),
-            JobRunState::Success,
-            None,
-        ),
-    );
-
-    let operator = session(McpCapability::Operator);
-    let full_steps_before = orbit_core::test_support::job_run_full_step_reads();
-    let rows_before = orbit_core::test_support::job_run_rows_hydrated();
-    let response = call(&runtime, json!({"kind": "delivery_stale_base"}), &operator);
-    assert!(
-        response["items"].as_array().unwrap().is_empty(),
-        "holds past the scan budget are not observed: {response}"
-    );
-    let degraded = response["degraded"].as_array().unwrap();
-    assert!(
-        degraded.iter().any(|entry| {
-            entry["kind"] == "delivery_stale_base"
-                && entry["code"] == "source_unavailable"
-                && entry["message"]
-                    .as_str()
-                    .is_some_and(|message| message.contains("scan budget"))
-        }),
-        "exhausted scan budget must report incomplete coverage: {response}"
-    );
-    assert_eq!(
-        orbit_core::test_support::job_run_full_step_reads() - full_steps_before,
-        0
-    );
-    let hydrated = orbit_core::test_support::job_run_rows_hydrated() - rows_before;
-    assert!(
-        hydrated <= 1025,
-        "scan must stay bounded at 1024 held rows plus 1 clearing row, got {hydrated}"
-    );
-}
