@@ -13,7 +13,7 @@ last_validated: 2026-11-14
 
 # Review Migrations and Recover Version Ledgers
 
-Inspect pending workspace-layout and store-schema migrations with `orbit migrate`, apply them with `--confirm`, or open a version 6 task registry with a repaired binary to restore it. Use this runbook before or after an upgrade, or when an older reader rejects a version 6 registry; the ordinary upgrade procedure stays in [Upgrade Orbit safely](./RB-20-upgrades.md).
+Inspect pending workspace-layout and store-schema migrations with bare `orbit migrate` or `orbit migrate --dry-run`; apply them with `--confirm` or one of the backfill commands listed below. A version 6 task registry can be opened with a repaired binary to restore it. Use this runbook before or after an upgrade, or when an older reader rejects a version 6 registry; the ordinary upgrade procedure stays in [Upgrade Orbit safely](./RB-20-upgrades.md).
 
 ```sh
 orbit migrate --dry-run
@@ -40,7 +40,7 @@ orbit migrate --backfill-dispatch-effort  # apply, then record the launch effort
 orbit migrate --backfill-claimed-effort  # on a pull follower: apply, then report to the owner the effort and model of claimed leaves it settled without them
 ```
 
-Bare `orbit migrate` and `--dry-run` inspect without opening the runtime (the workspace and database handles). Applying pending migrations always requires `--confirm`. The command never prompts or reads stdin.
+Bare `orbit migrate` and `orbit migrate --dry-run` inspect without opening the runtime (the workspace and database handles); they do not apply pending migrations. `--confirm` opens the runtime and applies pending migrations. Each backfill command documented below also opens the runtime and applies pending migrations before performing its backfill, without requiring `--confirm`. The command never prompts or reads stdin.
 
 > **Before applying layout v3:** pause admissions and stop every older Orbit process that can write tasks. Install the new binary, apply or trigger the workspace upgrade, and only then restart workers. Older binaries still contain the retired projection writer and can recreate links while they remain running.
 
