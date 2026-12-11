@@ -149,8 +149,10 @@ base on the published head; the leaf gets the conflict to reconcile. A review
 task whose pull request does not conflict, or whose head moved, is refused.
 
 In `diagnosis`, give the observed failure and the task work still needed.
-Recovery requires before-PR or
-before-landing review policy. The leaf continues the candidate on the current
+
+A blocked task needs before-PR or before-landing review.
+
+A conflicting `review` task on the authenticated head is admitted with `review.timing = off`; exact-head, conflict, repair-budget checks apply. The leaf continues the candidate on the current
 base and makes all source changes it needs (the cycle itself makes none). It
 submits the candidate to the normal PR pipeline with review as the completion
 target and stops at review.
