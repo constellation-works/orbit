@@ -1326,3 +1326,112 @@ fn first_batch_completed_and_stalled_workspace_preserves_items_within_budget() {
     );
     assert_eq!(recovered["counts"]["unchanged"], 2, "{recovered}");
 }
+
+/// A later failure must not erase a refusal or an earlier successful read.
+#[test]
+fn refusal_survives_later_transport_failure_or_deadline() {
+    for mode in ["transport", "deadline", "deadline_on_refusal"] {
+        let start = Instant::now();
+        let now = Arc::new(Mutex::new(start));
+        let fleet = Fleet::default();
+        let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+        let warning = item("pilot_warning", OWNER_MACHINE, "ORB-1", "fp_1");
+        fleet.set(
+            OWNER_MACHINE,
+            Behaviour::ScriptedCalls {
+                workspaces: vec!["ws_orbit".into(), "ws_stale".into(), "ws_later".into()],
+                handler: Arc::new({
+                    let release = Arc::clone(&release);
+                    let now = Arc::clone(&now);
+                    move |arguments| {
+                        let batch = arguments["workspace"].as_array().unwrap();
+                        if batch.len() > 1 {
+                            return Err(OrbitError::InvalidInput("split batch".into()));
+                        }
+                        match batch[0].as_str().unwrap() {
+                            "ws_orbit" => Ok(candidate_read(vec![warning.clone()])),
+                            "ws_stale" => {
+                                if mode == "deadline_on_refusal" {
+                                    *now.lock().unwrap() = start + Duration::from_secs(21);
+                                }
+                                Err(OrbitError::unknown_workspace_selector("ws_stale"))
+                            }
+                            "ws_later" if mode == "deadline" => {
+                                let (lock, wake) = &*release;
+                                let mut released = lock.lock().unwrap();
+                                while !*released {
+                                    released = wake.wait(released).unwrap();
+                                }
+                                finished_tx.send(()).unwrap();
+                                Err(OrbitError::UnreachableDestination("transport lost".into()))
+                            }
+                            "ws_later" => {
+                                Err(OrbitError::UnreachableDestination("transport lost".into()))
+                            }
+                            other => panic!("unexpected workspace {other}"),
+                        }
+                    }
+                }),
+            },
+        );
+        let host = FederatedMcpHost::new(
+            vec![Destination::ssh("owner.example", OWNER_MACHINE)],
+            Arc::new(fleet),
+        )
+        .with_attention_fanout(AttentionFanout {
+            budget: if mode == "deadline" {
+                Duration::from_millis(200)
+            } else {
+                Duration::from_secs(20)
+            },
+            host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "dk-server-2".to_string())]),
+            host_registry_root: None,
+        });
+        let host = if mode == "deadline_on_refusal" {
+            host.with_attention_fanout_clock_for_test(Arc::new(move || *now.lock().unwrap()))
+        } else {
+            host
+        };
+        let response = attention(&host, json!({"all": true}));
+        if mode == "deadline" {
+            let (lock, wake) = &*release;
+            *lock.lock().unwrap() = true;
+            wake.notify_one();
+            finished_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        let items = response["items"].as_array().unwrap();
+        assert!(
+            items.iter().any(|entry| entry["kind"] == "pilot_warning"),
+            "{response}"
+        );
+        for cause in ["attention_read_refused", "unreachable_destination"] {
+            assert!(
+                items.iter().any(|entry| entry["detail"]["cause"] == cause),
+                "{response}"
+            );
+        }
+        let degraded = response["degraded"].as_array().unwrap();
+        let refusal = degraded
+            .iter()
+            .find(|entry| entry["code"] == "attention_read_refused")
+            .unwrap();
+        let reason = refusal["message"].as_str().unwrap();
+        assert!(
+            reason.contains("ws_stale") && reason.contains("unknown"),
+            "{response}"
+        );
+        let failure = degraded
+            .iter()
+            .find(|entry| entry["code"] == "unreachable_destination")
+            .unwrap();
+        let message = failure["message"].as_str().unwrap();
+        assert!(
+            message.contains("ws_later") && !message.contains("ws_stale"),
+            "{response}"
+        );
+        if mode == "transport" {
+            assert!(message.contains("transport lost"), "{response}");
+        }
+    }
+}
