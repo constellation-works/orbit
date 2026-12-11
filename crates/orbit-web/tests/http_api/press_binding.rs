@@ -377,26 +377,46 @@ fn launcher_arguments(bin: &Path, run: &Path) -> (String, PathBuf) {
     (arguments, launch)
 }
 
+/// Installs a stub opener first on `PATH` and returns its directory and the
+/// file holding its exit status, which a test rewrites to refuse or take the
+/// launch file.
+fn stub_launcher(fixture: &Fixture, exit_status: &str) -> (PathBuf, PathBuf) {
+    let bin = fixture.path("bin");
+    fs::create_dir(&bin).unwrap();
+    let opener = bin.join(opener_name());
+    fs::write(&opener, OPENER_STUB).unwrap();
+    fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
+    let status = bin.join("status");
+    fs::write(&status, exit_status).unwrap();
+    stub_first_on_path(&bin);
+    // On macOS a fresh executable's first exec can outlast the
+    // launcher's exit window on a loaded host; prime it so the window
+    // times the refusal, not the assessment.
+    orbit_common::test_env::prime_executable(&mut std::process::Command::new(&opener));
+    (bin, status)
+}
+
+/// The command a diagnostic quotes as its remedy: the text between the first
+/// pair of backticks after `run `.
+fn quoted_remedy(message: &str) -> &str {
+    message
+        .split_once("run `")
+        .and_then(|(_, rest)| rest.split_once('`'))
+        .map(|(remedy, _)| remedy)
+        .unwrap_or_else(|| panic!("the error quotes its remedy: {message}"))
+}
+
 /// `orbit web open` reports a launcher that refuses the private launch file,
-/// and a launcher that takes it opens with the ticket only in that file.
+/// and a launcher that takes it opens with the ticket only in that file. The
+/// destination is not the loopback default, so the remedy must reach that
+/// destination.
 #[test]
 fn orbit_web_open_reports_a_launcher_that_refuses_the_launch_file() {
     isolated(
         "press_binding::orbit_web_open_reports_a_launcher_that_refuses_the_launch_file",
         || {
             let fixture = Fixture::new();
-            let bin = fixture.path("bin");
-            fs::create_dir(&bin).unwrap();
-            let opener = bin.join(opener_name());
-            fs::write(&opener, OPENER_STUB).unwrap();
-            fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
-            let status = bin.join("status");
-            fs::write(&status, "0\n").unwrap();
-            stub_first_on_path(&bin);
-            // On macOS a fresh executable's first exec can outlast the
-            // launcher's exit window on a loaded host; prime it so the window
-            // times the refusal, not the assessment.
-            orbit_common::test_env::prime_executable(&mut std::process::Command::new(&opener));
+            let (bin, status) = stub_launcher(&fixture, "0\n");
             // This host's press key, which the launch file's ticket is minted under.
             open_ticket(&fixture, true);
             let run = fixture.path(".orbit/run");
@@ -405,8 +425,8 @@ fn orbit_web_open_reports_a_launcher_that_refuses_the_launch_file() {
                     &orbit_web::OpenArgs {
                         no_open: false,
                         host: None,
-                        port: 7878,
-                        bind: Ipv4Addr::LOCALHOST.into(),
+                        port: 8080,
+                        bind: Ipv6Addr::LOCALHOST.into(),
                         reset: false,
                     },
                     None,
@@ -415,13 +435,41 @@ fn orbit_web_open_reports_a_launcher_that_refuses_the_launch_file() {
             };
 
             // A launcher that refuses the launch file fails the open: the error
-            // names the `--no-open` remedy and no opened receipt comes back.
+            // quotes a `--no-open` remedy for the same IPv6 destination, and no
+            // opened receipt comes back.
             fs::write(&status, "3\n").unwrap();
             let error = open()
                 .err()
                 .expect("a refused launch file must not report an opened browser");
             let message = error.to_string();
-            assert!(message.contains("--no-open"), "{message}");
+            let remedy = quoted_remedy(&message);
+            assert_eq!(
+                remedy, "orbit web open --no-open --bind ::1 --port 8080",
+                "{message}"
+            );
+            // The flags the remedy names mint a ticket for the listener it names.
+            let url = orbit_web::open_dashboard(
+                &orbit_web::OpenArgs {
+                    no_open: true,
+                    host: None,
+                    port: 8080,
+                    bind: Ipv6Addr::LOCALHOST.into(),
+                    reset: false,
+                },
+                None,
+                &host_env(&fixture),
+            )
+            .unwrap()
+            .ticket_url
+            .expect("--no-open returns the ticket URL");
+            assert_eq!(
+                url::Url::parse(&url)
+                    .unwrap()
+                    .origin()
+                    .ascii_serialization(),
+                "http://[::1]:8080",
+                "{url}"
+            );
             let (arguments, launch) = launcher_arguments(&bin, &run);
             let ticket = ticket_in(&fs::read_to_string(&launch).unwrap());
             assert!(
@@ -441,12 +489,65 @@ fn orbit_web_open_reports_a_launcher_that_refuses_the_launch_file() {
                 receipt.ticket_url.is_none(),
                 "an opened browser returns no URL"
             );
-            assert_eq!(receipt.dashboard, "http://127.0.0.1:7878");
+            assert_eq!(receipt.dashboard, "http://[::1]:8080");
             let (arguments, launch) = launcher_arguments(&bin, &run);
             let ticket = ticket_in(&fs::read_to_string(&launch).unwrap());
             assert!(
                 !arguments.contains(&ticket) && !arguments.contains("press-ticket"),
                 "a ticket in the launcher's arguments is readable by other processes: {arguments}"
+            );
+        },
+    );
+}
+
+/// A refused launch for `--host` quotes the trusted host and the `--root` that
+/// checked it, so the remedy reaches that host rather than this host's loopback
+/// dashboard.
+#[test]
+fn orbit_web_open_remedy_for_a_refused_launch_names_the_trusted_host() {
+    isolated(
+        "press_binding::orbit_web_open_remedy_for_a_refused_launch_names_the_trusted_host",
+        || {
+            let fixture = Fixture::new();
+            trust_host(&fixture);
+            stub_launcher(&fixture, "3\n");
+            // This host's press key, which the launch file's ticket is minted under.
+            open_ticket(&fixture, true);
+            let open = |no_open: bool| {
+                orbit_web::open_dashboard(
+                    &orbit_web::OpenArgs {
+                        no_open,
+                        host: Some(TRUSTED_HOST.to_string()),
+                        port: 7878,
+                        bind: Ipv4Addr::LOCALHOST.into(),
+                        reset: false,
+                    },
+                    Some(&fixture.global),
+                    &host_env(&fixture),
+                )
+            };
+
+            let error = open(false)
+                .err()
+                .expect("a refused launch file must not report an opened browser");
+            let message = error.to_string();
+            let root = fixture.global.display();
+            assert_eq!(
+                quoted_remedy(&message),
+                format!("orbit web open --no-open --host {TRUSTED_HOST} --root {root}"),
+                "{message}"
+            );
+            let url = open(true)
+                .unwrap()
+                .ticket_url
+                .expect("--no-open returns the ticket URL");
+            assert_eq!(
+                url::Url::parse(&url)
+                    .unwrap()
+                    .origin()
+                    .ascii_serialization(),
+                format!("https://{TRUSTED_HOST}"),
+                "{url}"
             );
         },
     );

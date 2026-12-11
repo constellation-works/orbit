@@ -102,8 +102,8 @@ pub fn open_dashboard(
     }
     browser_launch::open_ticket_url_checked(&dir, &ticket_url).map_err(|error| {
         OrbitError::Execution(format!(
-            "cannot open a browser here ({error}); run `orbit web open --no-open` and open the \
-             URL it prints"
+            "cannot open a browser here ({error}); run `{}` and open the URL it prints",
+            no_open_command(args, root_override)
         ))
     })?;
     Ok(OpenReceipt {
@@ -111,6 +111,26 @@ pub fn open_dashboard(
         ticket_url: None,
         reset: args.reset,
     })
+}
+
+/// The `--no-open` command that mints a ticket for the dashboard `args`
+/// selected, so the remedy for a failed launch reaches that dashboard and not
+/// the loopback default.
+fn no_open_command(args: &OpenArgs, root_override: Option<&Path>) -> String {
+    match &args.host {
+        Some(name) => {
+            let root = root_override
+                .map_or_else(String::new, |root| format!(" --root {}", root.display()));
+            format!(
+                "orbit web open --no-open --host {}{root}",
+                name.to_ascii_lowercase()
+            )
+        }
+        None => format!(
+            "orbit web open --no-open --bind {} --port {}",
+            args.bind, args.port
+        ),
+    }
 }
 
 /// `http://<ip>:<port>`, with an IPv6 address in brackets: the origin of the
