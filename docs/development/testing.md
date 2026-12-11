@@ -60,7 +60,7 @@ Each helper is in `orbit_common::test_env` unless the row says otherwise.
 | Checks a process-identity token | `start_identity_probe_blocker`, `spawn_unrelated_process` | [Visibility](#tests-that-depend-on-host-process-visibility) |
 | Tests a sync, or a crash-recovery path | `require_durable_syncs()` | [Durability](#skip-durability-syncs-in-test-runs) |
 | Builds a runtime in a crate that has none yet | `orbit_common::isolate_test_process!()` | [Environment](#test-process-environment) |
-| Launches a Seatbelt-confined child | `orbit_exec::macos_sandbox_test_guard(test_name)` | [Environment](#test-process-environment) |
+| Launches a Seatbelt-confined child | `orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test_name)` | [Environment](#test-process-environment) |
 
 <a id="fixtures-on-a-loaded-host"></a>
 
@@ -364,7 +364,7 @@ Add the macro to any other crate whose tests build a runtime: under `#[cfg(test)
 
 ### Login-shell fallback fixtures
 
-`orbit-exec`'s `validation_env` integration target keeps real native bash and profile startup for exit-status and missing-marker fallbacks. It has four rows. Two of them use a 300 ms timeout, on the existing thread-scoped supervisor clock.
+`validation_env.rs` (`crates/orbit-exec/tests/sandbox/validation_env.rs`) is included in `orbit-exec`'s `sandbox` integration target, which keeps real native bash and profile startup for exit-status and missing-marker fallbacks. It has four rows. Two of them use a 300 ms timeout, on the existing thread-scoped supervisor clock.
 
 - Readiness at the rc stall, or before either startup marker, advances only the failing interactive probe's deadline.
 - Healthy login startup does not consume that fixture clock.
@@ -377,7 +377,7 @@ This keeps a successful fallback from depending on native startup fitting within
 
 ### Seatbelt on macOS
 
-Tests that launch Seatbelt-confined children call `orbit_exec::macos_sandbox_test_guard(test_name)`. Seatbelt is macOS's sandbox. A probe that exits 71 with the `sandbox_apply` marker (a nested macOS executor) yields a named notice:
+Tests that launch Seatbelt-confined children call `orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test_name)`. Seatbelt is macOS's sandbox. A probe that exits 71 with the `sandbox_apply` marker (a nested macOS executor) yields a named notice:
 
 ```text
 SKIP: sandbox-exec cannot apply a profile: <test>: <reason>
