@@ -1,6 +1,7 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::RegisteredTaskResolution;
+use orbit_types::record::RESIDENT_NOTICE_KEY_PREFIX;
 use orbit_types::task::{DecisionRequest, Task, TaskComment, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, ResidentCheckpoint, ResidentComment, ResidentMandate,
@@ -15,6 +16,10 @@ use crate::app::resident::control::RESIDENT_CONTROL_EVENT;
 use crate::app::resident::due;
 use crate::app::task;
 use crate::runtime::Stored;
+
+/// Action kinds whose subject is a standing warn's dedupe key: the warn, its
+/// `warn-covered` record and its `warn-escalation`.
+const STANDING_WARN_ACTION_KINDS: [&str; 3] = ["warn", "warn-covered", "warn-escalation"];
 
 /// How one referenced task resolved for the metrics read.
 enum MetricsReference {
@@ -325,8 +330,15 @@ fn measure_task(
     })
 }
 
+/// Whether an action's subject names a task the metrics resolve. A notice
+/// action or subject is not a task, and a standing warn's dedupe key
+/// (`resident:<mandate>:warn:<blocker>`) names its notice, not a task. A
+/// `warn-escalation` of a blocked task names that task and still resolves.
 fn metrics_action_targets_task(kind: &str, subject: &str) -> bool {
-    !kind.starts_with("notice.") && !subject.starts_with("ntc_")
+    if kind.starts_with("notice.") || subject.starts_with("ntc_") {
+        return false;
+    }
+    !(STANDING_WARN_ACTION_KINDS.contains(&kind) && subject.starts_with(RESIDENT_NOTICE_KEY_PREFIX))
 }
 
 fn metrics_watched_tasks(
@@ -811,5 +823,21 @@ mod tests {
         ));
         assert!(metrics_action_targets_task("promote", "not-a-task-id"));
         assert!(metrics_action_targets_task("promote", "ORB-99999999991"));
+        // A standing warn's notice key is not a task, whichever warn kind
+        // carries it; a blocked-task escalation still names its task.
+        for kind in ["warn", "warn-covered", "warn-escalation"] {
+            assert!(!metrics_action_targets_task(
+                kind,
+                "resident:orb-1:warn:pr-412"
+            ));
+        }
+        assert!(metrics_action_targets_task(
+            "warn-escalation",
+            "ORB-99999999991"
+        ));
+        assert!(metrics_action_targets_task(
+            "promote",
+            "resident:orb-1:warn:pr-412"
+        ));
     }
 }

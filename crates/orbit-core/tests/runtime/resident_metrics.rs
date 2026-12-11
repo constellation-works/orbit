@@ -741,11 +741,31 @@ fn notice_checkpoint_references_are_filtered_without_hiding_bad_task_ids() {
         expires_at: Utc::now() + Duration::hours(1),
     };
     resident::set_resident_live_cycle(&runtime, &mandate_id, None, Some(&live)).unwrap();
+    let warn_key = format!(
+        "{}warn:pr-412",
+        orbit_types::record::resident_notice_key_prefix(&mandate_id)
+    );
+    let blocked_task = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "[orchestration]: blocked escalation target".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    // A standing warn names its notice dedupe key; a warn-escalation of a
+    // blocked task names that task instead.
     let actions = [
-        ("notice.close", "ntc_action_kind"),
-        ("promote", "ntc_action_subject"),
-        ("promote", "not-a-task-in-action"),
-        ("promote", "ORB-99999999991"),
+        ("notice.close", "ntc_action_kind".to_string()),
+        ("promote", "ntc_action_subject".to_string()),
+        ("promote", "not-a-task-in-action".to_string()),
+        ("promote", "ORB-99999999991".to_string()),
+        ("warn", warn_key.clone()),
+        ("warn-covered", warn_key.clone()),
+        ("warn-escalation", warn_key),
+        ("warn-escalation", blocked_task.clone()),
     ]
     .into_iter()
     .enumerate()
@@ -786,6 +806,15 @@ fn notice_checkpoint_references_are_filtered_without_hiding_bad_task_ids() {
     )
     .unwrap();
     resident::set_resident_live_cycle(&runtime, &mandate_id, Some(cycle), None).unwrap();
+    // The blocked task resolves as a real reference: a human comment on it
+    // counts as an intervention only while the escalation keeps it watched.
+    append_comment(
+        &runtime,
+        &blocked_task,
+        Utc::now(),
+        "human:daniel",
+        "Unblocked by hand.",
+    );
 
     let digest = call(&runtime, "orbit.resident.digest", json!({"since": "1d"})).unwrap();
     let unreachable = digest["metrics"]["references"]["unreachable"]
@@ -809,9 +838,18 @@ fn notice_checkpoint_references_are_filtered_without_hiding_bad_task_ids() {
         unreachable.iter().all(|reference| {
             reference["task_id"]
                 .as_str()
-                .is_none_or(|id| !id.starts_with("ntc_"))
+                .is_none_or(|id| !id.starts_with("ntc_") && !id.starts_with("resident:"))
         }),
-        "notice action kinds and notice subjects do not create task references: {digest}"
+        "notice action kinds and standing-warn notice keys do not create task references: {digest}"
+    );
+    let interventions = digest["metrics"]["interventions"]["items"]
+        .as_array()
+        .unwrap();
+    assert!(
+        interventions
+            .iter()
+            .any(|item| item["task_id"] == blocked_task.as_str()),
+        "the blocked-task escalation still resolves its real task: {digest}"
     );
 }
 

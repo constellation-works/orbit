@@ -823,7 +823,10 @@ references are listed under `references.foreign`, with the owning workspace and 
 was not read. A reference that no workspace registered on the machine holds is listed under
 `references.unreachable` with a reason (`missing`, `foreign_authority` or `invalid_id`) and
 skipped. The rest of the report is still produced, so one foreign id no longer fails the
-whole report with `task_not_found`.
+whole report with `task_not_found`. A standing warn's dedupe key (`resident:<mandate>:warn:<blocker>`)
+in the subject of a `warn`, `warn-covered` or `warn-escalation` action names a notice, not a
+task, so it is not a reference at all; a `warn-escalation` of a blocked task names that task
+and resolves it as usual. Notice actions and `ntc_` subjects are not references either.
 
 **The widening bar** (proposed, decided by the human at the pilot's go/no-go):
 
