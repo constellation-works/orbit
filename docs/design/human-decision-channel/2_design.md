@@ -1835,9 +1835,9 @@ Orbit has not verified it.
   dropped from the batch.
 - **The digest lists what still stands.** It gains a section of every open notice that §13.2
   selects, mailed or not, with its age. With none open the section is left out.
-- **The bound is the poster's.** A mandate can hold ten open non-status notices
-  ([notice-authority](../fleet-notices/specs/notice-authority.md#resident-mandates)), so one
-  resident can put at most ten notices in front of the human between closes.
+- **The bound is the poster's.** A mandate can hold ten open non-status asks, a warn and its
+  escalated incident counting as one ([notice-authority](../fleet-notices/specs/notice-authority.md#resident-mandates)),
+  so one resident can put at most ten asks in front of the human between closes.
 
 ### 13.6 Configuration
 

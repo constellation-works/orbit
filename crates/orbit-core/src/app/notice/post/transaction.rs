@@ -3,7 +3,9 @@ use orbit_common::{NoticeRefusalCode, OrbitError};
 use orbit_store::contract::{NoticeEventRow, NoticeRow};
 use orbit_types::record::{
     AuthorClass, EffectiveStatus, Notice, NoticeReports, NoticeScope, NoticeWorkspace, PostOutcome,
+    RESIDENT_NOTICE_KEY_PREFIX,
 };
+use std::collections::BTreeSet;
 
 use super::request::{self, ValidatedPost};
 use crate::app::notice::authority::NoticePoster;
@@ -50,6 +52,22 @@ fn effective_open(row: &NoticeRow, now: DateTime<Utc>, linked_done: &LinkedDone)
                 .linked_task_id
                 .as_ref()
                 .is_some_and(|task| linked_done.contains_key(task)))
+}
+
+/// The ask a dedupe key speaks for. A resident's warn and the incident it
+/// escalated into, `resident:<mandate>:warn:<blocker>` and
+/// `resident:<mandate>:escalated:<blocker>`, name the same ask, so both key
+/// forms resolve to `<blocker>`. Any other key is its own ask.
+fn resident_ask(key: &str) -> &str {
+    let Some((_, rest)) = key
+        .strip_prefix(RESIDENT_NOTICE_KEY_PREFIX)
+        .and_then(|rest| rest.split_once(':'))
+    else {
+        return key;
+    };
+    rest.strip_prefix("escalated:")
+        .or_else(|| rest.strip_prefix("warn:"))
+        .unwrap_or(rest)
 }
 
 fn new_notice_id() -> Result<String, OrbitError> {
@@ -180,21 +198,30 @@ pub(super) fn decide_post(
         // still subject to the workspace, global and hourly limits above.
         if poster.class == AuthorClass::Agent && !post.status_line {
             let status_key = poster.resident_status_key();
-            let task_open = open
-                .iter()
-                .filter(|row| {
-                    row.author_task_id.is_some()
-                        && row.author_task_id == poster.task_id
-                        && !status_key
-                            .as_deref()
-                            .is_some_and(|key| row.dedupe_key == key)
-                })
-                .count();
-            let (name, cap) = match poster.resident {
-                Some(_) => ("max_open_per_resident", limits::MAX_OPEN_PER_RESIDENT),
-                None => ("max_open_per_agent_task", limits::MAX_OPEN_PER_AGENT_TASK),
+            let held = open.iter().filter(|row| {
+                row.author_task_id.is_some()
+                    && row.author_task_id == poster.task_id
+                    && !status_key
+                        .as_deref()
+                        .is_some_and(|key| row.dedupe_key == key)
+            });
+            let (name, cap, full) = match poster.resident {
+                Some(_) => {
+                    // A warn and the incident it escalated into are one ask and
+                    // hold one slot between them. A post for an ask already
+                    // held takes no new slot, so it is never refused here.
+                    let asks: BTreeSet<&str> =
+                        held.map(|row| resident_ask(&row.dedupe_key)).collect();
+                    let full = asks.len() >= limits::MAX_OPEN_PER_RESIDENT as usize
+                        && !asks.contains(resident_ask(&post.dedupe_key));
+                    ("max_open_per_resident", limits::MAX_OPEN_PER_RESIDENT, full)
+                }
+                None => {
+                    let cap = limits::MAX_OPEN_PER_AGENT_TASK;
+                    ("max_open_per_agent_task", cap, held.count() >= cap as usize)
+                }
             };
-            if task_open >= cap as usize {
+            if full {
                 return Err(request::limit(name, cap));
             }
         }

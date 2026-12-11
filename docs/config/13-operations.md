@@ -452,7 +452,7 @@ Fleet notices have no configuration keys [ORB-22808]. Former `notice.*` keys or 
 | Open notices per workspace | 20 |
 | Open global notices per owner host | 10 |
 | Open notices per managed task | 2 |
-| Open non-status notices per resident mandate | 10 (its mandatory status line is exempt here, but still counts toward the workspace limit) |
+| Open non-status notices per resident mandate | 10 asks; a warn and the incident it escalated into count as one (its mandatory status line is exempt here, but still counts toward the workspace limit) |
 | Post rate per managed task | 5 in 24 hours (corroborations included) |
 | Post rate per orchestrator crew | 30 per hour |
 | Post rate per resident mandate | 30 per hour |

@@ -53,7 +53,7 @@ twice the mandate's heartbeat (naming an expiry there is refused).
 Each post of a resident's notice renews it: a warn lasts 72 h from the post, at
 most 168 h. An omitted key on a resident's warn is `resident:<mandate>:` plus
 the usual derived key. Keys under `resident:` are refused for every other
-poster. Its limits are 10 open non-status notices per mandate, with its
+poster. Its limits are 10 open non-status asks per mandate (a warn and the incident it escalated into count as one), with its
 mandatory status line exempt from that count.
 
 All open notices, including the status line, count toward the 20-per-workspace

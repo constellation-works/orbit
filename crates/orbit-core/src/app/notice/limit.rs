@@ -77,8 +77,8 @@ pub const AGENT_POSTS_PER_TASK_PER_DAY: u32 = 5;
 /// [ORB-22808].
 pub(crate) const ORCHESTRATOR_POSTS_PER_HOUR: u32 = 30;
 
-/// The most open notices one resident mandate may hold, excluding its status
-/// line.
+/// The most open asks one resident mandate may hold, excluding its status
+/// line. A standing warn and the incident it escalated into are one ask.
 pub(crate) const MAX_OPEN_PER_RESIDENT: u32 = 10;
 
 /// The most posts one resident mandate may make in an hour, the status line

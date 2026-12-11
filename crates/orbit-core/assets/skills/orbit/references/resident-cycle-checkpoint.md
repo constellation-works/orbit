@@ -110,8 +110,8 @@ opened before posting or closing, then confirm with `orbit.notice.list`
 (`linked_task` or `author_class`, and `status` `all` to include ended rows)
 and read a cut body with `orbit.notice.show`.
 
-The cap is 10 open non-status notices
-per mandate; its mandatory status line is exempt from that count but still
+The cap is 10 open non-status asks
+per mandate, a warn and the incident it escalated into counting as one; its mandatory status line is exempt from that count but still
 counts toward the workspace-wide limit of 20 open notices. The rate remains
 30 posts an hour per mandate. A refusal is a cost to record, not a reason to
 drop the checkpoint.
