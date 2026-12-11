@@ -203,9 +203,9 @@ With a custom `ORBIT_INSTALL_BASE_URL`, the shell installer mirrors that release
 
 ### Updates and removal
 
-When the bundled binary is installed, `orbit update` finishes by running the new version's `orbit init --host-prerequisites-only --non-interactive`. That step replaces any bundled binary whose version differs from the new release's pin.
+When the bundled binary is installed, `orbit update` finishes by running the new version's `orbit init --host-prerequisites-only --non-interactive`. Scheduling this step is not a replacement promise: the step probes first, and when the host's `/usr/bin/bwrap` passes it reports ready with no host changes and leaves the installed bundle in place, even when that bundle's version differs from the new release's pin. It replaces the installed bundle only when the passing probe selected the bundled source and its version differs from the new release's pin.
 
-Without passwordless `sudo`, that step reports a failure and its recovery command. The previous bundled binary stays in place and keeps working while it passes the probe.
+The step needs administrator authority only when a host change is required, and a host that is already ready needs no elevation. When elevation is required, the non-interactive step authorizes with `sudo -n -v`, which accepts passwordless `sudo` or an already-authorized timestamp; otherwise it reports a failure and its recovery command. Any bundle that was not replaced stays in place: when the host wrapper passes, the bundle is dormant and dispatch uses the host, and when a bundled refresh fails, the previous bundle keeps working while it passes the probe.
 
 To remove the bundled binary, delete `/usr/local/libexec/orbit/bwrap` as root. Orbit then uses the host's `/usr/bin/bwrap` if it qualifies, or reports the sandbox not ready.
 

@@ -144,7 +144,7 @@ The check downloads no release archive and does not converge workspace state.
 
    A unit that already names this binary is left untouched; a paused clock is corrected on disk but not resumed.
 
-10. On Linux, when the bundled Bubblewrap is installed at `/usr/local/libexec/orbit/bwrap`, run `orbit init --host-prerequisites-only --non-interactive`, again as the newly installed binary. It replaces the bundled Bubblewrap when its version differs from the one this release pins. Its failure handling is in [Bundled Bubblewrap step](#bundled-bubblewrap-step).
+10. On Linux, when the bundled Bubblewrap is installed at `/usr/local/libexec/orbit/bwrap`, run `orbit init --host-prerequisites-only --non-interactive`, again as the newly installed binary. Scheduling this step is not a replacement promise: the step probes first, and when the host's `/usr/bin/bwrap` passes it reports ready with no host changes and leaves the installed bundle untouched, even when that bundle's version differs from this release's pin. It replaces the installed bundle only when the passing probe selected the bundled source and its version differs from this release's pin. Its failure handling is in [Bundled Bubblewrap step](#bundled-bubblewrap-step).
 
 Migration runs before managed-asset sync because a layout migration can move the directories those assets live in. `clock repair` waits for the workspace steps and runs only after they succeed: a clock re-armed against a half-migrated workspace would just fail every minute. A failed workspace step therefore skips `clock repair`.
 
@@ -162,7 +162,7 @@ Failures during generation pinning or convergence exit `4` with `outcome: needs_
 
 ### Bundled Bubblewrap step
 
-The bundled Bubblewrap step can fail after the new binary is already installed. The update then exits `4` with `outcome: needs_recovery`, and its recovery text names `orbit init --host-prerequisites-only` as the direct retry. That command may prompt for `sudo`; without passwordless `sudo` the step reports the failure instead of prompting during the update. Re-running `orbit update` at the installed version also reaches this step. Host setup for the bundled binary is in [Set Up and Diagnose the Linux Sandbox](./RB-11-linux-sandbox.md).
+The bundled Bubblewrap step can fail after the new binary is already installed. The update then exits `4` with `outcome: needs_recovery`, and its recovery text names `orbit init --host-prerequisites-only` as the direct retry. The step runs non-interactively and never prompts: it needs administrator authority only when a host change is required (a package, profile, or bundled-binary install or refresh), and a host that is already ready needs no elevation at all. When elevation is required, it authorizes with `sudo -n -v`, which accepts passwordless `sudo` or an already-authorized timestamp and otherwise reports the step as failed. Re-running `orbit update` at the installed version also reaches this step. Host setup for the bundled binary is in [Set Up and Diagnose the Linux Sandbox](./RB-11-linux-sandbox.md).
 
 ## Back up before a major upgrade
 
