@@ -181,7 +181,10 @@ macOS login keychain, without adding a secret to the worker environment.
 Verified with agy 1.4.6 and 1.5.13: the native command's top-level `command.name =
 "usage"` / `command.data.groups[].buckets[]` reports `remaining_fraction`, `window` (`5h`
 or `weekly`) and RFC 3339 `reset_time`. Orbit records percent used, 300 or 10080
-minutes, and the reported reset. It keeps the bucket ID as the window label.
+minutes, and a valid reported reset. The reset is optional: when it is omitted,
+`null` or an empty string, an otherwise valid bucket is still recorded without a reset
+instant. A nonempty reset must be a valid RFC 3339 string; a malformed string or any
+other value makes that bucket unreadable. It keeps the bucket ID as the window label.
 
 **Scopes.**
 
@@ -196,12 +199,18 @@ not counted.
 
 - A reading in which every known, enabled bucket was readable removes earlier `event`
   windows and scopes of the account that it no longer reports. That happens in the same
-  transaction, so they stop showing and gating without waiting for their old reset.
+  transaction, so they stop showing and gating without waiting for their old reset. An
+  omitted, null or empty `reset_time` does not make an otherwise valid bucket unreadable.
 - A reading with an unreadable known bucket upserts its readable windows and removes
-  nothing. Unreadable means enabled, but its fields do not parse into a reading.
+  nothing. An enabled bucket is unreadable when a required field, or a supplied
+  `reset_time`, does not parse into a reading.
 - After such a reading, the unreadable bucket's earlier row, and any earlier scope it no
   longer reports, stay until a reading reads every known bucket.
-- Limit-failure (`error`) observations keep their own expiry.
+- A complete reading clears an older account-wide `error` when at least one gating
+  window is below 100% and no gating window in the reading is exhausted or at/above
+  100%. It clears an older model-scoped `error` when a newer below-100% gating window
+  covers that model and no exhausted window in the reading covers it. Other `error`
+  observations keep their own expiry.
 - A reading that parses to no windows removes nothing.
 
 **What it never does.** It never reads assistant `response` text or treats token
