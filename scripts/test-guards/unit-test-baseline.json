@@ -267,6 +267,7 @@
         "app/plugin/tests/seed.rs::non_colliding_plugin_auto_task_seeds_as_before",
         "app/plugin/tests/seed.rs::plugin_auto_task_colliding_with_shipped_default_is_refused",
         "app/plugin/tests/skills.rs::disabling_preserves_links_that_resolve_outside_the_namespace",
+        "app/resident/metric/measure.rs::notice_actions_and_subjects_are_not_task_targets",
         "app/review/gate/tests/admit.rs::before_pr_is_captured_at_submission_and_an_in_flight_run_keeps_it",
         "app/review/gate/tests/judgement.rs::system_writes_cannot_borrow_the_operator_for_history",
         "app/review/gate/tests/required_check.rs::a_hosted_ci_requirement_names_only_the_whole_check",
