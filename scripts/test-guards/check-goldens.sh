@@ -12,6 +12,7 @@ set -euo pipefail
 #   - CLI environment reference in docs/config/01-environment.md
 #   - crates/orbit-cli/tests/output_goldens/ (including tool_list.json)
 #   - crates/orbit-cli/tests/snapshots/mcp_tools_list.json
+#   - the per-role MCP surface budgets (orbit-mcp boundary role_surface_budget)
 #   - crates/orbit-exec/tests/sandbox_profile_goldens/ (compiled SBPL on every
 #     platform, Bubblewrap/Landlock on Linux)
 #   - crates/orbit-core/tests/sandbox_profile_goldens/ (resolved Linux sandbox)
@@ -106,6 +107,10 @@ run_golden_test "$cargo" test -p orbit-cli --test output -- help_goldens::
 run_golden_test "$cargo" test -p orbit-cli --test output -- output_goldens::
 run_golden_test "$cargo" test -p orbit-cli --test mcp \
   mcp_roundtrip::mcp_serve_tools_list_matches_production_snapshot -- --exact
+# The per-role surface ceilings in crates/orbit-mcp/tests/boundary/mcp_role_budgets.json.
+# A tool text change can overrun a ceiling, which this catches before handoff.
+run_golden_test "$cargo" test -p orbit-mcp -p orbit-cli --test boundary \
+  role_surface::role_surface_budget -- --exact
 run_golden_test "$cargo" test -p orbit-exec -p orbit-cli --test sandbox_profile_goldens
 run_golden_test "$cargo" test -p orbit-core -p orbit-cli --test sandbox_profile_goldens
 

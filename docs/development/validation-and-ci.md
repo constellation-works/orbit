@@ -55,7 +55,7 @@ Run the tests of the behavior you changed, and the rows below that match your ch
 
 | Your change | Run |
 |---|---|
-| A golden surface: CLI help, the CLI environment reference, MCP text, sandbox profiles or ledger schemas | `make goldens`. To regenerate, `make goldens UPDATE=1`, then review the diff |
+| A golden surface: CLI help, the CLI environment reference, MCP text (including the per-role surface budget), sandbox profiles or ledger schemas | `make goldens`. To regenerate, `make goldens UPDATE=1`, then review the diff |
 | Only the environment documentation | The environment-reference command [below](#regenerate-the-environment-reference) |
 | A generated row in `docs/INDEX.md` or `docs/design/FEATURES.md` | `make docs-index`, then `scripts/docs/generate-doc-indexes.sh --check`. [Details](#regenerate-the-docs-indexes) |
 | A test that macOS CI selects, renamed or merged | Update the filter in `.github/workflows/ci-macos.yml`, then run `make check-ci-macos` |
@@ -100,7 +100,7 @@ make ci-fast           # MSRV compile check, formatting, script guardrails; no R
 make ci-test-affected  # complete test targets of changed crates and their workspace dependents
 make ci-lint           # clippy for production and all targets, then rustdoc
 make ci-lint-affected  # production, all-targets and rustdoc wrapper checks for changed crates
-make goldens           # CLI/MCP, environment reference, CI log, sandbox and SQLite ledger schema goldens
+make goldens           # CLI/MCP (tools/list snapshot and role-surface budget), environment reference, CI log, sandbox and SQLite ledger schema goldens
 ```
 
 `make ci-guards` is the same as `scripts/ci/ci-guardrails.sh --static`. It is the offline subset of the fast repository guards. It names failing guards, exits nonzero on failure, and prints each guard's wall time and the total. [Repository guards](repository-guards.md#what-make-ci-guards-runs) lists what it includes.
