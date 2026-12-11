@@ -140,16 +140,16 @@ impl<'a> OperatorCovers<'a> {
         // closed CI-sweep owners on the same location-free diagnostic set the
         // open-owner lookup uses; the exact key stays the reported evidence.
         if let Some(identity) = cluster.open_compiler_identity() {
-            for task in lookup.list_tasks()?.iter() {
+            for task in lookup.list_task_metadata()?.iter() {
                 if matches!(task.status, TaskStatus::Archived | TaskStatus::Rejected)
                     && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
-                    && identities.for_task(task)?.is_some_and(|record| {
-                        record.identity.open_compiler_set.as_ref() == Some(&identity)
-                    })
                 {
-                    owners
-                        .entry(task.id.clone())
-                        .or_insert_with(|| task.clone());
+                    let task = lookup.get_task(&task.id)?;
+                    if identities.for_task(&task)?.is_some_and(|record| {
+                        record.identity.open_compiler_set.as_ref() == Some(&identity)
+                    }) {
+                        owners.entry(task.id.clone()).or_insert(task);
+                    }
                 }
             }
         }

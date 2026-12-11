@@ -52,15 +52,15 @@ where
     let identities = CiTaskIdentities::new(runtime.stored());
     // Each cluster otherwise pays a store query per failure and legacy
     // key for operator, exact and legacy coverage. Past this many keys
-    // one hydrated listing is cheaper, and the snapshot then answers
-    // every tag selection from it.
+    // pre-warm metadata once without hydrating unrelated or expired task bundles.
     let tag_queries: usize = clusters
         .iter()
         .map(|cluster| 2 + cluster.legacy_keys.len())
         .sum();
     if tag_queries >= 16 {
-        lookup.list_tasks()?;
+        lookup.list_task_metadata()?;
     }
+    let now = runtime.ci_failure_time().unwrap_or_else(chrono::Utc::now);
     let mut operator_covers = OperatorCovers::new(runtime)?;
     let operator_assessments = clusters
         .iter()
@@ -75,21 +75,20 @@ where
             if operator.withheld.is_some() {
                 return Ok(None);
             }
-            let mut existing =
-                cluster
-                    .find_covering_task(&lookup, &identities)
-                    .map_err(|error| {
-                        retryable_pipeline_error(
-                            "dedupe_lookup",
-                            audit,
-                            vec![single_retryable_error(
-                                "registration",
-                                "find_covering_task",
-                                json!({"failure_key": cluster.failure_key}),
-                                &bounded_error(&error.to_string()),
-                            )],
-                        )
-                    })?;
+            let mut existing = cluster
+                .find_covering_task(&lookup, &identities, now)
+                .map_err(|error| {
+                    retryable_pipeline_error(
+                        "dedupe_lookup",
+                        audit,
+                        vec![single_retryable_error(
+                            "registration",
+                            "find_covering_task",
+                            json!({"failure_key": cluster.failure_key}),
+                            &bounded_error(&error.to_string()),
+                        )],
+                    )
+                })?;
             // Only the disproven cover (or its owner) loses coverage. A
             // later completed repair remains a valid duplicate owner.
             if existing.as_ref().is_some_and(|matched| {

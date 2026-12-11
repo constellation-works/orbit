@@ -255,7 +255,11 @@ where
 {
     let mut best: Option<(&Task, chrono::DateTime<chrono::Utc>)> = None;
     for task in tasks.iter().filter(|task| {
+        // Later writes only advance `updated_at`, so a stale metadata timestamp
+        // conclusively places completion before `cutoff` without reading its
+        // event log (which may be unreadable for expired tasks).
         task.status == TaskStatus::Done
+            && task.updated_at >= cutoff
             && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
             && task.tags.iter().any(|tag| tag == key_tag)
     }) {
