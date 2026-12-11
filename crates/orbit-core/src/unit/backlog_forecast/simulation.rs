@@ -177,7 +177,6 @@ impl Outcome {
             }
         }
         self.followups.push(run.waits.map(|_| run.followups as f64));
-        self.outside_horizon += run.outside_horizon;
         self.tokens.push(totals.tokens);
         self.usd.push(totals.usd);
         self.critical_path.push(run.critical_path);
@@ -208,6 +207,11 @@ impl Outcome {
             return;
         }
         self.available += 1;
+        // Only complete draws sample the horizon: a draw without waits —
+        // including one capped by the regression-generation bound — is
+        // excluded from the available denominator, so its partial
+        // outside-horizon count must not reach the numerator either.
+        self.outside_horizon += run.outside_horizon;
         for (total, count) in self.setbacks.iter_mut().zip(run.setbacks) {
             *total += count;
         }
@@ -782,6 +786,7 @@ pub(super) fn simulate_backlog_forecast(
                 run.truncated = true;
                 run.waits = None;
                 run.drained = None;
+                run.outside_horizon = 0;
                 // The capped bundle set is partial, so every schedule sample
                 // it shaped is withheld, as the scheduler withholds its own
                 // truncated runs.
