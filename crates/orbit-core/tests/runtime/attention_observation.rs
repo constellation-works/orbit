@@ -29,8 +29,9 @@ use std::sync::{Mutex, mpsc};
 
 const ATTENTION_HOST: &str = "attention-host";
 
-const CONFIG: &str =
-    "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";
+const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
+     [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
+     [crews.dk]\nkind = \"human\"\ndescription = \"Operator work\"\n";
 
 struct SetupRun<'a> {
     job_id: &'a str,
@@ -334,6 +335,79 @@ fn pilot_warning_distinguishes_operator_held_proposals() {
         assert_eq!(item["detail"]["held"], index < 2);
         assert_eq!(item["severity"], if index < 2 { "low" } else { "high" });
     }
+}
+
+fn pilot_warning_attention_disappears_after_reassignment_to_human_crew() {
+    let (_root, runtime) = attention_runtime();
+    let proposal = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Proposed warning reassigned to an operator".into(),
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &proposal.id,
+        TaskUpdateParams {
+            comment: Some(format!(
+                "operation_id={}\n{}",
+                "a".repeat(64),
+                json!({"assessment": {"contract_conflicts": [{
+                    "criterion": 1, "evidence": "Conflicting requirement"
+                }]}}),
+            )),
+            ..Default::default()
+        },
+        "task-pilot".into(),
+    )
+    .unwrap();
+
+    let operator = session(McpCapability::Operator);
+    let before = call(&runtime, json!({"kind": "pilot_warning"}), &operator);
+    let warning = before["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["refs"]["task_id"] == proposal.id)
+        .expect("agent-owned proposal has pilot warning attention");
+    assert_eq!(warning["next"]["tool"], "orbit.task.recover");
+    assert_eq!(warning["next"]["input"]["action"], "repilot");
+
+    task::update_task_as_human(
+        &runtime,
+        &proposal.id,
+        TaskUpdateParams {
+            crew: Some(Some("dk".into())),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+
+    let after = call(&runtime, json!({"kind": "pilot_warning"}), &operator);
+    assert!(
+        after["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["refs"]["task_id"] != proposal.id),
+        "human-owned proposal must not expose stale pilot attention: {after}"
+    );
+
+    let comments = task::get_task_comments(runtime.stored(), &proposal.id).unwrap();
+    let assessment = comments
+        .iter()
+        .find(|comment| comment.by == "task-pilot")
+        .and_then(|comment| comment.receipt())
+        .and_then(|receipt| serde_json::from_str::<Value>(receipt.body).ok())
+        .expect("the original pilot assessment remains readable in task history");
+    assert_eq!(
+        assessment["assessment"]["contract_conflicts"][0]["evidence"],
+        "Conflicting requirement"
+    );
 }
 
 fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
@@ -1592,6 +1666,7 @@ crate::scenario_table!(
     attention_does_not_recover_a_pending_task_commit,
     pilot_warning_attention_preserves_a_commit_interrupted_during_traversal,
     pilot_warning_distinguishes_operator_held_proposals,
+    pilot_warning_attention_disappears_after_reassignment_to_human_crew,
     friction_attention_does_not_recover_a_pending_task_commit,
     delivery_hold_attention_next_is_workspace_qualified_with_tool,
     run_stuck_respects_declared_windows_and_progress,

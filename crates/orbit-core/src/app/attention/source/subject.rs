@@ -220,6 +220,9 @@ fn derive_pilot_warning(
 ) -> Result<Option<KindDerivation>, OrbitError> {
     let task = subject.task;
     let runtime = subject.runtime;
+    if runtime.host().is_human_crew(task.crew.as_deref()) {
+        return Ok(None);
+    }
     let Some(mut held) =
         crate::app::task::pilot::observe_held_pilot_warnings(runtime.stored(), task, comments)?
     else {
