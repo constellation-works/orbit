@@ -33,11 +33,12 @@ For an ordinary key, a workspace value overrides the global one, and built-in de
 | [Pull-request repair](config/27-pr-repair.md) | Automatic `--auto-fix` drain repairs and dashboard Fix PR |
 | [Crew recovery details](config/28-crew-recovery-details.md) | What Orbit does in crew-recovery edge cases |
 | [Providers and executors](config/08-providers.md) | Provider names, CLI notes, executor probes and inputs |
-| [Sandbox](config/09-sandbox.md) | Sandbox write grants, pseudo-ttys and the host-health auto-task |
+| [Sandbox](config/09-sandbox.md) | Sandbox write grants for Cargo caches and macOS pseudo-ttys |
 | [Execution](config/10-execution.md) | `[execution]`: agent environment and provider credentials |
 | [Review and completion](config/11-review.md) | `[review]`, `[operation]` and completion holds |
 | [Delivery](config/12-delivery.md) | `[pr]`, `[commit]` and `[branch]` templates |
 | [Operations](config/13-operations.md) | Housekeeping, failing-job warnings, fixed limits, the security sweep and resident consensus |
+| [Host health](config/29-host-health.md) | Weekly `host-health` auto-task: schedule, collection, service discovery, findings and artifacts |
 | [Extensions](config/14-extensions.md) | Experiments, workspace seeding and plugins |
 | [Validation and errors](config/15-validation.md) | Load errors and how to fix them |
 

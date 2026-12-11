@@ -25,7 +25,7 @@ Use this page to find a repository guide by subject. The [Orbit documentation we
 | Dashboard: Orbit's web interface | [Use the dashboard](https://orbit-cli.com/how-to/dashboard/) | [Dashboard access](config/02-machine.md#dashboard-over-tailscale-serve) | [Dashboard health](runbooks/RB-10-health-checks.md#probe-dashboard-health) |
 | Hosts: machines Orbit runs on | [Run across hosts](https://orbit-cli.com/how-to/multi-host/) | [Machine settings](config/02-machine.md) | [Host under pressure](runbooks/RB-42-host-shutdown-and-pressure.md#host-resource-pressure) |
 | Plugins: add-ons that extend Orbit | [Install plugins](https://orbit-cli.com/how-to/plugins/) | [Plugin settings](config/14-extensions.md#plugins--orbitpluginsyaml-and-pluginsns) | — |
-| Scheduled work: routines and auto-tasks that start on a clock | [Routines and auto-tasks](https://orbit-cli.com/concepts/scheduling/) | — | [Host clock](runbooks/RB-10-health-checks.md#check-the-host-clock) |
+| Scheduled work: routines and auto-tasks that start on a clock | [Routines and auto-tasks](https://orbit-cli.com/concepts/scheduling/) | [Host-health check](config/29-host-health.md) | [Host clock](runbooks/RB-10-health-checks.md#check-the-host-clock) |
 | State and backups: where Orbit keeps its data | [Back up state](https://orbit-cli.com/how-to/state-and-backup/) | — | [Recover database](runbooks/RB-06-database-recovery.md), [Protect state](runbooks/RB-17-state-and-backup.md) |
 | Code structure: where Orbit's responsibilities live | [Architecture map](architecture/README.md) | — | — |
 | Reusable implementation patterns | [Design patterns](design-patterns/README.md) | — | — |
