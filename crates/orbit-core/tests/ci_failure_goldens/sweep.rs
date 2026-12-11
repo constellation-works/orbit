@@ -2049,3 +2049,306 @@ fn diagnostic_unit_compatibility_and_refusal_cases() {
         "{cmd_err}"
     );
 }
+
+fn incomplete_landing_run(
+    run_id: u64,
+    workflow: &str,
+    created_at: Option<&str>,
+    event_reported_head_sha: Option<&str>,
+    reported_head_sha: Option<&str>,
+) -> Value {
+    let mut entry = json!({
+        "run_id": run_id,
+        "job_id": run_id * 10,
+        "workflow": workflow,
+        "event": "schedule",
+        "head_branch": "agent-main",
+        "ref_kind": "integration",
+        "url": format!("https://github.com/acme/orbit/actions/runs/{run_id}"),
+        "consecutive_sweeps": 3,
+        "failed_jobs": [{"job_id": run_id * 10, "name": "coverage", "conclusion": "failure"}],
+        "evidence_gaps": [{
+            "stage": "investigation",
+            "operation": "job_log_budget",
+            "run_id": run_id,
+            "job_id": run_id * 10,
+            "consecutive_sweeps": 3,
+            "message": "job evidence was not collected because max_job_log_reads was exhausted",
+        }],
+    });
+    if let Some(ts) = created_at {
+        entry["created_at"] = json!(ts);
+    }
+    if let Some(sha) = event_reported_head_sha {
+        entry["event_reported_head_sha"] = json!(sha);
+    }
+    if let Some(sha) = reported_head_sha {
+        entry["reported_head_sha"] = json!(sha);
+    }
+    entry
+}
+
+#[test]
+fn landing_evidence_incomplete_suppresses_done_pre_repair_and_files_newer() {
+    if !super::isolated(
+        "sweep::landing_evidence_incomplete_suppresses_done_pre_repair_and_files_newer",
+    ) {
+        return;
+    }
+
+    let setup_done_escalation = |event_head: Option<&str>, fallback_head: Option<&str>| {
+        let (root, runtime, commits) = super::operator_commits("", 1);
+        let first_run = incomplete_landing_run(
+            48_666_297_911,
+            "Coverage",
+            Some("2026-10-10T06:00:00Z"),
+            event_head,
+            fallback_head,
+        );
+        let initial_input = super::evidence_input(
+            Vec::new(),
+            json!({ "landing_evidence_incomplete": [first_run] }),
+        );
+        let initial = super::file_input(&runtime, initial_input).expect("initial escalation");
+        assert_eq!(initial["outcome"], json!("current_failures"), "{initial:#}");
+        assert_eq!(
+            initial["evidence_incomplete"][0]["outcome"],
+            json!("filed"),
+            "{initial:#}"
+        );
+        let escalation_id = initial["evidence_incomplete"][0]["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        super::set_status(&runtime, &escalation_id, TaskStatus::Done);
+        let done_task = super::get_task(&runtime, &escalation_id);
+        (root, runtime, commits, done_task)
+    };
+
+    // 1. Pre-repair run (`created_at < done.updated_at`) is suppressed as
+    // `repaired_pending_rerun` and renders `event_reported_head_sha` on the initial task.
+    let (_root, runtime, commits, done_task) =
+        setup_done_escalation(Some("1111111111111111111111111111111111111111"), None);
+    let _ = commits;
+    assert!(
+        done_task
+            .description
+            .contains("reported head `1111111111111111111111111111111111111111`"),
+        "expected event_reported_head_sha in escalated description:\n{}",
+        done_task.description
+    );
+    let pre_repair_ts = (done_task.updated_at - chrono::Duration::minutes(5)).to_rfc3339();
+    let suppressed_input = super::evidence_input(
+        Vec::new(),
+        json!({
+            "landing_evidence_incomplete": [incomplete_landing_run(
+                48_666_297_911,
+                "Coverage",
+                Some(&pre_repair_ts),
+                Some("1111111111111111111111111111111111111111"),
+                None,
+            )]
+        }),
+    );
+    let suppressed = super::file_input(&runtime, suppressed_input).expect("suppressed sweep");
+    assert_eq!(
+        suppressed["outcome"],
+        json!("current_failures"),
+        "{suppressed:#}"
+    );
+    assert_eq!(suppressed["filed_count"], json!(0), "{suppressed:#}");
+    assert_eq!(
+        suppressed["pilot_candidate_count"],
+        json!(0),
+        "{suppressed:#}"
+    );
+    assert_eq!(
+        suppressed["audit"]["tasks_created"],
+        json!(0),
+        "{suppressed:#}"
+    );
+    assert_eq!(
+        suppressed["evidence_incomplete"][0]["outcome"],
+        json!("repaired_pending_rerun"),
+        "{suppressed:#}"
+    );
+    assert_eq!(
+        suppressed["evidence_incomplete"][0]["task_id"],
+        json!(done_task.id),
+        "{suppressed:#}"
+    );
+    assert_eq!(
+        suppressed["audit"]["evidence_incomplete_task_ids"],
+        json!([done_task.id]),
+        "{suppressed:#}"
+    );
+    assert!(
+        suppressed["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("suppressed pending a newer run")),
+        "{suppressed:#}"
+    );
+    assert!(open_sweep_tasks(&runtime).is_empty(), "{suppressed:#}");
+
+    // 1b. A dependency waiter whose escalated leaf was suppressed as
+    // `repaired_pending_rerun` must fold onto that Done task rather than filing
+    // as an ownerless failure.
+    let waiter_record = json!({
+        "schema_version": 1,
+        "kind": "dependency_failed",
+        "run_id": 48_666_297_911u64,
+        "dependencies": [{
+            "job_id": 48_666_297_911u64 * 10,
+            "job_name": "coverage",
+            "status": "completed",
+            "conclusion": "failure",
+            "step": null,
+        }],
+    });
+    let mut waiter = crafted_job_run(
+        &commits[0],
+        9_901,
+        &format!(
+            "orbit-dependency-evidence:{waiter_record}\nci-await-api: listings=1 not_modified=0 paginated=false\n"
+        ),
+    );
+    waiter["run_id"] = json!(48_666_297_911u64);
+    waiter["workflow"] = json!("Coverage");
+    waiter["created_at"] = json!(&pre_repair_ts);
+    let leaf = incomplete_landing_run(
+        48_666_297_911,
+        "Coverage",
+        Some(&pre_repair_ts),
+        Some("1111111111111111111111111111111111111111"),
+        None,
+    );
+    let waiter_input = super::evidence_input(
+        vec![waiter],
+        json!({
+            "persistently_incomplete": [leaf.clone()],
+            "landing_evidence_incomplete": [leaf],
+        }),
+    );
+    let waiter_out =
+        super::file_input(&runtime, waiter_input).expect("waiter beside repaired leaf");
+    assert_eq!(
+        waiter_out["outcome"],
+        json!("current_failures"),
+        "{waiter_out:#}"
+    );
+    assert_eq!(waiter_out["filed_count"], json!(0), "{waiter_out:#}");
+    assert_eq!(waiter_out["folded_count"], json!(1), "{waiter_out:#}");
+    assert_eq!(
+        waiter_out["folded"][0]["covered_by_task_id"],
+        json!(done_task.id),
+        "{waiter_out:#}"
+    );
+    assert!(open_sweep_tasks(&runtime).is_empty(), "{waiter_out:#}");
+
+    // 2. Fallback to `reported_head_sha` when `event_reported_head_sha` is absent.
+    let (_root_fb, _runtime_fb, _commits_fb, fallback_task) =
+        setup_done_escalation(None, Some("2222222222222222222222222222222222222222"));
+    assert!(
+        fallback_task
+            .description
+            .contains("reported head `2222222222222222222222222222222222222222`"),
+        "expected reported_head_sha fallback in escalated description:\n{}",
+        fallback_task.description
+    );
+
+    // 3. Newer runs (`created_at == updated_at`, `created_at > updated_at`),
+    // missing/unparseable `created_at`, and groups mixing pre- and post-repair runs
+    // must still escalate and file a new task.
+    for (case, runs_for_done) in [
+        (
+            "created_at_equal_to_updated_at",
+            Box::new(|updated_at: chrono::DateTime<chrono::Utc>| {
+                vec![incomplete_landing_run(
+                    48_666_297_912,
+                    "Coverage",
+                    Some(&updated_at.to_rfc3339()),
+                    Some("3333333333333333333333333333333333333333"),
+                    None,
+                )]
+            }) as Box<dyn Fn(chrono::DateTime<chrono::Utc>) -> Vec<Value>>,
+        ),
+        (
+            "created_at_after_updated_at",
+            Box::new(|updated_at| {
+                let after = (updated_at + chrono::Duration::seconds(1)).to_rfc3339();
+                vec![incomplete_landing_run(
+                    48_666_297_913,
+                    "Coverage",
+                    Some(&after),
+                    Some("4444444444444444444444444444444444444444"),
+                    None,
+                )]
+            }),
+        ),
+        (
+            "missing_created_at",
+            Box::new(|_| {
+                vec![incomplete_landing_run(
+                    48_666_297_914,
+                    "Coverage",
+                    None,
+                    Some("5555555555555555555555555555555555555555"),
+                    None,
+                )]
+            }),
+        ),
+        (
+            "unparseable_created_at",
+            Box::new(|_| {
+                vec![incomplete_landing_run(
+                    48_666_297_915,
+                    "Coverage",
+                    Some("not-a-timestamp"),
+                    Some("6666666666666666666666666666666666666666"),
+                    None,
+                )]
+            }),
+        ),
+        (
+            "mixed_pre_and_post_repair_runs",
+            Box::new(|updated_at| {
+                let before = (updated_at - chrono::Duration::minutes(5)).to_rfc3339();
+                let after = (updated_at + chrono::Duration::seconds(5)).to_rfc3339();
+                vec![
+                    incomplete_landing_run(
+                        48_666_297_916,
+                        "Coverage",
+                        Some(&before),
+                        Some("7777777777777777777777777777777777777777"),
+                        None,
+                    ),
+                    incomplete_landing_run(
+                        48_666_297_917,
+                        "Coverage",
+                        Some(&after),
+                        Some("8888888888888888888888888888888888888888"),
+                        None,
+                    ),
+                ]
+            }),
+        ),
+    ] {
+        let (_root_case, runtime_case, _commits_case, done_case) =
+            setup_done_escalation(Some("1111111111111111111111111111111111111111"), None);
+        let input = super::evidence_input(
+            Vec::new(),
+            json!({ "landing_evidence_incomplete": runs_for_done(done_case.updated_at) }),
+        );
+        let filed = super::file_input(&runtime_case, input).expect("re-escalation should succeed");
+        assert_eq!(
+            filed["evidence_incomplete"][0]["outcome"],
+            json!("filed"),
+            "case {case}: {filed:#}"
+        );
+        let new_task_id = filed["evidence_incomplete"][0]["task_id"].as_str().unwrap();
+        assert_ne!(new_task_id, done_case.id, "case {case}: {filed:#}");
+        let open = open_sweep_tasks(&runtime_case);
+        assert_eq!(open.len(), 1, "case {case}: {filed:#}");
+        assert_eq!(open[0].id, new_task_id, "case {case}: {filed:#}");
+    }
+}

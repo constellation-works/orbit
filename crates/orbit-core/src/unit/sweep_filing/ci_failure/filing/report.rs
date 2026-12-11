@@ -83,6 +83,22 @@ pub(super) fn empty_clusters_outcome(
     {
         "dependency-only waiter(s) were withheld because their failed leaf job has persistent \
          incomplete evidence; nothing here is a CI pass"
+    } else if deferred.is_empty()
+        && !evidence_incomplete.is_empty()
+        && inconclusive.is_empty()
+        && retention.deferred_attribution.is_empty()
+        && retention.attributed.is_empty()
+        && excluded_branch_failures.is_empty()
+    {
+        if evidence_incomplete.iter().all(|entry| {
+            entry.get("outcome").and_then(Value::as_str) == Some("repaired_pending_rerun")
+        }) {
+            "landing-branch evidence-incomplete failure(s) predating a completed repair are \
+             suppressed pending a newer run; nothing here is a CI pass"
+        } else {
+            "landing-branch failure(s) with persistent incomplete evidence are tracked in \
+             evidence_incomplete; nothing here is a CI pass"
+        }
     } else if deferred.is_empty() {
         empty_snapshot_detail(
             inconclusive.is_empty(),

@@ -28,9 +28,14 @@ use crate::unit::sweep_filing::{bounded_error, digest, is_open_ci_owner_status};
 /// Tag marking a task filed without a diagnosis.
 const EVIDENCE_INCOMPLETE_TAG: &str = "ci-evidence-incomplete";
 
+/// Only repairs completed this recently suppress pre-repair incomplete runs.
+const REPAIR_LOOKBACK_DAYS: i64 = 30;
+
 /// File one task per landing branch and workflow in the snapshot's
 /// `landing_evidence_incomplete`, unless a still-open task already carries
-/// that identity's key. Returns one entry per identity, `filed` or `existing`.
+/// that identity's key or a recently completed repair covers every failing run
+/// in the group. Returns one entry per identity: `filed`, `existing`, or
+/// `repaired_pending_rerun`.
 pub(super) fn file_landing_evidence_incomplete<L, F>(
     evidence: &Value,
     lookup: &L,
@@ -98,6 +103,24 @@ where
             entries.push(entry);
             continue;
         }
+        let cutoff = chrono::Utc::now() - chrono::Duration::days(REPAIR_LOOKBACK_DAYS);
+        let repaired = tasks
+            .iter()
+            .filter(|task| {
+                task.status == TaskStatus::Done
+                    && task.updated_at >= cutoff
+                    && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
+                    && task.tags.iter().any(|tag| tag == &key_tag)
+            })
+            .max_by_key(|task| (task.updated_at, &task.id));
+        if let Some(task) = repaired
+            && all_runs_strictly_before(&failures, task.updated_at)
+        {
+            entry["task_id"] = json!(task.id);
+            entry["outcome"] = json!("repaired_pending_rerun");
+            entries.push(entry);
+            continue;
+        }
         let task_id = add_task(TaskAddParams {
             title: format!(
                 "{CI_FAILURE_SWEEP_TITLE_PREFIX}CI red on {branch}, evidence incomplete: {workflow}"
@@ -154,12 +177,19 @@ fn description(branch: &str, workflow: &str, failures: &[&Value]) -> String {
     );
     for failure in failures.iter().take(MAX_LISTED_RUNS) {
         let job = failure["failed_jobs"][0]["name"].as_str().unwrap_or("-");
+        let reported_head = {
+            let event_head = value_string(failure, "event_reported_head_sha");
+            if event_head.is_empty() {
+                value_string(failure, "reported_head_sha")
+            } else {
+                event_head
+            }
+        };
         text.push_str(&format!(
-            "- Run `{}`: {} (job `{job}`, event `{}`, reported head `{}`)\n",
+            "- Run `{}`: {} (job `{job}`, event `{}`, reported head `{reported_head}`)\n",
             value_string(failure, "run_id"),
             value_string(failure, "url"),
             value_string(failure, "event"),
-            value_string(failure, "reported_head_sha"),
         ));
     }
     if failures.len() > MAX_LISTED_RUNS {
@@ -197,4 +227,16 @@ fn description(branch: &str, workflow: &str, failures: &[&Value]) -> String {
          close this one as covered by it.\n",
     );
     text
+}
+
+fn all_runs_strictly_before(
+    failures: &[&Value],
+    repaired_at: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    !failures.is_empty()
+        && failures.iter().all(|failure| {
+            chrono::DateTime::parse_from_rfc3339(&value_string(failure, "created_at"))
+                .ok()
+                .is_some_and(|created_at| created_at.with_timezone(&chrono::Utc) < repaired_at)
+        })
 }
