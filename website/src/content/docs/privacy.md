@@ -36,7 +36,14 @@ Orbit keeps its state in local files and local SQLite databases:
 - **Global root** (`~/.orbit` by default; override it with `--root` or
   `ORBIT_ROOT`; Orbit-managed child runs may use `ORBIT_REGISTRY_ROOT`):
   configuration, the workspace registry, task records, the audit log, run
-  history, logs, and registered hosts in `hosts.toml`.
+  history, and registered hosts in `hosts.toml`. The JSONL tracing feed is
+  the exception: an ordinary invocation always writes it to
+  `~/.orbit/state/logs/orbit.jsonl`, even when `--root` or `ORBIT_ROOT`
+  selects other data, and `orbit log tail` reads that same path by default.
+  Only an Orbit-managed child run diverts the feed under its managed
+  registry root (`ORBIT_REGISTRY_ROOT`), or under an explicit `--root` or
+  `ORBIT_ROOT` when that names a different root; the host registry itself
+  stays where the host configured it.
 - **Repository root** (`.orbit/` in each workspace): workspace configuration,
   resources, runtime state, the local search index, and agent worktrees.
 
