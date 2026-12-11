@@ -187,7 +187,9 @@ conflicts with its base: the forge must report the conflict on exactly the
 authenticated published head. A review task whose pull request does not conflict,
 or whose head moved, stays refused. It records
 the action key on the home mandate and uses that key for the source-repair
-reservation. The workspace must require before-PR or before-landing review.
+reservation. A blocked task requires a workspace with before-PR or before-landing review;
+a conflicting review task is admitted under any policy, including `review.timing = off`,
+within the pull request's repair budget.
 Security tasks and publications requiring separate operator rework consent stay
 with the operator. The recovery leaf adopts the authenticated published candidate
 on the current base and makes all source changes the preserved work needs. It

@@ -344,11 +344,20 @@ impl SourceRepairSubmission<'_> {
         let current_review: ReviewAdmission =
             serde_json::from_value(fresh[orbit_types::workflow::REVIEW_ADMISSION_KEY].clone())
                 .map_err(|err| refuse(err.to_string()))?;
+        // A resident repairing a blocked task's candidate needs a review layer
+        // for the code it writes. A task in review is admitted only once the
+        // forge confirms its published pull request conflicts on the recorded
+        // head, and the leaf only reconciles that candidate with its base, so
+        // a workspace with `review.timing = off` may still reach it instead of
+        // stranding the pull request and its footprint locks. The repair
+        // budget, binding, lease and fresh required checks apply unchanged.
         if self.request.provenance == RESIDENT_SOURCE_REPAIR_PROVENANCE
             && !current_review.gates_merge()
+            && task.status != TaskStatus::Review
         {
             return Err(refuse(
-                "resident recovery requires before-PR or before-landing review",
+                "resident recovery requires before-PR or before-landing review, except for a \
+                 task in review whose pull request conflicts with its base",
             ));
         }
         if let Some(prior) = decision.effective() {

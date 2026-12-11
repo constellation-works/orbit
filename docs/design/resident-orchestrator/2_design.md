@@ -90,7 +90,8 @@ not the prompt.
   `plugin_upgrade` (a recognized right with no cycle tool: no resident cycle installs or upgrades
   a workspace plugin), `refresh` (merge the base tip into
   a held or review delivery PR and start its required checks, when the merge is conflict-free),
-  `recover` (when the workspace requires before-PR or before-landing review, start a recovery
+  `recover` (for a blocked task when the workspace requires before-PR or before-landing review,
+  and for a review task whose pull request conflicts with its base under any review policy; start a recovery
   leaf that may make the needed source changes to a stopped delivery's preserved candidate and
   submits it to the normal PR pipeline with review as the completion target; fresh validation
   and review run where their gates apply, subject to normal light-delivery exemptions; handoff
@@ -153,8 +154,8 @@ With `recover`, the cycle calls `orbit.task.recover` action `resume_delivery` fo
 task and its exact stopped, failed or held delivery run. A task still in review is admitted
 too when the forge reports that run's published pull request conflicting with its base on the
 exact published head; waiting never clears a conflict, and the leaf reconciles it. The host authenticates the published
-candidate, records the cycle's action key, and admits a separate recovery leaf when the
-workspace requires before-PR or before-landing review. The leaf continues the preserved
+candidate, records the cycle's action key, and admits a separate recovery leaf (for a blocked task, when the
+workspace requires before-PR or before-landing review; a conflicting review task needs no review policy). The leaf continues the preserved
 changes on the current base, makes all source changes it needs, and updates the same PR through
 Orbit's ordinary publication pipeline with review as the completion target. That pipeline
 runs fresh candidate validation and review where their gates apply; normal light-delivery
