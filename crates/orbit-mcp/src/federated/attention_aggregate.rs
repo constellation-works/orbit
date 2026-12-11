@@ -37,7 +37,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
-use super::attention_hop::{HopOutcome, READ_REFUSED, fan_out};
+use super::attention_hop::{HopOutcome, READ_REFUSED, fan_out, format_refused_workspaces};
 use super::attention_host_item::{skew_item, unhealthy_item};
 use super::config::{Destination, MachineQualifiedSelector};
 use super::descriptor::WorkspaceDescriptor;
@@ -293,6 +293,7 @@ impl FederatedMcpHost {
                     message,
                     snapshot,
                     delivered,
+                    refused,
                 } => {
                     every_destination_answered = false;
                     hosts.push(host_status(
@@ -313,6 +314,19 @@ impl FederatedMcpHost {
                     merged
                         .items
                         .push(unhealthy_item(&host, cause, &message, owns));
+                    if !refused.is_empty() {
+                        let message = format_refused_workspaces(&refused);
+                        merged.degraded.push(AttentionDegraded {
+                            scope: format!("host:{}", host.name),
+                            kind: AttentionKind::HostUnhealthy.as_str().into(),
+                            code: READ_REFUSED.into(),
+                            message: message.clone(),
+                            subject: None,
+                        });
+                        merged
+                            .items
+                            .push(unhealthy_item(&host, READ_REFUSED, &message, owns));
+                    }
                     if let Some(snapshot) = snapshot.as_ref() {
                         note_unread_owners(
                             snapshot,

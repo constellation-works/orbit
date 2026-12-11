@@ -63,6 +63,7 @@ pub(super) enum HopOutcome {
         message: String,
         snapshot: Option<DestinationSnapshot>,
         delivered: Vec<Value>,
+        refused: Vec<(String, String)>,
     },
 }
 
@@ -80,7 +81,8 @@ enum HopProgress {
     },
     /// One or more planned workspaces whose read was refused individually.
     Refused {
-        workspaces: usize,
+        workspace: String,
+        message: String,
     },
     Done(HopOutcome),
 }
@@ -94,6 +96,7 @@ struct HopSlot {
     read: usize,
     /// Planned workspaces already read or refused in plan order.
     covered: usize,
+    refused: Vec<(String, String)>,
     done: Option<HopOutcome>,
 }
 
@@ -117,6 +120,7 @@ impl HopSlot {
             message,
             snapshot,
             delivered: self.delivered,
+            refused: self.refused,
         }
     }
 }
@@ -194,17 +198,18 @@ impl BatchReader<'_> {
             }
             Err(error) if is_read_refusal(&error) => {
                 if let Some(ws) = batch.first() {
-                    state.refused.push((ws.clone(), error.to_string()));
+                    let message = error.to_string();
+                    state.refused.push((ws.clone(), message.clone()));
+                    let listening = (self.report)(HopProgress::Refused {
+                        workspace: ws.clone(),
+                        message,
+                    });
+                    state.covered += batch.len();
+                    if !listening && has_more_after {
+                        return BatchControl::DeadlineExpired;
+                    }
                 }
-                let listening = (self.report)(HopProgress::Refused {
-                    workspaces: batch.len(),
-                });
-                state.covered += batch.len();
-                if !listening && has_more_after {
-                    BatchControl::DeadlineExpired
-                } else {
-                    BatchControl::Continue
-                }
+                BatchControl::Continue
             }
             Err(error) => BatchControl::Fatal {
                 cause: failure_cause(&error),
@@ -330,6 +335,7 @@ fn fan_out_with_clock_opt(
                         message: format!("could not start the read: {error}"),
                         snapshot: None,
                         delivered: Vec::new(),
+                        refused: Vec::new(),
                     }),
                 ));
             }
@@ -366,8 +372,9 @@ fn fan_out_with_clock_opt(
                 slots[index].read += workspaces;
                 slots[index].covered += workspaces;
             }
-            Some((index, HopProgress::Refused { workspaces })) => {
-                slots[index].covered += workspaces;
+            Some((index, HopProgress::Refused { workspace, message })) => {
+                slots[index].covered += 1;
+                slots[index].refused.push((workspace, message));
             }
             Some((index, HopProgress::Done(outcome))) => {
                 if slots[index].done.is_none() {
@@ -413,6 +420,7 @@ fn read_destination(
         message: error.to_string(),
         snapshot,
         delivered,
+        refused: Vec::new(),
     };
     let mut session = match probe.open_worker_route(destination, &context) {
         Ok(session) => session,
@@ -503,7 +511,14 @@ fn read_destination(
         match reader.read_batch(batch, has_more_after, &mut state) {
             BatchControl::Continue => {}
             BatchControl::Fatal { cause, message } => {
-                return failed(cause, &message, Some(snapshot), state.bodies);
+                let message = format_unread_tail(message, state.read, state.covered, &workspaces);
+                return HopOutcome::Failed {
+                    cause,
+                    message,
+                    snapshot: Some(snapshot),
+                    delivered: state.bodies,
+                    refused: state.refused,
+                };
             }
             BatchControl::DeadlineExpired => {
                 // Nobody is waiting and planned workspaces remain unread:
@@ -514,7 +529,13 @@ fn read_destination(
                     state.covered,
                     &workspaces,
                 );
-                return failed(UNREACHABLE, &message, Some(snapshot), state.bodies);
+                return HopOutcome::Failed {
+                    cause: UNREACHABLE,
+                    message,
+                    snapshot: Some(snapshot),
+                    delivered: state.bodies,
+                    refused: state.refused,
+                };
             }
         }
     }
@@ -545,7 +566,7 @@ fn is_read_refusal(error: &OrbitError) -> bool {
     failure_cause(error) == READ_REFUSED
 }
 
-fn format_refused_workspaces(refused: &[(String, String)]) -> String {
+pub(super) fn format_refused_workspaces(refused: &[(String, String)]) -> String {
     let first = &refused[0].1;
     if refused.len() > 1
         && refused
