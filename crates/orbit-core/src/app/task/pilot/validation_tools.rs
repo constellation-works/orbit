@@ -436,7 +436,9 @@ impl ImplementationLane {
         // the task's own tests or doc check, not by granting the tool, so
         // it must not hold promotion [ORB-23615].
         if sentence_requires_tool_invocation(sentence, tool)
-            && granted.is_some_and(|granted| !criterion_tool_allowed(tool, raw_sentence, granted))
+            && granted.is_some_and(|granted| {
+                !criterion_tool_allowed(tool, sentence, raw_sentence, &self.registered, granted)
+            })
         {
             findings.push(format!(
                 "acceptance criterion requires `{tool}`, which the `{}` allowlist does not grant and this task's `required_tools` does not declare; declare it in `required_tools` at creation, because that field is immutable once the task exists",
@@ -491,9 +493,54 @@ struct ClauseToken {
     word: String,
 }
 
-/// Qualify only recognized action names, retaining the conservative family
-/// check when the sentence does not specify one. Check every named action.
-fn criterion_tool_allowed(tool: &str, sentence: &str, granted: &[String]) -> bool {
+/// Associate actions with the preceding tool mention, stopping at the next
+/// registered tool. Every mention and every named action must be allowed.
+fn criterion_tool_allowed(
+    tool: &str,
+    masked: &str,
+    raw: &str,
+    registered: &[String],
+    granted: &[String],
+) -> bool {
+    if tool_family(tool).is_none() {
+        return tool_allowed(tool, granted);
+    }
+    let mut mentions: Vec<_> = registered
+        .iter()
+        .flat_map(|name| {
+            masked
+                .match_indices(name.as_str())
+                .filter_map(|(index, _)| {
+                    let end = index + name.len();
+                    let name_char =
+                        |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.');
+                    if masked[..index].chars().next_back().is_some_and(name_char)
+                        || masked[end..].chars().next().is_some_and(name_char)
+                    {
+                        None
+                    } else {
+                        Some((index, name.as_str()))
+                    }
+                })
+        })
+        .collect();
+    mentions.sort_unstable_by_key(|(index, _)| *index);
+    mentions
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, name))| *name == tool)
+        .all(|(i, (start, _))| {
+            let end = mentions
+                .get(i + 1)
+                .map_or(masked.len(), |(index, _)| *index);
+            let start_chars = masked[..*start].chars().count();
+            let len = masked[*start..end].chars().count();
+            let segment: String = raw.chars().skip(start_chars).take(len).collect();
+            family_actions_allowed(tool, &segment, granted)
+        })
+}
+
+fn family_actions_allowed(tool: &str, sentence: &str, granted: &[String]) -> bool {
     let Some(family) = tool_family(tool) else {
         return tool_allowed(tool, granted);
     };
@@ -522,15 +569,17 @@ fn criterion_tool_allowed(tool: &str, sentence: &str, granted: &[String]) -> boo
                 return None;
             }
             let name = value[quote.len_utf8()..].split_once(quote)?.0;
-            family.action(name)
+            Some(name)
         })
         .collect();
     if actions.is_empty() {
         tool_allowed(tool, granted)
     } else {
-        actions
-            .iter()
-            .all(|action| tool_allowed(&family.qualified_action(action.action), granted))
+        actions.iter().all(|name| {
+            family.action(name).is_some_and(|action| {
+                tool_allowed(&family.qualified_action(action.action), granted)
+            })
+        })
     }
 }
 
