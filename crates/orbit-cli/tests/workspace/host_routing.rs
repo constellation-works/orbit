@@ -2466,7 +2466,14 @@ fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
 
     let mut client = StdioClient::spawn(
         &fleet,
-        &["mcp", "serve", "--mode", "federated", "--toolset", "decisions"],
+        &[
+            "mcp",
+            "serve",
+            "--mode",
+            "federated",
+            "--toolset",
+            "decisions",
+        ],
     );
     let bravo_selector = format!("{}/{}", bravo.machine_id, bravo_ws_id);
 
