@@ -336,19 +336,23 @@ fn fan_out_with_clock_opt(
         }
     }
     drop(sender);
-    if clock.is_some() {
-        for handle in handles {
-            let _ = handle.join();
-        }
-    }
     let mut slots = (0..destinations.len())
         .map(|_| HopSlot::default())
         .collect::<Vec<_>>();
     let mut pending = destinations.len();
     while pending > 0 {
-        let remaining = deadline.saturating_duration_since(current_time());
-        match receiver.recv_timeout(remaining) {
-            Ok((
+        let next = if clock.is_some() {
+            // Deterministic test clocks drive `still_listening` directly; drain
+            // progress while hops run so a full bounded channel never deadlocks
+            // and a clock advancing past `deadline` never cuts off another hop's
+            // `Done` report on a zero-duration `recv_timeout`.
+            receiver.recv().ok()
+        } else {
+            let remaining = deadline.saturating_duration_since(current_time());
+            receiver.recv_timeout(remaining).ok()
+        };
+        match next {
+            Some((
                 index,
                 HopProgress::Planned {
                     snapshot,
@@ -357,21 +361,26 @@ fn fan_out_with_clock_opt(
             )) => {
                 slots[index].planned = Some((snapshot, workspaces));
             }
-            Ok((index, HopProgress::Read { body, workspaces })) => {
+            Some((index, HopProgress::Read { body, workspaces })) => {
                 slots[index].delivered.push(body);
                 slots[index].read += workspaces;
                 slots[index].covered += workspaces;
             }
-            Ok((index, HopProgress::Refused { workspaces })) => {
+            Some((index, HopProgress::Refused { workspaces })) => {
                 slots[index].covered += workspaces;
             }
-            Ok((index, HopProgress::Done(outcome))) => {
+            Some((index, HopProgress::Done(outcome))) => {
                 if slots[index].done.is_none() {
                     pending -= 1;
                 }
                 slots[index].done = Some(outcome);
             }
-            Err(_) => break,
+            None => break,
+        }
+    }
+    if clock.is_some() {
+        for handle in handles {
+            let _ = handle.join();
         }
     }
     slots

@@ -85,7 +85,8 @@ impl FederatedMcpHost {
     }
 
     /// Override the clock used for attention fan-out deadlines in deterministic
-    /// boundary tests, waiting for hop threads to finish before draining.
+    /// boundary tests, draining hop progress until every hop finishes instead
+    /// of timing out on wall-clock time.
     #[cfg(feature = "test-support")]
     pub fn with_attention_fanout_clock_for_test(
         mut self,
