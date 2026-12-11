@@ -168,7 +168,7 @@ env_pass = []
 | `acts.orbit` | `single` | `single`, `quorum`, `all` | Council approval an `orbit` act needs |
 | `acts.script` | `single` | `single`, `quorum`, `all` | Council approval a `script` act needs |
 | `acts.free_form` | `all` | `single`, `quorum`, `all` | Council approval a `free_form` act needs |
-| `acts.council` | `[]` | Crew names defined in the global config | The council: one member per crew |
+| `acts.council` | `[]` | Crew names the host-global crew registry admits (see [The act council](#the-act-council)) | The council: one member per crew |
 | `acts.council_runs` | `sandbox` | `sandbox`, `host` | What a council-approved `free_form` act runs with |
 | `acts.council_ceiling.write_roots` | `[]` | Absolute paths with no `..` | Directories a council-approved `free_form` act may write in the script sandbox |
 | `acts.council_ceiling.network` | `none` | `none`, `https`, `any` | Network it may reach there |
@@ -193,7 +193,7 @@ The table says who may approve an act while the operator is away. With `machine_
 
 - `shadow` keeps every act yours. A council's ballots are only recorded beside your answer, so you can compare them before turning machine approval `on`.
 - `on` lets the council release an act at its kind's value.
-- `machine_approval` set to `shadow` or `on` with an empty `acts.council` fails the load, naming both keys. Each council entry must name a crew the global config defines, at the definition the global config gives it (a workspace overlay of that crew does not change it); a crew only a workspace file defines, an unknown crew or one listed twice also fails the load, naming `acts.council` and the crew. An entry may be `<crew>@<effort>`; seating resolves its effort against the crew's workspace settings before checking whether the crew is enabled. An unsupported-effort refusal names the qualified entry, the workspace model, and accepted efforts; a disabled-crew refusal names the base `[crews.<crew>]` table. A raiser on any effort of a crew sits out for every effort of it. Set `acts.council` before `acts.machine_approval`.
+- `machine_approval` set to `shadow` or `on` with an empty `acts.council` fails the load, naming both keys. Each council entry is admitted against the host-global crew registry, at the definition the global config gives it (a workspace overlay of that crew does not change it); a crew only a workspace file defines, an unknown crew or one listed twice also fails the load, naming `acts.council` and the crew. The registry is the global config's `[crews.<name>]` agent tables when it defines any. With no `[crews]` table, or one holding only [human crews](18-human-crews.md), it is the shipped [built-in crews](06-crews.md#the-crews-orbit-ships), so `acts.council = ["sol"]` admits the built-in `sol` with no `[crews.sol]` table in the global file. A global agent table replaces the built-ins, so a built-in name that table does not define is refused. An entry may be `<crew>@<effort>`; seating resolves its effort against the crew's workspace settings before checking whether the crew is enabled. An unsupported-effort refusal names the qualified entry, the workspace model, and accepted efforts; a disabled-crew refusal names the base `[crews.<crew>]` table. A raiser on any effort of a crew sits out for every effort of it. Set `acts.council` before `acts.machine_approval`.
 - `orbit decision show <id>` prints each act's `approval` line: who may approve it now and why. A host whose `[acts]` table cannot be read shows `operator`.
 - A council sits only while the `act-council` routine is enabled in the workspace that holds the request. See [The act council](#the-act-council).
 
@@ -216,7 +216,7 @@ orbit config set --global acts.machine_approval shadow
 orbit routine enable act-council
 ```
 
-Each council crew must also be dispatchable in the workspace that holds the request: enabled (`enabled = true`), and, on a provider with a CLI runtime, an executor that declares `inspection_args`. This holds whether or not the workspace is a Git checkout, because members read the source with native tools (a pinned checkout in a Git workspace). Only the shipped `codex` and `claude` executors declare `inspection_args`. A council refuses to seat when a listed crew is unknown or disabled, or when it cannot inspect and the raiser does not run on it. The request then stays yours, and the run's seat step reports the reason.
+Admission does not make a crew dispatchable, so a built-in crew admitted at load can still be refused at seating. Each council crew must also be dispatchable in the workspace that holds the request: enabled (`enabled = true`), and, on a provider with a CLI runtime, an executor that declares `inspection_args`. This holds whether or not the workspace is a Git checkout, because members read the source with native tools (a pinned checkout in a Git workspace). Only the shipped `codex` and `claude` executors declare `inspection_args`. A council refuses to seat when a listed crew is unknown or disabled, or when it cannot inspect and the raiser does not run on it. The request then stays yours, and the run's seat step reports the reason.
 
 | Step | What happens |
 |---|---|
