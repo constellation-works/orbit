@@ -187,7 +187,7 @@ pub(super) fn write(
             match unset_key_preserving_effective(core, &key, scope)? {
                 GuardedConfigUnset::Unset(outcome) => DashboardConfigWriteResult::Applied {
                     target: result_target,
-                    outcome: Box::new(outcome),
+                    outcome,
                 },
                 GuardedConfigUnset::Refused(refusal) => {
                     DashboardConfigWriteResult::Refused(refusal)

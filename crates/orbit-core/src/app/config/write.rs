@@ -116,6 +116,9 @@ pub struct ConfigWriteOutcome {
     pub path: PathBuf,
     /// The re-resolved rows for the keys this write touched.
     pub rows: Vec<JsonValue>,
+    /// Post-write diagnostic warnings (for example, `crews.<name>.env` sources
+    /// missing from the current shell or a managed service).
+    pub warnings: Vec<String>,
     /// Open or deduplicated `resident_authority` request when widening
     /// `resident.default_rights` from a non-operator caller changed nothing on disk.
     pub request: Option<Box<DecisionRequest>>,
@@ -137,7 +140,7 @@ pub struct ConfigUnsetRefusal {
 #[derive(Debug, Clone)]
 pub enum GuardedConfigUnset {
     /// The key was cleared without changing the effective value.
-    Unset(ConfigWriteOutcome),
+    Unset(Box<ConfigWriteOutcome>),
     /// The key was preserved because removal would change or cannot predict
     /// the effective value.
     Refused(ConfigUnsetRefusal),
@@ -559,7 +562,7 @@ pub fn unset_key_preserving_effective(
             if let Some(commit) = &commit {
                 sync_default_rights_holder_after_commit(core, commit);
             }
-            Ok(GuardedConfigUnset::Unset(write_outcome(
+            Ok(GuardedConfigUnset::Unset(Box::new(write_outcome(
                 runtime.host(),
                 scope,
                 store.path().to_path_buf(),
@@ -567,7 +570,7 @@ pub fn unset_key_preserving_effective(
                 &[key.to_string()],
                 None,
                 false,
-            )?))
+            )?)))
         }
         ConditionalWrite::Aborted(refusal) => Ok(GuardedConfigUnset::Refused(refusal)),
     }
@@ -818,10 +821,8 @@ fn write_outcome(
     request: Option<Box<DecisionRequest>>,
     deduplicated: bool,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
-    let effective = load_effective_config(
-        runtime.base().execution_env_policy().process_env(),
-        &config_roots(runtime.base()),
-    )?;
+    let env = runtime.base().env();
+    let effective = load_effective_config(env, &config_roots(runtime.base()))?;
     let values = effective.values();
     let rows = keys
         .iter()
@@ -843,12 +844,29 @@ fn write_outcome(
         }
         None => JsonValue::Null,
     };
+    let warnings = if request.is_none() {
+        let global_root = runtime.base().global_root();
+        keys.iter()
+            .filter_map(|key| effective.value_for(key).map(|value| (key, value)))
+            .flat_map(|(key, value)| {
+                orbit_runtime::host::service_environment::crew_env_config_write_warnings_for_root(
+                    &global_root,
+                    key,
+                    &value,
+                    env,
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     Ok(ConfigWriteOutcome {
         old_value,
         new_value,
         scope: scope.label(),
         path,
         rows,
+        warnings,
         request,
         deduplicated,
     })

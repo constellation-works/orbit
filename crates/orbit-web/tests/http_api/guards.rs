@@ -1573,3 +1573,146 @@ fn dotted_crews_are_editable_and_deletable_without_affecting_same_prefix_crews()
         },
     );
 }
+
+#[test]
+fn config_writes_return_crew_env_warnings_for_keys_and_crews_and_omit_when_clean() {
+    isolated(
+        "guards::config_writes_return_crew_env_warnings_for_keys_and_crews_and_omit_when_clean",
+        || {
+            const PRESENT_SOURCE: &str = "FIXTURE_HTTP_CREW_ENV_PRESENT";
+            const PRESENT_SECRET: &str = "fixture-http-secret-must-not-leak";
+            const MISSING_KEY_SOURCE: &str = "FIXTURE_HTTP_CREW_ENV_MISSING_KEY";
+            const MISSING_CREW_SOURCE: &str = "FIXTURE_HTTP_CREW_ENV_MISSING_CREW";
+
+            let fixture = Fixture::new();
+            let global_path = fixture.global.join("config.toml");
+            let base_global = std::fs::read_to_string(&global_path).unwrap();
+            std::fs::write(
+                &global_path,
+                format!(
+                    "{base_global}\n\
+                     [workflow]\ndefault_crew = \"sol-credits\"\n\
+                     [crews.sol-credits]\nprovider = \"codex\"\nmodel = \"gpt-5\"\n"
+                ),
+            )
+            .unwrap();
+            let server = fixture.server_with_envs(
+                true,
+                &[(PRESENT_SOURCE, std::ffi::OsStr::new(PRESENT_SECRET))],
+            );
+
+            // PUT /api/config/keys/crews.<name>.env with an unset source returns warnings.
+            let key_warned = super::support::json_ok(server.send(
+                "PUT",
+                "/api/config/keys/crews.sol-credits.env?workspace=ws_http_fixture",
+                json!({
+                    "scope": "global",
+                    "value": [format!("OPENAI_API_KEY={MISSING_KEY_SOURCE}")]
+                }),
+            ));
+            let warnings = key_warned["warnings"].as_array().unwrap();
+            assert!(!warnings.is_empty(), "{key_warned}");
+            assert!(
+                warnings.iter().any(|warning| {
+                    let text = warning.as_str().unwrap_or_default();
+                    text.contains("sol-credits")
+                        && text.contains(MISSING_KEY_SOURCE)
+                        && text.contains("shell")
+                }),
+                "{key_warned}"
+            );
+            assert!(!key_warned.to_string().contains(PRESENT_SECRET));
+
+            // PUT /api/config/keys/crews.<name>.env with a set source omits warnings.
+            let key_clean = super::support::json_ok(server.send(
+                "PUT",
+                "/api/config/keys/crews.sol-credits.env?workspace=ws_http_fixture",
+                json!({
+                    "scope": "global",
+                    "value": [format!("OPENAI_API_KEY={PRESENT_SOURCE}")]
+                }),
+            ));
+            assert!(key_clean.get("warnings").is_none(), "{key_clean}");
+            assert!(!key_clean.to_string().contains(PRESENT_SECRET));
+
+            // PUT /api/config/crews/<name> (multi-field write) returns warnings for unset env.
+            let crew_warned = super::support::json_ok(server.send(
+                "PUT",
+                "/api/config/crews/sol-credits?workspace=ws_http_fixture",
+                json!({
+                    "scope": "global",
+                    "fields": {
+                        "provider": "codex",
+                        "model": "gpt-5",
+                        "env": [format!("OPENAI_API_KEY={MISSING_CREW_SOURCE}")]
+                    }
+                }),
+            ));
+            let crew_warnings = crew_warned["warnings"].as_array().unwrap();
+            assert!(!crew_warnings.is_empty(), "{crew_warned}");
+            assert!(
+                crew_warnings.iter().any(|warning| {
+                    let text = warning.as_str().unwrap_or_default();
+                    text.contains("sol-credits")
+                        && text.contains(MISSING_CREW_SOURCE)
+                        && text.contains("shell")
+                }),
+                "{crew_warned}"
+            );
+
+            // PUT /api/config/crews/<name> (single-field write) omits warnings when set.
+            let crew_clean = super::support::json_ok(server.send(
+                "PUT",
+                "/api/config/crews/sol-credits?workspace=ws_http_fixture",
+                json!({
+                    "scope": "global",
+                    "fields": {
+                        "env": [format!("OPENAI_API_KEY={PRESENT_SOURCE}")]
+                    }
+                }),
+            ));
+            assert!(crew_clean.get("warnings").is_none(), "{crew_clean}");
+        },
+    );
+}
+
+#[test]
+fn config_write_default_rights_requested_includes_task_id() {
+    isolated(
+        "guards::config_write_default_rights_requested_includes_task_id",
+        || {
+            let fixture = Fixture::new();
+            std::fs::write(fixture.work.join("config.toml"), "# fixture\n").unwrap();
+            let server = fixture.server(true);
+            let url = "/api/config/keys/resident.default_rights?workspace=ws_http_fixture";
+            let first = super::support::json_ok(server.send(
+                "PUT",
+                url,
+                json!({"value": ["dispatch"], "scope": "workspace"}),
+            ));
+            assert_eq!(first["outcome"], "requested", "{first}");
+            assert_eq!(first["deduplicated"], false, "{first}");
+            assert!(first.get("warnings").is_none(), "{first}");
+            let request_id = first["request_id"].as_str().unwrap();
+            let task_id = first["task_id"].as_str().unwrap();
+            assert!(!request_id.is_empty(), "{first}");
+            assert!(!task_id.is_empty(), "{first}");
+
+            let fetched = super::support::json_ok(server.get(&format!(
+                "/api/decisions/{request_id}?task_id={task_id}&workspace=ws_http_fixture"
+            )));
+            assert_eq!(fetched["id"], request_id, "{fetched}");
+            assert_eq!(fetched["task_id"], task_id, "{fetched}");
+
+            let second = super::support::json_ok(server.send(
+                "PUT",
+                url,
+                json!({"value": ["dispatch"], "scope": "workspace"}),
+            ));
+            assert_eq!(second["outcome"], "requested", "{second}");
+            assert_eq!(second["request_id"], request_id, "{second}");
+            assert_eq!(second["task_id"], task_id, "{second}");
+            assert_eq!(second["deduplicated"], true, "{second}");
+        },
+    );
+}

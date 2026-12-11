@@ -263,12 +263,11 @@ pub fn key_catalog() -> &'static JsonValue {
 /// The layered value of one key before a write, so the audit record can name
 /// what the edit replaced.
 pub(super) fn effective_value(runtime: &Base, key: &str) -> Result<JsonValue, OrbitError> {
-    Ok(load_effective_config(
-        runtime.execution_env_policy().process_env(),
-        &config_roots(runtime),
-    )?
-    .value_for(key)
-    .unwrap_or(JsonValue::Null))
+    Ok(
+        load_effective_config(runtime.env(), &config_roots(runtime))?
+            .value_for(key)
+            .unwrap_or(JsonValue::Null),
+    )
 }
 
 fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {

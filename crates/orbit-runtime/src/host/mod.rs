@@ -11,6 +11,7 @@ pub mod forge;
 pub mod plugin;
 mod probes;
 pub mod resource;
+pub mod service_environment;
 pub mod signal;
 
 use orbit_store::ExecutorDefDirStamp;

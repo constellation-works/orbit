@@ -45,7 +45,7 @@ impl ConfigSubcommand {
         match self {
             ConfigSubcommand::Show(args) => args.execute(core),
             ConfigSubcommand::Get(args) => args.execute(core),
-            ConfigSubcommand::Set(args) => args.execute_with_env(core, env),
+            ConfigSubcommand::Set(args) => args.execute(core),
             ConfigSubcommand::Keys(args) => args.execute(core),
             ConfigSubcommand::Path(args) => args.execute(core),
             ConfigSubcommand::BrowserKit(command) => command.execute_without_runtime(env),

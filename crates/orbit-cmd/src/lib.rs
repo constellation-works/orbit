@@ -39,7 +39,6 @@ pub mod log_format;
 pub mod mcp_client;
 mod migrate;
 mod registry;
-pub mod service_environment;
 mod task;
 #[cfg(feature = "test-support")]
 pub mod test_support;
