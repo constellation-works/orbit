@@ -530,6 +530,7 @@
         "executor/automation/ci/tests/pending.rs::multi_job_run_keeps_only_reproduced_job_current_and_holds_unrelated_job",
         "executor/automation/ci/tests/pending.rs::multi_job_run_with_two_independently_reproduced_jobs_records_each_shared_cause",
         "executor/automation/ci/tests/pending.rs::newest_completed_descendant_failure_is_current_and_older_red_runs_stay_superseded",
+        "executor/automation/ci/tests/pending.rs::partially_reproduced_cancelled_run_separates_concurrency_cancellation_from_pending",
         "executor/automation/ci/tests/pending.rs::red_run_is_held_while_a_descendant_push_run_of_its_workflow_is_in_flight",
         "executor/automation/ci/tests/pending.rs::red_run_stays_current_when_the_in_flight_run_is_not_a_proven_descendant",
         "executor/automation/ci/tests/pending.rs::red_run_that_failed_a_different_step_stays_held_without_reading_logs",
