@@ -456,7 +456,7 @@ A final-recovery escalation can update the explanation while the task remains bl
 
 The dashboard shows this explanation near the status in both the dock and full page. It includes the recorded time, next step and a link to the escalation comment or run. When no reason or time was recorded, it says so explicitly. Long reasons are summarized in the callout. Open the evidence for the full text.
 
-The same task page shows a read-only Why stuck card for a blocked task and for a task whose latest delivery run is held. The card lists:
+The same task page shows a Why stuck card for a blocked task and for a task whose latest delivery run is held. The card lists:
 
 - the escalation note;
 - the landing-review verdict with its finding count;
@@ -464,4 +464,6 @@ The same task page shows a read-only Why stuck card for a blocked task and for a
 - whether the pull request is mergeable or conflicting; and
 - each required check by name and state.
 
-A fact that cannot be read says unavailable instead of leaving the row out. That includes a pull request with no open request or a forge that cannot answer. The card adds no action.
+A task that a run blocked also lists its Next steps, each with its command: `requeue`, and `resume` when that run can be resumed. A step whose call is an Orbit write has a Run button, which only the operator can press. Run opens the call's card with a field for each input the step needs; its Run button makes the call once, as the operator. Nothing runs until that dialog's Run is pressed, and a call that changed since its card was read runs nothing. A step that only reads, or names no Orbit call, stays as text. A held delivery that is not blocked shows no Next steps.
+
+A fact that cannot be read says unavailable instead of leaving the row out. That includes a pull request with no open request or a forge that cannot answer.
