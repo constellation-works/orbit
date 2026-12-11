@@ -48,15 +48,15 @@ impl Fixture {
         }
     }
 
-    fn intent_on(&self, updated_at: DateTime<Utc>) {
-        self.intent(DrainIntentState::On, updated_at);
+    fn intent_on(&self, updated_at: DateTime<Utc>) -> DrainIntentRecord {
+        self.intent(DrainIntentState::On, updated_at)
     }
 
-    fn intent_paused(&self, updated_at: DateTime<Utc>) {
-        self.intent(DrainIntentState::Paused, updated_at);
+    fn intent_paused(&self, updated_at: DateTime<Utc>) -> DrainIntentRecord {
+        self.intent(DrainIntentState::Paused, updated_at)
     }
 
-    fn intent(&self, intent: DrainIntentState, updated_at: DateTime<Utc>) {
+    fn intent(&self, intent: DrainIntentState, updated_at: DateTime<Utc>) -> DrainIntentRecord {
         self.jobs
             .record_drain_intent(&DrainIntentRecord {
                 intent,
@@ -66,7 +66,7 @@ impl Fixture {
                 updated_at,
                 last_started_at: None,
             })
-            .unwrap();
+            .unwrap()
     }
 
     /// A keeper drain that ended `failed` at `finished_at`.
@@ -256,6 +256,140 @@ fn failures_spread_over_more_than_an_hour_do_not_trip_the_breaker() {
     assert!(fixture.breaker_items().is_empty());
 }
 
+fn stop_returns_persisted_last_started_at_cutoff() {
+    let fixture = Fixture::new();
+    let now = Utc::now();
+    fixture.intent_on(now - Duration::hours(8));
+    for minutes_ago in [200, 189, 178] {
+        fixture.failed_keeper_drain(now - Duration::minutes(minutes_ago));
+    }
+    assert_eq!(fixture.breaker_items().len(), 1);
+
+    let hand_start = fixture.intent_on(Utc::now() + Duration::seconds(1));
+    assert!(hand_start.last_started_at.is_some());
+
+    let stopped = orbit_core::app::run::stop_workspace_auto_admissions(
+        &fixture.runtime,
+        orbit_core::app::run::DrainAdmissionsStopRequest {
+            actor: "cli",
+            source: "cli",
+            reason: Some("pause for check"),
+            claim_token: None,
+            force: false,
+        },
+    )
+    .unwrap();
+    let stored = orbit_core::app::run::workspace_drain_intent(fixture.runtime.stored()).unwrap();
+    assert_eq!(stopped.drain_intent.current, stored);
+    let current = stopped.drain_intent.current.as_ref().unwrap();
+    assert_eq!(current.intent, DrainIntentState::Paused);
+    assert_eq!(current.last_started_at, hand_start.last_started_at);
+    assert!(fixture.breaker_items().is_empty());
+}
+
+fn record_drain_intent_honors_explicit_last_started_at_on_insert_and_update() {
+    let base = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+    let t1 = base + Duration::seconds(10);
+    let t2 = base + Duration::seconds(20);
+    let t3 = base + Duration::seconds(30);
+    let t4 = base + Duration::seconds(40);
+    let t5 = base + Duration::seconds(50);
+    let t6 = base + Duration::seconds(60);
+    let t7 = base + Duration::seconds(70);
+
+    // Fresh store: Paused insert with explicit last_started_at stores it.
+    let fixture = Fixture::new();
+    let inserted_paused = fixture
+        .jobs
+        .record_drain_intent(&DrainIntentRecord {
+            intent: DrainIntentState::Paused,
+            actor: "tester".into(),
+            source: "cli".into(),
+            reason: Some("seed paused".into()),
+            updated_at: t2,
+            last_started_at: Some(t1),
+        })
+        .unwrap();
+    assert_eq!(inserted_paused.last_started_at, Some(t1));
+    assert_eq!(fixture.jobs.drain_intent().unwrap(), Some(inserted_paused));
+
+    // Conflict update: Paused with None atomically retains existing last_started_at.
+    let retained = fixture
+        .jobs
+        .record_drain_intent(&DrainIntentRecord {
+            intent: DrainIntentState::Paused,
+            actor: "tester".into(),
+            source: "cli".into(),
+            reason: Some("pause again".into()),
+            updated_at: t3,
+            last_started_at: None,
+        })
+        .unwrap();
+    assert_eq!(retained.last_started_at, Some(t1));
+    assert_eq!(fixture.jobs.drain_intent().unwrap(), Some(retained));
+
+    // Conflict update: Paused with explicit Some(t4) replaces last_started_at.
+    let updated_paused = fixture
+        .jobs
+        .record_drain_intent(&DrainIntentRecord {
+            intent: DrainIntentState::Paused,
+            actor: "tester".into(),
+            source: "cli".into(),
+            reason: None,
+            updated_at: t5,
+            last_started_at: Some(t4),
+        })
+        .unwrap();
+    assert_eq!(updated_paused.last_started_at, Some(t4));
+    assert_eq!(fixture.jobs.drain_intent().unwrap(), Some(updated_paused));
+
+    // Conflict update: On with explicit last_started_at != updated_at keeps explicit cutoff.
+    let updated_on = fixture
+        .jobs
+        .record_drain_intent(&DrainIntentRecord {
+            intent: DrainIntentState::On,
+            actor: "tester".into(),
+            source: "cli".into(),
+            reason: None,
+            updated_at: t7,
+            last_started_at: Some(t6),
+        })
+        .unwrap();
+    assert_eq!(updated_on.last_started_at, Some(t6));
+    assert_eq!(fixture.jobs.drain_intent().unwrap(), Some(updated_on));
+
+    // Conflict update: On with None defaults last_started_at to updated_at.
+    let defaulted_on = fixture
+        .jobs
+        .record_drain_intent(&DrainIntentRecord {
+            intent: DrainIntentState::On,
+            actor: "tester".into(),
+            source: "cli".into(),
+            reason: None,
+            updated_at: t7,
+            last_started_at: None,
+        })
+        .unwrap();
+    assert_eq!(defaulted_on.last_started_at, Some(t7));
+    assert_eq!(fixture.jobs.drain_intent().unwrap(), Some(defaulted_on));
+
+    // Fresh store: On insert with explicit last_started_at != updated_at keeps explicit cutoff.
+    let fresh = Fixture::new();
+    let inserted_on = fresh
+        .jobs
+        .record_drain_intent(&DrainIntentRecord {
+            intent: DrainIntentState::On,
+            actor: "tester".into(),
+            source: "cli".into(),
+            reason: None,
+            updated_at: t7,
+            last_started_at: Some(t6),
+        })
+        .unwrap();
+    assert_eq!(inserted_on.last_started_at, Some(t6));
+    assert_eq!(fresh.jobs.drain_intent().unwrap(), Some(inserted_on));
+}
+
 crate::scenario_table!(
     standing_drain_keeper,
     three_failures_in_an_hour_stay_open_after_the_hour_passes,
@@ -263,4 +397,6 @@ crate::scenario_table!(
     a_pause_after_a_hand_start_does_not_reopen_the_closed_breaker,
     post_start_failures_still_trip_the_breaker,
     failures_spread_over_more_than_an_hour_do_not_trip_the_breaker,
+    stop_returns_persisted_last_started_at_cutoff,
+    record_drain_intent_honors_explicit_last_started_at_on_insert_and_update,
 );

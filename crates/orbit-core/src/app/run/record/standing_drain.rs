@@ -120,7 +120,7 @@ pub(crate) fn record_hand_drain_intent(
         last_started_at: (intent == DrainIntentState::On).then_some(now),
     };
     match rt.stores().jobs().record_drain_intent(&record) {
-        Ok(()) => Some(record),
+        Ok(persisted) => Some(persisted),
         Err(error) => {
             tracing::warn!(
                 intent = intent.as_str(),
