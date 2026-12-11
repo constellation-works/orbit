@@ -604,8 +604,11 @@ fn unproven_owed_checks(owed: &[String], blockers: &PullRequestBlockers) -> Vec<
 }
 
 /// Every required check passed on the head about to merge: at least one
-/// passed, and none failed, is pending or went unreported. `None` otherwise,
-/// so a criterion owed to the required checks keeps holding.
+/// passed, and none failed, is pending, went unreported or is inconclusive. A
+/// skipped or neutral check is inconclusive, so it withholds this evidence
+/// even when the merge itself succeeds. `None` otherwise, so a criterion owed
+/// to the required checks keeps holding. Other completion routes apply their
+/// own documented rules.
 fn required_checks_evidence(
     number: u64,
     blockers: &PullRequestBlockers,
