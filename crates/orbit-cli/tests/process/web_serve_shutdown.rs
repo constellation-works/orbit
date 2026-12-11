@@ -1403,6 +1403,20 @@ fn make_fifo(path: &std::path::Path) {
 #[cfg(target_os = "linux")]
 fn assert_pid_gone(pid: libc::pid_t, context: &str) {
     assert!(pid > 1, "{context}: pid {pid} is not a fixture child");
+    // A descendant SIGKILLed by the outer guard is reaped by its nearest live
+    // ancestor, which can be outside this fixture (init or a host subreaper).
+    // Until that reap lands, signal 0 still succeeds on the zombie, so poll for
+    // ESRCH within a bound instead of sampling once. The assertions below still
+    // require ESRCH and an absent unreaped child.
+    let poll_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        // SAFETY: signal 0 only probes this fixture's recorded pid.
+        let probe_rc = unsafe { libc::kill(pid, 0) };
+        if probe_rc == -1 || Instant::now() >= poll_deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     // SAFETY: signal 0 only probes this fixture's recorded pid.
     let kill_rc = unsafe { libc::kill(pid, 0) };
     let kill_err = std::io::Error::last_os_error().raw_os_error();
