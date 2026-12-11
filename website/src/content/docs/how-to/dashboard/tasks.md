@@ -98,7 +98,11 @@ On the owner of a [distributed drain](/how-to/distributed-drain/), a task with a
 
 ### Diagnose and recover blocked work
 
-A blocked task, or a delivery held by the pipeline, opens with a read-only **Why stuck** card. It shows the recorded **Escalation** note, **Root cause**, **Landing review** verdict, PR **Mergeable** state (`mergeable` or `conflicting`), and **Required checks** (`passed`, `failed`, or `pending`).
+A blocked task, or a delivery held by the pipeline, opens with a **Why stuck** card. It shows the recorded **Escalation** note, **Root cause**, **Landing review** verdict, PR **Mergeable** state (`mergeable` or `conflicting`), and **Required checks** (`passed`, `failed`, or `pending`).
+
+A task that a run blocked also lists **Next steps**: `requeue`, and `resume` when that run can be resumed, each with its command. A step whose call is an Orbit write has a **Run** button. Steps that only read, or that name no Orbit call, stay as text.
+
+**Run** is operator-only. Pressing it opens the call's card: the tool, its input, and a field for each input the step still needs, such as the `reason` a discard-and-requeue asks for. **Run** in that dialog stays disabled until those fields are filled, and makes the call once, as the operator. Orbit derives the step again when you confirm, so a call that changed since its card was read runs nothing and refuses. The step then shows `Applied: <tool>` on success, or the refusal's code and message, until you dismiss it or 20 seconds pass.
 
 `unavailable` means the dashboard could not read that fact; `none` means the run recorded it as absent. Open the detail's **Runs** tab to inspect the failed step behind a block.
 
@@ -177,6 +181,6 @@ Open revision-bound decisions on `proposed` or `review` tasks appear as their ow
 
 ### If a task action is refused
 
-- Recovery and pilot-admission actions need operator capability. Without it, the server refuses with `403` and `code: authorization_denied`. See [Authorization](/how-to/dashboard/access/#authorization).
+- Recovery, next-step **Run**, and pilot-admission actions need operator capability. Without it, the server refuses with `403` and `code: authorization_denied`. See [Authorization](/how-to/dashboard/access/#authorization).
 - The same actions are disabled, with the reason on hover, in **All workspaces** unless the row names its owner, and on a host showing `Read-only on <host>:`. Select the task's workspace or host, then try again.
 - A refused action changes nothing. Its code and message show on the task.
