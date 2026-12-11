@@ -172,7 +172,14 @@ When the browser opens without enrolment, enrol it from an interactive SSH sessi
 ssh <ssh-host> "orbit web open --no-open --port <remote-port>"
 ```
 
-Open `http://localhost:<local-port>` with the ticket fragment from that output appended (everything after the `#`); the ticket works once, within five minutes. `<remote-port>` is `connect`'s `--remote-port` (default `7878`) and `<local-port>` is the port its `Dashboard tunnel ready` line names.
+Combine the local URL printed by `connect` with the ticket fragment printed by
+`orbit web open`: `http://localhost:<local-port>/#press-ticket=<ticket>`. `connect`
+prints the local URL after `Dashboard tunnel ready:` when it starts the remote
+server, or after `Attached to already-running remote dashboard:` when it joins
+an existing one. Keep the `#press-ticket=` delimiter when copying the ticket;
+it works once, within five minutes. `<remote-port>` is `connect`'s
+`--remote-port` (default `7878`), and `<local-port>` is the port in either
+printed URL.
 
 Enrol any other browser from the machine that runs the server:
 
