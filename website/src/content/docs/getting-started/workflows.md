@@ -91,8 +91,12 @@ let a run merge and close the task itself, authorize completion:
 A `pr` run then merges its pull request through GitHub as soon as branch
 protection allows, never with an administrative bypass. The task moves to
 `done` only after the merge is verified. A `local` run reaches `done` after it
-has committed, merged, and pushed. A closed or blocked pull request, or a
-failed merge or push, fails the run and leaves the task in `review`.
+has committed, merged, and pushed. A matching
+[`completion.hold`](/reference/config/) rule still leaves the task in
+`review`: a pull request stays open, a local candidate stays unmerged and
+unpushed, and a no-diff delivery completes nothing. A closed or blocked pull
+request, or a failed merge or push, fails the run and leaves the task in
+`review`.
 
 Completion belongs to one run:
 
