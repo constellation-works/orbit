@@ -1730,8 +1730,9 @@ reads pilot warning holds only.
   nor an in-progress workflow is refused immediately.
 - **A deterministic recheck.** The backstop tick settles, with no agent, a blocked task whose pull
   request merged outside Orbit (it follows the merge to `done`), whose failing required check is
-  green on the base again, or whose infrastructure block cleared, and appends a
-  `blocked_task_rechecked` history entry naming the kind and why.
+  green on the base again, or whose infrastructure block cleared. It also archives a blocked
+  delivery-automation attempt superseded by a scheduled or minted retry, or by a settled coverage
+  receipt. Each recheck appends a `blocked_task_rechecked` history entry naming the kind and why.
 - **A decision card for what remains.** Final recovery `escalate`s with the diagnosis and the one
   human action, or `decide`s: a short summary, two or three options with consequences, and a
   recommendation. An option carries an optional field rewrite and an optional action (`requeue`,
