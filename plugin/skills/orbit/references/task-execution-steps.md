@@ -38,11 +38,16 @@ Unknown fields are rejected with suggestions, except declared wire aliases
 and the `orbit.drain.*` tools still warn and report ignored fields in result
 `warnings` and stderr.
 
-`orbit.decision` action `answer` is registered `Inactive` and preempted with
-`PolicyDenied` before unknown-field checks run, so its `Warn` never surfaces. `orbit.run` takes `id` (`task_id` on `list`),
-GitHub run tools take `run`, and task authoring takes `type` (`feature`, `bug`,
-`refactor`, or `chore`). Search statuses require the corpus prefix
-(`task:rejected`, `friction:resolved`), even with `kind` set.
+The `orbit.decision` family accepts only `list`, `show`, and `raise`; unknown
+family actions are rejected as `InvalidInput` before operation dispatch. The
+separate dotted operation `orbit.decision.answer` is inactive on the ordinary
+agent registry route, but a live resident can call it through its brokered
+resident grant.
+
+`orbit.run` takes `id` (`task_id` on `list`); GitHub run tools
+take `run`, and task authoring takes `type` (`feature`, `bug`, `refactor`, or
+`chore`). Search statuses require the corpus prefix (`task:rejected`,
+`friction:resolved`), even with `kind` set.
 
 To attach evidence, write a local file under `.orbit/tmp/` and use:
 
