@@ -56,10 +56,6 @@ impl OwnerRoute {
         self.coordinator.clone()
     }
 
-    pub(crate) fn set_coordinator(&mut self, coordinator: Arc<dyn OwnerCoordinator>) {
-        self.coordinator = Some(coordinator);
-    }
-
     /// Bind `session` to this route's invocation, refusing one that already
     /// carries another.
     pub(crate) fn bind_session(&self, session: &mut ToolSessionContext) -> Result<(), OrbitError> {
@@ -187,6 +183,10 @@ impl OwnerRoute {
             }
         };
         decode_owner_read(value)
+    }
+
+    pub(crate) fn set_coordinator(&mut self, coordinator: Arc<dyn OwnerCoordinator>) {
+        self.coordinator = Some(coordinator);
     }
 }
 

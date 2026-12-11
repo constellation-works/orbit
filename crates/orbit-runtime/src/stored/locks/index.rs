@@ -107,6 +107,66 @@ impl TaskLockIndex {
         }
     }
 
+    pub(crate) fn get(&self, task_id: &str) -> Option<&TaskEnvelopeV2> {
+        self.tasks.get(task_id)
+    }
+
+    pub(crate) fn tasks(&self) -> impl Iterator<Item = &TaskEnvelopeV2> {
+        self.tasks.values()
+    }
+
+    /// [`lock_context_files_for_task`] over indexed envelopes.
+    pub(crate) fn lock_context_files(
+        &self,
+        task: &TaskEnvelopeV2,
+        workspace_root: &Path,
+    ) -> Vec<String> {
+        self.declared_lock_surface(task, workspace_root).retained
+    }
+
+    /// Whether `task_id` has declared any `context_files` entries at all.
+    ///
+    /// A selector for a file the task has not created yet is a declaration
+    /// like any other and reaches [`Self::lock_context_files`] intact, so this
+    /// answers the narrower question a task-scope reservation refuses on:
+    /// nothing declared at all. A root inherits nothing from its children, so
+    /// an empty root declares no surface [ORB-12491].
+    pub(crate) fn declares_context_surface(&self, task_id: &str) -> bool {
+        self.tasks
+            .get(task_id)
+            .is_some_and(|task| !task.context_files.is_empty())
+    }
+
+    /// Whether `task_id` is one of the workspace's inherited-only `epic` roots:
+    /// tagged, declaring nothing of its own, with descendants that do declare
+    /// context ([`inherited_only_epic_roots`]).
+    pub(crate) fn is_inherited_only_epic_root(&self, task_id: &str) -> bool {
+        self.inherited_only_epic_root_ids.contains(task_id)
+    }
+
+    /// The canonical lock surface for `task`, less what
+    /// `workflow.unlocked_context_paths` leaves unlocked, plus the
+    /// declarations that could not be canonicalized at all.
+    ///
+    /// Invalid entries are the only ones a lock surface loses, and they are
+    /// reported rather than dropped in silence: a task whose every declaration
+    /// is unusable would otherwise read as a claim protecting no files.
+    fn declared_lock_surface(
+        &self,
+        task: &TaskEnvelopeV2,
+        workspace_root: &Path,
+    ) -> DeclaredContextFiles {
+        let mut declared = declared_context_files(&task.context_files, workspace_root);
+        declared.retained = canonical_lock_surface(declared.retained, &self.unlocked);
+        declared.invalid = declared
+            .invalid
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        declared
+    }
+
     /// The index without `task_ids` as holders, for tasks that hold their
     /// context by status alone and have taken no file of it. A task named
     /// here that a caller still requests stays readable.
@@ -119,14 +179,6 @@ impl TaskLockIndex {
             !task_ids.contains(task_id) || requested_task_ids.contains(task_id)
         });
         self
-    }
-
-    pub(crate) fn get(&self, task_id: &str) -> Option<&TaskEnvelopeV2> {
-        self.tasks.get(task_id)
-    }
-
-    pub(crate) fn tasks(&self) -> impl Iterator<Item = &TaskEnvelopeV2> {
-        self.tasks.values()
     }
 
     pub(super) fn into_active_lock_surfaces(
@@ -159,58 +211,6 @@ impl TaskLockIndex {
                 self.tasks.remove(&task_id).map(|task| (task, files))
             })
             .collect()
-    }
-
-    /// [`lock_context_files_for_task`] over indexed envelopes.
-    pub(crate) fn lock_context_files(
-        &self,
-        task: &TaskEnvelopeV2,
-        workspace_root: &Path,
-    ) -> Vec<String> {
-        self.declared_lock_surface(task, workspace_root).retained
-    }
-
-    /// The canonical lock surface for `task`, less what
-    /// `workflow.unlocked_context_paths` leaves unlocked, plus the
-    /// declarations that could not be canonicalized at all.
-    ///
-    /// Invalid entries are the only ones a lock surface loses, and they are
-    /// reported rather than dropped in silence: a task whose every declaration
-    /// is unusable would otherwise read as a claim protecting no files.
-    fn declared_lock_surface(
-        &self,
-        task: &TaskEnvelopeV2,
-        workspace_root: &Path,
-    ) -> DeclaredContextFiles {
-        let mut declared = declared_context_files(&task.context_files, workspace_root);
-        declared.retained = canonical_lock_surface(declared.retained, &self.unlocked);
-        declared.invalid = declared
-            .invalid
-            .into_iter()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        declared
-    }
-
-    /// Whether `task_id` has declared any `context_files` entries at all.
-    ///
-    /// A selector for a file the task has not created yet is a declaration
-    /// like any other and reaches [`Self::lock_context_files`] intact, so this
-    /// answers the narrower question a task-scope reservation refuses on:
-    /// nothing declared at all. A root inherits nothing from its children, so
-    /// an empty root declares no surface [ORB-12491].
-    pub(crate) fn declares_context_surface(&self, task_id: &str) -> bool {
-        self.tasks
-            .get(task_id)
-            .is_some_and(|task| !task.context_files.is_empty())
-    }
-
-    /// Whether `task_id` is one of the workspace's inherited-only `epic` roots:
-    /// tagged, declaring nothing of its own, with descendants that do declare
-    /// context ([`inherited_only_epic_roots`]).
-    pub(crate) fn is_inherited_only_epic_root(&self, task_id: &str) -> bool {
-        self.inherited_only_epic_root_ids.contains(task_id)
     }
 }
 

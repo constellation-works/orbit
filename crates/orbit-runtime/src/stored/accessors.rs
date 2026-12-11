@@ -10,16 +10,16 @@ use crate::RuntimeKernel;
 use crate::stored::Stored;
 
 impl RuntimeKernel {
-    pub fn stores(&self) -> &OrbitStores {
-        self.stored().stores()
-    }
-
     /// Attach the workspace catalog that resolves federated search scope. Like
     /// the replica owner, it is supplied by the registry-owning layer and
     /// never constructed by Core.
     pub fn with_workspace_catalog(mut self, catalog: Arc<dyn catalog::WorkspaceCatalog>) -> Self {
         self.stored_mut().workspace_catalog = Some(catalog);
         self
+    }
+
+    pub fn stores(&self) -> &OrbitStores {
+        self.stored().stores()
     }
 
     pub fn workspace_catalog(&self) -> Option<&Arc<dyn catalog::WorkspaceCatalog>> {

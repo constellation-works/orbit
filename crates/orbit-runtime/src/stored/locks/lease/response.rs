@@ -53,22 +53,6 @@ impl ResponseBudget {
         })
     }
 
-    /// Whether `item` still fits; once one does not, nothing more does, so
-    /// every list stays a prefix.
-    pub(super) fn admit(&mut self, item: &impl Serialize) -> bool {
-        let Some(remaining) = self.remaining.as_mut() else {
-            return true;
-        };
-        // One more byte for the separating comma.
-        let size = serialized_len(item) + 1;
-        if self.truncated || size > *remaining {
-            self.truncated = true;
-            return false;
-        }
-        *remaining -= size;
-        true
-    }
-
     /// The bytes left for the store to fill `conflicts` and `queued_ahead`
     /// with; `None` when unbounded.
     pub(super) fn holder_list_bytes(&self) -> Option<usize> {
@@ -85,6 +69,22 @@ impl ResponseBudget {
             held_by_id: String::new(),
         }) + 1;
         self.holder_list_bytes().map(|bytes| bytes / smallest + 1)
+    }
+
+    /// Whether `item` still fits; once one does not, nothing more does, so
+    /// every list stays a prefix.
+    pub(super) fn admit(&mut self, item: &impl Serialize) -> bool {
+        let Some(remaining) = self.remaining.as_mut() else {
+            return true;
+        };
+        // One more byte for the separating comma.
+        let size = serialized_len(item) + 1;
+        if self.truncated || size > *remaining {
+            self.truncated = true;
+            return false;
+        }
+        *remaining -= size;
+        true
     }
 
     pub(super) fn take<T: Serialize>(&mut self, items: Vec<T>) -> Vec<T> {

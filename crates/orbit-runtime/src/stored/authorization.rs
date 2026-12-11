@@ -171,17 +171,6 @@ impl RuntimeKernel {
         }
     }
 
-    fn decide(
-        &self,
-        operation: &'static GovernedOperation,
-        session_context: &ToolSessionContext,
-    ) -> Result<(), OrbitError> {
-        self.decide_with_envelope(
-            operation,
-            CallerEnvelope::from_process_env(self.env(), session_context),
-        )
-    }
-
     pub(crate) fn decide_with_envelope(
         &self,
         operation: &'static GovernedOperation,
@@ -305,5 +294,16 @@ impl RuntimeKernel {
                 "failed to persist authorization audit event: {error}"
             );
         }
+    }
+
+    fn decide(
+        &self,
+        operation: &'static GovernedOperation,
+        session_context: &ToolSessionContext,
+    ) -> Result<(), OrbitError> {
+        self.decide_with_envelope(
+            operation,
+            CallerEnvelope::from_process_env(self.env(), session_context),
+        )
     }
 }

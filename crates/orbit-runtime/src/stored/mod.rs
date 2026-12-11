@@ -114,10 +114,6 @@ impl Stored {
             .clone()
     }
 
-    pub(crate) fn base_mut(&mut self) -> &mut Base {
-        &mut self.base
-    }
-
     /// The opened stores.
     pub fn stores(&self) -> &OrbitStores {
         &self.stores
@@ -131,6 +127,10 @@ impl Stored {
     /// The route to the drain owner, when this process is a claimed worker.
     pub(crate) fn owner_route(&self) -> Option<&OwnerRoute> {
         self.task_route.owner()
+    }
+
+    pub(crate) fn base_mut(&mut self) -> &mut Base {
+        &mut self.base
     }
 
     /// Replace the role a kernel builder re-resolved, and choose the task
