@@ -37,6 +37,8 @@ const REVIEW_REQUIRED_KEYS: &[&str] = &[
     "verdict",
 ];
 
+type Projection = Option<(Vec<String>, bool)>;
+
 pub(crate) fn is_guarded(input: &Value) -> bool {
     GUARDED_SELECTOR_KEYS
         .iter()
@@ -311,11 +313,7 @@ fn guarded_required_field(
     ))
 }
 
-pub(super) fn write(
-    ctx: &ToolContext,
-    mut input: Value,
-    create: bool,
-) -> Result<Value, OrbitError> {
+fn prepare(mut input: Value, create: bool) -> Result<(Value, Projection), OrbitError> {
     if !create && let Some(object) = input.as_object_mut() {
         orbit_common::governance::task::normalize_task_id_alias(object)?;
     }
@@ -402,6 +400,15 @@ pub(super) fn write(
     if let Some(model) = input.get("model") {
         request["model"] = model.clone();
     }
+    Ok((request, projection))
+}
+
+pub(super) fn validate(input: &Value, create: bool) -> Result<(), OrbitError> {
+    prepare(input.clone(), create).map(|_| ())
+}
+
+pub(super) fn write(ctx: &ToolContext, input: Value, create: bool) -> Result<Value, OrbitError> {
+    let (request, projection) = prepare(input, create)?;
     let result = crate::builtin::orbit::execute_host_action(
         ctx,
         request,

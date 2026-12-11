@@ -75,6 +75,11 @@ pub(super) trait GuardedModes: OperationVerb {
         Ok(())
     }
 
+    /// Validate input rules that do not depend on a session or perform a write.
+    fn validate_tool_input(self, _input: &Value) -> Result<(), OrbitError> {
+        Ok(())
+    }
+
     /// One sentence saying what a call of this verb with `input` would do,
     /// for a person deciding whether to approve it. Computing it writes
     /// nothing. `None` for a verb or an input with no preview.
@@ -145,6 +150,26 @@ where
     }
 
     fn check_input(&self, input: &Value) -> Result<Vec<String>, OrbitError> {
+        if let Some(fields) = input.as_object() {
+            for param in self
+                .0
+                .params()
+                .filter(|param| param.mcp_description.is_none())
+            {
+                if fields.contains_key(param.name)
+                    || param
+                        .aliases
+                        .iter()
+                        .any(|alias| fields.contains_key(*alias))
+                {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "unknown field '{}'",
+                        param.name
+                    )));
+                }
+            }
+        }
+        self.0.verb.validate_tool_input(input)?;
         let mut input = input.clone();
         self.0.verb.normalize_input(&mut input);
         let input = self.0.parse_input(input)?;
