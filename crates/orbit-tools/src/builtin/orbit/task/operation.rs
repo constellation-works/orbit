@@ -311,6 +311,36 @@ impl GuardedModes for TaskVerb {
         }
     }
 
+    fn validate_tool_input(self, input: &Value) -> Result<(), OrbitError> {
+        if !input.is_object() {
+            return Err(OrbitError::InvalidInput(
+                "task tool arguments must be an object".into(),
+            ));
+        }
+        if matches!(self, TaskVerb::Add | TaskVerb::Update) && guarded::is_guarded(input) {
+            if matches!(self, TaskVerb::Update) && input.get("repilot") == Some(&Value::Bool(true))
+            {
+                return Err(OrbitError::InvalidInput(
+                    "repilot cannot accompany a guarded update".into(),
+                ));
+            }
+            return guarded::validate(input, matches!(self, TaskVerb::Add));
+        }
+        if matches!(self, TaskVerb::Update) && input.get("crew") == Some(&Value::Null) {
+            return Err(OrbitError::InvalidInput(
+                concat!(
+                    "`crew` must be a string; omit it to keep the current crew ",
+                    "or use an empty string to redraw"
+                )
+                .into(),
+            ));
+        }
+        if matches!(self, TaskVerb::Add) {
+            validate_add_input(input)?;
+        }
+        Ok(())
+    }
+
     fn shape_input(self, ctx: &ToolContext, input: &mut Value) -> Result<(), OrbitError> {
         match self {
             TaskVerb::ArtifactPut => {
@@ -328,24 +358,11 @@ impl GuardedModes for TaskVerb {
                 Ok(())
             }
             TaskVerb::Add => {
-                // The operator command leaves its text to the domain's own
-                // checks, and its description defaults to empty; MCP callers
-                // must title and describe the task.
                 if input.get(TASK_CLI_OPTIONS_PARAM).is_none() {
-                    required_string(input, &["title"], "title")?;
-                    required_string(input, &["description"], "description")?;
+                    validate_add_input(input)?;
+                } else {
+                    required_string(input, &["complexity"], "complexity")?;
                 }
-                if input.get("complexity").is_none() {
-                    let values = TASK_COMPLEXITY_VALUES
-                        .iter()
-                        .map(|value| value.name)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    return Err(OrbitError::InvalidInput(format!(
-                        "missing `complexity` (required for ordinary creation; expected one of {values})"
-                    )));
-                }
-                required_string(input, &["complexity"], "complexity")?;
                 resolve_workspace_argument(ctx, input, "orbit.task.add")?;
                 apply_session_orchestrator_default(ctx, input);
                 Ok(())
@@ -428,12 +445,28 @@ impl GuardedModes for TaskVerb {
     }
 }
 
+fn validate_add_input(input: &Value) -> Result<(), OrbitError> {
+    required_string(input, &["title"], "title")?;
+    required_string(input, &["description"], "description")?;
+    if input.get("complexity").is_none() {
+        let values = TASK_COMPLEXITY_VALUES
+            .iter()
+            .map(|value| value.name)
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(OrbitError::InvalidInput(format!(
+            "missing `complexity` (required for ordinary creation; expected one of {values})"
+        )));
+    }
+    required_string(input, &["complexity"], "complexity")?;
+    Ok(())
+}
+
 /// The preview of an update that moves a task's status: one sentence naming
 /// the move, and how many other fields the same call edits. `None` for an
 /// update that moves no status.
 fn status_move_preview(id: &str, input: &Value) -> Option<String> {
     let fields = input.as_object()?;
-    let approves = fields.get("approve").and_then(Value::as_bool) == Some(true);
     let status = fields
         .get("status")
         .and_then(Value::as_str)
@@ -444,19 +477,10 @@ fn status_move_preview(id: &str, input: &Value) -> Option<String> {
         Some("archived") => format!("Archives {id}"),
         Some("backlog") => format!("Moves {id} to the backlog"),
         Some(status) if !status.is_empty() => format!("Moves {id} to {status}"),
-        Some(_) | None if approves => format!("Approves {id}"),
         Some(_) | None => return None,
     };
     // The move's own fields; anything else the call carries is an edit.
-    const MOVE_FIELDS: [&str; 7] = [
-        "id",
-        "task_id",
-        "workspace",
-        "status",
-        "approve",
-        "note",
-        "request_id",
-    ];
+    const MOVE_FIELDS: [&str; 6] = ["id", "task_id", "workspace", "status", "note", "request_id"];
     let edits = fields
         .keys()
         .filter(|field| !MOVE_FIELDS.contains(&field.as_str()))

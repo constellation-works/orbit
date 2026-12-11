@@ -343,6 +343,71 @@ fn a_raise_refuses_an_act_that_cannot_run_as_written() {
     }
 }
 
+fn a_raise_rejects_hidden_transport_and_invalid_task_inputs() {
+    let fx = Fixture::new();
+    let holder = fx.task("Withdraw the design", "dk");
+    let target = fx.task("Design part 1", "sol");
+    let cases = [
+        (
+            "update force",
+            "orbit.task.update",
+            json!({"id": target, "cli_options": {"force": true}}),
+        ),
+        (
+            "update artifacts",
+            "orbit.task.update",
+            json!({"id": target, "cli_options": {"artifacts": []}}),
+        ),
+        (
+            "add malformed transport",
+            "orbit.task.add",
+            json!({"title": "T", "description": "D", "complexity": "low",
+                "cli_options": {"bogus": 1}}),
+        ),
+        (
+            "add missing description",
+            "orbit.task.add",
+            json!({"title": "T", "complexity": "low"}),
+        ),
+        (
+            "add missing complexity",
+            "orbit.task.add",
+            json!({"title": "T", "description": "D"}),
+        ),
+        (
+            "null crew",
+            "orbit.task.update",
+            json!({"id": target, "crew": null}),
+        ),
+        (
+            "guarded missing revision",
+            "orbit.task.update",
+            json!({"id": target, "workspace": "orbit", "request_id": "r"}),
+        ),
+        (
+            "guarded repilot",
+            "orbit.task.update",
+            json!({"id": target, "workspace": "orbit", "request_id": "r",
+                "expected_revision": "rev", "repilot": true}),
+        ),
+        (
+            "guarded create missing fields",
+            "orbit.task.add",
+            json!({"workspace": "orbit", "request_id": "r", "title": "T"}),
+        ),
+    ];
+    for (case, tool, input) in cases {
+        let error = raise_acts(&fx, &holder, json!([act(tool, input)])).unwrap_err();
+        assert!(error.to_string().contains("act 1"), "{case}: {error}");
+        assert!(
+            task::get_task_decision_requests(&fx.runtime, &holder)
+                .unwrap()
+                .is_empty(),
+            "{case}"
+        );
+    }
+}
+
 /// Record `request`'s first answer as approved, its acts `pending` and
 /// written by `writer_pid`: the state a phase-1 writer leaves behind.
 #[cfg(unix)]
@@ -436,6 +501,7 @@ crate::scenario_table!(
     a_refused_call_fails_its_row_and_stops_the_acts_after_it,
     a_dashboard_press_approves_only_with_the_operator_session,
     a_raise_refuses_an_act_that_cannot_run_as_written,
+    a_raise_rejects_hidden_transport_and_invalid_task_inputs,
 );
 
 #[cfg(unix)]

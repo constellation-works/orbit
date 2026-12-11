@@ -393,6 +393,16 @@ pub(super) fn answer_decision_request_admitted(
         let via = provenance.as_deref().unwrap_or("cli").to_string();
         let recorded = run_act_apply(rt.stored(), call, &mut |act| match act {
             DecisionAct::Orbit(act) => {
+                // Recheck persisted acts raised before the current tool surface rules.
+                crate::app::task::decision::act::checked_write_call(
+                    rt.host(),
+                    &act.tool,
+                    &act.input,
+                )
+                .map_err(|message| ActFailure {
+                    code: "invalid_input".into(),
+                    message,
+                })?;
                 // The approved bytes, unchanged: the digest binds exactly this call.
                 let session = operator_session(rt.base());
                 rt.run_tool_command_with_session(&act.tool, act.input.clone(), None, None, session)
