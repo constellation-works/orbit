@@ -862,7 +862,13 @@ fn a_bound_session_host_filter_reads_the_owner() {
 
     fleet.hops.lock().unwrap().clear();
     let mut silent = candidate_read(vec![]);
-    silent["filters"] = json!({"workspace": []});
+    // An older destination omits workspace coverage entirely; an explicit
+    // empty echo instead means it opened nothing and must stay empty
+    // [ORB-35704].
+    silent["filters"]
+        .as_object_mut()
+        .unwrap()
+        .remove("workspace");
     fleet.set(OWNER_MACHINE, Behaviour::Answer(silent));
     let filtered = attention_as(
         &mux,
@@ -1511,4 +1517,150 @@ fn refusal_survives_later_transport_failure_or_deadline() {
             assert!(message.contains("transport lost"), "{response}");
         }
     }
+}
+
+/// An explicit empty workspace echo stays empty: when the destination opened
+/// no workspace and reports every planned workspace as timed out, the public
+/// page must not re-advertise the planned scope as read [ORB-35704].
+#[test]
+fn explicit_empty_workspace_echo_stays_empty_when_all_planned_workspaces_time_out() {
+    let fleet = Fleet::default();
+    fleet.set(
+        OWNER_MACHINE,
+        Behaviour::ScriptedBatches {
+            workspaces: Some(vec!["ws_orbit".to_string(), "ws_stalled".to_string()]),
+            handler: Arc::new(|batch| {
+                assert_eq!(batch, 1, "both planned workspaces fit in one batch");
+                json!({
+                    "schema_version": 1,
+                    "generated_at": "2026-11-02T00:00:00Z",
+                    "candidate_read": true,
+                    "filters": {"workspace": []},
+                    "counts": {"matching": 0, "returned": 0, "truncated": false,
+                               "by_kind": {}, "by_severity": {}},
+                    "cursor": {"next": "atc1.discarded", "status": "none"},
+                    "items": [],
+                    "degraded": [
+                        {
+                            "scope": "workspace:ws_orbit",
+                            "kind": "all",
+                            "code": "source_timeout",
+                            "message": "workspace 'orbit' read timed out"
+                        },
+                        {
+                            "scope": "workspace:ws_stalled",
+                            "kind": "all",
+                            "code": "source_timeout",
+                            "message": "workspace 'stalled' read timed out"
+                        }
+                    ],
+                    "message": "candidate items",
+                })
+            }),
+        },
+    );
+    let host = FederatedMcpHost::new(
+        vec![Destination::ssh("owner.example", OWNER_MACHINE)],
+        Arc::new(fleet),
+    )
+    .with_attention_fanout(AttentionFanout {
+        budget: Duration::from_secs(20),
+        host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "dk-server-2".to_string())]),
+        host_registry_root: None,
+    });
+
+    let response = attention(&host, json!({"all": true}));
+
+    let echoed = response["filters"]["workspace"].as_array().unwrap();
+    assert!(
+        echoed.is_empty(),
+        "an explicit empty echo means no workspace was opened: {response}"
+    );
+    let degraded = response["degraded"].as_array().unwrap();
+    for workspace in ["ws_orbit", "ws_stalled"] {
+        assert!(
+            degraded.iter().any(|entry| {
+                entry["code"] == "source_timeout"
+                    && entry["scope"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .contains(workspace)
+            }),
+            "both timed-out workspaces must stay degraded: {response}"
+        );
+    }
+    assert!(
+        response["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["reachability"] == "reachable"),
+        "a destination that answered before the outer budget is reachable: {response}"
+    );
+}
+
+/// A destination that omits workspace coverage still uses the compatibility
+/// fallback: the public page echoes the planned scope it actually opened
+/// [ORB-23333].
+#[test]
+fn missing_workspace_echo_falls_back_to_planned_scope() {
+    let fleet = Fleet::default();
+    fleet.set(
+        OWNER_MACHINE,
+        Behaviour::ScriptedBatches {
+            workspaces: Some(vec!["ws_orbit".to_string(), "ws_stalled".to_string()]),
+            handler: Arc::new(|batch| {
+                assert_eq!(batch, 1, "both planned workspaces fit in one batch");
+                let mut body = candidate_read(vec![]);
+                // An older destination echoes no workspace scope at all.
+                body.as_object_mut()
+                    .unwrap()
+                    .get_mut("filters")
+                    .unwrap()
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("workspace");
+                body["degraded"] = json!([
+                    {
+                        "scope": "workspace:ws_stalled",
+                        "kind": "all",
+                        "code": "source_timeout",
+                        "message": "workspace 'stalled' attention read did not complete within 12s"
+                    }
+                ]);
+                body
+            }),
+        },
+    );
+    let host = FederatedMcpHost::new(
+        vec![Destination::ssh("owner.example", OWNER_MACHINE)],
+        Arc::new(fleet),
+    )
+    .with_attention_fanout(AttentionFanout {
+        budget: Duration::from_secs(20),
+        host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "dk-server-2".to_string())]),
+        host_registry_root: None,
+    });
+
+    let response = attention(&host, json!({"all": true}));
+
+    let echoed = response["filters"]["workspace"].as_array().unwrap();
+    let mut ids: Vec<&str> = echoed
+        .iter()
+        .map(|workspace| workspace["id"].as_str().unwrap())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        ["ws_orbit", "ws_stalled"],
+        "a missing echo falls back to the planned scope: {response}"
+    );
+    assert!(
+        response["degraded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["code"] == "source_timeout"),
+        "degradation must survive the fallback: {response}"
+    );
 }
