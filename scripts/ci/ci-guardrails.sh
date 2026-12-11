@@ -84,10 +84,13 @@ phase_records=()
 failed=0
 guard_pool_pid=""
 guard_phase_started=0
-guard_pool_seconds=0
+guard_pool_started=0
+guard_pool_finished=""
+pool_and_waiting_finished=""
+repository_guard_status=0
 exclusive_lane_pid=""
 exclusive_started=0
-guards_joined=0
+exclusive_finished=""
 check_chain_pid=""
 # Keep all runtime output within the checkout, including on macOS.
 mkdir -p "$repo_root/.orbit/tmp"
@@ -97,14 +100,17 @@ guard_logs="$(mktemp -d "$repo_root/.orbit/tmp/ci-guardrails.XXXXXX")"
 # its status into the first failure. The exit trap joins too, so a failing cargo
 # phase cannot leave guard children running after the script exits.
 join_guard_pool() {
-  local status=0
+  local status=0 pool_status
   if [[ -z "$guard_pool_pid" ]]; then return 0; fi
   wait "$guard_pool_pid" || status=$?
   guard_pool_pid=""
   cat "$guard_logs/pool.out"
   cat "$guard_logs/pool.err" >&2
-  guard_pool_seconds=$((SECONDS - guard_phase_started))
-  phase_records+=("guard-pool wall_seconds=$guard_pool_seconds exit=$status")
+  if [[ -f "$guard_logs/pool.phase" ]]; then
+    read -r guard_pool_finished pool_status pool_and_waiting_finished <"$guard_logs/pool.phase"
+    phase_records+=("guard-pool wall_seconds=$((guard_pool_finished - guard_pool_started)) exit=$pool_status")
+  fi
+  repository_guard_status=$status
   if [[ "$failed" -eq 0 ]]; then failed="$status"; fi
 }
 
@@ -118,7 +124,11 @@ join_exclusive_lane() {
   exclusive_lane_pid=""
   cat "$guard_logs/exclusive.out"
   cat "$guard_logs/exclusive.err" >&2
-  phase_records+=("exclusive-self-tests wall_seconds=$((SECONDS - exclusive_started)) exit=$status")
+  if [[ -f "$guard_logs/exclusive.end" ]]; then
+    read -r exclusive_finished <"$guard_logs/exclusive.end"
+    phase_records+=("exclusive-self-tests wall_seconds=$((exclusive_finished - exclusive_started)) exit=$status")
+  fi
+  if [[ "$repository_guard_status" -eq 0 ]]; then repository_guard_status=$status; fi
   if [[ "$failed" -eq 0 ]]; then failed="$status"; fi
 }
 
@@ -140,11 +150,23 @@ join_check_chain() {
   if [[ "$failed" -eq 0 ]]; then failed="$status"; fi
 }
 
+record_repository_guards() {
+  if [[ -z "$pool_and_waiting_finished" ]]; then return 0; fi
+  local lanes_finished=$guard_pool_finished completed=$pool_and_waiting_finished
+  if [[ -n "$exclusive_finished" ]]; then
+    if ((exclusive_finished > lanes_finished)); then lanes_finished=$exclusive_finished; fi
+    if ((exclusive_finished > completed)); then completed=$exclusive_finished; fi
+  fi
+  # Only the waiting self-test can extend the guard window past both lanes.
+  phase_records+=("repository-guards wall_seconds=$((completed - guard_phase_started)) exit=$repository_guard_status tail_seconds=$((completed - lanes_finished))")
+}
+
 report_phases() {
   local status=$? record
   join_guard_pool
   join_exclusive_lane
   join_check_chain
+  record_repository_guards
   if ((${#phase_records[@]})); then
     for record in "${phase_records[@]}"; do
       echo "ci-guardrails-phase: $record" >&2
@@ -276,36 +298,16 @@ elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == chan
     git diff --name-only --no-renames -z "$base" -- >"$guard_logs/paths" &&
     git ls-files --others --exclude-standard -z >>"$guard_logs/paths"; then
     run_self_tests=false
-    # server.json feeds the QA npm fixture, RB-15 feeds the release-promotion
-    # fixture, and the release-readiness manifest feeds the adapter self-test.
-    # A change to any of them runs the corresponding self-test.
+    . "$repo_root/scripts/ci/ci-self-test-inputs.sh"
     while IFS= read -r -d '' path; do
-      case "$path" in
-        scripts/docs/removed-dashboard-labels-allowlist.json)
-          # The core guard reads this live; its fixture cases live in this suite.
-          # Keep the QA and unsplit routes conservative.
-          if [[ "$separate_qa" == true ]]; then
-            run_dashboard_fixture=true
-            continue
-          fi
-          run_self_tests=true
-          break
-          ;;
-        scripts/* | .github/* | Makefile | .cargo/* | Cargo.toml | Cargo.lock | \
-          rust-toolchain.toml | rustfmt.toml | desktop/rustfmt.toml | clippy.toml | \
-          .config/nextest.toml | \
-          crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml | \
-          install.sh | RELEASING.md | docs/runbooks/RB-15-release.md | \
-          docs/agents/records/qa/path-leases-listener-sudo.md | \
-          docs/standards/* | AGENTS.md | CLAUDE.md | \
-          plugin/* | npm/* | .agents/* | .claude-plugin/* | scripts/pilot-fixtures/* | \
-          crates/orbit-core/assets/activities/task_pilot.yaml | \
-          docs/design/task-pilot/specs/instruction-core.md | \
-          server.json | docs/development/examples/release-readiness/scripts/release-readiness.yaml)
-          run_self_tests=true
-          break
-          ;;
-      esac
+      if [[ "$path" == scripts/docs/removed-dashboard-labels-allowlist.json && "$separate_qa" == true ]]; then
+        # The live core guard needs only its owning fixture for this allowlist.
+        # Keep the QA and unsplit routes conservative.
+        run_dashboard_fixture=true
+      elif is_self_test_input "$path"; then
+        run_self_tests=true
+        break
+      fi
     done <"$guard_logs/paths"
   else
     echo "ci-guardrails: cannot resolve changed inputs; running all self-tests" >&2
@@ -630,8 +632,8 @@ guard_phase_started=$SECONDS
 if [[ "$static" == false && "$checks" == false ]]; then
   exclusive_started=$SECONDS
   (
-    # The report trap belongs to the parent shell, not to the lane.
-    trap - EXIT
+    # Capture completion before the parent joins or replays buffered output.
+    trap 'printf "%s\n" "$SECONDS" >"$guard_logs/exclusive.end"' EXIT
     slot_prefix=exclusive-
     open_done_fifo
     run_exclusive_guard "$repo_root/scripts/build/test-build-budget.sh"
@@ -651,9 +653,10 @@ if [[ "$static" == false && "$checks" == false ]]; then
 fi
 
 if [[ "$checks" == false ]]; then
+guard_pool_started=$SECONDS
 (
-  # The report trap belongs to the parent shell, not to the pool.
-  trap - EXIT
+  # Save both the pool boundary and the end of its out-of-pool waiting guard.
+  trap 'printf "%s %s %s\n" "${pool_finished:-$SECONDS}" "${pool_status:-$?}" "$SECONDS" >"$guard_logs/pool.phase"' EXIT
   open_done_fifo
   # Beside the exclusive lane, each pool command starts at lowered priority.
   # About 6 s of CPU time across about 63 s of wall time, nearly all of it
@@ -786,6 +789,8 @@ if [[ "$checks" == false ]]; then
   run_guard "$repo_root/scripts/build/test-bench-build-budget.py"
   run_guard "$repo_root/scripts/dashboard/test-web-memory-soak.py"
   drain_pool
+  pool_finished=$SECONDS
+  pool_status=$failed
   reap_waiting_guard
   exit "$failed"
 ) >"$guard_logs/pool.out" 2>"$guard_logs/pool.err" &
@@ -806,7 +811,6 @@ if [[ "$checks" == true ]]; then
 elif [[ "$guards" == true ]]; then
   join_guard_pool
   join_exclusive_lane
-  guards_joined=$SECONDS
 elif [[ "$fast" == false ]]; then
   # Enumerating workflow tests compiles their targets; keep it out of ci-fast.
   # --workspace-build lists them from the same `--workspace --bins
@@ -826,7 +830,6 @@ elif [[ "$fast" == false ]]; then
   # timeouts, so nothing else at normal priority shares the host with them.
   join_guard_pool
   join_exclusive_lane
-  guards_joined=$SECONDS
   if cargo nextest --version >/dev/null 2>&1; then
     # List the folded build's test binaries (fresh, so nothing compiles), then
     # run nextest from that listing. The run invokes no Cargo build and holds
@@ -868,12 +871,5 @@ fi
 if [[ "$fast" == true ]]; then
   join_guard_pool
   join_exclusive_lane
-  guards_joined=$SECONDS
-fi
-
-# From the start of the pool and the exclusive lane to the later of their
-# joins. In full mode that includes the workflow test build they overlap.
-if [[ "$checks" == false ]]; then
-  phase_records+=("repository-guards wall_seconds=$((guards_joined - guard_phase_started)) exit=$failed")
 fi
 exit "$failed"

@@ -401,7 +401,17 @@ Locally, `make ci` keeps single-process full mode: the folded build, then nextes
 
 `apple-target-check` uses plain `rustc` with `RUSTC_WORKSPACE_WRAPPER` and `CLIPPY_ARGS` unset, lowered like the other check-chain commands. Full local `make ci` skips it so local runs stay on the host target; the informational `macOS Clippy (informational)` job is unchanged.
 
-`guard-pool` times the background pool from launch to join (its own wall time in `--fast`, or including the overlapped workflow test build in full mode). `exclusive-self-tests` times the exclusive lane the same way, and `repository-guards` runs from the start of both to the later of their joins.
+`guard-pool` measures from pool launch through its last reaped member.
+The verified-download fixture runs beside the pool outside its slots.
+`exclusive-self-tests` measures from exclusive lane launch through that
+worker's completion. The workers record their completion before the parent
+joins or replays their logs.
+
+`repository-guards` covers the whole guard window, including the
+verified-download fixture. Its `tail_seconds` field reports how long that
+fixture extends the window after both lanes finish. All three records use
+Bash's whole-second resolution. In full mode the guard work can overlap
+the workflow test build.
 
 In full mode, `workspace-test-listing` lists the folded build's binaries and `workspace-tests` runs nextest without invoking Cargo. Meanwhile, production Clippy and then documentation run in the background under Linux's idle scheduling class (`chrt --idle 0`), or `nice -n 19` where unavailable. Neither lowers the parent process's priority.
 
@@ -517,3 +527,30 @@ Report runner queue wait independently from Check elapsed time:
 - Also report lag from `Change scope` completion to each runner's start, which exposes extra test runners waiting for capacity.
 
 Never subtract queue time from the 400 s Check budget. Attach raw records, `p90.log`, and gap counts to the operator's measurement record. A p90 over 400 s requires a follow-up repair and must never be recorded as restored.
+
+### Pass 20 — Guardrail phase timing and changed-input fixtures
+
+The 2026-12-05 watch recorded 921 s Check p90 over 17 executed jobs in 20
+completed PR runs. CI guardrails finished last in all seven runs that
+selected self-tests. The phase records now distinguish the two lane
+completions from the waiting-fixture tail. The fast guard self-test batches
+its changed-input matrix while retaining full guard runs for each Git input
+source. See the [budget pass record](../design-patterns/test_strategy.md#pass-20--guardrail-phase-timing-and-changed-input-fixtures).
+
+The local diagnostic ran one clean and one edited pass in sequence on the same
+Linux checkout at `1b01e36751eafb62be9cc5a5f40ee7be18a3d033` with
+`ORBIT_COMPILER_CACHE=0 CI_SELF_TESTS=all scripts/ci/ci-guardrails.sh --guards`.
+Bash 5.3.9, Rust and Cargo 1.98.1, ripgrep 16.0.0, and
+`/usr/bin/python3` 3.14.4 were identical across the two runs. Both used the
+host's default CPU affinity and exited 0.
+
+Whole-run wall was 500.511 s on the starting checkout and 387.865 s on the
+candidate. The fast guard self-test took 95.025 s and 61.503 s, respectively.
+The candidate recorded 371 s for the pool, 387 s for the exclusive lane, and
+387 s for repository guards, with a 0 s tail.
+
+Hosted compliance with the 400 s budget remains unverified. After merge,
+once the latest 20 completed PR runs carry the revision, run
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400`. Report
+executed, skipped, cancelled, and missing counts. Report the self-test stratum
+with a `CI guardrails` job over 600 s separately and keep queue waits separate.

@@ -257,6 +257,7 @@ else:
         linkify.parent.mkdir(parents=True, exist_ok=True)
         linkify.touch()
         shutil.copy2(SCRIPTS_ROOT / "ci/ci-guardrails.sh", self.scripts / "ci/ci-guardrails.sh")
+        shutil.copy2(SCRIPTS / "ci-self-test-inputs.sh", self.scripts / "ci")
         shutil.copy2(SCRIPTS_ROOT / "ci/check-ci-macos.sh", self.scripts / "ci/check-ci-macos.sh")
         # The lint wrapper is the environment under test, not a guard.
         shutil.copy2(SCRIPTS_ROOT / "ci/with-test-build-lint.sh", self.scripts / "ci/with-test-build-lint.sh")
@@ -444,25 +445,47 @@ exec {shlex.quote(sys.executable)} "$@"
                 self.assert_self_tests(False)
 
     def test_fast_changed_inputs_run_every_self_test(self):
+        paths = (
+            "scripts/new-guard.sh", ".github/new.yml", "Makefile",
+            "rust-toolchain.toml", "rustfmt.toml", "desktop/rustfmt.toml", "clippy.toml",
+            ".config/nextest.toml",
+            "crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
+            "install.sh", "RELEASING.md", "docs/agents/records/qa/path-leases-listener-sudo.md",
+            "plugin/new.json", ".cargo/config.toml", "scripts/pilot-fixtures/cases.yaml",
+            "crates/orbit-core/assets/activities/task_pilot.yaml",
+            "docs/design/task-pilot/specs/instruction-core.md",
+        )
+        # Classify every path independently in one shell, then use the full
+        # guard to prove each Git input source reaches the same selection.
+        classify = """source "$1"
+shift
+for path do
+    if is_self_test_input "$path"; then
+        printf 'selected\n'
+    else
+        printf 'ignored\n'
+    fi
+done
+"""
+        result = subprocess.run(
+            ["/bin/bash", "-ec", classify, "classify",
+             str(SCRIPTS / "ci-self-test-inputs.sh"), *paths],
+            env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        selections = result.stdout.splitlines()
+        self.assertEqual(len(selections), len(paths), result.stdout)
+        for path, selection in zip(paths, selections, strict=True):
+            with self.subTest(path=path):
+                self.assertEqual(selection, "selected")
+
         self.prepare_ci()
         self.init_ci_git()
-        for path in ("scripts/new-guard.sh", ".github/new.yml", "Makefile",
-                     "rust-toolchain.toml", "rustfmt.toml", "desktop/rustfmt.toml", "clippy.toml",
-                     ".config/nextest.toml",
-                     "crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
-                     "install.sh", "RELEASING.md", "docs/agents/records/qa/path-leases-listener-sudo.md",
-                     "plugin/new.json", ".cargo/config.toml", "scripts/pilot-fixtures/cases.yaml",
-                     "crates/orbit-core/assets/activities/task_pilot.yaml",
-                     "docs/design/task-pilot/specs/instruction-core.md"):
-            with self.subTest(path=path):
-                target = self.root / path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text("# changed input\n")
-                result = self.run_guard("ci-guardrails.sh", "--fast")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assert_self_tests(True)
-                self.assertTrue((self.guard_calls / "test-pilot-fixtures.py").is_file())
-                target.unlink()
+        (self.root / paths[0]).write_text("# untracked guard input\n")
+        result = self.run_guard("ci-guardrails.sh", "--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True)
+        self.assertTrue((self.guard_calls / "test-pilot-fixtures.py").is_file())
+        (self.root / paths[0]).unlink()
         # Test the tracked path query independently of untracked inputs.
         target = self.scripts / "build/test-build-budget.sh"
         target.write_text(target.read_text() + "# changed\n")
@@ -909,6 +932,38 @@ log("end {name}")
                                             **{name: False for name in exclusive}})
                 self.assertRegex(result.stderr,
                                  r"ci-guardrails-phase: exclusive-self-tests wall_seconds=\d+ exit=0")
+
+    def test_guard_phase_walls_exclude_parent_join_delay(self):
+        self.prepare_ci()
+        bash_env = self.root / "delayed-join.bash"
+        # Set distinct clocks at the exclusive lane, waiting member and
+        # parent joins, so the phase boundaries do not depend on scheduling.
+        bash_env.write_text("""wait() {
+    builtin wait "$@" || return "$?"
+    if [[ "$1" == "${guard_pool_pid:-}" || "$1" == "${exclusive_lane_pid:-}" ]]; then
+        SECONDS=$((SECONDS + 1000000))
+    elif [[ "$1" == "${waiting_pid:-}" ]]; then
+        SECONDS=$((SECONDS + 100000))
+    elif [[ "${slot_prefix:-}" == exclusive- && "${collected:-}" == 0 ]]; then
+        SECONDS=$((SECONDS + 10000))
+    fi
+}
+""")
+        result = self.run_guard("ci-guardrails.sh", "--guards",
+                                env_overrides={"BASH_ENV": str(bash_env)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        walls = {name: int(seconds) for name, seconds in re.findall(
+            r"ci-guardrails-phase: (\S+) wall_seconds=(\d+) exit=0", result.stderr)}
+        self.assertEqual(set(walls), {"guard-pool", "exclusive-self-tests", "repository-guards"},
+                         result.stderr)
+        self.assertLess(walls["guard-pool"], 10000, walls)
+        self.assertLess(walls["guard-pool"], walls["exclusive-self-tests"], walls)
+        self.assertLess(walls["exclusive-self-tests"], 100000, walls)
+        self.assertLess(walls["exclusive-self-tests"], walls["repository-guards"], walls)
+        self.assertLess(walls["repository-guards"], 1000000, walls)
+        tail = re.search(r"repository-guards wall_seconds=\d+ exit=0 tail_seconds=(\d+)", result.stderr)
+        self.assertIsNotNone(tail, result.stderr)
+        self.assertGreater(int(tail[1]), 0, result.stderr)
 
     def test_pool_width_is_the_build_budget_cargo_jobs(self):
         self.prepare_ci()
@@ -4553,6 +4608,7 @@ class PythonPreflightTests(unittest.TestCase):
         shutil.copy2(SCRIPTS.parents[1] / "Makefile", self.root / "Makefile")
         shutil.copy2(SCRIPTS_ROOT / "ci/require-python.sh", self.scripts / "ci/require-python.sh")
         shutil.copy2(SCRIPTS_ROOT / "ci/ci-guardrails.sh", self.scripts / "ci/ci-guardrails.sh")
+        shutil.copy2(SCRIPTS / "ci-self-test-inputs.sh", self.scripts / "ci")
         self.stub_script("check-dependency-direction.sh",
                          '#!/bin/sh\necho "check-dependency-direction.sh $*" >> "$GUARD_TEST_LOG"\n')
         self.stub_script("build-budget.py",
