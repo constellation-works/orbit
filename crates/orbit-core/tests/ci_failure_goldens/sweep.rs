@@ -2352,3 +2352,206 @@ fn landing_evidence_incomplete_suppresses_done_pre_repair_and_files_newer() {
         assert_eq!(open[0].id, new_task_id, "case {case}: {filed:#}");
     }
 }
+
+fn find_task_events_log(root: &Path, task_id: &str) -> PathBuf {
+    let mut stack = vec![root.join("tasks/workspaces")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            if path.file_name().and_then(|name| name.to_str()) == Some(task_id) {
+                let candidate = path.join("events.jsonl");
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+            stack.push(path);
+        }
+    }
+    panic!("events.jsonl for {task_id} under {root:?}");
+}
+
+fn set_done_completion_time(
+    global_root: &Path,
+    task_id: &str,
+    completed_at: chrono::DateTime<chrono::Utc>,
+) {
+    let events_path = find_task_events_log(global_root, task_id);
+    let raw = std::fs::read_to_string(&events_path).unwrap();
+    let mut updated = String::new();
+    let mut saw_done = false;
+    for line in raw.lines() {
+        let mut row: orbit_types::task::TaskEventRowV2 = serde_json::from_str(line).unwrap();
+        if row.to_status == Some(TaskStatus::Done) {
+            row.at = completed_at;
+            saw_done = true;
+        } else {
+            row.at = completed_at - chrono::Duration::minutes(10);
+        }
+        updated.push_str(&serde_json::to_string(&row).unwrap());
+        updated.push('\n');
+    }
+    assert!(saw_done, "no Done transition in {events_path:?}: {raw}");
+    std::fs::write(events_path, updated).unwrap();
+}
+
+#[test]
+fn landing_evidence_incomplete_uses_done_completion_time_across_comments() {
+    if !super::isolated(
+        "sweep::landing_evidence_incomplete_uses_done_completion_time_across_comments",
+    ) {
+        return;
+    }
+
+    let t0 = chrono::DateTime::parse_from_rfc3339("2026-10-10T10:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let setup_commented_done = || {
+        let (root, runtime, _commits) = super::operator_commits("", 1);
+        let first_run = incomplete_landing_run(
+            48_666_298_001,
+            "Coverage",
+            Some("2026-10-10T06:00:00Z"),
+            Some("1111111111111111111111111111111111111111"),
+            None,
+        );
+        let initial_input = super::evidence_input(
+            Vec::new(),
+            json!({ "landing_evidence_incomplete": [first_run] }),
+        );
+        let initial = super::file_input(&runtime, initial_input).expect("initial escalation");
+        assert_eq!(
+            initial["evidence_incomplete"][0]["outcome"],
+            json!("filed"),
+            "{initial:#}"
+        );
+        let escalation_id = initial["evidence_incomplete"][0]["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        super::set_status(&runtime, &escalation_id, TaskStatus::Done);
+        set_done_completion_time(&runtime.global_root(), &escalation_id, t0);
+        super::patch_task(&runtime, &escalation_id, |p| {
+            p.comment = Some("operator note after completion".into());
+        });
+        let done_task = super::get_task(&runtime, &escalation_id);
+        assert_eq!(done_task.status, TaskStatus::Done);
+        assert!(
+            done_task.updated_at > t0,
+            "comment must advance updated_at ({}) past T0 ({t0})",
+            done_task.updated_at
+        );
+        let recorded_done_at = super::history(&runtime, &escalation_id)
+            .into_iter()
+            .rev()
+            .find(|entry| entry.to_status == Some(TaskStatus::Done))
+            .unwrap()
+            .at;
+        assert_eq!(recorded_done_at, t0);
+        (root, runtime, done_task)
+    };
+
+    let run_sweep = |runtime: &OrbitRuntime,
+                     now: chrono::DateTime<chrono::Utc>,
+                     run_id: u64,
+                     run_created_at: chrono::DateTime<chrono::Utc>| {
+        let timed_rt = orbit_core::runtime::with_ci_failure_time(runtime.clone(), now);
+        let ts = run_created_at.to_rfc3339();
+        let input = super::evidence_input(
+            Vec::new(),
+            json!({
+                "landing_evidence_incomplete": [incomplete_landing_run(
+                    run_id,
+                    "Coverage",
+                    Some(&ts),
+                    Some("2222222222222222222222222222222222222222"),
+                    None,
+                )]
+            }),
+        );
+        super::file_input(&timed_rt, input).expect("CI filing activity")
+    };
+
+    // 1. Pre-repair run (`created_at < T0`) within the 30-day lookback is still
+    // suppressed as `repaired_pending_rerun` even after a comment advances `updated_at`,
+    // including right at the 30-day boundary.
+    for (case, now, run_id) in [
+        (
+            "within_lookback",
+            t0 + chrono::Duration::days(1),
+            48_666_298_002,
+        ),
+        (
+            "at_lookback_boundary",
+            t0 + chrono::Duration::days(30),
+            48_666_298_003,
+        ),
+    ] {
+        let (_root, runtime, done_task) = setup_commented_done();
+        let out = run_sweep(&runtime, now, run_id, t0 - chrono::Duration::minutes(5));
+        assert_eq!(
+            out["evidence_incomplete"][0]["outcome"],
+            json!("repaired_pending_rerun"),
+            "case {case}: {out:#}"
+        );
+        assert_eq!(
+            out["evidence_incomplete"][0]["task_id"],
+            json!(done_task.id),
+            "case {case}: {out:#}"
+        );
+        assert_eq!(out["filed_count"], json!(0), "case {case}: {out:#}");
+        assert!(
+            open_sweep_tasks(&runtime).is_empty(),
+            "case {case}: {out:#}"
+        );
+    }
+
+    // 2. Runs created at T0 or strictly after T0 (still before `updated_at`), and
+    // pre-repair runs once T0 falls outside the 30-day lookback despite a recent
+    // comment keeping `updated_at` within 30 days, must file a new escalation.
+    for (case, now, run_id, run_created_at) in [
+        (
+            "created_at_t0",
+            t0 + chrono::Duration::days(1),
+            48_666_298_004,
+            t0,
+        ),
+        (
+            "created_after_t0_before_comment",
+            t0 + chrono::Duration::days(1),
+            48_666_298_005,
+            t0 + chrono::Duration::minutes(5),
+        ),
+        (
+            "expired_lookback_despite_recent_comment",
+            t0 + chrono::Duration::days(30) + chrono::Duration::seconds(1),
+            48_666_298_006,
+            t0 - chrono::Duration::minutes(5),
+        ),
+    ] {
+        let (_root, runtime, done_task) = setup_commented_done();
+        if case == "expired_lookback_despite_recent_comment" {
+            assert!(
+                done_task.updated_at >= now - chrono::Duration::days(30),
+                "updated_at ({}) must remain inside the 30-day window relative to {now}",
+                done_task.updated_at
+            );
+        }
+        let out = run_sweep(&runtime, now, run_id, run_created_at);
+        assert_eq!(
+            out["evidence_incomplete"][0]["outcome"],
+            json!("filed"),
+            "case {case}: {out:#}"
+        );
+        let new_task_id = out["evidence_incomplete"][0]["task_id"].as_str().unwrap();
+        assert_ne!(new_task_id, done_task.id, "case {case}: {out:#}");
+        let open = open_sweep_tasks(&runtime);
+        assert_eq!(open.len(), 1, "case {case}: {out:#}");
+        assert_eq!(open[0].id, new_task_id, "case {case}: {out:#}");
+    }
+}
