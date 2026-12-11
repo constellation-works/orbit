@@ -321,9 +321,12 @@ A cycle can attempt recovery once. A task can reserve one resident recovery
 in 24 hours, with up to 120 minutes for the leaf's agent activities.
 
 An open decision allows source recovery only when it is a block-triage request raised
-by final recovery, has at least one answer, requires no human action, and both
-the request and every answer have routine or reversible risk. No answer may
-have an archive, reject or land action, even if its risk is reversible.
+by final recovery, has at least one answer, requires no human action, and its risk
+tier (the highest risk across offered answers) and recommended answer's risk are
+routine or reversible. The recommended answer may not archive, reject or land the
+task. A non-recommended archive option is reversible and does not block
+`answer_triage` or `resume_delivery`; a higher-risk offered answer raises the
+request risk tier and still blocks both.
 
 With `answer_triage`, a cycle may choose the recommended answer to such a
 request; other decision answers stay with the operator.

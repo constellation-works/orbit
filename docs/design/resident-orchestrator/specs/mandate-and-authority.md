@@ -122,7 +122,7 @@ on the floor.
 | `archive_superseded` | `orbit.task.update` to `archived` with `archive_superseded` naming the superseding commit on the base branch or `done` task and the reason as `note`, for a `proposed`, `backlog` or `blocked` task the base branch already resolved [ORB-34718] (see [Archiving superseded work](#archiving-superseded-work)); no other tool. A cycle without it is refused any move to `archived` |
 | `plugin_upgrade` | none yet: no builtin tool installs or upgrades a plugin |
 | `refresh` | `orbit.workflow` action `refresh` [ORB-26834] (conflict-free base-branch merge commit into a held or review delivery pull request head, starting its required checks; lands nothing) |
-| `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, every answer low risk (`routine` or `reversible`) and none archiving, rejecting or landing the task, answered only with its `recommended` answer. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. The other brokered answer path is for seated peers reading a leader request ([reader design](../../resident-consensus/2_design.md#5-the-reader)) |
+| `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, whose request risk tier (the highest risk across offered answers) and recommended answer risk are `routine` or `reversible`, and whose recommended answer does not archive, reject or land the task; answer only with `recommended`. A non-recommended archive option is reversible and does not block `answer_triage` or `resume_delivery`; a higher-risk offered answer raises the request risk tier and still blocks both. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. The other brokered answer path is for seated peers reading a leader request ([reader design](../../resident-consensus/2_design.md#5-the-reader)) |
 | `recover` | `orbit.task.recover` action `resume_delivery` [ORB-26835] (starts a review-only recovery leaf for a preserved candidate, or continues an unchanged PR completion after a verified GitHub core quota reset); `orbit.drain.claims` (the owner's claim inspection, read in covered workspaces) and `orbit.task.recover` action `recover_claim` for an abandoned claim in the mandate's own workspace (see [Claim recovery](#claim-recovery)) [ORB-30761] |
 | `jobs` | In a covered workspace on the owner host, use `orbit.pipeline.invoke` to submit a directly runnable catalog job, or `orbit.pipeline.cancel` with `run_id` and `confirm: true` to cancel a run. Resident cycle and drain jobs are reserved. The shipped consensus lists hold `store_gc_pipeline` invocations for leader approval and place other job calls in `no_approval`. |
 | `auto_task` | A recognized `auto_task` right authorizes `orbit.auto_task.add` to create an auto-task definition or `orbit.auto_task.update` to edit one in a covered workspace on the owner host. A cycle call reaches the broker only when the activity's tool policy admits it; when admitted, the definition write follows any required approval. Neither operation mints a task. Both default to `leader_approval`. |
@@ -207,11 +207,13 @@ review checkpoints and applies the usual completion and landing checks.
 
 For source repair, an open decision permits recovery only if it is a `block_triage`
 request raised by final recovery, has at least one answer, requires no human action,
-and both the request and every answer have routine or reversible risk. No answer
-may have an archive, reject or land action, even if its risk is reversible.
-The source-repair action never answers the request or applies its options. A
-resident granted `answer_triage` may answer this qualifying request with its
-recommended answer. Claim recovery outside [Claim recovery](#claim-recovery), review reset and reconciliation,
+and its risk tier (the highest risk across offered answers) and recommended answer
+risk are routine or reversible. The recommended answer may not archive, reject or
+land the task. A non-recommended archive option is reversible and does not block
+`answer_triage` or `resume_delivery`; a higher-risk offered answer raises the
+request risk tier and still blocks both. The source-repair action never answers
+the request or applies its options. A resident granted `answer_triage` may answer
+this qualifying request with its recommended answer. Claim recovery outside [Claim recovery](#claim-recovery), review reset and reconciliation,
 handoff retry and revocation, other decision answers, and general source-repair submission and
 reconciliation retain operator authority. There is one
 attempted recovery per cycle, one resident reservation per task per rolling 24 hours

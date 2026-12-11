@@ -324,6 +324,18 @@ the call while the quota stays exhausted or cannot be verified, after the run's
 checkpoints changed, or when the run already has a resumed run. The
 once-per-cycle limit covers this route too.
 
+## Source repair past an open triage request
+
+Source repair through `resume_delivery` may proceed past a final-recovery
+`block_triage` request only when it has an answer, asks for no human action, its
+risk tier (the highest risk across offered answers) and recommended answer's
+risk are `routine` or `reversible`, and the recommended answer does not archive,
+reject or land the task. A non-recommended archive option is reversible and
+does not block `answer_triage` or `resume_delivery`; a higher-risk offered answer
+raises the request risk tier and still blocks both. A resident with
+`answer_triage` may answer only with the recommended answer. Source repair does
+not answer the request. See [Recover stopped delivery](/reference/resident-authority/#recover-stopped-delivery).
+
 ## Find a moved topic
 
 These topics lived on this page. Each old address still reaches its text.
