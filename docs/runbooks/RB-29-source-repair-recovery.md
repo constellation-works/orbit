@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job]
 related_artifacts: [ORB-18166]
-last_validated: 2026-12-09
+last_validated: 2026-12-10
 ---
 
 # Recover a stranded or cancelled source repair
@@ -26,6 +26,7 @@ orbit run show <run-id>
 - [Choose your case](#choose-your-case)
 - [A source-repair reservation stranded before run admission](#a-source-repair-reservation-stranded-before-run-admission)
 - [A cancelled published source repair](#a-cancelled-published-source-repair)
+- [A stopped repair attempt on the same published head](#a-stopped-repair-attempt-on-the-same-published-head)
 - [When the host refuses](#when-the-host-refuses)
 - [Related](#related)
 
@@ -35,6 +36,7 @@ orbit run show <run-id>
 |---|---|
 | A reservation was saved, but no run was admitted, because the plan was empty or a placeholder. | [A source-repair reservation stranded before run admission](#a-source-repair-reservation-stranded-before-run-admission) |
 | A published delivery or repair run was cancelled, superseded, or held for its footprint. | [A cancelled published source repair](#a-cancelled-published-source-repair) |
+| A repair attempt already linked to the published head stopped before it changed anything, for example because its crew could not start. | [A stopped repair attempt on the same published head](#a-stopped-repair-attempt-on-the-same-published-head) |
 
 ## A source-repair reservation stranded before run admission
 
@@ -192,6 +194,21 @@ An operator discard (`--discard-candidate`) of a publishing run keeps governing 
 
 The next run implements fresh, reusing neither the discarded head nor its PR, only when the host records prove the whole chain. Otherwise the legacy refusal applies, and the candidate must be reconciled explicitly. [RB-51](./RB-51-source-repair-recovery-checks.md#discarded-candidates) lists the conditions. A new publication after the discard goes through the normal adoption checks.
 
+## A stopped repair attempt on the same published head
+
+A repair attempt is the reservation `source_repair_reserved`, its link `source_repair_linked` and the repair run they name. When that run stops without publishing a new head, for example because its crew's `[crews.<name>] env` source was unset where it launched, the attempt is spent and the head is unchanged.
+
+Submit first checks that the task's crew can start here. A crew whose env source is unset or empty is refused before a reservation, a repair-budget charge or a task readmission. The refusal names each crew and source, never a value. Export the named source in the shell that runs the request (clock-started runs read `~/.orbit/clock.env`), or select another crew for the task, then submit again. Nothing was reserved, so the same key and binding are still usable.
+
+An attempt that an older binary already linked is not retried by a new key. To recover it:
+
+1. **Preserve the evidence.** Leave the original publishing run, the stopped repair run, the PR, the branch and the history entries `source_repair_reserved` and `source_repair_linked` as they are. Never edit a receipt, ledger or binding. Read them with `orbit run show <repair-run-id>` and the task history.
+2. **Fix the cause** the stopped run names, such as the missing crew source above. `orbit doctor` reports crew sources that are unset in your shell.
+3. **Do not expect a restart.** Replaying the identical request key returns the stopped run and never starts it again. A new key for the same PR and head is refused with `this published head already has a repair reservation`. Reconciliation covers only a reservation that never admitted a run, and generic resume refuses an operator repair run, which authorizes one attempt.
+4. **Continue through the ordinary delivery route.** Once the stopped run's final recovery has blocked the task, `orbit task requeue <task-id> --reason '<cause fixed>'` returns it to `backlog` with its publication preserved. The next run adopts the same branch and PR through the publisher's own receipt. See [Requeue a failure-handoff task onto its published candidate](./RB-27-requeue-published-candidate.md#requeue-a-failure-handoff-task-onto-its-published-candidate). The requeue writes no new repair reservation and refuses while a run, linked run or execution claim is live. If the head moves later, inspect the publishing run and submit a new key for the new head, as in [A published repair cancelled after it published a new head](#a-published-repair-cancelled-after-it-published-a-new-head).
+
+The budget never resets. The stopped attempt keeps its charge against the PR's shared repair budget of three, and a PR that has spent all three gets no further explicit repair. The live-writer guards still apply: inspection and submit refuse while any run, pull claim or unsettled execution claim holds the task. Current validation, review and completion policy still apply to the next run.
+
 ## When the host refuses
 
 Inspection and admission refuse when they cannot prove the publication. Each row below is one refusal. [RB-51](./RB-51-source-repair-recovery-checks.md#refusals-at-inspection) gives the full list and the reasons.
@@ -204,6 +221,7 @@ Inspection and admission refuse when they cannot prove the publication. Each row
 | Review, validation or publication evidence is missing, failed or inconsistent. | Recovery refuses. A local or remote head change alone never authorizes it. |
 | The published branch moved with no recorded provenance. | The move is refused as drift. |
 | Changed or uncertain reconciliation evidence. | Refused without starting work or altering the reservation. |
+| The task's crew reads an env source that is unset or empty where the request was made. | Submit refuses before any reservation, charge or readmission, naming the crew and source. Export the source or select another crew. |
 
 ## Related
 

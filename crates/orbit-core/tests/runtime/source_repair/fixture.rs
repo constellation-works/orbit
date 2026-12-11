@@ -542,6 +542,20 @@ impl Fixture {
         self.reconfigure(|text| format!("{text}\n[crews.dk]\nkind = \"human\"\n"));
     }
 
+    /// Make the fixture crew read `entry` (`NAME=SOURCE`) from the launching
+    /// environment, and reopen the runtime on that configuration. A crew's
+    /// `env` is read only from the global config.
+    pub(super) fn set_crew_env(&mut self, entry: &str) {
+        let global = self._root.path().join("global");
+        std::fs::create_dir_all(&global).unwrap();
+        std::fs::write(
+            global.join("config.toml"),
+            format!("[crews.fixture]\nenv = [\"{entry}\"]\n"),
+        )
+        .unwrap();
+        self.reconfigure(|text| text);
+    }
+
     /// Replace the workspace's required validation list with `commands` (a
     /// TOML array) and reopen the runtime on that configuration.
     pub(super) fn require_commands(&mut self, commands: &str) {
