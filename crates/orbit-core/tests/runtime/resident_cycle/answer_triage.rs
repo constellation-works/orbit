@@ -1,10 +1,11 @@
 //! A resident's `answer_triage` right answers a final-recovery triage request
-//! through the brokered `orbit.decision.answer`, but only one whose request
-//! and recommended answer are low risk and reversible, with no human action,
-//! whose recommended answer archives, rejects or lands nothing, and only
-//! with its recommended answer. A non-recommended archive, reject or land
-//! answer does not hold the request back. The record names the resident;
-//! every other request stays the operator's.
+//! through the brokered `orbit.decision.answer`, but only when its request risk
+//! tier (the highest across offered answers) and recommended answer's risk are
+//! `routine` or `reversible`, it has no human action, its recommended answer
+//! does not archive, reject or land, and the cycle picks only that answer. A
+//! non-recommended archive is reversible and may be offered, but any higher-risk
+//! answer still holds the request back. The record names the resident; every
+//! other request stays the operator's.
 
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
