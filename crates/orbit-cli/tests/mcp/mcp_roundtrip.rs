@@ -4085,6 +4085,88 @@ fn federated_client(workspace: &McpWorkspace) -> McpClient {
     handshake(&mut command, "federated-roundtrip", None)
 }
 
+#[test]
+fn federated_taskless_act_uses_host_workspace_from_replica_and_owner_binding() {
+    let workspace = McpWorkspace::init_replica_of("hm_remote_owner");
+    let owned = workspace.scratch("owned-checkout");
+    init_checkout(&workspace.home, &owned, "act-owner");
+    let other = workspace.scratch("other-checkout");
+    init_checkout(&workspace.home, &other, "other-owner");
+    let mut discovery = federated_client(&workspace);
+    let listing = discovery.call_tool_ok("orbit_workspace_list", json!({}));
+    let rows = listing["workspaces"].as_array().expect("workspace list");
+    let selector = |name: &str| -> String {
+        rows.iter()
+            .find(|row| row["name"] == name)
+            .expect("workspace row")["selector"]
+            .as_str()
+            .expect("selector")
+            .to_string()
+    };
+    let replica = selector("mcp-roundtrip");
+    let owner = selector("act-owner");
+    let other_owner = selector("other-owner");
+    let owner_id = owner.split('/').next_back().expect("workspace id");
+    drop(discovery);
+
+    let input = json!({
+        "action": "raise", "model": "codex", "question": "Post maintenance notice?",
+        "options": [{
+            "label": "Post notice", "consequence": "Notice is posted.",
+            "acts": [{
+                "kind": "orbit", "tool": "orbit.notice.post",
+                "input": {"kind": "info", "title": "Maintenance", "expires_in_hours": 1},
+                "reason": "Inform agents."
+            }]
+        }]
+    });
+    let connect = |selector: &str| {
+        let mut command = workspace.cmd();
+        command.args(argv("mcp serve --mode federated --operator"));
+        handshake(&mut command, "federated-act-test", Some(selector))
+    };
+    let mut missing = connect(&replica);
+    let error = missing.call_tool_err("orbit_decision", input.clone());
+    assert!(error.to_string().contains("acts.host_workspace"), "{error}");
+    drop(missing);
+
+    workspace.run_ok(&["config", "set", "--global", "acts.host_workspace", owner_id]);
+    let mut replica_client = connect(&replica);
+    let raised = replica_client.call_tool_ok("orbit_decision", input.clone());
+    assert_eq!(raised["gate"], "act_request", "{raised}");
+    let holder = raised["task_id"].as_str().expect("holder id");
+    let shown =
+        replica_client.call_tool_ok("orbit_task_show", json!({"id":holder, "workspace":owner}));
+    assert!(
+        shown["tags"]
+            .as_array()
+            .expect("tags")
+            .iter()
+            .any(|tag| tag == "act-request"),
+        "{shown}"
+    );
+    drop(replica_client);
+
+    let mut owner_client = connect(&other_owner);
+    let mut owner_input = input;
+    owner_input["question"] = json!("Post an owner notice?");
+    let raised = owner_client.call_tool_ok("orbit_decision", owner_input);
+    assert_eq!(raised["gate"], "act_request", "{raised}");
+    let holder = raised["task_id"].as_str().expect("owner holder id");
+    let shown = owner_client.call_tool_ok(
+        "orbit_task_show",
+        json!({"id":holder, "workspace":other_owner}),
+    );
+    assert!(
+        shown["tags"]
+            .as_array()
+            .expect("tags")
+            .iter()
+            .any(|tag| tag == "act-request"),
+        "{shown}"
+    );
+}
+
 /// A model-free call must use the owner session's write actor, just like tasks.
 #[test]
 fn federated_friction_add_and_update_use_session_provenance() {

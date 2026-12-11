@@ -405,7 +405,21 @@ impl FederatedMcpHost {
         // reaches the destination, so its failure is the destination's answer
         // (`RemoteTool`) or a post-dispatch ambiguity (`OutcomeUnknown`) —
         // never a delivery miss the caller should retry [ORB-11023].
-        let arguments = destination_arguments(input, parsed.workspace_id());
+        // An ambient replica selects the host, not the act holder workspace.
+        // Keep explicit selectors and worker bindings authoritative.
+        let replica_act_raise = !internal
+            && session_context.worker_invocation.is_none()
+            && matches!(input.get("workspace"), None | Some(Value::Null))
+            && is_decision_raise_call(name, &input)
+            && decision_raise_requested_host(&input).is_none()
+            && decision_raise_has_proposed_acts(&input)
+            && decision_raise_task_targets(&input).is_empty()
+            && workspace.owner_machine_id.as_deref() != Some(destination.machine_id.as_str());
+        let arguments = if replica_act_raise {
+            input
+        } else {
+            destination_arguments(input, parsed.workspace_id())
+        };
         if internal {
             session.call_internal_drain(name, arguments, session_context)
         } else {

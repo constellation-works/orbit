@@ -1698,6 +1698,67 @@ fn workspace_list_accepts_model_attribution_key() {
 }
 
 #[test]
+fn taskless_act_raise_preserves_ambient_owner_and_routes_replica_without_selector() {
+    let probe = ScriptedProbe::new()
+        .answering(
+            OWNER_MACHINE,
+            DestinationSnapshot {
+                machine_id: OWNER_MACHINE.into(),
+                workspaces: vec![workspace("ws_orbit", Some(OWNER_MACHINE))],
+                crews: Default::default(),
+                host: Default::default(),
+            },
+        )
+        .answering(
+            REPLICA_MACHINE,
+            DestinationSnapshot {
+                machine_id: REPLICA_MACHINE.into(),
+                workspaces: vec![workspace("ws_orbit", Some(OWNER_MACHINE))],
+                crews: Default::default(),
+                host: Default::default(),
+            },
+        );
+    let log = probe.call_log();
+    let mux = FederatedMcpHost::new(
+        vec![
+            destination("owner", OWNER_MACHINE),
+            destination("replica", REPLICA_MACHINE),
+        ],
+        Arc::new(probe),
+    );
+    let input = json!({
+        "action": "raise",
+        "options": [{
+            "label": "Post", "consequence": "Posted",
+            "acts": [{
+                "kind": "orbit", "tool": "orbit.notice.post", "input": {}, "reason": "Notice"
+            }]
+        }]
+    });
+    for machine in [REPLICA_MACHINE, OWNER_MACHINE] {
+        mux.call_tool(
+            "orbit.decision",
+            input.clone(),
+            ToolSessionContext {
+                workspace: Some(format!("{machine}/ws_orbit")),
+                ..ToolSessionContext::default()
+            },
+        )
+        .unwrap();
+    }
+    let calls = log.calls();
+    assert_eq!(calls[0].0, REPLICA_MACHINE);
+    assert!(calls[0].2.get("workspace").is_none());
+    assert_eq!(calls[1].0, OWNER_MACHINE);
+    assert_eq!(calls[1].2["workspace"], "ws_orbit");
+    let mut explicit = input;
+    explicit["workspace"] = json!(format!("{REPLICA_MACHINE}/ws_orbit"));
+    mux.call_tool("orbit.decision", explicit, ToolSessionContext::default())
+        .unwrap();
+    assert_eq!(log.calls()[2].2["workspace"], "ws_orbit");
+}
+
+#[test]
 fn decision_raise_routes_by_act_task_prefix_and_by_explicit_host() {
     use orbit_mcp::federated::AttentionFanout;
     use orbit_registry::hosts::{HostEntry, TaskPrefixTable};
