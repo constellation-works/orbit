@@ -79,7 +79,9 @@ where
     L: DuplicateTaskLookup + ?Sized,
     F: FnMut(TaskAddParams) -> Result<String, OrbitError>,
 {
-    let mut snapshot = match prepare_snapshot(runtime.stored(), input, lookup, &mut add_task)? {
+    let now = runtime.ci_failure_time().unwrap_or_else(chrono::Utc::now);
+    let mut snapshot = match prepare_snapshot(runtime.stored(), input, lookup, &mut add_task, now)?
+    {
         SnapshotPreparation::Finished(output) => return Ok(output),
         SnapshotPreparation::Ready(snapshot) => *snapshot,
     };

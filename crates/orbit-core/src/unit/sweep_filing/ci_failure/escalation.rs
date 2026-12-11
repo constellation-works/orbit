@@ -9,7 +9,9 @@
 //! assess, and the task's first step is reading the run.
 
 use orbit_common::OrbitError;
-use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
+use orbit_types::task::{
+    Task, TaskComplexity, TaskHistoryEntry, TaskPriority, TaskStatus, TaskType,
+};
 use orbit_types::workflow::{
     CiErrorOperation, CiErrorStage, CiEvidenceSnapshot, CiFailureRow, CiRetryableError,
 };
@@ -42,6 +44,7 @@ pub(super) fn file_landing_evidence_incomplete<L, F>(
     evidence: &CiEvidenceSnapshot,
     lookup: &L,
     audit: &Value,
+    now: chrono::DateTime<chrono::Utc>,
     add_task: &mut F,
 ) -> Result<Vec<Value>, OrbitError>
 where
@@ -112,18 +115,11 @@ where
             entries.push(entry);
             continue;
         }
-        let cutoff = chrono::Utc::now() - chrono::Duration::days(REPAIR_LOOKBACK_DAYS);
-        let repaired = tasks
-            .iter()
-            .filter(|task| {
-                task.status == TaskStatus::Done
-                    && task.updated_at >= cutoff
-                    && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
-                    && task.tags.iter().any(|tag| tag == &key_tag)
-            })
-            .max_by_key(|task| (task.updated_at, &task.id));
-        if let Some(task) = repaired
-            && all_runs_strictly_before(&failures, task.updated_at)
+        let cutoff = now - chrono::Duration::days(REPAIR_LOOKBACK_DAYS);
+        let repaired = recent_completed_repair(&tasks, &key_tag, cutoff, lookup)
+            .map_err(|error| lookup_error(CiErrorOperation::FindEvidenceIncompleteOwner, error))?;
+        if let Some((task, repaired_at)) = repaired
+            && all_runs_strictly_before(&failures, repaired_at)
         {
             entry["task_id"] = json!(task.id);
             entry["outcome"] = json!("repaired_pending_rerun");
@@ -243,6 +239,51 @@ fn description(branch: &str, workflow: &str, failures: &[&CiFailureRow]) -> Stri
          close this one as covered by it.\n",
     );
     description
+}
+
+/// Most recently completed `Done` repair for `key_tag` within the lookback
+/// window, ordered by its completion transition timestamp rather than
+/// `task.updated_at`.
+fn recent_completed_repair<'a, L>(
+    tasks: &'a [Task],
+    key_tag: &str,
+    cutoff: chrono::DateTime<chrono::Utc>,
+    lookup: &L,
+) -> Result<Option<(&'a Task, chrono::DateTime<chrono::Utc>)>, OrbitError>
+where
+    L: DuplicateTaskLookup + ?Sized,
+{
+    let mut best: Option<(&Task, chrono::DateTime<chrono::Utc>)> = None;
+    for task in tasks.iter().filter(|task| {
+        task.status == TaskStatus::Done
+            && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
+            && task.tags.iter().any(|tag| tag == key_tag)
+    }) {
+        let history = lookup.get_task_history(&task.id)?;
+        let Some(finished_at) = completed_at(&history) else {
+            continue;
+        };
+        if finished_at < cutoff {
+            continue;
+        }
+        if best
+            .as_ref()
+            .is_none_or(|(best_task, best_at)| (finished_at, &task.id) > (*best_at, &best_task.id))
+        {
+            best = Some((task, finished_at));
+        }
+    }
+    Ok(best)
+}
+
+/// Timestamp of the latest transition into `Done`; later comments and metadata
+/// edits move `updated_at` without changing when the repair completed.
+fn completed_at(history: &[TaskHistoryEntry]) -> Option<chrono::DateTime<chrono::Utc>> {
+    history
+        .iter()
+        .rev()
+        .find(|entry| entry.to_status == Some(TaskStatus::Done))
+        .map(|entry| entry.at)
 }
 
 fn all_runs_strictly_before(

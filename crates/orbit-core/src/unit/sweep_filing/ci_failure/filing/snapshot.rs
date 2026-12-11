@@ -73,6 +73,7 @@ pub(super) fn prepare_snapshot<L, F>(
     input: &Value,
     lookup: &L,
     add_task: &mut F,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<SnapshotPreparation, OrbitError>
 where
     L: DuplicateTaskLookup + ?Sized,
@@ -252,7 +253,7 @@ where
     // every pre-repair run).
     let evidence_incomplete =
         crate::unit::sweep_filing::ci_failure::escalation::file_landing_evidence_incomplete(
-            &evidence, lookup, &audit, add_task,
+            &evidence, lookup, &audit, now, add_task,
         )?;
     let mut audit = audit;
     audit["evidence_incomplete_task_ids"] = json!(
