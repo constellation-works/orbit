@@ -36,7 +36,7 @@ owner's records. "Runtime" kinds report run, claim, provider or host state.
 
 | Kind | Level | Source of truth (reused predicate) | Item exists while | `since` |
 |---|---|---|---|---|
-| `pilot_warning` | task | `held_pilot_warnings` in `crates/orbit-core/src/app/task/pilot/promotion.rs`, the predicate behind `orbit task list --pilot-warnings` | a `proposed` task's latest pilot receipt holds promotion on at least one warning finding | the latest pilot receipt comment's time |
+| `pilot_warning` | task | `held_pilot_warnings` in `crates/orbit-core/src/app/task/pilot/promotion.rs`, the predicate behind `orbit task list --pilot-warnings` | a `proposed` task not assigned to a configured human crew has a latest pilot receipt that holds promotion on at least one warning finding | the latest pilot receipt comment's time |
 | `pilot_hold` | task | `pilot_admission_hold` (`app/task/pilot/admission/backlog.rs`) over `PilotAdmissionHold` (`app/task/pilot/admission/holds.rs`) | the task's latest applied assessment holds admission: stale assessment, duplicate, already landed, operator validation, host operational, native OS or unverified finding | the history entry that recorded the hold; the open decision request's `raised_at` when none |
 | `blocked` | task | `triage_candidacy` in `task/blocked_recovery/triage.rs`, over `current_block` and the final-recovery escalation | status is `blocked` and the block episode awaits a human: a claimed leaf needs an external prerequisite (`owner_route` or `environment`, surfaced immediately with its leaf error), final recovery escalated, or its backstop is silent. A block that final recovery is still resolving mechanically is not an item | the time the task moved to `blocked` (`blocked_at`) |
 | `decision_open` | task | `decision_requests_from_history`, effective state `open` (what `orbit.decision` action `list` returns) | an open request exists that no other item folds (see below): gates `agent_request` and `proposed_approval`, or any gate whose subject has no other item | `raised_at` |
@@ -71,6 +71,9 @@ Notes that bind implementations:
 - **`pilot_warning` and `pilot_hold` are separate.** A warning holds *promotion* of a proposed
   task; a hold gates *admission* on the latest assessment. They resolve differently (re-pilot
   versus an operator verdict), so a task can carry both.
+- **Human ownership suppresses active `pilot_warning` attention.** Reassigning a task to a
+  configured human crew removes its warning item and repilot action from attention; it leaves
+  the original pilot receipt and assessment in task history.
 - **A plain `proposed` task is not an item.** Awaiting approval is a normal state of most
   proposed tasks; listing them would drown the rest. See [3_vision.md §1](../3_vision.md#1-open-questions).
 - **Pilot warning evidence is observational.** Attention reads pilot receipts and prerequisites
