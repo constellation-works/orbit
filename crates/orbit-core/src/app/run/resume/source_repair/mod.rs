@@ -18,6 +18,7 @@ mod requeue_route;
 mod resident;
 mod resumed_recovery;
 mod successor;
+mod task_crew;
 
 use chrono::Utc;
 use orbit_common::OrbitError;

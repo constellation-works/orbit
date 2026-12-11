@@ -6,6 +6,8 @@ use orbit_engine::RunLifecycle;
 
 use super::*;
 
+const CREW_SOURCE: &str = "FIXTURE_REPAIR_CREW_UNSET_SOURCE";
+
 const PLACEHOLDER: &str = "To be authored by executing agent at start time.";
 
 fn set_plan(f: &Fixture, plan: &str) {
@@ -66,7 +68,45 @@ fn invalid_plans_refuse_before_any_admission_effect() {
     }
 }
 
+fn unset_crew_source_refuses_before_any_admission_effect() {
+    let (mut f, _, _) = super::inline_publication::supported_incident();
+    f.set_crew_env(&format!("FIXTURE_CREW_TOKEN={CREW_SOURCE}"));
+    let request = super::inline_publication::rework(&f);
+    let before = snapshot(&f);
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        request.clone(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("crew `fixture`") && error.contains(CREW_SOURCE),
+        "{error}"
+    );
+    assert!(
+        !error.contains("fixture-secret-never-print"),
+        "names only: {error}"
+    );
+    assert_eq!(
+        snapshot(&f),
+        before,
+        "a crew that cannot start must not reserve, charge, readmit, link, submit or change source"
+    );
+    // The same request is admitted once its source is held.
+    f.runtime
+        .apply_child_env_defaults(&[(CREW_SOURCE.into(), "fixture-secret-never-print".into())]);
+    let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        request,
+    )
+    .unwrap();
+    assert_eq!(admitted["completion"], "review", "{admitted}");
+}
+
 crate::scenario_table!(
     source_repair_preflight_scenarios,
-    invalid_plans_refuse_before_any_admission_effect
+    invalid_plans_refuse_before_any_admission_effect,
+    unset_crew_source_refuses_before_any_admission_effect
 );

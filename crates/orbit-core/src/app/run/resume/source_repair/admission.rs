@@ -360,6 +360,15 @@ impl SourceRepairSubmission<'_> {
                  task in review whose pull request conflicts with its base",
             ));
         }
+        // The crew the repair run will draw must be able to start here. Checked
+        // before the reservation, repair-budget charge or task readmission, so
+        // a missing credential source costs nothing.
+        super::task_crew::TaskCrew {
+            rt: self.rt,
+            task: &task,
+            fresh_input: &fresh,
+        }
+        .require_ready()?;
         if let Some(prior) = decision.effective() {
             let mut comparable = current_review.clone();
             comparable.captured_at = prior.review.captured_at;
