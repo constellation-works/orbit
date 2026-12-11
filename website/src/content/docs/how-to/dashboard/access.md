@@ -85,7 +85,9 @@ These actions need operator capability:
 - A window's **Mark shipped tasks done**, **Approve qualifying proposals**, and **Auto-fix PR blockers**, plus **Stop** and **Send pending results**.
 - **Replay run**, and **Resume** of a run that marks tasks done.
 - Task recovery actions, **Run pilot**, **Triage**, **Fix PR**, **Waive readiness**, **Skip pilot**, pilot-admission holds, post-deploy **Mark met**, and distributed-claim actions.
-- Notices, experiments, residents, and decision answers that grant script, resident, or plugin apply authority.
+- Notices, experiments, residents, and decision answers that grant script, resident, or plugin
+  apply authority; answers that approve an `act_request` option act, whose calls then run with
+  operator authority.
 
 Task **ship**, **approve**, **reject**, and **archive**, run **cancel**, **Resume** of a run that stops at review, and starting a window that stops at review do not.
 
