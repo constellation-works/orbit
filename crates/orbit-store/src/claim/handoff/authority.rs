@@ -148,7 +148,7 @@ impl TaskCoordination {
     /// The unrevoked completion authorization scoped to exactly this handoff
     /// and candidate. Every landing decision re-reads it; a historical row is
     /// never permission on its own.
-    pub(in crate::claim) fn current_landing_authorization(
+    pub fn current_landing_authorization(
         &self,
         accepted: &AcceptedHandoff,
     ) -> Result<HandoffAuthorization, OrbitError> {
