@@ -146,7 +146,7 @@ and the review pools are in
 | `workflow.purpose_crews.auto_fix` | array&lt;string&gt; · **Default:** `[]`<br>Pool for repairs under `orbit run auto --auto-fix`. |
 | `workflow.purpose_crews.baseline_red_repair` | array&lt;string&gt; · **Default:** `[]`<br>Pool for the tasks the red-base re-check files. |
 | `workflow.purpose_crews.failure_recovery` | array&lt;string&gt; · **Default:** `[]`<br>Pool for step-failure and PR conflict recovery. |
-| `workflow.final_recovery_wait_hours` | integer · **Default:** `24`<br>Hours, 1–720, an outstanding final-recovery wait can stand before Orbit raises a decision request. |
+| `workflow.final_recovery_wait_hours` | **Advanced.** integer · **Default:** `24`<br>Hours, 1–720, an outstanding final-recovery wait can stand before Orbit raises a decision request. |
 | `workflow.purpose_crews.final_recovery` | array&lt;string&gt; · **Default:** `["sol:100", "opus:20"]`<br>Pool for final recovery, drawn once per run after step recovery is exhausted. `[]` turns final recovery off. |
 | `workflow.purpose_crews.pilot_warning_triage` | array&lt;string&gt; · **Default:** `[]`<br>Pool for the triager of each held task-pilot assessment. |
 | `workflow.purpose_crews.pre_landing_review` | string or array · **Default:** Unset<br>Crew or pool for before-PR and before-landing review. |
@@ -387,7 +387,7 @@ The rules for these keys are in
 | Key | Type, default and purpose |
 |---|---|
 | `execution.env.pass` | array&lt;string&gt; · **Default:** `HOME`, `PATH`, `CODEX_HOME`, `TMPDIR`, `USER`<br>Environment variables passed to agent subprocesses; your list replaces the default. See [Provider credentials](#provider-credentials). |
-| `execution.env.login_auth` | array&lt;string&gt; · **Default:** `[]`<br>Providers (`claude`, `codex`) whose agents sign in through the CLI's own login, so their unset credential variables are not reported. |
+| `execution.env.login_auth` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Providers (`claude`, `codex`) whose agents sign in through the CLI's own login, so their unset credential variables are not reported. |
 | `execution.codex.sandbox` | string · **Default:** `workspace-write`<br>Codex sandbox mode: `read-only`, `workspace-write` or `danger-full-access`. |
 | `execution.codex.approval_policy` | **Advanced.** string · **Default:** Unset<br>Codex approval policy: `untrusted`, `on-request` or `never`. |
 

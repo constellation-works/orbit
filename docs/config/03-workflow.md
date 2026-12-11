@@ -126,7 +126,7 @@ Two of the pools also feed Orbit's own work while that work's purpose pool is un
 | Key | Default | What it does |
 |---|---|---|
 | `workflow.purpose_crews.<purpose>` | `[]` | Weighted pool for one purpose of work. Unset or `[]` keeps the purpose's earlier route. See [purpose crew pools](16-crew-purposes.md#purpose-crew-pools). |
-| `workflow.final_recovery_wait_hours` | `24` | Hours before an uncleared [final-recovery wait](26-final-recovery.md#see-and-answer-a-waiting-task) becomes a decision request. |
+| `workflow.final_recovery_wait_hours` | `24` | **Advanced.** Hours before an uncleared [final-recovery wait](26-final-recovery.md#see-and-answer-a-waiting-task) becomes a decision request. |
 
 `<purpose>` is one of these.
 
