@@ -412,3 +412,72 @@ fn task_pilot_refusals_are_expected_by_code_but_prose_mentions_stay_unexpected()
         );
     }
 }
+
+#[test]
+fn baseline_red_holds_are_expected_but_a_quoted_marker_stays_unexpected() {
+    // The hold a required command leaves when it is red on the candidate and on
+    // its pinned base alike (`BaselineRedHold::text`), as the dispatcher wraps it
+    // on the `job run-pipeline-worker` audit row.
+    let hold_json = concat!(
+        r#"{"base_ref":"refs/remotes/origin/agent-main","base_sha":"a1b2c3","#,
+        r#""command":"make ci-guards","run_id":"jrun-20261210-1134-c3"}"#,
+    );
+    let hold = format!(
+        "[baseline_red] {hold_json} required validation 'make ci-guards' on candidate d4e5f6 (exit 2)."
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&hold),
+        ),
+        FailureClass::Expected,
+        "a bare baseline-red hold is a documented hold"
+    );
+
+    let dispatched = format!(
+        "execution failed: v2 job dispatch: deterministic action `candidate_validate` failed: \
+         execution failed: {hold}"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&dispatched),
+        ),
+        FailureClass::Expected,
+        "a dispatched baseline-red hold is a documented hold even when its audit row has failure status"
+    );
+
+    // The hold's diagnostic tail quotes a denial fragment; the hold still wins.
+    let denial_tail = format!(
+        "{dispatched} Base verdict: failed identically; guard output: permission denied \
+         writing .orbit/tmp/guard.log"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&denial_tail),
+        ),
+        FailureClass::Expected,
+        "denial wording in the hold's diagnostic tail does not change a baseline-red hold"
+    );
+
+    // A marker quoted inside another failure's text is not the hold.
+    for quoted in [
+        "execution failed: plugin tool 'guard.run' exited with 1: [baseline_red] retry later",
+        "execution failed: deterministic action `pr_complete` failed: forge reported \
+         [baseline_red] for pull request #42",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(quoted),
+            ),
+            FailureClass::Unexpected,
+            "a baseline-red marker quoted inside another failure stays unexpected: {quoted}"
+        );
+    }
+}

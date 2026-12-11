@@ -182,6 +182,7 @@ To list denials, open Health › Incidents › Events with `status=denied` for y
 |---|---|---|
 | `orbit doctor` findings | `expected` (finished) or `unexpected` (errored early) | Completed check exits 1 with `error_message` `doctor reported findings: <n> failure(s) (<check names>), <m> warning(s)`. Early errors stay `unexpected`. |
 | Typed task-pilot refusals | `expected` | Matches code at message start only: `task_pilot_already_running`, `task_pilot_delivery_running`, `task_pilot_replica_checkout`, `task_pilot_unsupported_status`, `task_pilot_human_crew`, `task_pilot_no_diff_task`. Mid-prose quotes (such as plugin stderr) stay `unexpected`. |
+| Baseline-red validation holds | `expected` | Matches the `[baseline_red]` marker at message start, past the dispatcher's wrappers (``execution failed: v2 job dispatch: deterministic action `candidate_validate` failed: execution failed: [baseline_red] …``). Mid-prose quotes (such as plugin stderr) stay `unexpected`. |
 | Provider limits and run deferrals | `deferred` (never failure) | Any row with `[provider_limit]`, or `pipeline.run.deferred` (claimed leaf `reason: provider_limit`, or deferred CI sweep `reason: deferred` with CI run IDs under `detail`). Failure-only surface; never counts toward tool failure rate. |
 
 <a id="cost-and-incident-reads"></a>
