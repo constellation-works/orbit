@@ -311,6 +311,75 @@ fn capped_regression_draws_without_arrivals_withhold_their_filing_lag() {
 }
 
 #[test]
+fn capped_regression_draws_exclude_outside_horizon_followups() {
+    isolated(
+        "backlog_rework::capped_regression_draws_exclude_outside_horizon_followups",
+        || {
+            let fixture = Fixture::new();
+            // Every bundle holds two follow-ups filed 100 days out, past
+            // the 90-day (2160-hour) horizon.
+            double_fix_history(&fixture, Duration::days(100));
+            backlog_task(&fixture, "Future work", &["file:risky.rs"], &[], &[]);
+            // A bound of one generated follow-up cuts every two-fix bundle,
+            // alongside complete draws that sample no regression.
+            let server = fixture.server_with_envs(
+                false,
+                &[(
+                    orbit_core::test_support::BACKLOG_FORECAST_MAX_GENERATED_ENV,
+                    "1".as_ref(),
+                )],
+            );
+            let capped = json_ok(server.get(&format!("{ENDPOINT}&concurrency=1")));
+            drop(server);
+            let forecast = &capped["forecast"];
+            let truncated = forecast["simulation_truncated"].as_u64().unwrap();
+            assert!(
+                truncated > 0 && truncated < 1000,
+                "a subset of draws must be capped: {forecast}"
+            );
+            // Only complete draws sample the horizon: the capped draws'
+            // partial outside-horizon counts must not leak into the mean, so
+            // the zero-follow-up complete draws report a measured zero.
+            assert_eq!(
+                forecast["regression_rework"]["detection_outside_horizon"]
+                    .as_f64()
+                    .unwrap(),
+                0.0,
+                "{forecast}"
+            );
+            if !capped["if_approved"].is_null() {
+                assert_eq!(
+                    capped["if_approved"]["regression_rework"]["detection_outside_horizon"]
+                        .as_f64()
+                        .unwrap(),
+                    0.0,
+                    "{}",
+                    capped["if_approved"]
+                );
+            }
+
+            // The production bound accommodates the full bundle, so the same
+            // history's uncapped draws schedule follow-ups past the horizon.
+            let server = fixture.server(false);
+            let complete = json_ok(server.get(&format!("{ENDPOINT}&concurrency=1")));
+            let forecast = &complete["forecast"];
+            assert_eq!(
+                forecast["simulation_truncated"].as_u64().unwrap(),
+                0,
+                "{forecast}"
+            );
+            assert!(
+                forecast["regression_rework"]["detection_outside_horizon"]
+                    .as_f64()
+                    .unwrap()
+                    > 0.0,
+                "{forecast}"
+            );
+        },
+    );
+}
+
+#[test]
 fn regression_bundles_keep_multiplicity_and_donor_lock_contention() {
     isolated(
         "backlog_rework::regression_bundles_keep_multiplicity_and_donor_lock_contention",
