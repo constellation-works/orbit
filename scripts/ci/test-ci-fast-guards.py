@@ -2242,6 +2242,18 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
                 [
                     "test",
                     "-p",
+                    "orbit-mcp",
+                    "-p",
+                    "orbit-cli",
+                    "--test",
+                    "boundary",
+                    "role_surface::role_surface_budget",
+                    "--",
+                    "--exact",
+                ],
+                [
+                    "test",
+                    "-p",
                     "orbit-exec",
                     "-p",
                     "orbit-cli",
@@ -2287,7 +2299,7 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
         result = self.run_guard("check-goldens.sh", "--update")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
-        self.assertEqual(len(calls), 10)
+        self.assertEqual(len(calls), 11)
         for call in calls:
             self.assertEqual(call["help"], "1")
             self.assertEqual(call["output"], "1")

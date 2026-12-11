@@ -60,9 +60,11 @@ fixture when a plan adds, removes or renames a builtin MCP tool, or changes its
 advertised description or input schema. A placement-only change, id-route-only
 change, or implementation-only edit that leaves the advertised name,
 description and input schema unchanged does not trigger it. Keep the measured
-surface within the recorded ceilings. If a change requires more surface, raise
-only the affected ceiling in this file as a reviewed decision and explain in
-the PR why the role needs the extra surface, as the file comment requires.
+surface within the recorded ceilings. `make goldens` runs this check as
+`role_surface_budget` through its golden script, so an overrun fails before
+handoff. If a change requires more surface, raise only the affected ceiling in
+this file as a reviewed decision and explain in the PR why the role needs the
+extra surface, as the file comment requires.
 
 Each advertised builtin tool description is also bounded at 300 characters
 (`chars().count()`). Move detailed policy or rules into the installed Orbit
