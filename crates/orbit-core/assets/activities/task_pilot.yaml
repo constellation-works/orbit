@@ -757,10 +757,13 @@ spec:
     - Registration wiring: for a new or renamed action or a changed
       cross-module interface, inspect the existing sites it needs to resolve
       and run: the typed action catalog or registry, any embedding or asset
-      registry, the dispatcher, and module declarations or re-exports. Propose
-      a site only when source evidence shows it must change, and record why in
-      `assessment_rationale`. Do not sweep every registry or caller; a
-      same-name action-body-only change adds no registry selector.
+      registry, the dispatcher, and module declarations or re-exports. A new
+      `#[cfg(feature = "test-support")]` hook, or a new `pub` or `pub(crate)`
+      child-module re-export, changes the owning `mod.rs`: propose that
+      declaration file. Propose a site only when source evidence shows it must
+      change, and record why in `assessment_rationale`. Do not sweep every
+      registry or caller; a same-name action-body-only change adds no registry
+      selector.
     - Parent module declaration: when the plan creates a new Rust source or
       test file in a directory whose existing declaration file (`main.rs`,
       `mod.rs`, `lib.rs` or `<dir>.rs`) must declare it with a `mod`

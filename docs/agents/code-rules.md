@@ -127,6 +127,29 @@ fixtures to get past it. Its fixtures run with
 This rule stays out of the shipped skill reference: its guard and allowlist exist
 only in this checkout, so a consumer workspace has neither file.
 
+## orbit-core module facades
+
+`crates/orbit-core/AGENTS.md` makes each `app/<subject>/` and `unit/<name>/`
+directory reach its callers only through its `mod.rs` facade. When a plan
+does either of these, declare that `mod.rs` with `file:` and cite its
+`path:line` evidence in `assessment_rationale`:
+
+- adds a child module declaration (`mod x;`, any visibility), with or without
+  a new file; or
+- adds, changes or removes a `pub`, `pub(crate)` or `pub use` re-export in
+  that file, including a `#[cfg(feature = "test-support")]` hook.
+
+No declaration comes from these alone:
+
+- body-only edits to a child module that leave the `mod` declarations and
+  re-exports in `mod.rs` unchanged;
+- a private item or private `use` in a child module or in `mod.rs`, since
+  nothing outside the directory can name it through the facade;
+- a caller that only uses an export the facade already has.
+
+A plan that edits a facade without declaring it widens onto the `mod.rs`
+mid-run, as `app/resident/mod.rs` has repeatedly. Declare it up front.
+
 ## CodeQL helper selection
 
 Before prescribing helper filenames, check them against exclusions in
