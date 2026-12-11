@@ -21,11 +21,10 @@ pub(super) struct TaskCrew<'a> {
 }
 
 impl TaskCrew<'_> {
-    /// Refuse when every drawable candidate's `[crews.<name>] env` names a
-    /// source this process does not hold. Names each crew and source, never a
-    /// value. Passes when some candidate can run, when no crew source is
-    /// unset, or when the candidates cannot be resolved (the run's own
-    /// admission then reports that).
+    /// Refuse when any drawable candidate's `[crews.<name>] env` names a
+    /// source this process does not hold. The subsequent draw is unrestricted,
+    /// so even one unready candidate could be selected. Names each crew and
+    /// source, never a value. Unresolvable candidates are left to admission.
     pub(super) fn require_ready(&self) -> Result<(), OrbitError> {
         let unready = self.unready()?;
         if unready.is_empty() {
@@ -59,17 +58,6 @@ impl TaskCrew<'_> {
             .iter()
             .filter(|candidate| candidate.weight > 0)
             .collect();
-        let is_unset = |name: &str| {
-            unset
-                .iter()
-                .any(|unset| same_crew_family(&unset.crew, name))
-        };
-        if candidates
-            .iter()
-            .any(|candidate| !is_unset(&candidate.crew.name))
-        {
-            return Ok(Vec::new());
-        }
         Ok(unset
             .iter()
             .filter(|unset| {

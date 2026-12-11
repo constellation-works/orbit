@@ -3,6 +3,7 @@
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
+use orbit_store::contract::TaskDocumentUpdateParams;
 
 use super::*;
 
@@ -105,8 +106,57 @@ fn unset_crew_source_refuses_before_any_admission_effect() {
     assert_eq!(admitted["completion"], "review", "{admitted}");
 }
 
+fn mixed_crew_pool_refuses_before_any_admission_effect() {
+    let (mut f, _, _) = super::inline_publication::supported_incident();
+    let config = f.repo.join(".orbit/config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let pool = "[workflow]\nmedium_complexity_crews = [\"fixture\", \"ready\"]\n";
+    std::fs::write(
+        &config,
+        format!(
+            "{}\n[crews.ready]\nprovider = \"codex\"\nmodel = \"ready-model\"\nbackend = \"cli\"\n",
+            text.replacen("[workflow]\n", pool, 1)
+        ),
+    )
+    .unwrap();
+    f.set_crew_env(&format!("FIXTURE_CREW_TOKEN={CREW_SOURCE}"));
+    f.runtime
+        .stores()
+        .task_documents()
+        .update_task_document(
+            &f.task,
+            TaskDocumentUpdateParams {
+                actor: "system".into(),
+                crew: Some(None),
+                crew_source: Some(None),
+                complexity: Some(orbit_types::task::TaskComplexity::Medium),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let request = super::inline_publication::rework(&f);
+    let before = snapshot(&f);
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        request,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("crew `fixture`") && error.contains(CREW_SOURCE),
+        "{error}"
+    );
+    assert_eq!(
+        snapshot(&f),
+        before,
+        "mixed pool refusal must precede reservation, charge and readmission"
+    );
+}
+
 crate::scenario_table!(
     source_repair_preflight_scenarios,
     invalid_plans_refuse_before_any_admission_effect,
-    unset_crew_source_refuses_before_any_admission_effect
+    unset_crew_source_refuses_before_any_admission_effect,
+    mixed_crew_pool_refuses_before_any_admission_effect
 );

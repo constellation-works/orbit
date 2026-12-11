@@ -168,6 +168,8 @@ Missing or ambiguous grant, receipt-origin or parent history refuses. A held ret
 
 ### What a submit reserves
 
+Before reserving, source repair refuses if any drawable crew needs an unset or empty environment source, even when another crew in the pool is ready. Set the named sources or select a ready crew before retrying; the refusal makes no reservation, charge or task readmission.
+
 The append-only reservation captures the current validation and review policy, and operator provenance, before admission. The new run has `completion: review` and `auto_fix: false`. It inherits no successful checkpoints. It must implement, validate and undergo configured review afresh.
 
 Publication stays lease checked and reuses the original PR. The lineage and current policy are checked again before any source effect.
