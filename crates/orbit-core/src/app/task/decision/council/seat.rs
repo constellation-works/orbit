@@ -16,6 +16,7 @@ use crate::app::task::TaskRecords;
 use crate::app::task::decision::listing::decision_request_shown;
 use crate::app::task::decision::query::local_task_decision_requests;
 use crate::runtime::Host;
+use crate::unit::executor::can_inspect;
 
 /// Who raised a request, as far as its record says.
 struct Raiser {
@@ -73,13 +74,20 @@ impl ActCouncils<'_> {
     /// holds, and return the members to start: one for each crew of
     /// `acts.council` the raiser does not run on, each with its brief. Nothing
     /// is seated, and no member starts, when the request is the operator's
-    /// alone or a council already settled it.
-    pub(crate) fn seat(&self, run_id: &str, task_id: &str) -> Result<Value, OrbitError> {
+    /// alone or a council already settled it. With `inspects`, the members read
+    /// a pinned revision, so a crew that cannot inspect source refuses the
+    /// seating like a crew that cannot be dispatched.
+    pub(crate) fn seat(
+        &self,
+        run_id: &str,
+        task_id: &str,
+        inspects: bool,
+    ) -> Result<Value, OrbitError> {
         let rt = self.0;
         rt.ensure_coordination_task_write_permitted()?;
         let mut seated = None;
         rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-            seated = Some(self.seat_locked(run_id, task_id)?);
+            seated = Some(self.seat_locked(run_id, task_id, inspects)?);
             Ok(())
         })?;
         let (request, council) = match seated {
@@ -166,6 +174,7 @@ impl ActCouncils<'_> {
         &self,
         run_id: &str,
         task_id: &str,
+        inspects: bool,
     ) -> Result<Result<(DecisionRequest, ActCouncil), String>, OrbitError> {
         let rt = self.0;
         let Some(request) = local_task_decision_requests(rt, task_id)?
@@ -204,7 +213,7 @@ impl ActCouncils<'_> {
             Ok(plan) => plan,
             Err(reason) => return Ok(Err(reason)),
         };
-        let council = match seating(rt.host(), run_id, &request, &plan) {
+        let council = match seating(rt.host(), run_id, &request, &plan, inspects) {
             Ok(council) => council,
             Err(reason) => return Ok(Err(reason)),
         };
@@ -237,13 +246,16 @@ fn not_seated(reason: &str) -> Value {
 }
 
 /// The council `plan` seats on `request` for run `run_id`, or why the
-/// request is the operator's: a listed crew this workspace cannot dispatch,
-/// or nobody left to sit.
+/// request is the operator's: a listed crew this workspace cannot dispatch
+/// (unknown or disabled, or, with `inspects`, unable to read pinned source),
+/// or nobody left to sit. A member that would fail at launch is never seated,
+/// since it would count toward the threshold and stall the council.
 fn seating(
     rt: &Host,
     run_id: &str,
     request: &DecisionRequest,
     plan: &CouncilPlan,
+    inspects: bool,
 ) -> Result<ActCouncil, String> {
     let crews = rt.admission_crew_settings();
     let raiser = Raiser::of(request);
@@ -253,11 +265,28 @@ fn seating(
         let crew = crews.crews.get(name).ok_or_else(|| {
             format!("acts.council lists crew `{name}`, which this workspace cannot dispatch")
         })?;
+        if !crew.enabled {
+            return Err(format!(
+                "acts.council lists {}",
+                orbit_config::disabled_crew_message(name)
+            ));
+        }
         let model = crew.assignment.model.as_str();
         let provider = crew.assignment.provider.as_str();
         if raiser.runs_on(name, provider, model) {
             sat_out.push(name.clone());
             continue;
+        }
+        if inspects
+            && !can_inspect(rt.stored(), crew).map_err(|error| {
+                format!("acts.council crew `{name}` could not be checked for inspection: {error}")
+            })?
+        {
+            return Err(format!(
+                "acts.council lists crew `{name}`, which cannot inspect the pinned source: its \
+                 provider `{provider}` has no CLI runtime or its executor declares no \
+                 `inspection_args`"
+            ));
         }
         let same_family = raiser
             .family

@@ -16,8 +16,8 @@ use super::auto_effort::{
 };
 use super::candidate_assignment::task_crew_source;
 use super::draw::{
-    can_inspect, complexity_crews_key, partition_inspecting, permitted_candidates,
-    pools_from_input, seeded_crew_ticket, sole_candidate, weighted_candidates, weighted_draw,
+    complexity_crews_key, partition_inspecting, permitted_candidates, pools_from_input,
+    seeded_crew_ticket, sole_candidate, weighted_candidates, weighted_draw,
 };
 use super::model_refusal::{
     MuseModelRefusals, claimed_leaf_muse_model_refusals, is_muse_crew, model_access_hold,
@@ -34,6 +34,7 @@ use crate::app::task::{CrewCandidate, InspectionPool};
 use crate::runtime::Host;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
+use crate::unit::executor::can_inspect;
 
 pub(super) fn capture_auto_crew_pools(
     rt: &Host,

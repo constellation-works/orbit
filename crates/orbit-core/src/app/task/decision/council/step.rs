@@ -37,8 +37,13 @@ impl ActCouncils<'_> {
                     "fast_forwarded": false,
                 })
             });
+        // The members read the pinned revision with native tools, so a crew
+        // that cannot inspect is no member of a council on a Git workspace.
+        let inspects = source
+            .get("source_revision")
+            .is_some_and(|revision| !revision.is_null());
         let mut seated = self
-            .seat(run_id, task_id)
+            .seat(run_id, task_id, inspects)
             .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
         seated["workspace_path"] = json!(workspace_root);
         seated["source"] = source;
