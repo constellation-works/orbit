@@ -37,8 +37,9 @@ Contents:
    write response with `head`/`cut`. If the result is uncertain, list/search before
    retrying: a lost reply does not mean the task was not created.
    - `fields: ["id"]`
-     returns the bare ID and cannot carry the optional `warnings` metadata (see
-     Warnings in [`task-authoring-new-files.md`](task-authoring-new-files.md)); omit `fields` when warnings matter. Never put `warnings`
+     returns the keyed object `{"id": "..."}` with the optional `warnings`
+     metadata attached (see
+     Warnings in [`task-authoring-new-files.md`](task-authoring-new-files.md)); the singular alias `field: "id"` returns the bare ID and cannot carry `warnings`, so omit `field` (or use `fields`) when warnings matter. Never put `warnings`
      in `fields`: it is not a task field, and the add is refused before it is stored.
 6. Pass blocking edges as `dependencies` in the same `orbit.task.add` write; it
    validates them as `orbit.task.update` does. Guarded creation (`request_id`)

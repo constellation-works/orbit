@@ -73,9 +73,10 @@ brief; if the brief contradicts what a resumed conversation remembers, the
 brief wins.
 
 Your grant is frozen for the cycle. A maintenance notice open in a covered
-workspace, or a passed deadline, empties the rights for that cycle: you may
-still read, comment, escalate and checkpoint, but dispatch, promote, merge,
-refresh, delivery and claim recovery and plugin upgrade are refused. Notices narrow; they never widen.
+workspace, or a passed deadline, empties all granted rights for that cycle
+(`rights` refused, `observe_only` set): you may still read, comment, escalate
+and checkpoint, but every right-gated write is refused. Notices narrow; they
+never widen.
 
 ## The cycle, in order
 

@@ -35,10 +35,10 @@ The ordinary task-record projection catalogue is:
 
 ```text
 id, workspace, parent_id, title, description, acceptance_criteria,
-dependencies, resolved_dependencies, tags, required_tools, granted_tools,
+dependencies, resolved_dependencies, tags, hold, required_tools, granted_tools,
 requires_labels, not_before, started_at, scheduled_hold, plan,
 execution_summary, context_files,
-created_by, created_by_model, planned_by, implemented_by, status, terminal, priority,
+created_by, created_by_model, actor, planned_by, implemented_by, status, terminal, priority,
 complexity, type, pr_status, external_refs, relations,
 source_task_id, job_run_id, job_run_machine, crew, resolved_crew,
 crew_model, crew_unresolved, os_requirement, placement_wait, experiments,
@@ -232,13 +232,13 @@ when only the pipeline can prove the rest of the criterion after the handoff:
   merged (at least one passed; none failed, pending or unreported). On
   `pr_complete` and claimed PR owner landing, skipped/neutral counts only
   when complete history shows no prior failure. Both read checks on the
-  merged head. `orbit workflow land` and owner auto-landing check them before
+  merged head. `orbit.workflow` action `land` and owner auto-landing check them before
   merging and record them with that merge, so retries after a failed
   settlement read count them only for that merge.
 - `merged`: the verified PR head merged into its target. Observed by
   `pr_complete`, confirmed batch PR merge (`git_merge` `pr_merge`), claimed
-  PR owner landing (ordinary and intent reconciliation), `orbit workflow
-  land`, owner auto-landing, and ordinary external-merge settlement
+  PR owner landing (ordinary and intent reconciliation), `orbit.workflow`
+  action `land`, owner auto-landing, and ordinary external-merge settlement
   (including rescued claims).
 - `base_ci`: base-branch CI passed after the merge. No step observes it yet,
   so the criterion always holds.
@@ -252,7 +252,7 @@ Batch PR merge and ordinary external-merge settlement observe `merged`, never
 `required_checks` on their own.
 
 External settlement can also reuse required-check evidence already recorded
-for a matching native `orbit workflow land` or auto-landing merge.
+for a matching native `orbit.workflow` action `land` or auto-landing merge.
 
 `owed_to` is refused on an `unmet` entry. When a completing or landing step
 observes matching evidence, it records each matched partial in an
@@ -291,7 +291,7 @@ still recorded in `unmet_criteria_met_by_pipeline` once per merge even when
 another criterion keeps the task held. Stopped or revoked `handed_off` claim
 settlement records no criterion met.
 
-`orbit workflow land` and owner auto-landing anticipate `required_checks` and
+`orbit.workflow` action `land` and owner auto-landing anticipate `required_checks` and
 `merged` during candidate selection so a task whose only partials are owed to
 them is not refused before merging, then settle using evidence observed for
 that merge, including required-check evidence recorded by the native landing

@@ -73,7 +73,9 @@ Comments and
 other metadata edits do not repeat the footprint warning; readiness remains
 visible in the task response. Warnings never refuse the write.
 `warnings` is optional write-response metadata: it is absent when empty and is
-returned only on an object response, so omit `fields` on the write to receive it.
+returned only on an object response — including a keyed single-field `fields`
+projection such as `fields: ["id"]` — so omit the singular bare-value `field`
+alias on the write to receive it.
 
 It is not a projection selector, so a request selecting `warnings` is refused
 before persistence; fix the request by dropping that selector rather than
