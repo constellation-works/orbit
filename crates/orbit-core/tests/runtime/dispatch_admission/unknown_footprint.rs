@@ -86,6 +86,7 @@ fn set_context(runtime: &OrbitRuntime, task: &str, selectors: &[&str]) {
 
 /// Append the receipt a task-pilot assessment leaves, as the pilot does.
 fn record_pilot_assessment(runtime: &OrbitRuntime, task: &str) {
+    let feasibility_rules = orbit_core::test_support::pilot_feasibility_rules_digest();
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),
     )
@@ -107,7 +108,12 @@ fn record_pilot_assessment(runtime: &OrbitRuntime, task: &str) {
                 actor: None,
                 at,
                 by: "task-pilot".into(),
-                message: "operation_id=fixture-pilot\n{\"assessment\":{}}".into(),
+                // The pilot seals the feasibility rules it ran under; a receipt
+                // without the current digest is stale.
+                message: format!(
+                    "operation_id=fixture-pilot\n{}",
+                    json!({"assessment": {}, "pilot_feasibility_rules": feasibility_rules}),
+                ),
                 operation_id: None,
             }],
             ..Default::default()

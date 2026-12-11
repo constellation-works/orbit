@@ -109,9 +109,16 @@ pub(super) fn held_pilot_warning(fx: &Fixture, author: Option<&str>) -> String {
     )
     .unwrap();
     let task = created["id"].as_str().unwrap().to_string();
-    let mut audit = json!({"assessment": {
-        "surface_warnings": [{"text": "The change reaches an unnamed surface.", "holds_promotion": true}],
-    }});
+    // The task pilot seals the feasibility rules it ran under; a receipt
+    // without the current digest is stale and cannot be approved.
+    let mut audit = json!({
+        "assessment": {
+            "surface_warnings": [
+                {"text": "The change reaches an unnamed surface.", "holds_promotion": true}
+            ],
+        },
+        "pilot_feasibility_rules": orbit_core::test_support::pilot_feasibility_rules_digest(),
+    });
     if let Some(author) = author {
         let jobs = orbit_core::runtime::JobRuns::shared(
             fx.runtime.sqlite_store().unwrap(),
