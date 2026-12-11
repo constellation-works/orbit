@@ -46,7 +46,7 @@ use crate::app::task::TaskDispatchPort;
 use crate::runtime::Stored;
 
 pub(crate) use ballot::CouncilCaller;
-pub(crate) use blind::council_member_read;
+pub(crate) use blind::{council_member_read, singular_field};
 
 /// What a council would sit on for one open act request.
 pub(crate) struct CouncilPlan {
