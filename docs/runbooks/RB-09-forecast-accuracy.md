@@ -71,7 +71,7 @@ The drain's own run is not a delivery: it records forecasts while idle and does 
 
 the target minute has ended and has a measured row. These alone contribute to error summaries; the report does not certify how completely that minute was sampled. A live delivery in a paired minute does not move it into `gap`. At each offset, paired + pending + missing equals the selected recorded point count, and missing = unsampled + partial + gap. `unmeasured` remains pending + missing.
 
-`--wide` text columns `PAIRS`, `PENDING`, `MISSING` and the error columns keep their meaning; `UNSAMPLED`, `PARTIAL` and `GAP` follow `MISSING`. JSON adds `unsampled`, `partial` and `gap` beside `missing`. Not every forecast necessarily records every offset (the configured horizon can cap it). An empty cohort has zero counts, empty pairs/drains and null errors.
+`--wide` text columns `PAIRS`, `PENDING`, `MISSING` and the error columns keep their meaning; `UNSAMPLED`, `PARTIAL` and `GAP` follow `MISSING`. JSON adds `unsampled`, `partial` and `gap` beside `missing`. A forecast misses an offset only when its horizon is shorter than that offset. The horizon is the fixed 120-minute cap (`AUTO_CONCURRENCY_HORIZON_CAP_MINUTES`), which exceeds the 30-minute largest offset, so current forecasts record all four. An empty cohort has zero counts, empty pairs/drains and null errors.
 
 ### 5. Compare raw and attributed errors
 
@@ -93,7 +93,7 @@ Read the per-drain decision columns on that same selection. Shadow columns count
 
 JSON keeps the existing shadow fields and adds `enforce_admitted` (a count), `gap_held` (the task ids) and `pull_held` (a request count). `PULL_REQUESTS` and `PULL_SENT` still count both modes.
 
-History is normally pruned after 30 days by run GC, which keeps the newest 10,000 forecasts and the host minutes they pair with whatever their age, and each key's newest 200 deliveries by admission, plus its newest 200 eligible completed deliveries by finish time, and the newest 200 of each crew model per key (or more when the configured profile window is larger).
+History is normally pruned after 30 days by run GC, which keeps the newest 10,000 forecasts and the host minutes they pair with whatever their age, and each key's newest 200 deliveries by admission, plus its newest 200 eligible completed deliveries by finish time, and the newest 200 of each crew model per key.
 
 An explicit earlier timestamp can select surviving rows, but cannot recover pruned measurements or infer historical source/settings. This reporting change does not establish calibration or enforcement readiness. See [accuracy design semantics](../design/auto-concurrency/2_design.md#81-the-accuracy-report).
 
@@ -101,11 +101,11 @@ An explicit earlier timestamp can select surviving rows, but cannot recover prun
 
 This is the column reference `orbit run profiles --help` used to carry.
 
-Lists one resource profile per workspace, work class and complexity, learned from the CPU and memory each delivery's workers recorded. A delivery is the chain of runs for one task, counted from its admission; resumed or retried deliveries are left out. Each profile covers the key's last 50 completed deliveries, whatever their age, across every crew model and Orbit version.
+Lists one resource profile per workspace, work class and complexity, learned from the CPU and memory each delivery's workers recorded. A delivery is the chain of runs for one task, counted from its admission; resumed or retried deliveries are left out. Each profile covers the key's last 50 completed deliveries (a fixed window, `AUTO_CONCURRENCY_PROFILE_WINDOW`), whatever their age, across every crew model and Orbit version.
 
 Admission prices a task by its crew model's own profile of the key while that has at least `min_profile_deliveries`, and by this union otherwise; `--json` lists each crew model's share under `crews`. `auto-task:<template>` profiles have no complexity.
 
-HORIZON is the minute at which fewer than one in ten deliveries is still running, capped at `horizon_cap_minutes`. PEAK_CPU is the highest mean cores before it and PEAK_MEM the highest 90th-percentile memory, each with the minute it occurs. CPU_P50, CPU_P90, MEM_P50 and MEM_P90 are the nearest-rank 50th and 90th percentiles of each delivery's own highest minute.
+HORIZON is the minute at which fewer than one in ten deliveries is still running, capped at the fixed 120 minutes (`AUTO_CONCURRENCY_HORIZON_CAP_MINUTES`). PEAK_CPU is the highest mean cores before it and PEAK_MEM the highest 90th-percentile memory, each with the minute it occurs. CPU_P50, CPU_P90, MEM_P50 and MEM_P90 are the nearest-rank 50th and 90th percentiles of each delivery's own highest minute.
 
 They stay high when deliveries peak in different minutes, so they can be several times PEAK_CPU; a sparse profile still shows them from however many deliveries it has. SPREAD says how far deliveries disagree with that average (per-minute standard deviation over mean, for CPU and memory): near 0 is a profile stable enough to forecast with, near or above 1 one that is not.
 
