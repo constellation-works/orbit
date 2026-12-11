@@ -20,7 +20,7 @@ use orbit_tools::{ReservationOwnerContext, ToolContext};
 use orbit_types::task::{
     ACT_COUNCIL_ACTOR, ACT_COUNCIL_JOB, ACT_COUNCIL_SEATED_EVENT, ActApproval, ActCouncil,
     ActCouncilMember, ActCouncilState, DecisionActState, DecisionRequest, DecisionRequestState,
-    TaskHistoryEntry, TaskStatus,
+    TaskComplexity, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::tool::{McpTransport, ToolSessionContext};
 use orbit_types::workflow::activity_job::SCRIPT_CAPABILITY_HOST;
@@ -1398,6 +1398,97 @@ fn a_member_reads_no_identity_through_a_task_show() {
             .unwrap();
         assert_eq!(bare, json!("hidden"), "{field}: {bare}");
     }
+    // A bare `field: "actor"` answers the creation record with no key to
+    // judge it by, so the whole record is hidden instead of leaking the
+    // writer's label through the unredacted object.
+    let agent_runtime = orbit_core::runtime::with_actor(
+        council.fx.runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::agent("codex"),
+    );
+    let agent_filed = task::add_task(
+        &agent_runtime,
+        task::TaskAddParams {
+            title: "Agent filed part".into(),
+            description: "Fixture work".into(),
+            acceptance_criteria: vec!["Done".into()],
+            complexity: TaskComplexity::Low,
+            context_files: vec!["file:src/lib.rs".into()],
+            crew: Some("sol".into()),
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let created = task::get_task_history(council.fx.runtime.stored(), &agent_filed)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.event == "created")
+        .expect("creation history carries the filing actor");
+    assert_eq!(
+        created.actor.as_ref().map(|actor| actor.label.as_str()),
+        Some("codex"),
+        "{created:?}"
+    );
+    for id in [&holder, &agent_filed] {
+        let bare_actor = council
+            .member_call(
+                &run,
+                None,
+                "orbit.task.show",
+                json!({"id": id, "field": "actor"}),
+            )
+            .unwrap();
+        assert_eq!(bare_actor, json!("hidden"), "{id}: {bare_actor}");
+        let keyed_actor = council
+            .member_call(
+                &run,
+                None,
+                "orbit.task.show",
+                json!({"id": id, "fields": ["actor"]}),
+            )
+            .unwrap();
+        assert_eq!(keyed_actor["actor"], json!("hidden"), "{id}: {keyed_actor}");
+    }
+    // A JSON-array-encoded singular `field` parses like `projection_fields`
+    // parses it, so it names the same identity field and is hidden.
+    for (id, field) in [
+        (holder.as_str(), "[\"planned_by\"]"),
+        (holder.as_str(), "[\"implemented_by\"]"),
+        (holder.as_str(), "[\"crew\"]"),
+        (agent_filed.as_str(), "[\"actor\"]"),
+    ] {
+        let bare = council
+            .member_call(
+                &run,
+                None,
+                "orbit.task.show",
+                json!({"id": id, "field": field}),
+            )
+            .unwrap();
+        assert_eq!(bare, json!("hidden"), "{field}: {bare}");
+    }
+    // An absent identity value stays absent through the encoded selector,
+    // and an encoded non-identity field still answers its value.
+    let bare_absent = council
+        .member_call(
+            &run,
+            None,
+            "orbit.task.show",
+            json!({"id": holder, "field": "[\"orchestrator\"]"}),
+        )
+        .unwrap();
+    assert!(bare_absent.is_null(), "{bare_absent}");
+    let bare_title = council
+        .member_call(
+            &run,
+            None,
+            "orbit.task.show",
+            json!({"id": holder, "field": "[\"title\"]"}),
+        )
+        .unwrap();
+    assert_eq!(bare_title, json!("Withdraw the design"));
     // Free text stays as written.
     let title = council
         .member_call(
