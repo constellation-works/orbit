@@ -138,7 +138,7 @@ The machine label is caller-chosen, so this is policy, not a security boundary. 
 
 ## Let reviewers confirm a red base
 
-A red base is a base commit whose own checks already fail. `review.baseline_commands` lists commands settlement may rerun on the host, besides `workflow.required_validation_commands`, to confirm a [reviewer's red-base claim](05-workflow-validation.md#a-red-base-is-held-not-blocked).
+A red base is a base commit whose own checks already fail. `review.baseline_commands` lists commands settlement may rerun on the host, besides `workflow.required_validation_commands`, to confirm a [reviewer's red-base claim](30-validation-holds.md#check-a-reviewers-red-base-claim).
 
 - A listed command is binding. It needs a passing record or a claim that settlement reproduces, or the review settles incomplete.
 - A confirmed claim holds the task in the backlog until the command passes on the base.

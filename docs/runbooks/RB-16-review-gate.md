@@ -817,7 +817,7 @@ If a signal or the output-capture limit stops the candidate instead, the claim s
 
 ### Known red
 
-A confirmed claim whose candidate failures are all failed tests the base fails too is known red, by the rule required validation applies ([configuration](../config/05-workflow-validation.md#a-red-base-is-held-not-blocked)). The candidate run must have:
+A confirmed claim whose candidate failures are all failed tests the base fails too is known red, by the rule required validation applies ([configuration](../config/30-validation-holds.md#a-red-base-is-held-not-blocked)). The candidate run must have:
 
 - completed without a timeout or supervisor stop;
 - printed no sandbox deferral notice; and

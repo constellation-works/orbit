@@ -107,7 +107,7 @@ Backlog selection also withholds that task as `dependency_not_delivered`. Merge 
 
 ### Completion and owner-landing holds
 
-Completion and owner landing also end `held` on typed parked decisions. Their `delivery_*` diagnostic codes are listed in [delivery refusals](../config/05-workflow-validation.md#delivery-refusals-are-held).
+Completion and owner landing also end `held` on typed parked decisions. Their `delivery_*` diagnostic codes are listed in [delivery refusals](../config/30-validation-holds.md#delivery-refusals-are-held).
 
 Common parked cases include:
 

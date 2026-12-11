@@ -49,7 +49,7 @@ If the system comment says the candidate is host-local, recover or push the name
 
 Do not run `orbit job resume <held_run_id>`. Resume refuses held runs of this kind.
 
-See [configuration reference](../config/05-workflow-validation.md#owner-sign-off-holds-the-run-owner_signoff_required).
+See [configuration reference](../config/30-validation-holds.md#owner-sign-off-holds-the-run-owner_signoff_required).
 
 ## A task blocked by an implementer's blocker
 
@@ -99,7 +99,7 @@ Requeue is refused while the run still runs. A plain requeue refuses while the r
 
 Explicit discard records that the next run starts fresh. The next run starts fresh from the base.
 
-The refusal from `orbit job resume` repeats these steps with the run's own worktree and branch. See [configuration reference](../config/05-workflow-validation.md#agent-declared-blockers-stop-the-run).
+The refusal from `orbit job resume` repeats these steps with the run's own worktree and branch. See [configuration reference](../config/30-validation-holds.md#agent-declared-blockers-stop-the-run).
 
 ## A delivery held at the landing review gate
 

@@ -282,7 +282,7 @@ The owner clock sweep resumes stopped waiting gates without an operator once a f
 
 The stop's typed `waiting_gate` field distinguishes these from candidate failures, conflicts, and review refusals; opaque diagnostic text does not authorize retries. The sweep uses the same guarded retry reservation as **Retry landing**, preserves the accepted handoff, and records each retry in `landing_retry_reserved` history.
 
-Automatic retries open at most attempts 2–4, waiting at least 60, 120, and 240 seconds after each stop. Explicit retries count toward this automatic ceiling and remain available after it is exhausted; see [stopped owner landing retries](../config/05-workflow-validation.md#delivery-refusals-are-held). Older stops without typed waiting evidence continue to require explicit recovery.
+Automatic retries open at most attempts 2–4, waiting at least 60, 120, and 240 seconds after each stop. Explicit retries count toward this automatic ceiling and remain available after it is exhausted; see [stopped owner landing retries](../config/30-validation-holds.md#retry-a-stopped-owner-landing). Older stops without typed waiting evidence continue to require explicit recovery.
 
 ### Retry landing or recover the claim
 

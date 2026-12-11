@@ -596,7 +596,7 @@ the task to `backlog` by itself when all of these hold: the release came from
 a claimed leaf rather than the owner's own run; the owner understands the
 field (an older owner holds the task for an operator); the blocker's
 `requires_os` (`linux`, `macos` or `windows`, see
-[agent-declared blockers](../config/05-workflow-validation.md#agent-declared-blockers-stop-the-run))
+[agent-declared blockers](../config/30-validation-holds.md#agent-declared-blockers-stop-the-run))
 names an OS other than the leaf's host; and the task's `os:` tags are absent
 or include that OS.
 
