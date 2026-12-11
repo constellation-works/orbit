@@ -14,7 +14,7 @@ use crate::executor::automation::vcs::commit::commit_failure_candidate;
 use crate::executor::automation::vcs::git::git_output;
 
 /// Read the branch and committed head kept by a failure handoff.
-fn candidate_head(
+pub(super) fn candidate_head(
     process_env: &orbit_common::Env,
     workspace_path: &Path,
 ) -> Result<(String, String), OrbitError> {

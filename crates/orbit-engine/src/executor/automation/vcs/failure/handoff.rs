@@ -6,6 +6,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
+use super::adoption_conflict::hold_unresolved_adoption_conflict;
 use super::conflict::{
     blocked_pr_body, checkpoint_base_sha, conflicts_from_error, pipeline_step, unmerged_paths,
 };
@@ -286,6 +287,21 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         );
     }
 
+    // A candidate adopted with a merge conflict reaches here with its markers
+    // as ordinary uncommitted bytes when no worker resolved them. Committing
+    // them would push the conflict to the adopted branch and advance the open
+    // pull request, and every hold below commits what the checkout holds.
+    if let Some(held) = hold_unresolved_adoption_conflict(
+        host,
+        input,
+        &task,
+        run_id,
+        failed_step_id,
+        &workspace_path,
+    )? {
+        return Ok(held);
+    }
+
     // [ORB-23956] The implementer stopped because owner approval is not
     // recorded yet. That is a wait, not a candidate failure: do not abort a
     // rebase, push a branch, or open a PR. [ORB-23966] The handoff commits
@@ -304,12 +320,13 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         );
     }
 
-    let mut conflicting_paths = unmerged_paths(&host.process_env(), &workspace_path)?;
+    let process_env = host.process_env();
+    let mut conflicting_paths = unmerged_paths(&process_env, &workspace_path)?;
     // [ORB-13455] Task and run ownership do not prove this run started the
     // Git rebase. Only the rebase `sync_base` started from the prepared
     // checkpoint may be aborted; any other rebase is left exactly as found.
-    let rebase_aborted = if rebase_in_progress(&host.process_env(), &workspace_path)? {
-        if !prepared_attempt_owns_rebase(&host.process_env(), input, &workspace_path)? {
+    let rebase_aborted = if rebase_in_progress(&process_env, &workspace_path)? {
+        if !prepared_attempt_owns_rebase(&process_env, input, &workspace_path)? {
             return refuse_foreign_rebase(
                 host,
                 &task,
@@ -320,7 +337,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
                 &workspace_path,
             );
         }
-        git_command_success(&host.process_env(), &workspace_path, &["rebase", "--abort"])?
+        git_command_success(&process_env, &workspace_path, &["rebase", "--abort"])?
     } else {
         false
     };
