@@ -281,6 +281,7 @@ Do not run a repair merely to collect health evidence. Explicit repair flags ope
 
 | Conditional check | Emitted after a successful repair |
 |---|---|
+| `fix-missing-pr-refs` | `ok`, number of review tasks whose pull request references were restored |
 | `fix-stale-locks` | `ok`, number of dead-holder records cleared (lock files preserved) |
 | `fix-stale-task-locks` | `ok`, number of conclusively stale reservations released |
 | `fix-state-directory-permissions` | `ok`, number of writable Orbit state directories restricted to owner-only access |
