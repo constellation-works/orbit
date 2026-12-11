@@ -401,23 +401,51 @@ sys.stdout.flush()
 ///
 /// Drop and the deadline path send SIGTERM while this child is still unreaped,
 /// so the group id cannot have been reused, then SIGKILL only if it is still
-/// the live leader. The runner reaps descendants before it exits on SIGTERM.
+/// the live leader. When spawned inside an isolated subreaper test process,
+/// `terminate` also explicitly reaps any orphaned descendants adopted by that
+/// subreaper after SIGKILL escalation.
 #[cfg(target_os = "linux")]
 struct OwnedRunner {
     child: Child,
+    adopt_descendants: bool,
+    adopted_reaps: Vec<(libc::pid_t, libc::c_int)>,
 }
 
 #[cfg(target_os = "linux")]
 impl OwnedRunner {
     fn spawn(command: &mut Command) -> Self {
+        Self::spawn_inner(command, false)
+    }
+
+    fn spawn_in_subreaper(command: &mut Command) -> Self {
+        Self::spawn_inner(command, true)
+    }
+
+    fn spawn_inner(command: &mut Command, adopt_descendants: bool) -> Self {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
         let child = command.spawn().expect("spawn subreaper runner");
-        Self { child }
+        Self {
+            child,
+            adopt_descendants,
+            adopted_reaps: Vec::new(),
+        }
+    }
+
+    fn adopted_reap_signal(&self, pid: libc::pid_t) -> Option<libc::c_int> {
+        self.adopted_reaps
+            .iter()
+            .rev()
+            .find_map(|&(reaped_pid, status)| {
+                (reaped_pid == pid && libc::WIFSIGNALED(status)).then(|| libc::WTERMSIG(status))
+            })
     }
 
     fn terminate(&mut self) {
         if matches!(self.child.try_wait(), Ok(Some(_))) {
+            if self.adopt_descendants {
+                self.reap_adopted_descendants();
+            }
             return;
         }
         let pgid = self.child.id() as libc::pid_t;
@@ -430,7 +458,12 @@ impl OwnedRunner {
         let deadline = Instant::now() + SUBREAPER_TERMINATE_CUTOFF;
         loop {
             match self.child.try_wait() {
-                Ok(Some(_)) => return,
+                Ok(Some(_)) => {
+                    if self.adopt_descendants {
+                        self.reap_adopted_descendants();
+                    }
+                    return;
+                }
                 Ok(None) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(20));
                 }
@@ -443,12 +476,48 @@ impl OwnedRunner {
             unsafe { libc::kill(-pgid, libc::SIGKILL) };
             let _ = self.child.wait();
         }
+        if self.adopt_descendants {
+            self.reap_adopted_descendants();
+        }
+    }
+
+    fn reap_adopted_descendants(&mut self) {
+        let deadline = Instant::now() + SUBREAPER_TERMINATE_CUTOFF;
+        loop {
+            loop {
+                let mut status: libc::c_int = 0;
+                // SAFETY: `adopt_descendants` is enabled only inside an
+                // isolated subreaper test process with no concurrent child
+                // owners, so `waitpid(-1, WNOHANG)` reaps only this fixture's
+                // adopted descendants without touching any other test's child.
+                let rc = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+                if rc > 0 {
+                    self.adopted_reaps.push((rc, status));
+                    continue;
+                }
+                if rc == -1 {
+                    match std::io::Error::last_os_error().raw_os_error() {
+                        Some(libc::EINTR) => continue,
+                        Some(libc::ECHILD) => return,
+                        _ => return,
+                    }
+                }
+                break;
+            }
+            if Instant::now() >= deadline {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn wait_finished(&mut self, deadline: Duration) -> Option<std::process::ExitStatus> {
         let start = Instant::now();
         loop {
             if let Ok(Some(status)) = self.child.try_wait() {
+                if self.adopt_descendants {
+                    self.reap_adopted_descendants();
+                }
                 return Some(status);
             }
             if start.elapsed() >= deadline {
@@ -1217,6 +1286,23 @@ exit "$sub_rc"
 fn owned_runner_allows_subreaper_late_reap_and_retains_bounded_escalation() {
     use std::os::unix::process::ExitStatusExt;
 
+    if crate::isolated_test::run_in_child(
+        "web_serve_shutdown::owned_runner_allows_subreaper_late_reap_and_retains_bounded_escalation",
+    ) {
+        return;
+    }
+
+    // SAFETY: this isolated child process runs only this test, so setting
+    // PR_SET_CHILD_SUBREAPER makes this fixture own and reap any descendant
+    // orphaned when SIGKILL escalation kills the Python subreaper runner,
+    // without affecting other tests in the parallel runner.
+    assert_eq!(
+        unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) },
+        0,
+        "enable fixture subreaper: {}",
+        std::io::Error::last_os_error()
+    );
+
     fn spawn_stalled_subreaper(
         temp_dir: &std::path::Path,
         late_reap_after_kill_secs: Option<&str>,
@@ -1263,7 +1349,7 @@ exec sleep 300
             command.env("QA_RUNNER_IGNORE_TERM", "1");
         }
 
-        let mut runner = OwnedRunner::spawn(&mut command);
+        let mut runner = OwnedRunner::spawn_in_subreaper(&mut command);
         let ready_deadline = Instant::now() + Duration::from_secs(5);
         while !ready_file.exists() {
             assert!(
@@ -1379,8 +1465,27 @@ exec sleep 300
         "outer guard escalation must remain bounded, took {:?}",
         escalate_started.elapsed()
     );
+    assert_eq!(
+        escalate_runner.adopted_reap_signal(escalate_descendant_pid),
+        Some(libc::SIGKILL),
+        "fixture subreaper must own and explicitly reap the SIGKILLed orphaned descendant"
+    );
     assert_pid_gone(escalate_runner_pid, "escalated runner");
     assert_pid_gone(escalate_descendant_pid, "escalated descendant");
+
+    // 4. Forced SIGKILL escalation and descendant reaping through Drop.
+    let escalate_drop_temp = tempdir().expect("tempdir");
+    let (escalate_drop_runner, escalate_drop_runner_pid, escalate_drop_descendant_pid) =
+        spawn_stalled_subreaper(escalate_drop_temp.path(), None, None, true);
+    let escalate_drop_started = Instant::now();
+    drop(escalate_drop_runner);
+    assert!(
+        escalate_drop_started.elapsed() < Duration::from_secs(10),
+        "Drop guard escalation must remain bounded, took {:?}",
+        escalate_drop_started.elapsed()
+    );
+    assert_pid_gone(escalate_drop_runner_pid, "escalated Drop runner");
+    assert_pid_gone(escalate_drop_descendant_pid, "escalated Drop descendant");
 }
 
 #[cfg(target_os = "linux")]
@@ -1403,20 +1508,6 @@ fn make_fifo(path: &std::path::Path) {
 #[cfg(target_os = "linux")]
 fn assert_pid_gone(pid: libc::pid_t, context: &str) {
     assert!(pid > 1, "{context}: pid {pid} is not a fixture child");
-    // A descendant SIGKILLed by the outer guard is reaped by its nearest live
-    // ancestor, which can be outside this fixture (init or a host subreaper).
-    // Until that reap lands, signal 0 still succeeds on the zombie, so poll for
-    // ESRCH within a bound instead of sampling once. The assertions below still
-    // require ESRCH and an absent unreaped child.
-    let poll_deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        // SAFETY: signal 0 only probes this fixture's recorded pid.
-        let probe_rc = unsafe { libc::kill(pid, 0) };
-        if probe_rc == -1 || Instant::now() >= poll_deadline {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
     // SAFETY: signal 0 only probes this fixture's recorded pid.
     let kill_rc = unsafe { libc::kill(pid, 0) };
     let kill_err = std::io::Error::last_os_error().raw_os_error();
