@@ -65,6 +65,8 @@ mod admission {
     }
 }
 
+#[path = "acts_table.rs"]
+mod acts_table;
 #[path = "default_crew/crew_pools.rs"]
 mod crew_pools;
 #[path = "review_layers/deprecated_aliases.rs"]

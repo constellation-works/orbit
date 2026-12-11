@@ -316,6 +316,15 @@ seeding is in
 | `decision_channel.notice_after` | string · **Default:** `"60m"`<br>How long a warn notice that an operator did not post stands before a `notice_standing` state routine observes it, or `off`. |
 | `acts.host_workspace` | string · **Default:** Unset<br>Global config only. Workspace this machine owns (name or `ws_*` ID) that holds operator act requests about the machine itself or raised from a replica checkout. |
 | `acts.env_pass` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Environment variable names a `free_form` operator act may ask to have passed to its command line; none may start with `ORBIT_`. |
+| `acts.machine_approval` | string · **Default:** `"off"`<br>Global config only. Whether a council reads the act approval table: `off` leaves every act to the operator, `shadow` records a council's ballots while the operator still decides, `on` lets them release an act. Any value but `off` needs a non-empty `acts.council`. |
+| `acts.orbit` | string · **Default:** `"single"`<br>Global config only. Council approval an `orbit` act needs while `acts.machine_approval` is `shadow` or `on`: `single`, `quorum` or `all`. |
+| `acts.script` | string · **Default:** `"single"`<br>Global config only. The same for a `script` act. |
+| `acts.free_form` | string · **Default:** `"all"`<br>Global config only. The same for a `free_form` act. |
+| `acts.council` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Crews whose runs approve acts, one member per crew, each defined in the global config. |
+| `acts.council_runs` | string · **Default:** `"sandbox"`<br>Global config only. What a council-approved `free_form` act runs with: the script sandbox at `[acts.council_ceiling]`, or `host`, unconfined. |
+| `acts.council_ceiling.write_roots` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Absolute directories a council-approved `free_form` act may write in the script sandbox. |
+| `acts.council_ceiling.network` | string · **Default:** `"none"`<br>Global config only. Network it may reach there: `none`, `https` or `any`. |
+| `acts.council_ceiling.env_pass` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Environment variable names it may be passed there; none may start with `ORBIT_`. |
 | `seeding.routines` | string or array&lt;string&gt; · **Default:** `all`<br>Which shipped default routines this workspace seeds: `"all"`, `"none"` or a list of file stems. |
 | `seeding.auto_tasks` | string or array&lt;string&gt; · **Default:** `all`<br>The same policy for shipped default auto-tasks, by name. |
 | `retention.audit_days` | integer · **Default:** `60`<br>Days `orbit gc audit` keeps audit rows (1–36500). |

@@ -6,8 +6,11 @@ use orbit_common::governance::authorization::{
     authorize, classify_agent_tool_grant, governed_command, governed_tool,
     operator_override_active,
 };
+use orbit_common::governance::consensus_policy::{
+    act_floor_reason, consensus_operation, floor_reason,
+};
 use orbit_types::tool::McpCapability;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `resident-mandates.md` says a headless CLI process with no agent declaration
 /// and no session grants gets no capability when `ORBIT_OPERATOR` is unset or
@@ -154,4 +157,63 @@ fn script_grant_and_revoke_are_operator_only_for_agents_and_the_cli() {
             .unwrap_or_else(|| panic!("script {subcommand} has a governed row"));
         assert_eq!(row.allowed, &[McpCapability::Operator]);
     }
+}
+
+/// Canonical call inputs from name and value pairs.
+fn call(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+        .collect()
+}
+
+/// Operator acts §5 rule 1: calls that make authority are on the floor, by
+/// the ids the governed catalogue gives them.
+#[test]
+fn authority_making_calls_are_on_the_floor_and_named_in_the_catalogue() {
+    for operation in [
+        "orbit.script.grant",
+        "script grant",
+        "script.grant",
+        "orbit.decision.apply_tool_allow",
+        "orbit.decision.apply_tool_revoke",
+        "orbit.decision.channel_register",
+        "plugin.enable",
+    ] {
+        assert!(
+            consensus_operation(operation).is_some(),
+            "{operation} is a catalogued operation"
+        );
+        assert!(
+            floor_reason(operation, &call(&[])).is_some(),
+            "{operation} is on the floor"
+        );
+    }
+    // Revoking a script grant and disabling a plugin give no authority.
+    assert!(floor_reason("orbit.script.revoke", &call(&[])).is_none());
+    assert!(floor_reason("plugin.disable", &call(&[])).is_none());
+}
+
+/// An act that sets a consensus, acts, resident or credential key stays the
+/// operator's; other settings and tools are left to the table.
+#[test]
+fn an_act_on_a_setting_keeps_the_resident_and_credential_keys_on_the_floor() {
+    for key in [
+        "acts.machine_approval",
+        "consensus.quorum",
+        "resident.shift_start",
+        "resident.seats",
+        "execution.env.login_auth",
+        "github.api_key",
+    ] {
+        for operation in ["orbit.config.set", "config.set"] {
+            assert!(
+                act_floor_reason(operation, &call(&[("key", key)])).is_some(),
+                "{operation} key={key} is on the act floor"
+            );
+        }
+    }
+    assert!(act_floor_reason("orbit.config.set", &call(&[("key", "review.timing")])).is_none());
+    assert!(act_floor_reason("orbit.task.update", &call(&[("key", "resident.seats")])).is_none());
+    assert!(act_floor_reason("orbit.script.grant", &call(&[])).is_some());
 }

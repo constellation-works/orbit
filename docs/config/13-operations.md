@@ -141,24 +141,70 @@ See [worktree reclamation](../runbooks/RB-24-worktree-reclaim.md).
 
 ## Configure operator acts
 
-The `[acts]` section configures host-level settings for operator act requests (`act_request` decisions whose options carry `orbit`, `script` or `free_form` acts).
+The `[acts]` section configures host-level settings for operator act requests (`act_request` decisions whose options carry `orbit`, `script` or `free_form` acts): where they live, what a command line may be passed, and the approval table that says who may approve each kind.
 
 ```toml
 [acts]
 host_workspace = "ws_01abc..."
 env_pass = ["GH_TOKEN"]
+machine_approval = "off"     # off | shadow | on
+orbit = "single"             # single | quorum | all
+script = "single"
+free_form = "all"
+council = []                 # crews, for example ["crew-a", "crew-b", "crew-c"]
+council_runs = "sandbox"     # sandbox | host
+
+[acts.council_ceiling]
+write_roots = []
+network = "none"             # none | https | any
+env_pass = []
 ```
 
 | Key | Default | Allowed | What it sets |
 |---|---|---|---|
 | `acts.host_workspace` | unset | Owned workspace name or `ws_*` ID | Workspace this machine owns that holds act requests about the machine itself or raised from a replica checkout |
 | `acts.env_pass` | `[]` | Environment variable names, none starting `ORBIT_` | Names a `free_form` act may ask to have passed to its command line |
+| `acts.machine_approval` | `off` | `off`, `shadow`, `on` | Whether a council reads the approval table |
+| `acts.orbit` | `single` | `single`, `quorum`, `all` | Council approval an `orbit` act needs |
+| `acts.script` | `single` | `single`, `quorum`, `all` | Council approval a `script` act needs |
+| `acts.free_form` | `all` | `single`, `quorum`, `all` | Council approval a `free_form` act needs |
+| `acts.council` | `[]` | Crew names defined in the global config | The council: one member per crew |
+| `acts.council_runs` | `sandbox` | `sandbox`, `host` | What a council-approved `free_form` act runs with |
+| `acts.council_ceiling.write_roots` | `[]` | Absolute paths with no `..` | Directories a council-approved `free_form` act may write in the script sandbox |
+| `acts.council_ceiling.network` | `none` | `none`, `https`, `any` | Network it may reach there |
+| `acts.council_ceiling.env_pass` | `[]` | Environment variable names, none starting `ORBIT_` | Names it may be passed there |
 
-- `[acts]` is read from the host's global `~/.orbit/config.toml` only. A workspace `config.toml` that sets `[acts]` is refused at load, and `orbit config set` requires `--global` (`orbit config set --global acts.host_workspace <workspace>`).
+- `[acts]` is read from the host's global `~/.orbit/config.toml` only. A workspace `config.toml` that sets `[acts]` or `[acts.council_ceiling]` is refused at load, and `orbit config set` requires `--global` (`orbit config set --global acts.host_workspace <workspace>`).
 - An act request targeting a task lives in that task's workspace on the host that owns it, and an act request raised inside an owned workspace lives there.
 - A raise with no task and no owned workspace — such as an unbound MCP session raising a host-level act, a raise from a replica checkout, or a call naming `host` without `workspace` or a target task — lives in `acts.host_workspace`.
 - Without `acts.host_workspace`, a raise that needs it is refused, naming `acts.host_workspace`. Setting it to a missing workspace or a replica checkout this machine does not own is also refused.
 - Every `[acts]` key sits on the resident configuration floor: a resident agent's write is refused.
+
+### The approval table
+
+The table says who may approve an act while the operator is away. With `machine_approval = "off"`, the default, the table is not read: every act waits for the operator's press and no council run starts. Fill in the table ahead, then set `machine_approval` when you leave.
+
+| Approval | Releases the act |
+|---|---|
+| `operator` | One press of yours, from the dashboard's operator session or `orbit decision answer`. Accepted under every table |
+| `single` | One council member approves and none declines |
+| `quorum` | A majority of the council approves |
+| `all` | Every council member approves |
+
+- `shadow` keeps every act yours. A council's ballots are only recorded beside your answer, so you can compare them before turning machine approval `on`.
+- `on` lets the council release an act at its kind's value.
+- `machine_approval` set to `shadow` or `on` with an empty `acts.council` fails the load, naming both keys. Each council entry must name a crew the global config defines; an unknown crew or one listed twice also fails the load. Set `acts.council` before `acts.machine_approval`.
+- `orbit decision show <id>` prints each act's `approval` line: who may approve it now and why. A host whose `[acts]` table cannot be read shows `operator`.
+- The council itself is not built yet: under any value, only your press approves an act.
+
+**What no table lowers.** Whatever the table says, these acts stay `operator`:
+
+- An `orbit` act on the operator-only floor (see [The operator-only floor](#the-operator-only-floor)), or one that sets a `consensus.*`, `acts.*` or `resident.*` key or a credential key.
+- A `script` act whose approval would first grant the script ("Grant and run").
+- A `free_form` act whose line names an `ORBIT_*` variable, such as the operator override.
+- An act with `needs`. Such an act is refused at the raise today.
+
+`council_runs = "host"` is the bypass mode. A council-approved line then runs unconfined, as your own press runs it, and can edit this table, the store and the grants. With `sandbox`, the default, it runs in the script sandbox at `[acts.council_ceiling]`, which by default can write nowhere and reach no network.
 
 ### Let a command line ask for an environment variable
 
@@ -353,7 +399,7 @@ A tool selector is an operation ID plus optional `name=value` pairs matched agai
 
 Some calls stay `operator_only` no matter what `[consensus]` lists say:
 
-- **Consensus-table floor:** granting or widening resident rights, a configuration write to an `acts` or `consensus` key, and answering a `resident_authority` decision request. A selector placing any of these on a weaker list loads with a warning, repeated by `orbit consensus show`.
+- **Consensus-table floor:** granting or widening resident rights, a configuration write to an `acts` or `consensus` key, answering a `resident_authority` decision request, granting a script, allowing or revoking a plugin apply tool, registering a decision channel, and enabling a plugin from the dashboard. A selector placing any of these on a weaker list loads with a warning, repeated by `orbit consensus show`. An operator act on any of them stays the operator's under every `[acts]` table.
 - **Resident config floor:** when a resident calls `orbit.config.set`, Orbit always refuses writes to `acts.*`, `consensus.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*`, and credential keys (`execution.env.login_auth` or any key with a segment containing `token`, `secret`, `credential`, `password` or `api_key`), whatever its rights or lists say.
 
 ### Inspect consensus and name a leader

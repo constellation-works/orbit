@@ -7,7 +7,49 @@
     "workspace_exists": true
   },
   "provenance": {
+    "acts.council": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.council_ceiling.env_pass": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.council_ceiling.network": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.council_ceiling.write_roots": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.council_runs": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "acts.env_pass": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.free_form": {
       "scope": "built-in",
       "state": "default",
       "tier": "standard",
@@ -17,6 +59,27 @@
     "acts.host_workspace": {
       "scope": "built-in",
       "state": "unset",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.machine_approval": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.orbit": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "acts.script": {
+      "scope": "built-in",
+      "state": "default",
       "tier": "standard",
       "path": null,
       "shadowed_by": []

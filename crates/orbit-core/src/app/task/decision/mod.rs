@@ -25,6 +25,7 @@
 
 mod act;
 mod answering;
+mod approval;
 mod candidate_disposition;
 mod handoff_landing;
 mod listing;

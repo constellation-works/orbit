@@ -69,7 +69,89 @@ macro_rules! with_housekeeping_keys {
         description: "Environment variable names a free_form operator act may ask to be passed.",
         section: ConfigSection::Housekeeping, order: 96,
         allowed: format("environment variable names, none starting ORBIT_"),
-        resolve: |raw: Option<Vec<String>>| resolve::resolve_acts_env_pass(raw.unwrap_or_default()),
+        resolve: |raw: Option<Vec<String>>| act::resolve_env_pass(raw, "acts.env_pass"),
+    },
+    acts_machine_approval: orbit_types::task::MachineApproval => String {
+        key: "acts.machine_approval", value_type: "string",
+        description: "Whether a council reads the act approval table; off leaves every act to the \
+                      operator.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: one_of(orbit_types::task::MachineApproval::NAMES),
+        detail: "shadow records a council's ballots while the operator still decides. Any value \
+                 but off needs a non-empty acts.council.",
+        resolve: act::resolve_machine_approval,
+    },
+    acts_orbit: orbit_types::task::ActApproval => String {
+        key: "acts.orbit", value_type: "string",
+        description: "Council approval an orbit act needs while acts.machine_approval is shadow \
+                      or on.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: one_of(orbit_types::task::ActApproval::TABLE_NAMES),
+        resolve: |raw: Option<String>| {
+            act::resolve_table_entry(raw, orbit_types::task::ActApproval::Single, "acts.orbit")
+        },
+    },
+    acts_script: orbit_types::task::ActApproval => String {
+        key: "acts.script", value_type: "string",
+        description: "Council approval a script act needs while acts.machine_approval is shadow \
+                      or on.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: one_of(orbit_types::task::ActApproval::TABLE_NAMES),
+        resolve: |raw: Option<String>| {
+            act::resolve_table_entry(raw, orbit_types::task::ActApproval::Single, "acts.script")
+        },
+    },
+    acts_free_form: orbit_types::task::ActApproval => String {
+        key: "acts.free_form", value_type: "string",
+        description: "Council approval a free_form act needs while acts.machine_approval is \
+                      shadow or on.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: one_of(orbit_types::task::ActApproval::TABLE_NAMES),
+        resolve: |raw: Option<String>| {
+            act::resolve_table_entry(raw, orbit_types::task::ActApproval::All, "acts.free_form")
+        },
+    },
+    acts_council: Vec<String> => Vec<String> {
+        key: "acts.council", value_type: "array<string>",
+        description: "Crews whose runs approve acts, one member per crew.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: format("accepted crew references"),
+        resolve: act::resolve_council,
+    },
+    acts_council_runs: orbit_types::task::CouncilRuns => String {
+        key: "acts.council_runs", value_type: "string",
+        description: "What a council-approved free_form act runs with: the script sandbox, or the \
+                      host unconfined.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: one_of(orbit_types::task::CouncilRuns::NAMES),
+        detail: "host is the bypass mode: a line a council approved then runs as the operator's \
+                 own press runs it.",
+        resolve: act::resolve_council_runs,
+    },
+    acts_council_ceiling_write_roots: Vec<std::path::PathBuf> => Vec<String> {
+        key: "acts.council_ceiling.write_roots", value_type: "array<string>",
+        description: "Directories a council-approved free_form act may write in the script \
+                      sandbox.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: format("absolute paths with no .."),
+        resolve: act::resolve_council_ceiling_write_roots,
+    },
+    acts_council_ceiling_network: orbit_types::workflow::activity_job::ScriptNetwork => String {
+        key: "acts.council_ceiling.network", value_type: "string",
+        description: "Network a council-approved free_form act may reach in the script sandbox.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: one_of(act::COUNCIL_CEILING_NETWORKS),
+        resolve: act::resolve_council_ceiling_network,
+    },
+    acts_council_ceiling_env_pass: Vec<String> => Vec<String> {
+        key: "acts.council_ceiling.env_pass", value_type: "array<string>",
+        description: "Environment variable names a council-approved free_form act may be passed \
+                      in the script sandbox.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: format("environment variable names, none starting ORBIT_"),
+        resolve: |raw: Option<Vec<String>>| {
+            act::resolve_env_pass(raw, "acts.council_ceiling.env_pass")
+        },
     },
     resident_default_rights: Vec<orbit_types::workflow::ResidentRight> => Vec<String> {
         key: "resident.default_rights", value_type: "array<string>",

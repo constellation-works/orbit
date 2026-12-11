@@ -112,6 +112,12 @@ The raise is refused, naming the act, when:
 tool and its command-line form, the input field by field, what the registry
 declares about the tool, each target task as it reads now, a one-sentence
 preview where the tool has one, and whether a dry run would admit the call.
+
+Each call's `approval` line says who may approve it under the host's `[acts]`
+table: `operator` unless the operator turned machine approval on, and always
+`operator` for a call that makes authority, such as a rights grant or an
+`acts.*` setting.
+
 Your label, consequence and reason come last, marked as the raiser's. Write
 them to match the calls, because the operator sees both.
 

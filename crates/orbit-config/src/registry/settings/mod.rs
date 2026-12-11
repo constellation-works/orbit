@@ -1,9 +1,11 @@
+mod act;
 mod machine;
 mod projections;
 mod resolve;
 mod snapshot;
 mod table;
 
+pub use act::{ActsSettings, CouncilCeiling};
 pub use machine::{
     AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT, AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES,
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,

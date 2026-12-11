@@ -815,6 +815,42 @@ fn a_line_that_fails_or_cannot_start_records_why() {
     assert_eq!(lines(&ran).len(), 2, "nothing ran");
 }
 
+fn a_council_never_approves_a_line_naming_an_orbit_variable() {
+    let fx = Fixture::new();
+    std::fs::write(
+        fx.global.join("config.toml"),
+        "[workflow]\ndefault_crew = \"sol\"\n\n\
+         [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
+         [acts]\nmachine_approval = \"on\"\nfree_form = \"single\"\ncouncil = [\"sol\"]\n",
+    )
+    .unwrap();
+    let cwd = repo(&fx);
+    let plain = raised(
+        &fx,
+        &fx.task("Rebuild the index", "dk"),
+        line_act("make index", &cwd),
+    );
+    let overriding = raised(
+        &fx,
+        &fx.task("List as the operator", "dk"),
+        line_act("ORBIT_OPERATOR=1 orbit task list", &cwd),
+    );
+    let approval = |request_id: &str| card(&fx, request_id)["approval"].clone();
+    assert_eq!(
+        approval(&plain),
+        json!({"approval": "single", "reason": "acts.free_form = \"single\""})
+    );
+    let shown = approval(&overriding);
+    assert_eq!(shown["approval"], "operator", "{shown}");
+    assert!(
+        shown["reason"]
+            .as_str()
+            .unwrap()
+            .contains("a line that names an ORBIT_* variable"),
+        "{shown}"
+    );
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     an_approved_line_runs_once_with_only_the_allowed_environment,
@@ -823,4 +859,5 @@ crate::scenario_table!(
     a_raise_refuses_a_line_that_cannot_run_as_written,
     a_raise_binds_a_line_to_a_registered_directory,
     a_line_that_fails_or_cannot_start_records_why,
+    a_council_never_approves_a_line_naming_an_orbit_variable,
 );
