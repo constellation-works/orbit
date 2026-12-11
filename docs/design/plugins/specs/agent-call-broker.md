@@ -393,7 +393,7 @@ behind `orbit-core`, not `orbit-engine`, so the listener reaches dispatch throug
 existing host seam (`RuntimeHost`) and not through a new crate dependency.
 
 **Which calls it serves.** Every call a sandboxed nested `orbit` makes to a tool whose
-registration is a plugin backend, plus the five host-credentialed reads, the claimed
+registration is a plugin backend, plus the host-credentialed reads above, the claimed
 worker's owner calls above and the guarded
 resident actions (`orbit.workflow` action `ship`, `orbit.decision` action `raise`, `orbit.workflow` actions `land` and `refresh`, `orbit.task.recover` actions `repilot`, `requeue` and `resume_delivery`, and
 the move to `done` via `orbit.task.update`) below. That covers `orbit tool run <ns>.<verb>`, its
@@ -545,7 +545,7 @@ service side regardless.
 - The request is refused with `plugin_broker_refused` when its `cwd` does not resolve inside
   the run's worktree, it names a workspace other than the run's (the run's own workspace is accepted under any of its spellings: logical id, registered name or task-partition id; a run with no recorded workspace accepts none), it asks for a dry run (the
   nested `orbit` answers those itself), or it names a tool outside the plugin tools, the
-  five read-only `github.*` tools, `CLAIMED_OWNER_TOOLS` and a resident cycle's guarded ship, decision raise, landing, refresh, re-pilot, requeue, delivery recovery, job invocation, run cancellation, configuration write, auto-task definition add/update and move to `done`
+  read-only `github.*` tools, `CLAIMED_OWNER_TOOLS` and a resident cycle's guarded ship, decision raise, landing, refresh, re-pilot, requeue, delivery recovery, job invocation, run cancellation, configuration write, auto-task definition add/update and move to `done`
   (§3). Claimed-owner calls also pass
   the claim-specific scope checks described above.
 - `orbit.task.resume_delivery`, `orbit.pipeline.invoke`, `orbit.pipeline.cancel`, `orbit.config.set`, `orbit.auto_task.add` and `orbit.auto_task.update` use the
@@ -782,8 +782,8 @@ anything:
 - With `ORBIT_PLUGIN_BROKER` set, plugin tool calls go to the broker.
 - Without it (the agent unset it, or a wrapper removed it), plugin tool calls are refused with
   `plugin_broker_unavailable`. The nested `orbit` never falls back to in-process execution:
-  the mask hides the backend's state, and the secret store reads as empty. The five
-  `github.*` reads are refused the same way, as `capability_denied` naming the masked
+  the mask hides the backend's state, and the secret store reads as empty. The
+  `github.*` reads (§3) are refused the same way, as `capability_denied` naming the masked
   `~/.config/gh` and the missing broker, instead of running `gh` into its login prompt. A
   claimed worker's owner call with a remote owner fails as `owner_route_unavailable` naming
   the missing broker, and any other owner coordination call is refused as
