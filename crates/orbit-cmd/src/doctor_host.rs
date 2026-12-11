@@ -46,7 +46,11 @@ impl Host for DoctorHost {
         crews: &[(String, Vec<CrewEnvVar>)],
         env: &Env,
     ) -> Vec<String> {
-        crate::service_environment::crew_source_environment_warnings(global_root, crews, env)
+        orbit_runtime::host::service_environment::crew_source_environment_warnings(
+            global_root,
+            crews,
+            env,
+        )
     }
 
     fn browser_kit(&self, layout: &KitLayout, env: &Env) -> BrowserKit {

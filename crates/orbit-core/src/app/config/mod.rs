@@ -92,14 +92,8 @@ pub enum Outcome {
     Shown(Box<ConfigShowData>),
     /// Data for `orbit config get`.
     Got(ConfigGetResult),
-    /// Applied CLI `orbit config set` write plus the host global root for
-    /// service-environment warnings.
-    SetLiteral {
-        /// Applied write outcome.
-        outcome: ConfigWriteOutcome,
-        /// Host global root for post-write service-environment checks.
-        global_root: PathBuf,
-    },
+    /// Applied CLI `orbit config set` write.
+    SetLiteral(Box<ConfigWriteOutcome>),
     /// Static configuration key catalog.
     Keys(&'static Value),
     /// Resolved `config.toml` path.
@@ -150,10 +144,7 @@ impl App for ConfigApp {
                 let caller = caller_for_core(core);
                 let outcome =
                     write::set_key_literal_for_caller(core, &caller, &key, &value, scope, init)?;
-                Outcome::SetLiteral {
-                    outcome,
-                    global_root: runtime.global_root(),
-                }
+                Outcome::SetLiteral(Box::new(outcome))
             }
             Command::Keys => Outcome::Keys(view::key_catalog()),
             Command::Path { global } => Outcome::Path(read::config_path(core, global)?),

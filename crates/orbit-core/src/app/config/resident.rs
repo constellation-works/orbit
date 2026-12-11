@@ -22,10 +22,14 @@ pub(super) fn set(core: &Core, input: &Value) -> Result<Value, OrbitError> {
         ConfigWriteInit::RequireExisting,
         Some(&call.old_value),
     )?;
-    Ok(json!({
+    let mut response = json!({
         "key": call.key,
         "scope": outcome.scope,
         "old_value": outcome.old_value,
         "new_value": outcome.new_value,
-    }))
+    });
+    if !outcome.warnings.is_empty() {
+        response["warnings"] = json!(outcome.warnings);
+    }
+    Ok(response)
 }

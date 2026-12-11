@@ -262,9 +262,13 @@ async fn apply_dashboard_write(
                 "new_value": outcome.new_value,
                 "rows": outcome.rows,
             });
+            if !outcome.warnings.is_empty() {
+                body["warnings"] = json!(outcome.warnings);
+            }
             if let Some(request) = &outcome.request {
                 body["outcome"] = json!("requested");
                 body["request_id"] = json!(request.id);
+                body["task_id"] = json!(request.task_id);
                 body["deduplicated"] = json!(outcome.deduplicated);
             }
             Json(body).into_response()

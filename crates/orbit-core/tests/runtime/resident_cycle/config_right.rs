@@ -491,3 +491,71 @@ fn config_set_rechecks_binding_after_a_competing_write() {
         _ => panic!("unexpected config outcome"),
     }
 }
+
+#[test]
+fn config_set_omits_empty_warnings_and_preserves_env_parity() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::config_right::config_set_omits_empty_warnings_and_preserves_env_parity",
+    ) {
+        return;
+    }
+    use orbit_core::app::config::{self, Command, Outcome};
+
+    let fx = fixture();
+    // Omit workflow.default_crew from both config files so effective_value
+    // resolves it from CONSTELLATION_DEFAULT_PROVIDER on execution_env_policy().process_env().
+    let crews_only = concat!(
+        "[crews.sol]\nprovider = \"codex\"\nmodel = \"fixture-sol\"\n",
+        "[crews.opus]\nprovider = \"claude\"\nmodel = \"fixture-opus\"\n",
+    );
+    std::fs::write(fx.global.join("config.toml"), crews_only).unwrap();
+    std::fs::write(fx.repo.join(".orbit/config.toml"), "# workspace\n").unwrap();
+
+    let env = orbit_common::Env::from_vars(orbit_common::Env::capture().vars().chain([(
+        std::ffi::OsStr::new("CONSTELLATION_DEFAULT_PROVIDER"),
+        std::ffi::OsStr::new("claude"),
+    )]));
+    let runtime = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env);
+    let core = orbit_core::composition::core_for_command(runtime);
+
+    // Pre-validation and locked write both read execution_env_policy().process_env(),
+    // so old_value="sol" lapses while old_value="opus" succeeds.
+    let stale = json!({
+        "key": "workflow.default_crew",
+        "value": "\"sol\"",
+        "old_value": "\"sol\""
+    });
+    let error = match config::exec(&core, Command::ResidentSet(stale)) {
+        Err(error) => error.to_string(),
+        Ok(_) => panic!("mismatched env-resolved old_value must lapse"),
+    };
+    assert!(error.contains("consensus_lapsed"), "{error}");
+
+    let matching = json!({
+        "key": "workflow.default_crew",
+        "value": "\"sol\"",
+        "old_value": "\"opus\""
+    });
+    match config::exec(&core, Command::ResidentSet(matching)).unwrap() {
+        Outcome::ResidentSet(value) => {
+            assert_eq!(value["key"], "workflow.default_crew");
+            assert_eq!(value["scope"], "workspace");
+            assert_eq!(value["old_value"], "opus");
+            assert_eq!(value["new_value"], "sol");
+            assert!(value.get("warnings").is_none(), "{value}");
+        }
+        _ => panic!("unexpected config outcome"),
+    }
+
+    // `crews.<name>.env` remains global-only and is still rejected on workspace scope.
+    let crew_env = json!({
+        "key": "crews.sol.env",
+        "value": "[\"OPENAI_API_KEY=FIXTURE_CREW_ENV_MISSING\"]",
+        "old_value": "null"
+    });
+    let error = match config::exec(&core, Command::ResidentSet(crew_env)) {
+        Err(error) => error.to_string(),
+        Ok(_) => panic!("workspace crews.<name>.env write must stay refused"),
+    };
+    assert!(error.contains("global config only"), "{error}");
+}

@@ -4,7 +4,7 @@
     "app_wrong_direction_places": 0,
     "application_port_methods": 0,
     "env_global_accessor_calls": 41,
-    "env_process_env_method_calls": 497,
+    "env_process_env_method_calls": 495,
     "from_kernel_ref_uses": 0,
     "impl_orbit_runtime_files": 0,
     "orbit_runtime_ref_param_fns": 1139,

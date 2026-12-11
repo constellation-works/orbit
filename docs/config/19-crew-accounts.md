@@ -160,10 +160,11 @@ A variable exported by a login shell does not reach a service that is already ru
 
 Keep values out of config and command arguments.
 
-`orbit config set crews.<crew>.env` and `orbit doctor` warn separately about missing
-shell sources and about installed managed services. A `file:` source is reported by its
-file's state instead. A stopped or unreadable service is reported as unverified, never
-assumed to inherit the shell.
+`orbit config set crews.<crew>.env`, dashboard crew/config writes
+(`PUT /api/config/keys/crews.<crew>.env` and `PUT /api/config/crews/<crew>`), and
+`orbit doctor` warn separately about missing shell sources and about installed managed
+services. A `file:` source is reported by its file's state instead. A stopped or
+unreadable service is reported as unverified, never assumed to inherit the shell.
 
 On Linux, the check reads the running unit's process environment. On macOS, it reads
 launchd's service environment. Clock sources in `~/.orbit/clock.env` are checked
