@@ -363,7 +363,7 @@ task does. The recorded draw says so.
 The task pilot and escalation triage inspect pinned source with a CLI's own native
 file-read and command tools. So their draws keep only crews whose provider has a CLI
 runtime, and whose executor declares
-[`inspection_args`](08-providers.md#let-a-pilot-inspect-source).
+[`inspection_args`](31-provider-capabilities.md#let-a-pilot-inspect-source).
 
 A pool with no such member passes to the next tier up, then to `workflow.default_crew`.
 When that cannot inspect either, the activity fails with `inspection_crew_unavailable`,

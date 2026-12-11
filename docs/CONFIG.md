@@ -33,7 +33,8 @@ For an ordinary key, a workspace value overrides the global one, and built-in de
 | [Final recovery](config/26-final-recovery.md) | Final-recovery crew pool, resumes and blocked-task decisions |
 | [Pull-request repair](config/27-pr-repair.md) | Automatic `--auto-fix` drain repairs and dashboard Fix PR |
 | [Crew recovery details](config/28-crew-recovery-details.md) | What Orbit does in crew-recovery edge cases |
-| [Providers and executors](config/08-providers.md) | Provider names, CLI notes, executor probes and inputs |
+| [Providers and executors](config/08-providers.md) | Provider names, CLI notes and authentication probes |
+| [Provider capabilities](config/31-provider-capabilities.md) | MCP registration, executor OS targets, source inspection, images and audit labels |
 | [Sandbox](config/09-sandbox.md) | Sandbox write grants for Cargo caches and macOS pseudo-ttys |
 | [Execution](config/10-execution.md) | `[execution]`: agent environment and provider credentials |
 | [Review and completion](config/11-review.md) | `[review]`, `[operation]` and completion holds |

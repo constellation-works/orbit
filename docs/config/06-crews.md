@@ -93,7 +93,7 @@ provider = "antigravity"
 | `description` | No | A summary. Trimmed; a blank one counts as absent |
 | `tags` | No | Labels for finding the crew. Trimmed, blanks dropped, sorted and deduplicated |
 | `env` | No | Variables only this crew's agents receive, on top of `execution.env.pass`, as `NAME` or `NAME=SOURCE`. Never overlays Orbit's task identity. Global config only. See [Give one crew its own account](19-crew-accounts.md#give-one-crew-its-own-account) |
-| `vision` | No | Default `true`. `false` opts a text-only model out of image input on an image-capable lane. See [executor image input](08-providers.md#send-images-to-a-model) |
+| `vision` | No | Default `true`. `false` opts a text-only model out of image input on an image-capable lane. See [executor image input](31-provider-capabilities.md#send-images-to-a-model) |
 | `kind` | No | `"agent"` by default, or `"human"` for a person's own work. See [Track work a person does](18-human-crews.md#track-work-a-person-does) |
 
 An activity is one step of a run, such as implementing or reviewing a task. It uses the
