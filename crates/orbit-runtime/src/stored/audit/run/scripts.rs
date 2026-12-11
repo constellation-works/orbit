@@ -57,10 +57,15 @@ impl RunScriptExecution {
                 (None, None) => record.outcome.clone(),
             },
         };
+        // An approved line has no script name: its entry is the line.
+        let what = if record.script.is_empty() && !record.entry.is_empty() {
+            format!("line `{}`", record.entry)
+        } else {
+            format!("script `{}`", record.script)
+        };
         let mut line = format!(
-            "{} script `{}` digest {} grant {}: {outcome}",
+            "{} {what} digest {} grant {}: {outcome}",
             self.step_id,
-            record.script,
             if record.digest.is_empty() {
                 "?".to_string()
             } else {
@@ -70,6 +75,15 @@ impl RunScriptExecution {
         );
         if let Some(duration_ms) = record.duration_ms {
             line.push_str(&format!(" in {:.3}s", duration_ms as f64 / 1000.0));
+        }
+        if !record.capabilities.is_empty() {
+            line.push_str(&format!("; ran with {}", record.capabilities.join(", ")));
+            if let Some(cwd) = &record.cwd {
+                line.push_str(&format!(" in {}", cwd.display()));
+            }
+            if let Some(head) = &record.head {
+                line.push_str(&format!(" at {}", short(head)));
+            }
         }
         if let Some(log) = &record.log_blob_ref {
             line.push_str(&format!("; log {log}"));

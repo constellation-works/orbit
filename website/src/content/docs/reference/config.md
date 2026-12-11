@@ -315,6 +315,7 @@ seeding is in
 | `decision_channel.enabled` | bool · **Default:** `false`<br>Raise decision requests for work held on a human decision. |
 | `decision_channel.notice_after` | string · **Default:** `"60m"`<br>How long a warn notice that an operator did not post stands before a `notice_standing` state routine observes it, or `off`. |
 | `acts.host_workspace` | string · **Default:** Unset<br>Global config only. Workspace this machine owns (name or `ws_*` ID) that holds operator act requests about the machine itself or raised from a replica checkout. |
+| `acts.env_pass` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Environment variable names a `free_form` operator act may ask to have passed to its command line; none may start with `ORBIT_`. |
 | `seeding.routines` | string or array&lt;string&gt; · **Default:** `all`<br>Which shipped default routines this workspace seeds: `"all"`, `"none"` or a list of file stems. |
 | `seeding.auto_tasks` | string or array&lt;string&gt; · **Default:** `all`<br>The same policy for shipped default auto-tasks, by name. |
 | `retention.audit_days` | integer · **Default:** `60`<br>Days `orbit gc audit` keeps audit rows (1–36500). |

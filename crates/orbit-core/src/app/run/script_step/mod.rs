@@ -5,6 +5,7 @@ mod attach;
 mod execution;
 mod grant_request;
 mod input;
+mod line;
 mod output;
 mod step;
 
@@ -17,6 +18,9 @@ pub(super) use execution::{script_env, script_launcher_env_from};
 pub use grant_request::ScriptGrantOverview;
 pub(crate) use grant_request::{apply_script_grant_answer, raise_script_grant_request};
 pub use grant_request::{grant_script_from_dashboard, script_grant_overview};
+pub(crate) use line::{
+    check_free_form_act, free_form_act_card, prepare_free_form_act, run_script_line,
+};
 #[cfg(test)]
 pub(super) use output::keep_declared_outputs;
 pub(crate) use output::verify_script_output_set;

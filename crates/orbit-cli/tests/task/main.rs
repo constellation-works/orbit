@@ -34,6 +34,8 @@ mod decision_cli;
 mod delivery_remote_source;
 #[path = "../support/fixture_crew.rs"]
 mod fixture_crew;
+#[cfg(unix)]
+mod free_form_act_cli;
 mod friction_lifecycle_cli;
 mod friction_references_cli;
 mod friction_tracing;

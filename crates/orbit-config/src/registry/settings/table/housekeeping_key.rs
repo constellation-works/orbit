@@ -64,6 +64,13 @@ macro_rules! with_housekeeping_keys {
             resolve_optional_non_empty(raw, "acts.host_workspace")
         },
     },
+    acts_env_pass: Vec<String> => Vec<String> {
+        key: "acts.env_pass", value_type: "array<string>",
+        description: "Environment variable names a free_form operator act may ask to be passed.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: format("environment variable names, none starting ORBIT_"),
+        resolve: |raw: Option<Vec<String>>| resolve::resolve_acts_env_pass(raw.unwrap_or_default()),
+    },
     resident_default_rights: Vec<orbit_types::workflow::ResidentRight> => Vec<String> {
         key: "resident.default_rights", value_type: "array<string>",
         description: "Rights a keeper-opened resident shift starts with.",

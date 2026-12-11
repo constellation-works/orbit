@@ -39,9 +39,18 @@ pub mod script_refusal {
     pub const FILE_INPUT_UNAVAILABLE: &str = "script_file_input_unavailable";
 
     /// A `decision-act:script` step whose run is not the one an approval
-    /// started for a pending `script` act, or whose act no longer matches
-    /// its digest.
+    /// started for a pending `script` or `free_form` act, or whose act no
+    /// longer matches its digest. Also a `free_form` act that asks for an
+    /// environment name the host's `acts.env_pass` no longer lists.
     pub const ACT_UNAVAILABLE: &str = "script_act_unavailable";
+
+    /// A `free_form` act names `at_head`, and its directory's checkout is
+    /// at another commit, or its head cannot be read.
+    pub const ACT_HEAD_MOVED: &str = "script_act_head_moved";
+
+    /// The shell of an approved `free_form` line could not be started or
+    /// supervised.
+    pub const LINE_START_FAILED: &str = "script_line_start_failed";
 }
 
 /// Failure codes for a script that ran.
@@ -88,6 +97,15 @@ pub const SCRIPT_PROFILE_LINUX: &str = "linux-bwrap-script-v1";
 /// The macOS script profile a `script_execution` record names.
 pub const SCRIPT_PROFILE_MACOS: &str = "macos-sandbox-script-v1";
 
+/// The capability an approved `free_form` line runs with on the operator's
+/// press: no profile at all. It exists only on the one-run grant that is
+/// the approval of that act; [`super::ScriptGrant`], the standing grant a
+/// catalogue script holds, has no field that can name it.
+pub const SCRIPT_CAPABILITY_HOST: &str = "host";
+
+/// The program an approved `free_form` line is handed to, as `-c <line>`.
+pub const FREE_FORM_SHELL: &str = "/bin/sh";
+
 /// The most stdout a script's JSON answer may be (§4).
 pub const SCRIPT_STDOUT_CAP_BYTES: usize = 1024 * 1024;
 
@@ -97,6 +115,8 @@ pub const SCRIPT_STDOUT_CAP_BYTES: usize = 1024 * 1024;
 /// trail as a `script.execution` event, so every field is additive.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ScriptExecutionRecord {
+    /// The catalogue script's name; empty for a `free_form` line, whose
+    /// `entry` is the line itself.
     pub script: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub entry: String,
@@ -119,7 +139,8 @@ pub struct ScriptExecutionRecord {
     pub argv: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<PathBuf>,
-    /// `worktree` (read-write) or `workspace_root` (read-only).
+    /// `worktree` (read-write), `workspace_root` (read-only) or, for a
+    /// `free_form` line, `host` (whatever the user may write).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd_mode: Option<String>,
     /// The manifest's requested network until the grant is admitted, then
@@ -140,6 +161,15 @@ pub struct ScriptExecutionRecord {
     pub env_pass_unset: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Capabilities the attempt ran with beyond a profile:
+    /// [`SCRIPT_CAPABILITY_HOST`] for an approved `free_form` line, which
+    /// runs under no profile. Empty for a catalogue script.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+    /// The head commit of the cwd's checkout when a `free_form` line was
+    /// about to run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
     /// The per-script systemd scope, when one was created.

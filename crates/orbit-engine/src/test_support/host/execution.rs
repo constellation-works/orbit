@@ -26,6 +26,16 @@ pub fn refuse_script_step(request: &ScriptStepRequest) -> ScriptStepRun {
     }
 }
 
+/// The `run_script_line` answer of a host that runs no approved lines: a
+/// refusal that spawns nothing.
+pub fn refuse_script_line() -> ScriptStepRun {
+    ScriptStepRun::Refused {
+        code: orbit_types::workflow::activity_job::script_refusal::ACT_UNAVAILABLE,
+        message: "this host runs no approved command lines".to_string(),
+        record: Box::default(),
+    }
+}
+
 /// The `load_script_act` answer of a host that holds no decision requests:
 /// the act is unavailable, so nothing runs.
 pub fn refuse_script_act() -> ScriptActRefusal {

@@ -21,6 +21,7 @@
 //! for stdout and stderr, a wall-clock bound and a build-directory size bound,
 //! either of which kills the whole process group.
 
+mod host_line;
 mod linux;
 mod macos;
 mod script;
@@ -34,6 +35,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub use host_line::{HostLineEnd, HostLineRequest, HostLineRun, run_host_line};
 pub use linux::compile_linux_build_argv;
 pub use macos::compile_macos_build_profile;
 pub use script::{

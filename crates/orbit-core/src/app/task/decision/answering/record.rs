@@ -415,6 +415,9 @@ pub(super) fn answer_decision_request_admitted(
             DecisionAct::Script(act) => crate::app::port::TaskJob(rt)
                 .start_script_act(request_id, act, &approver, &via)
                 .map(|run_id| ActCalled::Started { run_id }),
+            DecisionAct::FreeForm(act) => crate::app::port::TaskJob(rt)
+                .start_free_form_act(request_id, act, &approver, &via)
+                .map(|run_id| ActCalled::Started { run_id }),
         });
         if recorded {
             complete_when_every_act_applied(rt, &task_id, request_id);

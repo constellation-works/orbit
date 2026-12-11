@@ -223,8 +223,8 @@ pub(crate) use decision::{
     search_decision_history, task_decision_requests_in,
 };
 pub(crate) use decision::{
-    call_card, checked_write_call, complete_when_every_act_applied, operator_session,
-    record_act_row, script_act_digest,
+    call_card, checked_write_call, complete_when_every_act_applied, free_form_act_digest,
+    operator_session, record_act_row, script_act_digest,
 };
 pub(crate) use decision_channel::ApplyToolAllowlist;
 pub use decision_channel::{DecisionApplyTool, DecisionApplyToolState, DecisionChannelInfo};

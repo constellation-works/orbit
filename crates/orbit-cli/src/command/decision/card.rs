@@ -7,7 +7,9 @@
 //! in for what the calls do. A `script` act shows the script, its grant's
 //! state, the input and the rendered arguments, and, when approving it would
 //! grant the script first ("Grant and run"), the diff and the requested
-//! against the granted capabilities.
+//! against the granted capabilities. A `free_form` act shows the line whole,
+//! then where and as whom it would run, read now; Orbit says nothing about
+//! what the line does.
 
 use serde_json::Value;
 use std::fmt::Write as _;
@@ -127,6 +129,10 @@ fn call_lines(out: &mut String, act: &Value) {
         }
         return;
     }
+    if act["kind"].as_str() == Some("free_form") {
+        line_lines(out, act);
+        return;
+    }
     let _ = write!(out, "\n    tool: {}", text(&act["tool"]));
     if let Some(command) = card["command"].as_str() {
         let _ = write!(out, "\n    command: {command}");
@@ -190,6 +196,80 @@ fn call_lines(out: &mut String, act: &Value) {
             let _ = write!(out, " — missing input: {}", missing.join(", "));
         }
     }
+}
+
+/// A `free_form` act: the line whole, then what it asks for and, on an open
+/// request, where and as whom it would run, read now.
+fn line_lines(out: &mut String, act: &Value) {
+    let card = &act["card"];
+    let names = |names: &Value| {
+        let names: Vec<&str> = names
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if names.is_empty() {
+            "none".to_string()
+        } else {
+            names.join(", ")
+        }
+    };
+    let _ = write!(out, "\n    line: {}", text(&act["command"]));
+    if card.is_object() {
+        let _ = write!(
+            out,
+            "\n    host: {} · user: {}",
+            card["host"].as_str().unwrap_or("this host"),
+            card["user"].as_str().unwrap_or("not known"),
+        );
+    }
+    let _ = write!(out, "\n    directory: {}", text(&act["cwd"]));
+    if card.is_object() {
+        if let Some(unavailable) = card["unavailable"].as_object() {
+            let _ = write!(
+                out,
+                "\n    cannot run as raised: {} — {}",
+                text(&unavailable["code"]),
+                text(&unavailable["message"])
+            );
+        }
+        if let Some(workspace) = card["workspace"].as_str() {
+            let _ = write!(
+                out,
+                "\n    read now: workspace {workspace} · branch {} · head {}",
+                card["branch"].as_str().unwrap_or("none"),
+                card["head"].as_str().unwrap_or("no commit"),
+            );
+        }
+    }
+    if let Some(at_head) = act["at_head"].as_str() {
+        let _ = write!(out, "\n    runs only at head: {at_head}");
+        if card["at_head_matches"].as_bool() == Some(false) {
+            out.push_str(
+                " — the directory is not at it now; approving it fails as script_act_head_moved and runs nothing",
+            );
+        }
+    }
+    let _ = write!(out, "\n    environment names: {}", names(&act["env"]));
+    let _ = write!(out, "\n    timeout: {}s", act["timeout_seconds"]);
+    out.push_str(concat!(
+        "\n    runs with: the `host` capability, for this one run — `/bin/sh -c`, no sandbox ",
+        "profile, a cleared environment, no stdin and no terminal"
+    ));
+    match card["approved_before"].as_u64() {
+        Some(0) | None => {}
+        Some(1) => {
+            out.push_str("\n    approved before: once. A line run twice belongs in a script")
+        }
+        Some(times) => {
+            let _ = write!(
+                out,
+                "\n    approved before: {times} times. A line run twice belongs in a script"
+            );
+        }
+    }
+    let _ = write!(out, "\n    digest: {}", text(&act["digest"]));
 }
 
 /// The act's input, field by field.

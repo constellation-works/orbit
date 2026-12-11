@@ -1,0 +1,518 @@
+//! `free_form` acts (operator acts §4.2): one command line the operator
+//! approves, run as an unsaved script.
+//!
+//! The line has no manifest in the catalogue and no standing grant. Its
+//! grant is the approval: one run, bound to the act's digest by the durable
+//! action key of the run the approval started. The operator's press puts
+//! the `host` capability on that one-run grant, so the line runs under no
+//! profile, as a pasted command did. Nothing else reaches that capability:
+//! [`run_script_line`] is called only by the act step, for a line this
+//! module loaded from an approved request, and it checks the run's binding
+//! again before it spawns. A catalogue script's standing grant
+//! ([`orbit_types::workflow::activity_job::ScriptGrant`]) has no field that
+//! names it.
+//!
+//! The raise checks what only this host can: the directory resolves, on its
+//! physical path, inside a checkout or linked worktree registered here, and
+//! every `env` name is in the host's global `acts.env_pass`. The step reads
+//! both again, with the checkout's head, before anything is spawned.
+//!
+//! The shell is `/bin/sh -c <line>`, never a login shell. Its environment
+//! is cleared and set to the allowlisted baseline plus the act's `env`
+//! names; every `ORBIT_*` name is dropped, so the child holds no Orbit
+//! authority, session or envelope. It has no stdin and no terminal. Passed
+//! values are redacted from the log and the recorded line.
+
+use orbit_common::fs::git::{CurrentBranchStatus, current_branch, run_git};
+use orbit_common::security::redaction::{
+    argv_redactor, redact_all_and_home, redact_secret_values_text,
+    redact_secret_values_with_redactor,
+};
+use orbit_common::{Env, env_vars};
+use orbit_engine::{
+    ScriptStepEnd, ScriptStepLine, ScriptStepOutputs, ScriptStepRan, ScriptStepRun,
+};
+use orbit_exec::{HostLineEnd, HostLineRequest};
+use orbit_registry::workspace_registry::{
+    self, WorkspaceListSelection, WorkspaceValidationMode, workspace_list_rows,
+};
+use orbit_types::task::FreeFormAct;
+use orbit_types::workflow::activity_job::{
+    FREE_FORM_SHELL, SCRIPT_CAPABILITY_HOST, ScriptExecutionRecord, ScriptNetwork, script_refusal,
+};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::act::{ScriptActStart, script_act_key};
+use super::step::{Refusal, refuse};
+use crate::runtime::{Base, Stored};
+
+/// What the card says the `host` capability gives a line.
+const RUNS_WITH_DETAIL: &str = "No sandbox profile: the line runs as this host's Orbit user, \
+     with a cleared environment, no stdin and no terminal.";
+
+/// A line's complete environment, and the asked names this process does
+/// not hold.
+struct LineEnv {
+    vars: Vec<(String, String)>,
+    /// The asked names that reached the line, with a value.
+    passed: Vec<(String, String)>,
+    unset: Vec<String>,
+}
+
+/// A directory inside a checkout or linked worktree registered on this
+/// host.
+struct RegisteredCwd {
+    /// The physical path.
+    path: PathBuf,
+    /// The workspace whose checkout or worktree holds it.
+    workspace: String,
+}
+
+/// One root a line's directory may sit under, with the workspace it
+/// belongs to.
+struct RegisteredRoot {
+    root: PathBuf,
+    workspace: String,
+}
+
+/// The checkout of `repo_root` and its linked worktrees under `orbit_dir`,
+/// each on its physical path. A worktrees directory that resolves outside
+/// its `.orbit` is left out, so a planted link cannot enlarge the set.
+fn checkout_roots(repo_root: &Path, orbit_dir: &Path, workspace: &str) -> Vec<RegisteredRoot> {
+    let mut roots = Vec::new();
+    let named = |root: PathBuf| RegisteredRoot {
+        root,
+        workspace: workspace.to_string(),
+    };
+    if let Ok(root) = repo_root.canonicalize() {
+        roots.push(named(root));
+    }
+    if let (Ok(orbit_dir), Ok(worktrees)) = (
+        orbit_dir.canonicalize(),
+        orbit_dir.join("state").join("worktrees").canonicalize(),
+    ) && worktrees.is_dir()
+        && worktrees.starts_with(&orbit_dir)
+    {
+        roots.push(named(worktrees));
+    }
+    roots
+}
+
+/// Every checkout and linked-worktree root registered on this host: the
+/// workspace this runtime is open on, then each checkout binding of the
+/// host's registry. A registry that cannot be read adds nothing.
+fn registered_roots(rt: &Base) -> Vec<RegisteredRoot> {
+    let paths = rt.paths();
+    let mut roots = checkout_roots(&paths.repo_root, &paths.orbit_dir, &rt.workspace_label());
+    let registry_path = workspace_registry::registry_path_for(&rt.global_root());
+    match workspace_registry::load_validated_registry_from(
+        &registry_path,
+        WorkspaceValidationMode::ReadOnly,
+    ) {
+        Ok(registry) => {
+            for row in workspace_list_rows(&registry, WorkspaceListSelection::CheckoutBindings) {
+                let Some(checkout) = row.checkout else {
+                    continue;
+                };
+                roots.extend(checkout_roots(
+                    &checkout.repo_root,
+                    &checkout.orbit_dir,
+                    &row.workspace.name,
+                ));
+                for extra in &checkout.path_overrides {
+                    if let Ok(root) = extra.canonicalize() {
+                        roots.push(RegisteredRoot {
+                            root,
+                            workspace: row.workspace.name.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        Err(error) => {
+            tracing::debug!(%error, "the host's workspace registry could not be read");
+        }
+    }
+    roots
+}
+
+/// `requested` on its physical path, when it is a directory inside a
+/// registered checkout or linked worktree; otherwise why it is not.
+fn registered_cwd(rt: &Base, requested: &str) -> Result<RegisteredCwd, String> {
+    let path = Path::new(requested);
+    if !path.is_absolute() {
+        return Err(format!("`cwd` must be an absolute path; got '{requested}'"));
+    }
+    let physical = path
+        .canonicalize()
+        .map_err(|error| format!("`cwd` '{requested}' is not readable: {error}"))?;
+    if !physical.is_dir() {
+        return Err(format!("`cwd` '{requested}' is not a directory"));
+    }
+    // The innermost root names the workspace: a linked worktree sits inside
+    // its checkout's `.orbit`.
+    registered_roots(rt)
+        .into_iter()
+        .filter(|registered| physical.starts_with(&registered.root))
+        .max_by_key(|registered| registered.root.components().count())
+        .map(|registered| RegisteredCwd {
+            path: physical.clone(),
+            workspace: registered.workspace,
+        })
+        .ok_or_else(|| {
+            format!(
+                "`cwd` '{}' is outside every checkout and linked worktree registered on this host; a line runs only inside a registered checkout (`orbit workspace list` names them)",
+                physical.display()
+            )
+        })
+}
+
+/// The names the host's operator lets a line ask for: the global
+/// `acts.env_pass`.
+fn acts_env_pass(rt: &Base) -> Result<Vec<String>, String> {
+    orbit_config::ResolvedConfig::load(
+        rt.env(),
+        &orbit_config::ConfigRoots::global_only(rt.global_root()),
+    )
+    .map(|config| config.snapshot.acts_env_pass)
+    .map_err(|error| format!("the host's `acts.env_pass` could not be read: {error}"))
+}
+
+/// The first of `names` the host's `acts.env_pass` does not list.
+fn env_name_not_passed(rt: &Base, names: &[String]) -> Result<Option<String>, String> {
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let allowed = acts_env_pass(rt)?;
+    Ok(names.iter().find(|name| !allowed.contains(name)).cloned())
+}
+
+/// Check what only this host can say of a proposed `free_form` act, and
+/// return its directory on the physical path: the directory sits inside a
+/// registered checkout or linked worktree, and each `env` name is in the
+/// host's `acts.env_pass`.
+pub(crate) fn check_free_form_act(rt: &Base, cwd: &str, env: &[String]) -> Result<String, String> {
+    let cwd = registered_cwd(rt, cwd)?;
+    if let Some(name) = env_name_not_passed(rt, env)? {
+        return Err(format!(
+            "`env` names `{name}`, which is not in this host's `acts.env_pass`; the operator lists the names a line may ask for with `orbit config set --global acts.env_pass`"
+        ));
+    }
+    Ok(cwd.path.display().to_string())
+}
+
+/// The head commit of the checkout `cwd` sits in, when it has one.
+fn head_commit(env: &Env, cwd: &Path) -> Option<String> {
+    run_git(env, cwd, &["rev-parse", "--verify", "-q", "HEAD"])
+        .ok()
+        .filter(|output| output.success)
+        .map(|output| output.stdout.trim().to_string())
+        .filter(|head| !head.is_empty())
+}
+
+/// The OS user this process runs as, as its children see it.
+fn process_user(env: &Env) -> Option<String> {
+    line_env(env, &[])
+        .vars
+        .into_iter()
+        .find(|(name, _)| name == env_vars::USER)
+        .map(|(_, value)| value)
+}
+
+/// This host's name: the operator's `machine.name`, else the OS hostname,
+/// else the machine id.
+fn host_name(rt: &Base) -> Option<String> {
+    let machine = orbit_config::ResolvedConfig::load(
+        rt.env(),
+        &orbit_config::ConfigRoots::global_only(rt.global_root()),
+    )
+    .ok()
+    .map(|config| (config.snapshot.machine_name, config.snapshot.machine_id));
+    let (name, id) = machine.unwrap_or_default();
+    name.or_else(orbit_registry::machine_identity::os_hostname)
+        .or(id)
+}
+
+/// The card an open request shows for `act`: the line whole, then where and
+/// as whom it would run, read now. Core describes none of the line: it has
+/// nothing to say about a command it did not write.
+pub(crate) fn free_form_act_card(rt: &Base, act: &FreeFormAct) -> Value {
+    let env = rt.env();
+    let mut card = json!({
+        "kind": "free_form",
+        "command": act.command,
+        "host": host_name(rt),
+        "user": process_user(env),
+        "cwd": act.cwd,
+        "env": act.env,
+        "timeout_seconds": act.timeout_seconds,
+        "at_head": act.at_head,
+        "runs_with": {
+            "capability": SCRIPT_CAPABILITY_HOST,
+            "shell": [FREE_FORM_SHELL, "-c"],
+            "detail": RUNS_WITH_DETAIL,
+        },
+    });
+    let Some(shown) = card.as_object_mut() else {
+        return card;
+    };
+    match registered_cwd(rt, &act.cwd) {
+        Ok(cwd) if cwd.path == Path::new(&act.cwd) => {
+            shown.insert("workspace".into(), json!(cwd.workspace));
+            shown.insert(
+                "branch".into(),
+                match current_branch(env, &cwd.path) {
+                    Ok(CurrentBranchStatus::Named(branch)) => json!(branch),
+                    Ok(CurrentBranchStatus::DetachedHead) => json!("(detached)"),
+                    Ok(CurrentBranchStatus::NoCurrentBranch) | Err(_) => Value::Null,
+                },
+            );
+            let head = head_commit(env, &cwd.path);
+            if let Some(at_head) = &act.at_head {
+                shown.insert(
+                    "at_head_matches".into(),
+                    json!(head.as_deref() == Some(at_head.as_str())),
+                );
+            }
+            shown.insert("head".into(), json!(head));
+        }
+        Ok(cwd) => {
+            shown.insert(
+                "unavailable".into(),
+                json!({
+                    "code": script_refusal::ROOT_UNAVAILABLE,
+                    "message": format!(
+                        "`cwd` now resolves to {}, not the directory the act was raised for",
+                        cwd.path.display()
+                    ),
+                }),
+            );
+        }
+        Err(message) => {
+            shown.insert(
+                "unavailable".into(),
+                json!({ "code": script_refusal::ROOT_UNAVAILABLE, "message": message }),
+            );
+        }
+    }
+    match env_name_not_passed(rt, &act.env) {
+        Ok(None) => {}
+        Ok(Some(name)) => {
+            shown.insert(
+                "unavailable".into(),
+                json!({
+                    "code": script_refusal::ACT_UNAVAILABLE,
+                    "message": format!("`{name}` is no longer in this host's `acts.env_pass`"),
+                }),
+            );
+        }
+        Err(message) => {
+            shown.insert(
+                "unavailable".into(),
+                json!({ "code": script_refusal::ACT_UNAVAILABLE, "message": message }),
+            );
+        }
+    }
+    card
+}
+
+/// Phase 2 of the approval of `request_id`, for its `free_form` act: the
+/// one run to start, bound to the act by its durable action key. The step
+/// reads the directory, its head and the host's `acts.env_pass` again
+/// before it spawns anything.
+pub(crate) fn prepare_free_form_act(
+    request_id: &str,
+    act: &FreeFormAct,
+    via: &str,
+) -> ScriptActStart {
+    ScriptActStart::of(request_id, &act.digest, via)
+}
+
+/// The environment of a line that asks for `names`: the allowlisted
+/// baseline and those names, from this process, and never an `ORBIT_*`
+/// name, envelope included.
+fn line_env(env: &Env, names: &[String]) -> LineEnv {
+    let vars: Vec<(String, String)> =
+        orbit_common::security::child_env::allowlisted_child_env(env, names, &[])
+            .into_iter()
+            .filter(|(name, _)| !name.starts_with("ORBIT_"))
+            .collect();
+    let mut passed = Vec::new();
+    let mut unset = Vec::new();
+    for name in names {
+        match vars
+            .iter()
+            .find(|(key, value)| key == name && !value.is_empty())
+        {
+            Some(var) => passed.push(var.clone()),
+            None => unset.push(name.clone()),
+        }
+    }
+    LineEnv {
+        vars,
+        passed,
+        unset,
+    }
+}
+
+/// Run one attempt of an approved line, or refuse it before spawning
+/// anything.
+pub(crate) fn run_script_line(
+    rt: &Stored,
+    run_id: &str,
+    step_id: &str,
+    line: &ScriptStepLine,
+) -> ScriptStepRun {
+    let mut record = ScriptExecutionRecord {
+        digest: line.digest.clone(),
+        platform: Some(std::env::consts::OS.to_string()),
+        ..ScriptExecutionRecord::default()
+    };
+    match prepare_and_run(rt, run_id, line, &mut record) {
+        Ok(ran) => ScriptStepRun::Ran(Box::new(ran)),
+        Err(refusal) => {
+            tracing::warn!(
+                target: "orbit.core.job_run",
+                run_id,
+                step_id,
+                request = %line.request_id,
+                code = refusal.code,
+                "an approved line was refused before it ran",
+            );
+            ScriptStepRun::Refused {
+                code: refusal.code,
+                message: refusal.message,
+                record: Box::new(record),
+            }
+        }
+    }
+}
+
+fn prepare_and_run(
+    rt: &Stored,
+    run_id: &str,
+    line: &ScriptStepLine,
+    record: &mut ScriptExecutionRecord,
+) -> Result<ScriptStepRan, Refusal> {
+    // The one-run grant: this run is the one the approval started for this
+    // act, or nothing runs. A catalogue script's step never gets here.
+    let key = script_act_key(&line.request_id, &line.digest);
+    let bound = rt
+        .stores()
+        .jobs()
+        .automation_job_for_key(&key)
+        .map_err(|error| refuse(script_refusal::ACT_UNAVAILABLE, error.to_string()))?;
+    if bound.as_deref() != Some(run_id) {
+        return Err(refuse(
+            script_refusal::ACT_UNAVAILABLE,
+            format!(
+                "run `{run_id}` was not started by the approval of decision request `{}`; nothing was run",
+                line.request_id
+            ),
+        ));
+    }
+    record.granted_digest = Some(line.digest.clone());
+    record.grant_id = Some(key);
+    record.grantor = Some(line.grantor.clone());
+    record.grant_provenance = Some("act_request".to_string());
+    record.capabilities = vec![SCRIPT_CAPABILITY_HOST.to_string()];
+    record.interpreter_paths = vec![PathBuf::from(FREE_FORM_SHELL)];
+    record.cwd_mode = Some(SCRIPT_CAPABILITY_HOST.to_string());
+    // No profile confines the line's network.
+    record.network = ScriptNetwork::Any;
+
+    let base = rt.base();
+    let env = base.env();
+    if let Some(name) = env_name_not_passed(base, &line.env)
+        .map_err(|message| refuse(script_refusal::ACT_UNAVAILABLE, message))?
+    {
+        return Err(refuse(
+            script_refusal::ACT_UNAVAILABLE,
+            format!("`{name}` is no longer in this host's `acts.env_pass`; nothing was run"),
+        ));
+    }
+    let composed = line_env(env, &line.env);
+    let secrets: Vec<String> = composed
+        .passed
+        .iter()
+        .map(|(_, value)| value.clone())
+        .collect();
+    record.env_pass = composed
+        .passed
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    record.env_pass_unset = composed.unset.clone();
+    let shown_line = redact_secret_values_with_redactor(&line.command, &secrets, argv_redactor());
+    record.entry = shown_line.clone();
+
+    let cwd = registered_cwd(base, &line.cwd).map_err(|message| {
+        refuse(
+            script_refusal::ROOT_UNAVAILABLE,
+            format!("{message}; nothing was run"),
+        )
+    })?;
+    if cwd.path != Path::new(&line.cwd) {
+        return Err(refuse(
+            script_refusal::ROOT_UNAVAILABLE,
+            format!(
+                "`cwd` '{}' now resolves to {}, not the directory the act was approved for; nothing was run",
+                line.cwd,
+                cwd.path.display()
+            ),
+        ));
+    }
+    record.cwd = Some(cwd.path.clone());
+    let head = head_commit(env, &cwd.path);
+    record.head = head.clone();
+    if let Some(at_head) = &line.at_head
+        && head.as_deref() != Some(at_head.as_str())
+    {
+        return Err(refuse(
+            script_refusal::ACT_HEAD_MOVED,
+            format!(
+                "the checkout at {} is at {}, not at the act's `at_head` {at_head}; nothing was run",
+                cwd.path.display(),
+                head.as_deref().unwrap_or("no commit"),
+            ),
+        ));
+    }
+
+    record.argv = vec![FREE_FORM_SHELL.to_string(), "-c".to_string(), shown_line];
+    let run = orbit_exec::run_host_line(HostLineRequest {
+        line: &line.command,
+        cwd: &cwd.path,
+        env: &composed.vars,
+        timeout: Duration::from_secs(line.timeout_seconds.max(1)),
+    })
+    .map_err(|error| {
+        refuse(
+            script_refusal::LINE_START_FAILED,
+            format!("the line's shell could not be started or supervised: {error}"),
+        )
+    })?;
+    record.duration_ms = Some(u64::try_from(run.duration.as_millis()).unwrap_or(u64::MAX));
+    // Passed values first, so their placeholder wins over the generic
+    // environment redaction of the same text.
+    let log = redact_all_and_home(&redact_secret_values_text(
+        &String::from_utf8_lossy(&run.log),
+        &secrets,
+    ))
+    .into_bytes();
+    Ok(ScriptStepRan {
+        end: match run.end {
+            HostLineEnd::Exited(code) => ScriptStepEnd::Exited(code),
+            HostLineEnd::Signaled(signal) => ScriptStepEnd::Signaled(signal),
+            HostLineEnd::TimedOut => ScriptStepEnd::TimedOut,
+        },
+        // A line has no output: both streams are in the log.
+        stdout: Vec::new(),
+        stdout_over_cap: false,
+        output_schema: Value::Null,
+        log,
+        record: record.clone(),
+        outputs: ScriptStepOutputs::None,
+    })
+}

@@ -80,7 +80,7 @@ fn expire_grant(fx: &Fixture) {
 }
 
 /// Run the act job's runs in a child process, as the detached worker would.
-fn install_worker(fx: &Fixture) {
+pub(super) fn install_worker(fx: &Fixture) {
     orbit_common::test_env::assert_child_test_exists(WORKER);
     orbit_core::test_support::install_substitute_pipeline_worker([
         "env".to_string(),
@@ -210,7 +210,7 @@ fn current_script_digest(fx: &Fixture) -> String {
 }
 
 /// The operator's `orbit decision answer <id> 1`.
-fn approve(fx: &Fixture, request_id: &str) -> Result<DecisionRequest, OrbitError> {
+pub(super) fn approve(fx: &Fixture, request_id: &str) -> Result<DecisionRequest, OrbitError> {
     let fields = json!({"id": request_id, "answer": "1"})
         .as_object()
         .unwrap()
@@ -224,7 +224,11 @@ fn approve(fx: &Fixture, request_id: &str) -> Result<DecisionRequest, OrbitError
 }
 
 /// A dashboard press on option 1.
-fn press(fx: &Fixture, request_id: &str, operator: bool) -> Result<DecisionRequest, OrbitError> {
+pub(super) fn press(
+    fx: &Fixture,
+    request_id: &str,
+    operator: bool,
+) -> Result<DecisionRequest, OrbitError> {
     task::exec(
         &core_for_session(fx.operator(), Session::new(operator)),
         Command::dashboard(DashboardWrite {
@@ -247,7 +251,7 @@ fn press(fx: &Fixture, request_id: &str, operator: bool) -> Result<DecisionReque
     .map(|request| *request)
 }
 
-fn only_row(request: &DecisionRequest) -> DecisionActRow {
+pub(super) fn only_row(request: &DecisionRequest) -> DecisionActRow {
     let rows = &request
         .resolution
         .as_ref()
@@ -261,7 +265,7 @@ fn only_row(request: &DecisionRequest) -> DecisionActRow {
 }
 
 /// Wait for the run the press started, then the request as it reads after.
-fn settled(fx: &Fixture, holder: &str, run_id: &str) -> DecisionRequest {
+pub(super) fn settled(fx: &Fixture, holder: &str, run_id: &str) -> DecisionRequest {
     orbit_core::app::run::wait_pipeline_runs(&fx.runtime, &[run_id.to_string()], 120, 1, None)
         .unwrap();
     task::get_task_decision_requests(&fx.runtime, holder)
@@ -278,7 +282,7 @@ fn executions(runtime: &OrbitRuntime) -> usize {
         .count()
 }
 
-fn status(fx: &Fixture, task_id: &str) -> TaskStatus {
+pub(super) fn status(fx: &Fixture, task_id: &str) -> TaskStatus {
     task::get_task(fx.runtime.stored(), task_id).unwrap().status
 }
 

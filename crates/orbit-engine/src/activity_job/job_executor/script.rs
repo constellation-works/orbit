@@ -17,7 +17,8 @@ use orbit_types::workflow::activity_job::{
 use super::*;
 use crate::activity_job::script_stdout_output;
 use crate::context::{
-    ScriptActEnd, ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun,
+    ScriptActEnd, ScriptActLoaded, ScriptStepEnd, ScriptStepOutputs, ScriptStepRan,
+    ScriptStepRequest, ScriptStepRun,
 };
 
 /// Lines of the log tail a failed attempt's message carries.
@@ -25,6 +26,10 @@ const FAILURE_LOG_TAIL_LINES: usize = 20;
 
 /// Bytes of that tail, at most.
 const FAILURE_LOG_TAIL_BYTES: usize = 4 * 1024;
+
+/// What a `free_form` line's attempt is called where a script's name would
+/// stand: its act kind.
+const LINE_LABEL: &str = "free_form";
 
 pub(super) fn run_script_target(
     step: &JobV2Step,
@@ -58,10 +63,11 @@ pub(super) fn run_script_target(
 
 /// One attempt of a `decision-act:script` step (operator acts §4.3): the
 /// host loads the approved act the run was started for from the decision
-/// request the run input names, and the script step's executor runs it
-/// unchanged. The run input supplies only the request id; the script and
-/// its input come from the approved record. How the attempt ended is
-/// recorded on the act's row whatever it was.
+/// request the run input names, and the script step's executor runs it: a
+/// saved script unchanged, an unsaved line with the `host` capability of
+/// its approval. The run input supplies only the request id; the script
+/// and its input, or the line, come from the approved record. How the
+/// attempt ended is recorded on the act's row whatever it was.
 pub(super) fn run_script_act_target(
     step: &JobV2Step,
     target: &TargetRef,
@@ -119,25 +125,40 @@ pub(super) fn run_script_act_target(
             });
         }
     };
-    let request = ScriptStepRequest {
-        run_id: ctx.run_id.clone(),
-        step_id: step.id.clone(),
-        script: loaded.script.clone(),
-        input: loaded.input,
-        // The act runs in the workspace root, read-only, as a script step
-        // of a job with no worktree does.
-        workspace_path: None,
-        timeout_seconds: (target.timeout_seconds > 0).then_some(target.timeout_seconds),
+    let (result, is_line) = match loaded {
+        ScriptActLoaded::Script { script, input } => {
+            let request = ScriptStepRequest {
+                run_id: ctx.run_id.clone(),
+                step_id: step.id.clone(),
+                script: script.clone(),
+                input,
+                // The act runs in the workspace root, read-only, as a script
+                // step of a job with no worktree does.
+                workspace_path: None,
+                timeout_seconds: (target.timeout_seconds > 0).then_some(target.timeout_seconds),
+            };
+            (run_script_request(step, script, &request, ctx), false)
+        }
+        ScriptActLoaded::Line(line) => {
+            let attempt = ctx.host.run_script_line(&ctx.run_id, &step.id, &line);
+            (
+                settle_script_attempt(step, LINE_LABEL, "the approved line", attempt, ctx),
+                true,
+            )
+        }
     };
-    let result = run_script_request(step, loaded.script, &request, ctx);
     ctx.host
-        .record_script_act(&ctx.run_id, &request_id, &script_act_end(&result));
+        .record_script_act(&ctx.run_id, &request_id, &script_act_end(&result, is_line));
     result
 }
 
 /// What an act's row records of one attempt.
-fn script_act_end(result: &Result<StepOutcome, DispatchError>) -> ScriptActEnd {
+fn script_act_end(result: &Result<StepOutcome, DispatchError>, is_line: bool) -> ScriptActEnd {
     match result {
+        // A line has no output of its own: its row says how it exited.
+        Ok(outcome) if outcome.success && is_line => ScriptActEnd::Applied {
+            output: serde_json::json!({ "exit_code": 0, "signal": null, "timed_out": false }),
+        },
         Ok(outcome) if outcome.success => ScriptActEnd::Applied {
             output: outcome.output.clone(),
         },
@@ -172,7 +193,21 @@ fn run_script_request(
     request: &ScriptStepRequest,
     ctx: &ExecCtx<'_, impl Dispatch + ?Sized>,
 ) -> Result<StepOutcome, DispatchError> {
-    match ctx.host.run_script_step(request) {
+    let attempt = ctx.host.run_script_step(request);
+    settle_script_attempt(step, &script, &format!("script `{script}`"), attempt, ctx)
+}
+
+/// Settle the host's answer for one attempt. `script` names the attempt in
+/// a step error and `subject` in a failure message: a script by its name,
+/// an approved line as what it is.
+fn settle_script_attempt(
+    step: &JobV2Step,
+    script: &str,
+    subject: &str,
+    attempt: ScriptStepRun,
+    ctx: &ExecCtx<'_, impl ?Sized>,
+) -> Result<StepOutcome, DispatchError> {
+    match attempt {
         ScriptStepRun::Refused {
             code,
             message,
@@ -185,17 +220,18 @@ fn run_script_request(
             Err(DispatchError::ScriptRefused {
                 code,
                 step_id: step.id.clone(),
-                script,
+                script: script.to_string(),
                 message,
             })
         }
-        ScriptStepRun::Ran(ran) => settle_script_run(step, &script, *ran, ctx),
+        ScriptStepRun::Ran(ran) => settle_script_run(step, script, subject, *ran, ctx),
     }
 }
 
 fn settle_script_run(
     step: &JobV2Step,
     script: &str,
+    subject: &str,
     ran: ScriptStepRan,
     ctx: &ExecCtx<'_, impl ?Sized>,
 ) -> Result<StepOutcome, DispatchError> {
@@ -230,7 +266,7 @@ fn settle_script_run(
         return match script_stdout_output(&stdout, stdout_over_cap, &output_schema) {
             Ok(output) => match outputs {
                 ScriptStepOutputs::Rejected { code, message } => {
-                    let message = format!("script `{script}` exited 0 but {message}");
+                    let message = format!("{subject} exited 0 but {message}");
                     record.failure_code = Some(code.to_string());
                     record.message = Some(message.clone());
                     emit_script_execution(ctx, &step.id, record);
@@ -293,9 +329,9 @@ fn settle_script_run(
         .unwrap_or_default();
     let tail = log_tail(&log);
     let message = if tail.is_empty() {
-        format!("{prefix}script `{script}` {what}")
+        format!("{prefix}{subject} {what}")
     } else {
-        format!("{prefix}script `{script}` {what}; log tail:\n{tail}")
+        format!("{prefix}{subject} {what}; log tail:\n{tail}")
     };
     record.failure_code = failure_code.map(str::to_string);
     record.message = Some(message.clone());

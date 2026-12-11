@@ -13,7 +13,7 @@ type: design
 summary: "A decision option carries an act, a typed Orbit call, a granted script or a free-form command, that one press by the operator executes on the host that owns the request; which approval each kind needs is one table, with machine approval by a council off by default."
 tags: [operator-act, human-decision-channel, operator-attention]
 related_features: [human-decision-channel, operator-attention, resident-consensus, script-steps, operations-as-data, operator-command-form]
-related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789, ORB-34921, ORB-34926, ORB-34927, ORB-34929, ORB-34939, ORB-34940]
+related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789, ORB-34921, ORB-34926, ORB-34927, ORB-34929, ORB-34930, ORB-34939, ORB-34940]
 ---
 
 # Operator Acts — Overview
@@ -26,7 +26,7 @@ request. Nothing is copied into a terminal. Which approval each kind of act need
 table. It ships with every kind set to the operator's own press, and the operator may hand
 approval to a council of models for the hours nobody is there.
 
-Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built: `orbit` acts in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]); [ORB-35478] is fixing a remaining raise-time input-validation gap. Stage 2 is built: raising acts with no task, single-option `"Leave it"`, `host` routing and `acts.host_workspace` ([ORB-34927]). Stage 3 is built: `script` acts and "Grant and run" ([ORB-34929]). Stage 6's "why stuck" buttons ([ORB-34939]) and stage 8's Doctor page buttons ([ORB-34940]) are also built. [2_design.md §9](./2_design.md#9-delivery) says what stands.
+Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built: `orbit` acts in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]); [ORB-35478] is fixing a remaining raise-time input-validation gap. Stage 2 is built: raising acts with no task, single-option `"Leave it"`, `host` routing and `acts.host_workspace` ([ORB-34927]). Stage 3 is built: `script` acts and "Grant and run" ([ORB-34929]). Stage 4 is built in core and on the command line: `free_form` acts and `acts.env_pass` ([ORB-34930]); its dashboard card is filed ([ORB-34931]). Stage 6's "why stuck" buttons ([ORB-34939]) and stage 8's Doctor page buttons ([ORB-34940]) are also built. [2_design.md §9](./2_design.md#9-delivery) says what stands.
 
 [Design](./2_design.md) · [Decisions](./4_decisions.md)
 
@@ -102,6 +102,8 @@ operator as something to press. This design adds that, as one more use of the sa
 - [ORB-34921] — builds stage 1 in core and on the command line.
 - [ORB-34926] — builds stage 1 on the dashboard.
 - [ORB-34929] — built stage 3 script acts.
+- [ORB-34930] — built stage 4 `free_form` acts in core and on the command line.
+- [ORB-34931] — filed stage 4 dashboard card.
 - [ORB-34939] — built stage 6 buttons on the "why stuck" panel.
 - [ORB-34940] — built stage 8 Doctor page buttons.
 - [ORB-34927] — built stage 2 no-task raises, single-option `"Leave it"`, `host` routing and `acts.host_workspace`.

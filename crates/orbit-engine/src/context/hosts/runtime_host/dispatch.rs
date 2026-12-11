@@ -60,13 +60,27 @@ pub trait Dispatch: Send + Sync {
         request: &crate::context::ScriptStepRequest,
     ) -> crate::context::ScriptStepRun;
 
-    /// Load the approved `script` act of decision request `request_id` that
-    /// run `run_id` was started for, for a `decision-act:script` step. The
-    /// act comes from the request an approval recorded, never from the
-    /// run's input: a run no approval started for a pending act, an act
-    /// whose digest no longer matches, or a script whose bytes changed since
-    /// the raise (`grant_stale`) is refused, and nothing runs. A host
-    /// without decision requests refuses every step.
+    /// Run one attempt of an approved `free_form` line the host handed
+    /// back from [`Self::load_script_act`], with the `host` capability: no
+    /// profile, a cleared environment and no stdin. Every refusal (a run
+    /// the approval did not start, a directory no longer registered, a
+    /// checkout not at `at_head`) spawns nothing. A host without the
+    /// capability refuses every line.
+    fn run_script_line(
+        &self,
+        run_id: &str,
+        step_id: &str,
+        line: &crate::context::ScriptStepLine,
+    ) -> crate::context::ScriptStepRun;
+
+    /// Load the approved `script` or `free_form` act of decision request
+    /// `request_id` that run `run_id` was started for, for a
+    /// `decision-act:script` step. The act comes from the request an
+    /// approval recorded, never from the run's input: a run no approval
+    /// started for a pending act, an act whose digest no longer matches, or
+    /// a script whose bytes changed since the raise (`grant_stale`) is
+    /// refused, and nothing runs. A host without decision requests refuses
+    /// every step.
     fn load_script_act(
         &self,
         run_id: &str,

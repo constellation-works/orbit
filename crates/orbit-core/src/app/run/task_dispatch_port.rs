@@ -109,6 +109,34 @@ impl TaskDispatchPort for TaskPort<'_> {
         .map_err(crate::app::task::ActFailure::of_error)
     }
 
+    fn check_free_form_act(&self, cwd: &str, env: &[String]) -> Result<String, String> {
+        crate::app::run::check_free_form_act(self.0.base(), cwd, env)
+    }
+
+    fn free_form_act_card(&self, act: &orbit_types::task::FreeFormAct) -> Value {
+        crate::app::run::free_form_act_card(self.0.base(), act)
+    }
+
+    fn start_free_form_act(
+        &self,
+        request_id: &str,
+        act: &orbit_types::task::FreeFormAct,
+        approver: &str,
+        via: &str,
+    ) -> Result<String, crate::app::task::ActFailure> {
+        let start = crate::app::run::prepare_free_form_act(request_id, act, via);
+        crate::app::run::pipeline::submit_shipped_keyed_run(
+            self.0,
+            start.job,
+            start.input,
+            &start.key,
+            approver,
+            start.trigger,
+        )
+        .map(|submitted| submitted.run_id)
+        .map_err(crate::app::task::ActFailure::of_error)
+    }
+
     fn answer_script_grant_decision(
         &self,
         request: &DecisionRequest,

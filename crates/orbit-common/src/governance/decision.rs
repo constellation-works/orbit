@@ -224,7 +224,7 @@ const RAISE_PARAMS: &[ParamSpec] = &[
         ParamType::Array,
         "JSON options (2-4, or 1 with acts).",
         CliArgKind::flag("options"),
-        "JSON options for the decision request (2-4, or 1 with acts).\n\nEach option has a label, consequence and recommended flag. Optional risk_tier values are routine, reversible, irreversible, authority or spend; omitted means unknown, and any other value is refused.\n\nAn option may include one to eight acts: Orbit runs these calls in order when the operator approves it. An orbit act names a registered tool that writes and its input object. A script act names a workspace script and its manifest input; it runs once as its own run and must be the option's last act.",
+        "JSON options for the decision request (2-4, or 1 with acts).\n\nEach option has a label, consequence and recommended flag. Optional risk_tier values are routine, reversible, irreversible, authority or spend; omitted means unknown, and any other value is refused.\n\nAn option may include one to eight acts: Orbit runs these calls in order when the operator approves it. An orbit act names a registered tool that writes and its input object. A script act names a workspace script and its manifest input; it runs once as its own run and must be the option's last act. A free_form act carries one command line and the directory it runs in, with an optional timeout, environment names and head commit; it runs once as its own run, unsandboxed, on the operator's approval, and must be the option's last act.",
     )),
     both(
         "topic",
