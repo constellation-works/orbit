@@ -11,8 +11,8 @@
 //! its checks proven.
 
 use orbit_common::{Env, OrbitError};
-use orbit_types::task::{Task, TaskStatus};
-use orbit_types::workflow::{ObservedEvidence, PostHandoffEvidence};
+use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::workflow::{ObservedEvidence, PostHandoffEvidence, UnmetCriteriaReport};
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
@@ -84,13 +84,11 @@ pub(super) enum OpenDelivery {
 /// Outcome of checking a delivery pull request a second time and asking the
 /// forge to merge it.
 pub(super) enum DeliveryMergeOutcome {
-    /// The forge merged the pull request. `required_checks` is the evidence
-    /// that every required check passed on the merged head, when the head
-    /// reported at least one and none was missing.
+    /// The forge merged the pull request, with the evidence observed on its head.
     Merged {
         head_sha: String,
         merge_commit: String,
-        required_checks: Option<HeadObservedEvidence>,
+        pre_merge: Vec<HeadObservedEvidence>,
     },
     /// Mergeability could not be read (`None` or `PullRequestMergeabilityUnknown`).
     BlockersUnavailable { reason: String },
@@ -109,6 +107,8 @@ pub(super) enum DeliveryMergeOutcome {
     /// Required pre-landing review does not cover the pull request head
     /// (neither exact match nor conflict-free base refresh merges).
     ReviewNotSettled,
+    /// No verified hosted pass covers an outstanding Bubblewrap criterion.
+    CriteriaNotReady { reason: String },
     /// The forge itself refused the merge request.
     ForgeRefused { reason: String },
 }
@@ -119,12 +119,12 @@ impl DeliveryMergeOutcome {
             Self::Merged {
                 head_sha,
                 merge_commit,
-                required_checks,
+                pre_merge,
             } => Ok(LandedPullRequest {
                 pr_number: number,
                 head_sha,
                 merge_commit,
-                pre_merge: required_checks.into_iter().collect(),
+                pre_merge,
             }),
             Self::BlockersUnavailable { reason } | Self::TargetBranchChanged { reason } => {
                 Err(landing_refused(id, reason))
@@ -149,6 +149,7 @@ impl DeliveryMergeOutcome {
                     "the required pre-landing review does not cover pull request #{number} head"
                 ),
             )),
+            Self::CriteriaNotReady { reason } => Err(landing_refused(id, reason)),
             Self::ForgeRefused { reason } => Err(landing_refused(
                 id,
                 format_args!("the forge refused to merge pull request #{number}: {reason}"),
@@ -198,14 +199,10 @@ pub fn land_task_pull_request(
     let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     // A partial owed to the required checks or the merge does not refuse:
     // this call checks both before it settles.
-    let candidate = settlement_candidate(
-        rt,
-        task,
-        &carried,
-        &[landing_checks_required()],
-        SettlementStage::PreMerge,
-    )
-    .map_err(|reason| landing_refused(id, reason))?;
+    let anticipated = anticipated_landing_evidence(&task::get_task_history(rt.stored(), id)?);
+    let candidate =
+        settlement_candidate(rt, task, &carried, &anticipated, SettlementStage::PreMerge)
+            .map_err(|reason| landing_refused(id, reason))?;
     if let Some(handoff) = &candidate.revoked {
         return Err(landing_refused(id, handoff.handoff_landing_refusal()));
     }
@@ -271,6 +268,24 @@ pub fn land_task_pull_request(
         },
         settlement_pending,
     })
+}
+
+/// Candidate selection can defer judgement until the merge path has the
+/// current PR head. These observations are never persisted or used to settle.
+pub(super) fn anticipated_landing_evidence(history: &[TaskHistoryEntry]) -> Vec<ObservedEvidence> {
+    let mut anticipated = vec![landing_checks_required()];
+    if let Ok(Some(report)) = UnmetCriteriaReport::current_unmet(history) {
+        let mut deferred = ObservedEvidence::new(PostHandoffEvidence::BubblewrapTests, "");
+        deferred.bubblewrap_tests = report
+            .criteria
+            .into_iter()
+            .flat_map(|entry| entry.bubblewrap_tests)
+            .collect();
+        if !deferred.bubblewrap_tests.is_empty() {
+            anticipated.push(deferred);
+        }
+    }
+    anticipated
 }
 
 /// Refuse anything that would prevent a blocked handoff from settling after merge.
@@ -456,6 +471,13 @@ pub(super) fn merge_delivery_pull_request(
     if let Err(reason) = ensure_delivery_target_branch(number, base.as_deref(), expected_base) {
         return Ok(DeliveryMergeOutcome::TargetBranchChanged { reason });
     }
+    let bubblewrap = match bubblewrap_landing_evidence(rt.host(), id, number, &blockers) {
+        Ok(evidence) => evidence,
+        Err(OrbitError::PolicyDenied(reason)) => {
+            return Ok(DeliveryMergeOutcome::CriteriaNotReady { reason });
+        }
+        Err(error) => return Err(error),
+    };
     let message = orbit_engine::compose_squash_merge_message(
         rt.env(),
         &repo_root,
@@ -475,20 +497,90 @@ pub(super) fn merge_delivery_pull_request(
         attribution,
     )? {
         PullRequestMergeOutcome::Merged { merge_commit } => {
-            let required_checks = required_checks_evidence(number, &blockers, &merge_commit);
-            if let Some(evidence) = &required_checks {
+            let mut pre_merge: Vec<_> = required_checks_evidence(number, &blockers, &merge_commit)
+                .into_iter()
+                .collect();
+            if let Some(evidence) = bubblewrap {
+                pre_merge.push(HeadObservedEvidence::new(
+                    number,
+                    &blockers.head_sha,
+                    Some(merge_commit.clone()),
+                    evidence,
+                ));
+            }
+            for evidence in &pre_merge {
                 record_pre_merge_evidence(rt.stored(), id, evidence);
             }
             Ok(DeliveryMergeOutcome::Merged {
                 head_sha: blockers.head_sha,
                 merge_commit,
-                required_checks,
+                pre_merge,
             })
         }
         PullRequestMergeOutcome::Refused { reason } => {
             Ok(DeliveryMergeOutcome::ForgeRefused { reason })
         }
     }
+}
+
+fn bubblewrap_landing_evidence(
+    rt: &Host,
+    id: &str,
+    number: u64,
+    blockers: &PullRequestBlockers,
+) -> Result<Option<ObservedEvidence>, OrbitError> {
+    let history = task::get_task_history(rt.stored(), id)?;
+    let report = match UnmetCriteriaReport::current_unmet(&history) {
+        Ok(Some(report))
+            if report
+                .owed_kinds()
+                .contains(&PostHandoffEvidence::BubblewrapTests) =>
+        {
+            report
+        }
+        Ok(_) => return Ok(None),
+        Err(reason) => return Err(OrbitError::PolicyDenied(reason)),
+    };
+    let head = &blockers.head_sha;
+    let pending = || {
+        format!(
+            "required checks and the deferred Bubblewrap tests must pass on pull request #{number} head {head}"
+        )
+    };
+    if blockers.requires_status_checks != Some(true)
+        || blockers.passed_required_checks.is_empty()
+        || !blockers.unreported_required_checks.is_empty()
+        || !blockers.inconclusive_required_checks.is_empty()
+    {
+        return Err(OrbitError::PolicyDenied(pending()));
+    }
+    let observed =
+        match rt
+            .task_pr_forge()
+            .hosted_bubblewrap_tests(&rt.base().paths().repo_root, number, head)
+        {
+            Ok(Some(observed)) => observed,
+            Ok(None) => return Err(OrbitError::PolicyDenied(pending())),
+            Err(error) => return Err(OrbitError::PolicyDenied(format!("{}: {error}", pending()))),
+        };
+    let mut observed = [
+        observed,
+        landing_checks_required(),
+        ObservedEvidence::new(PostHandoffEvidence::Merged, ""),
+    ];
+    let settlement = report.settle_with(&observed);
+    if let Some(hold) = settlement.hold {
+        return Err(OrbitError::PolicyDenied(format!("{}: {hold}", pending())));
+    }
+    // Retain only evidence this task needed, rather than the complete CI inventory.
+    observed[0].bubblewrap_tests.retain(|test| {
+        report
+            .criteria
+            .iter()
+            .any(|criterion| criterion.bubblewrap_tests.contains(test))
+    });
+    let [bubblewrap, ..] = observed;
+    Ok(Some(bubblewrap))
 }
 
 /// The checks in `owed` that have no explicit success among the required

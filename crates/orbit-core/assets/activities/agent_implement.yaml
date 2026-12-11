@@ -243,7 +243,12 @@ spec:
               type: string
             owed_to:
               type: string
-              enum: [required_checks, merged, base_ci]
+              enum: [required_checks, bubblewrap_tests, merged, base_ci]
+            bubblewrap_tests:
+              type: array
+              minItems: 1
+              items:
+                type: string
       # The typed unfinished-work signal, read only with `status: "failed"`
       # and `error.code: "implementation_incomplete"` and no `blocker`: one to
       # 32 non-empty strings naming the authorized work left (see
@@ -511,7 +516,10 @@ spec:
       should stay open: return `unmet_criteria` as `[{"criterion": N,
       "status": "unmet"|"partial", "reason": ...}]` (1-based). A partial
       whose rest only the pipeline can prove may add `"owed_to":
-      "required_checks"|"merged"|"base_ci"`. Completion records it met when
+      "required_checks"|"bubblewrap_tests"|"merged"|"base_ci"`. For
+      `bubblewrap_tests`, also give `bubblewrap_tests` as the exact nextest
+      identities ("`binary-id test`") whose only gap is a verified
+      Bubblewrap deferral in `deferred_sandbox_validation`. Completion records it met when
       observed on the landed head, and keeps the task in `review` while any
       criterion stays unmet or unobserved.
     - Return a short result `summary`; include `diff` only when cheap and

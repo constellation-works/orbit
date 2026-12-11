@@ -13,6 +13,7 @@
 //! delivery PR through it (`app::task::external_merge`). No operation
 //! deletes a branch.
 
+mod bubblewrap_coverage;
 pub mod refresh;
 mod rerun;
 mod review_delivery;
@@ -153,6 +154,16 @@ pub enum PullRequestMergeOutcome {
 /// settling a task from its merged delivery PR, landing one, and finding the
 /// merge blockers an out-of-run auto-fix repairs.
 pub trait TaskPrForge: Send + Sync {
+    /// Exact test passes recorded by hosted Linux CI for this PR and head.
+    fn hosted_bubblewrap_tests(
+        &self,
+        _repo_root: &Path,
+        _number: u64,
+        _head: &str,
+    ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
+        Ok(None)
+    }
+
     /// The PR for this binding, including an unmerged PR. `None` proves the
     /// branch has no PR; errors must never fall back to ancestry. The caller
     /// checks the returned base, rather than treating a different base as no PR.
@@ -401,6 +412,15 @@ impl GhTaskPrForge {
 }
 
 impl TaskPrForge for GhTaskPrForge {
+    fn hosted_bubblewrap_tests(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        head: &str,
+    ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
+        bubblewrap_coverage::read(&self.env, repo_root, number, head)
+    }
+
     fn review_delivery(
         &self,
         repo_root: &Path,

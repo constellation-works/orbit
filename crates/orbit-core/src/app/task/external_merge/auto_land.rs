@@ -219,11 +219,12 @@ fn auto_land_one(
     };
     // A partial owed to the required checks or the merge does not stop the
     // landing: the merge below checks both before it settles.
+    let anticipated = super::land::anticipated_landing_evidence(&history);
     let Ok(candidate) = settlement_candidate(
         rt,
         task.clone(),
         carried,
-        &[super::candidate::landing_checks_required()],
+        &anticipated,
         super::candidate::SettlementStage::PreMerge,
     ) else {
         return Ok(None);
@@ -394,13 +395,13 @@ fn auto_land_one(
         DeliveryMergeOutcome::Merged {
             head_sha,
             merge_commit,
-            required_checks,
+            pre_merge,
         } => {
             let landed = LandedPullRequest {
                 pr_number: number,
                 head_sha,
                 merge_commit: merge_commit.clone(),
-                pre_merge: required_checks.into_iter().collect(),
+                pre_merge,
             };
             // The work has landed; a settlement that fails here is read
             // again from the merge by the next settlement pass.
@@ -426,6 +427,7 @@ fn auto_land_one(
         DeliveryMergeOutcome::BlockersUnavailable { .. } | DeliveryMergeOutcome::HeadChanged => {
             Ok(None)
         }
+        DeliveryMergeOutcome::CriteriaNotReady { .. } => Ok(None),
         DeliveryMergeOutcome::Conflicting => {
             stop(
                 follow_up(

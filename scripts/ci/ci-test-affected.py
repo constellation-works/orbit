@@ -454,6 +454,25 @@ def executed_test_identities(junit):
     return sorted(identities)
 
 
+def deferred_bubblewrap_tests(junit, notices):
+    """Bind a Bubblewrap notice to the testcase whose output contained it."""
+    prefixes = ("DEFERRED: agent lane sandbox cannot nest Bubblewrap:",
+                "DEFERRED: bubblewrap unavailable:")
+    deferred = {notice for notice in notices if notice.startswith(prefixes)}
+    if not deferred:
+        return []
+    try:
+        root = xml.etree.ElementTree.parse(junit).getroot()
+    except (OSError, xml.etree.ElementTree.ParseError):
+        return []
+    return sorted({
+        f"{suite.get('name')} {case.get('name')}"
+        for suite in root.iter("testsuite") for case in suite.findall("testcase")
+        if any(line.strip() in deferred for stream in ("system-out", "system-err")
+               for line in text_lines(case.findtext(stream, "")))
+    })
+
+
 def milliseconds(seconds):
     """Round a non-negative duration to milliseconds, or None."""
     try:
@@ -700,7 +719,7 @@ class PhaseTimings:
 
 
 def write_summary(path, selection, tests_run, base=None, exit_code=None, notices=(), timings=None,
-                  executed=None):
+                  executed=None, bubblewrap_tests=()):
     if timings is None:
         compile_ms = test_ms = package_timings = None
     else:
@@ -708,7 +727,7 @@ def write_summary(path, selection, tests_run, base=None, exit_code=None, notices
     if path:
         Path(path).write_text(json.dumps(dict(
             schema_version=1, selection=selection, tests_run=tests_run,
-            executed_tests=executed,
+            executed_tests=executed, bubblewrap_tests=list(bubblewrap_tests),
             command=os.environ.get(GATE_ENV), base=base, exit_code=exit_code,
             notices=list(notices),
             compile_ms=compile_ms, test_ms=test_ms, package_timings=package_timings)))
@@ -1146,7 +1165,8 @@ def main():
                 # The executed-test count comes from nextest's JUnit report. A
                 # tool config file adds it under the repository's own profile.
                 tool_config = Path(report) / "nextest.toml"
-                tool_config.write_text(f"[profile.default.junit]\npath = {json.dumps(str(junit))}\n")
+                tool_config.write_text(f"[profile.default.junit]\npath = {json.dumps(str(junit))}\n"
+                                       "store-success-output = true\n")
                 report_flags = ["--tool-config-file", f"ci-test-affected:{tool_config}"]
             # nextest hides a passing test's stdout and stderr, and with it the
             # `DEFERRED:` notice of a test that returned without running its
@@ -1170,9 +1190,11 @@ def main():
             timings.observe(output)
         tests_run = executed_tests(junit)
         executed = executed_test_identities(junit)
+        bubblewrap_tests = deferred_bubblewrap_tests(junit, notices)
 
     def finished(code):
-        write_summary(summary, selection, tests_run, base, code, notices, timings.record(), executed)
+        write_summary(summary, selection, tests_run, base, code, notices, timings.record(),
+                      executed, bubblewrap_tests)
         return code
 
     return finished(exit_code)

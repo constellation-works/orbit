@@ -15,6 +15,16 @@ use crate::context::hosts::{ScratchGcReport, ValidatedTree, WorktreeGcTaskLookup
 /// validation gates, subprocess environments, events, worktree and scratch GC,
 /// provider telemetry, tool runs and model identity.
 pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
+    /// Tests hosted Linux CI recorded passing for this pull request head.
+    fn hosted_bubblewrap_tests(
+        &self,
+        _repo: &std::path::Path,
+        _number: u64,
+        _head: &str,
+    ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
+        Ok(None)
+    }
+
     /// Admit an implementer's criteria owed after deploy against the task
     /// pilot's post-deploy finding, refusing any criterion the pilot did not
     /// type. An owner run records the admitted claim in task history; a

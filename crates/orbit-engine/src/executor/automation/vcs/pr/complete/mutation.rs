@@ -201,6 +201,26 @@ pub(super) fn request_merge<
     reviewed_head_sha: Option<&str>,
 ) -> Result<ReviewedMergeOutcome, OrbitError> {
     let context = load_handoff_context(host, input, "pr_complete")?;
+    let task_ids = context
+        .tasks
+        .iter()
+        .map(|task| task.id.clone())
+        .collect::<Vec<_>>();
+    let head = reviewed_head_sha.or_else(|| input["published_head_sha"].as_str());
+    let bubblewrap =
+        crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge(
+            host,
+            &context.workspace_path,
+            pr_number,
+            head,
+            &task_ids,
+        )?;
+    let auto = auto && bubblewrap.is_none();
+    let reviewed_head_sha = if bubblewrap.is_some() {
+        head
+    } else {
+        reviewed_head_sha
+    };
     let attempt_id = orbit_common::security::token::random_hex(16)?;
     append_completion_history(
         host,

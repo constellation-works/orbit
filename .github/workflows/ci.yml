@@ -200,6 +200,7 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /scripts/ci/ci-bubblewrap-coverage.py
             /scripts/ci/ci-download-verified.sh
             /scripts/ci/ci-repack-nextest.py
             /scripts/ci/ci-probe-bubblewrap.sh
@@ -1370,6 +1371,7 @@ jobs:
             filter=(-E "package(${crates//,/) | package(})")
           fi
           TIMEFORMAT='nextest_shard_seconds=%R'
+          rm -f target/nextest/ci/junit.xml
           time $(test -f scripts/build/cpu-utilisation.sh && echo ./scripts/build/cpu-utilisation.sh || echo ./scripts/cpu-utilisation.sh) --label nextest -- \
             cargo nextest run --profile ci --no-fail-fast --success-output immediate \
             --binaries-metadata target/nextest/binaries-metadata.json \
@@ -1377,6 +1379,9 @@ jobs:
             --workspace-remap "$PWD" --target-dir-remap "$PWD/target" \
             --partition "count:$PARTITION/$NEXTEST_PARTITIONS" --no-tests pass \
             ${filter[@]+"${filter[@]}"}
+          if [[ -f target/nextest/ci/junit.xml ]]; then
+            cp target/nextest/ci/junit.xml "$RUNNER_TEMP/shard-junit.xml"
+          fi
 
       # Per-test durations for the slowest-test table in test_strategy.md.
       - name: Upload nextest timings
@@ -1443,6 +1448,7 @@ jobs:
           cargo nextest run --profile ci --no-fail-fast "${reuse[@]}" \
             --run-ignored only \
             -E 'package(orbit-exec) & binary(sandbox) & test(/^linux_sandbox::/)'
+          cp target/nextest/ci/junit.xml "$RUNNER_TEMP/bubblewrap-junit.xml"
 
       # The Landlock ruleset regressions are lib-unit tests, so the ignored
       # sandbox leg above does not select them. Run them once, in the first
@@ -1501,6 +1507,27 @@ jobs:
             echo "Linux plugin build sandbox gate skipped or deferred coverage" >&2
             exit 1
           fi
+          cp target/nextest/ci/junit.xml "$RUNNER_TEMP/plugin-build-junit.xml"
+
+      - name: Record Linux test execution
+        run: |
+          set -euo pipefail
+          reports=()
+          for report in "$RUNNER_TEMP/shard-junit.xml" "$RUNNER_TEMP/bubblewrap-junit.xml" "$RUNNER_TEMP/plugin-build-junit.xml"; do
+            if [[ -f "$report" ]]; then
+              reports+=("$report")
+            fi
+          done
+          python3 .orbit/tmp/workflow-ci/scripts/ci/ci-bubblewrap-coverage.py \
+            "$RUNNER_TEMP/coverage.json" "$(git rev-parse HEAD)" "${reports[@]}"
+
+      - name: Upload Linux test execution
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: orbit-bubblewrap-coverage-v1-${{ github.run_attempt }}-${{ env.SHARD }}
+          path: ${{ runner.temp }}/coverage.json
+          if-no-files-found: error
+          retention-days: 14
 
       # Require the public CLI permission-denial regression on an ordinary
       # user. The isolated child forwards skip notices to nextest's output.

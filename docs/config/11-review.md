@@ -560,7 +560,7 @@ Retrying the same `--complete` run or owner landing re-decides the rules, so it 
 
 ### How the hold is recorded
 
-The implementer names each such criterion in its handoff's `unmet_criteria`, as `[{"criterion": N, "status": "unmet"|"partial", "reason": ...}]`, optionally adding `"owed_to": "required_checks"|"merged"|"base_ci"` on a `partial` entry. The implement step records the list on the task as an `unmet_criteria_reported` history entry.
+The implementer names each such criterion in its handoff's `unmet_criteria`, as `[{"criterion": N, "status": "unmet"|"partial", "reason": ...}]`, optionally adding `"owed_to": "required_checks"|"bubblewrap_tests"|"merged"|"base_ci"` on a `partial` entry. The implement step records the list on the task as an `unmet_criteria_reported` history entry.
 
 When completion runs on a route that does not discharge every reported criterion — or when the newest report cannot be read — the task stays in `review` and is not completed, and its dependents stay ineligible:
 
@@ -610,7 +610,9 @@ External settlement preserves the current status of a held `review`, `blocked`, 
 
 ### Let the pipeline prove a partial criterion
 
-A partial criterion may name the pipeline evidence that proves its rest. Set `owed_to` to `required_checks`, `merged` or `base_ci`. See [kinds and observers](../../crates/orbit-core/assets/skills/orbit/references/task-fields-delivery.md#unmet-criteria-owed-to-pipeline-evidence).
+A partial criterion may name the pipeline evidence that proves its rest. Set `owed_to` to `required_checks`, `bubblewrap_tests`, `merged` or `base_ci`. See [kinds and observers](../../crates/orbit-core/assets/skills/orbit/references/task-fields-delivery.md#unmet-criteria-owed-to-pipeline-evidence).
+
+For `bubblewrap_tests`, give the exact nextest identities in the criterion's `bubblewrap_tests` list. Each identity has the form `binary-id test` and must match a verified nested Bubblewrap deferral from the implementer's validation handoff. Orbit checks that every required check explicitly passed and that hosted Linux CI recorded a pass for every named test on the exact PR head. An omitted test, skip, deferral, or unavailable report keeps the criterion open. Existing native validation and review evidence remain required.
 
 When the completing or landing step observed that evidence on the landed head, it records the criterion met in an `unmet_criteria_met_by_pipeline` history entry. The `pr_complete` step output lists the task in `criteria_met_by_pipeline_task_ids`. The hold then names only the criteria left; when none are left, no `unmet_criteria_held` entry is written, and the task reaches `done` unless an independent hold still applies (outstanding post-deploy criteria, a matching `completion.hold` rule, or unapplied mutation proposals / non-local resolves on settlement).
 

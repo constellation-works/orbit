@@ -15,8 +15,8 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskComment, TaskHistoryEntry};
 use orbit_types::workflow::{
-    CONTRACT_REFUSAL_MARKER, CriteriaSettlement, MetByPipelineRecord, ObservedEvidence,
-    PostHandoffEvidence, UNMET_CRITERIA_FIELD, UNMET_CRITERIA_HELD_EVENT,
+    CONTRACT_REFUSAL_MARKER, CriteriaSettlement, DeferredSandboxValidation, MetByPipelineRecord,
+    ObservedEvidence, PostHandoffEvidence, UNMET_CRITERIA_FIELD, UNMET_CRITERIA_HELD_EVENT,
     UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT, UnmetCriteriaReport,
     UnmetCriterion, unmet_criteria_hold_comment, unmet_criteria_hold_note,
 };
@@ -44,6 +44,28 @@ pub(crate) fn record_implementer_unmet_criteria<H: RunLifecycle + ?Sized>(
     output: &Value,
 ) -> Result<Option<Vec<UnmetCriterion>>, String> {
     let unmet = UnmetCriterion::from_output(output).map_err(refusal)?;
+    if unmet.iter().any(|entry| !entry.bubblewrap_tests.is_empty()) {
+        // The deferral boundary has already replaced this field with its own derivation.
+        let deferred = output
+            .get("deferred_sandbox_validation")
+            .and_then(|record| {
+                serde_json::from_value::<DeferredSandboxValidation>(record.clone()).ok()
+            });
+        if unmet
+            .iter()
+            .flat_map(|entry| &entry.bubblewrap_tests)
+            .any(|test| {
+                deferred
+                    .as_ref()
+                    .is_none_or(|record| !record.bubblewrap_tests.contains(test))
+            })
+        {
+            return Err(refusal(
+                "a Bubblewrap criterion names a test without a verified nested-sandbox deferral"
+                    .into(),
+            ));
+        }
+    }
     if input.get("claimed").and_then(Value::as_bool) == Some(true) {
         return Ok((!unmet.is_empty()).then_some(unmet));
     }
@@ -226,13 +248,87 @@ pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
             ),
         },
     )];
-    if let Some(head) = head
-        && owed_evidence_kinds(host, task_ids).contains(&PostHandoffEvidence::RequiredChecks)
-        && let Some(checks) = required_checks_evidence(host, workspace_path, pr_number, head)
-    {
-        observed.push(checks);
+    if let Some(head) = head {
+        let owed = owed_evidence_kinds(host, task_ids);
+        if owed.contains(&PostHandoffEvidence::RequiredChecks)
+            && let Some(checks) =
+                required_checks_evidence(host, workspace_path, pr_number, head, false)
+        {
+            observed.push(checks);
+        }
+        if owed.contains(&PostHandoffEvidence::BubblewrapTests)
+            && let Some(coverage) = bubblewrap_evidence(host, workspace_path, pr_number, head)
+        {
+            observed.push(coverage);
+        }
     }
     observed
+}
+
+fn bubblewrap_evidence<H: HostEnvironment + ?Sized>(
+    host: &H,
+    workspace: &Path,
+    pr: &str,
+    head: &str,
+) -> Option<ObservedEvidence> {
+    required_checks_evidence(host, workspace, pr, head, true)?;
+    match host.hosted_bubblewrap_tests(workspace, pr.parse().ok()?, head) {
+        Ok(coverage) => coverage,
+        Err(error) => {
+            tracing::warn!(pr, %error, "could not verify hosted Linux Bubblewrap test passes");
+            None
+        }
+    }
+}
+
+/// If any current partial needs hosted Bubblewrap coverage, require it before
+/// sending a merge pinned to that head. Ordinary completion policy is unchanged.
+pub(in crate::executor::automation::vcs) fn require_bubblewrap_before_merge<
+    H: HostEnvironment + RunLifecycle + ?Sized,
+>(
+    host: &H,
+    workspace: &Path,
+    pr: &str,
+    head: Option<&str>,
+    task_ids: &[String],
+) -> Result<Option<ObservedEvidence>, OrbitError> {
+    let reports: Vec<_> = task_ids
+        .iter()
+        .filter_map(|id| {
+            let history = host.get_task_history(id).ok()?;
+            UnmetCriteriaReport::current_unmet(&history).ok().flatten()
+        })
+        .filter(|report| {
+            report
+                .owed_kinds()
+                .contains(&PostHandoffEvidence::BubblewrapTests)
+        })
+        .collect();
+    if reports.is_empty() {
+        return Ok(None);
+    }
+    let reason = || {
+        OrbitError::PolicyDenied(format!(
+            "required checks and the deferred Bubblewrap tests must pass on pull request #{pr} head {}",
+            head.unwrap_or("(unavailable)"),
+        ))
+    };
+    let coverage = head
+        .and_then(|head| bubblewrap_evidence(host, workspace, pr, head))
+        .ok_or_else(reason)?;
+    let anticipated = [
+        coverage,
+        ObservedEvidence::new(PostHandoffEvidence::Merged, ""),
+        ObservedEvidence::new(PostHandoffEvidence::RequiredChecks, ""),
+    ];
+    if reports
+        .iter()
+        .any(|report| report.settle_with(&anticipated).hold.is_some())
+    {
+        return Err(reason());
+    }
+    let [coverage, ..] = anticipated;
+    Ok(Some(coverage))
 }
 
 /// [`PostHandoffEvidence::RequiredChecks`] when the base branch's configured
@@ -248,6 +344,7 @@ fn required_checks_evidence<H: HostEnvironment + ?Sized>(
     workspace_path: &Path,
     pr_number: &str,
     head: &str,
+    explicitly_passed: bool,
 ) -> Option<ObservedEvidence> {
     let required = match read_required_checks_with_policy(host, workspace_path, pr_number) {
         Ok(required) => required,
@@ -273,7 +370,8 @@ fn required_checks_evidence<H: HostEnvironment + ?Sized>(
         && !required.checks.is_empty()
         && required.checks.iter().all(|check| {
             check.state == Some(CheckState::Passed)
-                && (check.owed_state == Some(CheckState::Passed) || required.never_failed(check))
+                && (check.owed_state == Some(CheckState::Passed)
+                    || (!explicitly_passed && required.never_failed(check)))
         })
         && configured.iter().all(|gate| {
             required.checks.iter().any(|check| {

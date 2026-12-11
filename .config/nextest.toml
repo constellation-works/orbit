@@ -113,3 +113,4 @@ priority = 100
 # docs/design-patterns/test_strategy.md. Each CI shard uploads its report.
 [profile.ci.junit]
 path = "junit.xml"
+store-success-output = true

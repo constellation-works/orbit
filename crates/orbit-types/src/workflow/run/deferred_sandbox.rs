@@ -79,6 +79,9 @@ pub struct DeferredSandboxValidation {
     pub base: String,
     /// Every skip or deferral line the gate printed.
     pub notices: Vec<String>,
+    /// Exact nextest identities named unambiguously by Bubblewrap notices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bubblewrap_tests: Vec<String>,
     /// The deferring sandbox's probe ([`BUBBLEWRAP_NAMESPACE_PROBE`],
     /// [`SEATBELT_APPLY_PROBE`] or [`PS_EXEC_PROBE`]) as Orbit ran it in the
     /// implementer's lane. When the notices defer several sandboxes, the
@@ -286,6 +289,10 @@ struct GateSummary {
     base: Option<String>,
     #[serde(default)]
     notices: Vec<String>,
+    #[serde(default)]
+    executed_tests: Option<Vec<String>>,
+    #[serde(default)]
+    bubblewrap_tests: Vec<String>,
 }
 
 impl DeferralHandoff {
@@ -385,6 +392,18 @@ impl DeferralHandoff {
             tests_run,
             base,
             notices,
+            bubblewrap_tests: if sandboxes == [DeferringSandbox::Bubblewrap] {
+                let executed = summary.executed_tests.unwrap_or_default();
+                summary
+                    .bubblewrap_tests
+                    .into_iter()
+                    .filter(|test| {
+                        crate::workflow::is_nextest_identity(test) && executed.contains(test)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
             sandboxes,
             handed: self.handed.clone(),
         })
@@ -400,6 +419,7 @@ pub struct PendingDeferral {
     tests_run: u64,
     base: String,
     notices: Vec<String>,
+    bubblewrap_tests: Vec<String>,
     /// The sandboxes the notices defer: at least one, sorted and distinct.
     sandboxes: Vec<DeferringSandbox>,
     handed: Map<String, Value>,
@@ -460,6 +480,7 @@ impl PendingDeferral {
             tests_run: self.tests_run,
             base: self.base,
             notices: self.notices,
+            bubblewrap_tests: self.bubblewrap_tests,
             probe,
             other_probes: refused.collect(),
         };
