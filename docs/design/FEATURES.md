@@ -25,7 +25,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [GitHub App Auth](./github-app-auth/1_overview.md) | Build slice 2, the GitHub App token: config keys, minting, the token store and refresh | claude |
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
 | [Operations as Data](./operations-as-data/1_overview.md) | Audit friction warnings, then refuse unknown fields: ORB-31428 | claude |
-| [Operator Acts](./operator-act/1_overview.md) | Stages 1 (ORB-34921 core and command line, ORB-34926 dashboard), 3 (ORB-34929 script acts), 6 (ORB-34939 why-stuck buttons), and 8 (ORB-34940 Doctor page buttons) built; file stage 2. | claude |
+| [Operator Acts](./operator-act/1_overview.md) | Fix act input checks (ORB-35478); then raise acts without a task (ORB-34927). | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
@@ -69,7 +69,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Granted Tools](./granted-tools/1_overview.md) | — | claude |
 | [Host onboarding](./host-onboarding/1_overview.md) | — | claude |
 | [Host Registry](./host-registry/1_overview.md) | — | codex |
-| [Human Decision Channel](./human-decision-channel/1_overview.md) | Complete plugin-request notifications, mail rendering and first downstream adoption; build decision routing, approved and not built (ORB-33806); landing stop requests built (ORB-34235) | claude |
+| [Human Decision Channel](./human-decision-channel/1_overview.md) | File notification and full-routing implementation slices. | claude |
 | [Orbit MCP](./mcp-bridge/1_overview.md) | — | codex |
 | [MCP Session Context](./mcp-session-context/1_overview.md) | — | codex |
 | [Mid-Run Operator Steering](./mid-run-steering/1_overview.md) | — | codex |

@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: a decision request goes to whoever holds what the asker lacks — a wait raises no request, a seat reads what an agent can settle, and only a closed list of kinds reaches the operator — through the one routing table resident consensus already has"
-last_validated: 2026-12-07
+last_validated: 2026-12-10
 title: Spec — Decision routing
 owner: claude
 status: Accepted
@@ -131,8 +131,9 @@ still answers everything, with each reader's verdict recorded beside the operato
 
 ## 3. One routing table
 
-Resident consensus already routes a seat's own decisions by tag through `[consensus.decisions]`,
-four lists from no reader to the operator. This design routes every request through that table.
+Resident consensus ([ORB-32037]) already routes a seat's own decisions by tag through
+`[consensus.decisions]`, four lists from no reader to the operator. This design routes every
+request through that table.
 No second table is added.
 
 ### 3.1 The route
@@ -299,7 +300,7 @@ call comes from it.
 
 | Binding | How Orbit knows the caller | Exists | Strength |
 |---|---|---|---|
-| A resident cycle | The run's broker socket checks kernel peer credentials against the sandbox the host started (`host/plugin/broker/peer.rs`); the run id comes from the host's dispatch record, never from the request | Yes | The caller cannot claim it by setting a value |
+| A resident cycle | The authenticated broker ([ORB-26169]) socket checks kernel peer credentials against the sandbox the host started (`host/plugin/broker/peer.rs`); the run id comes from the host's dispatch record, never from the request | Yes | The caller cannot claim it by setting a value |
 | An MCP session | A session id the server process mints at start and keeps in memory; capabilities fixed by the server's start flags; the client's own name recorded as a claim (`crates/orbit-mcp/src/adapter/`) | Yes | Whoever starts the server chooses its flags. No stored session record exists |
 | The operator override | One environment variable | Yes | An accident guard by its own description, not a boundary |
 

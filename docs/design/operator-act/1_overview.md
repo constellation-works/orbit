@@ -6,7 +6,7 @@ updated_date: 2026-12-10
 last_validated: 2026-12-10
 status: Accepted
 stage: building
-next: "Stages 1 (ORB-34921 core and command line, ORB-34926 dashboard), 3 (ORB-34929 script acts), 6 (ORB-34939 why-stuck buttons), and 8 (ORB-34940 Doctor page buttons) built; file stage 2."
+next: "Fix act input checks (ORB-35478); then raise acts without a task (ORB-34927)."
 feature: operator-act
 doc_role: overview
 type: design
@@ -26,7 +26,7 @@ request. Nothing is copied into a terminal. Which approval each kind of act need
 table. It ships with every kind set to the operator's own press, and the operator may hand
 approval to a council of models for the hours nobody is there.
 
-Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built: `orbit` acts in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]). Stage 3 is built: `script` acts and "Grant and run" ([ORB-34929]). [2_design.md §9](./2_design.md#9-delivery) says what stands.
+Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built: `orbit` acts in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]); [ORB-35478] is fixing a remaining raise-time input-validation gap. Stage 3 is built: `script` acts and "Grant and run" ([ORB-34929]). Stage 6's "why stuck" buttons ([ORB-34939]) and stage 8's Doctor page buttons ([ORB-34940]) are also built. [2_design.md §9](./2_design.md#9-delivery) says what stands.
 
 [Design](./2_design.md) · [Decisions](./4_decisions.md)
 
@@ -101,5 +101,10 @@ operator as something to press. This design adds that, as one more use of the sa
 - [ORB-34789] — four plugin filings that waited on a person because agent callers are refused.
 - [ORB-34921] — builds stage 1 in core and on the command line.
 - [ORB-34926] — builds stage 1 on the dashboard.
+- [ORB-34929] — built stage 3 script acts.
+- [ORB-34939] — built stage 6 buttons on the "why stuck" panel.
+- [ORB-34940] — built stage 8 Doctor page buttons.
+- [ORB-34927] — filed stage 2 no-task raises.
+- [ORB-35478] — fixes stage 1 act input validation.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

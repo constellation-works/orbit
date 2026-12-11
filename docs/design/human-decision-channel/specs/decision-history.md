@@ -9,7 +9,7 @@ feature: human-decision-channel
 tags: [human-decision-channel, spec, dashboard, orbit-search]
 related_features: [human-decision-channel, user-interface, orbit-search]
 related_artifacts: [ORB-30021, ORB-30028, ORB-30029, ORB-30030]
-last_updated: 2026-11-29
+last_updated: 2026-12-10
 ---
 
 # Spec: Decision history
@@ -133,7 +133,7 @@ Invariants:
   and which has no local stamp; a task with an open record; a task with any
   `plugin_request` record, even a closed one; and a task with a pending act, which reads
   `unknown` once its writer or script run is gone without a bundle write. A corrupt bundle
-  never yields a projection.
+  never yields a projection. This pending-act exception was added in [ORB-35477].
   The summary row and the searchable text are part of the projection. Adding them changes
   the projection key, so the first listing after an upgrade reads each bundle once.
 - **Partial results say so.** Corrupt bundles are omitted and reported in `warnings`, as
@@ -311,6 +311,7 @@ Each is a ws_orbit task. Slices 1, 2 and 3 are built ([ORB-30028], [ORB-30029], 
 - [ORB-30028] — builds the read contract (slice 1).
 - [ORB-30029] — builds Knowledge › Decisions (slice 2).
 - [ORB-30030] — builds the search kind (slice 3).
+- [ORB-35477] — excludes pending act applies from cached closed-history projections.
 - [ORB-10726] — retired the design-decision store and its dashboard and search surfaces.
 - [ORB-10736] — removed the native learning curation surface.
 

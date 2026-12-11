@@ -2,8 +2,8 @@
 title: Fleet Notices — Overview
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-04
-last_validated: 2026-11-26
+updated_date: 2026-12-10
+last_validated: 2026-12-10
 status: Draft
 stage: shipped
 next: "—"
@@ -14,7 +14,7 @@ summary: "Fleet notices: short-lived, scoped, authored coordination notes (warn,
 tags: [fleet-notices, federated-mcp, operator-attention]
 paths: ["crates/orbit-common/src/governance/**", "crates/orbit-core/src/app/notice/**", "crates/orbit-types/src/record/notice.rs", "crates/orbit-store/src/repository/notice.rs", "crates/orbit-core/src/adapter/tool_host/dispatch.rs", "crates/orbit-cli/src/command/notice/**", "crates/orbit-cli/src/output/notice.rs", "crates/orbit-store/src/driver/sqlite/host/schema/notices.rs", "crates/orbit-types/src/tool/mcp_toolset.rs", "crates/orbit-core/src/adapter/engine_host/actions/task_context.rs", "crates/orbit-mcp/src/federated/**", "crates/orbit-cli/src/command/host_route.rs", "crates/orbit-core/src/app/routine/sweep/tick.rs"]
 related_features: [operator-attention, federated-mcp, mid-run-steering, distributed-drain, path-leases, human-decision-channel]
-related_artifacts: [ORB-21207, ORB-21208, ORB-21164, ORB-21211, ORB-21214, ORB-21215]
+related_artifacts: [ORB-21207, ORB-21208, ORB-21164, ORB-21211, ORB-21214, ORB-21215, ORB-34703]
 ---
 
 # Fleet Notices — Overview
@@ -30,6 +30,9 @@ untrusted data, shown on the dashboard and listed by `orbit attention`. Every no
 one with a linked task closes when that task is done unless `close_on_linked_done` is false.
 Open notices are deduplicated by subject. A notice informs; it never grants authority, changes a
 task's mandate or holds dispatch in v1.
+
+The retired `AgentPostingDisabled` refusal code is gone from the code and notice docs
+([ORB-34703]); managed-agent posting remains on since [ORB-22808] removed its config switch.
 
 ## 1. Motivation
 
@@ -119,5 +122,6 @@ Notices view and the `notice_open` attention kind ([2_design.md §8](./2_design.
 - [ORB-21214] — slice 4: federated reads and writes, global aggregation, sweep materializer (done)
 - [ORB-21215] — slice 5: dashboard banner and view, attention kind (done)
 - [ORB-22808] — removed the `notice.*` config switches, making agent posting and brief delivery always on (done)
+- [ORB-34703] — retired the legacy `AgentPostingDisabled` refusal code and its doc references (done)
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

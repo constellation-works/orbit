@@ -2,11 +2,11 @@
 title: Human Decision Channel — Overview
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-09
-last_validated: 2026-12-09
+updated_date: 2026-12-10
+last_validated: 2026-12-10
 status: Accepted
 stage: shipped
-next: "Complete plugin-request notifications, mail rendering and first downstream adoption; build decision routing, approved and not built (ORB-33806); landing stop requests built (ORB-34235)"
+next: "File notification and full-routing implementation slices."
 feature: human-decision-channel
 doc_role: overview
 type: design
@@ -141,9 +141,9 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 | Triggers, digest routine and noise control | [2_design.md §7–8](./2_design.md#7-triggers-and-the-digest-routine) | [ORB-17979] |
 | Precedent-answered decisions | [2_design.md §11](./2_design.md#11-precedent-answered-decisions) | [ORB-17979] |
 | Plugin-raised requests: shipped core path and remaining delivery slices | [2_design.md §12](./2_design.md#12-plugin-raised-decision-requests-with-an-apply-callback) | [ORB-22824] |
-| Standing `warn` notices: trigger, `notice_after`, digest listing and resident wording built; transport not | [2_design.md §13](./2_design.md#13-standing-notices-a-message-that-owes-no-answer) | [ORB-29998], [ORB-29999], [ORB-30000] |
+| Standing `warn` notices: proposal [ORB-29992], trigger, `notice_after`, digest listing and resident wording built; transport not | [2_design.md §13](./2_design.md#13-standing-notices-a-message-that-owes-no-answer) | [ORB-29998], [ORB-29999], [ORB-30000] |
 | Closed requests under Knowledge (built, [ORB-30029]) and in search (built, [ORB-30030]) | [specs/decision-history.md](./specs/decision-history.md) | [ORB-30021] |
-| Who answers a request: kinds, one routing table, waits, seats (approved, not built) | [specs/decision-routing.md](./specs/decision-routing.md) | [ORB-33806] |
+| Who answers a request: kinds, one routing table, waits, seats (approved, not built) | [specs/decision-routing.md](./specs/decision-routing.md) | [ORB-33806], [ORB-34717], [ORB-34718] |
 | A review pull request the owner landing cannot merge raises one request per pull request and head | [specs/landing-stop.md](./specs/landing-stop.md) | [ORB-34192], [ORB-34235] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 
@@ -153,10 +153,15 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 - [ORB-34192] — designed landing stop requests: a stopped owner landing asks.
 - [ORB-33806] — designed decision routing: who answers a request.
 - [ORB-29998] — implements the `NoticeStanding` trigger and `notice_after` (§13 slice 1).
+- [ORB-29999] — builds the standing-notice digest listing.
+- [ORB-30000] — builds resident wording for standing notices.
 - [ORB-30021] — proposes listing closed requests under Knowledge and a `decision` search kind.
 - [ORB-30029] — builds the dashboard's Knowledge › Decisions view.
+- [ORB-30030] — builds decision-history search projections.
 - [ORB-29992] — proposes sending standing `warn` notices through the channel.
 - [ORB-22824] — initially designed plugin-raised decision requests with an apply callback.
 - [ORB-17979] — designed the email channel for human decisions on held Orbit work (this folder).
+- [ORB-34717] — built the resident `accept_shortfall` carve-out for landed partial criteria.
+- [ORB-34718] — built the resident `archive_superseded` carve-out for resolved queued tasks.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
