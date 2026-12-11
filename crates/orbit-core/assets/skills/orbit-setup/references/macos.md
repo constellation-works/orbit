@@ -76,12 +76,12 @@ the timer-started runs need there.
 
 ## Verify
 
-`orbit doctor` has a `claude-worker-token` row. On macOS, when a routed crew uses
-Claude, it warns if the workspace's effective `pass` omits the token or the
-installed clock has no token in `clock.env` that the same `pass` admits (a
-`clock.env` holding only a name the `pass` omits is a mismatch, and the row names
-it). A routed Claude crew mapping its own credential through `env` needs neither;
-the row instead warns when an installed clock's `clock.env` lacks that crew's source.
+`orbit doctor` has a `claude-worker-token` row. On macOS, it warns if a routed
+Claude crew needs the shared token but the effective `pass` omits it, or the
+installed clock's `clock.env` lacks an admitted token (a name `pass` omits is
+reported as a mismatch). Crews mapping their own credential through `env` skip
+the shared-token check. For these crews, the row warns about missing `clock.env`
+entries only for variable `env` sources; it does not check `file:` sources.
 
 `env-pass` separately reports pass-listed names that neither the shell running
 `orbit doctor` nor a non-empty `clock.env` value supplies, and crew `env` sources
