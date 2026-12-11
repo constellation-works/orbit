@@ -8,9 +8,9 @@ question: "can I hand off a gate that deferred sandbox tests, and how does Orbit
 
 # Hand off a gate that deferred sandbox tests
 
-You may hand off an affected-test gate that exited 0 with only sandbox `DEFERRED:` or `SKIP:` notices, if you name the gate's validation summary and nothing else. Orbit then checks the summary, runs its own probes in your lane, and replays the gate outside the agent sandbox before delivery.
+You may hand off a deferrable gate that exited 0 with only sandbox `DEFERRED:` or `SKIP:` notices, if you name the gate's validation summary and nothing else. Orbit then checks the summary, runs its own probes in your lane, and replays the gate outside the agent sandbox before delivery.
 
-An implementer is the agent run that makes a task's change. Its lane is the sandbox that run executes in. The gate is `make ci-test-affected`.
+An implementer is the agent run that makes a task's change. Its lane is the sandbox that run executes in. A deferrable gate is any required gate listed in the owner's `workflow.required_validation_commands` or `review.baseline_commands`: in practice the required affected-test gate (`make ci-test-affected`) and a required `orbit plugin test` gate inside a macOS worker.
 
 ## When a gate defers
 
@@ -20,11 +20,19 @@ Before you attempt or claim the handoff, follow the full [Sanctioned sandbox def
 
 ## Hand it off
 
-1. Run the gate with a [validation summary](validation-evidence.md#report-a-selection-the-validation-summary) in your scratch directory and the base pinned:
+1. Run the gate with a [validation summary](validation-evidence.md#report-a-selection-the-validation-summary) in your scratch directory and the base pinned. For the affected-test gate:
 
    ```sh
    ORBIT_VALIDATION_SUMMARY="$PWD/.orbit/tmp/gate-summary.json" make ci-test-affected CI_TEST_BASE=<base_sha>
    ```
+
+   For a required `orbit plugin test` gate inside a macOS worker, set all three validation variables, with `ORBIT_VALIDATION_GATE` spelled exactly as configured and `ORBIT_VALIDATION_BASE` set to the delivery base:
+
+   ```sh
+   ORBIT_VALIDATION_SUMMARY="$PWD/.orbit/tmp/plugin-summary.json" ORBIT_VALIDATION_GATE='<the gate exactly as configured>' ORBIT_VALIDATION_BASE=<base_sha> orbit plugin test <plugin-dir>
+   ```
+
+   Without `ORBIT_VALIDATION_SUMMARY`, or without the `ORBIT_VALIDATION_GATE` and `ORBIT_VALIDATION_BASE` values, the run refuses with `[validation_route_unavailable]` and runs no case.
 
 2. Name only that summary in your handoff:
 
