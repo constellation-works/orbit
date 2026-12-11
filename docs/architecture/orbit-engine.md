@@ -51,12 +51,16 @@ Each `RuntimeHost` capability trait has one definition file, one production `Eng
 | Capability trait | Definition | `EngineHost` impl | Test-support defaults |
 |---|---|---|---|
 | `Dispatch` | `crates/orbit-engine/src/context/hosts/runtime_host/dispatch.rs` | `crates/orbit-core/src/adapter/engine_host/runtime_host/host/dispatch.rs` | `crates/orbit-engine/src/test_support/host/dispatch.rs` (`__orbit_test_host_dispatch`) |
-| `HostEnvironment` (+ `RuntimeHostRunSettings`) | `crates/orbit-engine/src/context/hosts/runtime_host/environment.rs` | `crates/orbit-core/src/adapter/engine_host/runtime_host/host/environment.rs` | `crates/orbit-engine/src/test_support/host/environment.rs` (`__orbit_test_host_environment`, `__orbit_test_host_run_settings`) |
+| `HostEnvironment` (+ `RuntimeHostRunSettings`) | `crates/orbit-engine/src/context/hosts/runtime_host/environment.rs` (`HostEnvironment`); `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs` (`RuntimeHostRunSettings`) | `crates/orbit-core/src/adapter/engine_host/runtime_host/host/environment.rs` | `crates/orbit-engine/src/test_support/host/environment.rs` (`__orbit_test_host_environment`, `__orbit_test_host_run_settings`) |
 | `RunLifecycle` | `crates/orbit-engine/src/context/hosts/runtime_host/lifecycle.rs` | `crates/orbit-core/src/adapter/engine_host/runtime_host/host/lifecycle.rs` | `crates/orbit-engine/src/test_support/host/lifecycle.rs` (`__orbit_test_host_lifecycle`) |
 | `Recovery` | `crates/orbit-engine/src/context/hosts/runtime_host/recovery.rs` | `crates/orbit-core/src/adapter/engine_host/runtime_host/host/recovery.rs` | `crates/orbit-engine/src/test_support/host/recovery.rs` (`__orbit_test_host_recovery`) |
 | `ReviewGate` | `crates/orbit-engine/src/context/hosts/runtime_host/review.rs` | `crates/orbit-core/src/adapter/engine_host/runtime_host/host/review.rs` | `crates/orbit-engine/src/test_support/host/review.rs` (`__orbit_test_host_review`) |
 
 Declare all three files upfront when the trait surface changes; recent `Dispatch` additions (`run_script_line`, `load_script_act`, `record_script_act`, `record_resident_conversation_ref`) each widened mid-run onto all three.
+
+The environment row has one exception. `RuntimeHostRunSettings` is defined in the facade `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`, so a change to its required method declares that file as the definition, with the row's `EngineHost` impl and `__orbit_test_host_run_settings` default files.
+
+`RuntimeHostProcessEnvironment` is the sixth `RuntimeHost` supertrait and sits outside the triple rule: the capability groups are the five traits above. It is defined in `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`, implemented for `EngineHost` in `crates/orbit-core/src/adapter/engine_host/runtime_host/host/mod.rs`, and defaulted by its arm of `impl_test_host!` in `crates/orbit-engine/src/test_support/host/mod.rs`. A change to its required method declares those three facade files up front.
 
 ## Hosted check dependency order
 
