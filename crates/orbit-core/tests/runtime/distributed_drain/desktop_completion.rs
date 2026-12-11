@@ -990,8 +990,8 @@ fn a_completed_pr_read_survives_a_delayed_waiter() {
 fn a_recovered_follower_delivery_completes_through_a_reconciled_merged_head() {
     let del = Delivery::handed_off(&["test -f src/f0.rs"]);
     let (owner, task, leaf) = (&del.owner, &del.task, &del.leaf);
-    let cand = "a".repeat(40);
-    pull_request_is("MERGED", &cand, &del.landing, None);
+    let handoff_candidate = "a".repeat(40);
+    pull_request_is("MERGED", &handoff_candidate, &del.landing, None);
 
     // While the handoff holds its claim, the snapshot names the supported way
     // forward, and no reconciliation can bind the live claim.
@@ -1006,8 +1006,10 @@ fn a_recovered_follower_delivery_completes_through_a_reconciled_merged_head() {
     assert_eq!(del.owner_task()["external_refs"], json!([]));
 
     // A legacy owner's task may have no PR reference. Even with history
-    // alone, the exact accepted handoff selects #42.
+    // alone, the exact accepted handoff selects #42's delivered head.
+    let candidate = del.head.clone();
     let without_history = del.op_snapshot().reviewed_head;
+    assert_eq!(without_history.as_deref(), Some(candidate.as_str()));
     let pr7 =
         ExternalRef::github_pr_with_url("7", Some("https://github.com/owner/repository/pull/7"))
             .unwrap();
@@ -1033,11 +1035,11 @@ fn a_recovered_follower_delivery_completes_through_a_reconciled_merged_head() {
 
     // An open pull request neither completes nor reconciles, and the head is
     // read by number: the stand-in provider refuses any listing.
-    pull_request_is("OPEN", &cand, &del.landing, None);
+    pull_request_is("OPEN", &handoff_candidate, &del.landing, None);
     let open = del.op_snapshot();
     assert_eq!(
         open.reviewed_head.as_deref(),
-        Some(cand.as_str()),
+        Some(handoff_candidate.as_str()),
         "recovered: {open:?}"
     );
     assert!(open.actions.review.enabled, "{:?}", open.actions.review);
@@ -1117,7 +1119,7 @@ fn a_recovered_follower_delivery_completes_through_a_reconciled_merged_head() {
     del.assert_execution_binding(rec, "recovered");
     assert_eq!(
         rec["binding"]["execution"]["candidate_commit"],
-        cand.as_str()
+        handoff_candidate.as_str()
     );
     let val = &rec["validation"];
     assert_eq!(val["complete"], true, "recovered: {rec:#}");
