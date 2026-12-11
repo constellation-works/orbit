@@ -831,6 +831,12 @@ pub(super) fn classify_reuse(
     let task = &task;
     let operation_id = receipt.operation_id;
     let history = || task::get_task_history(runtime.stored(), &task.id);
+    if !super::feasibility::feasibility_rules_current(&audit) {
+        return Ok(ExplicitAssessmentReuse::Hold {
+            reason: "changed_since_pilot",
+            detail: Some("the task-pilot feasibility rules changed after the assessment".into()),
+        });
+    }
     if super::reuse::pilot_requirements_stale(task, &audit, operation_id, &history)? {
         return Ok(ExplicitAssessmentReuse::Hold {
             reason: "changed_since_pilot",

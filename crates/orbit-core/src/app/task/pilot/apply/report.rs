@@ -9,6 +9,7 @@ use std::path::Path;
 use super::input::{PreparedEcho, PreparedTask, Record};
 use super::{Applied, detail, settled};
 use crate::app::task::pilot::auto_effort::{AUTO_EFFORT_ESCALATION, PILOT_ROUND, REPAIR_ROUND};
+use crate::app::task::pilot::feasibility::FEASIBILITY_RULES;
 use crate::app::task::pilot::recheck::{RECHECK, RECHECKS};
 use crate::app::task::pilot::source::SourceSnapshot;
 use crate::app::task::pilot::{
@@ -267,6 +268,7 @@ impl Report<'_> {
         let prepared = json!({
             PILOT_ROUND: REPAIR_ROUND,
             "state_automation": self.echo.state_automation,
+            FEASIBILITY_RULES: self.echo.feasibility_rules,
             "mode": self.mode,
             "workspace_path": self.workspace_root,
             "source": self.echo.source,

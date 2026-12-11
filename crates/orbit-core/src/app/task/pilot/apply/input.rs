@@ -17,6 +17,7 @@ use std::path::Path;
 use super::admission::PilotModeSnapshot;
 use super::admission::PreparedTaskSnapshot;
 use crate::app::task::CiSweepFilingEvidence;
+use crate::app::task::pilot::feasibility::FEASIBILITY_RULES;
 use crate::app::task::pilot::source::SourceSnapshot;
 
 /// One input field, read without failing the parse.
@@ -211,6 +212,7 @@ impl ApplyInput {
         }
         let echo = PreparedEcho {
             state_automation: fields.state_automation.present().unwrap_or(Value::Null),
+            feasibility_rules: prepared[FEASIBILITY_RULES].clone(),
             source: fields.source.present().unwrap_or(Value::Null),
             source_age: fields.source_age.present().unwrap_or(Value::Null),
             task_ids: fields
@@ -541,6 +543,7 @@ pub(super) struct Envelope {
 /// Prepared fields the report repeats verbatim.
 pub(super) struct PreparedEcho {
     pub(super) state_automation: Value,
+    pub(super) feasibility_rules: Value,
     pub(super) source: Value,
     pub(super) source_age: Value,
     pub(super) task_ids: Value,

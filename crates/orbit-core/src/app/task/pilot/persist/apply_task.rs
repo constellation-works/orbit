@@ -26,6 +26,7 @@ use crate::app::task;
 use crate::app::task::pilot::apply::admission::{
     Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
 };
+use crate::app::task::pilot::feasibility::{FEASIBILITY_RULES, sandboxed_git_metadata_warning};
 use crate::app::task::pilot::recheck;
 use crate::app::task::{TaskAutomationPort, TaskCrewPoolPort, finding_fingerprint};
 use crate::runtime::Stored;
@@ -437,16 +438,14 @@ pub(in crate::app::task::pilot) fn apply_task(
             let operator_hold = (!requirements.is_empty()).then(|| {
                 crate::app::task::pilot::OperatorValidationHold::new(&assessed, requirements)
             });
-            let host_operational_hold = (task.assessment["disposition"] == "host_operational")
-                .then(|| {
-                    crate::app::task::pilot::HostOperationalHold::new(
-                        &assessed,
-                        task.assessment["evidence"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_string(),
-                    )
+            let host_operational_evidence = sandboxed_git_metadata_warning(&task.assessment)
+                .or_else(|| {
+                    (task.assessment["disposition"] == "host_operational")
+                        .then(|| task.assessment["evidence"].as_str().unwrap_or_default())
                 });
+            let host_operational_hold = host_operational_evidence.map(|evidence| {
+                crate::app::task::pilot::HostOperationalHold::new(&assessed, evidence.to_string())
+            });
             // Recorded whatever the task's tags are now: admission compares it
             // with the tags each time, so the matching `os:` tag satisfies an
             // OS requirement and removing that tag restores it.
@@ -468,6 +467,7 @@ pub(in crate::app::task::pilot) fn apply_task(
                 no_target_assessment,
                 audit: json!({
                 "assessment": task.assessment,
+                FEASIBILITY_RULES: prepared[FEASIBILITY_RULES],
                 "assessed_requirements":
                     crate::app::task::pilot::reuse::pilot_requirements_material(&assessed),
                 "operator_validation_hold": operator_hold,

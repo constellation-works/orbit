@@ -340,20 +340,18 @@ long enough to reject replay; missing state is a diagnostic, not a fresh baselin
 
 Observe proposed/backlog tasks authorized for preparation. No-diff tasks retain
 the current exclusion unless an explicitly supported preparation contract needs
-them. Missing selectors are one reason for a first assessment. Description or
-acceptance-criteria edits after an assessment queue a fresh automatic pilot
-when no live execution claim or unresolved failed pilot holds the task. Other
-material or policy changes never request another automatic pilot through the
-routine. An `--approve-proposed` drain repilots a stale assessment automatically
-when its certified description/criteria or other material drifted; scheduled
-discovery does so only when its certified description/criteria drifted. Both
+them. Missing selectors are one reason for a first assessment. Edits to the
+description, acceptance criteria or shipped pilot feasibility rules queue a
+fresh automatic pilot. An `--approve-proposed` drain also repilots when other
+certified material drifted. Both
 require that no live execution claim or unresolved failed pilot holds the task.
 Tasks in progress, review, terminal, withdrawn, or
 human-blocked are not automatic pilot candidates. Preparing proposed work does
 not approve it.
 
 A material fingerprint (`material_v2`) covers the pilot contract version, the
-eligibility verdict, and the task inputs the consumer's resolved freshness names
+shipped pilot feasibility rules, the eligibility verdict and the task inputs
+the consumer's resolved freshness names
 [ORB-13638]. By default those are normalized title, description, acceptance
 criteria, plan and selectors: what an assessment is about. Tags, crew and its
 resolved model/provider, required tools, type, complexity, relations, dependency
@@ -427,17 +425,13 @@ unready verdict and evidence from an explicit pilot. Routine windows report
 `fresh` or `fresh_unready` without another provider run or consumer-local
 receipt. Description/criteria edits renew automatic preparation eligibility for
 proposed and backlog tasks without an applied assessment. For tasks with an
-applied assessment, this scheduling reuse is independent of dispatch freshness:
-a description or acceptance-criteria edit queues a fresh automatic routine
-pilot when no live execution claim or unresolved failed pilot holds the task,
-and other material or policy edits do not. An `--approve-proposed`
-drain still queues a fresh pilot automatically for a stale assessment whose
-certified description/criteria or other material drifted and no live execution
-claim holds it, while scheduled discovery still queues one automatically only
-for a stale assessment whose certified description/criteria drifted and no live
-execution claim holds it. Active pilots and live execution claims keep their
-holds, and failed attempts retain their retry bounds before reuse. Other
-repilots, such as one for a material or policy-only change or one held by an
+applied assessment, the routine requires a fresh pilot after an edit to the
+description, acceptance criteria or shipped feasibility rules. A receipt
+without the current feasibility digest also withholds dispatch. An
+`--approve-proposed` drain also repilots when other certified material changes.
+Active pilots and live execution claims keep their holds, and failed attempts
+retain their retry bounds before reuse. Other repilots, such as one for a
+configured freshness policy change or one held by an
 unresolved failed attempt, need an explicit operator request:
 `orbit task repilot <id>`, tool `orbit.task.recover` action `repilot`, task update `repilot: true`,
 or a decision option action `re_pilot`. The explicit legacy command

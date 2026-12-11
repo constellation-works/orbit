@@ -15,15 +15,15 @@ fn task_checkout_git_writes_hold_but_git_rebase_implementation_tests_do_not() {
     let Some(instruction) = activity["spec"]["instruction"].as_str() else {
         panic!("task-pilot instruction");
     };
-    let Some(start) = instruction.find("- **Sandboxed Git metadata writes.**") else {
-        panic!("Git metadata rule");
+    let Some((_, rules)) = instruction.split_once("<!-- pilot-feasibility-rules:begin -->") else {
+        panic!("start of fingerprinted feasibility rules");
     };
-    let Some(offset) = instruction[start..].find("- **Tool feasibility.**") else {
-        panic!("next acceptance-criteria rule");
+    let Some((rule, _)) = rules.split_once("<!-- pilot-feasibility-rules:end -->") else {
+        panic!("end of fingerprinted feasibility rules");
     };
-    let end = start + offset;
-    let rule = &instruction[start..end];
 
+    assert!(rule.contains("**Sandboxed Git metadata writes.**"));
+    assert!(rule.contains("`hold: sandboxed_git_metadata`"));
     assert!(rule.contains("`holds_promotion: true`"));
     assert!(rule.contains("managed `.git` mount is read-only"));
     assert!(rule.contains("deterministic"));
@@ -33,6 +33,7 @@ fn task_checkout_git_writes_hold_but_git_rebase_implementation_tests_do_not() {
     assert!(rule.contains("emit the holding"));
     assert!(rule.contains("Title: `Test Orbit's git_rebase recovery`"));
     assert!(rule.contains("do not emit a holding finding for those references"));
+    assert!(!rule.contains("**Tool feasibility.**"));
 }
 
 #[test]

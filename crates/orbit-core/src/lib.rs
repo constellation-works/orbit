@@ -220,6 +220,12 @@ pub mod test_support {
         crate::app::run::delivery_repository_reads()
     }
 
+    /// The digest of the shipped pilot feasibility rules that a current
+    /// task-pilot receipt seals; a receipt without it is stale.
+    pub fn pilot_feasibility_rules_digest() -> &'static str {
+        crate::app::task::pilot::feasibility_rules_digest()
+    }
+
     /// The `Core` a service opens over a fixture's workspace handle. It
     /// shares the handle's stores, so the fixture sees what the server writes.
     pub fn fixture_core(runtime: &FixtureRuntime) -> crate::Core {

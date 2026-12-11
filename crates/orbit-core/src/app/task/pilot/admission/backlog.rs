@@ -26,6 +26,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
 use crate::app::task::legacy_decision;
+use crate::app::task::pilot::feasibility::sandboxed_git_metadata_warning;
 use crate::app::task::pilot::promotion::{footprint_marker, warning_text};
 use crate::app::task::{TaskUpdateParams, positive_validation_tools};
 use crate::runtime::Base;
@@ -136,7 +137,11 @@ pub(crate) fn pilot_admission_hold_with_audit(
             ))));
         }
         let operation_id = receipt.operation_id;
-        if assessment["disposition"] == "host_operational" {
+        if assessment["disposition"] == "host_operational"
+            || audit
+                .get("host_operational_hold")
+                .is_some_and(|hold| !hold.is_null())
+        {
             // New receipts seal the assessed material. Older receipts have
             // no snapshot: hold conservatively until admission or a trusted
             // operator decision records one. A generic `updated` event
@@ -173,8 +178,12 @@ pub(crate) fn pilot_admission_hold_with_audit(
                         .to_string(),
                 )),
             };
+            // The Git finding assesses the description and criteria, whose
+            // freshness was checked above. Plan and selector edits leave
+            // that instruction in place.
             if let Some(hold) = hold
-                && hold.material == host_operational_material(task)
+                && (sandboxed_git_metadata_warning(assessment).is_some()
+                    || hold.material == host_operational_material(task))
                 && !operator_resolved(
                     &task_history,
                     HOST_OPERATIONAL_RESOLVED,
@@ -251,7 +260,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
             None => None,
         };
         if operator_overrode(&history()?, operation_id) {
-            return Ok(native_os);
+            return Ok(feasibility_rules_hold(task, &audit).or(native_os));
         }
         for (field, hold) in [
             ("already_landed", PilotAdmissionHold::AlreadyLanded),
@@ -271,9 +280,20 @@ pub(crate) fn pilot_admission_hold_with_audit(
         }
         // A clear latest assessment supersedes any older finding. Unrelated
         // comments and metadata edits do not release an existing hold.
-        return Ok(native_os);
+        return Ok(feasibility_rules_hold(task, &audit).or(native_os));
     }
     Ok(None)
+}
+
+fn feasibility_rules_hold(task: &Task, audit: &Value) -> Option<PilotAdmissionHold> {
+    (matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog)
+        && !crate::app::task::pilot::feasibility::feasibility_rules_current(audit))
+    .then(|| {
+        PilotAdmissionHold::StaleAssessment(format!(
+            "The latest pilot did not assess the current feasibility rules. Dispatch is held until a new assessment completes. {}",
+            crate::app::task::pilot::skip::pilot_hold_remedies(task)
+        ))
+    })
 }
 
 /// The current native-host hold in `audit`, ignoring the operator's

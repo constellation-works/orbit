@@ -91,7 +91,11 @@ fn plain_task(fixture: &Fixture, title: &str) -> String {
     .id
 }
 
-fn seed_pilot_receipt(fixture: &Fixture, id: &str, audit: serde_json::Value) {
+fn seed_pilot_receipt(fixture: &Fixture, id: &str, mut audit: serde_json::Value) {
+    // The pilot seals the feasibility rules it ran under; a receipt without
+    // the current digest is stale and holds no resolvable decision.
+    audit["pilot_feasibility_rules"] =
+        json!(orbit_core::test_support::pilot_feasibility_rules_digest());
     task::update_task_as_human(
         &fixture.runtime,
         id,

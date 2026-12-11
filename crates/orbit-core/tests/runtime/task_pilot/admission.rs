@@ -821,6 +821,103 @@ fn latest_pilot_finding_holds_backlog_until_a_clear_assessment() {
     }
 }
 
+fn changing_pilot_feasibility_rules_holds_old_receipts_until_reassessment() {
+    let workspace = Workspace::new();
+    let task = human_approved_validation_task(&workspace, "The fixture repair is observable.");
+    hu(
+        &workspace,
+        &task,
+        TaskUpdateParams {
+            description: Some("Rebase onto current agent-main before editing.".into()),
+            ..Default::default()
+        },
+    );
+    assert_admission(&workspace, &task, None);
+
+    let activity_path = workspace
+        .runtime
+        .global_root()
+        .join("resources/activities/task_pilot.yaml");
+    let updated_activity = std::fs::read_to_string(&activity_path).unwrap();
+    let (before_rules, rules) = updated_activity
+        .split_once("<!-- pilot-feasibility-rules:begin -->")
+        .unwrap();
+    let (_, after_rules) = rules
+        .split_once("<!-- pilot-feasibility-rules:end -->")
+        .unwrap();
+    let before_rules = before_rules.trim_end();
+    std::fs::write(&activity_path, format!("{before_rules}{after_rules}")).unwrap();
+    let old_preparation = workspace.prepare(&[&task.id]);
+    assert!(
+        old_preparation["pilot_feasibility_rules"].is_null(),
+        "{old_preparation}"
+    );
+
+    // Before the sandboxed Git rule, the pilot returned a clean assessment
+    // and sealed the requirements without a feasibility-rules digest.
+    seed_legacy(
+        &workspace,
+        &task,
+        &json!({
+            "assessment": {
+                "disposition": "selectors", "context_files_after": ["file:README.md"],
+                "utility_warnings": [],
+            },
+            "assessed_requirements": orbit_common::security::release::sha256_hex(
+                json!([got(&workspace, &task).description, task.acceptance_criteria])
+                    .to_string().as_bytes()
+            ),
+        }),
+        &"a".repeat(64),
+    );
+    std::fs::write(activity_path, updated_activity).unwrap();
+    assert_admission(&workspace, &task, Some("pilot_assessment_stale"));
+    let refused = workflow_refusal(&workspace, &task);
+    assert!(refused.contains("current feasibility rules"), "{refused}");
+    assert!(refused.contains("repilot"), "{refused}");
+
+    // Model the updated pilot's responses at its assessment-output boundary.
+    let reason = "Remove the in-agent rebase and use the pipeline's sync_base step.";
+    assess_with(
+        &workspace,
+        &task,
+        None,
+        "selectors",
+        json!({"utility_warnings": [{
+            "hold": "sandboxed_git_metadata", "holds_promotion": true, "text": reason
+        }]}),
+    );
+    assert_admission(&workspace, &task, Some("host_operational_handoff"));
+    assert!(workflow_refusal(&workspace, &task).contains(reason));
+    hu(
+        &workspace,
+        &task,
+        TaskUpdateParams {
+            plan: Some("Review the fixture before making the repair.".into()),
+            ..Default::default()
+        },
+    );
+    assert_admission(&workspace, &task, Some("host_operational_handoff"));
+
+    hu(
+        &workspace,
+        &task,
+        TaskUpdateParams {
+            title: Some("Test Orbit's git_rebase recovery".into()),
+            description: Some("Add coverage for the git_rebase implementation.".into()),
+            acceptance_criteria: Some(vec!["Exercise Git in a disposable repository.".into()]),
+            context_files: Some(vec!["file:README.md".into()]),
+            ..Default::default()
+        },
+    );
+    assess(&workspace, &task, None);
+    assert_admission(&workspace, &task, None);
+
+    workspace.commit_file("unrelated.txt", "unrelated source\n", "unrelated edit");
+    assert_admission(&workspace, &task, None);
+    assert_workflow_admitted(&workspace, &task);
+}
+
 fn human_pilot_decisions_release_only_the_current_assessment() {
     for decision in ["approve-anyway", "clear"] {
         for (field, reason) in [
@@ -1609,9 +1706,13 @@ fn recorded_requirements_edit_stales_only_the_receipt_it_names() {
             false,
         ),
     ];
-    let audit = json!({"assessment": {"duplicate_of": null, "already_landed": null}});
     for (event, note, decision, stale) in cases {
         let (workspace, task) = fresh_backlog();
+        let prepared = workspace.prepare(&[&task.id]);
+        let audit = json!({
+            "assessment": {"duplicate_of": null, "already_landed": null},
+            "pilot_feasibility_rules": prepared["pilot_feasibility_rules"],
+        });
         seed_legacy(&workspace, &task, &audit, operation);
         assert_admission(&workspace, &task, None);
         update_task_history(
@@ -2475,6 +2576,7 @@ crate::scenario_table!(
     legacy_host_operational_receipt_is_backfilled_once_and_tracks_its_material,
     legacy_note_only_host_operational_handoff_is_recovered_and_not_recorded_again,
     latest_pilot_finding_holds_backlog_until_a_clear_assessment,
+    changing_pilot_feasibility_rules_holds_old_receipts_until_reassessment,
     human_pilot_decisions_release_only_the_current_assessment,
     an_unresolved_footprint_holds_a_backlog_task_until_a_bounded_assessment_or_decision,
     an_operator_decision_releases_only_the_current_unresolved_footprint
