@@ -23,7 +23,7 @@ use crate::app::task::{CiSweepFilingEvidence, CiSweepFilingSource};
 use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::duplicate_tasks::{
     CoverageAnchor, CoverageFingerprint, DuplicateCandidate, DuplicateMatchKind,
-    DuplicateTaskLookup, DuplicateTaskMatch, find_covering_task,
+    DuplicateTaskLookup, DuplicateTaskMatch, find_covering_task_at,
 };
 use crate::unit::sweep_filing::{digest, display, is_open_ci_owner_status, truncate_chars};
 
@@ -76,23 +76,25 @@ impl FailureCluster {
         &self,
         lookup: &L,
         identities: &CiTaskIdentities<'_>,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<DuplicateTaskMatch>, OrbitError> {
         let lookup = &CauseCheckedLookup {
             inner: lookup,
             cluster: self,
             identities,
         };
-        if let Some(found) = find_covering_task(lookup, &self.duplicate_candidate())? {
+        if let Some(found) = find_covering_task_at(lookup, &self.duplicate_candidate(), now)? {
             return Ok(Some(found));
         }
         if let Some(identity) = self.open_compiler_identity() {
-            let tasks = lookup.list_tasks()?;
+            let tasks = lookup.list_task_metadata()?;
             let mut owners = Vec::new();
             for task in tasks.iter().filter(|task| {
                 is_open_ci_owner_status(task.status)
                     && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
             }) {
-                if identities.for_task(task)?.is_some_and(|record| {
+                let task = lookup.get_task(&task.id)?;
+                if identities.for_task(&task)?.is_some_and(|record| {
                     record.identity.open_compiler_set.as_ref() == Some(&identity)
                 }) {
                     owners.push(task);
@@ -103,7 +105,7 @@ impl FailureCluster {
                 .min_by(|left, right| left.id.cmp(&right.id))
             {
                 return Ok(Some(DuplicateTaskMatch {
-                    task_id: owner.id.clone(),
+                    task_id: owner.id,
                     match_kind: DuplicateMatchKind::OpenCompilerDiagnostics,
                     evidence: json!({
                         "fingerprint": "ci_open_compiler_diagnostics",
@@ -124,7 +126,7 @@ impl FailureCluster {
                     vec![CoverageAnchor::new("exact_failure_key", tag)],
                 )],
             );
-            if let Some(found) = find_covering_task(lookup, &candidate)? {
+            if let Some(found) = find_covering_task_at(lookup, &candidate, now)? {
                 if self.compiler_cause.is_none() {
                     return Ok(Some(found));
                 }

@@ -58,15 +58,20 @@ impl<'a> LandedRepairs<'a> {
         if !full_revision(&cluster.tested_commit) {
             return Ok(None);
         }
-        let tasks = lookup.list_tasks()?;
-        let cutoff = chrono::Utc::now() - chrono::Duration::days(LOOKBACK_DAYS);
+        let tasks = lookup.list_task_metadata()?;
+        let now = self
+            .runtime
+            .ci_failure_time()
+            .unwrap_or_else(chrono::Utc::now);
+        let cutoff = now - chrono::Duration::days(LOOKBACK_DAYS);
         let mut candidates = Vec::new();
         for task in tasks.iter().filter(|task| {
             task.status == TaskStatus::Done
                 && task.updated_at >= cutoff
                 && task.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
         }) {
-            if same_root_cause(task, cluster, identities)? {
+            let task = lookup.get_task(&task.id)?;
+            if same_root_cause(&task, cluster, identities)? {
                 candidates.push(task);
             }
         }
@@ -87,7 +92,7 @@ impl<'a> LandedRepairs<'a> {
             {
                 continue;
             }
-            return Ok(Some(pending_entry(cluster, task, &landed)));
+            return Ok(Some(pending_entry(cluster, &task, &landed)));
         }
         Ok(None)
     }

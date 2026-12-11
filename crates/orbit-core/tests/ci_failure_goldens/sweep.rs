@@ -2555,3 +2555,107 @@ fn landing_evidence_incomplete_uses_done_completion_time_across_comments() {
         assert_eq!(open[0].id, new_task_id, "case {case}: {out:#}");
     }
 }
+
+#[test]
+fn landing_evidence_incomplete_ignores_expired_done_task_with_unreadable_history() {
+    if !super::isolated(
+        "sweep::landing_evidence_incomplete_ignores_expired_done_task_with_unreadable_history",
+    ) {
+        return;
+    }
+
+    let (_root, runtime, commits) = super::operator_commits("", 1);
+    let first_run = incomplete_landing_run(
+        48_666_298_011,
+        "Coverage",
+        Some("2026-10-10T06:00:00Z"),
+        Some("1111111111111111111111111111111111111111"),
+        None,
+    );
+    let initial_input = super::evidence_input(
+        Vec::new(),
+        json!({ "landing_evidence_incomplete": [first_run] }),
+    );
+    let initial = super::file_input(&runtime, initial_input).expect("initial escalation");
+    let escalation_id = initial["evidence_incomplete"][0]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    super::set_status(&runtime, &escalation_id, TaskStatus::Done);
+    let done_task = super::get_task(&runtime, &escalation_id);
+
+    // Corrupt the expired repair's event log while leaving its metadata readable.
+    let events_path = find_task_events_log(&runtime.global_root(), &escalation_id);
+    let mut damaged = b"{not valid jsonl\n".to_vec();
+    damaged.extend_from_slice(&std::fs::read(&events_path).unwrap());
+    std::fs::write(&events_path, damaged).unwrap();
+    assert!(
+        task::get_task_history(runtime.stored(), &escalation_id).is_err(),
+        "damaged events.jsonl must fail history reads"
+    );
+    let metadata = task::list_task_metadata(runtime.stored()).expect("metadata remains readable");
+    assert!(
+        metadata
+            .iter()
+            .any(|row| row.id == escalation_id && row.status == TaskStatus::Done),
+        "metadata listing must retain the Done row"
+    );
+
+    let now = done_task.updated_at + chrono::Duration::days(30) + chrono::Duration::seconds(1);
+    let timed_rt = orbit_core::runtime::with_ci_failure_time(runtime.clone(), now);
+    let pre_repair_ts = (done_task.updated_at - chrono::Duration::minutes(5)).to_rfc3339();
+    let input = super::evidence_input(
+        vec![super::failure(&super::sandbox_at(277, 25), 0, &commits[0])],
+        json!({
+            "landing_evidence_incomplete": [incomplete_landing_run(
+                48_666_298_012,
+                "Coverage",
+                Some(&pre_repair_ts),
+                Some("2222222222222222222222222222222222222222"),
+                None,
+            )]
+        }),
+    );
+
+    let out = super::file_input(&timed_rt, input)
+        .expect("expired repair with unreadable history must not abort filing");
+    assert_eq!(out["outcome"], json!("current_failures"), "{out:#}");
+    assert_eq!(
+        out["evidence_incomplete"][0]["outcome"],
+        json!("filed"),
+        "{out:#}"
+    );
+    let new_escalation_id = out["evidence_incomplete"][0]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(new_escalation_id, done_task.id, "{out:#}");
+    assert_eq!(out["filed_count"], json!(1), "{out:#}");
+    assert_eq!(out["filed"][0]["workflow"], json!("CI"), "{out:#}");
+    let diagnosed_id = out["filed"][0]["task_id"].as_str().unwrap().to_string();
+    let open_proposed: Vec<_> = task::list_task_metadata(runtime.stored())
+        .expect("metadata listing after filing")
+        .into_iter()
+        .filter(|task| task.tags.iter().any(|tag| tag == "ci-failure-sweep"))
+        .filter(|task| task.status == TaskStatus::Proposed)
+        .collect();
+    assert_eq!(open_proposed.len(), 2, "{out:#}");
+    assert!(
+        open_proposed
+            .iter()
+            .any(|task| task.id == new_escalation_id),
+        "{out:#}"
+    );
+    assert!(
+        open_proposed.iter().any(|task| task.id == diagnosed_id),
+        "{out:#}"
+    );
+    assert_eq!(
+        super::get_task(&runtime, &new_escalation_id).status,
+        TaskStatus::Proposed
+    );
+    assert_eq!(
+        super::get_task(&runtime, &diagnosed_id).status,
+        TaskStatus::Proposed
+    );
+}

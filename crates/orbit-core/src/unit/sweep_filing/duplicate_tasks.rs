@@ -429,6 +429,17 @@ pub(crate) fn find_covering_task<L>(
 where
     L: DuplicateTaskLookup + ?Sized,
 {
+    find_covering_task_at(lookup, candidate, chrono::Utc::now())
+}
+
+pub(crate) fn find_covering_task_at<L>(
+    lookup: &L,
+    candidate: &DuplicateCandidate,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Option<DuplicateTaskMatch>, OrbitError>
+where
+    L: DuplicateTaskLookup + ?Sized,
+{
     let exact_tasks = lookup.list_tasks_by_tags(std::slice::from_ref(&candidate.exact_tag))?;
     if let Some(task) = exact_tasks.iter().find(|task| !task.status.is_terminal()) {
         return Ok(Some(DuplicateTaskMatch {
@@ -454,7 +465,7 @@ where
     let metadata = lookup.list_task_metadata()?;
     let selected: Vec<&Task> = metadata
         .iter()
-        .filter(|task| !task.status.is_terminal() || recently_completed(task))
+        .filter(|task| !task.status.is_terminal() || recently_completed(task, now))
         .collect();
     let all_tasks: Vec<Task> = if selected.len() <= 2048 {
         selected
@@ -473,7 +484,7 @@ where
     };
     let mut open_tasks = all_tasks
         .iter()
-        .filter(|task| !task.status.is_terminal() || recently_completed(task))
+        .filter(|task| !task.status.is_terminal() || recently_completed(task, now))
         .collect::<Vec<_>>();
     open_tasks.sort_by(|left, right| left.id.cmp(&right.id));
 
@@ -518,7 +529,7 @@ where
         return Ok(Vec::new());
     }
     rejected.sort_by(|left, right| left.id.cmp(&right.id));
-    let all_tasks = lookup.list_tasks()?;
+    let all_tasks = lookup.list_task_metadata()?;
     rejected
         .into_iter()
         .map(|task| {
@@ -933,7 +944,6 @@ fn bounded_redacted(value: &str) -> String {
     redact_all(value).chars().take(MAX_EVIDENCE_CHARS).collect()
 }
 
-fn recently_completed(task: &Task) -> bool {
-    task.status == TaskStatus::Done
-        && task.updated_at >= chrono::Utc::now() - chrono::Duration::days(30)
+fn recently_completed(task: &Task, now: chrono::DateTime<chrono::Utc>) -> bool {
+    task.status == TaskStatus::Done && task.updated_at >= now - chrono::Duration::days(30)
 }
