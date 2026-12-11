@@ -252,3 +252,136 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
         }
     }
 }
+
+fn find_task_bundle_dir(root: &Path, task_id: &str) -> PathBuf {
+    let mut stack = vec![root.join("tasks/workspaces")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            if path.file_name().and_then(|name| name.to_str()) == Some(task_id)
+                && path.join("events.jsonl").is_file()
+            {
+                return path;
+            }
+            stack.push(path);
+        }
+    }
+    panic!("task bundle dir for {task_id} under {root:?}");
+}
+
+fn first_artifact_blob(bundle_dir: &Path) -> PathBuf {
+    let mut stack = vec![bundle_dir.join("artifacts/files")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                return path;
+            }
+        }
+    }
+    panic!("artifact blob under {bundle_dir:?}");
+}
+
+#[test]
+fn unrelated_archive_unreadable_artifact_allows_compiler_filing() {
+    if !isolated("archive::unrelated_archive_unreadable_artifact_allows_compiler_filing") {
+        return;
+    }
+    for (status, remove_blob) in [(TaskStatus::Archived, true), (TaskStatus::Rejected, false)] {
+        let (_root, runtime, commits) = operator_fixture("");
+        let first = file(&runtime, vec![failure(&e0425_foo(300), 0, &commits[0])]);
+        let unrelated = first["filed"][0]["task_id"].as_str().unwrap().to_string();
+        patch_task(&runtime, &unrelated, |p| {
+            let artifact = TaskArtifact::from_text("notes/report.txt", "unrelated payload");
+            p.upsert_artifacts = vec![artifact];
+        });
+        archive_owner(&runtime, &unrelated, status, None);
+        let unrelated_history = history(&runtime, &unrelated);
+        assert!(
+            CiFailureIdentity::from_history(&unrelated_history)
+                .unwrap()
+                .is_some(),
+            "{status:?}"
+        );
+
+        let blob = first_artifact_blob(&find_task_bundle_dir(&runtime.global_root(), &unrelated));
+        if remove_blob {
+            std::fs::remove_file(&blob).unwrap();
+        } else {
+            std::fs::write(&blob, b"tampered artifact payload").unwrap();
+        }
+        assert!(
+            task::get_task_artifact(runtime.stored(), &unrelated, "notes/report.txt").is_err(),
+            "{status:?}: requested artifact retrieval must still validate payload"
+        );
+        assert!(
+            task::get_task_artifacts(runtime.stored(), &unrelated).is_err(),
+            "{status:?}: full artifact retrieval must still validate payloads"
+        );
+
+        let compiler_log = sandbox_at(277, 25);
+        let filed = file(&runtime, vec![failure(&compiler_log, 1, &commits[1])]);
+        assert_filed(
+            &filed,
+            1,
+            &format!("{status:?}: unrelated unreadable artifact"),
+        );
+        assert_empty(&filed, "withheld", &format!("{status:?}"));
+        let compiler_owner = filed_id(&filed, 0).to_string();
+        assert_ne!(compiler_owner, unrelated);
+        assert!(task_desc(&runtime, &compiler_owner).contains("git_sandbox"));
+        assert_eq!(history(&runtime, &unrelated), unrelated_history);
+
+        // Matching compiler covers retain their provenance and coverage behavior.
+        let cover = add_titled(&runtime, "Compiler repair cover");
+        archive_owner(&runtime, &compiler_owner, status, Some(&cover.id));
+        let shifted = sandbox_at(280, 28);
+        let held = file(&runtime, vec![failure(&shifted, 2, &commits[2])]);
+        assert_filed(&held, 0, &format!("{status:?}: matching compiler cover"));
+        assert_covered(
+            &held,
+            "operator_cover_open",
+            &compiler_owner,
+            &cover.id,
+            &format!("{status:?}"),
+        );
+        assert_eq!(held["withheld"][0]["archive_actor"], "human:fixture");
+    }
+}
+
+#[test]
+fn unrelated_archive_with_damaged_history_still_fails_strictly() {
+    if !isolated("archive::unrelated_archive_with_damaged_history_still_fails_strictly") {
+        return;
+    }
+    let (_root, runtime, commits) = operator_fixture("");
+    let first = file(&runtime, vec![failure(&e0425_foo(300), 0, &commits[0])]);
+    let unrelated = first["filed"][0]["task_id"].as_str().unwrap().to_string();
+    archive_owner(&runtime, &unrelated, TaskStatus::Archived, None);
+
+    let events_path = find_task_bundle_dir(&runtime.global_root(), &unrelated).join("events.jsonl");
+    let mut damaged = b"{not valid jsonl\n".to_vec();
+    damaged.extend_from_slice(&std::fs::read(&events_path).unwrap());
+    std::fs::write(&events_path, damaged).unwrap();
+
+    let err = file_input(
+        &runtime,
+        evidence_input(
+            vec![failure(&sandbox_at(277, 25), 1, &commits[1])],
+            json!({}),
+        ),
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains(&unrelated),
+        "damaged history must still fail strictly: {err}"
+    );
+}

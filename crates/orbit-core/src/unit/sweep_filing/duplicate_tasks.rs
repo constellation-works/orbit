@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::app::task;
+use crate::runtime::stored::task_access::ListedRow;
 
 const MAX_EVIDENCE_FIELDS: usize = 6;
 
@@ -106,7 +107,16 @@ impl DuplicateTaskLookup for crate::OrbitRuntime {
     }
 
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {
-        task::get_task(self.stored(), task_id)
+        match task::listed_task_row(self.stored(), task_id)? {
+            ListedRow::Row(row) => Ok(row.task),
+            ListedRow::Absent => Err(OrbitError::not_found(
+                NotFoundKind::Task,
+                task_id.to_string(),
+            )),
+            // Older claimed owners that do not serve `listed_task` fall back
+            // to the canonical task projection.
+            ListedRow::Unserved(_) => task::get_task(self.stored(), task_id),
+        }
     }
 
     fn get_task_comments(&self, task_id: &str) -> Result<Rc<[TaskComment]>, OrbitError> {
