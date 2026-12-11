@@ -394,3 +394,78 @@ These questions have their own pages. Each moved section of this page links to i
 | <a id="change-an-agents-time-budget"></a><a id="workflowactivity_timeouts--cli-agent-wall-clock-budgets"></a>[Change an agent's time budget](24-workflow-budgets-and-pilot.md#change-an-agents-time-budget) | [How do I set agent time budgets, repilot cadence, mid-run comments, and risk scoring?](24-workflow-budgets-and-pilot.md) |
 | <a id="deliver-operator-comments-mid-run"></a><a id="workflowmid_run_steering--operator-comments-after-dispatch"></a>[Deliver operator comments mid-run](24-workflow-budgets-and-pilot.md#deliver-operator-comments-mid-run) | [How do I set agent time budgets, repilot cadence, mid-run comments, and risk scoring?](24-workflow-budgets-and-pilot.md) |
 | <a id="read-a-tasks-riskiness-score"></a><a id="task-riskiness-scores"></a>[Read a task's riskiness score](24-workflow-budgets-and-pilot.md#read-a-tasks-riskiness-score) | [How do I set agent time budgets, repilot cadence, mid-run comments, and risk scoring?](24-workflow-budgets-and-pilot.md) |
+
+### Deep section bookmarks
+
+These former subsection fragments remain as bookmarks here; each link opens the exact section at its new home.
+
+| Former fragment | Current section |
+|---|---|
+| <a id="a-missing-assessment-artifact"></a>[A missing assessment artifact](24-workflow-budgets-and-pilot.md#a-missing-assessment-artifact) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="a-task-made-only-of-unlocked-paths-still-locks"></a>[A task made only of unlocked paths still locks](22-workflow-concurrency.md#a-task-made-only-of-unlocked-paths-still-locks) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="approval-under-an---approve-proposed-drain"></a>[Approval under an --approve-proposed drain](24-workflow-budgets-and-pilot.md#approval-under-an---approve-proposed-drain) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="ask-for-a-pilot-yourself"></a>[Ask for a pilot yourself](24-workflow-budgets-and-pilot.md#ask-for-a-pilot-yourself) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="backlog-work-with-no-footprint"></a>[Backlog work with no footprint](24-workflow-budgets-and-pilot.md#backlog-work-with-no-footprint) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="change-the-setting-while-runs-are-in-flight"></a>[Change the setting while runs are in flight](24-workflow-budgets-and-pilot.md#change-the-setting-while-runs-are-in-flight) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="check-what-a-drain-admitted"></a>[Check what a drain admitted](22-workflow-concurrency.md#check-what-a-drain-admitted) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="choose-the-cpu-source"></a>[Choose the CPU source](22-workflow-concurrency.md#choose-the-cpu-source) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="claimed-pipelines"></a>[Claimed pipelines](24-workflow-budgets-and-pilot.md#claimed-pipelines) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="classification-defaults"></a>[Classification defaults](23-workflow-light-delivery.md#classification-defaults) | [Light delivery and diff classification](23-workflow-light-delivery.md) |
+| <a id="clear-a-pilot-hold"></a>[Clear a pilot hold](24-workflow-budgets-and-pilot.md#clear-a-pilot-hold) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="disk-io-pressure"></a>[Disk I/O pressure](22-workflow-concurrency.md#disk-io-pressure) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="drains-and-scheduled-discovery"></a>[Drains and scheduled discovery](24-workflow-budgets-and-pilot.md#drains-and-scheduled-discovery) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="during-a-live-pilot"></a>[During a live pilot](24-workflow-budgets-and-pilot.md#during-a-live-pilot) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="edits-to-context_files"></a>[Edits to context_files](24-workflow-budgets-and-pilot.md#edits-to-context_files) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="fields-that-count-as-drift"></a>[Fields that count as drift](24-workflow-budgets-and-pilot.md#fields-that-count-as-drift) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="how-a-fix-gets-its-layer"></a>[How a fix gets its layer](23-workflow-light-delivery.md#how-a-fix-gets-its-layer) | [Light delivery and diff classification](23-workflow-light-delivery.md) |
+| <a id="how-a-path-gets-its-class"></a>[How a path gets its class](23-workflow-light-delivery.md#how-a-path-gets-its-class) | [Light delivery and diff classification](23-workflow-light-delivery.md) |
+| <a id="how-a-verdict-is-reached"></a>[How a verdict is reached](22-workflow-concurrency.md#how-a-verdict-is-reached) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="how-the-budget-is-spent"></a>[How the budget is spent](24-workflow-budgets-and-pilot.md#how-the-budget-is-spent) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="how-the-score-is-fitted"></a>[How the score is fitted](24-workflow-budgets-and-pilot.md#how-the-score-is-fitted) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="how-to-see-the-keeper"></a>[How to see the keeper](22-workflow-concurrency.md#how-to-see-the-keeper) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="how-utilization-is-sampled"></a>[How utilization is sampled](22-workflow-concurrency.md#how-utilization-is-sampled) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="leave-lines-out-of-the-reviewable-count"></a>[Leave lines out of the reviewable count](23-workflow-light-delivery.md#leave-lines-out-of-the-reviewable-count) | [Light delivery and diff classification](23-workflow-light-delivery.md) |
+| <a id="light-delivery-path-defaults"></a>[Light delivery path defaults](23-workflow-light-delivery.md#light-delivery-path-defaults) | [Light delivery and diff classification](23-workflow-light-delivery.md) |
+| <a id="macos-cpu-baselines"></a>[macOS CPU baselines](22-workflow-concurrency.md#macos-cpu-baselines) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="pilot-warnings-on-the-dashboard"></a>[Pilot warnings on the dashboard](24-workflow-budgets-and-pilot.md#pilot-warnings-on-the-dashboard) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="read-the-host-report"></a>[Read the host report](22-workflow-concurrency.md#read-the-host-report) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="scheduled-host-shutdown"></a>[Scheduled host shutdown](22-workflow-concurrency.md#scheduled-host-shutdown) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="see-it-on-the-dashboard"></a>[See it on the dashboard](22-workflow-concurrency.md#see-it-on-the-dashboard) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="set-the-marks"></a>[Set the marks](22-workflow-concurrency.md#set-the-marks) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="set-your-own-layers"></a>[Set your own layers](23-workflow-light-delivery.md#set-your-own-layers) | [Light delivery and diff classification](23-workflow-light-delivery.md) |
+| <a id="source-sensitivity"></a>[Source sensitivity](24-workflow-budgets-and-pilot.md#source-sensitivity) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="the-crash-breaker"></a>[The crash breaker](22-workflow-concurrency.md#the-crash-breaker) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="the-gate-before-commit"></a>[The gate before commit](24-workflow-budgets-and-pilot.md#the-gate-before-commit) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="the-rules-for-the-table"></a>[The rules for the table](24-workflow-budgets-and-pilot.md#the-rules-for-the-table) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="the-triaging-pill"></a>[The triaging pill](24-workflow-budgets-and-pilot.md#the-triaging-pill) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="the-waits-around-the-budget"></a>[The waits around the budget](24-workflow-budgets-and-pilot.md#the-waits-around-the-budget) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="validation-scope-and-defaults"></a>[Validation, scope and defaults](22-workflow-concurrency.md#validation-scope-and-defaults) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="what-a-keeper-drain-may-do"></a>[What a keeper drain may do](22-workflow-concurrency.md#what-a-keeper-drain-may-do) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="what-a-shared-path-costs"></a>[What a shared path costs](22-workflow-concurrency.md#what-a-shared-path-costs) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="what-conflict-recovery-does"></a>[What conflict recovery does](22-workflow-concurrency.md#what-conflict-recovery-does) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="what-fails-the-repair"></a>[What fails the repair](22-workflow-concurrency.md#what-fails-the-repair) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="what-holds-dispatch-after-an-edit"></a>[What holds dispatch after an edit](24-workflow-budgets-and-pilot.md#what-holds-dispatch-after-an-edit) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="what-queues-a-fresh-pilot"></a>[What queues a fresh pilot](24-workflow-budgets-and-pilot.md#what-queues-a-fresh-pilot) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="what-stays-running-while-cpu-is-held"></a>[What stays running while CPU is held](22-workflow-concurrency.md#what-stays-running-while-cpu-is-held) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="what-the-pilot-checks-in-a-task"></a>[What the pilot checks in a task](24-workflow-budgets-and-pilot.md#what-the-pilot-checks-in-a-task) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="what-the-score-does-not-drive"></a>[What the score does not drive](24-workflow-budgets-and-pilot.md#what-the-score-does-not-drive) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="what-the-watermark-is"></a>[What the watermark is](24-workflow-budgets-and-pilot.md#what-the-watermark-is) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="what-to-leave-out-of-the-list"></a>[What to leave out of the list](22-workflow-concurrency.md#what-to-leave-out-of-the-list) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="when-a-comment-reaches-the-agent"></a>[When a comment reaches the agent](24-workflow-budgets-and-pilot.md#when-a-comment-reaches-the-agent) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="when-a-pilot-cannot-reserve-its-tasks"></a>[When a pilot cannot reserve its tasks](24-workflow-budgets-and-pilot.md#when-a-pilot-cannot-reserve-its-tasks) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="when-the-gate-blocks-the-task"></a>[When the gate blocks the task](24-workflow-budgets-and-pilot.md#when-the-gate-blocks-the-task) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="when-the-gate-cannot-decide"></a>[When the gate cannot decide](24-workflow-budgets-and-pilot.md#when-the-gate-cannot-decide) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="when-the-keeper-stops-and-starts"></a>[When the keeper stops and starts](22-workflow-concurrency.md#when-the-keeper-stops-and-starts) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="when-the-pilot-routine-is-off"></a>[When the pilot routine is off](24-workflow-budgets-and-pilot.md#when-the-pilot-routine-is-off) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="where-an-unlocked-path-still-holds"></a>[Where an unlocked path still holds](22-workflow-concurrency.md#where-an-unlocked-path-still-holds) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="where-lock-modes-are-checked"></a>[Where lock modes are checked](22-workflow-concurrency.md#where-lock-modes-are-checked) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="where-readings-come-from"></a>[Where readings come from](22-workflow-concurrency.md#where-readings-come-from) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="where-the-cpu-source-shows"></a>[Where the CPU source shows](22-workflow-concurrency.md#where-the-cpu-source-shows) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="where-the-mode-applies"></a>[Where the mode applies](22-workflow-concurrency.md#where-the-mode-applies) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="where-the-score-shows"></a>[Where the score shows](24-workflow-budgets-and-pilot.md#where-the-score-shows) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="where-the-warnings-are-exposed"></a>[Where the warnings are exposed](24-workflow-budgets-and-pilot.md#where-the-warnings-are-exposed) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="which-entry-wins"></a>[Which entry wins](22-workflow-concurrency.md#which-entry-wins) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="which-tasks-get-a-first-pilot"></a>[Which tasks get a first pilot](24-workflow-budgets-and-pilot.md#which-tasks-get-a-first-pilot) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
+| <a id="who-may-turn-it-on"></a>[Who may turn it on](22-workflow-concurrency.md#who-may-turn-it-on) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="why-disk-io-uses-full-not-some"></a>[Why disk I/O uses full, not some](22-workflow-concurrency.md#why-disk-io-uses-full-not-some) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="workspace-overrides"></a>[Workspace overrides](22-workflow-concurrency.md#workspace-overrides) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
