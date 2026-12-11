@@ -5,6 +5,7 @@ use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{self, JobRun, JobRunState};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::stalled_review::{ReviewDeliveryRead, live_check_repair, stalled_review};
@@ -19,10 +20,20 @@ use crate::runtime::task_pr_forge::ReviewDelivery;
 
 const REVIEW_READ_BUDGET: Duration = Duration::from_secs(8);
 
+/// One pull request's observation, read by the caller's own route to the
+/// forge: the workspace checkout, the pull-request number and the read's
+/// deadline.
+pub(crate) type ReviewDeliveryReader<'a> =
+    &'a dyn Fn(&Path, u64, Instant) -> Result<Option<ReviewDelivery>, OrbitError>;
+
 /// How a stalled-review read obtains each pull request's forge observation.
-pub(crate) enum ReviewDeliverySource {
+pub(crate) enum ReviewDeliverySource<'a> {
     /// Call the forge, using its short-lived cache when that observation is fresh.
     Live,
+    /// Read through the caller's own route instead of this process's forge:
+    /// a sandboxed caller, which holds no forge credentials, reads through
+    /// its host broker.
+    Brokered(ReviewDeliveryReader<'a>),
     /// Use the forge's last cached observation, including one older than the
     /// live freshness window. A pull request with nothing cached contributes
     /// nothing and makes no provider call.
@@ -177,14 +188,15 @@ pub fn newest_delivery_run(rt: &Stored, task_id: &str) -> Result<Option<JobRun>,
 
 /// Stalled review deliveries for review tasks that record a pull request.
 ///
-/// [`ReviewDeliverySource::Live`] calls the forge.
+/// [`ReviewDeliverySource::Live`] calls the forge and
+/// [`ReviewDeliverySource::Brokered`] the caller's route to it.
 /// [`ReviewDeliverySource::Cached`] reads only the forge's last observation
 /// and never calls it.
 pub(crate) fn stalled_review_deliveries<'a>(
     rt: &Host,
     rows: impl IntoIterator<Item = &'a TaskRow>,
     now: DateTime<Utc>,
-    source: ReviewDeliverySource,
+    source: ReviewDeliverySource<'_>,
 ) -> Result<ReviewDeliveryRead, OrbitError> {
     let mut read = ReviewDeliveryRead::default();
     if !rt.stored().task().reads_visible() || rt.stored().task().held_by_owner() {
@@ -210,6 +222,7 @@ pub(crate) fn stalled_review_deliveries<'a>(
         let observed = match source {
             ReviewDeliverySource::Cached => Ok(forge.cached_review_delivery(repo, number)),
             ReviewDeliverySource::Live => forge.review_delivery(repo, number, deadline),
+            ReviewDeliverySource::Brokered(read) => read(repo, number, deadline),
         };
         match observed {
             Ok(Some(ReviewDelivery::Open(head))) if live_check_repair(row, number, &head) => {

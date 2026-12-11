@@ -1,17 +1,29 @@
+use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
-use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext};
+use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext, ToolSessionContext};
 use serde_json::json;
+use std::path::Path;
 use std::time::Instant;
 
 use super::{AttentionCandidates, AttentionSourceContext, ProviderRead, Subject, item};
 use crate::app::run::StalledReviewDelivery;
 use crate::app::task;
+use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Base;
+use crate::runtime::task_pr_forge::{
+    ReviewDelivery, fresh_review_delivery, store_review_delivery_answer,
+};
+
+/// The host-credentialed read a caller behind a plugin broker reaches the
+/// forge through.
+const PULL_REQUEST_DELIVERY_TOOL: &str = "github.pr.delivery";
 
 const KIND: AttentionKind = AttentionKind::ReviewDeliveryStalled;
 
 pub(super) fn read_stalled_reviews(
     context: &AttentionSourceContext<'_>,
     tasks: &[Task],
+    session: &ToolSessionContext,
     provider_read: ProviderRead,
     result: &mut AttentionCandidates,
 ) {
@@ -43,8 +55,14 @@ pub(super) fn read_stalled_reviews(
             Err(error) => degrade(format!("{}: {error}", task.id)),
         }
     }
+    let brokered = |repo: &Path, number: u64, deadline: Instant| {
+        read_through_broker(runtime, session, repo, number, deadline)
+    };
     let source = match provider_read {
         ProviderRead::CacheOnly => crate::app::run::ReviewDeliverySource::Cached,
+        ProviderRead::Live if behind_broker(runtime.base()) => {
+            crate::app::run::ReviewDeliverySource::Brokered(&brokered)
+        }
         ProviderRead::Live => crate::app::run::ReviewDeliverySource::Live,
     };
     let deliveries = crate::app::run::stalled_review_deliveries(runtime.host(), &rows, now, source);
@@ -71,6 +89,50 @@ pub(super) fn read_stalled_reviews(
     result
         .timings
         .insert(KIND.as_str().into(), started.elapsed().as_micros());
+}
+
+/// Whether this caller reaches host-credentialed reads through a plugin
+/// broker: a sandboxed agent, which holds no forge credentials of its own.
+/// Tool dispatch forwards such a caller's `github.*` reads by the same test.
+fn behind_broker(runtime: &Base) -> bool {
+    cfg!(unix) && runtime.env().orbit_plugin_broker().is_some()
+}
+
+/// One pull request's observation, read through `github.pr.delivery` under the
+/// caller's own session, so its host broker runs `gh` with the host's
+/// credentials and none reach this process. The answer fills the shared
+/// review-delivery cache that cache-only reads use. A refused or failed read
+/// is an error, never an absent pull request.
+fn read_through_broker(
+    tools: &impl ToolInvocationPort,
+    session: &ToolSessionContext,
+    repo: &Path,
+    number: u64,
+    deadline: Instant,
+) -> Result<Option<ReviewDelivery>, OrbitError> {
+    if let Some(fresh) = fresh_review_delivery(repo, number) {
+        return Ok(Some(fresh));
+    }
+    if Instant::now() >= deadline {
+        return Err(OrbitError::Execution(
+            "Review delivery read budget exhausted".into(),
+        ));
+    }
+    // The broker runs in the caller's checkout, which may be another
+    // workspace's: name this workspace's repository when its origin does.
+    let mut input = json!({"number": number.to_string()});
+    if let Some(repository) = task::origin_repository(repo) {
+        input["repo"] = json!(repository);
+    }
+    let read_started = Instant::now();
+    let answer = tools.run_tool_command_with_session(
+        PULL_REQUEST_DELIVERY_TOOL,
+        input,
+        None,
+        None,
+        session.clone(),
+    )?;
+    store_review_delivery_answer(repo, number, read_started, &answer).map(Some)
 }
 
 fn stalled_item(subject: &Subject<'_>, stalled: &StalledReviewDelivery) -> AttentionItem {

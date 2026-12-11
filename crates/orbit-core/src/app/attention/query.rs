@@ -527,12 +527,9 @@ impl WorkspaceRead {
             now: *now,
         };
         let mut candidates = match source::read_attention_sources(
-            selected,
-            &workspace,
-            host,
-            filter,
-            *now,
+            &source_context,
             &open_tasks,
+            session_context,
             *provider_read,
         ) {
             Ok(candidates) => candidates,

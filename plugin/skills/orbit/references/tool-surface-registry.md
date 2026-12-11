@@ -92,25 +92,26 @@ failed steps by default, or the full log, plus runner checkout evidence.
 
 `github.auth.status` preflights the GitHub CLI surface: whether a GitHub CLI is
 present on this execution lane (`available`) and whether it holds usable
-credentials there (`authenticated`). Neither absence nor a missing credential
-is an error; both are reported so a caller can record a capability-unavailable
-outcome instead of mistaking it for a clean result.
+credentials there (`authenticated`). Neither is an error: record a
+capability-unavailable outcome, not a clean result.
 
-`quota` is the host's GitHub
-API quota record for this account: per resource (`core`, `graphql`) the limit,
-remaining count and reset time (`state: unknown` when GitHub's rate-limit
-answer could not be read), whether agent, background or delivery reads are
-currently refused, and the calls each caller class made in the current window.
+`quota` is the host's GitHub API quota record for this account: per resource
+(`core`, `graphql`) the limit, remaining count and reset time (`state: unknown`
+when unreadable), whether agent, background or delivery reads are currently
+refused, and the calls each caller class made in the current window.
 
 ### GitHub tag, pull-request and check reads
 
-`github.tag.list`, `github.pr.state` and `github.ref.checks` are read-only; a
-sandboxed agent's broker runs them on the host with its credential.
+`github.tag.list`, `github.pr.state`, `github.pr.delivery` and
+`github.ref.checks` are read-only; a sandboxed agent's broker runs them on the
+host with its credential.
 
 - `github.tag.list` with `name` answers `found` for that exact tag, never a
   prefix match; without `name` it lists up to `limit` tags.
 - `github.pr.state` answers `state`, `draft`, head, base, `merge_state` and
   `review_decision`.
+- `github.pr.delivery` answers GitHub's `pull_request` and `head_push`, the
+  head's latest push or `null`.
 - `github.ref.checks` with `branch` answers each required check (branch
   protection and rulesets) and one `outcome`: `failed`, `pending` (also while
   one is missing), `passed` or `no_required_checks`. `required_complete:

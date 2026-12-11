@@ -6,6 +6,7 @@ pub(crate) mod landing;
 mod log_cache;
 pub mod logs;
 mod nextest_regions;
+pub mod pr_delivery;
 pub mod pr_list;
 pub mod pr_state;
 pub mod ref_check;

@@ -43,6 +43,10 @@ fn github_tools_run_gh_without_the_parent_environment() {
             json!({"repo": "acme/orbit", "number": 7}),
         ),
         (
+            "github.pr.delivery",
+            json!({"repo": "acme/orbit", "number": 7}),
+        ),
+        (
             "github.tag.list",
             json!({"repo": "acme/orbit", "name": "v1.0.0"}),
         ),
@@ -64,9 +68,10 @@ fn github_tools_run_gh_without_the_parent_environment() {
         );
     }
     // `github.ref.checks` reads the rollup and the rulesets: two calls.
+    // `github.pr.delivery` reads a head push only for an open pull request.
     assert_eq!(
         gh.calls().len(),
-        6,
+        7,
         "each tool ran gh once, the required-check read twice: {:?}",
         gh.calls()
     );

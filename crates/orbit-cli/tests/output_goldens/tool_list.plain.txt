@@ -1,4 +1,5 @@
 github.auth.status	active	yes	-	Preflight the GitHub CLI surface (`available` and `authenticated`); neither absence nor missing credentials is an error. Quota details: the orbit skill's tool-surface-registry.md reference, section `GitHub auth status`.
+github.pr.delivery	active	yes	number:string	Read one pull request's delivery evidence: its state, head SHA and mergeability, the check rollups on its head and on its base branch with each check's required flag, and the head branch's latest push.
 github.pr.list	active	yes	-	List pull requests with their current head SHAs. Defaults to open pull requests.
 github.pr.state	active	yes	number:string	Read one pull request: its state (open, closed or merged), draft flag, head SHA, base branch, merge state and review decision.
 github.ref.checks	active	yes	branch:string	Read the required-check outcome on a branch's head commit: which checks branch protection and rulesets require, each one's result, and an overall passed, failed or pending verdict.

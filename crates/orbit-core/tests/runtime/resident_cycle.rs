@@ -12,6 +12,8 @@ mod archive_superseded;
 mod assignment_lifecycle;
 mod attention_read;
 mod auto_task_right;
+#[cfg(unix)]
+mod brokered_review_attention;
 mod checkpoint_history;
 mod claim_recovery;
 mod config_right;
