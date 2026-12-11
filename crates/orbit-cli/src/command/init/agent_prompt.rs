@@ -26,22 +26,17 @@ const AGENT_FAMILY_LABELS: [&str; 8] = [
     "Ollama CLI",
 ];
 
-pub trait Prompter {
-    fn message(&mut self, text: &str) -> io::Result<()>;
-    fn prompt(&mut self, prompt: &str) -> io::Result<String>;
-}
-
 pub struct StdinPrompter;
 
-impl Prompter for StdinPrompter {
-    fn message(&mut self, text: &str) -> io::Result<()> {
+impl StdinPrompter {
+    pub fn message(&mut self, text: &str) -> io::Result<()> {
         let stderr = crate::output::common::sink::stderr();
         let mut out = stderr.lock();
         writeln!(out, "{text}")?;
         Ok(())
     }
 
-    fn prompt(&mut self, prompt: &str) -> io::Result<String> {
+    pub fn prompt(&mut self, prompt: &str) -> io::Result<String> {
         let stderr = crate::output::common::sink::stderr();
         let mut out = stderr.lock();
         prompt_stdin::read_trimmed_line(prompt, &mut out)
@@ -55,7 +50,7 @@ impl Prompter for StdinPrompter {
 pub fn collect_default_crew(
     detected: &DetectedAgents,
     seed: &ConfigSeed,
-    prompter: &mut dyn Prompter,
+    prompter: &mut StdinPrompter,
 ) -> io::Result<Option<String>> {
     let crews = seed.enabled_crews();
     let Some(recommended) = seed.recommended_default_crew() else {
@@ -93,7 +88,7 @@ pub fn collect_default_crew(
 fn choose_crew(
     mut options: Vec<String>,
     prompt: &str,
-    prompter: &mut dyn Prompter,
+    prompter: &mut StdinPrompter,
 ) -> io::Result<String> {
     let last = options.len();
     loop {
