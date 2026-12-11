@@ -284,7 +284,7 @@ fn load_layered_resolved_with_staged(
     let council_refs = config_document::config_value_at_path(&merged, "acts.council")
         .and_then(toml::Value::as_array)
         .filter(|council| !council.is_empty());
-    let acts_crews = if let Some(council) = council_refs {
+    let (acts_crews, acts_human_crews) = if let Some(council) = council_refs {
         let global_path = global
             .as_ref()
             .map_or(config_path, |document| document.path.as_path());
@@ -294,13 +294,14 @@ fn load_layered_resolved_with_staged(
             .map(orbit_types::identity::crew_reference_base)
             .filter(|name| !name.is_empty())
             .collect::<BTreeSet<_>>();
-        Some(ResolvedConfig::global_crews(
+        let council_crews = ResolvedConfig::global_crews(
             global.as_ref().map(|document| &document.value),
             global_path,
             &council_names,
-        )?)
+        )?;
+        (Some(council_crews.crews), Some(council_crews.human_crews))
     } else {
-        None
+        (None, None)
     };
     let mut resolved = ResolvedConfig::from_layered_value(
         env,
@@ -312,6 +313,7 @@ fn load_layered_resolved_with_staged(
             global_memory_high_percent,
             consensus,
             acts_crews: acts_crews.as_ref(),
+            acts_human_crews: acts_human_crews.as_ref(),
         },
     )?;
     for document in [global.as_ref(), workspace.as_ref()].into_iter().flatten() {

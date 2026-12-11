@@ -35,7 +35,8 @@ pub use settings::{
     WorkerContainmentSettings, parse_resident_shift_start,
 };
 pub(crate) use settings::{
-    AdmissionOptions, AdmissionScope, AutoConcurrencyMemoryThreshold, resolve_bounded_range,
+    AdmissionOptions, AdmissionScope, AutoConcurrencyMemoryThreshold, COUNCIL_REFUSAL_PREFIX,
+    resolve_bounded_range,
 };
 
 const DEFAULT_WORKFLOW_BASE_BRANCH: &str = "main";
