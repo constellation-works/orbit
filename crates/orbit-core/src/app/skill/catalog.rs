@@ -897,6 +897,12 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit-setup/references/remote-access-dashboard.md"),
     ),
     (
+        "orbit-setup/references/remote-access-tailscale-serve.md",
+        include_str!(
+            "../../../assets/skills/orbit-setup/references/remote-access-tailscale-serve.md"
+        ),
+    ),
+    (
         "orbit-setup/references/remote-access-mcp.md",
         include_str!("../../../assets/skills/orbit-setup/references/remote-access-mcp.md"),
     ),
