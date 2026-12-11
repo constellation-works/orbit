@@ -341,7 +341,8 @@ curl -s -H 'Host: localhost:7878' http://localhost:7878/api/distributed/claims?w
 From a follower session aimed at the owner selector, repeat the probe with that follower's `orbit --version`. Confirm:
 
 - versions and schema match;
-- the probe admits (`admits: true`) when the follower can resolve the owner's review crew; with the owner's `review.timing` at `before_pr` or `before_landing`, the follower's drain lists that crew as runnable (`Crews:` in `orbit run show <drain-run>`), and refuses with `before_pr_reviewer_unavailable` if it cannot resolve the crew;
+- the probe admits (`admits: true`) based on owner-side checks only (version, schema, and ship mode), not on follower crew resolution: a follower that cannot resolve the owner's review crew still sees `admits: true` when those checks pass;
+- with the owner's `review.timing` at `before_pr` or `before_landing`, the follower checks the owner's review crew locally after the probe admits — at `orbit run auto --pull` submission preflight (and the `orbit workspace readiness` `owner-probe` row) and on each pull-drain refill pass — and refuses with `before_pr_reviewer_unavailable` when that crew cannot be resolved there; a resolvable crew shows as runnable in the follower's drain (`Crews:` in `orbit run show <drain-run>`);
 - the probe created no task, reservation, or claim (`orbit task locks list` unchanged);
 - `orbit job resume` of a known claimed leaf still refuses;
 - no leftover callers file is treated as an ACL.
