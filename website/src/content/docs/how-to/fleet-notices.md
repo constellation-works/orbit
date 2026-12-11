@@ -77,8 +77,9 @@ Orbit takes the poster class from the session, not from a field in the post.
 | Resident mandate | `warn`, `incident` or `info`, in its own workspace. Needs no linked task or evidence: its mandate is the evidence. | Its own task's notices | 168 hours for `warn` (72 default); 24 hours for others; status lines expire at twice the heartbeat (168 hours for a line left after pause, takeover or stop) |
 
 A managed task can hold at most 2 open notices and make 5 posts in 24 hours. The workspace-wide
-limit is 20 open notices. A resident mandate may hold up to 10 open non-status notices in
-addition to its mandatory status line. The status line is exempt from the per-mandate count but
+limit is 20 open notices. A resident mandate may hold up to 10 distinct open non-status asks in
+addition to its mandatory status line. A standing warn and its matching escalation name the same
+ask, so the pair shares one slot. The status line is exempt from the per-mandate count but
 still counts toward the workspace limit. Each mandate may make 30 posts per hour.
 
 ## Where a notice is listed
