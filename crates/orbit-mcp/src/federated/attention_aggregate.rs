@@ -207,10 +207,7 @@ impl FederatedMcpHost {
         // Owners of in-scope workspaces, as the answering hosts' checkouts name them.
         let owners = outcomes
             .iter()
-            .filter_map(|outcome| match outcome {
-                HopOutcome::Answered { snapshot, .. } => Some(snapshot),
-                _ => None,
-            })
+            .filter_map(outcome_snapshot)
             .flat_map(|snapshot| {
                 snapshot
                     .workspaces

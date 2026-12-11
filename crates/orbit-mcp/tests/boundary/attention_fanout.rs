@@ -20,6 +20,8 @@ const FOLLOWER_MACHINE: &str = "hm_follower";
 /// Workspaces one candidate read carries, as the hop batches them.
 const WORKSPACES_PER_READ: usize = 16;
 
+type AttentionCallHandler = Arc<dyn Fn(&Value) -> Result<Value, OrbitError> + Send + Sync>;
+
 #[derive(Clone)]
 enum Behaviour {
     Answer(Value),
@@ -39,6 +41,12 @@ enum Behaviour {
     ScriptedBatches {
         workspaces: Option<Vec<String>>,
         handler: Arc<dyn Fn(usize) -> Value + Send + Sync>,
+    },
+    /// Lists `workspaces` and invokes `handler` with the raw call arguments,
+    /// allowing per-batch errors and partial responses.
+    ScriptedCalls {
+        workspaces: Vec<String>,
+        handler: AttentionCallHandler,
     },
     /// The reading host's own open fails, and the failure's wording repeats the
     /// SSH-only refusal. A probe that serves the local destination must report
@@ -132,6 +140,9 @@ impl RoutedSession for Route {
             Behaviour::ScriptedBatches {
                 workspaces: Some(ids),
                 ..
+            }
+            | Behaviour::ScriptedCalls {
+                workspaces: ids, ..
             } => {
                 listed.workspaces = ids
                     .iter()
@@ -184,6 +195,7 @@ impl RoutedSession for Route {
                 self.batch_index += 1;
                 Ok(handler(self.batch_index))
             }
+            Behaviour::ScriptedCalls { handler, .. } => handler(&arguments),
             Behaviour::SelectorRefusal { remote } => {
                 let message = "tool 'orbit.attention' requires an explicit workspace selector";
                 if *remote {
@@ -1064,4 +1076,191 @@ fn local_read_failure_is_reported_even_when_its_text_repeats_the_ssh_refusal() {
         }),
         "the reader's own failed open must be host_unhealthy: {response}"
     );
+}
+
+/// When a destination lists an available workspace and a stale selector in
+/// the same batch and refuses the stale one, splitting the batch delivers the
+/// available workspace's items alongside the refusal diagnostic.
+#[test]
+fn available_workspace_survives_a_stale_selector_in_the_same_batch() {
+    for workspaces in [
+        vec!["ws_orbit".to_string(), "ws_stale".to_string()],
+        vec!["ws_stale".to_string(), "ws_orbit".to_string()],
+    ] {
+        let fleet = Fleet::default();
+        fleet.set(FOLLOWER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
+        let warning = item("pilot_warning", OWNER_MACHINE, "ORB-1", "fp_1");
+        fleet.set(
+            OWNER_MACHINE,
+            Behaviour::ScriptedCalls {
+                workspaces: workspaces.clone(),
+                handler: Arc::new(move |arguments| {
+                    let batch = arguments["workspace"].as_array().unwrap();
+                    if batch.iter().any(|ws| ws == "ws_stale") {
+                        return Err(OrbitError::unknown_workspace_selector("ws_stale"));
+                    }
+                    Ok(candidate_read(vec![warning.clone()]))
+                }),
+            },
+        );
+        let response = attention(&mux(&fleet, Duration::from_secs(20)), json!({"all": true}));
+        let mut got = kinds(&response);
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            ["host_unhealthy", "pilot_warning"],
+            "available workspace must survive stale sibling for {workspaces:?}: {response}"
+        );
+        let pilot = response["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["kind"] == "pilot_warning")
+            .unwrap();
+        assert_eq!(
+            pilot["workspace"]["selector"],
+            format!("{OWNER_MACHINE}/ws_orbit"),
+            "{response}"
+        );
+        let unhealthy = response["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["kind"] == "host_unhealthy")
+            .unwrap();
+        assert_eq!(
+            unhealthy["detail"]["cause"], "attention_read_refused",
+            "{response}"
+        );
+        assert!(
+            unhealthy["reason"].as_str().unwrap().contains("ws_stale"),
+            "diagnostic must name the stale selector: {response}"
+        );
+        let degraded = response["degraded"].as_array().unwrap();
+        assert!(
+            degraded.iter().any(|entry| {
+                entry["code"] == "attention_read_refused"
+                    && entry["message"].as_str().unwrap().contains("ws_stale")
+            }),
+            "degraded must diagnose the unavailable scope: {response}"
+        );
+        assert!(
+            response["hosts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|host| host["reachability"] == "reachable"),
+            "a selector refusal leaves the destination reachable: {response}"
+        );
+        let echoed = response["filters"]["workspace"].as_array().unwrap();
+        assert!(
+            echoed.iter().any(|ws| ws["id"] == "ws_orbit"),
+            "available workspace must be echoed: {response}"
+        );
+    }
+}
+
+/// Deterministic boundary fixture: one completed workspace and one stalled
+/// workspace in the first batch preserve completed items and identify
+/// incomplete coverage within the existing outer deadline.
+#[test]
+fn first_batch_completed_and_stalled_workspace_preserves_items_within_budget() {
+    let start = Instant::now();
+    let now = Arc::new(Mutex::new(start));
+    let clock = {
+        let now = Arc::clone(&now);
+        Arc::new(move || *now.lock().unwrap())
+    };
+    let planned_barrier = Arc::new(Barrier::new(2));
+    let fleet = Fleet::default();
+    let follower_item = item("pilot_hold", FOLLOWER_MACHINE, "ORB-2", "fp_2");
+    fleet.set(
+        FOLLOWER_MACHINE,
+        Behaviour::ScriptedBatches {
+            workspaces: None,
+            handler: Arc::new({
+                let barrier = Arc::clone(&planned_barrier);
+                let follower_item = follower_item.clone();
+                move |_| {
+                    barrier.wait();
+                    candidate_read(vec![follower_item.clone()])
+                }
+            }),
+        },
+    );
+    let owner_warning = item("pilot_warning", OWNER_MACHINE, "ORB-1", "fp_1");
+    fleet.set(
+        OWNER_MACHINE,
+        Behaviour::ScriptedBatches {
+            workspaces: Some(vec!["ws_orbit".to_string(), "ws_stalled".to_string()]),
+            handler: Arc::new({
+                let barrier = Arc::clone(&planned_barrier);
+                let now = Arc::clone(&now);
+                let owner_warning = owner_warning.clone();
+                move |batch| {
+                    assert_eq!(batch, 1, "first batch only");
+                    barrier.wait();
+                    // Advance deterministic time inside the 20s outer deadline
+                    // as the destination hits its 12s per-workspace bound.
+                    *now.lock().unwrap() = start + Duration::from_secs(12);
+                    let mut body = candidate_read(vec![owner_warning.clone()]);
+                    body["degraded"] = json!([{
+                        "scope": "workspace:ws_stalled",
+                        "kind": "pilot_warning",
+                        "code": "source_timeout",
+                        "message":
+                            "workspace 'ws_stalled' attention read did not complete within 12s"
+                    }]);
+                    body
+                }
+            }),
+        },
+    );
+
+    let host = mux(&fleet, Duration::from_secs(20)).with_attention_fanout_clock_for_test(clock);
+    let first = attention(&host, json!({"all": true}));
+
+    let mut got = kinds(&first);
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        ["pilot_hold", "pilot_warning"],
+        "completed workspace items must survive a stalled sibling in the first batch: {first}"
+    );
+    let degraded = first["degraded"].as_array().unwrap();
+    assert!(
+        degraded.iter().any(|entry| {
+            entry["scope"] == "workspace:ws_stalled" && entry["code"] == "source_timeout"
+        }),
+        "incomplete coverage must be diagnosed in degraded: {first}"
+    );
+    let echoed = first["filters"]["workspace"].as_array().unwrap();
+    assert!(
+        echoed.iter().any(|ws| ws["id"] == "ws_orbit")
+            && !echoed.iter().any(|ws| ws["id"] == "ws_stalled"),
+        "only the completed workspace should be echoed as read: {first}"
+    );
+
+    // When the stalled workspace recovers on the next poll, seen items stay
+    // suppressed and only the newly surfaced item is returned.
+    let mut stalled_item = item("pilot_warning", OWNER_MACHINE, "ORB-3", "fp_3");
+    stalled_item["workspace"] = json!({"id": "ws_stalled", "name": "stalled"});
+    fleet.set(
+        OWNER_MACHINE,
+        Behaviour::Answer(candidate_read(vec![owner_warning, stalled_item])),
+    );
+    fleet.set(
+        FOLLOWER_MACHINE,
+        Behaviour::Answer(candidate_read(vec![follower_item])),
+    );
+    let recovered = attention(
+        &host,
+        json!({"all": true, "since": first["cursor"]["next"]}),
+    );
+    assert_eq!(kinds(&recovered), ["pilot_warning"], "{recovered}");
+    assert_eq!(
+        recovered["items"][0]["refs"]["task_id"], "ORB-3",
+        "{recovered}"
+    );
+    assert_eq!(recovered["counts"]["unchanged"], 2, "{recovered}");
 }

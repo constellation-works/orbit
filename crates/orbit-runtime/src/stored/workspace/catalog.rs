@@ -74,6 +74,14 @@ pub struct RegisteredAttentionHost {
     pub offline: Option<orbit_types::identity::HostOffline>,
 }
 
+/// A partial selector resolution: resolved checkouts plus selectors that failed.
+pub struct PartialWorkspaceScope {
+    /// Targets resolved from the catalog.
+    pub targets: Vec<FederatedWorkspaceTarget>,
+    /// Selectors that failed to resolve, paired with their error.
+    pub failed: Vec<(String, OrbitError)>,
+}
+
 /// Resolves a [`WorkspaceScope`] and opens runtimes for what it covers.
 ///
 /// Two methods rather than one `Vec<(target, runtime)>` so that a single
@@ -102,6 +110,32 @@ pub trait WorkspaceCatalog: Send + Sync {
         &self,
         scope: &WorkspaceScope,
     ) -> Result<Vec<FederatedWorkspaceTarget>, OrbitError>;
+
+    /// Resolve `selectors`, preserving resolved targets when individual
+    /// selectors fail.
+    fn resolve_selectors_partial(
+        &self,
+        selectors: &[String],
+    ) -> Result<PartialWorkspaceScope, OrbitError> {
+        let scope = WorkspaceScope::Selectors(selectors.to_vec());
+        match self.resolve_scope(&scope) {
+            Ok(targets) => Ok(PartialWorkspaceScope {
+                targets,
+                failed: Vec::new(),
+            }),
+            Err(_) => {
+                let mut targets = Vec::new();
+                let mut failed = Vec::new();
+                for selector in selectors {
+                    match self.resolve_scope(&WorkspaceScope::Selectors(vec![selector.clone()])) {
+                        Ok(resolved) => targets.extend(resolved),
+                        Err(error) => failed.push((selector.clone(), error)),
+                    }
+                }
+                Ok(PartialWorkspaceScope { targets, failed })
+            }
+        }
+    }
 
     /// Open for a derived read, without stale-run reconciliation or task repair.
     /// In-memory catalogs may retain their ordinary no-maintenance open.

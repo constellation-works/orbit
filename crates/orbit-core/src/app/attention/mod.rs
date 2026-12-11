@@ -49,7 +49,7 @@ pub use wait::{AttentionWaitOutcome, AttentionWaitStatus, wait_with_grant};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use query::ResidentDueAttention;
+pub use query::{ResidentDueAttention, query_with_workspace_timeout_for_test};
 
 /// What the attention app can be asked to do.
 pub enum Command {

@@ -72,7 +72,22 @@ where
     T: Send + 'static,
 {
     const WORKERS_PER_READ: usize = 8;
-    const MAX_ACTIVE_WORKERS: usize = 32;
+    fan_out_until_with_workers(jobs, WORKERS_PER_READ, deadline, work)
+}
+
+/// Like [`fan_out_until`], using at most `max_workers` scoped workers for this
+/// call while still honoring the process-wide active worker cap.
+pub fn fan_out_until_with_workers<J, T>(
+    jobs: Vec<J>,
+    max_workers: usize,
+    deadline: Instant,
+    work: impl Fn(J) -> T + Send + Sync + 'static,
+) -> Vec<Option<T>>
+where
+    J: Send + 'static,
+    T: Send + 'static,
+{
+    const MAX_ACTIVE_WORKERS: usize = 64;
     static ACTIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
     struct WorkerSlot;
@@ -83,13 +98,17 @@ where
     }
 
     let count = jobs.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    assert!(max_workers > 0, "fan-out worker limit must be positive");
     let mut results = Vec::from_iter((0..count).map(|_| None));
     let (sender, receiver) = sync_channel(count);
     let work = Arc::new(work);
     let jobs = Arc::new(Mutex::new(
         jobs.into_iter().enumerate().collect::<VecDeque<_>>(),
     ));
-    for _ in 0..count.min(WORKERS_PER_READ) {
+    for _ in 0..count.min(max_workers) {
         if ACTIVE_WORKERS
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |active| {
                 (active < MAX_ACTIVE_WORKERS).then_some(active + 1)

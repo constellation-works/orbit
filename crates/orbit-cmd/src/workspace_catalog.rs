@@ -13,7 +13,7 @@ use orbit_core::app::workspace::Opening;
 use orbit_registry::workspace_registry;
 use orbit_runtime::RuntimeKernel;
 use orbit_runtime::workspace::catalog::{
-    FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
+    FederatedWorkspaceTarget, PartialWorkspaceScope, WorkspaceCatalog, WorkspaceScope,
 };
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus};
 use std::collections::BTreeMap;
@@ -60,6 +60,11 @@ impl RegisteredCheckout {
     }
 }
 
+struct PartialSelectorEntries {
+    selected: Vec<RegisteredCheckout>,
+    failed: Vec<(String, OrbitError)>,
+}
+
 impl RegistryWorkspaceCatalog {
     pub fn new(global_root: impl Into<PathBuf>) -> Self {
         Self {
@@ -102,6 +107,37 @@ impl RegistryWorkspaceCatalog {
             Some(resolved) => Ok(resolved),
             None => self.lookup_target(target),
         }
+    }
+
+    /// Resolve `selectors` against one registry load, partitioning resolved
+    /// checkouts from per-selector errors.
+    fn resolve_selector_entries(
+        &self,
+        selectors: &[String],
+    ) -> Result<PartialSelectorEntries, OrbitError> {
+        let registry = RegisteredRuntimeFactory::load_registry_for_selectors(&self.global_root)?;
+        let identity = orbit_registry::inspect_machine_identity(&self.global_root)?;
+        let mut selected = Vec::new();
+        let mut failed = Vec::new();
+        let mut seen_failed = std::collections::BTreeSet::new();
+        for selector in selectors {
+            match RegisteredRuntimeFactory::resolve_selector_in(&registry, selector, identity.id())
+            {
+                Ok(entry) => selected.push(RegisteredCheckout {
+                    workspace: entry.workspace,
+                    checkout: entry.checkout,
+                }),
+                Err(error) => {
+                    if seen_failed.insert(selector.clone()) {
+                        failed.push((selector.clone(), error));
+                    }
+                }
+            }
+        }
+        Ok(PartialSelectorEntries {
+            selected: dedupe_by_workspace_id(selected),
+            failed,
+        })
     }
 
     fn lookup_target(
@@ -193,23 +229,12 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
             // named rather than quietly dropped from the scope. Every selector
             // reads the one registry load, not its own.
             WorkspaceScope::Selectors(selectors) => {
-                let registry =
-                    RegisteredRuntimeFactory::load_registry_for_selectors(&self.global_root)?;
-                let identity = orbit_registry::inspect_machine_identity(&self.global_root)?;
-                selectors
-                    .iter()
-                    .map(|selector| {
-                        RegisteredRuntimeFactory::resolve_selector_in(
-                            &registry,
-                            selector,
-                            identity.id(),
-                        )
-                        .map(|selected| RegisteredCheckout {
-                            workspace: selected.workspace,
-                            checkout: selected.checkout,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, OrbitError>>()?
+                let PartialSelectorEntries { selected, failed } =
+                    self.resolve_selector_entries(selectors)?;
+                if let Some((_, error)) = failed.into_iter().next() {
+                    return Err(error);
+                }
+                selected
             }
         };
 
@@ -220,6 +245,20 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
             .collect();
         self.remember(&selected);
         Ok(targets)
+    }
+
+    fn resolve_selectors_partial(
+        &self,
+        selectors: &[String],
+    ) -> Result<PartialWorkspaceScope, OrbitError> {
+        let PartialSelectorEntries { selected, failed } =
+            self.resolve_selector_entries(selectors)?;
+        let targets = selected
+            .iter()
+            .map(|entry| target_for(&entry.workspace, &entry.checkout))
+            .collect();
+        self.remember(&selected);
+        Ok(PartialWorkspaceScope { targets, failed })
     }
 
     fn open_observational(

@@ -56,7 +56,10 @@ beyond the folding rule inside one host.
 2. **All workspaces on one host.** `all: true` makes the accepting server's local aggregator
    derive each of its registry's active workspaces, up to 16 at once, and merge them in
    registry order, so the merge equals reading each workspace alone. A workspace whose
-   derivation fails contributes `degraded` entries and does not fail the call. Per workspace,
+   derivation fails or exceeds the 12-second per-workspace read deadline contributes `degraded`
+   entries (`source_unavailable` or `source_timeout`) and does not fail or withhold the other
+   workspaces. In `candidate_read` mode, a selector that became stale since discovery degrades
+   the same way instead of rejecting sibling workspaces in its batch. Per workspace,
    at most 200 items are kept, highest severity
    first, with `degraded` code `item_cap` when it cuts. The public response limit is applied
    once, after this merge, not once per workspace.
@@ -79,7 +82,9 @@ receives `orbit.attention` **without** a workspace selector:
    ones when no `--workspace` was named, else the resolved per-host `workspace` list (names
    and ids are resolved against the live federated workspace list, never guessed). Each read
    carries its batch and the item filters, and the destination derives the batch's workspaces
-   side by side, so a host's fleet costs about its slowest workspace. A destination that lists
+   side by side, so a host's fleet costs about its slowest workspace. If a destination refuses
+   a multi-workspace batch with an input or selector refusal, the hop splits the refused batch
+   so available workspaces still deliver alongside the `attention_read_refused` diagnostic. A destination that lists
    no workspace gets one read with `all: true`. It carries neither `since` nor `limit`. Destinations are stateless and
    unaware of the outer cursor.
 3. Keeps a destination's items as its candidate set only when the [completeness](#completeness)
