@@ -246,7 +246,9 @@ where
         })));
     }
     // A landing failure collection could not evidence across its retry window
-    // gets an owner now, whatever else this snapshot still defers.
+    // gets an owner now, whatever else this snapshot still defers (or is
+    // suppressed as `repaired_pending_rerun` when a recent Done repair covers
+    // every pre-repair run).
     let evidence_incomplete =
         crate::unit::sweep_filing::ci_failure::escalation::file_landing_evidence_incomplete(
             evidence, lookup, &audit, add_task,
