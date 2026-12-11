@@ -19,15 +19,22 @@ Contents:
 
 ## Review waits
 
-`review_waiting` also lists a task still in `review` whose newest delivery run ended `held` on a `delivery_*` refusal, or whose completion is held by a current `completion.hold` rule. A live delivery run (`pending`, `running` or `retrying`) produces neither of these, and a review task with no such hold and no settled review certificate still produces no `review_waiting` item.
+`review_waiting` also lists a `review` task, checked in this order: a newest delivery run that ended `held`
+on a `delivery_*` refusal, else a current `completion.hold` rule, else a current unmet-criteria hold. Each yields
+an item even without a settled review certificate.
 
-`detail.waiting_on` is `delivery_hold` or `completion_hold`.
+A live delivery run (`pending`, `running` or `retrying`) produces none of these, and a `review` task with none
+of these holds and no settled certificate awaiting approval or a budget reset still produces no `review_waiting` item.
+
+`detail.waiting_on` is `delivery_hold`, `completion_hold` or `unmet_criteria_held`.
 
 A delivery hold names the refusal code (`detail.code`), the pull request (`detail.pr_number` and `refs.pr_number`) and the run (`detail.run_id` and `refs.run_id`); for `delivery_forge_observation_unavailable` its `next` is `orbit.run` action `resume` with command `orbit --workspace '<ws>' job resume <run>`, and for any other `delivery_*` code it is `orbit.run` action `show` with command `orbit --workspace '<ws>' run show <run>`, each carrying `input` `{id: <run>, workspace: <ws>}`.
 
-A completion hold names the rule (`detail.rule`), the field, the configured value and what matched (`detail.field`, `detail.pattern`, `detail.matched`); `next` is to merge the pull request and approve the task. A delivery hold is reported ahead of a completion hold on the same task.
+A completion hold names the rule (`detail.rule`), the field, the configured value and what matched (`detail.field`, `detail.pattern`, `detail.matched`); `next` is to merge the pull request and approve the task. A delivery hold is reported ahead of a completion hold, and either is reported ahead of an unmet-criteria hold, on the same task.
 
-A completion hold is low severity; a delivery hold is medium. Reading attention does not resume a run, merge a pull request or approve a task. The settled-certificate cases are unchanged: `waiting_on` `approval` (approve the review) or `review_budget` (reset the budget).
+An unmet-criteria hold names the reporting run (`detail.run_id`) with the `partial_only`, `landed` and `excluded` flags and the held criteria (`detail.criteria`); `next` is to inspect the hold and approve the task, or accept the partial shortfall when only partly met criteria remain on a landed task.
+
+A completion hold and an unmet-criteria hold are low severity; a delivery hold is medium. Reading attention does not resume a run, merge a pull request or approve a task. The settled-certificate cases are unchanged: `waiting_on` `approval` (approve the review) or `review_budget` (reset the budget).
 
 `review_delivery_stalled` lists a task in `review` with an open delivery PR and
 no active delivery or repair. An owner landing stop or a recorded base-suspect
