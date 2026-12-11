@@ -295,7 +295,7 @@ another criterion keeps the task held. Stopped or revoked `handed_off` claim
 settlement records no criterion met.
 
 `orbit.workflow` action `land` and owner auto-landing anticipate `required_checks` and
-`merged` during candidate selection so a task whose only partials are owed to
-them is not refused before merging, then settle using evidence observed for
-that merge, including required-check evidence recorded by the native landing
-path.
+`merged` at candidate selection so a task whose only partials are owed to
+them is not refused pre-merge, then settle on evidence observed for that
+merge. A skipped or neutral required check withholds `required_checks`, even
+when the merge succeeds.
