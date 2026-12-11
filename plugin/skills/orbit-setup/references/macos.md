@@ -20,8 +20,9 @@ means a shell that skipped `~/.zprofile`; start it from a login shell.
 
 A Claude crew whose global `[crews.<name>] env` maps its own credential
 (`env = ["ANTHROPIC_API_KEY=ANTHROPIC_CREDITS_API_KEY_1"]`) is checked on that
-composed environment instead: it runs without the shared token, and only its
-source needs exporting (plus, for the clock, a `clock.env` line).
+composed environment instead: it runs without the shared token, and only a
+variable source needs exporting (plus, for the clock, a `clock.env` line). A
+`file:` source needs neither.
 
 ## Set it up
 
