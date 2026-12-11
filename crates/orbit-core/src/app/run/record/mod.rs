@@ -183,7 +183,7 @@ pub(crate) use worker_scope::{
 };
 
 #[cfg(feature = "test-support")]
-pub(crate) use delivery::delivery_repository_reads;
+pub(crate) use delivery::{add_delivery_repository_reads, delivery_repository_reads};
 #[cfg(feature = "test-support")]
 pub use root_cause::with_run_root_cause_write_hook;
 
