@@ -8,7 +8,7 @@ tags: [operations, distributed-drain, host-resources]
 paths: ["crates/orbit-runtime/src/host/resource/**", "crates/orbit-runtime/src/host/admission.rs", "crates/orbit-runtime/src/host/signal.rs"]
 related_features: [distributed-drain, auto-concurrency]
 related_artifacts: []
-last_validated: 2026-11-29
+last_validated: 2026-12-11
 ---
 
 # Admissions Held for a Host Shutdown or Resource Pressure
@@ -53,10 +53,12 @@ cat /run/systemd/shutdown/scheduled   # USEC= / MODE= written by logind
 
 | Situation | What happens and what to do |
 |---|---|
-| Resume before the restart | Cancel the schedule as root with `shutdown -c`, or wait past the horizon. The next tick or drain iteration admits again. |
-| Let the reboot run | Do nothing. `/run` clears on reboot, and admissions resume on their own when the host returns. |
+| Resume before the restart | As root, cancel the schedule with `shutdown -c`, or reschedule the restart to a time more than 180 minutes from now with `shutdown -r <time>`, which replaces the pending schedule. The next tick or drain iteration admits again. |
+| Let the reboot run | Do nothing. The hold lasts until the restart: `/run` clears on reboot, and admissions resume on their own when the host returns. |
 | Run explicitly during a hold | `orbit run ship` and `orbit run auto` still run and log a warning (no warning past the horizon). |
 | Change reboot policy | `apt` `Automatic-Reboot*` settings are root territory; Orbit does not change them. |
+
+Waiting does not release the hold. Only a cancel, a reschedule to a time beyond the horizon, or the restart itself ends it. An unchanged schedule never expires: elapsed time does not move it out of the horizon, and a schedule whose time has passed still holds: logind runs it as soon as possible, and the schedule stays until the restart or a cancel. A rescheduled restart holds again from 180 minutes before its new time, so a reschedule releases the hold only until then.
 
 ## Host resource pressure
 
