@@ -47,6 +47,356 @@ const SSE_RESPONSE_HEAD_LIMIT: usize = 16 * 1024;
 /// How long to wait for the dashboard to start accepting connections.
 const STARTUP_DEADLINE: Duration = Duration::from_secs(10);
 
+/// Outer Rust cutoff before escalating to SIGKILL on the QA subreaper group.
+/// Covers the embedded Python `handle_term` cleanup budget (0.4 s TERM grace
+/// + 2.0 s post-SIGKILL reap window) plus headroom for `/proc` scans and exit.
+#[cfg(target_os = "linux")]
+const SUBREAPER_TERMINATE_CUTOFF: Duration = Duration::from_secs(4);
+
+/// Embedded Python subreaper that owns the QA process group and enforces the
+/// 0.4 s TERM grace + 2.0 s post-SIGKILL reap window on SIGTERM.
+#[cfg(target_os = "linux")]
+const QA_SUBREAPER_RUNNER: &str = r#"
+import ctypes, os, signal, subprocess, sys, time
+script, child_pid_file, observed_pid_file, descendant_pid_file = sys.argv[1:5]
+libc = ctypes.CDLL(None)
+if libc.prctl(36, 1, 0, 0, 0) != 0:
+    raise SystemExit("prctl(PR_SET_CHILD_SUBREAPER) failed")
+
+def proc_state(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as handle:
+            stat = handle.read()
+    except OSError:
+        return None
+    try:
+        return stat.rsplit(")", 1)[1].split()[0]
+    except (IndexError, ValueError):
+        return None
+
+def read_pid(path):
+    try:
+        pid = int(open(path).read().strip())
+    except (OSError, ValueError):
+        return 0
+    return pid if pid > 1 else 0
+
+def classify(pid):
+    if not pid:
+        return "missing"
+    state = proc_state(pid)
+    if state == "Z":
+        return "zombie_left_by_harness"
+    if state is not None:
+        return "alive"
+    try:
+        waited, status = os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        return "reaped"
+    if waited == pid:
+        note_reap(pid, status)
+        return "zombie_left_by_harness"
+    return "reaped"
+
+def proc_identity(pid):
+    # (process group, start time) from one read of /proc/<pid>/stat, so the
+    # group and the incarnation come from the same observation. None once the
+    # process is gone; any other read failure propagates as an OSError.
+    try:
+        with open(f"/proc/{pid}/stat") as handle:
+            stat = handle.read()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    fields = stat.rsplit(")", 1)[1].split()
+    return int(fields[2]), int(fields[19])
+
+def group_members(pgid):
+    # Members of the group as (pid, starttime), or None when the table cannot
+    # be read, which callers count as unverified rather than empty.
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return None
+    members = []
+    for name in names:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        if pid <= 1:
+            continue
+        try:
+            identity = proc_identity(pid)
+        except (OSError, IndexError, ValueError):
+            return None
+        if identity is not None and identity[0] == pgid:
+            members.append((pid, identity[1]))
+    return members
+
+def others_alive():
+    members = group_members(os.getpgrp())
+    if members is None:
+        return True
+    me = os.getpid()
+    return any(pid != me for pid, _ in members)
+
+reaped_status = {}
+reap_hold_until = None
+term_watch = {"after_term": "missing", "reaped_by": "", "unverified": 0, "descendant_term": "missing"}
+
+def note_reap(pid, status):
+    if pid > 0:
+        reaped_status[pid] = status
+
+def reap_zombies():
+    if reap_hold_until is not None and time.monotonic() < reap_hold_until:
+        return
+    while True:
+        try:
+            pid, status = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid == 0:
+            return
+        note_reap(pid, status)
+
+def ignores_term(pid):
+    # Linux SigIgn uses bit (signum - 1). SIGTERM is 15, so the bit is 0x4000.
+    if not pid:
+        return ""
+    term_bit = 1 << (signal.SIGTERM - 1)
+    try:
+        with open(f"/proc/{pid}/status") as handle:
+            for line in handle:
+                if line.startswith("SigIgn:"):
+                    mask = int(line.split()[1], 16)
+                    return "1" if mask & term_bit else "0"
+    except (OSError, ValueError, IndexError):
+        return "0"
+    return "0"
+
+def descendant_liveness(pid):
+    if not pid:
+        return "missing"
+    state = proc_state(pid)
+    if state is None:
+        return "gone"
+    if state == "Z":
+        return "zombie"
+    return "alive"
+
+def observe_after_term(pid):
+    # Wait out delivery. A default disposition dies in this window; SIG_IGN stays.
+    if not pid:
+        return "missing"
+    deadline = time.monotonic() + 0.2
+    while True:
+        state = descendant_liveness(pid)
+        if state != "alive" or time.monotonic() >= deadline:
+            return state
+        reap_zombies()
+        time.sleep(0.02)
+
+def reaped_signal(pid):
+    status = reaped_status.get(pid)
+    if not pid or status is None:
+        return ""
+    if os.WIFSIGNALED(status):
+        return str(os.WTERMSIG(status))
+    if os.WIFEXITED(status):
+        return "exit:%d" % os.WEXITSTATUS(status)
+    return "unknown"
+
+def signal_confirmed(pid, starttime, pgid, sig):
+    # Signal only through a pidfd bound to the observed incarnation, as
+    # scripts/qa/test-qa-full-sweep.py _signal_confirmed does: a bare kill(pid)
+    # can reach an unrelated process when a member exits and its PID is
+    # reused between observation and delivery. Returns "sent", "gone" (the
+    # observed incarnation is no longer a member, nothing was signalled) or
+    # "unverified" (no identity-bound handle: nothing is sent).
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        return "unverified"
+    try:
+        pidfd = os.pidfd_open(pid, 0)
+    except ProcessLookupError:
+        return "gone"
+    except OSError:
+        return "unverified"
+    try:
+        try:
+            identity = proc_identity(pid)
+        except (OSError, IndexError, ValueError):
+            return "unverified"
+        if identity != (pgid, starttime):
+            return "gone"
+        try:
+            signal.pidfd_send_signal(pidfd, sig)
+        except ProcessLookupError:
+            return "gone"
+        except OSError:
+            return "unverified"
+        return "sent"
+    finally:
+        os.close(pidfd)
+
+def signal_others(sig):
+    # Every refused or unobservable delivery is counted as unverified cleanup.
+    # Returns {pid: result} for the observed members (excluding this process),
+    # so callers can require delivery to a watched PID instead of assuming a
+    # later KILL proves the earlier TERM was sent.
+    pgid = os.getpgrp()
+    members = group_members(pgid)
+    if members is None:
+        term_watch["unverified"] += 1
+        return {}
+    me = os.getpid()
+    results = {}
+    for pid, starttime in members:
+        if pid == me:
+            continue
+        result = signal_confirmed(pid, starttime, pgid, sig)
+        results[pid] = result
+        if result == "unverified":
+            term_watch["unverified"] += 1
+    return results
+
+def wait_for_group_reap(timeout, resignal_after=None):
+    deadline = time.monotonic() + timeout
+    resignal_deadline = None if resignal_after is None else time.monotonic() + resignal_after
+    resignaled = False
+    while True:
+        reap_zombies()
+        if not others_alive():
+            return False
+        now = time.monotonic()
+        if resignal_deadline is not None and not resignaled and now >= resignal_deadline:
+            signal_others(signal.SIGKILL)
+            resignaled = True
+        remaining = deadline - now
+        if remaining <= 0:
+            return True
+        time.sleep(min(0.02, remaining))
+
+def finish(proc, rc, descendant_pid):
+    # Polite signal, bounded grace, then SIGKILL. A membership probe that
+    # cannot answer counts as survival. Skip this process: it is the reaper.
+    # Sample the descendant after SIGTERM and before any SIGKILL, so a child
+    # that died from the first signal cannot be reported as escalated.
+    # Record whether TERM reached the watched descendant: a later KILL must
+    # not stand in for a missed TERM.
+    term_results = signal_others(signal.SIGTERM)
+    if not descendant_pid:
+        term_watch["descendant_term"] = "missing"
+    elif descendant_pid in term_results:
+        term_watch["descendant_term"] = term_results[descendant_pid]
+    elif descendant_liveness(descendant_pid) == "gone":
+        term_watch["descendant_term"] = "gone"
+    else:
+        term_watch["descendant_term"] = "unverified"
+        term_watch["unverified"] += 1
+    if rc is None:
+        try:
+            rc = proc.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            rc = None
+    term_watch["after_term"] = observe_after_term(descendant_pid)
+    if rc is None:
+        signal_others(signal.SIGKILL)
+        rc = proc.wait(timeout=5)
+    wait_for_group_reap(5.0, resignal_after=1.0)
+    reap_zombies()
+    term_watch["reaped_by"] = reaped_signal(descendant_pid)
+    return rc
+
+def handle_term(_signum, _frame):
+    global reap_hold_until
+    # The Rust guard already sent SIGTERM to the group. Reap what died, then
+    # SIGKILL any descendant that ignored it, before this process exits.
+    term_started = time.monotonic()
+    wait_for_group_reap(0.4)
+    signal_others(signal.SIGKILL)
+    late_reap_hold = float(os.environ.get("QA_LATE_REAP_AFTER_KILL_SECS", "0"))
+    if late_reap_hold > 0:
+        reap_hold_until = time.monotonic() + late_reap_hold
+    still_alive = wait_for_group_reap(2.0)
+    reap_hold_until = None
+    reap_zombies()
+    if late_reap_hold > 0:
+        descendant = read_pid(descendant_pid_file)
+        print(f"late_reap_done={0 if still_alive else 1}")
+        print(f"late_reap_elapsed_ms={int((time.monotonic() - term_started) * 1000)}")
+        print(f"late_reap_descendant_reaped_by={reaped_signal(descendant)}")
+        print(f"late_reap_group_survived={1 if others_alive() else 0}")
+        marker = os.environ.get("QA_LATE_REAP_MARKER_FILE", "")
+        if marker:
+            with open(marker, "w") as handle:
+                handle.write(
+                    f"done={0 if still_alive else 1}\n"
+                    f"reaped_by={reaped_signal(descendant)}\n"
+                    f"group_survived={1 if others_alive() else 0}\n"
+                )
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(143)
+
+if os.environ.get("QA_RUNNER_IGNORE_TERM") == "1":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+else:
+    signal.signal(signal.SIGTERM, handle_term)
+boundary = os.environ.get("QA_BOUNDARY", "")
+start = time.monotonic()
+proc = subprocess.Popen(["bash", script])
+rc = None
+timed_out = 0
+while True:
+    try:
+        rc = proc.wait(timeout=0.05)
+        break
+    except subprocess.TimeoutExpired:
+        # Once the parent has recorded the held child, do not wait out the
+        # recipe's readiness loop. That is the timeout under test.
+        if boundary == "timeout" and os.path.isfile(observed_pid_file) and os.path.getsize(observed_pid_file) > 0:
+            timed_out = 1
+            break
+        if time.monotonic() - start > float(os.environ.get("QA_RUNNER_TIMEOUT", "10")):
+            timed_out = 1
+            break
+observed = read_pid(observed_pid_file)
+published = read_pid(child_pid_file)
+descendant = read_pid(descendant_pid_file)
+# The stub writes the ready FIFO only after the descendant inherits SIG_IGN,
+# and the hook waits on that FIFO, so this read is before teardown.
+descendant_ignores_term = ignores_term(descendant)
+child = observed or published
+child_state = classify(child)
+descendant_state = classify(descendant)
+rc = finish(proc, rc, descendant)
+reap_zombies()
+
+def after(pid):
+    if not pid:
+        return "missing"
+    return "gone" if proc_state(pid) is None else "present"
+
+print(f"harness_timeout={timed_out}")
+print(f"harness_rc={rc}")
+print(f"elapsed_ms={int((time.monotonic() - start) * 1000)}")
+print(f"observed_pid={observed or ''}")
+print(f"published_pid={published or ''}")
+print(f"child_pid={child or ''}")
+print(f"child_state={child_state}")
+print(f"descendant_pid={descendant or ''}")
+print(f"descendant_state={descendant_state}")
+print(f"descendant_ignores_term={descendant_ignores_term}")
+print(f"descendant_term={term_watch['descendant_term']}")
+print(f"descendant_after_term={term_watch['after_term']}")
+print(f"descendant_reaped_by={term_watch['reaped_by']}")
+print(f"child_after={after(child)}")
+print(f"descendant_after={after(descendant)}")
+print(f"group_survived={1 if others_alive() else 0}")
+print(f"cleanup_unverified={term_watch['unverified']}")
+sys.stdout.flush()
+"#;
+
 /// Own the QA runner and every descendant in its process group.
 ///
 /// Drop and the deadline path send SIGTERM while this child is still unreaped,
@@ -77,7 +427,7 @@ impl OwnedRunner {
         // SAFETY: `pgid` is the pid of this unreaped child, which leads the
         // group created at spawn. `kill(-pgid)` signals only that group.
         unsafe { libc::kill(-pgid, libc::SIGTERM) };
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + SUBREAPER_TERMINATE_CUTOFF;
         loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => return,
@@ -629,320 +979,6 @@ exit "$sub_rc"
     let script_path = temp.path().join("script.sh");
     std::fs::write(&script_path, recipe).expect("write QA harness");
 
-    const RUNNER: &str = r#"
-import ctypes, os, signal, subprocess, sys, time
-script, child_pid_file, observed_pid_file, descendant_pid_file = sys.argv[1:5]
-libc = ctypes.CDLL(None)
-if libc.prctl(36, 1, 0, 0, 0) != 0:
-    raise SystemExit("prctl(PR_SET_CHILD_SUBREAPER) failed")
-
-def proc_state(pid):
-    try:
-        with open(f"/proc/{pid}/stat") as handle:
-            stat = handle.read()
-    except OSError:
-        return None
-    try:
-        return stat.rsplit(")", 1)[1].split()[0]
-    except (IndexError, ValueError):
-        return None
-
-def read_pid(path):
-    try:
-        pid = int(open(path).read().strip())
-    except (OSError, ValueError):
-        return 0
-    return pid if pid > 1 else 0
-
-def classify(pid):
-    if not pid:
-        return "missing"
-    state = proc_state(pid)
-    if state == "Z":
-        return "zombie_left_by_harness"
-    if state is not None:
-        return "alive"
-    try:
-        waited, status = os.waitpid(pid, os.WNOHANG)
-    except ChildProcessError:
-        return "reaped"
-    if waited == pid:
-        note_reap(pid, status)
-        return "zombie_left_by_harness"
-    return "reaped"
-
-def proc_identity(pid):
-    # (process group, start time) from one read of /proc/<pid>/stat, so the
-    # group and the incarnation come from the same observation. None once the
-    # process is gone; any other read failure propagates as an OSError.
-    try:
-        with open(f"/proc/{pid}/stat") as handle:
-            stat = handle.read()
-    except (FileNotFoundError, ProcessLookupError):
-        return None
-    fields = stat.rsplit(")", 1)[1].split()
-    return int(fields[2]), int(fields[19])
-
-def group_members(pgid):
-    # Members of the group as (pid, starttime), or None when the table cannot
-    # be read, which callers count as unverified rather than empty.
-    try:
-        names = os.listdir("/proc")
-    except OSError:
-        return None
-    members = []
-    for name in names:
-        if not name.isdigit():
-            continue
-        pid = int(name)
-        if pid <= 1:
-            continue
-        try:
-            identity = proc_identity(pid)
-        except (OSError, IndexError, ValueError):
-            return None
-        if identity is not None and identity[0] == pgid:
-            members.append((pid, identity[1]))
-    return members
-
-def others_alive():
-    members = group_members(os.getpgrp())
-    if members is None:
-        return True
-    me = os.getpid()
-    return any(pid != me for pid, _ in members)
-
-reaped_status = {}
-term_watch = {"after_term": "missing", "reaped_by": "", "unverified": 0, "descendant_term": "missing"}
-
-def note_reap(pid, status):
-    if pid > 0:
-        reaped_status[pid] = status
-
-def reap_zombies():
-    while True:
-        try:
-            pid, status = os.waitpid(-1, os.WNOHANG)
-        except ChildProcessError:
-            return
-        if pid == 0:
-            return
-        note_reap(pid, status)
-
-def ignores_term(pid):
-    # Linux SigIgn uses bit (signum - 1). SIGTERM is 15, so the bit is 0x4000.
-    if not pid:
-        return ""
-    term_bit = 1 << (signal.SIGTERM - 1)
-    try:
-        with open(f"/proc/{pid}/status") as handle:
-            for line in handle:
-                if line.startswith("SigIgn:"):
-                    mask = int(line.split()[1], 16)
-                    return "1" if mask & term_bit else "0"
-    except (OSError, ValueError, IndexError):
-        return "0"
-    return "0"
-
-def descendant_liveness(pid):
-    if not pid:
-        return "missing"
-    state = proc_state(pid)
-    if state is None:
-        return "gone"
-    if state == "Z":
-        return "zombie"
-    return "alive"
-
-def observe_after_term(pid):
-    # Wait out delivery. A default disposition dies in this window; SIG_IGN stays.
-    if not pid:
-        return "missing"
-    deadline = time.monotonic() + 0.2
-    while True:
-        state = descendant_liveness(pid)
-        if state != "alive" or time.monotonic() >= deadline:
-            return state
-        reap_zombies()
-        time.sleep(0.02)
-
-def reaped_signal(pid):
-    status = reaped_status.get(pid)
-    if not pid or status is None:
-        return ""
-    if os.WIFSIGNALED(status):
-        return str(os.WTERMSIG(status))
-    if os.WIFEXITED(status):
-        return "exit:%d" % os.WEXITSTATUS(status)
-    return "unknown"
-
-def signal_confirmed(pid, starttime, pgid, sig):
-    # Signal only through a pidfd bound to the observed incarnation, as
-    # scripts/qa/test-qa-full-sweep.py _signal_confirmed does: a bare kill(pid)
-    # can reach an unrelated process when a member exits and its PID is
-    # reused between observation and delivery. Returns "sent", "gone" (the
-    # observed incarnation is no longer a member, nothing was signalled) or
-    # "unverified" (no identity-bound handle: nothing is sent).
-    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
-        return "unverified"
-    try:
-        pidfd = os.pidfd_open(pid, 0)
-    except ProcessLookupError:
-        return "gone"
-    except OSError:
-        return "unverified"
-    try:
-        try:
-            identity = proc_identity(pid)
-        except (OSError, IndexError, ValueError):
-            return "unverified"
-        if identity != (pgid, starttime):
-            return "gone"
-        try:
-            signal.pidfd_send_signal(pidfd, sig)
-        except ProcessLookupError:
-            return "gone"
-        except OSError:
-            return "unverified"
-        return "sent"
-    finally:
-        os.close(pidfd)
-
-def signal_others(sig):
-    # Every refused or unobservable delivery is counted as unverified cleanup.
-    # Returns {pid: result} for the observed members (excluding this process),
-    # so callers can require delivery to a watched PID instead of assuming a
-    # later KILL proves the earlier TERM was sent.
-    pgid = os.getpgrp()
-    members = group_members(pgid)
-    if members is None:
-        term_watch["unverified"] += 1
-        return {}
-    me = os.getpid()
-    results = {}
-    for pid, starttime in members:
-        if pid == me:
-            continue
-        result = signal_confirmed(pid, starttime, pgid, sig)
-        results[pid] = result
-        if result == "unverified":
-            term_watch["unverified"] += 1
-    return results
-
-def wait_for_group_reap(timeout, resignal_after=None):
-    deadline = time.monotonic() + timeout
-    resignal_deadline = None if resignal_after is None else time.monotonic() + resignal_after
-    resignaled = False
-    while True:
-        reap_zombies()
-        if not others_alive():
-            return False
-        now = time.monotonic()
-        if resignal_deadline is not None and not resignaled and now >= resignal_deadline:
-            signal_others(signal.SIGKILL)
-            resignaled = True
-        remaining = deadline - now
-        if remaining <= 0:
-            return True
-        time.sleep(min(0.02, remaining))
-
-def finish(proc, rc, descendant_pid):
-    # Polite signal, bounded grace, then SIGKILL. A membership probe that
-    # cannot answer counts as survival. Skip this process: it is the reaper.
-    # Sample the descendant after SIGTERM and before any SIGKILL, so a child
-    # that died from the first signal cannot be reported as escalated.
-    # Record whether TERM reached the watched descendant: a later KILL must
-    # not stand in for a missed TERM.
-    term_results = signal_others(signal.SIGTERM)
-    if not descendant_pid:
-        term_watch["descendant_term"] = "missing"
-    elif descendant_pid in term_results:
-        term_watch["descendant_term"] = term_results[descendant_pid]
-    elif descendant_liveness(descendant_pid) == "gone":
-        term_watch["descendant_term"] = "gone"
-    else:
-        term_watch["descendant_term"] = "unverified"
-        term_watch["unverified"] += 1
-    if rc is None:
-        try:
-            rc = proc.wait(timeout=0.5)
-        except subprocess.TimeoutExpired:
-            rc = None
-    term_watch["after_term"] = observe_after_term(descendant_pid)
-    if rc is None:
-        signal_others(signal.SIGKILL)
-        rc = proc.wait(timeout=5)
-    wait_for_group_reap(5.0, resignal_after=1.0)
-    reap_zombies()
-    term_watch["reaped_by"] = reaped_signal(descendant_pid)
-    return rc
-
-def handle_term(_signum, _frame):
-    # The Rust guard already sent SIGTERM to the group. Reap what died, then
-    # SIGKILL any descendant that ignored it, before this process exits.
-    wait_for_group_reap(0.4)
-    signal_others(signal.SIGKILL)
-    wait_for_group_reap(2.0)
-    reap_zombies()
-    sys.stdout.flush()
-    sys.stderr.flush()
-    os._exit(143)
-
-signal.signal(signal.SIGTERM, handle_term)
-boundary = os.environ.get("QA_BOUNDARY", "")
-start = time.monotonic()
-proc = subprocess.Popen(["bash", script])
-rc = None
-timed_out = 0
-while True:
-    try:
-        rc = proc.wait(timeout=0.05)
-        break
-    except subprocess.TimeoutExpired:
-        # Once the parent has recorded the held child, do not wait out the
-        # recipe's readiness loop. That is the timeout under test.
-        if boundary == "timeout" and os.path.isfile(observed_pid_file) and os.path.getsize(observed_pid_file) > 0:
-            timed_out = 1
-            break
-        if time.monotonic() - start > float(os.environ.get("QA_RUNNER_TIMEOUT", "10")):
-            timed_out = 1
-            break
-observed = read_pid(observed_pid_file)
-published = read_pid(child_pid_file)
-descendant = read_pid(descendant_pid_file)
-# The stub writes the ready FIFO only after the descendant inherits SIG_IGN,
-# and the hook waits on that FIFO, so this read is before teardown.
-descendant_ignores_term = ignores_term(descendant)
-child = observed or published
-child_state = classify(child)
-descendant_state = classify(descendant)
-rc = finish(proc, rc, descendant)
-reap_zombies()
-
-def after(pid):
-    if not pid:
-        return "missing"
-    return "gone" if proc_state(pid) is None else "present"
-
-print(f"harness_timeout={timed_out}")
-print(f"harness_rc={rc}")
-print(f"elapsed_ms={int((time.monotonic() - start) * 1000)}")
-print(f"observed_pid={observed or ''}")
-print(f"published_pid={published or ''}")
-print(f"child_pid={child or ''}")
-print(f"child_state={child_state}")
-print(f"descendant_pid={descendant or ''}")
-print(f"descendant_state={descendant_state}")
-print(f"descendant_ignores_term={descendant_ignores_term}")
-print(f"descendant_term={term_watch['descendant_term']}")
-print(f"descendant_after_term={term_watch['after_term']}")
-print(f"descendant_reaped_by={term_watch['reaped_by']}")
-print(f"child_after={after(child)}")
-print(f"descendant_after={after(descendant)}")
-print(f"group_survived={1 if others_alive() else 0}")
-print(f"cleanup_unverified={term_watch['unverified']}")
-sys.stdout.flush()
-"#;
     let child_pid_file = qa_base.join("child.pid");
     let observed_pid_file = qa_base.join("observed.pid");
     let descendant_pid_file = qa_base.join("descendant.pid");
@@ -951,7 +987,7 @@ sys.stdout.flush()
     let mut command = Command::new("/usr/bin/python3");
     command
         .arg("-c")
-        .arg(RUNNER)
+        .arg(QA_SUBREAPER_RUNNER)
         .arg(&script_path)
         .arg(&child_pid_file)
         .arg(&observed_pid_file)
@@ -1177,6 +1213,177 @@ sys.stdout.flush()
 }
 
 #[cfg(target_os = "linux")]
+#[test]
+fn owned_runner_allows_subreaper_late_reap_and_retains_bounded_escalation() {
+    use std::os::unix::process::ExitStatusExt;
+
+    fn spawn_stalled_subreaper(
+        temp_dir: &std::path::Path,
+        late_reap_after_kill_secs: Option<&str>,
+        marker_file: Option<&std::path::Path>,
+        ignore_term: bool,
+    ) -> (OwnedRunner, libc::pid_t, libc::pid_t) {
+        let script_path = temp_dir.join("late_reap.sh");
+        let child_pid_file = temp_dir.join("child.pid");
+        let observed_pid_file = temp_dir.join("observed.pid");
+        let descendant_pid_file = temp_dir.join("descendant.pid");
+        let ready_file = temp_dir.join("ready.flag");
+        std::fs::write(
+            &script_path,
+            r#"trap "" TERM
+(exec sleep 300) &
+printf "%s\n" "$!" >"$QA_DESCENDANT_PID_FILE"
+trap - TERM
+printf ready >"$QA_READY_FILE"
+exec sleep 300
+"#,
+        )
+        .expect("write late-reap script");
+
+        let mut command = Command::new("/usr/bin/python3");
+        command
+            .arg("-c")
+            .arg(QA_SUBREAPER_RUNNER)
+            .arg(&script_path)
+            .arg(&child_pid_file)
+            .arg(&observed_pid_file)
+            .arg(&descendant_pid_file)
+            .env("QA_DESCENDANT_PID_FILE", &descendant_pid_file)
+            .env("QA_READY_FILE", &ready_file)
+            .env("QA_RUNNER_TIMEOUT", "30")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(delay) = late_reap_after_kill_secs {
+            command.env("QA_LATE_REAP_AFTER_KILL_SECS", delay);
+        }
+        if let Some(marker) = marker_file {
+            command.env("QA_LATE_REAP_MARKER_FILE", marker);
+        }
+        if ignore_term {
+            command.env("QA_RUNNER_IGNORE_TERM", "1");
+        }
+
+        let mut runner = OwnedRunner::spawn(&mut command);
+        let ready_deadline = Instant::now() + Duration::from_secs(5);
+        while !ready_file.exists() {
+            assert!(
+                matches!(runner.child.try_wait(), Ok(None)),
+                "subreaper runner exited before signalling readiness"
+            );
+            assert!(
+                Instant::now() < ready_deadline,
+                "timed out waiting for subreaper descendant readiness"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let descendant_pid: libc::pid_t = std::fs::read_to_string(&descendant_pid_file)
+            .expect("read descendant pid")
+            .trim()
+            .parse()
+            .expect("parse descendant pid");
+        let runner_pid = runner.child.id() as libc::pid_t;
+        (runner, runner_pid, descendant_pid)
+    }
+
+    let parse_field = |text: &str, name: &str| -> String {
+        text.lines()
+            .find_map(|line| line.strip_prefix(name))
+            .unwrap_or("")
+            .to_string()
+    };
+
+    // 1. Late reap through wait_finished deadline path (> 2.0s from SIGTERM,
+    //    within the 0.4s TERM grace + 2.0s post-SIGKILL reap window).
+    let wait_temp = tempdir().expect("tempdir");
+    let (mut wait_runner, _, wait_descendant_pid) =
+        spawn_stalled_subreaper(wait_temp.path(), Some("1.75"), None, false);
+    let started = Instant::now();
+    let status = wait_runner
+        .wait_finished(Duration::from_millis(50))
+        .expect("late-reap runner should finish through outer terminate");
+    let (stdout, stderr) = wait_runner.output_text();
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "late-reap outer cleanup took too long: {stdout} {stderr}"
+    );
+    assert_eq!(
+        status.code(),
+        Some(143),
+        "subreaper should finish handle_term and exit 143 instead of being killed by outer SIGKILL: status={status:?} stdout={stdout} stderr={stderr}"
+    );
+    assert_eq!(
+        parse_field(&stdout, "late_reap_done="),
+        "1",
+        "subreaper should complete the late reap within its window: {stdout} {stderr}"
+    );
+    assert_eq!(
+        parse_field(&stdout, "late_reap_descendant_reaped_by="),
+        "9",
+        "late reap should record SIGKILL on the TERM-ignoring descendant: {stdout} {stderr}"
+    );
+    assert_eq!(
+        parse_field(&stdout, "late_reap_group_survived="),
+        "0",
+        "late reap should leave no surviving group members: {stdout} {stderr}"
+    );
+    let handle_term_elapsed_ms: u64 = parse_field(&stdout, "late_reap_elapsed_ms=")
+        .parse()
+        .expect("late_reap_elapsed_ms");
+    assert!(
+        handle_term_elapsed_ms >= 2000,
+        "regression must actually reap past the former 2s cutoff, got {handle_term_elapsed_ms}ms"
+    );
+    assert_pid_gone(wait_descendant_pid, "late_reap wait_finished descendant");
+
+    // 2. Late reap through Drop cleanup guard.
+    let drop_temp = tempdir().expect("tempdir");
+    let marker_file = drop_temp.path().join("drop_late_reap.marker");
+    let (drop_runner, drop_runner_pid, drop_descendant_pid) =
+        spawn_stalled_subreaper(drop_temp.path(), Some("1.75"), Some(&marker_file), false);
+    drop(drop_runner);
+    let marker = std::fs::read_to_string(&marker_file)
+        .expect("Drop must allow subreaper handle_term to finish its late reap");
+    assert_eq!(
+        parse_field(&marker, "done="),
+        "1",
+        "Drop late-reap marker should report completion: {marker}"
+    );
+    assert_eq!(
+        parse_field(&marker, "reaped_by="),
+        "9",
+        "Drop late-reap marker should report SIGKILL on descendant: {marker}"
+    );
+    assert_eq!(
+        parse_field(&marker, "group_survived="),
+        "0",
+        "Drop late-reap marker should report no survivors: {marker}"
+    );
+    assert_pid_gone(drop_runner_pid, "late_reap Drop runner");
+    assert_pid_gone(drop_descendant_pid, "late_reap Drop descendant");
+
+    // 3. Bounded escalation when the runner itself ignores SIGTERM past the cutoff.
+    let escalate_temp = tempdir().expect("tempdir");
+    let (mut escalate_runner, escalate_runner_pid, escalate_descendant_pid) =
+        spawn_stalled_subreaper(escalate_temp.path(), None, None, true);
+    let escalate_started = Instant::now();
+    let escalate_status = escalate_runner
+        .wait_finished(Duration::from_millis(50))
+        .expect("unresponsive runner must be escalated and reaped");
+    assert_eq!(
+        escalate_status.signal(),
+        Some(libc::SIGKILL),
+        "outer guard must escalate to SIGKILL when runner exceeds cutoff: {escalate_status:?}"
+    );
+    assert!(
+        escalate_started.elapsed() < Duration::from_secs(10),
+        "outer guard escalation must remain bounded, took {:?}",
+        escalate_started.elapsed()
+    );
+    assert_pid_gone(escalate_runner_pid, "escalated runner");
+    assert_pid_gone(escalate_descendant_pid, "escalated descendant");
+}
+
+#[cfg(target_os = "linux")]
 fn make_fifo(path: &std::path::Path) {
     use std::os::unix::ffi::OsStrExt;
     let mut bytes = path.as_os_str().as_bytes().to_vec();
@@ -1196,6 +1403,20 @@ fn make_fifo(path: &std::path::Path) {
 #[cfg(target_os = "linux")]
 fn assert_pid_gone(pid: libc::pid_t, context: &str) {
     assert!(pid > 1, "{context}: pid {pid} is not a fixture child");
+    // A descendant SIGKILLed by the outer guard is reaped by its nearest live
+    // ancestor, which can be outside this fixture (init or a host subreaper).
+    // Until that reap lands, signal 0 still succeeds on the zombie, so poll for
+    // ESRCH within a bound instead of sampling once. The assertions below still
+    // require ESRCH and an absent unreaped child.
+    let poll_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        // SAFETY: signal 0 only probes this fixture's recorded pid.
+        let probe_rc = unsafe { libc::kill(pid, 0) };
+        if probe_rc == -1 || Instant::now() >= poll_deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     // SAFETY: signal 0 only probes this fixture's recorded pid.
     let kill_rc = unsafe { libc::kill(pid, 0) };
     let kill_err = std::io::Error::last_os_error().raw_os_error();
