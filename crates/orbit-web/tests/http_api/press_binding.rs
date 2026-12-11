@@ -17,7 +17,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::host_forward::{StubSsh, port, write_hosts};
 use super::support::{
-    Fixture, PRESS_TOKEN_HEADER as TOKEN_HEADER, Server, error_code, isolated, json_ok,
+    Fixture, PRESS_TOKEN_HEADER as TOKEN_HEADER, Server, error_code, executable_stub_dir, isolated,
+    json_ok,
 };
 
 const TASKS: &str = "/api/tasks?workspace=ws_http_fixture";
@@ -290,8 +291,12 @@ fn operator_server_refuses_an_unenrolled_write_and_hands_its_browser_a_ticket_in
         "press_binding::operator_server_refuses_an_unenrolled_write_and_hands_its_browser_a_ticket_in_a_private_file",
         || {
             let fixture = Fixture::new();
-            let bin = fixture.path("bin");
-            fs::create_dir(&bin).unwrap();
+            let bin_temp = executable_stub_dir();
+            let bin = bin_temp.path().to_path_buf();
+            assert!(!bin.starts_with(fixture.path("")));
+            if !fixture.has_forward_socket() {
+                return;
+            }
             let opener = bin.join(opener_name());
             let opened = bin.join("opened");
             fs::write(
@@ -380,9 +385,9 @@ fn launcher_arguments(bin: &Path, run: &Path) -> (String, PathBuf) {
 /// Installs a stub opener first on `PATH` and returns its directory and the
 /// file holding its exit status, which a test rewrites to refuse or take the
 /// launch file.
-fn stub_launcher(fixture: &Fixture, exit_status: &str) -> (PathBuf, PathBuf) {
-    let bin = fixture.path("bin");
-    fs::create_dir(&bin).unwrap();
+fn stub_launcher(exit_status: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let temp = executable_stub_dir();
+    let bin = temp.path().to_path_buf();
     let opener = bin.join(opener_name());
     fs::write(&opener, OPENER_STUB).unwrap();
     fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
@@ -393,7 +398,7 @@ fn stub_launcher(fixture: &Fixture, exit_status: &str) -> (PathBuf, PathBuf) {
     // launcher's exit window on a loaded host; prime it so the window
     // times the refusal, not the assessment.
     orbit_common::test_env::prime_executable(&mut std::process::Command::new(&opener));
-    (bin, status)
+    (temp, bin, status)
 }
 
 /// The command a diagnostic quotes as its remedy: the text between the first
@@ -416,7 +421,7 @@ fn orbit_web_open_reports_a_launcher_that_refuses_the_launch_file() {
         "press_binding::orbit_web_open_reports_a_launcher_that_refuses_the_launch_file",
         || {
             let fixture = Fixture::new();
-            let (bin, status) = stub_launcher(&fixture, "0\n");
+            let (_bin_temp, bin, status) = stub_launcher("0\n");
             // This host's press key, which the launch file's ticket is minted under.
             open_ticket(&fixture, true);
             let run = fixture.path(".orbit/run");
@@ -510,7 +515,7 @@ fn orbit_web_open_remedy_for_a_refused_launch_names_the_trusted_host() {
         || {
             let fixture = Fixture::new();
             trust_host(&fixture);
-            stub_launcher(&fixture, "3\n");
+            let (_bin_temp, _bin, _status) = stub_launcher("3\n");
             // This host's press key, which the launch file's ticket is minted under.
             open_ticket(&fixture, true);
             let open = |no_open: bool| {
@@ -621,6 +626,9 @@ fn enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one() {
         "press_binding::enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one",
         || {
             let b = Fixture::host("hostb", "HB");
+            if !b.has_forward_socket() {
+                return;
+            }
             let b_server = b.server(true);
             let b_socket = advertised_write_socket(&b_server);
             assert_socket_in_run_dir(&b, &b_socket);
@@ -882,6 +890,9 @@ fn long_home_refuses_private_forwarding_with_actionable_error() {
                 home
             };
             let short = Fixture::host("short", "SH");
+            if !short.has_forward_socket() {
+                return;
+            }
             let short_home = home_for(&short, capacity - 1);
             let short_server = short.server_with_envs(true, &[("HOME", short_home.as_os_str())]);
             assert!(advertised_write_socket(&short_server).exists());

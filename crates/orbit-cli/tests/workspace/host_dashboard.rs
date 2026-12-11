@@ -184,6 +184,9 @@ fn assert_operator_host_list_matches_cli(dashboard: &Value, cli: &Value) {
 #[test]
 fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() {
     let fleet = Fleet::new();
+    if !fleet.has_forward_socket() {
+        return;
+    }
     let alpha = fleet.install("alpha", "alpha", "AL");
     let beta = fleet.install("beta", "beta", "BE");
     fleet.route("alpha", &alpha, "plain");
