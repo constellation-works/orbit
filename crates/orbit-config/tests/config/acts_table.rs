@@ -1,9 +1,13 @@
 //! The `[acts]` approval table (operator acts §5): its defaults, the check
 //! across keys, and the file it may live in.
 
-use orbit_config::{ConfigRoots, ConfigScope, ConfigStore, ResolvedConfig};
+use orbit_config::{
+    ConfigRoots, ConfigScope, ConfigStore, ConfigValueSourceKind, ResolvedConfig,
+    load_effective_config,
+};
 use orbit_types::task::{ActApproval, CouncilRuns, MachineApproval};
 use orbit_types::workflow::activity_job::ScriptNetwork;
+use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir;
@@ -339,4 +343,28 @@ fn human_only_global_crews_keep_builtin_council_while_partial_agent_crew_blocks_
         err.contains("acts.council") && err.contains("'sol'"),
         "{err}"
     );
+}
+
+#[test]
+fn effective_provenance_preserves_council_global_crews() {
+    let (global, workspace) = write_layers(
+        "[workflow]\ndefault_crew = \"sol\"\nbase_branch = \"main\"\n\n\
+         [crews.fast]\nprovider = \"grok\"\nmodel = \"grok-4.7\"\n\n\
+         [crews.sol]\nmodel = \"gpt-5.5\"\nprovider = \"codex\"\n\n\
+         [acts]\ncouncil = [\"fast@xhigh\"]\n",
+        "[workflow]\nbase_branch = \"topic\"\n\n[crews.fast]\nmodel = \"grok-4.5\"\n",
+    );
+    let env = orbit_common::Env::capture();
+    let roots = ConfigRoots::new(global.path(), workspace.path());
+    let effective = load_effective_config(&env, &roots).expect("effective config loads");
+    let branch = effective
+        .values()
+        .iter()
+        .find(|entry| entry.key == "workflow.base_branch")
+        .expect("workflow.base_branch row");
+    assert_eq!(branch.source.kind(), ConfigValueSourceKind::Workspace);
+    assert_eq!(branch.global_value, Some(json!("main")));
+    let fallback = branch.fallback.as_ref().expect("global fallback");
+    assert_eq!(fallback.layer, ConfigValueSourceKind::Global);
+    assert_eq!(fallback.value, json!("main"));
 }

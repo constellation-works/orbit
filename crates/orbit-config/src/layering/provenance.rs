@@ -107,6 +107,7 @@ pub(super) fn effective_values(
     resolved: &ResolvedConfig,
     global: Option<&ConfigDocument>,
     workspace: Option<&ConfigDocument>,
+    acts_crews: Option<&BTreeMap<String, Crew>>,
 ) -> Vec<EffectiveConfigValue> {
     let env_default = env
         .constellation_default_provider()
@@ -126,7 +127,13 @@ pub(super) fn effective_values(
                 }
                 resolved
                     .snapshot
-                    .admit_override(&document.value, key, &document.path, &resolved.crews)
+                    .admit_override(
+                        &document.value,
+                        key,
+                        &document.path,
+                        &resolved.crews,
+                        acts_crews,
+                    )
                     .ok()
                     .flatten()
             });

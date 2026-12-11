@@ -786,6 +786,113 @@ fn shadow_note_names_the_overridden_global_value_even_when_empty() {
     );
 }
 
+fn settings_fallback_and_guarded_removal_preserve_global_act_council_crews() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(
+        global.join("config.toml"),
+        "[workflow]\ndefault_crew = \"sol\"\nbase_branch = \"main\"\n\n\
+         [workflow.purpose_crews]\nreview = \"sol\"\n\n\
+         [crews.fast]\nprovider = \"grok\"\nmodel = \"grok-4.7\"\n\n\
+         [crews.sol]\nprovider = \"codex\"\nmodel = \"gpt-5.5\"\n\n\
+         [acts]\ncouncil = [\"fast@xhigh\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        workspace.join("config.toml"),
+        "[workflow]\nbase_branch = \"topic\"\n\n\
+         [workflow.purpose_crews]\nreview = [\"sol\"]\n\n\
+         [crews.fast]\nmodel = \"grok-4.5\"\n",
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
+
+    let effective = config::effective_view(&runtime).expect("effective view");
+    let branch = row(&effective, "workflow.base_branch");
+    assert_eq!(branch["source"]["layer"], json!("workspace"));
+    assert_eq!(
+        branch["fallback"],
+        json!({"layer": "global", "value": "main", "state": "set"})
+    );
+    assert_eq!(branch["equals"]["global"], json!(false));
+
+    let review = row(&effective, "workflow.purpose_crews.review");
+    assert_eq!(
+        review["fallback"],
+        json!({"layer": "global", "value": ["sol"], "state": "set"})
+    );
+    assert_eq!(review["equals"]["global"], json!(true));
+
+    let workspace_view =
+        config::file_view(runtime.base(), ConfigScope::Workspace).expect("workspace view");
+    assert_eq!(
+        row(&workspace_view, "workflow.base_branch")["fallback"],
+        json!({"layer": "global", "value": "main", "state": "set"})
+    );
+    assert_eq!(
+        row(&workspace_view, "workflow.base_branch")["equals"]["global"],
+        json!(false)
+    );
+    assert_eq!(
+        row(&workspace_view, "workflow.purpose_crews.review")["fallback"],
+        json!({"layer": "global", "value": ["sol"], "state": "set"})
+    );
+    assert_eq!(
+        row(&workspace_view, "workflow.purpose_crews.review")["equals"]["global"],
+        json!(true)
+    );
+
+    let global_view = config::file_view(runtime.base(), ConfigScope::Global).expect("global view");
+    assert_eq!(
+        row(&global_view, "workflow.base_branch")["reach"],
+        json!({"state": "overridden", "workspace_value": "topic", "equals_global": false})
+    );
+    assert_eq!(
+        row(&global_view, "workflow.purpose_crews.review")["reach"],
+        json!({"state": "overridden", "workspace_value": ["sol"], "equals_global": true})
+    );
+
+    let predicted_branch = branch["fallback"]["value"].clone();
+    let core = orbit_core::composition::core_for_command(runtime);
+    match config::unset_key_preserving_effective(
+        &core,
+        "workflow.purpose_crews.review",
+        ConfigScope::Workspace,
+    )
+    .expect("guarded removal runs")
+    {
+        config::GuardedConfigUnset::Unset(_) => {}
+        config::GuardedConfigUnset::Refused(refusal) => {
+            panic!(
+                "redundant override under a global-crew act council must permit guarded removal: {} ({})",
+                refusal.code, refusal.message
+            );
+        }
+    }
+
+    config::unset_key(
+        &orbit_core::composition::from_roots(&global, &workspace)
+            .expect("reload before removing workspace override"),
+        "workflow.base_branch",
+        ConfigScope::Workspace,
+    )
+    .expect("remove workspace override");
+    let reloaded = orbit_core::composition::from_roots(&global, &workspace)
+        .expect("reload after removing workspace override");
+    let after_removal = config::effective_view(&reloaded).expect("view after key removal");
+    assert_eq!(
+        predicted_branch,
+        row(&after_removal, "workflow.base_branch")["value"]
+    );
+    assert_eq!(
+        row(&after_removal, "workflow.purpose_crews.review")["value"],
+        json!(["sol"])
+    );
+}
+
 fn row<'a>(view: &'a Value, key: &str) -> &'a Value {
     view["sections"]
         .as_array()
@@ -819,5 +926,6 @@ crate::scenario_table!(
     settings_global_facts_keep_workspace_admission_context,
     a_plugin_only_workspace_file_leaves_global_security_keys_in_effect,
     literal_and_json_key_writes_preserve_their_input_contracts,
-    shadow_note_names_the_overridden_global_value_even_when_empty
+    shadow_note_names_the_overridden_global_value_even_when_empty,
+    settings_fallback_and_guarded_removal_preserve_global_act_council_crews
 );

@@ -2,6 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
+use orbit_types::identity::Crew;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -32,6 +33,7 @@ pub(crate) struct LoadedResolvedConfig {
     pub(crate) resolved: ResolvedConfig,
     global: Option<ConfigDocument>,
     workspace: Option<ConfigDocument>,
+    acts_crews: Option<BTreeMap<String, Crew>>,
 }
 
 impl ResolvedConfig {
@@ -63,6 +65,7 @@ pub fn load_effective_config(
         &loaded.resolved,
         loaded.global.as_ref(),
         loaded.workspace.as_ref(),
+        loaded.acts_crews.as_ref(),
     );
     Ok(EffectiveConfig {
         snapshot: loaded.resolved.snapshot,
@@ -308,7 +311,7 @@ fn load_layered_resolved_with_staged(
         LayeredInputs {
             global_memory_high_percent,
             consensus,
-            acts_crews,
+            acts_crews: acts_crews.as_ref(),
         },
     )?;
     for document in [global.as_ref(), workspace.as_ref()].into_iter().flatten() {
@@ -329,6 +332,7 @@ fn load_layered_resolved_with_staged(
         resolved,
         global,
         workspace,
+        acts_crews,
     })
 }
 
