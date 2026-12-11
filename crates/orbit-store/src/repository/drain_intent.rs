@@ -36,31 +36,47 @@ impl<'a, 'tx> DrainIntentRepository<'a, Tx<'tx>> {
         }
     }
 
-    /// Replace `workspace_id`'s drain intent with `record`. The start cutoff
-    /// is set on a start and retained atomically on a pause.
-    pub fn put(&self, workspace_id: &str, record: &DrainIntentRecord) -> Result<(), OrbitError> {
+    /// Replace `workspace_id`'s drain intent with `record` and return the
+    /// persisted record. An explicit `record.last_started_at` is stored on
+    /// insert and update; when `None`, `On` defaults to `record.updated_at`
+    /// and `Paused` retains any stored `last_started_at` atomically.
+    pub fn put(
+        &self,
+        workspace_id: &str,
+        record: &DrainIntentRecord,
+    ) -> Result<DrainIntentRecord, OrbitError> {
+        let updated_at = record
+            .updated_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+        let last_started_at = record
+            .last_started_at
+            .map(|ts| ts.to_rfc3339_opts(chrono::SecondsFormat::Micros, true));
         self.conn
             .execute(
                 "INSERT INTO drain_intents \
                  (workspace_id, intent, actor, source, reason, updated_at, last_started_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, CASE WHEN ?2 = 'on' THEN ?6 ELSE NULL END) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, CASE WHEN ?2 = 'on' THEN ?6 ELSE NULL END)) \
                  ON CONFLICT(workspace_id) DO UPDATE SET \
                  intent = excluded.intent, actor = excluded.actor, \
                  source = excluded.source, reason = excluded.reason, \
-                 updated_at = excluded.updated_at, last_started_at = CASE WHEN excluded.intent = 'on' THEN excluded.updated_at ELSE drain_intents.last_started_at END",
+                 updated_at = excluded.updated_at, \
+                 last_started_at = COALESCE(excluded.last_started_at, drain_intents.last_started_at)",
                 params![
                     workspace_id,
                     record.intent.as_str(),
                     record.actor,
                     record.source,
                     record.reason,
-                    record
-                        .updated_at
-                        .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+                    updated_at,
+                    last_started_at,
                 ],
             )
             .map_err(sqlite_store_error)?;
-        Ok(())
+        self.get(workspace_id)?.ok_or_else(|| {
+            OrbitError::Store(format!(
+                "drain intent missing after write for workspace '{workspace_id}'"
+            ))
+        })
     }
 }
 

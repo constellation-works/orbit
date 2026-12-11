@@ -304,8 +304,12 @@ impl JobRuns {
         self.store.read()?.drain_intent().get(&self.workspace_id)
     }
 
-    /// Replace this workspace's drain intent with `record`.
-    pub fn record_drain_intent(&self, record: &DrainIntentRecord) -> Result<(), OrbitError> {
+    /// Replace this workspace's drain intent with `record` and return the
+    /// persisted record.
+    pub fn record_drain_intent(
+        &self,
+        record: &DrainIntentRecord,
+    ) -> Result<DrainIntentRecord, OrbitError> {
         self.store
             .write(|tx| tx.drain_intent().put(&self.workspace_id, record))
     }
