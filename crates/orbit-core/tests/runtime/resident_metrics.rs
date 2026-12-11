@@ -693,6 +693,127 @@ fn invalid_and_day_windows_at_tool_boundary() {
     assert_eq!(report["window"]["days"], 7.0);
 }
 
+fn notice_checkpoint_references_are_filtered_without_hiding_bad_task_ids() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    let workspace = runtime.workspace_id().unwrap();
+    let mandate_id = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "[orchestration]: notice reference filtering".into(),
+            tags: vec!["resident".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let malformed_watch = "not-a-task-in-watch";
+    let missing_watch = "ORB-99999999992";
+    let body = json!({
+        "schema": "resident.mandate/v1",
+        "goal": "Keep notice references out of task metrics",
+        "exit_criteria": ["Notice actions do not create unreachable task references"],
+        "workspaces": [workspace],
+        "watch": {"tasks": [malformed_watch, missing_watch]},
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
+    });
+    task::update_task_as_human(
+        &runtime,
+        &mandate_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+
+    let cycle = "rcy-notice-references";
+    let live = ResidentLiveCycle {
+        cycle: cycle.into(),
+        run_id: "jrun-notice-references".into(),
+        expires_at: Utc::now() + Duration::hours(1),
+    };
+    resident::set_resident_live_cycle(&runtime, &mandate_id, None, Some(&live)).unwrap();
+    let actions = [
+        ("notice.close", "ntc_action_kind"),
+        ("promote", "ntc_action_subject"),
+        ("promote", "not-a-task-in-action"),
+        ("promote", "ORB-99999999991"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (kind, subject))| {
+        json!({
+            "key": format!("resident:{mandate_id}:{cycle}:{}", index + 1),
+            "kind": kind,
+            "subject": subject,
+            "result": "ok",
+            "ref": null
+        })
+    })
+    .collect::<Vec<_>>();
+    resident::append_resident_checkpoint(
+        &runtime,
+        &mandate_id,
+        json!({
+            "kind": "resident.checkpoint",
+            "schema": 1,
+            "mandate": mandate_id,
+            "cycle": cycle,
+            "run_id": "jrun-notice-references",
+            "crew": "sol",
+            "recovery_of": null,
+            "wake": {"reasons": ["heartbeat"], "digest": format!("sha256:{}", "0".repeat(64))},
+            "authority": {"rights": ["promote"], "observe_only": false, "narrowed_by": null},
+            "actions": actions,
+            "decisions": [],
+            "requests": [],
+            "notes": "",
+            "next_wake": {"reason": "heartbeat", "not_before": "2030-01-01T00:00:00Z"},
+            "continuity": "off",
+            "outcome": "progress",
+            "probe": false
+        }),
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
+    resident::set_resident_live_cycle(&runtime, &mandate_id, Some(cycle), None).unwrap();
+
+    let digest = call(&runtime, "orbit.resident.digest", json!({"since": "1d"})).unwrap();
+    let unreachable = digest["metrics"]["references"]["unreachable"]
+        .as_array()
+        .unwrap();
+    assert_eq!(unreachable.len(), 4, "{digest}");
+    for (task_id, reason) in [
+        ("not-a-task-in-action", "invalid_id"),
+        ("ORB-99999999991", "missing"),
+        (malformed_watch, "invalid_id"),
+        (missing_watch, "missing"),
+    ] {
+        assert!(
+            unreachable
+                .iter()
+                .any(|reference| reference["task_id"] == task_id && reference["reason"] == reason),
+            "expected {task_id} to remain unreachable with reason {reason}: {digest}"
+        );
+    }
+    assert!(
+        unreachable.iter().all(|reference| {
+            reference["task_id"]
+                .as_str()
+                .is_none_or(|id| !id.starts_with("ntc_"))
+        }),
+        "notice action kinds and notice subjects do not create task references: {digest}"
+    );
+}
+
 /// [ORB-21642] An orchestration baseline lives in one workspace while its
 /// work lives in owning workspaces. A related task registered in another
 /// workspace on this machine used to fail the whole report with
@@ -1520,6 +1641,7 @@ fn escalation_buckets_sum_to_count_and_per_human_day_uses_window_days() {
 crate::scenario_table!(
     resident_metrics,
     invalid_and_day_windows_at_tool_boundary,
+    notice_checkpoint_references_are_filtered_without_hiding_bad_task_ids,
     human_write_undoes_checkpoint_action_once,
     baseline_marks_underivable_measures_not_derivable,
     closed_interactive_baseline_bounds_related_task_events_to_active_span,

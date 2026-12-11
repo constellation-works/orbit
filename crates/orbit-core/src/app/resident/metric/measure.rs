@@ -325,6 +325,10 @@ fn measure_task(
     })
 }
 
+fn metrics_action_targets_task(kind: &str, subject: &str) -> bool {
+    !kind.starts_with("notice.") && !subject.starts_with("ntc_")
+}
+
 fn metrics_watched_tasks(
     rt: &OrbitRuntime,
     task_id: &str,
@@ -344,7 +348,9 @@ fn metrics_watched_tasks(
     }
     for (_, checkpoint) in timed_checkpoints {
         for action in &checkpoint.actions {
-            watched.insert(action.subject.clone());
+            if metrics_action_targets_task(&action.kind, &action.subject) {
+                watched.insert(action.subject.clone());
+            }
         }
     }
     for relation in &task.relations {
@@ -768,4 +774,23 @@ fn reference_summary(references: &BTreeMap<String, MetricsReference>) -> (Vec<Va
     }
 
     (foreign_references, unreachable_references)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::metrics_action_targets_task;
+
+    #[test]
+    fn notice_actions_and_subjects_are_not_task_targets() {
+        assert!(!metrics_action_targets_task(
+            "notice.close",
+            "ntc_action_kind"
+        ));
+        assert!(!metrics_action_targets_task(
+            "promote",
+            "ntc_action_subject"
+        ));
+        assert!(metrics_action_targets_task("promote", "not-a-task-id"));
+        assert!(metrics_action_targets_task("promote", "ORB-99999999991"));
+    }
 }
