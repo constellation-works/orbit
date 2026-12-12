@@ -104,7 +104,7 @@ next: false
         <tr>
           <th scope="row"><code>orbit run ship "$TASK_ID" --mode local</code></th>
           <td><code>review</code>, already merged into the base branch; no pull request</td>
-          <td>Closes the task once merged and pushed if no completion hold remains</td>
+          <td>Closes the task once merged and pushed if no completion hold remains; a reported unmet or partial criterion keeps it in review even when no <code>completion.hold</code> rule matches</td>
         </tr>
         <tr>
           <th scope="row"><code>orbit run auto --for 4h</code></th>
