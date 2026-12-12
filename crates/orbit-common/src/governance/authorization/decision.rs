@@ -51,11 +51,22 @@ impl AuthorizationDenial {
     /// Returns `None` for reads, decision-channel callbacks, `decision answer`,
     /// dashboard actions and operations with no active write tool, so refusals
     /// never advise a raise that `orbit.decision` action `raise` would reject.
-    fn act_raise_clause(&self) -> Option<String> {
+    fn act_raise_clause(&self, act_target: Option<&str>) -> Option<String> {
         if self.operation.allowed.contains(&McpCapability::Agent)
             || self.operation.surface == OperationSurface::Dashboard
         {
             return None;
+        }
+        if let Some(target) = act_target {
+            let tool = match tool_family_of_operation(target) {
+                Some((family, action)) => {
+                    format!("`{}` (`action: \"{}\"`)", family.name, action.action)
+                }
+                None => format!("`{target}`"),
+            };
+            return Some(format!(
+                "Raise {tool} as an `orbit` act with `orbit.decision` (`action: \"raise\"`) for the operator to approve"
+            ));
         }
         match (self.operation.surface, self.operation.id) {
             (
@@ -126,7 +137,7 @@ impl AuthorizationDenial {
         }
     }
 
-    fn remedy(&self) -> String {
+    fn remedy(&self, act_target: Option<&str>) -> String {
         if self.operation.id == PLUGIN_TOOL_READ_ONLY.id {
             return "This read-only tool needs a named caller. Use the local CLI or an MCP session granted the agent capability.".to_string();
         }
@@ -144,7 +155,7 @@ impl AuthorizationDenial {
             CapabilityResolution::ProcessEnvelope
                 if self.provenance == CallerProvenance::AgentEnvelope =>
             {
-                if let Some(raise) = self.act_raise_clause() {
+                if let Some(raise) = self.act_raise_clause(act_target) {
                     format!(
                         "This process declares an agent or a managed run, so it holds agent \
                          authority only and {OPERATOR_OVERRIDE_ENV} is deliberately ignored. \
@@ -164,7 +175,7 @@ impl AuthorizationDenial {
                  set — the override is recorded in the audit trail."
             ),
             CapabilityResolution::SessionOnly => {
-                if let Some(raise) = self.act_raise_clause() {
+                if let Some(raise) = self.act_raise_clause(act_target) {
                     format!(
                         "This MCP session's capabilities come from the server process it was \
                          served by, and {OPERATOR_OVERRIDE_ENV} in that process's environment is \
@@ -194,10 +205,10 @@ impl AuthorizationDenial {
     }
 }
 
-impl Display for AuthorizationDenial {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
+impl AuthorizationDenial {
+    /// Render a denial with an optional callable act target for a delegated operation.
+    pub fn display_with_act_target(&self, act_target: Option<&str>) -> String {
+        format!(
             "operation '{operation}' requires the `{required}` capability ({rationale}); \
              this caller was resolved as `{provenance}` holding [{granted}]. {remedy}",
             operation = self.operation.id,
@@ -205,8 +216,14 @@ impl Display for AuthorizationDenial {
             rationale = self.operation.rationale,
             provenance = self.provenance,
             granted = self.granted,
-            remedy = self.remedy(),
+            remedy = self.remedy(act_target),
         )
+    }
+}
+
+impl Display for AuthorizationDenial {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.display_with_act_target(None))
     }
 }
 
