@@ -191,7 +191,7 @@ kind `finding_invalid` and the same evidence instead.
 Before attempting or claiming a sandbox deferral, read and follow this
 subsection.
 
-Only a required affected-test gate may qualify, and it must exit 0 while
+Only a required affected-test gate or a required `orbit plugin test` gate in a macOS worker may qualify, and it must exit 0 while
 printing only notices for tests whose nested sandbox the agent lane refuses:
 `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` on Linux, `SKIP:
 sandbox-exec cannot apply a profile:` on macOS, or `DEFERRED: ps denied:` on a
@@ -224,10 +224,17 @@ replays the gate outside the agent sandbox before delivery, and the replay must
 run tests without deferral. In the execution summary, name the gate, summary
 path and notices, and mark the deferred coverage `not_run`, never passed.
 
-A required `orbit plugin test` gate in a macOS worker must also set
+A required `orbit plugin test` gate in a macOS worker defers only when its
+backend needs a Seatbelt profile and the lane's Seatbelt apply probe reports
+a nested refusal. In that nested-refusal case the run must also set
 `ORBIT_VALIDATION_GATE` to the gate exactly as configured and
-`ORBIT_VALIDATION_BASE` to `input.base_sha`. Without both values, the route
-fails with `validation_route_unavailable` and runs no case.
+`ORBIT_VALIDATION_BASE` to `input.base_sha`. Without both values there, the
+route fails with `validation_route_unavailable` and runs no case instead of
+deferring.
+
+Outside that case — an unsandboxed (`sandbox: none`) backend, or
+a lane where the probe applies, is absent, fails, or the host is not macOS —
+the run executes its cases as usual and missing variables cause no refusal.
 
 No other check can be deferred. This includes a nonzero exit, any other `SKIP:`
 or `skipping` notice, a gate that ran or selected no tests, a notice for a
