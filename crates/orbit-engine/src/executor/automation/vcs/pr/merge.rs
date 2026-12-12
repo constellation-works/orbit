@@ -453,6 +453,7 @@ fn confirm_batch_merge<H: HostEnvironment + ?Sized>(
         }
         ReviewedMergeOutcome::BaseModified { diagnostic }
         | ReviewedMergeOutcome::Conflict { diagnostic }
+        | ReviewedMergeOutcome::Throttled { diagnostic }
         | ReviewedMergeOutcome::Ambiguous { diagnostic } => Err(OrbitError::Execution(format!(
             "merge_batch_pr: pull request #{pr_number} merge was not accepted ({diagnostic}); \
              the tasks stay in review"

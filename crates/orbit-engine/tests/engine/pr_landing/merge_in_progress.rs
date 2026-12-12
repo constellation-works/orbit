@@ -215,3 +215,79 @@ pub(super) fn merge_in_progress_batch_scenarios(sandbox: &Path) {
         test_env::record_scenario_pass(case);
     }
 }
+
+pub(super) fn merge_throttle_scenarios(sandbox: &Path) {
+    let reason = "Too many merges are in progress for this repository. Please try again shortly.";
+    let diagnostic = format!("gh: {reason} (HTTP 429)");
+    for (case, outcomes, max_wait, succeeds) in [
+        ("retry", vec!["throttle", "merge"], 30, true),
+        ("empty body", vec!["throttle_empty", "merge"], 30, true),
+        (
+            "numeric status",
+            vec!["throttle_numeric", "merge"],
+            30,
+            true,
+        ),
+        ("budget", vec!["throttle"; 20], 5, false),
+    ] {
+        let (fx, host) = fx_host(sandbox);
+        open_for_completion(&fx, &host);
+        fx.script_merges(&outcomes);
+        let mut input = fx.complete_input();
+        input["max_wait_seconds"] = json!(max_wait);
+        let result = complete_with_logical_clock(&host, &input);
+        if succeeds {
+            let completed = result.unwrap_or_else(|error| panic!("{case}: {error}"));
+            assert_eq!(completed["merge"]["merged"], true);
+            assert_eq!(completed["merge"]["landed_commit"], fx.remote_tip(BASE));
+            assert_eq!(host.landings().len(), 1);
+            assert_eq!(fx.merge_requests().len(), 2);
+        } else {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    OrbitError::DeliveryRefused {
+                        refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
+                        ..
+                    }
+                ),
+                "{error}"
+            );
+            assert!(error.to_string().contains("merge throttle"), "{error}");
+            assert!(host.landings().is_empty());
+            assert_eq!(fx.remote_tip(BASE), fx.base_sha);
+            assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+            assert!(!fx.merge_requests().is_empty());
+        }
+    }
+    for (body, stderr) in [
+        (
+            "".to_string(),
+            "gh: API rate limit exceeded (HTTP 429)".to_string(),
+        ),
+        ("".to_string(), format!("{diagnostic}\nextra")),
+        ("".to_string(), format!("gh: {reason} (HTTP 405)")),
+        (
+            format!(r#"{{"message":"{reason}","status":405}}"#),
+            diagnostic.clone(),
+        ),
+        (
+            r#"{"message":"different","status":429}"#.to_string(),
+            diagnostic.clone(),
+        ),
+    ] {
+        let (fx, host) = fx_host(sandbox);
+        open_for_completion(&fx, &host);
+        fx.script_merges(&["throttle_error"]);
+        fx.write_forge("in-progress-body", body);
+        fx.write_forge("in-progress-stderr", stderr);
+        let error = complete_with_logical_clock(&host, &fx.complete_input()).unwrap_err();
+        assert!(
+            error.to_string().contains("could not request squash merge"),
+            "{error}"
+        );
+        assert_eq!(fx.merge_requests().len(), 1);
+        assert!(host.landings().is_empty());
+    }
+}

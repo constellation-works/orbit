@@ -255,6 +255,7 @@ pub(super) fn request_merge<
         "auto": auto,
         "reviewed_head_sha": reviewed_head_sha,
         "report_base_modified": reviewed_head_sha.is_some(),
+        "report_merge_throttled": reviewed_head_sha.is_some(),
         "report_ambiguous": reviewed_head_sha.is_some(),
         "report_conflict": reviewed_head_sha.is_some(),
         "workspace_path": workspace_path,

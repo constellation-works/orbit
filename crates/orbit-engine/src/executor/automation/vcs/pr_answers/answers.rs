@@ -425,6 +425,8 @@ pub(in crate::executor::automation::vcs) enum ReviewedMergeOutcome {
     /// The SHA-conditioned merge was refused because another merge moved the
     /// base first; carries the provider's diagnostic.
     BaseModified { diagnostic: String },
+    /// GitHub refused the request due to the repository merge throttle.
+    Throttled { diagnostic: String },
     /// GitHub reports a merge already in flight. Only status reads are allowed.
     InProgress { diagnostic: String },
     /// The SHA-conditioned head conflicts with the base. Never authorizes
@@ -455,6 +457,11 @@ impl ReviewedMergeOutcome {
         match response.get("refusal").and_then(Value::as_str) {
             Some(operations::BASE_MODIFIED_REFUSAL) => {
                 return Self::BaseModified {
+                    diagnostic: diagnostic(),
+                };
+            }
+            Some(operations::MERGE_THROTTLED_REFUSAL) => {
+                return Self::Throttled {
                     diagnostic: diagnostic(),
                 };
             }

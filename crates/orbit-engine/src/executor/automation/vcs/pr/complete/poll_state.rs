@@ -193,6 +193,8 @@ pub(super) struct MergeState {
     /// The latest base-modification refusal, kept for the error that ends
     /// the wait.
     pub(super) base_race: Option<String>,
+    /// The latest refused merge throttle, for budget exhaustion diagnostics.
+    pub(super) merge_throttle: Option<String>,
     pub(super) preflight_bubblewrap: Option<PreflightBubblewrap>,
 }
 

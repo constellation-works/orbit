@@ -438,6 +438,13 @@ merge() {
                 *+policy_disallowed) touch "$forge/merge-methods-disallowed" ;;
             esac
             refuse 405 "$base_modified" ;;
+        throttle_empty) echo 'gh: Too many merges are in progress for this repository. Please try again shortly. (HTTP 429)' >&2; exit 1 ;;
+        throttle_numeric) echo '{"message":"Too many merges are in progress for this repository. Please try again shortly.","status":429}'; echo 'gh: Too many merges are in progress for this repository. Please try again shortly. (HTTP 429)' >&2; exit 1 ;;
+        throttle) refuse 429 "Too many merges are in progress for this repository. Please try again shortly." ;;
+        throttle_error)
+            cat "$forge/in-progress-body"
+            cat "$forge/in-progress-stderr" >&2
+            exit 1 ;;
         in_progress_error)
             cat "$forge/in-progress-body"
             cat "$forge/in-progress-stderr" >&2

@@ -488,7 +488,12 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             )
         })?;
         self.merge.preflight_bubblewrap = requested.preflight_bubblewrap;
+        self.merge.merge_throttle = None;
         match requested.outcome {
+            ReviewedMergeOutcome::Throttled { diagnostic } => {
+                self.merge.merge_throttle = Some(format!("merge throttle refusal ({diagnostic})"));
+                Ok(DispatchFlow::WaitPoll(None))
+            }
             ReviewedMergeOutcome::InProgress { diagnostic } => {
                 self.poll_in_progress_merge(&status, &diagnostic)
             }
