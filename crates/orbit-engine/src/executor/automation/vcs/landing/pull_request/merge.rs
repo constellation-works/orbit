@@ -18,7 +18,7 @@ use crate::executor::automation::vcs::landing::record::{behind_base, complete, r
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::{draft_recovery, resolve_permitted_merge};
 use crate::executor::automation::vcs::pr_answers::answers::{
-    PullRequestStatus, ReviewedMergeOutcome, read_pr_status,
+    PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final,
 };
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
 use crate::executor::automation::vcs::unmet_criteria::{
@@ -407,7 +407,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         };
         let refusal = match ReviewedMergeOutcome::from_response(&response) {
             // Merged is what the provider reports, not what we asked for.
-            ReviewedMergeOutcome::Accepted { .. } => return Ok(Step::Continue),
+            ReviewedMergeOutcome::Accepted { .. } => {
+                self.merge_accepted = true;
+                return Ok(Step::Continue);
+            }
             ReviewedMergeOutcome::BaseModified { diagnostic: text } => text,
             ReviewedMergeOutcome::InProgress { diagnostic } => {
                 return self.observe_in_progress_merge(process_env, &diagnostic);
@@ -471,9 +474,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             // read of this pull request, even when the merge request itself
             // ran past the deadline. Later reads follow a wait within budget.
             let status = if reads == 1 {
-                read_pr_status(self.host, &self.workspace, &self.pr_number)?
+                read_pr_status_final(self.host, &self.workspace, &self.pr_number)?
             } else {
-                self.read_status()?
+                self.read_confirming_status()?
             };
             if let Some(done) = self.complete_explicit_merge(process_env, &status)? {
                 return Ok(done);

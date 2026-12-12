@@ -21,6 +21,15 @@ const REST_RATE_LIMIT: &str = "gh: API rate limit exceeded for user ID 270255973
 
 const NOT_FOUND: &str = "gh: Not Found (HTTP 404)";
 
+/// GitHub's executor fault on the rollup query, which the status read answers
+/// from the REST check endpoints.
+const EXECUTOR_FAULT: &str = "GraphQL: Something went wrong while executing your query. \
+                              Please include `ABCD:1234` when reporting this issue.";
+
+/// Core calls left before the delivery reserve: the host keeps this many for
+/// the mutation and the read that confirms it.
+const RESERVE: u64 = 100;
+
 fn now() -> u64 {
     u64::try_from(Utc::now().timestamp()).unwrap()
 }
@@ -365,6 +374,80 @@ fn a_possibly_sent_merge_is_reconciled_through_its_intent_and_never_sent_twice()
                         reconciled.extend(landed_steps());
                         assert_eq!(steps(&host), reconciled, "reconciled before the merge");
                     }
+                });
+            }
+        },
+    );
+}
+
+/// An accepted merge is confirmed even when Core sits at the delivery reserve
+/// and the merged status read must fetch its check rollup over REST, with or
+/// without a wait budget. The merge is sent once.
+#[test]
+fn an_accepted_merge_is_confirmed_at_the_delivery_reserve_through_the_rest_rollup() {
+    isolated(
+        "landing_transport::quota::an_accepted_merge_is_confirmed_at_the_delivery_reserve_through_the_rest_rollup",
+        |sandbox| {
+            for max_wait_seconds in [0, 120] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = faulty_landing(row, "prStatusRollup", EXECUTOR_FAULT, true);
+                    fs::write(fx.forge.join("merged-omit-rollup"), "").unwrap();
+                    let (now, reset) = (now(), now() + 300);
+                    quota_capacity(&fx, reset, RESERVE, 4000);
+                    let store = GithubQuotaStore::new(fx.forge.join("quota-reserve"));
+
+                    let (outcome, _) =
+                        guarded(&store, || land_with_wait(&host, max_wait_seconds, |_| {}));
+
+                    let landed =
+                        outcome.unwrap_or_else(|error| panic!("wait {max_wait_seconds}s: {error}"));
+                    assert_eq!(landed["phase"], "landed", "{landed}");
+                    assert_eq!(calls(&fx, MERGE_WRITE), 1, "merged once");
+                    assert_eq!(mutations(&fx), "merge\n");
+                    assert!(
+                        calls(&fx, "prStatusRollup") > 0 && calls(&fx, "commits/") > 0,
+                        "the confirmation took the REST rollup fallback"
+                    );
+                    assert_eq!(steps(&host), landed_steps());
+                    let account =
+                        github_quota::inherited_account_key(&orbit_common::Env::capture());
+                    let core = store
+                        .status(&GithubQuotaPolicy::default(), &account, now)
+                        .resources
+                        .into_iter()
+                        .find(|resource| resource.resource == github_quota::RESOURCE_CORE)
+                        .unwrap();
+                    assert_eq!(core.refused.delivery_mutation, 0, "{core:?}");
+                    assert!(core.calls.delivery_mutation >= 2, "{core:?}");
+                });
+            }
+        },
+    );
+}
+
+/// Only the confirmation of an accepted merge spends the reserve: an ordinary
+/// status read before any merge request still stops at it, holds the landing
+/// and sends nothing.
+#[test]
+fn an_ordinary_status_read_still_stops_at_the_delivery_reserve() {
+    isolated(
+        "landing_transport::quota::an_ordinary_status_read_still_stops_at_the_delivery_reserve",
+        |sandbox| {
+            for max_wait_seconds in [0, 120] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = faulty_landing(row, "prStatusRollup", EXECUTOR_FAULT, true);
+                    fs::write(fx.forge.join("omit-rollup"), "").unwrap();
+                    quota_capacity(&fx, now() + 300, RESERVE - 1, 4000);
+                    let store = GithubQuotaStore::new(fx.forge.join("quota-reserve"));
+
+                    let (outcome, _) =
+                        guarded(&store, || land_with_wait(&host, max_wait_seconds, |_| {}));
+
+                    let error = outcome.expect_err("an ordinary read stops at the reserve");
+                    assert!(error.to_string().contains("delivery reserve"), "{error}");
+                    assert_eq!(calls(&fx, MERGE_WRITE), 0, "wait {max_wait_seconds}s");
+                    assert!(mutations(&fx).is_empty());
+                    assert!(!fx.forge.join("merged").exists());
                 });
             }
         },

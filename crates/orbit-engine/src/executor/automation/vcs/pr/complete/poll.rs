@@ -43,7 +43,8 @@ use crate::executor::automation::vcs::pr::infrastructure::{
 };
 use crate::executor::automation::vcs::pr::workflow_failure;
 use crate::executor::automation::vcs::pr_answers::answers::{
-    PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final_before,
+    PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final,
+    read_pr_status_final_before,
 };
 use crate::executor::automation::vcs::pr_answers::{
     PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
@@ -307,11 +308,15 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         // Durable write-ahead provenance covers mutations inside it.
         self.mutated = self.merge.requested() || self.refresh.attempted();
         let scope = &self.scope;
-        if self.budget.max_wait_seconds == 0 {
+        if self.merge.merge_requested && self.budget.max_wait_seconds == 0 {
+            // A merge request was accepted: this read confirms it landed, the
+            // last read of the delivery, so it may spend the delivery reserve
+            // even with no wait budget.
+            read_pr_status_final(scope.host, scope.workspace(), scope.pr_number)
+        } else if self.budget.max_wait_seconds == 0 {
             read_pr_status(scope.host, scope.workspace(), scope.pr_number)
         } else if self.merge.merge_requested {
-            // A merge request was accepted: this read confirms it landed, the
-            // last read of the delivery, so it may spend the delivery reserve.
+            // As above, within the wait budget.
             read_pr_status_final_before(
                 scope.host,
                 scope.workspace(),
