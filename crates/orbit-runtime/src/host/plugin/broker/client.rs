@@ -77,8 +77,16 @@ impl ExchangeStream {
 
 impl Read for ExchangeStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if let Some(remaining) = self.remaining()? {
-            self.stream.set_read_timeout(Some(remaining))?;
+        if let Some(remaining) = self.remaining()?
+            && let Err(error) = self.stream.set_read_timeout(Some(remaining))
+        {
+            if !cfg!(target_os = "macos") || error.raw_os_error() != Some(libc::EINVAL) {
+                return Err(error);
+            }
+            // Darwin rejects SO_RCVTIMEO after the peer closes, even with
+            // a reply still queued. Drain only immediately available bytes
+            // so a stale socket timeout cannot extend the shared deadline.
+            self.stream.set_nonblocking(true)?;
         }
         let result = self.stream.read(buf);
         self.bounded(result)
