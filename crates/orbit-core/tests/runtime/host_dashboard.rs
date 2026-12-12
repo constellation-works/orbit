@@ -189,14 +189,15 @@ fn admit_dashboard_edit_denies_without_an_audit_root_and_writes_no_row() {
     let temp = tempfile::tempdir().expect("tempdir");
     let global_root = temp.path();
     let fallback_home = tempfile::tempdir().expect("fallback home");
-    // Isolate HOME so a fallback root derived from env/HOME lands here,
-    // where the assertions below can observe it.
+    let fallback_orbit_root = tempfile::tempdir().expect("fallback Orbit root");
+    // Model fallback roots without changing the shared runtime test process.
     let fallback_home_str = fallback_home.path().to_string_lossy().into_owned();
-    let _home = orbit_common::test_env::scoped([
-        ("HOME", Some(fallback_home_str.as_str())),
-        ("USERPROFILE", Some(fallback_home_str.as_str())),
+    let fallback_orbit_root_str = fallback_orbit_root.path().to_string_lossy().into_owned();
+    let env = Env::from_vars([
+        ("HOME", fallback_home_str.as_str()),
+        ("USERPROFILE", fallback_home_str.as_str()),
+        ("ORBIT_ROOT", fallback_orbit_root_str.as_str()),
     ]);
-    let env = Env::capture();
 
     let err = admit_dashboard_edit(
         None,
@@ -209,18 +210,20 @@ fn admit_dashboard_edit_denies_without_an_audit_root_and_writes_no_row() {
     .expect_err("non-operator session must be denied");
     assert!(matches!(err, OrbitError::AuthorizationDenied(_)), "{err:?}");
     assert!(host_edit_audits(global_root, &env).is_empty());
-    // The unused temp root was never passed in, so also check the
-    // env/HOME-derived fallback: a denial with no root must not write there.
-    assert!(host_edit_audits(fallback_home.path(), &env).is_empty());
-    assert!(
-        !fallback_home.path().join("orbit.db").exists()
-            && !fallback_home
-                .path()
-                .join(".orbit")
-                .join("orbit.db")
-                .exists(),
-        "denial with no root must not write a fallback audit row"
-    );
+    // Neither a HOME-derived root nor ORBIT_ROOT was passed in, so denial
+    // must not write an audit row to either environment-derived location.
+    for fallback_root in [
+        fallback_home.path().to_path_buf(),
+        fallback_home.path().join(".orbit"),
+        fallback_orbit_root.path().to_path_buf(),
+    ] {
+        assert!(host_edit_audits(&fallback_root, &env).is_empty());
+        assert!(
+            !fallback_root.join("orbit.db").exists(),
+            "denial with no root must not write a fallback audit database at {}",
+            fallback_root.display()
+        );
+    }
 
     admit_dashboard_edit(
         None,
