@@ -1,0 +1,688 @@
+// Orbit dashboard Work › Attention — item detail, direct operator presses,
+// live decision/`act_open` cards, and cross-host endpoint routing.
+// Pure vanilla JS, split into ES modules with no build step.
+
+import {
+  bindRunLink,
+  captureWorkspaceVisit,
+  copyWithFeedback,
+  el,
+  fetchJson,
+  findRegisteredHost,
+  formatAge,
+  formatDateTime,
+  getHost,
+  getServingHost,
+  hostWriteRefusal,
+  isCurrentHostToken,
+  postJson,
+  pushScopedHash,
+  statusPill,
+} from './common.js';
+import { confirmActPress } from './act-press.js';
+import {
+  actAnswerLabel,
+  actOutcomeNotice,
+  buildActAccount,
+  buildActRows,
+  requestHasActs,
+} from './decision-act.js';
+
+export const SEVERITY_TONE = {
+  critical: "danger",
+  high: "danger",
+  medium: "warning",
+  low: "muted",
+};
+
+// Active next-step presses keyed by `<item.id>:<also ?? "primary">`.
+const activePresses = new Set();
+// Last press outcome per key: `{ state: "applied" | "refused", text }`.
+const pressOutcomes = new Map();
+// Live decision card loads keyed by `<item.id>:<decision_id>`.
+const decisionLoads = new Map();
+// In-flight decision answer presses keyed by `<item.id>:<decision_id>`.
+const decisionAnswering = new Set();
+// Last decision answer outcome or refusal keyed by `<item.id>:<decision_id>`.
+const decisionOutcomes = new Map();
+
+export function resetAttentionActionState() {
+  activePresses.clear();
+  pressOutcomes.clear();
+  decisionLoads.clear();
+  decisionAnswering.clear();
+  decisionOutcomes.clear();
+}
+
+export function clearDecisionCardCache() {
+  decisionLoads.clear();
+}
+
+export function formatAgeSeconds(seconds) {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return "";
+  if (seconds < 60) return "<1m";
+  const mins = Math.floor(seconds / 60);
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 48) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
+export function itemAgeText(item) {
+  if (typeof item.age_seconds === "number" && Number.isFinite(item.age_seconds)) {
+    return formatAgeSeconds(item.age_seconds);
+  }
+  if (item.since) return formatAge(item.since);
+  return "";
+}
+
+export function primaryRef(item) {
+  const refs = item?.refs && typeof item.refs === "object" ? item.refs : {};
+  const keys = item?.kind === "act_open"
+    ? ["decision_id", "task_id", "notice_id", "friction_id", "run_id", "claim_id", "routine", "seat"]
+    : ["task_id", "decision_id", "notice_id", "friction_id", "run_id", "claim_id", "routine", "seat"];
+  for (const key of keys) {
+    const val = refs[key];
+    if (typeof val === "string" && val.trim()) return { key, value: val.trim() };
+  }
+  return null;
+}
+
+export function isWriteNext(next) {
+  return Boolean(next && next.writes === true && typeof next.tool === "string" && next.tool.trim());
+}
+
+export function severityPill(severity) {
+  const tone = SEVERITY_TONE[severity] || "muted";
+  const pill = el("span", { class: "pill attention-severity", text: severity || "unknown" });
+  pill.setAttribute("data-tone", tone);
+  return pill;
+}
+
+/// Resolve the API base path for an action on `item`, targeting the host that
+/// owns the item without ever chaining two `/api/on/` hops.
+function resolveItemTarget(item) {
+  const hostId = item?.host?.machine_id || "";
+  const hostName = item?.host?.name || "";
+  const wsId = item?.workspace?.id || "";
+  const selectedHost = getHost();
+  const serving = getServingHost();
+
+  const matchesServing = !hostId
+    || (serving && (hostId === serving.machine_id || (hostName && hostName.toLowerCase() === serving.name.toLowerCase())));
+
+  if (!selectedHost && matchesServing) {
+    return { prefix: "", wsId, refusal: "" };
+  }
+  if (selectedHost && (isCurrentHostToken(hostId) || isCurrentHostToken(hostName))) {
+    return {
+      prefix: `/api/on/${encodeURIComponent(selectedHost)}`,
+      wsId,
+      refusal: hostWriteRefusal(),
+    };
+  }
+  const registered = findRegisteredHost(hostId) || findRegisteredHost(hostName);
+  if (registered) {
+    if (registered.local) return { prefix: "", wsId, refusal: "" };
+    return {
+      prefix: `/api/on-id/${encodeURIComponent(registered.machine_id)}`,
+      wsId,
+      refusal: "",
+    };
+  }
+  if (!selectedHost) return { prefix: "", wsId, refusal: "" };
+  return {
+    prefix: null,
+    wsId,
+    refusal: `Host ${hostName || hostId} is not registered on the serving host`,
+  };
+}
+
+function itemEndpoint(item, route, extraParams = {}) {
+  const target = resolveItemTarget(item);
+  if (target.prefix === null) return { url: null, refusal: target.refusal };
+  const params = new URLSearchParams();
+  if (target.wsId) params.set("workspace", target.wsId);
+  for (const [k, v] of Object.entries(extraParams)) {
+    if (v != null && v !== "") params.set(k, String(v));
+  }
+  const qs = params.toString();
+  const path = `${target.prefix}${target.prefix ? route.replace(/^\/api/, "") : route}`;
+  return { url: qs ? `${path}?${qs}` : path, refusal: target.refusal };
+}
+
+function linkHostFor(item) {
+  const hostId = item?.host?.machine_id || "";
+  const hostName = item?.host?.name || "";
+  const registered = findRegisteredHost(hostId) || findRegisteredHost(hostName);
+  if (registered) return registered.local ? null : registered.name;
+  const serving = getServingHost();
+  if (serving && (hostId === serving.machine_id || (hostName && hostName.toLowerCase() === serving.name.toLowerCase()))) {
+    return null;
+  }
+  return getHost();
+}
+
+function bindScopedNavLink(link, hash, item) {
+  const host = linkHostFor(item);
+  const workspace = item?.workspace?.id || null;
+  const params = new URLSearchParams();
+  if (host) params.set("host", host);
+  if (workspace) params.set("workspace", workspace);
+  const qs = params.toString();
+  link.href = `${qs ? `?${qs}` : ""}${hash}`;
+  link.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    pushScopedHash(hash, { host, workspace });
+  });
+  return link;
+}
+
+function pressKey(item, alsoIndex) {
+  return `${item.id}:${alsoIndex == null ? "primary" : alsoIndex}`;
+}
+
+function decisionKey(item, decisionId) {
+  return `${item.id}:${decisionId}`;
+}
+
+function refusalText(error) {
+  const message = error && error.message ? error.message : String(error);
+  return error && error.code ? `Refused (${error.code}): ${message}` : `Refused: ${message}`;
+}
+
+/// Read the §3.1 card for `item`'s next step (or `also` alternative), open the
+/// shared confirmation dialog (`confirmActPress`), and on Run make the call
+/// once as the operator.
+async function pressNext(item, alsoIndex, hooks) {
+  const key = pressKey(item, alsoIndex);
+  if (activePresses.has(key)) return;
+  const cardEndpoint = itemEndpoint(
+    item,
+    `/api/attention/items/${encodeURIComponent(item.id)}/next`,
+    { kind: item.kind, also: alsoIndex },
+  );
+  if (!cardEndpoint.url || cardEndpoint.refusal) return;
+  const runEndpoint = itemEndpoint(
+    item,
+    `/api/attention/items/${encodeURIComponent(item.id)}/next/run`,
+  );
+  const visit = captureWorkspaceVisit();
+  activePresses.add(key);
+  pressOutcomes.delete(key);
+  hooks.redrawDetail();
+  const settle = (outcome) => {
+    activePresses.delete(key);
+    if (outcome) pressOutcomes.set(key, outcome);
+    hooks.keepSelected(item.id);
+    hooks.redrawDetail();
+  };
+  let shown;
+  try {
+    shown = await fetchJson(cardEndpoint.url);
+  } catch (error) {
+    if (visit.isCurrent()) settle({ state: "refused", text: refusalText(error) });
+    return;
+  }
+  if (!visit.isCurrent()) return;
+  const ref = primaryRef(item);
+  const title = ref ? `Run ${item.kind} action for ${ref.value}?` : `Run ${item.kind} action?`;
+  const confirmed = await confirmActPress({ title, shown });
+  if (!visit.isCurrent()) return;
+  if (!confirmed) {
+    settle(null);
+    return;
+  }
+  let result;
+  try {
+    result = await postJson(runEndpoint.url, {
+      kind: item.kind,
+      also: alsoIndex,
+      tool: shown.tool,
+      input: shown.input,
+      values: confirmed.values,
+    });
+  } catch (error) {
+    if (visit.isCurrent()) settle({ state: "refused", text: refusalText(error) });
+    return;
+  }
+  if (!visit.isCurrent()) return;
+  const tool = (result && result.tool) || shown.tool;
+  settle({ state: "applied", text: `Applied: ${shown.command || tool}` });
+  hooks.refresh();
+}
+
+/// Load a live decision or act request card for an item carrying `refs.decision_id`.
+function ensureDecisionLoad(item, decisionId, hooks) {
+  const key = decisionKey(item, decisionId);
+  const existing = decisionLoads.get(key);
+  if (existing) return existing;
+  const endpoint = itemEndpoint(
+    item,
+    `/api/decisions/${encodeURIComponent(decisionId)}`,
+    { task_id: item.refs?.task_id || "" },
+  );
+  if (!endpoint.url) {
+    const failed = { state: "error", message: endpoint.refusal || "Host unreachable" };
+    decisionLoads.set(key, failed);
+    return failed;
+  }
+  const visit = captureWorkspaceVisit();
+  const entry = { state: "loading" };
+  decisionLoads.set(key, entry);
+  fetchJson(endpoint.url)
+    .then((request) => {
+      if (!request || request.id !== decisionId) {
+        throw new Error("The decision read answered for another request.");
+      }
+      return { state: "loaded", request };
+    })
+    .catch((error) => ({ state: "error", message: error?.message || String(error) }))
+    .then((result) => {
+      if (!visit.isCurrent() || decisionLoads.get(key) !== entry) return;
+      decisionLoads.set(key, result);
+      hooks.redrawDetail();
+    });
+  return entry;
+}
+
+async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
+  const key = decisionKey(item, request.id);
+  if (decisionAnswering.has(key)) return;
+  const endpoint = itemEndpoint(
+    item,
+    `/api/decisions/${encodeURIComponent(request.id)}/answer`,
+  );
+  if (!endpoint.url || endpoint.refusal) return;
+  const visit = captureWorkspaceVisit();
+  decisionAnswering.add(key);
+  decisionOutcomes.delete(key);
+  hooks.redrawDetail();
+  try {
+    const body = { answer: answerId };
+    if (noteText) body.note = noteText;
+    const response = await postJson(endpoint.url, body);
+    if (!visit.isCurrent()) return;
+    const answered = response?.request || null;
+    decisionAnswering.delete(key);
+    decisionLoads.set(key, answered ? { state: "loaded", request: answered } : { state: "answered" });
+    decisionOutcomes.set(key, {
+      state: "applied",
+      request: answered,
+      text: (answered && actOutcomeNotice(answered)) || `Answered ${request.id} with option ${answerId}`,
+    });
+    hooks.redrawDetail();
+    hooks.refresh();
+  } catch (error) {
+    if (!visit.isCurrent()) return;
+    decisionAnswering.delete(key);
+    decisionOutcomes.set(key, { state: "refused", text: refusalText(error) });
+    hooks.redrawDetail();
+  }
+}
+
+function decisionOutcomeNode(key, outcome, hooks) {
+  const dismiss = el("button", { class: "doctor-copy", type: "button", text: "dismiss", "aria-description": "Hide this outcome" });
+  dismiss.addEventListener("click", () => {
+    decisionOutcomes.delete(key);
+    hooks.redrawDetail();
+  });
+  const children = [
+    el("div", { class: `doctor-outcome ${outcome.state}` }, [
+      el("span", { class: "doctor-outcome-text", text: outcome.text }),
+      dismiss,
+    ]),
+  ];
+  const rows = outcome.request ? buildActRows(outcome.request) : null;
+  if (rows) children.push(rows);
+  const wrap = el("div", { class: "attention-decision-outcome" }, children);
+  wrap.setAttribute("role", outcome.state === "refused" ? "alert" : "status");
+  return wrap;
+}
+
+function decisionCardSection(item, decisionId, hooks) {
+  const key = decisionKey(item, decisionId);
+  const loadState = ensureDecisionLoad(item, decisionId, hooks);
+  const outcome = decisionOutcomes.get(key);
+  const section = el("section", { class: "attention-decision", "aria-label": item.kind === "act_open" ? "Act request" : "Decision request" });
+
+  if (outcome) {
+    section.appendChild(decisionOutcomeNode(key, outcome, hooks));
+  }
+
+  if (loadState.state === "loading") {
+    section.appendChild(el("div", { class: "decision-pending", role: "status", text: "Loading decision card…" }));
+    return section;
+  }
+  if (loadState.state === "error") {
+    const retry = el("button", { class: "action", type: "button", text: "Retry" });
+    retry.addEventListener("click", () => {
+      decisionLoads.delete(key);
+      ensureDecisionLoad(item, decisionId, hooks);
+      hooks.redrawDetail();
+    });
+    section.appendChild(el("div", { class: "decision-pending" }, [
+      el("p", { class: "action-error", role: "alert", text: `Decision card unavailable: ${loadState.message}` }),
+      retry,
+    ]));
+    return section;
+  }
+
+  const request = loadState.request;
+  if (!request) return section;
+
+  if (request.state !== "open") {
+    section.appendChild(el("div", { class: "decision-pending", role: "status", text: `This decision is ${request.state}.` }));
+    const rows = buildActRows(request);
+    if (rows && !outcome?.request) section.appendChild(rows);
+    return section;
+  }
+
+  const card = el("div", { class: "decision-fields" });
+  const hasActs = requestHasActs(request);
+  if (!hasActs && request.summary) {
+    card.appendChild(el("p", { class: "decision-summary", text: request.summary }));
+  }
+  if (request.human_action) {
+    card.appendChild(el("p", { class: "decision-human-action" }, [
+      el("strong", { text: "Do this: " }),
+      el("span", { text: request.human_action }),
+    ]));
+  }
+  if (request.derived_answers?.state === "unavailable") {
+    card.appendChild(el("p", {
+      class: "action-error",
+      role: "alert",
+      text: `Some answers could not be checked: ${request.derived_answers.reason || "evidence unavailable"}`,
+    }));
+  }
+  if (hasActs) {
+    card.appendChild(buildActAccount(request));
+  }
+
+  const rawAnswers = Array.isArray(request.answers) ? request.answers : [];
+  const options = rawAnswers.map((answer) => ({
+    id: answer.id,
+    label: answer.label,
+    consequence: answer.consequence,
+    recommended: request.recommended === answer.id,
+  }));
+  if (!hasActs) {
+    options.sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)));
+  }
+
+  if (!options.length) {
+    if (!request.human_action) {
+      card.appendChild(el("div", { class: "decision-pending", role: "status", text: "Answer options are unavailable for this request." }));
+    }
+    section.appendChild(card);
+    return section;
+  }
+
+  const target = resolveItemTarget(item);
+  const disabled = Boolean(target.refusal) || target.prefix === null || decisionAnswering.has(key);
+  const note = el("input", {
+    class: "decision-note",
+    type: "text",
+    "aria-label": "Note recorded with the answer",
+  });
+  note.placeholder = "note / evidence (optional)";
+  card.appendChild(note);
+
+  const list = el("div", { class: hasActs ? "decision-answers decision-act-answers" : "decision-answers" });
+  if (hasActs) {
+    for (const answer of options) {
+      const btn = el("button", {
+        class: "action decision-answer",
+        type: "button",
+        text: decisionAnswering.has(key) ? "Applying…" : actAnswerLabel(request, answer),
+        "aria-description": target.refusal
+          ? `Disabled — ${target.refusal}`
+          : `Answer ${request.id} with option ${answer.id}; Orbit makes the option's calls at once`,
+      });
+      btn.disabled = disabled;
+      btn.addEventListener("click", () => {
+        void submitDecisionAnswer(item, request, String(answer.id), note.value.trim(), hooks);
+      });
+      list.appendChild(btn);
+    }
+  } else {
+    for (const answer of options) {
+      const answerId = String(answer.id);
+      const option = el("div", { class: answer.recommended ? "decision-option recommended" : "decision-option" });
+      const btn = el("button", {
+        class: answer.recommended ? "action decision-answer primary" : "action decision-answer",
+        type: "button",
+        text: answer.label || answerId,
+        "aria-description": target.refusal
+          ? `Disabled — ${target.refusal}`
+          : `Answer ${request.id} with option ${answerId}`,
+      });
+      btn.disabled = disabled;
+      btn.addEventListener("click", () => {
+        const label = answer.label || answerId;
+        if (typeof window.confirm === "function"
+          && !window.confirm(`Answer this decision with “${label}”?${answer.consequence ? `\n\n${answer.consequence}` : ""}`)) {
+          return;
+        }
+        void submitDecisionAnswer(item, request, answerId, note.value.trim(), hooks);
+      });
+      option.appendChild(btn);
+      if (answer.recommended) option.appendChild(el("span", { class: "decision-recommended", text: "Recommended" }));
+      if (answer.consequence) option.appendChild(el("span", { class: "decision-consequence", text: answer.consequence }));
+      list.appendChild(option);
+    }
+  }
+  card.appendChild(list);
+  section.appendChild(card);
+  return section;
+}
+
+function outcomeNode(key, outcome, hooks) {
+  const dismiss = el("button", { class: "doctor-copy", type: "button", text: "dismiss", "aria-description": "Hide this outcome" });
+  dismiss.addEventListener("click", () => {
+    pressOutcomes.delete(key);
+    hooks.redrawDetail();
+  });
+  const node = el("div", { class: `doctor-outcome ${outcome.state}` }, [
+    el("span", { class: "doctor-outcome-text", text: outcome.text }),
+    dismiss,
+  ]);
+  node.setAttribute("role", outcome.state === "refused" ? "alert" : "status");
+  return node;
+}
+
+function nextActionBlock(item, next, alsoIndex, hooks) {
+  const key = pressKey(item, alsoIndex);
+  const write = isWriteNext(next);
+  const target = resolveItemTarget(item);
+  const busy = activePresses.has(key);
+  const controls = [];
+
+  if (next.command) {
+    controls.push(el("code", { text: next.command }));
+  }
+  if (write) {
+    const disabled = busy || Boolean(target.refusal) || target.prefix === null;
+    const run = el("button", {
+      class: alsoIndex == null ? "action ship attention-run" : "doctor-run",
+      type: "button",
+      text: busy ? "Running…" : "Run",
+      "aria-description": target.refusal
+        ? `Run — ${target.refusal}`
+        : `Show the ${next.tool} call this step makes, then make it as the operator`,
+    });
+    run.disabled = disabled;
+    run.addEventListener("click", () => { void pressNext(item, alsoIndex, hooks); });
+    controls.push(run);
+  } else if (next.command) {
+    const copy = el("button", {
+      class: "doctor-copy",
+      type: "button",
+      text: "copy",
+      "aria-label": `Copy command ${next.command}`,
+      "aria-description": `Copy: ${next.command}`,
+    });
+    copy.setAttribute("aria-live", "polite");
+    copy.addEventListener("click", () => copyWithFeedback(copy, next.command));
+    controls.push(copy);
+  }
+
+  const children = [];
+  if (next.summary) {
+    children.push(el("div", { class: "attention-next-summary", text: next.summary }));
+  }
+  if (controls.length) {
+    children.push(el("div", { class: "attention-command-row" }, controls));
+  }
+  if (pressOutcomes.has(key)) {
+    children.push(outcomeNode(key, pressOutcomes.get(key), hooks));
+  }
+  return el("div", { class: alsoIndex == null ? "attention-next-primary" : "attention-next-also-item" }, children);
+}
+
+function subjectLinks(item) {
+  const refs = item?.refs && typeof item.refs === "object" ? item.refs : {};
+  const links = [];
+  const host = linkHostFor(item);
+  const workspace = item?.workspace?.id || null;
+
+  if (typeof refs.task_id === "string" && refs.task_id.trim()) {
+    const id = refs.task_id.trim();
+    const a = el("a", { class: "attention-link mono", text: id });
+    bindScopedNavLink(a, `#tasks/${encodeURIComponent(id)}`, item);
+    links.push(a);
+  }
+  if (typeof refs.run_id === "string" && refs.run_id.trim()) {
+    const id = refs.run_id.trim();
+    const a = el("a", { class: "attention-link mono", text: id });
+    bindRunLink(a, id, { host, workspace });
+    links.push(a);
+  }
+  if (typeof refs.decision_id === "string" && refs.decision_id.trim()) {
+    const id = refs.decision_id.trim();
+    if (typeof refs.task_id === "string" && refs.task_id.trim()) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindScopedNavLink(a, `#tasks/${encodeURIComponent(refs.task_id.trim())}`, item);
+      links.push(a);
+    } else {
+      links.push(el("span", { class: "mono attention-ref-plain", text: id }));
+    }
+  }
+  if (typeof refs.notice_id === "string" && refs.notice_id.trim()) {
+    const id = refs.notice_id.trim();
+    const a = el("a", { class: "attention-link mono", text: id });
+    bindScopedNavLink(a, "#tasks?dock=notices", item);
+    links.push(a);
+  }
+  if (typeof refs.friction_id === "string" && refs.friction_id.trim()) {
+    const id = refs.friction_id.trim();
+    const a = el("a", { class: "attention-link mono", text: id });
+    bindScopedNavLink(a, `#knowledge/frictions/${encodeURIComponent(id)}`, item);
+    links.push(a);
+  }
+  if (typeof refs.routine === "string" && refs.routine.trim()) {
+    const a = el("a", { class: "attention-link mono", text: refs.routine.trim() });
+    bindScopedNavLink(a, "#operations/routines", item);
+    links.push(a);
+  }
+  if (typeof refs.seat === "string" && refs.seat.trim()) {
+    const a = el("a", { class: "attention-link mono", text: refs.seat.trim() });
+    bindScopedNavLink(a, "#tasks/residents", item);
+    links.push(a);
+  }
+  if (item.kind === "host_unhealthy" && item.detail?.cause === "doctor" && workspace) {
+    const a = el("a", { class: "attention-link", text: "Open Doctor" });
+    bindScopedNavLink(a, "#diagnostics/doctor", item);
+    links.push(a);
+  }
+  return links;
+}
+
+function factRow(label, value, { mono = false } = {}) {
+  const dd = el("dd", { class: mono ? "attention-fact-value mono" : "attention-fact-value" });
+  if (value instanceof Node) dd.appendChild(value);
+  else dd.textContent = value;
+  return el("div", { class: "attention-fact" }, [
+    el("dt", { class: "attention-fact-label", text: label }),
+    dd,
+  ]);
+}
+
+export function buildAttentionDetail(item, hooks) {
+  const age = itemAgeText(item);
+  const wsLabel = item.workspace?.name && item.workspace?.id && item.workspace.name !== item.workspace.id
+    ? `${item.workspace.name} (${item.workspace.id})`
+    : item.workspace?.name || item.workspace?.id || "Host-level";
+  const hostLabel = item.host?.name || item.host?.machine_id || "-";
+  const links = subjectLinks(item);
+  const hasDecision = Boolean(item.refs?.decision_id && typeof item.refs.decision_id === "string");
+
+  const head = el("div", { class: "attention-detail-head" }, [
+    severityPill(item.severity),
+    el("h3", { class: "attention-detail-kind mono", text: item.kind || "-" }),
+    age
+      ? el("span", {
+        class: "attention-detail-age mono",
+        text: `age ${age}`,
+        title: item.since ? `Since ${formatDateTime(item.since, { seconds: true })}` : "",
+      })
+      : null,
+  ]);
+
+  const facts = [
+    factRow("Host", hostLabel, { mono: true }),
+    factRow("Workspace", wsLabel),
+  ];
+  if (item.task) {
+    const taskNode = el("span", { class: "attention-task-summary" }, [
+      statusPill(item.task.status),
+      el("span", { text: item.task.title || "" }),
+    ]);
+    facts.push(factRow("Task", taskNode));
+  }
+  if (links.length) {
+    const linkList = el("span", { class: "attention-links" });
+    links.forEach((node, index) => {
+      if (index > 0) linkList.append(document.createTextNode(", "));
+      linkList.append(node);
+    });
+    facts.push(factRow("Open", linkList));
+  }
+  if (item.expires_at) {
+    facts.push(factRow("Expires", formatDateTime(item.expires_at), { mono: true }));
+  }
+
+  const children = [
+    head,
+    el("dl", { class: "attention-facts" }, facts),
+    el("p", { class: "attention-reason", text: item.reason || "" }),
+  ];
+
+  if (hasDecision) {
+    children.push(decisionCardSection(item, item.refs.decision_id, hooks));
+  }
+
+  if (item.next) {
+    const also = Array.isArray(item.next.also) ? item.next.also : [];
+    // When the live decision/act card is already shown above, keep the CLI
+    // command quiet and omit redundant `decision answer` CLI duplicates.
+    const visibleAlso = hasDecision
+      ? also
+        .map((entry, index) => ({ entry, index }))
+        .filter(({ entry }) => !String(entry?.command || "").includes(" decision answer "))
+      : also.map((entry, index) => ({ entry, index }));
+    const nextSection = el("div", { class: "attention-next" }, [
+      el("span", { class: "attention-next-label", text: "Next step" }),
+      el("div", { class: "attention-next-body" }, [
+        nextActionBlock(item, item.next, null, hooks),
+        ...visibleAlso.map(({ entry, index }) => nextActionBlock(item, entry, index, hooks)),
+      ]),
+    ]);
+    children.push(nextSection);
+  }
+
+  return children;
+}

@@ -21,6 +21,7 @@
 
 mod drain_keeper_source;
 mod host;
+mod next_run;
 mod notice_source;
 mod provider_source;
 pub(super) mod query;
@@ -33,11 +34,14 @@ mod wait;
 mod wait_grant;
 
 use orbit_common::governance::attention::AttentionVerb;
+use orbit_common::governance::authorization::DASHBOARD_ATTENTION_NEXT_RUN;
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 use super::exec::{self, App, Operation};
 use super::tool_call;
 use crate::Core;
+use crate::app::DashboardOrigin;
 use crate::app::resident;
 use query::{
     ATTENTION_AGE_BUMP_HOURS, ATTENTION_CI_CACHE_SECONDS, ATTENTION_RUN_STUCK_AFTER_MINUTES,
@@ -66,6 +70,35 @@ pub enum Command {
         /// The gap between polls.
         interval: Option<String>,
     },
+    /// The §3.1 card a dashboard press shows for one attention item's
+    /// write `next` (or `also` entry), derived fresh for its workspace and
+    /// kind.
+    NextCard {
+        /// The attention item id (`att_<kind>_<digest>`).
+        item_id: String,
+        /// The item's kind, bounding the fresh derivation.
+        kind: String,
+        /// Optional index into `item.next.also`; `None` selects `item.next`.
+        also: Option<usize>,
+    },
+    /// Run one attention item's write `next` (or `also` entry) once as the
+    /// operator, when the fresh read still names the call its card showed.
+    RunNext {
+        /// The attention item id (`att_<kind>_<digest>`).
+        item_id: String,
+        /// The item's kind, bounding the fresh derivation.
+        kind: String,
+        /// Optional index into `item.next.also`; `None` selects `item.next`.
+        also: Option<usize>,
+        /// The tool the card showed.
+        tool: String,
+        /// The input the card showed.
+        input: Value,
+        /// The inputs the step `needs`, typed at the press.
+        values: BTreeMap<String, String>,
+        /// The dashboard session that pressed it, for the audit row.
+        origin: DashboardOrigin,
+    },
 }
 
 /// What a command produced.
@@ -74,6 +107,9 @@ pub enum Outcome {
     Envelope(Value),
     /// How the wait ended, with the last envelope it read.
     Waited(AttentionWaitOutcome),
+    /// An attention next-step §3.1 card, or the call a press made and the
+    /// tool's answer.
+    NextPress(Value),
 }
 
 struct AttentionApp;
@@ -96,6 +132,21 @@ impl App for AttentionApp {
                 Operation::of(AttentionVerb::Query, &Value::Object(fields.clone()))
                     .without_tool_row()
             }
+            Command::NextCard { .. } => Operation::dashboard_read("attention", "next-card"),
+            Command::RunNext {
+                item_id,
+                kind,
+                tool,
+                origin,
+                ..
+            } => Operation::dashboard_read("attention", "next-run")
+                .requires(&DASHBOARD_ATTENTION_NEXT_RUN)
+                .dashboard_row(
+                    &DASHBOARD_ATTENTION_NEXT_RUN,
+                    item_id.clone(),
+                    serde_json::json!({ "kind": kind, "tool": tool }),
+                    origin.clone(),
+                ),
         }
     }
 
@@ -140,8 +191,38 @@ impl App for AttentionApp {
                     interval.as_deref(),
                 )?)
             }
+            Command::NextCard {
+                item_id,
+                kind,
+                also,
+            } => Outcome::NextPress(next_run::next_card(core, &item_id, &kind, also)?),
+            Command::RunNext {
+                item_id,
+                kind,
+                also,
+                tool,
+                input,
+                values,
+                origin: _,
+            } => Outcome::NextPress(next_run::run_next(
+                core,
+                next_run::AttentionNextPress {
+                    item_id: &item_id,
+                    kind: &kind,
+                    also,
+                    tool: &tool,
+                    input: &input,
+                    values,
+                },
+            )?),
         })
     }
+}
+
+/// Annotate every item's `next` and `also` entries in an attention envelope
+/// with `writes: true | false` according to `core`'s tool registry.
+pub fn annotate_next_writes(core: &Core, envelope: &mut Value) {
+    next_run::annotate_envelope_writes(core.runtime().host(), envelope);
 }
 
 /// Run one attention command: authorize it, audit it and return its outcome.

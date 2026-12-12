@@ -24,7 +24,9 @@ Contents:
 on a `delivery_*` refusal, else a current `completion.hold` rule, else a current unmet-criteria hold. Each yields
 an item even without a settled review certificate.
 
-A live delivery run (`pending`, `running` or `retrying`) produces none of these, and a `review` task with none
+A live newest delivery run (`pending`, `running` or `retrying`) suppresses the `delivery_hold` and
+`completion_hold` checks (`current_review_hold` returns no hold), but it does not suppress a current
+unmet-criteria hold, which is checked separately and can still yield an item. A `review` task with none
 of these holds and no settled certificate awaiting approval or a budget reset still produces no `review_waiting` item.
 
 `detail.waiting_on` is `delivery_hold`, `completion_hold` or `unmet_criteria_held`.
@@ -33,7 +35,14 @@ A delivery hold names the refusal code (`detail.code`), the pull request (`detai
 
 A completion hold names the rule (`detail.rule`), the field, the configured value and what matched (`detail.field`, `detail.pattern`, `detail.matched`); `next` is to merge the pull request and approve the task. A delivery hold is reported ahead of a completion hold, and either is reported ahead of an unmet-criteria hold, on the same task.
 
-An unmet-criteria hold names the reporting run (`detail.run_id`) with the `partial_only`, `landed` and `excluded` flags and the held criteria (`detail.criteria`); `next` is to inspect the hold and approve the task, or accept the partial shortfall when only partly met criteria remain on a landed task.
+An unmet-criteria hold with a readable report names the reporting run (`detail.run_id`) with the `partial_only`,
+`landed` and `excluded` flags and the held criteria (`detail.criteria`); `next` is to inspect the hold and approve
+the task, or accept the partial shortfall only when `partial_only` holds, the task has landed, and it is not
+excluded (`partial_only && landed && !excluded`; an excluded task keeps the inspect-and-approve prompt).
+
+When the unmet-criteria report is unreadable, the item still reports `detail.waiting_on` `unmet_criteria_held`
+with `partial_only`, `landed` and `excluded` all false, omits `detail.run_id` and `detail.criteria`, and `next`
+is to inspect the task (`orbit.task.show`).
 
 A completion hold and an unmet-criteria hold are low severity; a delivery hold is medium. Reading attention does not resume a run, merge a pull request or approve a task. The settled-certificate cases are unchanged: `waiting_on` `approval` (approve the review) or `review_budget` (reset the budget).
 

@@ -4,6 +4,7 @@
 //! `--json` paths so the wire format stays in lockstep with the CLI.
 
 mod agents;
+mod attention;
 mod audit;
 mod auto_tasks;
 mod automation;

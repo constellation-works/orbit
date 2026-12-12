@@ -177,7 +177,7 @@ The **task pilot** is the agent run that assesses new tasks before work starts. 
 
 ### Operator-only (`host_operational`) and finding holds
 
-The latest applied task-pilot disposition `host_operational` identifies work needing an operator-side action no managed lane can perform. Human approval to backlog does not clear it: local drain and ship selection report `host_operational_handoff`, workflow admission refuses it, and owner pull admission defers it.
+The latest applied task-pilot disposition `host_operational` identifies work needing an operator-side action no managed lane can perform. A `sandboxed_git_metadata` finding in `utility_warnings` also creates a `host_operational_handoff`, even when the disposition is `selectors`. That warning keeps the hold across plan or `context_files` edits while it remains unresolved. Human approval to backlog does not clear either hold: local drain and ship selection report `host_operational_handoff`, workflow admission refuses it, and owner pull admission defers it.
 
 The pilot's audit and `host_operational_held` history event retain the disposition and evidence, and admission backfills older receipts once. The hold is scoped to the assessed material: status, priority and unrelated comments do not clear it.
 

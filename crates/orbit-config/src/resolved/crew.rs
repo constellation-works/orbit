@@ -145,6 +145,17 @@ pub fn disabled_crew_message(crew: &str) -> String {
     )
 }
 
+/// Whether `message` is a disabled-crew refusal, including the dispatch
+/// prefix (`task.crew selects `, `workflow.default_crew selects `) that
+/// [`disabled_crew_message`] does not itself include.
+///
+/// Callers use this to tell a crew switched off with `enabled = false`
+/// from a provider usage limit. The match is the subject both messages
+/// share, not the remediation that follows it.
+pub fn is_disabled_crew_message(message: &str) -> bool {
+    message.contains("which is disabled ([crews.") && message.contains("] enabled = false)")
+}
+
 fn disabled_crew_subject(crew: &str) -> String {
     format!("crew `{crew}`, which is disabled ([crews.{crew}] enabled = false)")
 }

@@ -9,7 +9,7 @@ feature: operator-attention
 tags: [operator-attention, spec]
 related_features: [operator-attention]
 related_artifacts: [ORB-21164, ORB-21165, ORB-25277]
-last_updated: 2026-11-04
+last_updated: 2026-12-12
 ---
 
 # Spec: Attention fingerprint and cursor
@@ -38,6 +38,7 @@ sorted keys and no insignificant whitespace.
 | `pilot_hold` | hold classification, the hold's history operation id, the folded decision request id |
 | `blocked` | `blocked_at`, `basis`, the escalation comment's time, the folded decision request id |
 | `decision_open` | request id (a re-raised request is a new item) |
+| `act_open` | request id, as `request_id` and `decision_id`, plus `act` when the request carries one |
 | `review_waiting` | `waiting_on` and the settling review's id, or for a hold the run id, the delivery code or completion rule, and the matched value |
 | `review_delivery_stalled` | PR number, current head, blocker and reason, and whether the base is green |
 | `run_failed` | run id and state |
