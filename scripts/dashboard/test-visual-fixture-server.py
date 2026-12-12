@@ -639,6 +639,97 @@ class VisualFixtureServerTest(unittest.TestCase):
                 finally:
                     self._stop(server)
 
+    def _front_paths(self, repo):
+        SCRATCH.mkdir(parents=True, exist_ok=True)
+        probe = (
+            "import { pathToFileURL } from 'node:url';\n"
+            "const front = await import(pathToFileURL(process.argv[2]).href);\n"
+            "process.stdout.write(front.candidateApiPaths(process.argv[3]).join('\\n'));\n"
+        )
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", dir=SCRATCH, delete=False) as handle:
+            handle.write(probe)
+            script = handle.name
+        try:
+            return subprocess.run(
+                ["node", script,
+                 str(repo / "scripts/dashboard/visual-fixture-front.mjs"),
+                 str(repo / "crates/orbit-web/assets/dashboard")],
+                capture_output=True, text=True, timeout=60,
+            )
+        finally:
+            os.unlink(script)
+
+    def test_composed_task_mutation_suffix_resolves_local(self):
+        # ORB-36027: `${path}/run` with a local `const path = `/next-steps/${...}``
+        # must compose `/next-steps/<probe>/run` instead of dropping to `/run`.
+        SCRATCH.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+            repo = self._mini_checkout(Path(tmp) / "repo")
+            (repo / "crates/orbit-web/assets/dashboard/js/task-why-stuck.js").write_text(
+                'import { taskMutationPath } from "./task-shared.js";\n'
+                'export async function pressStep(task, step) {\n'
+                '  const path = `/next-steps/${encodeURIComponent(step.step)}`;\n'
+                '  await fetchJson(taskMutationPath(task, path));\n'
+                '  await postJson(taskMutationPath(task, `${path}/run`), {});\n'
+                '}\n'
+            )
+            (repo / "crates/orbit-web/src/api/next-steps.rs").write_text(
+                '.route("/tasks/{id}/next-steps/{step}", handler)\n'
+                '.route("/tasks/{id}/next-steps/{step}/run", handler)\n'
+            )
+            result = self._front_paths(repo)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            paths = result.stdout.splitlines()
+            self.assertIn("/api/tasks/orbit-fixture-probe/next-steps/orbit-fixture-probe/run", paths)
+            self.assertIn("/api/tasks/orbit-fixture-probe/next-steps/orbit-fixture-probe", paths)
+            self.assertNotIn("/api/tasks/orbit-fixture-probe/run", paths)
+
+    def test_unresolvable_composed_suffix_throws(self):
+        # ORB-36027: a leading `${unknown}` (or a non-literal assignment) in a
+        # taskMutationPath suffix is refused, not silently dropped to `/run`.
+        SCRATCH.mkdir(parents=True, exist_ok=True)
+        cases = {
+            "unknown": 'taskMutationPath(task, `${unknown}/run`);\n',
+            "non_literal": 'const path = computePath(step);\ntaskMutationPath(task, `${path}/run`);\n',
+        }
+        for name, body in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+                repo = self._mini_checkout(Path(tmp) / "repo")
+                (repo / "crates/orbit-web/assets/dashboard/js/task-why-stuck.js").write_text(
+                    'import { taskMutationPath } from "./task-shared.js";\n'
+                    'export async function pressStep(task, step) {\n  ' + body + '}\n'
+                )
+                result = self._front_paths(repo)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("cannot resolve taskMutationPath suffix", result.stderr)
+
+    def test_composed_path_without_route_refuses_readiness(self):
+        # ORB-36027: a composed suffix that matches no checkout route is still
+        # probed as written, so readiness refuses instead of passing silently.
+        SCRATCH.mkdir(parents=True, exist_ok=True)
+        missing = "/api/tasks/orbit-fixture-probe/no-such-step/orbit-fixture-probe/run"
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+            repo = self._mini_checkout(Path(tmp) / "repo")
+            (repo / "crates/orbit-web/assets/dashboard/js/task-why-stuck.js").write_text(
+                'import { taskMutationPath } from "./task-shared.js";\n'
+                'export async function pressStep(task, step) {\n'
+                '  const path = `/no-such-step/${encodeURIComponent(step.step)}`;\n'
+                '  await postJson(taskMutationPath(task, `${path}/run`), {});\n'
+                '}\n'
+            )
+            mode = "absent:" + missing
+            wrapper, record = self._stale_backend(Path(tmp), mode, fixture_cli=True)
+            server, output, diagnostics = self._start(
+                repo / "scripts/dashboard/visual-fixture-server.sh", ["experiments:empty"], repo,
+                self._fixture_env(tmp, wrapper, record, mode))
+            try:
+                self.assertNotIn("ORBIT_VISUAL_URL=", output)
+                self.assertIn("source/API compatibility not established", diagnostics)
+                self.assertIn(missing + " (404)", diagnostics)
+                self.assertIn("OPTIONS " + missing + "\n", record.read_text())
+            finally:
+                self._stop(server)
+
     def test_health_diagnostic_is_recorded_for_complete_and_truncated_responses(self):
         SCRATCH.mkdir(parents=True, exist_ok=True)
         for mode in ("present", "health-truncated"):
