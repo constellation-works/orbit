@@ -1,0 +1,235 @@
+//! [ORB-35925] A delivery leaf held as `delivery_merge_quota_unsent`, with
+//! proof that its merge never reached GitHub, is resumed by an owner drain
+//! pass once the recorded reset has passed, with or without `--auto-fix`.
+//! Recoveries after one reset are staggered: one per pass, oldest hold first,
+//! at least the spacing apart, and none while the host's shared GitHub quota
+//! record still reports the bucket exhausted. A leaf whose task another run
+//! owns, that is on hold, whose merge may have been sent or has no unsent
+//! proof, or whose drain lacks its `--complete` grant is left alone.
+
+use chrono::{DateTime, TimeDelta};
+use orbit_core::test_support::with_merge_quota_recovery_time;
+use orbit_types::workflow::{
+    PR_COMPLETION_MUTATION_STARTED_EVENT, PR_COMPLETION_MUTATION_UNSENT_EVENT,
+};
+
+use super::out_of_run_auto_fix::{Leaf, LeafEnd, Shelf, append_history, fixture, history_entry};
+use super::*;
+
+const MERGE_QUOTA: &str = "delivery_merge_quota_unsent";
+
+const RECOVERED: &str = "pr_merge_quota_recovered";
+
+/// A leaf whose merge of pull request `number` the local quota guard refused
+/// until `reset`, held at `held_at`, with the matching unsent proof.
+fn quota_leaf(fx: &Fixture, number: u64, held_at: DateTime<Utc>, reset: i64) -> Leaf {
+    let leaf = fx.delivered_leaf(
+        number,
+        "done",
+        Shelf::Review,
+        LeafEnd::HeldAt(MERGE_QUOTA, held_at),
+    );
+    record_merge_attempt(fx, &leaf, "merge-1", Some(reset));
+    leaf
+}
+
+/// Records a merge attempt of `leaf`'s pull request, and the proof that it
+/// was never sent when `unsent_until` names the reset.
+fn record_merge_attempt(fx: &Fixture, leaf: &Leaf, attempt: &str, unsent_until: Option<i64>) {
+    let pr = leaf.number.to_string();
+    let mut entries = vec![history_entry(
+        PR_COMPLETION_MUTATION_STARTED_EVENT,
+        json!({"operation": "merge", "attempt_id": attempt, "run_id": leaf.run, "pr_number": pr})
+            .to_string(),
+    )];
+    if let Some(reset) = unsent_until {
+        entries.push(history_entry(
+            PR_COMPLETION_MUTATION_UNSENT_EVENT,
+            json!({"attempt_id": attempt, "run_id": leaf.run, "pr_number": pr,
+                "resource": "core", "reset_epoch_seconds": reset})
+            .to_string(),
+        ));
+    }
+    append_history(&fx.runtime, &leaf.task, entries);
+}
+
+fn pass_at(fx: &Fixture, drain: &str, completion: &str, now: DateTime<Utc>) -> Value {
+    with_merge_quota_recovery_time(now, || fx.pass(drain, completion, false))
+}
+
+fn recovered(pass: &Value) -> Vec<String> {
+    pass["merge_quota"]["started"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{pass}"))
+        .iter()
+        .map(|entry| entry["task_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn quota_skip(pass: &Value, task: &str) -> String {
+    pass["merge_quota"]["skipped"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{pass}"))
+        .iter()
+        .find(|entry| entry["task_id"] == task)
+        .unwrap_or_else(|| panic!("missing skip for {task}: {pass}"))["reason"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn recovery_records(fx: &Fixture, task: &str) -> Vec<Value> {
+    task::get_task_history(fx.runtime.stored(), task)
+        .unwrap()
+        .iter()
+        .filter(|entry| entry.event == RECOVERED)
+        .map(|entry| serde_json::from_str(entry.note.as_deref().unwrap()).unwrap())
+        .collect()
+}
+
+fn held_merges_recover_one_at_a_time_oldest_first_after_the_reset() {
+    let mut fx = fixture();
+    // Without inherited credentials, the guard keys the shared record by the
+    // same account the drain's re-check resolves.
+    let env = orbit_common::Env::from_vars(
+        orbit_common::Env::capture()
+            .utf8_vars()
+            .filter(|(name, _)| !matches!(*name, "GH_HOST" | "GH_TOKEN" | "GITHUB_TOKEN")),
+    );
+    fx.runtime = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env.clone());
+    let reset = Utc::now().timestamp() - 600;
+    let reset_at = DateTime::from_timestamp(reset, 0).unwrap();
+    let base = Utc::now() - TimeDelta::hours(2);
+    // Created out of age order, so the pass's order is the holds' age.
+    let middle = quota_leaf(&fx, 501, base + TimeDelta::minutes(20), reset);
+    let oldest = quota_leaf(&fx, 502, base, reset);
+    let newest = quota_leaf(&fx, 503, base + TimeDelta::minutes(40), reset);
+    let leaves = [&oldest, &middle, &newest];
+    let drain = fx.drain();
+
+    let early = pass_at(&fx, &drain, "done", reset_at - TimeDelta::seconds(1));
+    for leaf in leaves {
+        assert_eq!(quota_skip(&early, &leaf.task), "quota_reset_pending");
+        fx.assert_not_resumed(leaf);
+    }
+
+    // A new window exhausted on the host's shared record holds the oldest.
+    let now = Utc::now();
+    let exhausted = {
+        use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
+        let store = GithubQuotaStore::new(fx._root.path().join("quota-records"));
+        let policy = GithubQuotaPolicy::default();
+        let seconds = u64::try_from(now.timestamp()).unwrap();
+        store.record_throttle(
+            &policy,
+            &github_quota::inherited_account_key(&env),
+            github_quota::RESOURCE_CORE,
+            &orbit_common::ProviderReadThrottle {
+                reset_epoch_seconds: Some(seconds + 900),
+                principal: Some("user ID 42".into()),
+                ..Default::default()
+            },
+            seconds,
+        );
+        github_quota::with_scoped_guard(store, policy, || pass_at(&fx, &drain, "done", now))
+    };
+    assert_eq!(quota_skip(&exhausted, &oldest.task), "quota_exhausted");
+    assert_eq!(quota_skip(&exhausted, &middle.task), "merge_quota_staggered");
+    for leaf in leaves {
+        fx.assert_not_resumed(leaf);
+    }
+
+    let first = pass_at(&fx, &drain, "done", now);
+    assert_eq!(recovered(&first), [oldest.task.clone()], "{first}");
+    assert_eq!(quota_skip(&first, &middle.task), "merge_quota_staggered");
+    assert_eq!(quota_skip(&first, &newest.task), "merge_quota_staggered");
+    fx.assert_resumed(&oldest, 1);
+    let resumed = &fx.retries(&oldest.run)[0];
+    assert_eq!(
+        resumed.input.as_ref().unwrap()["completion"],
+        "done",
+        "the recovery is the leaf's own resume"
+    );
+    let records = recovery_records(&fx, &oldest.task);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["reset_epoch_seconds"], reset);
+    assert_eq!(records[0]["attempt"], 1);
+    assert_eq!(records[0]["resumed_run_id"], resumed.run_id);
+    assert_eq!(records[0]["source_run_id"], oldest.run);
+
+    // Within the spacing nothing else starts.
+    let soon = pass_at(&fx, &drain, "done", now + TimeDelta::seconds(30));
+    assert!(recovered(&soon).is_empty(), "{soon}");
+    assert_eq!(quota_skip(&soon, &middle.task), "merge_quota_staggered");
+    fx.assert_not_resumed(&middle);
+
+    // Past the spacing and its jitter, the next oldest starts.
+    let next = now + TimeDelta::seconds(76);
+    let second = pass_at(&fx, &drain, "done", next);
+    assert_eq!(recovered(&second), [middle.task.clone()], "{second}");
+    fx.assert_resumed(&middle, 1);
+    let third = pass_at(&fx, &drain, "done", next + TimeDelta::seconds(30));
+    assert!(recovered(&third).is_empty(), "{third}");
+    fx.assert_not_resumed(&newest);
+    assert_eq!(fx.status(&newest.task), TaskStatus::Review);
+}
+
+fn held_merges_that_are_owned_held_or_maybe_sent_are_left_alone() {
+    let fx = fixture();
+    let reset = Utc::now().timestamp() - 600;
+    let held_at = Utc::now() - TimeDelta::hours(1);
+    let owned = quota_leaf(&fx, 601, held_at, reset);
+    // A live delivery of the task with another one owns it.
+    let other = quota_leaf(&fx, 602, held_at, reset).task;
+    fx.jobs
+        .insert_job_run(
+            "task_pr_pipeline",
+            1,
+            Utc::now(),
+            Some(json!({"task_ids": [owned.task, other], "completion": "done"})),
+            None,
+        )
+        .unwrap();
+    let on_hold = quota_leaf(&fx, 603, held_at, reset);
+    task::update_task_as_human(
+        &fx.runtime,
+        &on_hold.task,
+        orbit_core::app::task::TaskUpdateParams {
+            tags: Some(vec!["no-drain".into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
+    // A later merge attempt with no unsent proof may have reached GitHub.
+    let sent = quota_leaf(&fx, 604, held_at, reset);
+    record_merge_attempt(&fx, &sent, "merge-2", None);
+    let unproven = fx.delivered_leaf(605, "done", Shelf::Review, LeafEnd::Held(MERGE_QUOTA));
+    let drain = fx.drain();
+
+    let pass = pass_at(&fx, &drain, "done", Utc::now());
+    assert_eq!(quota_skip(&pass, &owned.task), "live_run");
+    assert_eq!(quota_skip(&pass, &on_hold.task), "task_hold");
+    assert_eq!(quota_skip(&pass, &sent.task), "merge_maybe_sent");
+    assert_eq!(quota_skip(&pass, &unproven.task), "no_unsent_proof");
+    for leaf in [&owned, &on_hold, &sent, &unproven] {
+        fx.assert_not_resumed(leaf);
+        assert!(recovery_records(&fx, &leaf.task).is_empty());
+    }
+
+    // A drain without `--complete` does not resume a `--complete` leaf.
+    let plain = pass_at(&fx, &drain, "review", Utc::now());
+    let entry = plain["merge_quota"]["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["reason"] == "authority");
+    assert!(entry.is_some(), "{plain}");
+    assert!(recovered(&plain).is_empty(), "{plain}");
+}
+
+crate::scenario_table!(
+    merge_quota_recovery_scenarios,
+    held_merges_recover_one_at_a_time_oldest_first_after_the_reset,
+    held_merges_that_are_owned_held_or_maybe_sent_are_left_alone,
+);

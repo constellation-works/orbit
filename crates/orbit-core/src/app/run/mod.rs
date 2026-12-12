@@ -207,7 +207,7 @@ pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use pr_repair::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
     admit_pr_infrastructure, live_out_of_run_auto_fixes, pr_auto_fix_spent,
-    repair_out_of_run_pull_requests,
+    recover_merge_quota_holds, repair_out_of_run_pull_requests,
 };
 pub(crate) use pr_repair::{handed_back_hold, held_refusal};
 #[cfg(not(feature = "test-support"))]
@@ -382,6 +382,8 @@ pub use exec::{
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use pilot_submit::submit_explicit_task_pilot;
+#[cfg(feature = "test-support")]
+pub use pr_repair::with_merge_quota_recovery_time;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};

@@ -94,11 +94,15 @@
 //! verdict, plan, start and history record, with no drain behind it.
 
 mod pass_types;
+mod quota;
 mod scan;
 mod start;
 mod verdict;
 
 pub(super) use pass_types::{PassReads, RepairAuthority, RepairObservation, Verdict};
+pub(crate) use quota::recover_merge_quota_holds;
+#[cfg(feature = "test-support")]
+pub use quota::with_merge_quota_recovery_time;
 pub(super) use scan::newest_own_delivery_leaf;
 pub(crate) use scan::{live_out_of_run_auto_fixes, repair_out_of_run_pull_requests};
 pub(super) use start::{plan_repair, start_repair};

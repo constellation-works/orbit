@@ -1,6 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::{JobRunOrder, JobRunQuery, TaskListFilter};
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::{self, JobRun, JobRunState};
 use serde_json::{Value, json};
 
@@ -43,72 +43,20 @@ pub(crate) fn repair_out_of_run_pull_requests(
     };
     let tasks = {
         let _span = tracing::debug_span!("pr_repair_candidates").entered();
-        // A repair needs a stopped, held or review-ended delivery. Project task IDs
-        // from all such leaves before reading envelopes, so unrelated task history
-        // costs no reads and old stopped leaves remain discoverable. This
-        // projection is fresh on each pass, with no age window or cache.
-        let tasks = rt
-            .stores()
-            .jobs()
-            .job_run_task_ids(&JobRunQuery {
-                job_id: Some(workflow::TASK_PR_PIPELINE_JOB.to_string()),
-                states: vec![
-                    JobRunState::Failed,
-                    JobRunState::Timeout,
-                    JobRunState::Interrupted,
-                    JobRunState::Held,
-                    // A leaf that succeeded at review left its pull
-                    // request unwatched; the task-status intersection
-                    // below drops every delivered one.
-                    JobRunState::Success,
-                ],
-                include_steps: false,
-                ..Default::default()
-            })
-            .and_then(|mut ids| {
-                // Malformed bindings in an unrelated historical run cannot
-                // name a task, and must not refuse the other candidates.
-                ids.retain(|id| orbit_types::task::is_valid_orb_task_id(id));
-                // Narrow by task state before reading envelopes: only a
-                // task now in review/blocked/backlog can be repaired, so
-                // intersect the projected ids with that bounded status
-                // population (answered from the generated index alone)
-                // and request metadata for at most those ids. A worker
-                // reads through its owner, which has no local index, so
-                // it keeps the keyed owner read.
-                if !rt.stored().task().held_by_owner() {
-                    let open_filter = TaskListFilter {
-                        statuses: Some(vec![
-                            TaskStatus::Review,
-                            TaskStatus::Blocked,
-                            TaskStatus::Backlog,
-                        ]),
-                        ..TaskListFilter::default()
-                    };
-                    match task::task_candidate_keys(rt.stored(), &open_filter, usize::MAX) {
-                        Ok(Some(keys)) => {
-                            let open: std::collections::BTreeSet<String> =
-                                keys.items.into_iter().map(|key| key.id).collect();
-                            ids.retain(|id| open.contains(id));
-                        }
-                        Ok(None) => {
-                            // The index cannot serve this filter: read
-                            // envelopes for the open statuses only (the
-                            // bounded side) and keep the projected ones.
-                            let candidates =
-                                task::task_candidates(rt.stored(), &open_filter, usize::MAX)?;
-                            return Ok(candidates
-                                .items
-                                .into_iter()
-                                .filter(|envelope| ids.contains(&envelope.id))
-                                .map(crate::app::task::metadata_task)
-                                .collect());
-                        }
-                        Err(error) => return Err(error),
-                    }
-                }
-                task::list_task_metadata_for_ids(rt.stored(), &ids)
-            });
+        // A repair needs a stopped, held or review-ended delivery. A leaf that
+        // succeeded at review left its pull request unwatched; the task-status
+        // intersection drops every delivered one.
+        let tasks = delivery_candidate_tasks(
+            rt,
+            vec![
+                JobRunState::Failed,
+                JobRunState::Timeout,
+                JobRunState::Interrupted,
+                JobRunState::Held,
+                JobRunState::Success,
+            ],
+            vec![TaskStatus::Review, TaskStatus::Blocked, TaskStatus::Backlog],
+        );
         match tasks {
             Ok(tasks) => tasks,
             Err(error) => {
@@ -220,6 +168,58 @@ pub(crate) fn repair_out_of_run_pull_requests(
         }
     }
     json!({ "started": started, "skipped": skipped })
+}
+
+/// The tasks now in one of `statuses` that a `task_pr_pipeline` leaf in one
+/// of `states` names. Task IDs are projected from those leaves before any
+/// envelope is read, so unrelated task history costs no reads and old leaves
+/// remain discoverable. The projection is fresh on each call, with no age
+/// window or cache.
+pub(in crate::app::run::pr_repair) fn delivery_candidate_tasks(
+    rt: &OrbitRuntime,
+    states: Vec<JobRunState>,
+    statuses: Vec<TaskStatus>,
+) -> Result<Vec<Task>, OrbitError> {
+    let mut ids = rt.stores().jobs().job_run_task_ids(&JobRunQuery {
+        job_id: Some(workflow::TASK_PR_PIPELINE_JOB.to_string()),
+        states,
+        include_steps: false,
+        ..Default::default()
+    })?;
+    // Malformed bindings in an unrelated historical run cannot name a task,
+    // and must not refuse the other candidates.
+    ids.retain(|id| orbit_types::task::is_valid_orb_task_id(id));
+    // Narrow by task state before reading envelopes: intersect the projected
+    // ids with the bounded status population (answered from the generated
+    // index alone) and request metadata for at most those ids. A worker reads
+    // through its owner, which has no local index, so it keeps the keyed owner
+    // read.
+    if !rt.stored().task().held_by_owner() {
+        let open_filter = TaskListFilter {
+            statuses: Some(statuses),
+            ..TaskListFilter::default()
+        };
+        match task::task_candidate_keys(rt.stored(), &open_filter, usize::MAX)? {
+            Some(keys) => {
+                let open: std::collections::BTreeSet<String> =
+                    keys.items.into_iter().map(|key| key.id).collect();
+                ids.retain(|id| open.contains(id));
+            }
+            None => {
+                // The index cannot serve this filter: read envelopes for the
+                // open statuses only (the bounded side) and keep the projected
+                // ones.
+                let candidates = task::task_candidates(rt.stored(), &open_filter, usize::MAX)?;
+                return Ok(candidates
+                    .items
+                    .into_iter()
+                    .filter(|envelope| ids.contains(&envelope.id))
+                    .map(crate::app::task::metadata_task)
+                    .collect());
+            }
+        }
+    }
+    task::list_task_metadata_for_ids(rt.stored(), &ids)
 }
 
 fn push_repair_skip(

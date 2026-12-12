@@ -55,6 +55,8 @@ pub(in crate::orphan_adoption) enum LeafEnd {
     Review,
     /// Its completion step held the run with this delivery refusal code.
     Held(&'static str),
+    /// As [`LeafEnd::Held`], with the run ending at the given time.
+    HeldAt(&'static str, chrono::DateTime<Utc>),
     /// Its completion step stopped auto-fix on a head that moved.
     HeldAutoFixStop,
     /// An auto-fix stop on a required-checks answer naming an older commit.
@@ -246,6 +248,7 @@ impl Fixture {
                 self.finish(&run, JobRunState::Success);
             }
             LeafEnd::Held(code) => self.hold(&run, 4, code, "worker process exited"),
+            LeafEnd::HeldAt(code, at) => self.hold_at(&run, 4, code, "worker process exited", at),
             LeafEnd::HeldAutoFixStop => stop(
                 DeliveryRefusal::HeadChanged,
                 format!(
@@ -356,6 +359,24 @@ impl Fixture {
         code: &str,
         message: &str,
     ) {
+        self.hold_at(
+            run,
+            index,
+            code,
+            message,
+            Utc::now() - chrono::TimeDelta::hours(1),
+        );
+    }
+
+    /// As [`Self::hold`], with the run ending at `finished_at`.
+    pub(in crate::orphan_adoption) fn hold_at(
+        &self,
+        run: &str,
+        index: usize,
+        code: &str,
+        message: &str,
+        finished_at: chrono::DateTime<Utc>,
+    ) {
         self.mark_running(run);
         self.step_with_message(
             run,
@@ -366,12 +387,7 @@ impl Fixture {
             Some(message),
         );
         self.jobs
-            .finalize_job_run(
-                run,
-                JobRunState::Held,
-                Utc::now() - chrono::TimeDelta::hours(1),
-                None,
-            )
+            .finalize_job_run(run, JobRunState::Held, finished_at, None)
             .unwrap();
     }
 
