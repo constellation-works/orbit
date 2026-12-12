@@ -30,10 +30,11 @@ impl HostEnvironment for EngineHost<'_> {
         repo: &std::path::Path,
         number: u64,
         head: &str,
+        final_pass: bool,
     ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
         self.runtime
             .task_pr_forge()
-            .hosted_bubblewrap_tests(repo, number, head)
+            .hosted_bubblewrap_tests(repo, number, head, final_pass)
     }
 
     fn admit_owed_criteria(

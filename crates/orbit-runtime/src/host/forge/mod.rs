@@ -160,11 +160,13 @@ pub enum PullRequestMergeOutcome {
 /// merge blockers an out-of-run auto-fix repairs.
 pub trait TaskPrForge: Send + Sync {
     /// Exact test passes recorded by hosted Linux CI for this PR and head.
+    /// `final_pass` permits spending the delivery reserve immediately before merge.
     fn hosted_bubblewrap_tests(
         &self,
         _repo_root: &Path,
         _number: u64,
         _head: &str,
+        _final_pass: bool,
     ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
         Ok(None)
     }
@@ -422,8 +424,9 @@ impl TaskPrForge for GhTaskPrForge {
         repo_root: &Path,
         number: u64,
         head: &str,
+        final_pass: bool,
     ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
-        bubblewrap_coverage::read(&self.env, repo_root, number, head)
+        bubblewrap_coverage::read(&self.env, repo_root, number, head, final_pass)
     }
 
     fn review_delivery(

@@ -41,15 +41,22 @@ pub(super) fn read(
     repo_root: &Path,
     number: u64,
     head: &str,
+    final_pass: bool,
 ) -> Result<Option<ObservedEvidence>, OrbitError> {
     if !is_full_commit_id(head) {
         return Ok(None);
     }
+    let caller = if final_pass {
+        orbit_tools::github_quota::GithubCaller::DeliveryMutation
+    } else {
+        orbit_tools::github_quota::GithubCaller::Delivery
+    };
     let endpoint = format!(
         "repos/{{owner}}/{{repo}}/actions/workflows/ci.yml/runs?head_sha={head}&event=pull_request"
     );
     let request = gh_exec_request(vec!["api".into(), endpoint], None, 15_000);
-    let answer = gh::task_forge_gh_request(env, request, repo_root, "gh api CI workflow runs")?;
+    let answer =
+        gh::task_forge_gh_request_as(env, caller, request, repo_root, "gh api CI workflow runs")?;
     let runs = parse_gh_json(&answer, "gh api CI workflow runs")?;
     let Some(run) = runs["workflow_runs"]
         .as_array()
@@ -79,7 +86,8 @@ pub(super) fn read(
     ) else {
         return Ok(None);
     };
-    let Some(effective_shards) = read_effective_shards(env, repo_root, run_id, attempt, head)?
+    let Some(effective_shards) =
+        read_effective_shards(env, repo_root, run_id, attempt, head, caller)?
     else {
         return Ok(None);
     };
@@ -103,8 +111,9 @@ pub(super) fn read(
         None,
         45_000,
     );
-    gh::task_forge_gh_request(
+    gh::task_forge_gh_request_as(
         env,
+        caller,
         request,
         repo_root,
         "gh run download Linux test execution",
@@ -184,6 +193,7 @@ fn read_effective_shards(
     run_id: u64,
     run_attempt: u64,
     head: &str,
+    caller: orbit_tools::github_quota::GithubCaller,
 ) -> Result<Option<BTreeMap<String, ShardExecution>>, OrbitError> {
     let mut jobs = Vec::new();
     let mut expected_total: Option<u64> = None;
@@ -198,7 +208,13 @@ fn read_effective_shards(
             )
         };
         let request = gh_exec_request(vec!["api".into(), endpoint], None, 15_000);
-        let answer = gh::task_forge_gh_request(env, request, repo_root, "gh api CI workflow jobs")?;
+        let answer = gh::task_forge_gh_request_as(
+            env,
+            caller,
+            request,
+            repo_root,
+            "gh api CI workflow jobs",
+        )?;
         let payload = parse_gh_json(&answer, "gh api CI workflow jobs")?;
         let Some(page_jobs) = payload["jobs"].as_array() else {
             return Ok(None);

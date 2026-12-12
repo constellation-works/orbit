@@ -554,15 +554,16 @@ fn bubblewrap_landing_evidence(
     {
         return Err(OrbitError::PolicyDenied(pending()));
     }
-    let observed =
-        match rt
-            .task_pr_forge()
-            .hosted_bubblewrap_tests(&rt.base().paths().repo_root, number, head)
-        {
-            Ok(Some(observed)) => observed,
-            Ok(None) => return Err(OrbitError::PolicyDenied(pending())),
-            Err(error) => return Err(OrbitError::PolicyDenied(format!("{}: {error}", pending()))),
-        };
+    let observed = match rt.task_pr_forge().hosted_bubblewrap_tests(
+        &rt.base().paths().repo_root,
+        number,
+        head,
+        false,
+    ) {
+        Ok(Some(observed)) => observed,
+        Ok(None) => return Err(OrbitError::PolicyDenied(pending())),
+        Err(error) => return Err(OrbitError::PolicyDenied(format!("{}: {error}", pending()))),
+    };
     let mut observed = [
         observed,
         landing_checks_required(),

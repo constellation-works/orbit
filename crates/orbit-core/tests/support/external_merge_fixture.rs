@@ -286,6 +286,7 @@ impl TaskPrForge for FakeForge {
         _: &Path,
         number: u64,
         head: &str,
+        _final_pass: bool,
     ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
         assert_eq!(number, LAND_PR);
         Ok(self

@@ -87,7 +87,7 @@ pub(super) struct DeliveryHost {
     completion_hold_rules: Mutex<Vec<orbit_types::workflow::CompletionHoldRule>>,
     step_recovery_decision: Mutex<Option<orbit_engine::StepRecoveryDecisionRead>>,
     pub(super) bubblewrap_answers: Mutex<VecDeque<Res<Option<ObservedEvidence>>>>,
-    pub(super) bubblewrap_calls: Mutex<Vec<(u64, String)>>,
+    pub(super) bubblewrap_calls: Mutex<Vec<(u64, String, bool)>>,
 }
 
 impl DeliveryHost {
@@ -311,7 +311,7 @@ impl DeliveryHost {
         *locked(&self.bubblewrap_answers) = VecDeque::from(answers);
     }
 
-    pub(super) fn bubblewrap_calls(&self) -> Vec<(u64, String)> {
+    pub(super) fn bubblewrap_calls(&self) -> Vec<(u64, String, bool)> {
         locked(&self.bubblewrap_calls).clone()
     }
 

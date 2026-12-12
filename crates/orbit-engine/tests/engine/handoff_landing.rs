@@ -577,6 +577,7 @@ impl_test_host! {
             _: &Path,
             number: u64,
             head: &str,
+            _final_pass: bool,
         ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
             let mut s = self.state.lock().unwrap();
             s.bubblewrap_calls.push((number, head.to_string()));
