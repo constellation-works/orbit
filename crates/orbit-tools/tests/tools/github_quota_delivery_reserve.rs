@@ -1,7 +1,9 @@
-//! The delivery reserve: delivery's own polling reads spent the core bucket to
-//! zero and the merge request they were waiting to send was refused. The guard
-//! keeps 2% of a resource's limit (100 of 5,000 calls) that only the delivery
-//! mutation class may spend; every other caller is refused at or below it.
+//! The default 2% delivery reserve is a Core-only threshold: ordinary delivery
+//! reads on Core stop at it, and Core agent/background reads with nonzero own
+//! reserves also observe it as a floor. GraphQL has no delivery reserve, so its
+//! agent and background reads use their independent reserves. A reserve is a
+//! caller threshold; a primary rate-limit exhaustion hold is separate and still
+//! refuses every class, including delivery mutations.
 
 use orbit_common::ProviderReadThrottle;
 use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};

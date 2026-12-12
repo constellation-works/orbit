@@ -695,14 +695,14 @@ pub(in crate::executor::automation::vcs) struct RequiredCheckRun {
     pub(in crate::executor::automation::vcs) app_id: Option<u64>,
 }
 
-/// The quota class one required-check read spends. Ordinary evidence stops at
-/// the host's delivery reserve; completion's final pass, the read taken just
-/// before a merge, may spend it ([`operations::FINAL_PASS_FIELD`]).
+/// The caller class assigned to required-check reads. These reads use GraphQL,
+/// which has no delivery reserve, so neither variant applies a delivery floor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::executor::automation::vcs) enum RequiredChecksQuota {
-    /// Ordinary evidence: the read stops at the delivery reserve.
+    /// Ordinary required-check evidence; GraphQL has no delivery reserve.
     Ordinary,
-    /// Completion's final pass before a merge: the read may spend the reserve.
+    /// Completion's final pass before a merge; GraphQL still has no delivery
+    /// reserve to spend.
     FinalPass,
 }
 
@@ -774,8 +774,10 @@ pub(in crate::executor::automation::vcs) fn read_pr_status_before<H: HostEnviron
 }
 
 /// [`read_pr_status`] for the read that confirms an accepted merge with no
-/// wait budget: the last read of the delivery, so it spends the delivery
-/// reserve ([`operations::FINAL_PASS_FIELD`]).
+/// wait budget. This is marked as the final pass; `gh pr view` uses GraphQL,
+/// which has no delivery reserve to spend, and the caller class applies only
+/// to any Core-resource reads in the operation
+/// ([`operations::FINAL_PASS_FIELD`]).
 pub(in crate::executor::automation::vcs) fn read_pr_status_final<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
@@ -784,8 +786,9 @@ pub(in crate::executor::automation::vcs) fn read_pr_status_final<H: HostEnvironm
     read_pr_status_with_deadline(host, workspace_path, pr_number, None, true)
 }
 
-/// [`read_pr_status_before`] for a read of completion's final pass, which
-/// spends the delivery reserve that its polling reads may not
+/// [`read_pr_status_before`] for completion's final pass. `gh pr view` uses
+/// GraphQL, which has no delivery reserve to spend; the caller class applies
+/// only to any Core-resource reads in the operation
 /// ([`operations::FINAL_PASS_FIELD`]).
 pub(in crate::executor::automation::vcs) fn read_pr_status_final_before<
     H: HostEnvironment + ?Sized,

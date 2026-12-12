@@ -10,12 +10,14 @@
 //!
 //! - an authenticated primary rate-limit answer (or an empty bucket) holds
 //!   every read of that resource until its reset; or
-//! - the remaining count is at or below the caller class's reserve (agent
-//!   20% and background 10% of the limit by default), or at or below the
-//!   delivery reserve (2%, 100 of 5,000 calls) for every caller but a delivery
-//!   mutation: merge and auto-merge requests, the reads their final pass needs
-//!   and CI rerun requests. Delivery's own polling reads cannot spend the
-//!   calls its merge needs.
+//! - the remaining count is at or below the caller class's per-resource reserve
+//!   (agent 20% and background 10% of the limit by default); or
+//! - on `core` only, the remaining count is at or below the delivery reserve
+//!   (2%, 100 of 5,000 calls). It applies to ordinary delivery polling and is
+//!   a floor for agent and background reads with nonzero own reserves. GraphQL
+//!   has no delivery reserve, so agent and background reads use their
+//!   independent per-resource reserves. Delivery mutations may spend the Core
+//!   reserve, but an exhaustion hold still blocks every class.
 //!
 //! A local refusal is the same typed [`orbit_common::ProviderReadThrottle`] GitHub's own
 //! answer produces, naming the resource and the reset, so a caller that

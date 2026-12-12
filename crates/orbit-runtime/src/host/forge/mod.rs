@@ -40,8 +40,9 @@ pub use review_delivery::{ReviewDelivery, ReviewDeliveryHead};
 pub(super) const FORGE_QUOTA_CALLER: orbit_tools::github_quota::GithubCaller =
     orbit_tools::github_quota::GithubCaller::Delivery;
 
-/// The forge's merge request, its merge-method read and CI rerun requests
-/// spend the delivery reserve that its polling reads may not.
+/// The forge assigns its merge, merge-method and CI rerun requests to the
+/// mutation class, which may spend the Core delivery reserve. GraphQL requests
+/// have no delivery reserve to spend, and an exhaustion hold still blocks them.
 pub(super) const FORGE_MUTATION_QUOTA_CALLER: orbit_tools::github_quota::GithubCaller =
     orbit_tools::github_quota::GithubCaller::DeliveryMutation;
 
@@ -160,7 +161,8 @@ pub enum PullRequestMergeOutcome {
 /// merge blockers an out-of-run auto-fix repairs.
 pub trait TaskPrForge: Send + Sync {
     /// Exact test passes recorded by hosted Linux CI for this PR and head.
-    /// `final_pass` permits spending the delivery reserve immediately before merge.
+    /// `final_pass` permits Core-resource reads to spend the Core delivery
+    /// reserve immediately before merge; GraphQL has no delivery reserve.
     fn hosted_bubblewrap_tests(
         &self,
         _repo_root: &Path,

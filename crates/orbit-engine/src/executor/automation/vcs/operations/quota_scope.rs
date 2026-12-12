@@ -1,11 +1,12 @@
 //! Which GitHub quota class a private VCS operation spends as.
 //!
-//! Delivery's polling reads stop at the host's delivery reserve; the calls that
-//! finish a delivery (the merge and auto-merge request, the merge-capability
-//! read before it, the final-pass reads and a CI rerun request) spend as
-//! [`GithubCaller::DeliveryMutation`] and may use that reserve. [`run`] scopes
-//! one operation's class on the calling thread, and every `gh` call the
-//! operation makes on that thread reads it through [`delivery_caller`].
+//! The delivery reserve protects the `core` bucket only. Ordinary delivery
+//! reads from Core stop at it; GraphQL polling has no delivery reserve. On Core,
+//! it is also a floor for agent and background reads with nonzero own reserves,
+//! while their GraphQL reserves remain independent. Only delivery mutations
+//! may spend the Core reserve, and an exhaustion hold still blocks every class.
+//! [`run`] scopes one operation's class on the calling thread, and every `gh`
+//! call the operation makes on that thread reads it through [`delivery_caller`].
 
 use orbit_tools::github_quota::GithubCaller;
 use serde_json::Value;
