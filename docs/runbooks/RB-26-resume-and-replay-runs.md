@@ -40,11 +40,11 @@ Resume accepts the states below. Any other state errors with `resume requires an
 | `interrupted`, `failed`, `timeout` | Resume accepts it. |
 | `held`, push refused by the forge | Resume accepts it. See [A delivery held for the forge](./RB-30-environment-and-provider-holds.md#a-delivery-held-for-the-forge). |
 | `held` as `delivery_forge_observation_unavailable` | The completion could not read the forge. Resume accepts it. See [An unchanged published completion observation](#an-unchanged-published-completion-observation). |
-| `held` as `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge request before sending it. Wait for the recorded reset and available quota, then resume. |
+| `held` as `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge request before sending it. An owner drain with `--complete` resumes eligible runs after the reset. You can also resume the run manually once quota returns. |
 | `held` as `operator_stopped` | The host manager stopped the run. Resume accepts it. |
 | `held`, stopped by an implementer's blocker | Resume refuses it, with salvage steps in [a task blocked by an implementer's blocker](./RB-31-operator-decision-holds.md#a-task-blocked-by-an-implementers-blocker). |
 
-For `delivery_merge_quota_unsent`, resume re-observes the same pull request, reviewed head and current gates before it sends a merge. An early retry or continued exhaustion holds again.
+For `delivery_merge_quota_unsent`, resume re-observes the same pull request, reviewed head, base and current gates before it sends a merge. An early retry or continued exhaustion holds again. See [merge quota holds](../config/30-validation-holds.md#delivery_merge_quota_unsent) for automatic recovery eligibility and spacing.
 
 ### Resume the leaf run, not its wrapper
 

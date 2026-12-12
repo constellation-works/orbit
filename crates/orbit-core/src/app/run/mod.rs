@@ -88,7 +88,7 @@ use pipeline::{
 };
 use pr_repair::{auto_fix_stopped, unrepaired_check_repair};
 use resume::{OUT_OF_RUN_AUTO_FIX_KEY, shelving_run_id};
-use resume::{plan_completion_repair_resume, resume_lineage_run_ids, submit_completion_repair_run};
+use resume::{plan_completion_repair_resume, resume_lineage_run_ids};
 
 pub use crate::app::task::pilot::{
     TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
@@ -207,7 +207,7 @@ pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use pr_repair::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
     admit_pr_infrastructure, live_out_of_run_auto_fixes, pr_auto_fix_spent,
-    repair_out_of_run_pull_requests,
+    recover_merge_quota_holds, repair_out_of_run_pull_requests,
 };
 pub(crate) use pr_repair::{handed_back_hold, held_refusal};
 #[cfg(not(feature = "test-support"))]
@@ -282,6 +282,7 @@ pub(crate) use workflow_rule::{
 pub(crate) use record::{
     SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path,
 };
+pub(crate) use resume::submit_drain_resume;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use resume::submit_resume_run;
 pub(crate) use resume::{
@@ -296,7 +297,7 @@ pub(crate) use resume::{
     source_repair_retained_patch, stopped_native_settlement_proof, submit_delivery_recovery,
     unbound_publication_on_record_with, validate_source_repair_admission,
 };
-pub(crate) use resume::{PublishedResume, ResumePlan, task_ids_from_input};
+pub(crate) use resume::{DrainResume, PublishedResume, ResumePlan, task_ids_from_input};
 pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
 pub(crate) use review_hold::current_review_hold;
 pub use review_hold::{ReviewHold, ReviewHoldKind};
@@ -395,6 +396,8 @@ pub use reliability::pipeline_reliability;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use resume::submit_resume_run;
+#[cfg(feature = "test-support")]
+pub use resume::with_merge_quota_recovery_time;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use script_step::{

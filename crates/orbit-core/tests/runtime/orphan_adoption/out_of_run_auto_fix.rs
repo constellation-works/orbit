@@ -27,7 +27,9 @@ use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use super::*;
 use support::*;
 
-pub(super) use support::{LeafEnd, Shelf, fixture, repair_skip, started};
+pub(super) use support::{
+    Leaf, LeafEnd, Shelf, append_history, fixture, history_entry, repair_skip, started,
+};
 
 /// Records `rounds` as the checkpoints of steps 4.. as production writes them:
 /// each is a Success, and a step that failed or never ran has no entry.

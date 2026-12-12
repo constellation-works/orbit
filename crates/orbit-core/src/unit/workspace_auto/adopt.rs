@@ -1,10 +1,11 @@
 //! The drain step that adopts interrupted delivery leaves' open pull
-//! requests before it admits new work, and, in an `--auto-fix` drain, hands
-//! a conflicting or red Orbit pull request whose task has no live run back to
+//! requests before it admits new work, resumes a merge the local GitHub quota
+//! held once its reset passed, and, in an `--auto-fix` drain, hands a
+//! conflicting or red Orbit pull request whose task has no live run back to
 //! its delivery for a repair. What qualifies is
-//! `app::run::orphan_adoption`'s and
-//! `app::run::repair_out_of_run_pull_requests`'s decision; this step only supplies
-//! the drain's authority and its free leaf slots. Only a malformed step input
+//! `app::run::orphan_adoption`'s, `app::run::recover_merge_quota_holds`'s and
+//! `app::run::repair_out_of_run_pull_requests`'s decision; this step only
+//! supplies the drain's authority and its free leaf slots. Only a malformed step input
 //! or a non-contention checkpoint failure fails it; candidate store or forge
 //! errors are reported in the completed pass instead. A busy checkpoint is
 //! retried on the next iteration, without replaying an adoption's effects.
@@ -108,18 +109,32 @@ fn adoption_pass(
             .saturating_sub(occupied),
     };
     let mut output = crate::app::run::adopt_orphaned_deliveries(runtime, &authority, Utc::now());
-    // Adoption came first: its leaves hold slots the repairs may not. Without
-    // `auto_fix` the repair reports why it started nothing.
-    let adopted = output
-        .get("adopted")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
+    // Adoption came first: its leaves hold slots the recoveries and repairs
+    // may not. Without `auto_fix` the repair reports why it started nothing.
+    let started =
+        |pass: &Value, key: &str| pass.get(key).and_then(Value::as_array).map_or(0, Vec::len);
+    let adopted = started(&output, "adopted");
+    let quota = crate::app::run::recover_merge_quota_holds(
+        runtime.host(),
+        &authority,
+        authority.budget.saturating_sub(adopted),
+        &mut |run_id, recovery| {
+            crate::app::run::submit_drain_resume(
+                runtime,
+                run_id,
+                crate::app::run::DrainResume::MergeQuota(recovery),
+                Some(drain_run_id),
+            )
+        },
+    );
+    let recovered = started(&quota, "started");
     let repairs = crate::app::run::repair_out_of_run_pull_requests(
         runtime,
         &authority,
-        authority.budget.saturating_sub(adopted),
+        authority.budget.saturating_sub(adopted + recovered),
     );
     if let Some(object) = output.as_object_mut() {
+        object.insert("merge_quota".into(), quota);
         object.insert("auto_fix".into(), repairs);
     }
     Ok(output)

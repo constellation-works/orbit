@@ -1,11 +1,108 @@
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::record::OrbitEvent;
+use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, TaskHistoryEntry, TaskStatus};
+use orbit_types::workflow::{
+    DeliveryRefusal, current_completion_hold, pr_completion_has_merge_provenance,
+};
 use serde_json::{Value, json};
 
 use super::ResumePlan;
 use super::{plan_completion_repair_resume, plan_job_run_resume};
 use crate::OrbitRuntime;
 use crate::app::run::{PipelineInvokeResult, PipelineSubmission, SubmittedDefinition};
+use crate::app::task::{self, SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Stored;
+
+pub(crate) const MERGE_QUOTA_RECOVERY_EVENT: &str = "pr_merge_quota_recovered";
+
+pub(crate) struct MergeQuotaRecovery {
+    pub(crate) task_id: String,
+    pub(crate) pr_number: String,
+    pub(crate) reset_epoch_seconds: u64,
+    pub(crate) reset_at: DateTime<Utc>,
+    pub(crate) batch_id: String,
+    pub(crate) attempt: usize,
+    pub(crate) drain_run_id: String,
+}
+
+impl MergeQuotaRecovery {
+    /// Write the audit before a worker can act on the recovered publication.
+    pub(crate) fn record(
+        &self,
+        rt: &Stored,
+        source_run_id: &str,
+        resumed_run_id: &str,
+    ) -> Result<(), OrbitError> {
+        rt.ensure_coordination_task_write_permitted()?;
+        let note = json!({
+            "pr_number": self.pr_number,
+            "source_run_id": source_run_id,
+            "resumed_run_id": resumed_run_id,
+            "reset_epoch_seconds": self.reset_epoch_seconds,
+            "reset_at": self.reset_at,
+            "attempt": self.attempt,
+            "drain_run_id": self.drain_run_id,
+        });
+        rt.stores()
+            .tasks()
+            .with_task_write_lock(&self.task_id, &mut || {
+                let task = task::get_task(rt, &self.task_id)?;
+                let history = task::get_task_history(rt, &self.task_id)?;
+                if task.status != TaskStatus::Review
+                    || task.job_run_id.as_deref() != Some(&self.batch_id)
+                    || task.github_pr_number() != Some(&self.pr_number)
+                    || task.hold.is_some()
+                    || task
+                        .tags
+                        .iter()
+                        .any(|tag| matches!(tag.as_str(), NO_DRAIN_TAG | NO_AUTO_APPROVE_TAG))
+                    || current_completion_hold(task.status, &history).is_some()
+                    || pr_completion_has_merge_provenance(&history)
+                {
+                    return Err(OrbitError::PolicyDenied(
+                        "the held delivery or its completion authority changed before recovery"
+                            .into(),
+                    ));
+                }
+                rt.base().with_mutation(|| {
+                    rt.stores().task_records().update(
+                        &self.task_id,
+                        TaskRecordUpdateParams {
+                            actor: SYSTEM_ACTOR_LABEL.into(),
+                            append_history: vec![
+                                TaskHistoryEntry::new(
+                                    merge_quota_recovery_now(),
+                                    SYSTEM_ACTOR_LABEL,
+                                    MERGE_QUOTA_RECOVERY_EVENT,
+                                )
+                                .with_note(Some(note.to_string())),
+                            ],
+                            ..Default::default()
+                        },
+                    )?;
+                    Ok((
+                        (),
+                        OrbitEvent::TaskUpdated {
+                            id: self.task_id.clone(),
+                        },
+                    ))
+                })
+            })
+    }
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static RECOVERY_TIME: std::cell::Cell<Option<DateTime<Utc>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The reason a drain is resuming an existing delivery.
+pub(crate) enum DrainResume<'a> {
+    Repair(&'a Value),
+    MergeQuota(MergeQuotaRecovery),
+}
 
 /// Surface compatibility profile for a resume submission receipt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,8 +212,47 @@ pub fn submit_resume_run(
     claim_token: Option<&str>,
 ) -> Result<PipelineInvokeResult, OrbitError> {
     rt.require_workspace_claim("orbit.workflow.run.resume", claim_token)?;
-    let mut plan = plan_job_run_resume(rt, source_run_id)?;
-    if crate::app::run::held_refusal(&plan.source) == Some(DeliveryRefusal::MergeQuotaUnsent)
+    let plan = prepare_checkpoint_resume(plan_job_run_resume(rt, source_run_id)?, None)?;
+    submit_planned_resume(rt, &plan, actor)
+}
+
+/// Both drain resume routes use the ordinary claim and retry-lineage gates.
+pub(crate) fn submit_drain_resume(
+    rt: &OrbitRuntime,
+    source_run_id: &str,
+    reason: DrainResume<'_>,
+    actor: Option<&str>,
+) -> Result<PipelineInvokeResult, OrbitError> {
+    rt.require_workspace_claim("orbit.workflow.run.resume", None)?;
+    let plan = match reason {
+        DrainResume::Repair(repair) => plan_completion_repair_resume(rt, source_run_id, repair)?,
+        DrainResume::MergeQuota(recovery) => {
+            prepare_checkpoint_resume(plan_job_run_resume(rt, source_run_id)?, Some(recovery))?
+        }
+    };
+    submit_planned_resume(rt, &plan, actor)
+}
+
+fn prepare_checkpoint_resume(
+    mut plan: ResumePlan,
+    recovery: Option<MergeQuotaRecovery>,
+) -> Result<ResumePlan, OrbitError> {
+    let quota_held =
+        crate::app::run::held_refusal(&plan.source) == Some(DeliveryRefusal::MergeQuotaUnsent);
+    if let Some(recovery) = recovery {
+        if !quota_held
+            || plan.checkpoint_batch_id.as_deref() != Some(&recovery.batch_id)
+            || plan.resume_state.as_ref().is_none_or(|state| {
+                state.pipeline["pr_open"]["pr_number"].as_str() != Some(&recovery.pr_number)
+            })
+        {
+            return Err(OrbitError::InvalidInput(
+                "the held delivery no longer has its original completion checkpoints".into(),
+            ));
+        }
+        plan.merge_quota_recovery = Some(recovery);
+    }
+    if quota_held
         && let Some(state) = plan.resume_state.as_mut()
         && let Some(pr_number) = state.pipeline["pr_open"]["pr_number"].as_str()
     {
@@ -124,23 +260,30 @@ pub fn submit_resume_run(
         // checks the durable reset and reuses the original review pins.
         state.completion_deadlines.remove(pr_number);
     }
-    submit_planned_resume(rt, &plan, actor)
+    Ok(plan)
 }
 
-/// Submit a drain's out-of-run auto-fix of the pull request
-/// `source_run_id` opened: the resume
-/// [`plan_completion_repair_resume`] plans, through the same
-/// claim gate, lineage guard and ownership reconciliation as
-/// [`submit_resume_run`].
-pub(crate) fn submit_completion_repair_run(
-    rt: &OrbitRuntime,
-    source_run_id: &str,
-    repair: &serde_json::Value,
-    actor: Option<&str>,
-) -> Result<PipelineInvokeResult, OrbitError> {
-    rt.require_workspace_claim("orbit.workflow.run.resume", None)?;
-    let plan = plan_completion_repair_resume(rt, source_run_id, repair)?;
-    submit_planned_resume(rt, &plan, actor)
+/// Run merge-quota recovery passes on this thread at `now`, restoring the
+/// previous time on return or unwind. Other threads keep the real clock, and
+/// a resumed completion still reads the real clock for its reset.
+#[cfg(feature = "test-support")]
+pub fn with_merge_quota_recovery_time<T>(now: DateTime<Utc>, operation: impl FnOnce() -> T) -> T {
+    struct Restore(Option<DateTime<Utc>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            RECOVERY_TIME.set(self.0);
+        }
+    }
+    let _restore = Restore(RECOVERY_TIME.replace(Some(now)));
+    operation()
+}
+
+pub(crate) fn merge_quota_recovery_now() -> DateTime<Utc> {
+    #[cfg(feature = "test-support")]
+    if let Some(now) = RECOVERY_TIME.get() {
+        return now;
+    }
+    Utc::now()
 }
 
 /// Submit a resume `plan` made under the workspace claim.

@@ -72,7 +72,7 @@ pub(crate) fn handed_back_hold(refusal: DeliveryRefusal) -> bool {
         // completion would not be the owner landing, and the next step is to
         // read the pull request, not to send another merge.
         | DeliveryRefusal::MergeInProgress
-        // Quota recovery waits for reset through operator or resident resume.
+        // Quota recovery has its own owner-drain admission after the reset.
         | DeliveryRefusal::MergeQuotaUnsent
         | DeliveryRefusal::BaseChaseExhausted
         | DeliveryRefusal::OriginUnavailable
