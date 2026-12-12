@@ -627,6 +627,7 @@
     "orbit-runtime": {
       "test_function_paths": [
         "base/tests/role.rs::resolves_each_process_role_and_its_accessor_answers",
+        "host/forge/tests/bubblewrap_coverage.rs::evidence_reads_spend_the_reserve_only_for_the_final_pass",
         "host/forge/tests/bubblewrap_coverage.rs::excludes_superseded_failed_skipped_and_other_head_shard_coverage",
         "host/forge/tests/bubblewrap_coverage.rs::paginates_latest_jobs_and_rejects_incomplete_job_listings",
         "host/forge/tests/bubblewrap_coverage.rs::retains_earlier_still_effective_shard_passes_across_failed_job_reruns",

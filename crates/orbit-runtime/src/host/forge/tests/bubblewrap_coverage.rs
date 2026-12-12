@@ -26,6 +26,8 @@ struct FakeGh {
     job_pages: Vec<Value>,
     artifacts: BTreeMap<String, Value>,
     downloads: usize,
+    guard: bool,
+    callers: Vec<orbit_tools::github_quota::GithubCaller>,
 }
 
 thread_local! {
@@ -43,6 +45,8 @@ impl Fixture {
                 job_pages,
                 artifacts,
                 downloads: 0,
+                guard: false,
+                callers: Vec::new(),
             });
         });
         Self
@@ -60,16 +64,27 @@ impl Drop for Fixture {
 }
 
 // Crate visibility lets the sibling source module bind this test-only double.
-pub(crate) fn task_forge_gh_request(
-    _env: &Env,
+pub(crate) fn task_forge_gh_request_as(
+    env: &Env,
+    caller: orbit_tools::github_quota::GithubCaller,
     request: ExecRequest,
-    _repo_root: &Path,
+    repo_root: &Path,
     _label: &str,
 ) -> Result<String, OrbitError> {
     GH.with_borrow_mut(|gh| {
         let gh = gh
             .as_mut()
             .expect("real gh is forbidden in forge unit tests");
+        gh.callers.push(caller);
+        if gh.guard {
+            crate::host::forge::task_forge_gh_request_as(
+                env,
+                caller,
+                request.clone(),
+                repo_root,
+                "fixture",
+            )?;
+        }
         let args: Vec<&str> = request.args.iter().map(String::as_str).collect();
         match args.as_slice() {
             ["api", endpoint] if endpoint.contains("/actions/workflows/ci.yml/runs?") => {
@@ -192,7 +207,7 @@ fn retains_earlier_still_effective_shard_passes_across_failed_job_reruns() {
     let fixture = Fixture::install(green_run(RUN_ID, 2), jobs, artifacts);
 
     let evidence = GhTaskPrForge::new(&Env::capture())
-        .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD)
+        .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD, false)
         .expect("partial rerun coverage lookup succeeds")
         .expect("retains still-effective shard passes from earlier attempt");
 
@@ -284,7 +299,7 @@ fn excludes_superseded_failed_skipped_and_other_head_shard_coverage() {
     let _fixture = Fixture::install(green_run(RUN_ID, 2), jobs, artifacts);
 
     let evidence = GhTaskPrForge::new(&Env::capture())
-        .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD)
+        .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD, false)
         .expect("coverage lookup succeeds")
         .expect("only the valid non-superseded shard pass remains");
 
@@ -310,7 +325,7 @@ fn returns_none_when_only_skipped_or_failed_shards_exist_without_downloading() {
     let fixture = Fixture::install(green_run(RUN_ID, 2), jobs, artifacts);
 
     let evidence = GhTaskPrForge::new(&Env::capture())
-        .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD)
+        .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD, false)
         .expect("skipped run returns Ok(None)");
 
     assert!(evidence.is_none());
@@ -342,7 +357,7 @@ fn paginates_latest_jobs_and_rejects_incomplete_job_listings() {
     let _fixture = Fixture::install(green_run(RUN_ID, 2), jobs, artifacts);
 
     let evidence = GhTaskPrForge::new(&Env::capture())
-        .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD)
+        .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD, false)
         .expect("paginated job listing succeeds")
         .expect("collects passes from both pages");
     assert_eq!(
@@ -368,8 +383,92 @@ fn paginates_latest_jobs_and_rejects_incomplete_job_listings() {
     );
 
     let evidence = GhTaskPrForge::new(&Env::capture())
-        .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD)
+        .hosted_bubblewrap_tests(Path::new("."), PR_NUMBER, HEAD, false)
         .expect("incomplete listing fails closed");
     assert!(evidence.is_none());
     assert_eq!(fixture.downloads(), 0);
+}
+
+#[test]
+fn evidence_reads_spend_the_reserve_only_for_the_final_pass() {
+    use orbit_tools::github_quota::{
+        self, GithubCaller, GithubQuotaPolicy, GithubQuotaStore, ObservedQuota, RateLimitAnswer,
+    };
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    for (remaining, final_pass, succeeds) in
+        [(99, false, false), (99, true, true), (0, true, false)]
+    {
+        let scratch = tempfile::tempdir().unwrap();
+        let records = tempfile::tempdir().unwrap();
+        let _gh = github_quota::FixtureGh::create(scratch.path(), false).unwrap();
+        let env = Env::from_vars([
+            (
+                "PATH",
+                format!("{}:/usr/bin:/bin", scratch.path().display()),
+            ),
+            ("HOME", scratch.path().display().to_string()),
+        ]);
+        let request = orbit_tools::github_cli::gh_exec_request(
+            vec![
+                "api".into(),
+                format!(
+                    "repos/{{owner}}/{{repo}}/actions/workflows/ci.yml/runs?head_sha={HEAD}&event=pull_request"
+                ),
+            ],
+            None,
+            15_000,
+        );
+        let request = orbit_tools::github_auth::bind_gh_environment(&env, &request);
+        let account = github_quota::request_account_key(&env, &request);
+        let store = GithubQuotaStore::new(records.path().to_path_buf());
+        let policy = GithubQuotaPolicy::default();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        store.refresh_if_due(&policy, &account, now, &|| {
+            RateLimitAnswer::Known(BTreeMap::from([(
+                github_quota::RESOURCE_CORE.to_string(),
+                ObservedQuota {
+                    limit: 5000,
+                    remaining,
+                    reset_epoch_seconds: now + 600,
+                },
+            )]))
+        });
+        let fixture = Fixture::install(
+            green_run(RUN_ID, 1),
+            vec![json!({"total_count": 1, "jobs": [job("Test shard 1/3", 1, "success", HEAD)]})],
+            BTreeMap::from([(
+                "orbit-bubblewrap-coverage-v1-1-1".into(),
+                manifest(1, HEAD, &["orbit-engine example::test"]),
+            )]),
+        );
+        GH.with_borrow_mut(|gh| gh.as_mut().unwrap().guard = true);
+        let result = github_quota::with_scoped_guard(store, policy, || {
+            GhTaskPrForge::new(&env).hosted_bubblewrap_tests(
+                scratch.path(),
+                PR_NUMBER,
+                HEAD,
+                final_pass,
+            )
+        });
+        assert_eq!(
+            result.as_ref().is_ok_and(Option::is_some),
+            succeeds,
+            "remaining={remaining}, final_pass={final_pass}, result={result:?}"
+        );
+        let callers = GH.with_borrow(|gh| gh.as_ref().unwrap().callers.clone());
+        assert!(callers.iter().all(|caller| *caller
+            == if final_pass {
+                GithubCaller::DeliveryMutation
+            } else {
+                GithubCaller::Delivery
+            }));
+        assert_eq!(fixture.downloads(), usize::from(succeeds));
+        if succeeds {
+            assert_eq!(callers.len(), 3);
+        }
+    }
 }

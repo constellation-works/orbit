@@ -16,11 +16,13 @@ use crate::context::hosts::{ScratchGcReport, ValidatedTree, WorktreeGcTaskLookup
 /// provider telemetry, tool runs and model identity.
 pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
     /// Tests hosted Linux CI recorded passing for this pull request head.
+    /// `final_pass` permits spending the delivery reserve immediately before merge.
     fn hosted_bubblewrap_tests(
         &self,
         _repo: &std::path::Path,
         _number: u64,
         _head: &str,
+        _final_pass: bool,
     ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
         Ok(None)
     }
