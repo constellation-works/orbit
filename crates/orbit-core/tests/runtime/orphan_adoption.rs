@@ -19,6 +19,7 @@
 //! stays the lineage's live attempt while the test asserts.
 
 mod held_handback;
+mod merge_quota_recovery;
 mod out_of_run_auto_fix;
 
 use chrono::Utc;

@@ -179,6 +179,7 @@ impl UnreportedChecks {
                     head_sha: head_sha.to_string(),
                     required_names,
                     owed_names: owed.to_vec(),
+                    names_are_pending_snapshot: false,
                 });
             }
             return None;
@@ -204,10 +205,37 @@ impl UnreportedChecks {
                     head_sha: head_sha.to_string(),
                     required_names: pending_check_runs,
                     owed_names: owed.to_vec(),
+                    names_are_pending_snapshot: true,
                 });
             }
         }
         None
+    }
+
+    /// Base tip from the last required-checks read, when that read reported one.
+    /// A cheap check-runs poll does not fetch a new tip.
+    pub(in crate::executor::automation::vcs) fn observed_base_tip(&self) -> Option<&str> {
+        self.cached_required_checks
+            .as_ref()
+            .and_then(|checks| checks.base_sha.as_deref())
+            .filter(|sha| !sha.is_empty())
+    }
+
+    /// Required-check name, status and conclusion from the last full read.
+    /// Empty when that read has not been cached.
+    pub(in crate::executor::automation::vcs) fn cached_required_poll_identities(
+        &self,
+    ) -> Vec<(String, String, String)> {
+        self.cached_required_checks
+            .as_ref()
+            .map(|checks| {
+                checks
+                    .checks
+                    .iter()
+                    .filter_map(StatusCheck::poll_identity)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// The existing branch-policy refinement, if it ran. This retains only

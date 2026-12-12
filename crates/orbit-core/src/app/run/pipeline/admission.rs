@@ -483,6 +483,12 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 pipeline_run_queue_position(&active_runs, &run.run_id, spec.max_active_runs);
             let queued = queue_position.is_some();
 
+            if let Some(plan) = resume
+                && let Some(recovery) = &plan.merge_quota_recovery
+            {
+                recovery.record(rt.stored(), &plan.source.run_id, &run.run_id)?;
+            }
+
             // A repeated automation admission resolves the original run.
             // Only pending runs need delivery; the existing Start CAS
             // fences workers.

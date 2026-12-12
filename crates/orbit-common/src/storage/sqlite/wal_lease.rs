@@ -76,3 +76,49 @@ pub fn lease_wal_file_set(path: &Path) -> Result<Option<WalFileSetLease>, OrbitE
         _connection: Mutex::new(connection),
     }))
 }
+
+/// Open an existing database, request WAL, and keep its sidecars linked.
+///
+/// [`lease_wal_file_set`] only holds a database that is already in WAL mode.
+/// A confined plugin child cannot create a missing `-wal` or `-shm` beside
+/// the database, so the host asks for WAL while it is still unconfined and
+/// holds the connection for the child's life. A missing path, a path that is
+/// not a regular file, a read-only open, or a database that stays out of WAL
+/// mode returns `Ok(None)`: the caller leaves the sandbox unchanged rather
+/// than granting a directory create. The held connection does not keep a
+/// transaction.
+pub fn pin_wal_file_set(path: &Path) -> Result<Option<WalFileSetLease>, OrbitError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(sqlite_path_error("inspect", path, error)),
+    }
+
+    let opened = super::connection::open_private(path)?;
+    if opened.read_only {
+        return Ok(None);
+    }
+    let journal_mode =
+        pragma::get::<String>(&opened.connection, "journal_mode").map_err(|error| {
+            sqlite_operation_error(Some(path), "inspect pinned journal mode", &error)
+        })?;
+    if !journal_mode.eq_ignore_ascii_case("wal") {
+        return Ok(None);
+    }
+    // Touch the schema so SQLite creates the sidecar pair before the caller
+    // compiles a sandbox rule against those inodes.
+    opened
+        .connection
+        .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map_err(|error| {
+            sqlite_operation_error(Some(path), "initialize pinned WAL file set", &error)
+        })?;
+
+    Ok(Some(WalFileSetLease {
+        path: path.to_path_buf(),
+        _connection: Mutex::new(opened.connection),
+    }))
+}

@@ -314,8 +314,11 @@ never copied into the unit file.
    orbit doctor              # env-pass row, and claude-worker-token on macOS
    ```
 
-A drain or ship run you start by hand does not read `clock.env`; start it
-from a login shell. A dry-run tick loads nothing. The full loading rules are
+A drain or ship run you start from a shell does not read `clock.env`; start
+it from a login shell. A job the dashboard starts, and a job `orbit mcp serve`
+starts on this machine, read it. A non-empty value already in that
+process wins, and any admitted name the process lacks comes from the file.
+A dry-run tick loads nothing. The full loading rules are
 in the [`clock.env` reference](/reference/config/#scheduled-credentials-clockenv).
 
 ### Claude on macOS

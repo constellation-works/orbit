@@ -301,9 +301,7 @@ those reads when troubleshooting a rate limit.
 While required check runs are still queued or in progress on a pinned head, completion and
 landing polls also switch to a single `GET commits/{sha}/check-runs?filter=latest&per_page=100`
 read (paginating only when `total_count` exceeds the page) instead of repeating full PR status
-or `actions/runs` and `/jobs` listings. Every check run must carry the expected `head_sha`; a
-stale answer is rejected, and once checks conclude or any required check fails, Orbit falls
-through to the full PR status, required-checks, and jobs reads before merging or classifying.
+or `actions/runs` and `/jobs` listings. Every check run must carry the expected `head_sha`; a stale answer is rejected, and once checks conclude, any required check fails, any check run fails when the polled names are a snapshot of the checks pending at the start, or a stale head is observed, Orbit ends the cheap poll and reads the full PR status on that iteration. Required-checks and jobs reads are conditional on what that fresh status shows: they are collected only when the resulting merge or failure-classification path needs that policy or job evidence. A refreshed rollup that still reports only pending checks refines to `Pending` before any required-check read and recovers without jobs reads, so the poll waits again.
 
 ### A changed review obligation
 

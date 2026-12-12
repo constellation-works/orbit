@@ -455,7 +455,7 @@ refresh_interval_seconds = 60
 |---|---|---|---|---|
 | `machine.github_quota.agent_reserve_percent` | `20` | `0..=100` | Standard | Reserve share agent `github.*` reads may not spend (`0` disables refusal) |
 | `machine.github_quota.background_reserve_percent` | `10` | `0..=100` | Standard | Reserve share background reads may not spend (`0` disables refusal) |
-| `machine.github_quota.delivery_reserve_percent` | `2` | `0..=100` | Standard | Reserve share of the `core` bucket only delivery mutations may spend (`2` is 100 of 5,000 calls; `0` keeps none; `graphql` keeps no such reserve) |
+| `machine.github_quota.delivery_reserve_percent` | `2` | `0..=100` | Standard | Reserve share of the `core` bucket only delivery mutations may spend (`2` is 100 of 5,000 calls; `0` keeps none; an agent or background `0` bypasses it; `graphql` keeps no such reserve) |
 | `machine.github_quota.refresh_interval_seconds` | `60` | `10..=3600` | Advanced | Shortest interval between unclipped host rate-limit probes (endpoint costs no quota) |
 
 ### Caller classes and local refusals
@@ -464,14 +464,14 @@ A *sweep* is a scheduled repository-wide check, such as for CI failures or secur
 
 | Class | Callers | Reserve |
 |---|---|---|
-| Delivery mutation | Merge and auto-merge requests, the PR view, required-checks and merge-capability reads completion makes for its final pass, and CI rerun requests with the workflow listing that selects the run to rerun | None; the only class that may spend the `core` delivery reserve, down to `0` |
+| Delivery mutation | Merge and auto-merge requests, the PR view, required-checks and merge-capability reads completion makes for its final pass, and CI rerun requests with the workflow listing that selects the run to rerun | None; delivery mutations never observe a reserve |
 | Delivery | Every other private VCS call for PR open, completion polling, landing and task PR forge | `delivery_reserve_percent` on `core`; none on `graphql` |
-| Background | CI and security-alert sweeps, auto-task sources and deterministic job-step `github.*` calls | `background_reserve_percent` (at least `delivery_reserve_percent` on `core`) |
-| Agent | Agent `github.*` tool calls and any other `github.*` call, including attention's CI read | `agent_reserve_percent` (at least `delivery_reserve_percent` on `core`) |
+| Background | CI and security-alert sweeps, auto-task sources and deterministic job-step `github.*` calls | `background_reserve_percent` (at least `delivery_reserve_percent` on `core`; `0` disables refusal, delivery floor included) |
+| Agent | Agent `github.*` tool calls and any other `github.*` call, including attention's CI read | `agent_reserve_percent` (at least `delivery_reserve_percent` on `core`; `0` disables refusal, delivery floor included) |
 
 A read is refused locally, without calling GitHub, once the resource's remaining count is at or below its class's reserve. It stays refused until GitHub's reset. Delivery's own polling reads therefore cannot spend the `core` calls its merge needs; the delivery reserve does not apply to `graphql`, so completion's GraphQL status reads keep their prior policy. A class whose own reserve is `0` has its refusal disabled, the delivery reserve included.
 
-- **Hold after exhaustion.** After GitHub's authenticated primary rate-limit answer for a resource, or a rate-limit read showing `0` remaining, every read of that resource on the host (delivery mutations included) is refused locally until reset (`Retry-After` if no reset is known, else one refresh interval). The other resource is unaffected.
+- **Hold after exhaustion.** After GitHub's authenticated primary rate-limit answer for a resource, or a rate-limit read showing `0` remaining, every read of that resource on the host (delivery mutations included) is refused locally until reset: the future reset the throttled response named, else its `Retry-After`, else the recorded future reset, else one refresh interval. The other resource is unaffected.
 - **Typed refusal.** A local refusal returns the same typed throttle as GitHub's answer, naming the resource and resume time and telling agents not to retry early. Completion and landing wait under their deferral policy, and sweeps defer as usual.
 - **Log fallback refusals.** `github.run.logs` returns the refusal as an error even when refusing the job-log fallback after an empty, not-yet-ready or invalid-zip run log read (scoped or unscoped), never as empty success or a missing-selection error.
 - **Unknown state.** An unreadable or unauthenticated rate-limit answer leaves reads allowed and reports `unknown`, never `0` remaining. Failure to read or write the record never refuses a read, and a read-only process still enforces refusals.
@@ -495,7 +495,8 @@ Run `orbit tool run github.auth.status` to inspect the record under `quota`.
 | Field | What it reports |
 |---|---|
 | Limit, remaining, reset | Current resource counts (`state: unknown` if GitHub's answer could not be read) |
-| Refusal flags | Whether agent, background or delivery reads are currently refused |
+| Refusal flags | Whether agent (`agent_reads_refused`), background (`background_reads_refused`), delivery polling (`delivery_reads_refused`), and delivery mutation (`delivery_mutations_refused`, only under a rate-limit hold) reads are currently refused |
+| Reserve shares | The configured `agent_reserve_percent`, `background_reserve_percent`, and `delivery_reserve_percent` |
 | Class counters | Calls and refusals per caller class in the current window |
 | `consumers` | Guarded calls per normalized consumer, highest first |
 | `untracked_calls` | Calls GitHub counted in the window not made by guarded calls here (other hosts, other processes or external `gh`) |

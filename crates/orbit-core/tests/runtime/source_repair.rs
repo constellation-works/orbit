@@ -112,6 +112,8 @@ use completion::prerequisite::{
     transient_required_check_and_merge_capability_reads_resume_completion,
 };
 use completion::quota::{
+    drain_recovery_stops_when_the_head_or_base_changes,
+    drain_resumes_an_unsent_merge_after_its_reset_and_lands,
     resident_quota_recovery_respects_operator_decisions, resident_resumes_expired_core_hold_once,
 };
 use completion::{
@@ -1182,6 +1184,12 @@ crate::scenario_table!(
     resident_completion_quota_scenarios,
     resident_resumes_expired_core_hold_once,
     resident_quota_recovery_respects_operator_decisions,
+);
+
+crate::scenario_table!(
+    drain_completion_quota_scenarios,
+    drain_resumes_an_unsent_merge_after_its_reset_and_lands,
+    drain_recovery_stops_when_the_head_or_base_changes,
 );
 
 crate::scenario_table!(

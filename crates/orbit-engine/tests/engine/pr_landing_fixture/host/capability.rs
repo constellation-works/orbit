@@ -105,8 +105,9 @@ impl_test_host! {
             _repo: &Path,
             number: u64,
             head: &str,
+            final_pass: bool,
         ) -> Res<Option<orbit_types::workflow::ObservedEvidence>> {
-            locked(&self.bubblewrap_calls).push((number, head.to_string()));
+            locked(&self.bubblewrap_calls).push((number, head.to_string(), final_pass));
             locked(&self.bubblewrap_answers)
                 .pop_front()
                 .unwrap_or(Ok(None))

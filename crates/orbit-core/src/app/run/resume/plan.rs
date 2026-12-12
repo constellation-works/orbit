@@ -47,6 +47,8 @@ pub(crate) struct ResumePlan {
     /// The batch id the reused checkpoints will keep handing to delivery steps.
     /// `None` when nothing is reused (`worktree_setup` re-runs and re-claims).
     pub(crate) checkpoint_batch_id: Option<String>,
+    /// Audit required before an automatically recovered merge can run.
+    pub(crate) merge_quota_recovery: Option<super::submit::MergeQuotaRecovery>,
     /// Definition pinned beside the source run. `None` for a catalog-backed
     /// source, which keeps resolving `source.job_id` at admission.
     pub(crate) pinned_definition: Option<PinnedRunDefinition>,
@@ -424,6 +426,7 @@ fn plan_resume(
         ancestors,
         review_checkpoints,
         checkpoint_batch_id,
+        merge_quota_recovery: None,
         pinned_definition,
         completion_repair: repair.is_some(),
     })

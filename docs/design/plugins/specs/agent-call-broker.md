@@ -165,7 +165,9 @@ source deadline through the socket and both provider requests. They identify the
 workspace's public GitHub repository, pin the host to github.com and verify the returned
 repository before caching; an unrecognized origin or mismatched response degrades the source.
 The optional `deadline_ms`
-input is a Unix-millisecond deadline. With
+input is a Unix-millisecond deadline that bounds connection establishment and the whole socket
+exchange. A full listener queue or a response still arriving at the deadline is refused as a
+degraded source, however steadily the response progresses. With
 `ORBIT_PLUGIN_BROKER` set, the nested `orbit` forwards these like a plugin
 tool, and the broker runs them on the host with its own `gh` credentials, in the run's
 worktree. Their output is the tool's own bounded, redacted projection; no token, config or

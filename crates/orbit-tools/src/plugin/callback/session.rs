@@ -72,6 +72,10 @@ pub struct PluginCallbackSession {
     /// when its ceiling admits one ([`Self::open_host_route`]).
     #[cfg(unix)]
     host_route: Option<super::host_route::HostRoute>,
+    /// WAL file sets for the store files this sandbox grants. Held for the
+    /// session's life, which is the child's life, so last-close cleanup cannot
+    /// replace the inodes the sandbox bound.
+    wal_leases: Vec<orbit_common::storage::SqliteWalPin>,
 }
 
 impl PluginCallbackSession {
@@ -188,6 +192,7 @@ impl PluginCallbackSession {
                         credential,
                         #[cfg(unix)]
                         host_route: None,
+                        wal_leases: Vec::new(),
                     });
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -284,6 +289,28 @@ impl PluginCallbackSession {
     /// the child starts, and [`Self::bind_pid`] never replaces it.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Hold WAL file sets for the store files `write_files` grants, until this
+    /// session drops.
+    ///
+    /// Only an existing `orbit.db` or `semantic.db` is pinned, and never a
+    /// database under a `plugins` path. Sidecars and lock files are left to
+    /// that open. A store that cannot enter WAL mode is skipped so the
+    /// sandbox is not widened to create one.
+    pub(crate) fn pin_granted_sqlite_stores(
+        &mut self,
+        write_files: &[PathBuf],
+    ) -> Result<(), OrbitError> {
+        for path in write_files {
+            if !is_runtime_sqlite_store(path) {
+                continue;
+            }
+            if let Some(pin) = orbit_common::storage::SqliteWalPin::pin(path)? {
+                self.wal_leases.push(pin);
+            }
+        }
+        Ok(())
     }
 
     /// Record the spawned child's pid and start time for stale-session cleanup
@@ -386,6 +413,20 @@ pub(super) struct SessionRecord {
     pub(super) token: String,
     pub(super) pid: u32,
     pub(super) starttime: u64,
+}
+
+/// Whether `path` is a host or workspace store the plugin sandbox grants by
+/// file name. Plugin-state databases are not runtime stores.
+fn is_runtime_sqlite_store(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if name != "orbit.db" && name != "semantic.db" {
+        return false;
+    }
+    !path
+        .components()
+        .any(|component| component.as_os_str() == "plugins")
 }
 
 /// Create the session directory owner-only and make an existing one so.

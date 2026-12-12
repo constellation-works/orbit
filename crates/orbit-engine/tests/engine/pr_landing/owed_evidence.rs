@@ -285,7 +285,7 @@ fn a_partial_owed_to_bubblewrap_tests_completes_after_confirmed_merge_when_secon
                     assert!(evidence.contains(test_id), "{case}: {evidence}");
                     assert_eq!(
                         host.bubblewrap_calls(),
-                        vec![(42, fx.candidate.clone())],
+                        vec![(42, fx.candidate.clone(), true)],
                         "{case}: preflight verified exact head once"
                     );
                 });
@@ -340,7 +340,7 @@ fn pr_complete_recovery_after_uncertain_merge_uses_preflight_only_for_verified_h
                 assert!(notes(&host, UNMET_CRITERIA_HELD_EVENT).is_empty());
                 assert_eq!(
                     host.bubblewrap_calls(),
-                    vec![(42, fx.candidate.clone())],
+                    vec![(42, fx.candidate.clone(), true)],
                     "recovery reuses preflight for the matching verified head"
                 );
             });
@@ -403,7 +403,7 @@ fn pr_complete_recovery_after_uncertain_merge_uses_preflight_only_for_verified_h
                 assert_eq!(notes(&host, UNMET_CRITERIA_HELD_EVENT).len(), 1);
                 assert_eq!(
                     host.bubblewrap_calls(),
-                    vec![(42, new_head)],
+                    vec![(42, new_head, false)],
                     "head mismatch falls back to fresh lookup for the merged head"
                 );
             });

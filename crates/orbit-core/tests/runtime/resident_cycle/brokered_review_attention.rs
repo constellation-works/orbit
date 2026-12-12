@@ -149,7 +149,17 @@ fn cycle_attention_with_input(
     local_path: &str,
     input: Value,
 ) -> Value {
-    let socket = broker.socket_path().to_str().unwrap().to_string();
+    cycle_attention_at_socket(fx, run, broker.socket_path(), local_path, input)
+}
+
+fn cycle_attention_at_socket(
+    fx: &Fixture,
+    run: &str,
+    socket: &Path,
+    local_path: &str,
+    input: Value,
+) -> Value {
+    let socket = socket.to_str().unwrap().to_string();
     let vars = [
         ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
         ("ORBIT_RUN_ID", Some(run)),
@@ -384,6 +394,88 @@ fn stalled_broker_read_preserves_other_attention() {
     assert!(
         elapsed < std::time::Duration::from_secs(12),
         "{elapsed:?}: {response}"
+    );
+    assert!(
+        response["degraded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["kind"] == "review_delivery_stalled"
+                && entry["code"] == "source_unavailable"
+                && entry["message"].as_str().unwrap().contains(&review)),
+        "{response}"
+    );
+    assert!(
+        response["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "run_failed"),
+        "{response}"
+    );
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn full_broker_queue_degrades_review_and_preserves_other_attention() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::brokered_review_attention::full_broker_queue_degrades_review_and_preserves_other_attention",
+    ) {
+        return;
+    }
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let fx = fixture();
+    git_in(
+        &fx.repo,
+        &["remote", "add", "origin", "git@github.com:acme/orbit.git"],
+    );
+    let watched = fx.task("Watched");
+    let mandate = fx.mandate(&watched);
+    fx.grant(&mandate, &["dispatch"]);
+    let review = fx.add_task(TaskAddParams {
+        title: "Stalled review".into(),
+        description: "Review task".into(),
+        acceptance_criteria: vec!["Observe the review".into()],
+        status: Some(TaskStatus::Review),
+        external_refs: vec![orbit_types::task::ExternalRef::github_pr(PR).unwrap()],
+        ..Default::default()
+    });
+    let run = fx.cycle_run(&mandate, "brokered-review-full-queue");
+    fx.begin_cycle(&run, Utc::now());
+    let KeyedJobRunAdmission::Admitted(failed) = fx
+        .jobs
+        .insert_automation_job_run(
+            "delivery_pipeline",
+            json!({"task_ids": [watched]}),
+            "failed-full-queue",
+        )
+        .unwrap()
+    else {
+        panic!("fresh run");
+    };
+    fx.stop_run(&failed.run_id, JobRunState::Failed);
+    let dir = tempfile::Builder::new()
+        .prefix("orbit-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = dir.path().join("broker.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    // SAFETY: listener owns a live socket; zero backlog admits one queued peer on Linux.
+    assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+    let _queued = UnixStream::connect(&socket).unwrap();
+    let started = std::time::Instant::now();
+    let response = cycle_attention_at_socket(
+        &fx,
+        &run,
+        &socket,
+        &path_with(&fx.repo),
+        json!({"kind": ["review_delivery_stalled", "run_failed"]}),
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(12),
+        "{response}"
     );
     assert!(
         response["degraded"]

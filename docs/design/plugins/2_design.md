@@ -1041,8 +1041,13 @@ can probe the denied `state/plugins/` parent on macOS.
 - A granted root outside those prefixes is never created, even with consent; it must already
   exist or the call is refused with a diagnostic telling the operator to create it
   (`the_host_materializes_its_own_write_roots_and_never_a_manifest_path_outside_them`).
-- Named write *files* are never created (they belong to SQLite and the generation protocol);
-  an absent file yields no grant. The spawning host has already opened the store.
+- Named write *files* are never created by the materializer (they belong to SQLite and the
+  generation protocol); an absent file yields no grant. While the host is still unconfined, it
+  pins `orbit.db` and `semantic.db` for the child's life: that open creates missing WAL and
+  shared-memory sidecars, and the session holds the connection so last-close cleanup cannot
+  replace the inodes the rule binds. Store connections set `PRAGMA temp_store=MEMORY`, so a
+  statement journal or temporary table does not need a writable temp directory or a new file
+  under the host root.
 
 **Landlock carve-outs.** Landlock has no deny rule, so the unreadable trees are compiled by
 granting no ancestor of a denied path and granting each allowed sibling in its own right

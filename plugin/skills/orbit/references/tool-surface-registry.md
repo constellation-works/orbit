@@ -95,10 +95,11 @@ present on this execution lane (`available`) and whether it holds usable
 credentials there (`authenticated`). Neither is an error: record a
 capability-unavailable outcome, not a clean result.
 
-`quota` is the host's GitHub API quota record for this account: per resource
-(`core`, `graphql`) the limit, remaining count and reset time (`state: unknown`
-when unreadable), whether agent, background or delivery reads are currently
-refused, and the calls each caller class made in the current window.
+Top-level `quota` fields: `agent_reserve_percent`, `background_reserve_percent`,
+`delivery_reserve_percent`; `quota.resources[]` entries: `limit`, `remaining`,
+`reset_at` (`state: unknown` if unreadable), per-class `calls`/`refused` counters
+and refusal flags; `delivery_mutations_refused`: hold-only.
+
 
 ### GitHub tag, pull-request and check reads
 

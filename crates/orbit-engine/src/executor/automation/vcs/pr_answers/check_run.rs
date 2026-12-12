@@ -9,7 +9,7 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::answers::{CheckState, classify_check_fields};
+use super::answers::{CheckState, classify_check_fields, poll_token};
 use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
 
@@ -24,6 +24,21 @@ pub(in crate::executor::automation::vcs) struct CommitCheckRun {
     pub(in crate::executor::automation::vcs) state: Option<CheckState>,
     /// Owner-owed classification (only explicit `SUCCESS` counts as passed).
     pub(in crate::executor::automation::vcs) owed_state: Option<CheckState>,
+    /// Lowercased provider status. Poll comparison only.
+    status: String,
+    /// Lowercased provider conclusion; empty while the run has not concluded.
+    conclusion: String,
+}
+
+impl CommitCheckRun {
+    /// Name plus normalized status and conclusion, for poll comparison.
+    pub(in crate::executor::automation::vcs) fn poll_identity(&self) -> (String, String, String) {
+        (
+            self.name.clone(),
+            self.status.clone(),
+            self.conclusion.clone(),
+        )
+    }
 }
 
 /// What one cheap check-runs read tells a pending-wait caller.
@@ -58,6 +73,30 @@ pub(in crate::executor::automation::vcs) struct PendingCheckTarget {
     pub(in crate::executor::automation::vcs) head_sha: String,
     pub(in crate::executor::automation::vcs) required_names: Vec<String>,
     pub(in crate::executor::automation::vcs) owed_names: Vec<String>,
+    /// True when `required_names` is a snapshot of the check runs pending when
+    /// the poll began, not the full required list. A failed check run outside
+    /// the snapshot then still ends the poll.
+    pub(in crate::executor::automation::vcs) names_are_pending_snapshot: bool,
+}
+
+impl PendingCheckTarget {
+    /// Assess one cheap check-runs answer against this target.
+    pub(in crate::executor::automation::vcs) fn assess(
+        &self,
+        runs: &CommitCheckRuns,
+    ) -> PendingChecksVerdict {
+        let verdict = runs.assess_required(&self.required_names, &self.owed_names);
+        if self.names_are_pending_snapshot
+            && verdict == PendingChecksVerdict::Pending
+            && runs
+                .check_runs
+                .iter()
+                .any(|run| run.state == Some(CheckState::Failed))
+        {
+            return PendingChecksVerdict::Unsuccessful;
+        }
+        verdict
+    }
 }
 
 /// The latest check runs for one commit, with explicit head-SHA freshness.
@@ -135,6 +174,8 @@ impl CommitCheckRuns {
                 head_sha,
                 state,
                 owed_state,
+                status: poll_token(status),
+                conclusion: poll_token(conclusion),
             });
         }
         Ok(Self {
@@ -142,6 +183,16 @@ impl CommitCheckRuns {
             check_runs,
             stale_head,
         })
+    }
+
+    /// One `(name, status, conclusion)` per check run, for poll comparison.
+    pub(in crate::executor::automation::vcs) fn poll_identities(
+        &self,
+    ) -> Vec<(String, String, String)> {
+        self.check_runs
+            .iter()
+            .map(CommitCheckRun::poll_identity)
+            .collect()
     }
 
     /// Decide whether `required_names` and `owed_names` are still pending on

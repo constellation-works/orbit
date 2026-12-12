@@ -130,6 +130,9 @@
         "process/tests/identity.rs::partial_linux_group_scans_cannot_certify_death_and_vanished_pids_do_not_delay_cleanup",
         "process/tests/signal.rs::retained_signal_identity_never_targets_a_reused_numeric_pid",
         "process/tests/stopped_descendants.rs::a_stopped_pid_with_another_start_identity_is_never_signalled",
+        "storage/tests/sqlite.rs::default_pragmas_keep_temp_store_in_memory",
+        "storage/tests/sqlite.rs::pin_does_not_create_a_missing_database",
+        "storage/tests/sqlite.rs::pin_recreates_wal_sidecars_and_holds_their_inodes",
         "storage/tests/sqlite.rs::private_permission_hardening_follows_the_opened_file_across_a_swap"
       ]
     },
@@ -137,6 +140,7 @@
       "test_function_paths": [
         "crew/tests/pools.rs::malformed_pools_name_the_setting_they_came_from",
         "resolved/tests/execution_env.rs::inherit_mode_omits_privilege_bearing_orbit_names",
+        "resolved/tests/execution_env.rs::mcp_and_service_owner_jobs_pass_the_same_clock_env_names",
         "tests/retired_providers.rs::crew_naming_a_retired_provider_fails_with_named_refusal",
         "tests/retired_providers.rs::retired_provider_refusal_is_case_insensitive",
         "tests/retired_providers.rs::supported_provider_crew_still_loads_and_defaults_have_no_retired_crews",
@@ -627,6 +631,7 @@
     "orbit-runtime": {
       "test_function_paths": [
         "base/tests/role.rs::resolves_each_process_role_and_its_accessor_answers",
+        "host/forge/tests/bubblewrap_coverage.rs::evidence_reads_spend_the_reserve_only_for_the_final_pass",
         "host/forge/tests/bubblewrap_coverage.rs::excludes_superseded_failed_skipped_and_other_head_shard_coverage",
         "host/forge/tests/bubblewrap_coverage.rs::paginates_latest_jobs_and_rejects_incomplete_job_listings",
         "host/forge/tests/bubblewrap_coverage.rs::retains_earlier_still_effective_shard_passes_across_failed_job_reruns",
@@ -639,6 +644,8 @@
         "host/forge/tests/pr_forge_rerun.rs::rerun_still_refuses_without_failed_or_running_workflows_on_head",
         "host/forge/tests/pr_forge_rerun.rs::rerun_waits_for_running_workflow_before_requesting_failed_jobs",
         "host/plugin/broker/tests/client.rs::a_different_server_uid_is_refused",
+        "host/plugin/broker/tests/client.rs::a_full_listener_queue_expires_the_connect_deadline",
+        "host/plugin/broker/tests/client.rs::a_response_still_arriving_at_the_deadline_is_refused",
         "host/plugin/broker/tests/peer.rs::a_process_that_does_not_descend_from_the_anchor_is_refused",
         "host/plugin/broker/tests/peer.rs::an_anchor_whose_pid_was_reused_is_refused",
         "host/plugin/broker/tests/protocol.rs::an_oversized_frame_is_refused_before_its_body_is_read",

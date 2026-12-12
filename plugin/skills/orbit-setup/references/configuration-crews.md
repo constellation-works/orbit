@@ -88,9 +88,9 @@ model = "claude-opus-5-5"
 env = ["ANTHROPIC_API_KEY=ANTHROPIC_CREDITS_API_KEY_1"]   # or a bare "NAME"
 ```
 
-`NAME=SOURCE` gives the agent `NAME` with `SOURCE`'s value from the launching
-shell (or `~/.orbit/clock.env` for clock-started runs); a bare `NAME` passes
-that variable to this crew only.
+`NAME=SOURCE` gives the agent `NAME` from the launching process, or from
+`~/.orbit/clock.env` for clock, dashboard and owner MCP jobs.
+A set process value wins. A bare `NAME` is this crew only.
 
 `NAME=file:/abs/path` (or `file:~/path`) reads the value from an owner-only file
 the host opens at agent start, so no shell, service or `clock.env` has to export

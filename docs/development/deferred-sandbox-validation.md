@@ -32,7 +32,16 @@ Before you attempt or claim the handoff, follow the full [Sanctioned sandbox def
    ORBIT_VALIDATION_SUMMARY="$PWD/.orbit/tmp/plugin-summary.json" ORBIT_VALIDATION_GATE='<the gate exactly as configured>' ORBIT_VALIDATION_BASE=<base_sha> orbit plugin test <plugin-dir>
    ```
 
-   Only in that nested-refusal case does a missing `ORBIT_VALIDATION_SUMMARY`, or missing `ORBIT_VALIDATION_GATE` and `ORBIT_VALIDATION_BASE` values, refuse with `[validation_route_unavailable]` and run no case. An unsandboxed (`sandbox: none`) backend, or a lane where the probe applies, is absent, fails, or the host is not macOS, runs its cases as usual instead.
+   Only in that nested-refusal case does a missing `ORBIT_VALIDATION_SUMMARY`, a missing
+   `ORBIT_VALIDATION_GATE`, or a missing `ORBIT_VALIDATION_BASE` value refuse with
+   `[validation_route_unavailable]` and run no case; `ORBIT_REQUIRE_SANDBOX_EXEC=1` also
+   refuses there instead of deferring. An unsandboxed (`sandbox: none`) backend, or a lane
+   where the probe applies or the host is not macOS, runs its normal conformance execution
+   instead, and missing validation variables cause no refusal there. A lane where the probe
+   reports an absent or broken wrapper (`BinaryAbsent` or `Failed`) is not a nested refusal
+   either: it falls through to normal fail-closed conformance, so the confined backend spawn
+   refuses an absent or non-executable trusted wrapper, any other spawn or profile failure
+   stays a conformance failure, and neither can qualify for nested-sandbox deferral.
 
 2. Name only that summary in your handoff:
 

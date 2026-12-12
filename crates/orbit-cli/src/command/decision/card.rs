@@ -115,7 +115,11 @@ pub(super) fn council_section(out: &mut String, request: &Value) {
             }
         );
     } else {
-        out.push_str("\n  tally: sealed until the council hands the request to you or you answer");
+        out.push_str(if council["shadow"].as_bool() == Some(true) {
+            "\n  tally: sealed until the operator answers"
+        } else {
+            "\n  tally: sealed until the council hands the request to you or you answer"
+        });
     }
 }
 

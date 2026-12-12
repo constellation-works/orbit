@@ -675,7 +675,7 @@ fn unsuccessful_required_check_during_pending_wait_falls_back_to_jobs() {
                     error.to_string().contains("classified `candidate`"),
                     "existing jobs read and candidate classification must run unchanged: {error}"
                 );
-                assert_eq!(waits, [30, 30]);
+                assert_eq!(waits, [30, 60]);
                 let poll2 = calls_for_poll(&all, 2);
                 assert_eq!(
                     poll2.len(),
@@ -694,6 +694,83 @@ fn unsuccessful_required_check_during_pending_wait_falls_back_to_jobs() {
                 assert!(
                     !all.iter().any(|(_, c)| c.contains("pulls/42/merge")),
                     "no merge on failed check: {all:?}"
+                );
+            });
+        },
+    );
+}
+
+/// A cheap check-runs answer that carries a failed check run absent from the
+/// uncached pending-name snapshot ends the cheap poll on that iteration: the
+/// next read is the full pull request status, not another cheap wait.
+#[test]
+fn unlisted_failed_check_run_during_pending_wait_falls_back_to_full_status() {
+    const CHECK: &str = "Check / Clippy / Test";
+    isolated(
+        "landing_transport::pending_check_run::\
+         unlisted_failed_check_run_during_pending_wait_falls_back_to_full_status",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, delivery_host) = setup(row, NEW);
+                git(&fx.repo, &["branch", "-f", BASE, &fx.base_sha]);
+                git(&fx.repo, &["push", "--force", "origin", BASE]);
+                let host = accepted_landing(&fx, delivery_host);
+                install_pending_gh(row, &fx.forge);
+
+                let pending = json!([check_row(1, "Check / Clippy / Test", "in_progress", None)]);
+                set_poll(&fx.forge, 1);
+                write_state(
+                    &fx.forge,
+                    &json!({"merge_state": "PENDING", "pr_checks": pending}),
+                );
+
+                let forge = fx.forge.clone();
+                let poll_counter = AtomicUsize::new(1);
+                let (_outcome, waits) = land_with_wait(&host, 300, move |_| {
+                    let next = poll_counter.fetch_add(1, Ordering::SeqCst) + 1;
+                    set_poll(&forge, next);
+                    if next == 2 {
+                        // The status rollup still lists only the pending check
+                        // run; the check-runs answer adds a failed one the
+                        // snapshot lacks.
+                        write_state(
+                            &forge,
+                            &json!({
+                                "merge_state": "PENDING",
+                                "pr_checks": pending,
+                                "head_check_runs": [
+                                    check_row(1, "Check / Clippy / Test", "in_progress", None),
+                                    check_row(2, "Docs", "completed", Some("failure")),
+                                ],
+                            }),
+                        );
+                    } else {
+                        write_state(
+                            &forge,
+                            &json!({
+                                "merge_state": "BLOCKED",
+                                "pr_checks": [check_row(1, CHECK, "completed", Some("failure"))],
+                                "head_job": job_row(CHECK, "completed", "failure"),
+                                "base_job": job_row(CHECK, "completed", "success"),
+                            }),
+                        );
+                    }
+                });
+
+                let all = logged_calls(&fx.forge);
+                assert!(!waits.is_empty(), "the first status read starts a wait");
+                let poll2 = calls_for_poll(&all, 2);
+                assert!(
+                    poll2.iter().any(|c| c.contains("/check-runs?")),
+                    "poll 2 starts on the cheap check-runs read: {poll2:?}"
+                );
+                assert!(
+                    poll2.iter().any(|c| c.starts_with("pr view")),
+                    "an unlisted failed check run must end the cheap poll and read full status in the same iteration: {poll2:?}"
+                );
+                assert!(
+                    !all.iter().any(|(_, c)| c.contains("pulls/42/merge")),
+                    "no merge on a failed check: {all:?}"
                 );
             });
         },
@@ -833,7 +910,7 @@ fn stale_head_check_runs_answer_is_not_accepted_and_never_merges() {
                     outcome.expect("lands only after real head concludes cleanly")["phase"],
                     "landed"
                 );
-                assert_eq!(waits, [30, 30]);
+                assert_eq!(waits, [30, 60]);
 
                 let all = logged_calls(&fx.forge);
                 let poll2 = calls_for_poll(&all, 2);

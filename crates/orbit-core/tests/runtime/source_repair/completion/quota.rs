@@ -381,6 +381,141 @@ pub(crate) fn resident_resumes_expired_core_hold_once() {
     assert!(!calls.lines().any(|line| line.starts_with("pr create")));
 }
 
+/// An owner drain's adoption pass at `now`, holding `--complete`.
+fn drain_pass(f: &Fixture, now: chrono::DateTime<Utc>) -> Value {
+    let jobs = JobRuns::shared(
+        f.runtime.sqlite_store().unwrap(),
+        f.runtime.workspace_id().unwrap(),
+    );
+    let drain = jobs
+        .insert_job_run(
+            "workspace_auto_pipeline",
+            1,
+            Utc::now(),
+            Some(json!({})),
+            None,
+        )
+        .unwrap()
+        .run_id;
+    jobs.mark_job_run_running(&drain, Utc::now(), std::process::id())
+        .unwrap();
+    orbit_core::test_support::with_merge_quota_recovery_time(now, || {
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .run_deterministic(
+                "adopt_orphaned_deliveries",
+                &json!({}),
+                &json!({"run_id": drain, "max_active_leaf_runs": 4, "completion": "done",
+                    "auto_fix": false}),
+                Default::default(),
+            )
+            .unwrap()["merge_quota"]
+            .clone()
+    })
+}
+
+/// The run the drain's recovery in `pass` resumed, made the fixture's source
+/// so the tail executes it.
+fn adopt_recovery(f: &mut Fixture, pass: &Value) -> String {
+    let run_id = pass["started"][0]["resumed_run_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{pass}"))
+        .to_string();
+    f.wait(&run_id);
+    f.start_actions(&run_id);
+    f.source = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &run_id).unwrap();
+    run_id
+}
+
+fn merge_calls(calls: &std::path::Path) -> usize {
+    std::fs::read_to_string(calls)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains("/pulls/17/merge"))
+        .count()
+}
+
+pub(crate) fn drain_resumes_an_unsent_merge_after_its_reset_and_lands() {
+    let (mut f, calls) = held_fixture(false);
+    let source = f.source.run_id.clone();
+    let reset = task::get_task_history(f.runtime.stored(), &f.task)
+        .unwrap()
+        .iter()
+        .find(|entry| entry.event == PR_COMPLETION_MUTATION_UNSENT_EVENT)
+        .and_then(|entry| serde_json::from_str::<Value>(entry.note.as_deref()?).ok())
+        .and_then(|proof| proof["reset_epoch_seconds"].as_i64())
+        .unwrap();
+    let reset_at = chrono::DateTime::from_timestamp(reset, 0).unwrap();
+
+    let early = drain_pass(&f, reset_at - chrono::TimeDelta::seconds(1));
+    assert_eq!(early["started"], json!([]), "{early}");
+    assert_eq!(
+        early["skipped"][0]["reason"], "quota_reset_pending",
+        "{early}"
+    );
+    let jobs = JobRuns::shared(
+        f.runtime.sqlite_store().unwrap(),
+        f.runtime.workspace_id().unwrap(),
+    );
+    assert!(jobs.job_run_retries(&source, 1).unwrap().is_empty());
+
+    let pass = drain_pass(&f, Utc::now());
+    assert_eq!(pass["started"][0]["source_run_id"], source, "{pass}");
+    assert_eq!(pass["started"][0]["attempt"], 1, "{pass}");
+    let recovery = task::get_task_history(f.runtime.stored(), &f.task)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.event == "pr_merge_quota_recovered")
+        .unwrap();
+    let record: Value = serde_json::from_str(recovery.note.as_deref().unwrap()).unwrap();
+    assert_eq!(record["reset_epoch_seconds"], reset, "{record}");
+    let run_id = adopt_recovery(&mut f, &pass);
+    assert_eq!(record["resumed_run_id"], run_id, "{record}");
+    let seeded = orbit_core::app::run::read_run_state(f.runtime.stored(), &run_id)
+        .unwrap()
+        .unwrap();
+    assert!(!seeded.completion_deadlines.contains_key("17"));
+    let (result, started) = run_tail_expect(&f, 1);
+    assert!(result.unwrap().success);
+    assert_eq!(started, ["complete_pr"]);
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Done
+    );
+    assert_eq!(merge_calls(&calls), 1);
+    let requests = std::fs::read_to_string(&calls).unwrap();
+    let merge_at = requests.find("/pulls/17/merge").unwrap();
+    assert!(requests[..merge_at].contains("pr view"));
+    assert!(requests[..merge_at].contains("isRequired"));
+}
+
+pub(crate) fn drain_recovery_stops_when_the_head_or_base_changes() {
+    for field in ["headRefOid", "baseRefName"] {
+        let (mut fixture, calls) = held_fixture(false);
+        let mut moved: Value =
+            serde_json::from_slice(&std::fs::read(&fixture.answer).unwrap()).unwrap();
+        moved[field] = if field == "headRefOid" {
+            json!(fixture.base)
+        } else {
+            json!("another-base")
+        };
+        std::fs::write(&fixture.answer, moved.to_string()).unwrap();
+        let pass = drain_pass(&fixture, Utc::now());
+        adopt_recovery(&mut fixture, &pass);
+        let (result, _) = run_tail_expect(&fixture, 1);
+        assert!(
+            !matches!(&result, Ok(outcome) if outcome.success),
+            "{field}: {result:?}"
+        );
+        assert_eq!(
+            task::get_task(fixture.runtime.stored(), &fixture.task)
+                .unwrap()
+                .status,
+            TaskStatus::Review
+        );
+        assert_eq!(merge_calls(&calls), 0);
+    }
+}
+
 pub(crate) fn resident_quota_recovery_respects_operator_decisions() {
     let (f, _) = held_fixture(true);
     capacity(&f, 2000);

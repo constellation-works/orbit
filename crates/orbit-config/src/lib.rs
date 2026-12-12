@@ -189,9 +189,10 @@ pub use registry::{
 pub use regression_layers::RegressionLayerDefinition;
 pub use resolved::{
     CodexExecutionPolicy, CompatibilityConfigKey, CompatibilityConfigKeyDisposition,
-    ExecutionEnvPolicy, PrSettings, RETIRED_SYSTEM_CREW, RETIRED_SYSTEM_CREW_WARNING,
-    ResolvedConfig, compatibility_config_keys_at, compatibility_config_keys_present,
-    disabled_crew_message, executor_host_os, is_disabled_crew_message, names_retired_system_crew,
+    ExecutionEnvPolicy, OwnerJobOrigin, PrSettings, RETIRED_SYSTEM_CREW,
+    RETIRED_SYSTEM_CREW_WARNING, ResolvedConfig, compatibility_config_keys_at,
+    compatibility_config_keys_present, disabled_crew_message, executor_host_os,
+    is_disabled_crew_message, names_retired_system_crew,
 };
 pub use review_skip_tags::ReviewSkipSettings;
 pub use roots::ConfigRoots;

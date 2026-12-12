@@ -214,8 +214,13 @@ notices. Return only the summary path in this handoff:
 {"deferred_sandbox_validation":{"summary":".orbit/tmp/<file>.json"}}
 ```
 
-Do not add other output keys. Orbit derives and checks the record from the
-summary, including that the command is a required gate, the exit status is 0,
+The deferral field contains only `summary`; do not add other keys inside it.
+For a verified Bubblewrap partial, also return a sibling `unmet_criteria` entry
+with `status: "partial"`, `owed_to: "bubblewrap_tests"` and the exact deferred
+nextest identities in `bubblewrap_tests`. See
+[pipeline evidence](task-fields-delivery.md#unmet-criteria-owed-to-pipeline-evidence).
+
+Orbit derives and checks the record from the summary, including that the command is a required gate, the exit status is 0,
 tests ran, the base matches, and every notice is eligible for this lane. Orbit
 runs one refusal probe for each notice kind; every probe must refuse.
 
@@ -227,14 +232,23 @@ path and notices, and mark the deferred coverage `not_run`, never passed.
 A required `orbit plugin test` gate in a macOS worker defers only when its
 backend needs a Seatbelt profile and the lane's Seatbelt apply probe reports
 a nested refusal. In that nested-refusal case the run must also set
-`ORBIT_VALIDATION_GATE` to the gate exactly as configured and
-`ORBIT_VALIDATION_BASE` to `input.base_sha`. Without both values there, the
-route fails with `validation_route_unavailable` and runs no case instead of
-deferring.
+`ORBIT_VALIDATION_SUMMARY`, `ORBIT_VALIDATION_GATE` to the gate exactly as
+configured, and `ORBIT_VALIDATION_BASE` to `input.base_sha`.
 
-Outside that case — an unsandboxed (`sandbox: none`) backend, or
-a lane where the probe applies, is absent, fails, or the host is not macOS —
-the run executes its cases as usual and missing variables cause no refusal.
+A missing summary, a missing gate, or a missing base value there fails the
+route with `validation_route_unavailable` and runs no case instead of
+deferring. `ORBIT_REQUIRE_SANDBOX_EXEC=1` refuses there instead of deferring
+too.
+
+Outside that case — an unsandboxed (`sandbox: none`) backend, a lane where
+the probe applies or the host is not macOS, or a lane where the probe
+reports an absent or broken wrapper — the run executes its normal fail-closed
+conformance and missing variables cause no refusal.
+
+An absent or broken wrapper is not a nested refusal and cannot qualify for
+deferral: the confined backend spawn refuses an absent or non-executable
+trusted wrapper, and any other spawn or profile failure stays a conformance
+failure.
 
 No other check can be deferred. This includes a nonzero exit, any other `SKIP:`
 or `skipping` notice, a gate that ran or selected no tests, a notice for a

@@ -101,7 +101,9 @@ Check the pull request on the forge. If it has merged, retry landing so that mer
 
 ### `delivery_merge_quota_unsent`
 
-The local GitHub quota guard refused a completion merge or auto-merge before dispatch. The task stays in review on the same candidate. After the recorded reset and once capacity returns, resume the held owner run with `orbit job resume <run_id>`. Completion rechecks the pull request, required checks, review and merge policy for the same reviewed head. A resident can also resume a host-authenticated core-quota hold.
+The local GitHub quota guard refused a completion merge or auto-merge before dispatch. The task stays in review on the same candidate. An owner drain started with `--complete` can resume the held run automatically after the recorded reset. It checks the shared quota record before each attempt and spaces recoveries in the workspace at least 60 seconds apart, with up to 15 seconds of additional jitter. The oldest eligible hold goes first.
+
+Automatic recovery requires proof that the merge was unsent and that the run still owns the task's recorded publication. A live owner of the task or pull request, a task hold, a completion hold, `no-drain`, `no-auto-approve`, or a merge that may have been sent prevents automatic recovery. Each attempt records its reset and attempt number in task history. An operator can also resume with `orbit job resume <run_id>`. Every resume rechecks the pull request, head, base, required checks, review and merge policy. A resident can also resume a host-authenticated core-quota hold.
 
 ### `delivery_landing_repair_requeue`
 

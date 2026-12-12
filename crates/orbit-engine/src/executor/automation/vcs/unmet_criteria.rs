@@ -26,7 +26,9 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
-use crate::executor::automation::vcs::pr_answers::answers::read_required_checks_with_policy;
+use crate::executor::automation::vcs::pr_answers::answers::{
+    RequiredChecksQuota, read_required_checks_with_policy,
+};
 use crate::executor::automation::vcs::pr_answers::{CheckState, DeliveryEvidence};
 
 const SYSTEM_ACTOR: &str = "system";
@@ -402,25 +404,36 @@ pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
             })
             .map(|seen| seen.evidence.clone());
         if owed.contains(&PostHandoffEvidence::RequiredChecks) {
-            let checks =
-                required_checks_evidence(host, workspace_path, pr_number, head, false, false)
-                    .or_else(|| {
-                        matching_preflight.as_ref().map(|_| {
-                        ObservedEvidence::new(
-                            PostHandoffEvidence::RequiredChecks,
-                            format!(
-                                "pull request #{pr_number} required checks passed on head {head}"
-                            ),
-                        )
-                    })
-                    });
+            let checks = required_checks_evidence(
+                host,
+                workspace_path,
+                pr_number,
+                head,
+                false,
+                RequiredChecksQuota::Ordinary,
+            )
+            .or_else(|| {
+                matching_preflight.as_ref().map(|_| {
+                    ObservedEvidence::new(
+                        PostHandoffEvidence::RequiredChecks,
+                        format!("pull request #{pr_number} required checks passed on head {head}"),
+                    )
+                })
+            });
             if let Some(checks) = checks {
                 observed.push(checks);
             }
         }
         if owed.contains(&PostHandoffEvidence::BubblewrapTests) {
-            let coverage = matching_preflight
-                .or_else(|| bubblewrap_evidence(host, workspace_path, pr_number, head, false));
+            let coverage = matching_preflight.or_else(|| {
+                bubblewrap_evidence(
+                    host,
+                    workspace_path,
+                    pr_number,
+                    head,
+                    RequiredChecksQuota::Ordinary,
+                )
+            });
             if let Some(coverage) = coverage {
                 observed.push(coverage);
             }
@@ -434,10 +447,15 @@ fn bubblewrap_evidence<H: HostEnvironment + ?Sized>(
     workspace: &Path,
     pr: &str,
     head: &str,
-    final_pass: bool,
+    quota: RequiredChecksQuota,
 ) -> Option<ObservedEvidence> {
-    required_checks_evidence(host, workspace, pr, head, true, final_pass)?;
-    match host.hosted_bubblewrap_tests(workspace, pr.parse().ok()?, head) {
+    required_checks_evidence(host, workspace, pr, head, true, quota)?;
+    match host.hosted_bubblewrap_tests(
+        workspace,
+        pr.parse().ok()?,
+        head,
+        quota == RequiredChecksQuota::FinalPass,
+    ) {
         Ok(coverage) => coverage,
         Err(error) => {
             tracing::warn!(pr, %error, "could not verify hosted Linux Bubblewrap test passes");
@@ -479,7 +497,9 @@ pub(in crate::executor::automation::vcs) fn require_bubblewrap_before_merge<
         ))
     };
     let coverage = head
-        .and_then(|head| bubblewrap_evidence(host, workspace, pr, head, true))
+        .and_then(|head| {
+            bubblewrap_evidence(host, workspace, pr, head, RequiredChecksQuota::FinalPass)
+        })
         .ok_or_else(reason)?;
     let anticipated = [
         coverage,
@@ -510,20 +530,19 @@ fn required_checks_evidence<H: HostEnvironment + ?Sized>(
     pr_number: &str,
     head: &str,
     explicitly_passed: bool,
-    final_pass: bool,
+    quota: RequiredChecksQuota,
 ) -> Option<ObservedEvidence> {
-    let required =
-        match read_required_checks_with_policy(host, workspace_path, pr_number, final_pass) {
-            Ok(required) => required,
-            Err(error) => {
-                tracing::warn!(
-                    pr_number,
-                    %error,
-                    "unmet criteria: required checks unreadable; an owed criterion keeps holding"
-                );
-                return None;
-            }
-        };
+    let required = match read_required_checks_with_policy(host, workspace_path, pr_number, quota) {
+        Ok(required) => required,
+        Err(error) => {
+            tracing::warn!(
+                pr_number,
+                %error,
+                "unmet criteria: required checks unreadable; an owed criterion keeps holding"
+            );
+            return None;
+        }
+    };
     let Some(configured) = required.configured.as_deref() else {
         tracing::warn!(
             pr_number,

@@ -1489,10 +1489,13 @@ class NextestShardWorkflowTests(unittest.TestCase):
             return variant
 
         base_run = next(item for item in jobs["test-1"]["steps"] if item.get("name") == "Run nextest shard")["run"]
-        without_tmpdir = "\n".join(
-            line for line in base_run.splitlines()
-            if "TMPDIR" not in line and "nested_" not in line
-        ) + "\n"
+        base_lines = base_run.splitlines()
+        # Excise the whole nested-TMPDIR setup block (nested_root= through
+        # export TMPDIR, including the while...done loop) so the variants
+        # stay valid bash: filtering by substring leaves a stray `done`.
+        block_start = next(i for i, line in enumerate(base_lines) if "nested_root=" in line)
+        block_end = next(i for i, line in enumerate(base_lines) if "export TMPDIR" in line)
+        without_tmpdir = "\n".join(base_lines[:block_start] + base_lines[block_end + 1 :]) + "\n"
         outside_checkout = 'export TMPDIR="/tmp"\n' + without_tmpdir
         uncreated_dir = (
             'export TMPDIR="$PWD/.orbit/tmp/orbit-qa-full-hosted/'
@@ -1501,15 +1504,16 @@ class NextestShardWorkflowTests(unittest.TestCase):
         )
         too_short = 'mkdir -p "$PWD/.orbit/tmp/short"\nexport TMPDIR="$PWD/.orbit/tmp/short"\n' + without_tmpdir
 
-        for name, script in (
-            ("without_tmpdir", without_tmpdir),
-            ("outside_checkout", outside_checkout),
-            ("uncreated_dir", uncreated_dir),
-            ("too_short", too_short),
+        for name, script, message in (
+            ("without_tmpdir", without_tmpdir, "must set TMPDIR"),
+            ("outside_checkout", outside_checkout, "must be inside"),
+            ("uncreated_dir", uncreated_dir, "must create TMPDIR"),
+            ("too_short", too_short, "must be at least"),
         ):
             with self.subTest(variant=name):
-                with self.assertRaises(AssertionError):
-                    self.check_nextest_tmpdir(mutate_nextest_run(script))
+                self.run_step(mutate_nextest_run(script), "Run nextest shard")
+                with self.assertRaisesRegex(AssertionError, message):
+                    self.check_nextest_tmpdir_record()
 
 
 @unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")

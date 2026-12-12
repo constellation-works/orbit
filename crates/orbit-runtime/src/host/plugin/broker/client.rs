@@ -4,11 +4,12 @@
 
 use orbit_common::{OrbitError, RemoteToolCode};
 use serde_json::{Value, json};
-use std::io;
-use std::os::fd::AsRawFd;
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::protocol::{
     FrameError, MAX_REQUEST_BYTES, SCHEMA_VERSION, is_listener_code, read_frame, write_frame,
@@ -24,6 +25,78 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(310);
 pub enum ForwardCallError {
     CallerAudit(OrbitError),
     BrokerAudit(OrbitError),
+}
+
+/// A broker socket whose every read and write is bounded by one exchange
+/// deadline, so partial progress cannot restart the clock. Without a deadline
+/// it defers to the socket timeouts set once up front.
+struct ExchangeStream {
+    stream: UnixStream,
+    deadline: Option<Instant>,
+}
+
+impl ExchangeStream {
+    /// The time left, or a timeout error once the deadline has passed.
+    fn remaining(&self) -> io::Result<Option<Duration>> {
+        let Some(deadline) = self.deadline else {
+            return Ok(None);
+        };
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "broker exchange deadline elapsed",
+            ));
+        }
+        Ok(Some(remaining))
+    }
+
+    /// Report a socket timeout under a deadline as the deadline elapsing.
+    fn bounded<T>(&self, result: io::Result<T>) -> io::Result<T> {
+        match result {
+            Ok(value) => {
+                self.remaining()?;
+                Ok(value)
+            }
+            Err(error)
+                if self.deadline.is_some()
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+            {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "broker exchange deadline elapsed",
+                ))
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl Read for ExchangeStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(remaining) = self.remaining()? {
+            self.stream.set_read_timeout(Some(remaining))?;
+        }
+        let result = self.stream.read(buf);
+        self.bounded(result)
+    }
+}
+
+impl Write for ExchangeStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(remaining) = self.remaining()? {
+            self.stream.set_write_timeout(Some(remaining))?;
+        }
+        let result = self.stream.write(buf);
+        self.bounded(result)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 fn unavailable(message: impl Into<String>) -> OrbitError {
@@ -78,7 +151,29 @@ pub fn forward_call_with_status(
     workspace: Option<&str>,
     entry_point: &str,
 ) -> Result<Value, ForwardCallError> {
-    let mut stream = UnixStream::connect(socket).map_err(|error| {
+    // A review-delivery read carries the caller's shared source deadline. It
+    // bounds the whole exchange, connect to last response byte, not each
+    // socket operation, so a response that makes progress cannot outlive it.
+    let deadline_ms = (tool == "github.pr.delivery")
+        .then(|| input.get("deadline_ms").and_then(Value::as_u64))
+        .flatten();
+    let timeout = deadline_ms
+        .map(|deadline| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis();
+            Duration::from_millis(deadline.saturating_sub(u64::try_from(now).unwrap_or(u64::MAX)))
+        })
+        .unwrap_or(RESPONSE_TIMEOUT)
+        .min(RESPONSE_TIMEOUT);
+    if timeout.is_zero() {
+        return Err(ForwardCallError::CallerAudit(unavailable(
+            "Review delivery read budget exhausted",
+        )));
+    }
+    let deadline = deadline_ms.map(|_| Instant::now() + timeout);
+    let stream = connect(socket, deadline).map_err(|error| {
         ForwardCallError::CallerAudit(unavailable(format!("connect to plugin broker: {error}")))
     })?;
     verify_server_uid(&stream).map_err(|error| {
@@ -86,25 +181,7 @@ pub fn forward_call_with_status(
             "verify plugin broker server uid: {error}"
         )))
     })?;
-    let timeout = if tool == "github.pr.delivery" {
-        input
-            .get("deadline_ms")
-            .and_then(Value::as_u64)
-            .map(|deadline| {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis();
-                Duration::from_millis(
-                    deadline.saturating_sub(u64::try_from(now).unwrap_or(u64::MAX)),
-                )
-            })
-            .unwrap_or(RESPONSE_TIMEOUT)
-            .min(RESPONSE_TIMEOUT)
-    } else {
-        RESPONSE_TIMEOUT
-    };
-    if timeout.is_zero() {
+    if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
         return Err(ForwardCallError::CallerAudit(unavailable(
             "Review delivery read budget exhausted",
         )));
@@ -117,6 +194,7 @@ pub fn forward_call_with_status(
                 "set plugin broker timeout: {error}"
             )))
         })?;
+    let mut stream = ExchangeStream { stream, deadline };
 
     let request = json!({
         "schema_version": SCHEMA_VERSION,
@@ -238,6 +316,131 @@ pub fn forward_call_with_status(
         None => Err(ForwardCallError::CallerAudit(unavailable(
             "plugin broker response omitted status",
         ))),
+    }
+}
+
+// Linux returns EAGAIN when a Unix listener's queue is full, without a
+// pending connection to poll. Retry with fresh nonblocking sockets until the
+// shared deadline; other platforms may report EINPROGRESS instead.
+fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
+    let Some(deadline) = deadline else {
+        return UnixStream::connect(path);
+    };
+    let bytes = path.as_os_str().as_bytes();
+    // SAFETY: zero is a valid initial representation of sockaddr_un.
+    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if bytes.contains(&0) || bytes.len() >= address.sun_path.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid broker socket path",
+        ));
+    }
+    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    #[cfg(target_os = "macos")]
+    {
+        address.sun_len = std::mem::size_of_val(&address) as u8;
+    }
+    for (dst, src) in address.sun_path.iter_mut().zip(bytes) {
+        *dst = *src as libc::c_char;
+    }
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "broker exchange deadline elapsed",
+            ));
+        }
+        // Linux sets close-on-exec atomically to avoid leaking the socket into children.
+        #[cfg(target_os = "linux")]
+        let socket_type = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
+        #[cfg(target_os = "macos")]
+        let socket_type = libc::SOCK_STREAM;
+        // SAFETY: socket returns a new owned descriptor or -1.
+        let fd = unsafe { libc::socket(libc::AF_UNIX, socket_type, 0) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: fd is newly owned and is transferred exactly once.
+        let stream = unsafe { UnixStream::from_raw_fd(fd) };
+        #[cfg(target_os = "macos")]
+        {
+            // SAFETY: fd is live, and F_SETFD takes an integer flag.
+            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        stream.set_nonblocking(true)?;
+        // SAFETY: address is initialized and its full size is valid for AF_UNIX.
+        let rc = unsafe {
+            libc::connect(
+                fd,
+                (&raw const address).cast(),
+                std::mem::size_of_val(&address) as libc::socklen_t,
+            )
+        };
+        if rc == 0 {
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "broker exchange deadline elapsed",
+                ));
+            }
+            stream.set_nonblocking(false)?;
+            return Ok(stream);
+        }
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::EINPROGRESS) {
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "broker exchange deadline elapsed",
+                    ));
+                }
+                let mut pollfd = libc::pollfd {
+                    fd,
+                    events: libc::POLLOUT,
+                    revents: 0,
+                };
+                let ms = remaining
+                    .as_millis()
+                    .saturating_add(1)
+                    .min(i32::MAX as u128) as i32;
+                // SAFETY: pollfd is a valid single-element poll array.
+                let ready = unsafe { libc::poll(&raw mut pollfd, 1, ms) };
+                if ready < 0 {
+                    let error = io::Error::last_os_error();
+                    if error.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(error);
+                }
+                if ready == 0 {
+                    continue;
+                }
+                if let Some(error) = stream.take_error()? {
+                    return Err(error);
+                }
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "broker exchange deadline elapsed",
+                    ));
+                }
+                stream.set_nonblocking(false)?;
+                return Ok(stream);
+            }
+        }
+        if error.kind() != io::ErrorKind::WouldBlock && error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+        std::thread::sleep(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(10)),
+        );
     }
 }
 

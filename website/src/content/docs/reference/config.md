@@ -298,9 +298,9 @@ These keys live only in the global file. The rules for them are in
 | `machine.auto_concurrency.mode` | string · **Default:** `off`<br>Forecast admission: `off`, `shadow` (record only) or `enforce`. |
 | `machine.auto_concurrency.admit_cpu_percent` | integer · **Default:** `90`<br>Maximum forecast CPU utilization as a percentage of host cores (1–100). |
 | `machine.auto_concurrency.min_profile_deliveries` | integer · **Default:** `10`<br>Completed deliveries needed before a profile is used without fallback. |
-| `machine.github_quota.agent_reserve_percent` | integer · **Default:** `20`<br>Share of the host's GitHub API quota (0–100) that agents' `github.*` reads may not spend. |
-| `machine.github_quota.background_reserve_percent` | integer · **Default:** `10`<br>The same for background reads, such as sweeps and auto-task sources (0–100). |
-| `machine.github_quota.delivery_reserve_percent` | integer · **Default:** `2`<br>Share of the host's GitHub API `core` quota (0–100) kept for delivery merges, auto-merges and CI reruns; every other `core` read, delivery polling included, is refused at or below it. `graphql` keeps no such reserve. |
+| `machine.github_quota.agent_reserve_percent` | integer · **Default:** `20`<br>Share of the host's GitHub API quota (0–100) that agents' `github.*` reads may not spend (`0` disables refusal, the delivery floor included). |
+| `machine.github_quota.background_reserve_percent` | integer · **Default:** `10`<br>The same for background reads, such as sweeps and auto-task sources (0–100; `0` disables refusal, the delivery floor included). |
+| `machine.github_quota.delivery_reserve_percent` | integer · **Default:** `2`<br>Share of the host's GitHub API `core` quota (0–100) kept for delivery merges, auto-merges and CI reruns; every other `core` read, delivery polling included, is refused at or below it unless that class's own reserve is `0` (which disables its refusal). `graphql` keeps no such reserve. |
 | `machine.github_quota.refresh_interval_seconds` | **Advanced.** integer · **Default:** `60`<br>Shortest interval between two reads of GitHub's rate-limit endpoint on the host (10–3600). |
 
 ### Task IDs, decisions, seeding and housekeeping
@@ -452,9 +452,11 @@ orbit config get crews.sol.env
 orbit doctor --check env-pass --json
 ```
 
-Terminal runs read your shell, dashboard runs the web service's environment,
-and clock-started runs [clock.env](#scheduled-credentials-clockenv). What
-happens when a name is missing, and the `file:` source form, are in
+Terminal runs read your shell. Dashboard runs, and jobs an MCP server starts
+on this machine, read that process and then fill admitted names it lacks from
+[clock.env](#scheduled-credentials-clockenv). Clock-started runs read the same
+file. A drain you start from a shell does not. What happens when a name is
+missing, and the `file:` source form, are in
 [Execution configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/10-execution.md)
 and [Crew accounts](https://github.com/constellation-works/orbit/blob/main/docs/config/19-crew-accounts.md).
 
@@ -465,10 +467,13 @@ On macOS, a Claude activity with neither `CLAUDE_CODE_OAUTH_TOKEN` nor
 
 ## Scheduled credentials: clock.env
 
-`~/.orbit/clock.env` supplies credentials to the runs the clock starts, which
-have no login environment. Each line is `NAME=value`, and a name loads only
-when a workspace's `execution.env.pass` or a crew's `env` admits it. The file
-must be owner-only (mode `600`). For setup, see
+`~/.orbit/clock.env` supplies credentials to clock-started runs, to jobs the
+web service starts, and to jobs an MCP server starts on the owner. A drain
+you start from a shell does not read the file. Each line is `NAME=value`, and a name loads only when a
+workspace's `execution.env.pass` or a crew's `env` admits it. A non-empty
+value already in the process wins. The file must be owner-only (mode `600`).
+It is read when that workspace runtime opens; a later edit applies the next
+time the runtime opens. For setup, see
 [Schedule recurring work](/how-to/recurring-work/#scheduled-credentials); the
 file's format and checks are in
 [Execution configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/10-execution.md).
