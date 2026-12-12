@@ -96,9 +96,10 @@ credentials there (`authenticated`). Neither is an error: record a
 capability-unavailable outcome, not a clean result.
 
 `quota` is the host's GitHub API quota record for this account: per resource
-(`core`, `graphql`) the limit, remaining count and reset time (`state: unknown`
-when unreadable), whether agent, background or delivery reads are currently
-refused, and the calls each caller class made in the current window.
+(`core`, `graphql`) limit, remaining, reset (`state: unknown` if unreadable),
+agent/background/delivery reserve percents; agent, background, delivery polling
+and delivery mutation refusals (hold-only); per-class calls.
+
 
 ### GitHub tag, pull-request and check reads
 
