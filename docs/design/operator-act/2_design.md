@@ -775,8 +775,9 @@ whole capability set, the workspace's `.orbit/` and the global root masked, or u
 `council_runs = "host"`. Under `shadow` the ballots are recorded and nothing else changes.
 `orbit decision council-report`, an operator command, compares the council with the operator
 on every request both judged: by request, by act kind, and by ballot split on `same_family`.
-These points were choices the text above left open or stood short of it; the operator
-confirmed twelve stand as built in [ORB-35808]; the twelfth, that the cards did not show the council, is now built, and the rest are below (decision request
+These points were choices the text above left open or stood short of it; in [ORB-35808], the
+operator confirmed all twelve. The eleventh, that the cards did not show the council, is now
+built; the twelfth, the sandboxed-line test gap, is not built and remains below (decision request
 `dr-bd7a74f738623069`, option 1):
 
 - **A council judges the recommended option only (§6.3).** A request that recommends no
