@@ -176,7 +176,7 @@ the agent then does with that content is governed by its provider; see
 
 - It has no analytics, tracking pixels, advertising, or third-party scripts, and
   loads no fonts or other assets from other domains.
-- The site's code sets no cookies. Dark mode is the default and writes nothing
+- The site's code sets no cookies. Light mode is the default and writes nothing
   to browser storage. If you use the theme toggle, your light or dark choice is
   stored in local storage as `orbit-theme-choice` and never leaves your
   browser. An earlier version stored a `starlight-theme` value automatically;

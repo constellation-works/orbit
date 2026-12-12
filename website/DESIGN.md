@@ -62,7 +62,7 @@ Keep the page and the heading text, or add a redirect (anchors cannot be redirec
 
 ## 3. Visual system
 
-Dark is the default theme and light is available; neither is an afterthought. One accent
+Light is the default theme. Visitors can switch to dark. One accent
 colour, one type family per role, no decoration. All values are tokens in
 `src/styles/tokens.css`; no other stylesheet declares a colour, a type size or a spacing
 step of its own.
@@ -83,11 +83,9 @@ step of its own.
 A colour means one thing: the accent marks what you can follow or what is current, and
 amber appears only on the changelog's breaking-changes panel.
 
-`:root` carries the dark tokens, so a page renders dark without JavaScript;
-`:root[data-theme='light']` overrides them. The inline script in `ThemeProvider.astro`
-sets `data-theme` before first paint: light only when the visitor's stored choice
-(`orbit-theme-choice`) is `light`, dark otherwise, whatever the OS prefers. A plain page
-load saves nothing; the toggle saves an explicit choice.
+The site opens in light mode regardless of the OS preference. The inline script in
+`ThemeProvider.astro` applies a saved `orbit-theme-choice` of `dark` before first paint.
+Missing, invalid or inaccessible storage falls back to light. Only the toggle saves a choice.
 
 ### 3.2 Type
 
