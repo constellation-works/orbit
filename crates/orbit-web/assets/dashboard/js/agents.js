@@ -99,6 +99,20 @@ let countsRequest = 0;
 // across polls and roles.
 let howOpen = false;
 let stripOpen = false;
+const expandedPanels = new Set();
+
+function panelDisclosure(key, className, title, hint, children) {
+  const node = el("details", { class: `${className} agents-disclosure` }, [
+    el("summary", {}, [title, ...(hint ? [hint] : [])]),
+    ...children,
+  ]);
+  node.open = expandedPanels.has(key);
+  node.addEventListener("toggle", () => {
+    if (node.open) expandedPanels.add(key);
+    else expandedPanels.delete(key);
+  });
+  return node;
+}
 // The info hint beside the implementer tier control, whose text follows its state.
 let tierHint = null;
 
@@ -819,10 +833,8 @@ function executionSplitNode() {
     ])
     : el("p", { class: "agents-execution-none", text: `No interactive work in ${windowLabel()}: every counted task was worked by a job.` });
   if (shown.length) content.tabIndex = 0;
-  const node = el("section", { class: "agents-execution", "aria-label": "Interactive work by model and recorded effort" }, [
-    el("h3", {}, ["Interactive work by model and recorded effort", common.pinnedInfoHint("Tasks worked in an interactive session have no job run, so no cost, tokens or run time. They are left out of the counts above unless the execution control includes them; cost and run time always count managed tasks only.")]),
-    content,
-  ]);
+  const node = panelDisclosure("execution", "agents-execution", "Interactive work by model and recorded effort",
+    common.pinnedInfoHint("Tasks worked in an interactive session have no job run, so no cost, tokens or run time. They are left out of the counts above unless the execution control includes them; cost and run time always count managed tasks only."), [content]);
   node.dataset.key = "execution";
   node.dataset.hash = JSON.stringify([split, scorecard.since]);
   return node;
@@ -1503,13 +1515,18 @@ function ownUnitText() {
 }
 
 function rolePanelNode(panel) {
-  const node = el("section", { class: `card card-dense agents-role-panel agents-role-panel-${role}`, "aria-label": panel.title }, [
-    el("header", { class: "agents-role-panel-head" }, [
-      el("h3", { text: panel.title }),
-      ...(panel.hint ? [common.pinnedInfoHint(panel.hint({ scorecard }))] : []),
-    ]),
-    ...panel.render({ scorecard, rows: rows(), roleHref, rerender: render }),
-  ]);
+  const className = `agents-role-panel agents-role-panel-${role}`;
+  const hint = panel.hint ? common.pinnedInfoHint(panel.hint({ scorecard })) : null;
+  const content = panel.render({ scorecard, rows: rows(), roleHref, rerender: render });
+  const node = panel === implementersPanel || panel === reviewersPanel
+    ? panelDisclosure(role, className, panel.title, hint, content)
+    : el("section", { class: `card card-dense ${className}`, "aria-label": panel.title }, [
+      el("header", { class: "agents-role-panel-head" }, [
+        el("h3", { text: panel.title }),
+        ...(hint ? [hint] : []),
+      ]),
+      ...content,
+    ]);
   node.dataset.key = "panel";
   node.dataset.hash = JSON.stringify([role, scorecard.rows, panel.hash ? panel.hash() : null]);
   return node;
