@@ -61,6 +61,7 @@ fn fleet_drain_row(
         "queued_drains": [],
         "task_pilot_warning": null,
         "drain_phase": null,
+        "owner_admissions_stopped": null,
         "pull_active": null,
         "pull_admissions_stopped": null,
     });
