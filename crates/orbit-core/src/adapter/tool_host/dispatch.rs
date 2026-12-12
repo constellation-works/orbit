@@ -413,9 +413,11 @@ fn execute_admitted(
         )
         .and_then(|outcome| match outcome {
             attention::Outcome::Envelope(value) => Ok(value),
-            attention::Outcome::Waited(_) => Err(OrbitError::Execution(
-                "the attention read answered with a wait".to_string(),
-            )),
+            attention::Outcome::Waited(_) | attention::Outcome::NextPress(_) => {
+                Err(OrbitError::Execution(
+                    "the attention read answered with another outcome".to_string(),
+                ))
+            }
         }),
         OrbitBuiltinAction::Codebase(verb) => codebase::exec(
             core,

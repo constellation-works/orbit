@@ -80,7 +80,7 @@ Errors found after a rule decodes name its 1-based position
 (`completion.hold[2]`): empty rule, blank name/glob/tag, bad glob, exclude-only
 `paths`, `complexity_at_least = "unassessed"`. Schema errors (unknown key,
 unknown complexity or type value) name only `completion.hold` and the bad field
-or value. Verify with `orbit config show completion.hold` and `orbit config
+or value. Verify with `orbit config get completion.hold` and `orbit config
 keys`.
 
 ## Distributed-drain completion policy

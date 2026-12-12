@@ -122,16 +122,24 @@ assessment, recorded as full with `mode_reason: recheck_escalated`.
 
 | When to run a full assessment |
 |---|
-| The pilot runs a full assessment, recording why as `mode_reason`, when: no held prior assessment exists; the operator passed `orbit task repilot <id> --full` (`full: true`; job input `full_pilot: true`); the prior is older than job input `recheck_max_age_hours` (default 72; 0 disables re-checks); the prior was a re-check; the prior receipt predates the recorded re-check basis; the objects at the task's selector paths changed between prior and current source revisions; or the title or description was rewritten beyond the bounded edit threshold (word-set similarity below 0.6) or first added. |
+| The pilot runs a full assessment, recording why as `mode_reason`, when: no held prior assessment exists; the operator passed `orbit task repilot <id> --full` (`full: true`; job input `full_pilot: true`); the prior is older than job input `recheck_max_age_hours` (default 72; 0 disables re-checks); the prior was a re-check; the prior receipt predates the recorded re-check basis; the objects at the task's selector paths changed between prior and current source revisions; the shipped feasibility-rule digest changed (`feasibility_rules_changed`); or the title or description was rewritten beyond the bounded edit threshold (word-set similarity below 0.6) or first added. |
 
 Analytics › Agents › Pilots reports `pilot_modes`: per-mode assessments, runs,
 median and total run seconds and tokens, re-checks later followed by a full pilot,
 and the combined re-check-to-full rate.
 
-Dispatch fails closed as `pilot_assessment_stale` until a new assessment of the
-edited requirements completes, unless an operator adds `no-pilot`. A held warning
-keeps one pending decision across routine windows; routine ticks add no pilot,
-triage or decision for it.
+Dispatch fails closed as `pilot_assessment_stale` when the description or
+acceptance criteria changed, or the latest receipt predates the shipped pilot
+feasibility rules. A new assessment clears the stale hold; an authorized
+operator can also bypass it with `no-pilot`.
+
+Routine preparation, scheduled discovery and an `--approve-proposed` drain
+queue a fresh assessment when the feasibility-rule digest is outdated and no
+live claim holds the task. If an explicit re-check finds that outdated digest,
+it runs a full assessment with `mode_reason: feasibility_rules_changed`.
+
+A held warning keeps one pending decision across routine windows; routine ticks
+add no pilot, triage or decision for it.
 
 Explicit ids on different crews get one homogeneous `orbit run task-pilot` run per
 crew, each auditing only its own group. The shipped pilot steps take their crew from

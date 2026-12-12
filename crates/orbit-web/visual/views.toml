@@ -24,6 +24,17 @@ states = ["default", "empty", "loading", "error"]
 mask = []
 
 [[view]]
+id = "attention"
+app = "dashboard"
+title = "Attention"
+route = "#attention"
+fixture = "busy-workspace"
+ready = "#attention-panel"
+responsive = true
+states = ["default"]
+mask = []
+
+[[view]]
 id = "task-detail"
 app = "dashboard"
 title = "Task detail"
