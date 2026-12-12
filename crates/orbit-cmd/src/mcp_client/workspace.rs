@@ -1,5 +1,6 @@
 use orbit_common::Env;
 use orbit_common::OrbitError;
+use orbit_common::fs::path::home_dir;
 use orbit_registry::workspace_registry;
 use orbit_types::workspace::{WorkspaceCheckout, WorkspaceRegistry};
 use std::env;
@@ -261,7 +262,7 @@ fn walk_up_checkout_paths(
     // Skip the user's global $HOME/.orbit during ancestor walk-up. It is the
     // global Orbit root, not a workspace, so adopting it would silently write
     // workspace-scope MCP configs to home-scope paths.
-    let home = env_home_dir(env);
+    let home = home_dir(env).ok();
     for ancestor in cwd.ancestors() {
         let orbit_root = ancestor.join(".orbit");
         if orbit_root.is_dir() && !is_global_orbit_dir(&orbit_root, global_orbit_dir) {
@@ -309,15 +310,4 @@ fn paths_equivalent(left: &Path, right: &Path) -> bool {
 
 fn canonical_or_original(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-pub fn env_home_dir(env: &Env) -> Option<PathBuf> {
-    env.home()
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            env.userprofile()
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        })
 }
