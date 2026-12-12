@@ -237,8 +237,11 @@ orbit mcp serve --toolset experiments,analytics
 orbit config set --global machine.mcp.toolsets '["experiments"]'
 ```
 
-`--mode remote` asks the destination for the same role and toolsets, and
-`--mode federated` applies them to every destination.
+`--mode remote` sends the caller’s resolved role and toolsets to the destination,
+without applying the destination’s host defaults. Both sides must support this
+routing: an older destination that does not recognize it rejects the connection,
+so upgrade the destination first. `--mode federated` applies the caller’s
+selection to every destination.
 
 The `operator` role leaves ten opt-in toolsets out by default. Beside them it
 serves `orbit.resident.control` alone, so 37 tools stay out in all. The five

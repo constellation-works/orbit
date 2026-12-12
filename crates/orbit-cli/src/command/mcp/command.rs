@@ -114,6 +114,14 @@ pub struct ServeArgs {
         requires = "remote_caller_machine_id"
     )]
     pub worker_host: bool,
+    /// The SSH caller supplied the complete surface selection.
+    #[arg(
+        long,
+        hide = true,
+        requires = "remote_caller_machine_id",
+        conflicts_with = "mode"
+    )]
+    pub remote_surface: bool,
     /// Serve the operator profile with operator authority for governed operations
     #[arg(long)]
     pub operator: bool,
@@ -217,7 +225,15 @@ impl ServeArgs {
                 // An Orbit SSH route (the mux, a worker or drain route) names
                 // no role or toolset: its caller filters, so this end serves
                 // them all.
-                let toolsets = if self.toolset.is_none()
+                let toolsets = if self.remote_surface {
+                    configured_mcp_toolsets(
+                        &global_root,
+                        self.role.as_deref(),
+                        self.toolset.as_deref(),
+                        env,
+                        true,
+                    )?
+                } else if self.toolset.is_none()
                     && self.role.is_none()
                     && self.remote_caller_machine_id.is_some()
                 {
@@ -274,7 +290,7 @@ pub(super) fn resolve_mcp_toolsets(
         .and_then(OsStr::to_str)
         .filter(|value| !value.trim().is_empty())
     else {
-        return configured_mcp_toolsets(global_root, role_flag, toolset_flag, env);
+        return configured_mcp_toolsets(global_root, role_flag, toolset_flag, env, false);
     };
     let selection = McpToolsetSelection::default_only();
     match selection.clone().with_stamped_names(stamped.split(',')) {
@@ -310,6 +326,7 @@ fn configured_mcp_toolsets(
     role_flag: Option<&str>,
     toolset_flag: Option<&str>,
     env: &Env,
+    ignore_config: bool,
 ) -> Result<McpToolsetSelection, OrbitError> {
     let flagged_role = role_flag
         .map(|role| {
@@ -318,7 +335,7 @@ fn configured_mcp_toolsets(
         })
         .transpose()?;
     let flagged_toolsets = toolset_flag.map(|list| list.split(',').collect::<Vec<_>>());
-    let config = if flagged_role.is_some() && flagged_toolsets.is_some() {
+    let config = if ignore_config || (flagged_role.is_some() && flagged_toolsets.is_some()) {
         None
     } else {
         match orbit_config::ResolvedConfig::load(

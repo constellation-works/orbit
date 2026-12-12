@@ -152,7 +152,7 @@ fn set_host_role(workspace: &McpWorkspace, role: &str) {
 /// locally, with `orbit` resolving to the built binary, so `--mode remote`
 /// reaches a real destination server over stdio.
 #[cfg(unix)]
-fn plant_loopback_ssh(workspace: &McpWorkspace) -> std::path::PathBuf {
+fn plant_loopback_ssh(workspace: &McpWorkspace, destination: &McpWorkspace) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let bin = McpWorkspace::stub_bin_dir(&workspace.home);
     std::fs::create_dir_all(&bin).expect("create stub directory");
@@ -163,8 +163,8 @@ fn plant_loopback_ssh(workspace: &McpWorkspace) -> std::path::PathBuf {
     std::fs::write(
         &ssh,
         format!(
-            "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"$last\" >> '{}'\nexec sh -c \"$last\"\n",
-            log.display()
+            "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"$last\" >> '{}'\nHOME='{}'; export HOME\nexec sh -c \"$last\"\n",
+            log.display(), destination.home.display()
         ),
     )
     .expect("write loopback ssh");
@@ -256,7 +256,7 @@ fn a_role_serves_only_its_toolsets_in_every_mode() {
 #[test]
 fn remote_mode_forwards_the_role_to_the_destination() {
     let workspace = McpWorkspace::init();
-    let log = plant_loopback_ssh(&workspace);
+    let log = plant_loopback_ssh(&workspace, &workspace);
     let mut client = workspace.serve_with_args(&[
         "--operator",
         "--mode",
@@ -286,6 +286,31 @@ fn remote_mode_forwards_the_role_to_the_destination() {
         commands.contains("--operator") && commands.contains("--role reader --toolset 'notice'"),
         "the destination must be asked for the role and the extra toolset: {commands}"
     );
+}
+
+/// The destination must not fill either omitted component from its own defaults.
+#[cfg(unix)]
+#[test]
+fn remote_mode_preserves_selection_across_different_host_defaults() {
+    let caller = McpWorkspace::init();
+    let destination = McpWorkspace::init();
+    plant_loopback_ssh(&caller, &destination);
+    set_host_role(&destination, "manager");
+    super::set_host_toolsets(&destination, &["notice"]);
+
+    for args in [&["--role", "reader"][..], &["--toolset", "experiments"][..]] {
+        let mut local = caller.serve_with_args(args);
+        let expected = local.tools_list();
+        let mut remote_args = vec!["--mode", "remote", "loopback-host"];
+        remote_args.extend_from_slice(args);
+        let mut remote = caller.serve_with_args(&remote_args);
+        let actual = remote.tools_list();
+        let mut actual = tool_names(&actual);
+        let mut expected = tool_names(&expected);
+        actual.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(actual, expected, "{args:?}");
+    }
 }
 
 /// A role limits the surface; it never grants authority. The operator role

@@ -103,11 +103,9 @@ fn ssh_command(
     Ok(command)
 }
 
-/// The `--role` and `--toolset` arguments asking a destination for the same
-/// surface. Without a role this is the `--toolset` list it always was, so a
-/// destination that predates roles is asked for nothing new.
+/// Forward the complete selection and suppress destination host defaults.
 pub(crate) fn remote_surface_args(selection: &McpToolsetSelection) -> String {
-    let mut args = String::new();
+    let mut args = String::from(" --remote-surface");
     if let Some(role) = selection.role() {
         args.push_str(" --role ");
         args.push_str(role.as_str());
