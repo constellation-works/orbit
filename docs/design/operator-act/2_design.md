@@ -162,9 +162,12 @@ with any tool in place of a plugin's.
    the writing process. The decision is now final. A second press is refused as already
    answered.
 2. **Lock released.** Core calls each act's tool once, in order, through the audited tool
-   dispatch (`crates/orbit-core/src/adapter/command/dispatch/execute/runtime.rs`). Where the
-   tool takes a `request_id`, the act's digest is passed, so a later re-raise cannot create the
-   same thing twice.
+   dispatch (`crates/orbit-core/src/adapter/command/dispatch/execute/runtime.rs`), with each
+   act's input exactly as approved. Nothing extra is passed as `request_id`: every tool that
+   takes one today gives it another meaning, so injecting the act's digest would change the
+   approved call or get it refused. A re-raise that would create the same thing twice is not
+   stopped by the tool (decided in [ORB-35161], decision request `dr-3aafe5750def1464`,
+   option 1).
 3. **Recorded.** `decision_applied` gains one row per act: `applied`, `failed` with the tool's
    code and message verbatim, or `not_run` for every act after the first that did not apply.
 4. **The holder.** It completes when every act applied. Otherwise it stays open with the rows,
@@ -650,8 +653,9 @@ other points stand short of the text above:
   meaning: on `orbit.task.add` and `orbit.task.update` it selects the guarded write, which also
   needs a workspace and an expected revision and refuses a `sha256:v2:` value; elsewhere it
   names the request being answered. Each act's input reaches its tool exactly as approved. A
-  re-raise that would create the same thing twice is not yet stopped by the tool. The operator
-  is asked which way to settle it in [ORB-35161].
+  re-raise that would create the same thing twice is not stopped by the tool. The operator
+  decided this in [ORB-35161] (decision request `dr-3aafe5750def1464`, option 1): pass
+  nothing extra.
 - **`needs` is not built (§2).** An act that names it is refused at the raise.
 - **Only the command line and the operator's dashboard approve.** An answer from any other
   surface, or from a dashboard served without `--operator`, is refused `caller_not_allowed`.
