@@ -4,7 +4,10 @@
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::test_support::EngineHost;
+use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::TaskStatus;
+use orbit_types::task::{ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_SEATED_EVENT};
 use std::path::Path;
 
 use crate::isolated_cli_fixture::Fixture;
@@ -12,15 +15,17 @@ use crate::isolated_cli_fixture::Fixture;
 const LABEL: &str = "Keep the design";
 
 /// A fixture with a human crew, one task to act on, and an open request
-/// whose recommended option rejects that task. Returns the target and the
+/// whose recommended option rejects that task. Returns the holder, target and
 /// request.
-fn raised_act_request(fixture: &Fixture) -> (String, String) {
+fn raised_act_request(fixture: &Fixture) -> (String, String, String) {
     let shown = fixture.json(&["workspace", "show", "--format", "json"]);
     let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
     let config_path = workspace_root.join("config.toml");
     let mut config = std::fs::read_to_string(&config_path).unwrap_or_default();
-    config.push_str("\n[crews.dk]\nkind = \"human\"\n");
-    std::fs::write(&config_path, config).unwrap();
+    if !config.contains("[crews.dk]") {
+        config.push_str("\n[crews.dk]\nkind = \"human\"\n");
+        std::fs::write(&config_path, config).unwrap();
+    }
 
     let (holder, target) = {
         let _authority = orbit_common::test_env::unset(
@@ -68,7 +73,83 @@ fn raised_act_request(fixture: &Fixture) -> (String, String) {
     .to_string();
     let raised = fixture.json(&["tool", "run", "orbit.decision", "--input", &input]);
     assert_eq!(raised["gate"], "act_request", "{raised}");
-    (target, raised["id"].as_str().unwrap().to_string())
+    (holder, target, raised["id"].as_str().unwrap().to_string())
+}
+
+/// Append council history so `decision show` reads it through the public card
+/// path used after the council workflow runs.
+fn record_council(fixture: &Fixture, holder: &str, request_id: &str, shadow: bool, handoff: bool) {
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let _authority = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied(),
+    );
+    let runtime = orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap();
+    let opened_at = chrono::Utc::now();
+    let run_id = "decision-act-cli-test-council";
+    let record = serde_json::json!({
+        "request_id": request_id,
+        "run_id": run_id,
+        "answer_id": "1",
+        "approval": "single",
+        "shadow": shadow,
+        "table_revision": "decision-act-cli-test",
+        "members": [{
+            "member": "member-1",
+            "crew": "gem",
+            "provider": "gemini",
+            "model": "gemini-test",
+            "same_family": false,
+        }],
+        "sat_out": [],
+        "panel": {
+            "seats": ["member-1"],
+            "required": 1,
+            "opened_at": opened_at,
+            "ballots": [],
+            "tally": {},
+        },
+        "state": "open",
+        "to_operator": null,
+    });
+    let mut history = vec![
+        orbit_types::task::TaskHistoryEntry::new(
+            opened_at,
+            ACT_COUNCIL_ACTOR,
+            ACT_COUNCIL_SEATED_EVENT,
+        )
+        .with_note(Some(record.to_string()))
+        .with_operation_id(Some(request_id.to_string())),
+    ];
+    if handoff {
+        let ballot = serde_json::json!({
+            "run_id": run_id,
+            "request_id": request_id,
+            "reader": "member-1",
+            "answer_id": "pass_up",
+            "checked": [],
+            "at": opened_at,
+        });
+        history.push(
+            orbit_types::task::TaskHistoryEntry::new(
+                opened_at + chrono::Duration::seconds(1),
+                ACT_COUNCIL_ACTOR,
+                ACT_COUNCIL_BALLOT_EVENT,
+            )
+            .with_note(Some(ballot.to_string())),
+        );
+    }
+    EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            holder,
+            TaskAutomationUpdate {
+                append_history: history,
+                ..Default::default()
+            },
+        )
+        .unwrap();
 }
 
 #[test]
@@ -79,7 +160,7 @@ fn an_agent_caller_cannot_approve_an_act_request() {
         return;
     }
     let fixture = Fixture::new();
-    let (target, request_id) = raised_act_request(&fixture);
+    let (_holder, target, request_id) = raised_act_request(&fixture);
 
     let refused = fixture
         .command(&["decision", "answer", &request_id, "1", "--json"])
@@ -105,7 +186,7 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
         return;
     }
     let fixture = Fixture::new();
-    let (target, request_id) = raised_act_request(&fixture);
+    let (_holder, target, request_id) = raised_act_request(&fixture);
 
     let output = fixture
         .command(&["decision", "show", &request_id])
@@ -147,6 +228,64 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
     for words in [LABEL, "Nothing is lost.", "The expectations proposal"] {
         assert!(!card[..heading].contains(words), "`{words}` in:\n{card}");
     }
+}
+
+#[test]
+fn decision_show_uses_shadow_copy_and_only_exposes_on_mode_tallies_after_handoff() {
+    if crate::isolated_test::run_in_child(
+        "decision_act_cli::decision_show_uses_shadow_copy_and_only_exposes_on_mode_tallies_after_handoff",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+
+    let (shadow_holder, _shadow_target, shadow_request) = raised_act_request(&fixture);
+    record_council(&fixture, &shadow_holder, &shadow_request, true, true);
+    let shadow_card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &shadow_request])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(shadow_card.contains("handed to the operator: a member passed it up"));
+    assert!(shadow_card.contains("tally: sealed until the operator answers"));
+    assert!(!shadow_card.contains("hands the request to you"));
+
+    let (open_holder, _open_target, open_request) = raised_act_request(&fixture);
+    record_council(&fixture, &open_holder, &open_request, false, false);
+    let open_card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &open_request])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(
+        open_card
+            .contains("tally: sealed until the council hands the request to you or you answer")
+    );
+
+    let (on_holder, _on_target, on_request) = raised_act_request(&fixture);
+    record_council(&fixture, &on_holder, &on_request, false, true);
+    let on_card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &on_request])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(on_card.contains("tally: pass_up 1"));
+    assert!(!on_card.contains("tally: sealed"));
 }
 
 #[test]
@@ -357,7 +496,7 @@ fn orbit_attention_lists_open_act_requests_as_act_open_and_drops_them_once_answe
     }
 
     let fixture = Fixture::new();
-    let (_target, request_id) = raised_act_request(&fixture);
+    let (_holder, _target, request_id) = raised_act_request(&fixture);
 
     // Default `orbit attention` lists the open act request as `act_open` with its request id.
     let attention_bytes = fixture

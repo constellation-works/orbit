@@ -336,7 +336,9 @@ function councilNode(request) {
     const counts = Object.entries(panel.tally).map(([verdict, count]) => `${verdict} ${count}`);
     list.append(...row("Tally", counts.length ? counts.join(" · ") : "No ballots"));
   } else {
-    list.append(...row("Tally", "Sealed until the council hands the request to you or you answer"));
+    list.append(...row("Tally", council.shadow
+      ? "Sealed until the operator answers"
+      : "Sealed until the council hands the request to you or you answer"));
   }
   return el("div", { class: "act-call act-council" }, [
     el("div", { class: "act-call-head", text: "Council" }),
