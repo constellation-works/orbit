@@ -11,7 +11,10 @@
 // act shows its line whole in a fixed-width face, then the host, the user,
 // the directory with its workspace, branch and head, the environment names,
 // the timeout and what it runs with (§4.2); Orbit adds no description of the
-// line. After the press, each act's row says how its call ended, with a
+// line. Each call also shows who approves it and why (the card's `approval`).
+// An act council, when one sat, follows the calls: its members by name, the
+// ballots cast and where it stands; its tally shows only when the request
+// carries one, and a ballot is never shown. After the press, each act's row says how its call ended, with a
 // script act's run and output and a line's exit code, the run linked.
 
 import { bindRunLink, el } from './common.js';
@@ -66,6 +69,14 @@ function dryRunLine(admission) {
   const missing = Array.isArray(admission?.missing) ? admission.missing.filter(Boolean) : [];
   if (missing.length) parts.push(`missing input: ${missing.join(", ")}`);
   return parts.join(" — ");
+}
+
+// Who approves the call and why, as the card resolved it. Nothing when the
+// card carries none (an answered request's act has no card).
+function approvalRows(card) {
+  const approval = card?.approval;
+  if (!approval || typeof approval.approval !== "string") return [];
+  return row("Approval", `${approval.approval} — ${approval.reason || ""}`);
 }
 
 function isScript(act) {
@@ -233,6 +244,7 @@ function callNode(act, position, count) {
   const list = el("dl", { class: "act-call-fields" });
   if (isFreeForm(act)) {
     freeFormFields(list, act, card);
+    list.append(...approvalRows(card));
     list.append(...row("Digest", act.digest || "", { mono: true }));
     return el("div", { class: "act-call" }, [
       el("div", { class: "act-call-head", text: count > 1 ? `Call ${position} of ${count} · command line` : "Command line" }),
@@ -241,6 +253,7 @@ function callNode(act, position, count) {
   }
   if (isScript(act)) {
     scriptFields(list, act, card);
+    list.append(...approvalRows(card));
     list.append(...row("Digest", act.digest || "", { mono: true }));
     return el("div", { class: "act-call" }, [
       el("div", { class: "act-call-head", text: count > 1 ? `Call ${position} of ${count} · script run` : "Script run" }),
@@ -263,6 +276,7 @@ function callNode(act, position, count) {
     const dryRun = row("Dry run", dryRunLine(admission));
     if (admission.allowed !== true) dryRun[1].classList.add("act-refused");
     list.append(...dryRun);
+    list.append(...approvalRows(card));
   }
   // A press that runs one call at once binds no digest; an act always has one.
   if (act.digest) list.append(...row("Digest", act.digest, { mono: true }));
@@ -296,6 +310,40 @@ function accountNode(request) {
   }));
 }
 
+// The act council, when one was seated: members by name, ballots cast and
+// where it stands. The request's record seals the ballots while it is open
+// (a count in place of them) and carries a tally only where the sealing rule
+// allows one; this shows the tally only when present and never a ballot.
+function councilNode(request) {
+  const council = request?.act_council;
+  if (!council || typeof council !== "object") return null;
+  const panel = council.panel || {};
+  const members = (Array.isArray(council.members) ? council.members : [])
+    .map((member) => member?.member).filter(Boolean);
+  const cast = Number.isInteger(panel.votes_cast)
+    ? panel.votes_cast
+    : (Array.isArray(panel.ballots) ? panel.ballots.length : 0);
+  const list = el("dl", { class: "act-call-fields" });
+  const standing = [String(council.state || "open").replaceAll("_", " "), `approval ${council.approval || ""}`];
+  if (council.shadow) standing.push("shadow: ballots are recorded and the operator decides");
+  list.append(...row("Standing", standing.join(" · ")));
+  list.append(...row("Members, by role", members.length
+    ? `${members.join(", ")} (${members.length} seated, ${panel.required ?? "?"} approval(s) needed)`
+    : "None"));
+  list.append(...row("Ballots cast", `${cast} of ${members.length}`));
+  if (council.to_operator) list.append(...row("Handed to the operator", council.to_operator));
+  if (panel.tally && typeof panel.tally === "object") {
+    const counts = Object.entries(panel.tally).map(([verdict, count]) => `${verdict} ${count}`);
+    list.append(...row("Tally", counts.length ? counts.join(" · ") : "No ballots"));
+  } else {
+    list.append(...row("Tally", "Sealed until the council hands the request to you or you answer"));
+  }
+  return el("div", { class: "act-call act-council" }, [
+    el("div", { class: "act-call-head", text: "Council" }),
+    list,
+  ]);
+}
+
 // The raiser's own words, marked as theirs. A session's label is its claim.
 function raiserNode(request) {
   const raiser = request.filer || request.actor?.label || "an unnamed raiser";
@@ -321,7 +369,8 @@ function raiserNode(request) {
 
 // Orbit's account above the raiser's words: everything the press decides on.
 export function buildActAccount(request) {
-  return el("div", { class: "act-card" }, [accountNode(request), raiserNode(request)]);
+  const council = councilNode(request);
+  return el("div", { class: "act-card" }, [accountNode(request), ...(council ? [council] : []), raiserNode(request)]);
 }
 
 // The press control's label: Orbit's words, never the raiser's label.
