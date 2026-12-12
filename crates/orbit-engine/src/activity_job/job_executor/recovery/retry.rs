@@ -543,6 +543,16 @@ fn post_recovery_attempt(
                 ),
             }))
         }
+        // Keep the typed quota hold so `execute` can persist the refusal and
+        // stop the run instead of turning an unsent merge into a failure.
+        Err(DispatchError::CompletionCoreQuota { hold, message }) => {
+            PostRecovery::Settled(Err(DispatchError::CompletionCoreQuota {
+                hold,
+                message: format!(
+                    "post-recovery attempt {outcome}: {message}; original error before recovery: {original}"
+                ),
+            }))
+        }
         // The unsuccessful-outcome form of the same failure: keep the
         // outcome shape (and its typed code) so `execute` records
         // `owner_route_unavailable` instead of a code-less `JobExecution`.
