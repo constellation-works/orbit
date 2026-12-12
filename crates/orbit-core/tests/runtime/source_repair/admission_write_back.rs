@@ -9,8 +9,8 @@
 use orbit_core::app::task::TaskUpdateParams;
 use orbit_store::contract::{TaskDocumentUpdateParams, TaskHistoryUpdateParams};
 use orbit_types::task::{
-    CREW_ASSIGNED_EVENT, CrewAssignmentState, CrewSource, RecordedCrewAssignment, RedrawReason,
-    TaskDecision, TaskHistoryEntry,
+    CREW_ASSIGNED_EVENT, CrewAssignmentField, CrewAssignmentState, CrewSource,
+    RecordedCrewAssignment, RedrawReason, TaskDecision, TaskHistoryEntry,
 };
 use orbit_types::workflow::{SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED, SOURCE_REPAIR_RESERVED};
 
@@ -25,8 +25,9 @@ const REPLACEMENT: &str = "terra";
 
 struct Admitted {
     id: String,
-    from: String,
-    from_source: CrewSource,
+    /// The crew the reservation digested; `None` when it was known empty.
+    from: Option<String>,
+    from_source: Option<CrewSource>,
     authorized_at: chrono::DateTime<Utc>,
     not_before: chrono::DateTime<Utc>,
     not_after: chrono::DateTime<Utc>,
@@ -41,9 +42,32 @@ enum Tie {
     BeforeReservation,
     /// The entry is inside the window, but this run kept its original crew.
     OtherRun,
+    /// As [`Tie::ThisRun`], but the entry did not record the crew before it.
+    UnknownBeforeCrew,
 }
 
 fn admit(f: &Fixture) -> Admitted {
+    admit_with(f, false)
+}
+
+/// Admit the repair; with `unset`, the task has no crew or source when the
+/// binding is inspected and the reservation digests that empty state.
+fn admit_with(f: &Fixture, unset: bool) -> Admitted {
+    if unset {
+        f.runtime
+            .stores()
+            .task_documents()
+            .update_task_document(
+                &f.task,
+                TaskDocumentUpdateParams {
+                    actor: "system".into(),
+                    crew: Some(None),
+                    crew_source: Some(None),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
     let submitted = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.workflow.run.resume",
@@ -78,17 +102,20 @@ fn admit(f: &Fixture) -> Admitted {
         "the link closes the admission window"
     );
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
-    let from = task.crew.clone().expect("an assigned crew");
     let selected = input["crew_selection"]["crew"].as_str().unwrap();
-    assert_eq!(
-        selected, from,
-        "fixture admission keeps the crew the reservation digested"
-    );
-    assert_ne!(from, REPLACEMENT);
+    let from = task.crew.clone();
+    if !unset {
+        assert_eq!(
+            Some(selected),
+            from.as_deref(),
+            "fixture admission keeps the crew the reservation digested"
+        );
+    }
+    assert_ne!(from.as_deref(), Some(REPLACEMENT));
     Admitted {
         id,
         from,
-        from_source: task.crew_source.clone().expect("a crew source"),
+        from_source: task.crew_source.clone(),
         authorized_at,
         not_before,
         not_after: linked.at,
@@ -99,11 +126,18 @@ fn admit(f: &Fixture) -> Admitted {
 /// redraw, and point this run's selection at the crew the case claims.
 fn write_back(f: &Fixture, admitted: &Admitted, tie: Tie) {
     let (at, select_replacement) = match tie {
-        Tie::ThisRun => (admitted.not_before, true),
+        Tie::ThisRun | Tie::UnknownBeforeCrew => (admitted.not_before, true),
         Tie::BeforeReservation => (admitted.authorized_at - chrono::Duration::seconds(1), true),
         Tie::OtherRun => (admitted.not_after, false),
     };
     let after_source = CrewSource::Redraw(RedrawReason::ProviderLimit);
+    let mut recorded = RecordedCrewAssignment::new(
+        CrewAssignmentState::new(admitted.from.clone(), admitted.from_source.clone()),
+        CrewAssignmentState::new(Some(REPLACEMENT.into()), Some(after_source.clone())),
+    );
+    if matches!(tie, Tie::UnknownBeforeCrew) {
+        recorded.unknown.push(CrewAssignmentField::BeforeCrew);
+    }
     let stores = f.runtime.stores();
     stores
         .task_documents()
@@ -127,20 +161,9 @@ fn write_back(f: &Fixture, admitted: &Admitted, tie: Tie) {
                     TaskHistoryEntry::new(at, "system", CREW_ASSIGNED_EVENT)
                         .with_note(Some(format!(
                             "crew changed from `{}` to `{REPLACEMENT}` at admission (provider_limit)",
-                            admitted.from
+                            admitted.from.as_deref().unwrap_or("(none)")
                         )))
-                        .with_decision(Some(TaskDecision::CrewAssignment(
-                            RecordedCrewAssignment::new(
-                                CrewAssignmentState::new(
-                                    Some(admitted.from.clone()),
-                                    Some(admitted.from_source.clone()),
-                                ),
-                                CrewAssignmentState::new(
-                                    Some(REPLACEMENT.into()),
-                                    Some(after_source),
-                                ),
-                            ),
-                        ))),
+                        .with_decision(Some(TaskDecision::CrewAssignment(recorded))),
                 ],
                 ..Default::default()
             },
@@ -173,7 +196,7 @@ fn write_back(f: &Fixture, admitted: &Admitted, tie: Tie) {
         if select_replacement {
             REPLACEMENT
         } else {
-            admitted.from.as_str()
+            admitted.from.as_deref().unwrap()
         }
     );
 }
@@ -235,7 +258,7 @@ pub(super) fn non_system_crew_change_after_write_back_refuses_task_meaning() {
         &f.runtime,
         &f.task,
         TaskUpdateParams {
-            crew: Some(Some(admitted.from)),
+            crew: Some(admitted.from),
             ..Default::default()
         },
         "human".into(),
@@ -311,4 +334,46 @@ pub(super) fn system_crew_assignment_outside_this_admission_refuses_task_meaning
         write_back(&f, &admitted, tie);
         assert_refused(&f, &admitted.id);
     }
+}
+
+/// A task with no crew or source at reservation is assigned one by its own
+/// admission. That write-back records known empty before fields, so it passes
+/// `candidate_resume` and the task keeps the admitted crew and source.
+pub(super) fn unset_crew_write_back_passes_candidate_resume() {
+    let f = Fixture::new();
+    let admitted = admit_with(&f, true);
+    assert_eq!(admitted.from.as_deref(), Some("fixture"));
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let recorded = history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == CREW_ASSIGNED_EVENT)
+        .and_then(RecordedCrewAssignment::from_entry)
+        .expect("admission recorded its crew write-back");
+    assert!(recorded.is_known(CrewAssignmentField::BeforeCrew));
+    assert!(recorded.is_known(CrewAssignmentField::BeforeSource));
+    assert_eq!(recorded.before, CrewAssignmentState::default());
+    let setup = prepare(&f, &admitted.id);
+    let resumed = f.action("candidate_resume", resume_input(&f, &admitted.id, &setup));
+    assert_eq!(resumed["implement"], true);
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    assert_eq!(task.crew.as_deref(), Some("fixture"));
+    assert_eq!(task.crew_source, admitted.from_source);
+    assert!(task.crew_source.is_some());
+    f.assert_original();
+}
+
+/// A write-back whose before crew was never recorded cannot be told from a
+/// changed task, so it still refuses.
+pub(super) fn unknown_before_crew_write_back_refuses_task_meaning() {
+    let f = Fixture::new();
+    let admitted = admit(&f);
+    write_back(&f, &admitted, Tie::UnknownBeforeCrew);
+    assert_refused(&f, &admitted.id);
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    assert_eq!(task.crew.as_deref(), Some(REPLACEMENT));
+    assert_eq!(
+        task.crew_source,
+        Some(CrewSource::Redraw(RedrawReason::ProviderLimit))
+    );
 }

@@ -15,9 +15,10 @@ struct AdmissionWriteBack<'a> {
 }
 
 /// Crew and source to restore when an entry is this run's admission write-back.
+/// A `None` before value is a recorded empty field, not an unknown one.
 struct WriteBackCrew<'a> {
-    before_crew: &'a str,
-    before_source: &'a orbit_types::task::CrewSource,
+    before_crew: Option<&'a str>,
+    before_source: Option<&'a orbit_types::task::CrewSource>,
     after_crew: &'a str,
     after_source: &'a orbit_types::task::CrewSource,
 }
@@ -274,8 +275,8 @@ fn match_task_before_admission_crew_changes(
         {
             return Ok(false);
         }
-        earlier.crew = Some(restored.before_crew.to_string());
-        earlier.crew_source = Some(restored.before_source.clone());
+        earlier.crew = restored.before_crew.map(str::to_string);
+        earlier.crew_source = restored.before_source.cloned();
         if task_digest(&earlier)? == expected {
             return Ok(true);
         }
@@ -324,10 +325,10 @@ fn admission_write_back_window<'a>(
 /// The crew a system `crew_assigned` entry inside `window` wrote back at
 /// admission, borrowed from the entry's typed decision.
 ///
-/// The decision must move the source to `redraw:*` and carry no assignment
-/// cause. A provider-limit reassignment, an explicit pin, a backfill and an
-/// experiment overlay do not match. A note with no typed decision stays
-/// fail-closed.
+/// The decision must record both before fields (known empty counts), move the
+/// source to `redraw:*` and carry no assignment cause. A provider-limit
+/// reassignment, an explicit pin, a backfill and an experiment overlay do not
+/// match. A note with no typed decision stays fail-closed.
 fn admission_write_back_restore<'a>(
     entry: &'a TaskHistoryEntry,
     window: Option<&AdmissionWriteBack<'_>>,
@@ -353,9 +354,15 @@ fn admission_write_back_restore<'a>(
     if after_crew != window.crew {
         return None;
     }
+    // An unknown before field stays fail-closed; a known empty one restores
+    // as unset.
+    use orbit_types::task::CrewAssignmentField::{BeforeCrew, BeforeSource};
+    if !recorded.is_known(BeforeCrew) || !recorded.is_known(BeforeSource) {
+        return None;
+    }
     Some(WriteBackCrew {
-        before_crew: recorded.known_before_crew()?,
-        before_source: recorded.known_before_source()?,
+        before_crew: recorded.before.crew.as_deref(),
+        before_source: recorded.before.source.as_ref(),
         after_crew,
         after_source,
     })

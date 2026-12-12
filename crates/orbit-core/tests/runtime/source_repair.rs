@@ -95,6 +95,8 @@ use admission_write_back::{
     non_system_crew_change_after_write_back_refuses_task_meaning,
     provider_limit_write_back_passes_candidate_resume,
     system_crew_assignment_outside_this_admission_refuses_task_meaning,
+    unknown_before_crew_write_back_refuses_task_meaning,
+    unset_crew_write_back_passes_candidate_resume,
 };
 use completion::base_wait::{
     completion_requeues_under_base_wait_before_asking_recovery,
@@ -1210,6 +1212,8 @@ crate::scenario_table!(
 crate::scenario_table!(
     admission_write_back_scenarios,
     provider_limit_write_back_passes_candidate_resume,
+    unset_crew_write_back_passes_candidate_resume,
+    unknown_before_crew_write_back_refuses_task_meaning,
     non_system_crew_change_after_write_back_refuses_task_meaning,
     description_change_after_write_back_refuses_task_meaning,
     acceptance_criterion_change_after_write_back_refuses_task_meaning,
