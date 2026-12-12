@@ -32,9 +32,8 @@ fn task_types_reject_duplicate_reserved_and_matchless_entries() {
     )
     .expect_err("duplicate names are refused");
     assert!(duplicate.contains("review"), "{duplicate}");
-    let reserved =
-        load_types("[[workflow.task_types]]\nname = \"other\"\ntags = [\"a\"]\n")
-            .expect_err("other is refused");
+    let reserved = load_types("[[workflow.task_types]]\nname = \"other\"\ntags = [\"a\"]\n")
+        .expect_err("other is refused");
     assert!(reserved.contains("other"), "{reserved}");
     let matchless = load_types("[[workflow.task_types]]\nname = \"empty\"\n")
         .expect_err("an entry with neither tags nor paths is refused");
@@ -94,4 +93,80 @@ fn classification_takes_the_first_match_and_falls_back_to_other() {
         "other"
     );
     assert_eq!(classify_task_type(&[], &["ui".into()], &[]), "other");
+}
+
+// `workflow.crew_performance_types` is no longer translated: a file that still
+// spells it loads with the unknown-setting warning, and `workflow.task_types`
+// keeps its default until the file states the list under its own name.
+#[test]
+fn task_types_retired_crew_performance_spelling_is_an_unknown_setting() {
+    if !isolated("task_types_retired_crew_performance_spelling_is_an_unknown_setting") {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("config roots");
+    let roots = ConfigRoots::new(
+        directory.path().join("global"),
+        directory.path().join("workspace"),
+    );
+    fs::create_dir_all(roots.workspace()).expect("workspace config directory");
+    let path = roots.workspace().join("config.toml");
+    let retired = "workflow.crew_performance_types";
+    fs::write(
+        &path,
+        "[[workflow.crew_performance_types]]\nname = \"review\"\ntags = [\"no-diff-expected\"]\n",
+    )
+    .expect("retired config");
+
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(Capture(buffer.clone()))
+        .with_ansi(false)
+        .finish();
+    let config = tracing::subscriber::with_default(subscriber, || {
+        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+    })
+    .expect("an unknown setting does not prevent loading");
+    assert!(
+        config.snapshot.task_types().is_empty(),
+        "the retired spelling is not translated, so task types keep their default"
+    );
+    let logs = String::from_utf8(buffer.lock().expect("logs").clone()).expect("utf8");
+    assert!(
+        logs.lines()
+            .any(|line| line.contains("unknown config key") && line.contains(retired)),
+        "the retired spelling warns as an unknown setting: {logs}"
+    );
+    assert!(
+        !logs.contains("config key is deprecated"),
+        "the retired spelling is no longer a deprecated key: {logs}"
+    );
+    let keys = orbit_config::unknown_config_keys_at(&path).expect("unknown-key diagnosis");
+    assert_eq!(
+        keys.iter().map(|key| key.key.as_str()).collect::<Vec<_>>(),
+        [retired]
+    );
+    for error in [
+        admit_config_key(retired).expect_err("config get refuses the retired spelling"),
+        admit_settable_config_key(retired).expect_err("config set refuses the retired spelling"),
+    ] {
+        assert!(
+            error.to_string().contains("unknown config key"),
+            "ordinary unknown-key refusal: {error}"
+        );
+    }
+
+    fs::write(
+        &path,
+        "[[workflow.task_types]]\nname = \"review\"\ntags = [\"no-diff-expected\"]\n",
+    )
+    .expect("accepted config");
+    let config = ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+        .expect("the accepted spelling loads");
+    let names: Vec<&str> = config
+        .snapshot
+        .task_types()
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(names, ["review"]);
 }

@@ -30,7 +30,6 @@ boolean value is rewritten in place and the key kept.
 | `review.before_pr`, `review.before_landing` | `review.timing`: `before_pr`, `before_landing` or `off`. Both `true` fails load. | None stated |
 | `machine.worker_containment` as `true` or `false`, with `machine.worker_containment_strict` absent | `"warn"` or `"off"` (in place; key stays settable) | None stated |
 | `machine.worker_containment_strict` | `machine.worker_containment = "strict"` when `true`; `false` keeps the boolean's mode. Refused beside a `false` boolean. | None stated |
-| `workflow.crew_performance_types` | `workflow.task_types`, same ordered entries | 2026-12-07 |
 
 **Ignored** keys have no value to set. Delete them.
 

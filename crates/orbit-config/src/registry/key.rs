@@ -69,14 +69,6 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
      conflict recovery) draws its crew from workflow.<tier>_complexity_crews for its \
      complexity. Delete the key and set those pools instead",
     ),
-    // [ORB-22804] The task-type list keeps routing type pools under its new
-    // name; the performance weighting and its scorecard snapshots are gone.
-    (
-        "workflow.crew_performance_types",
-        "translated to workflow.task_types, the same ordered entries \
-     workflow.type_complexity_crews routes by; rename the tables to [[workflow.task_types]]. \
-     This spelling stops being recognised after 2026-12-07",
-    ),
 ];
 
 const SWEEP_POOL_NOTE: &str = "translated to workflow.purpose_crews.sweep_tasks, the one pool \

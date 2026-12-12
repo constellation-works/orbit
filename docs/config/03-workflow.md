@@ -308,7 +308,6 @@ These keys are gone, deprecated or retired. Delete each from your `config.toml`.
 | Key | State | What to do |
 |---|---|---|
 | `workflow.system_crew` | Deprecated, ignored | Delete it. See [system crew](#workflowsystem_crew). |
-| `workflow.crew_performance_types` | Deprecated, still loads | Rename it to `workflow.task_types`. |
 | `workflow.crew_performance`, `_strength`, `_cap`, `_window_days` | Removed | Delete them. Route by type with `workflow.type_complexity_crews`. |
 | `workflow.regression_risk.*` | Removed | Delete them. |
 | `workflow.explore.*`, `workflow.purpose_crews.explorer` | Removed | Delete them. |
@@ -320,12 +319,6 @@ A removed key is an ordinary unknown setting. It loads with the unknown-key warn
 ### `workflow.system_crew`
 
 It loads with a deprecation warning for one release, and `config get` and `set` refuse it. System work draws from the complexity pools instead. See [old pool keys](21-crew-details.md#old-pool-keys). Delete the key.
-
-### `workflow.crew_performance_types`
-
-The former name of `workflow.task_types`, from before [ORB-22804]. It still loads into `workflow.task_types` with a deprecation warning and the same entries. A file that also sets `workflow.task_types` keeps that.
-
-The code names 2026-12-07 as the end of this spelling, and it still loads today. `orbit doctor --fix-retired-config-keys` rewrites it.
 
 ### Removed crew-performance keys
 
