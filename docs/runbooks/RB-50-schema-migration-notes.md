@@ -49,7 +49,7 @@ Other store versions have no note here. [Review migrations and recover version l
 <a id="lexical-search-migration"></a>
 ## Lexical search: what the upgrade changes
 
-Search now uses SQLite FTS5 BM25 only. FTS5 is SQLite's full-text index, and BM25 is the ranking it applies to matches. The `orbit semantic` commands (install, uninstall, stats, index), `orbit search --hybrid`, `orbit search similar` and the `orbit.semantic.*` tools are removed. `orbit.search` rejects `semantic` and `hybrid` inputs.
+Task search uses SQLite FTS5 BM25 for token matches; an FTS5 trigram index supplements it with substring matches BM25 cannot see. During index coverage gaps, a bundle matcher also checks task data. The `orbit semantic` commands (install, uninstall, stats, index), `orbit search --hybrid`, `orbit search similar` and the `orbit.semantic.*` tools are removed. `orbit.search` rejects `semantic` and `hybrid` inputs.
 
 Use distinctive query terms. Run `orbit search reindex` to rebuild task chunks after imports or restores. A chunk is one indexed piece of text from a task field. `orbit search reindex` works on the current workspace only and takes no query.
 
@@ -57,7 +57,7 @@ The search database keeps its `state/semantic.db` filename, so existing backup a
 
 ### What the first writable open does
 
-On the first writable open, Orbit keeps `chunks` and `corpus_fts`, and migrates older inline FTS tables, which held their own copy of the text. It drops the obsolete `embeddings` table and its indexes, plus `id_allocations`. It runs `VACUUM` to reclaim disk space only when one of those two obsolete tables existed before the open. Read-only opens do not migrate.
+On the first writable open, Orbit keeps `chunks` and `corpus_fts`, and migrates older inline FTS tables, which held their own copy of the text. It creates `source_index_coverage` and the trigram `corpus_substring_fts` index; tasks without current coverage still use the bundle matcher until a reindex or task write covers them. It drops the obsolete `embeddings` table and its indexes, plus `id_allocations`. It runs `VACUUM` to reclaim disk space only when one of those two obsolete tables existed before the open. Read-only opens do not migrate.
 
 Task create, update and delete maintain chunks synchronously. `orbit doctor` reports `search-index` counts.
 
