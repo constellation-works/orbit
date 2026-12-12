@@ -346,3 +346,93 @@ fn host_raise_requires_acts_host_workspace_and_one_press_runs_act_and_completes_
         "{notices}"
     );
 }
+
+#[test]
+fn orbit_attention_lists_open_act_requests_as_act_open_and_drops_them_once_answered() {
+    if crate::isolated_test::run_in_child(
+        "decision_act_cli::orbit_attention_lists_open_act_requests_as_act_open_and_drops_them_once_answered",
+    ) {
+        return;
+    }
+
+    let fixture = Fixture::new();
+    let (_target, request_id) = raised_act_request(&fixture);
+
+    // Default `orbit attention` lists the open act request as `act_open` with its request id.
+    let attention_bytes = fixture
+        .command(&["attention", "--json"])
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let attention: serde_json::Value = serde_json::from_slice(&attention_bytes).unwrap();
+    let act_items: Vec<&serde_json::Value> = attention["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "act_open")
+        .collect();
+    assert_eq!(act_items.len(), 1, "{attention}");
+    let item = act_items[0];
+    assert_eq!(item["refs"]["decision_id"], request_id, "{item}");
+    assert_eq!(item["detail"]["gate"], "act_request", "{item}");
+    assert_eq!(item["detail"]["act_count"], 1, "{item}");
+    assert_eq!(item["severity"], "high", "{item}");
+    assert_eq!(item["next"]["tool"], "orbit.decision", "{item}");
+    assert_eq!(item["next"]["input"]["action"], "show", "{item}");
+    assert_eq!(item["next"]["input"]["id"], request_id, "{item}");
+    assert!(
+        item["next"]["command"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("decision show {request_id}")),
+        "{item}"
+    );
+
+    // Never duplicated as `decision_open`.
+    let decisions_bytes = fixture
+        .command(&["attention", "--kind", "decision_open", "--json"])
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let decisions: serde_json::Value = serde_json::from_slice(&decisions_bytes).unwrap();
+    assert_eq!(decisions["counts"]["returned"], 0, "{decisions}");
+
+    // Human table output surfaces `act_open` and the request id directly.
+    let human = String::from_utf8(
+        fixture
+            .command(&["attention", "--kind", "act_open"])
+            .env("ORBIT_OPERATOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(human.contains("act_open"), "{human}");
+    assert!(human.contains(&request_id), "{human}");
+
+    // Answering drops the `act_open` item at once.
+    fixture
+        .command(&["decision", "answer", &request_id, "1", "--json"])
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .success();
+
+    let after_bytes = fixture
+        .command(&["attention", "--kind", "act_open", "--json"])
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let after: serde_json::Value = serde_json::from_slice(&after_bytes).unwrap();
+    assert_eq!(after["counts"]["returned"], 0, "{after}");
+}

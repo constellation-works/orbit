@@ -147,17 +147,16 @@ selector. A bare single-field projection such as `field: "id"` returns the
 bare value and cannot carry it, so use `fields` or omit the projection on
 the write when warnings matter.
 
-`crew` selects execution; work only a human can do (credentials, approvals,
-physical access, operator-only decisions) sets it to the human-kind crew
-(`orbit config get crews.<name>.kind` answers `human`), never an agent crew; with
-no human crew, file a `setup`, `needs-operator` chore instead. A human crew
-never bypasses an agent gate.
+`crew` selects execution. For an Orbit write a tool or script can carry, raise
+an act request (`orbit.decision` action `raise` with `acts`;
+[Acts](tool-surface-decisions-acts.md)) instead of a human-crew task.
 
-Its body is short: a 1-2 line summary, numbered
-steps, fenced `sh` commands and a `Verify:` command, at most 2000 characters;
-filing warns otherwise (see [task-authoring-create.md](task-authoring-create.md#work-only-a-human-can-do)).
-`orchestrator` records separate orchestration
-attribution.
+Reserve human-crew tasks for off-Orbit human work (credentials, physical access,
+commands no act carries): set `crew` to the human crew (`crews.<name>.kind =
+human`), or file a `setup`, `needs-operator` chore. Body: summary, steps, fenced
+`sh`, `Verify:`, max 2000 chars ([Human work](task-authoring-create.md#work-only-a-human-can-do)).
+
+`orchestrator` records separate orchestration attribution.
 
 `created_by` is the creator's agent family from the session
 (`ORBIT_AGENT_*`, the `--orchestrator` crew, or CLI `--model`);

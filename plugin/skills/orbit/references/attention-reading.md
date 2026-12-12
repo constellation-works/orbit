@@ -8,13 +8,13 @@
 `run_stuck`, `claim_stale`, `delivery_stale_base`, `ci_red`, `friction_untriaged`,
 `final_recovery_wait`,
 `host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
-`drain_breaker_open`, `held_ready`, `provider_limit_wait` and `parked_lock`.
+`drain_breaker_open`, `held_ready`, `provider_limit_wait`, `parked_lock` and `act_open`.
 
 A `pilot_warning` has `detail.held: true` and stays low severity when the task has `no-auto-approve`, `no-drain`, or a recorded hold. A task assigned to a configured human crew emits no `pilot_warning` item at all; `orbit task list --pilot-warnings` still lists it. Filter the held items out when looking for actionable warnings; other pilot warnings have `detail.held: false` and retain their normal severity and age escalation.
 
 For `run_stuck`, `detail.owner_liveness` is `alive`, `stopped`, or `unknown`; `unknown` means the owner cannot be judged, not that it is alive or dead. `current_step_source` identifies a `step_row`, `audit`, or `none`; see [runtime kinds](attention-kinds.md#runtime-kinds).
 
-Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
+Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide; open act requests appear separately as `act_open` (never folded into `decision_open`) across every registered host, carrying the request id and linking to `orbit decision show <id>`, and disappear once answered. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
 
 `review_delivery_stalled` names the owner-side PR, blocker and next action
 when landing stopped or its current head has been conflicting or failing a

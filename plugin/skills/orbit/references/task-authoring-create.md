@@ -138,13 +138,20 @@ you override it; a caller-supplied `model` never sets it.
 
 ### Work only a human can do
 
-Credentials, approvals, physical access and operator-only decisions go to the
-human, not an agent. Set `crew` to the human-kind crew. Find it with
-`orbit config show`, which lists a human crew with provider `human`, or
-`orbit config get crews.<name>.kind` (answers `human`). Choose the sole human
-crew, or the one matching the affected operator; if several are ambiguous, use
-the fallback. A human crew never bypasses an agent gate: the task is never
-dispatched, and an agent still cannot close it.
+When the operator action you need is an Orbit write that a registered tool or
+workspace script can carry, raise an act request (`orbit.decision` action
+`raise` with `acts`, omitting `task_id` to let Orbit file an `act-request`
+holder; see [Acts on a decision option](tool-surface-decisions-acts.md)) instead
+of filing a free-text human-crew task with fenced commands to copy and run.
+
+Reserve human-crew tasks for work only a human outside an act can do —
+credentials, physical access, off-Orbit console steps, or operator-only commands
+no act can carry. Set `crew` to the human-kind crew (`orbit config show` lists
+provider `human`; `orbit config get crews.<name>.kind` answers `human`).
+
+Choose the sole human crew, or the one matching the affected operator; if
+several are ambiguous, use the fallback. A human crew never bypasses an agent
+gate: the task is never dispatched, and an agent still cannot close it.
 
 With no matching human crew, do not assign an agent. File a setup chore tagged
 `setup`, `needs-operator` and `no-auto-approve` that asks the operator to add

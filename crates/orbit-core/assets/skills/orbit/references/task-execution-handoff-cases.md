@@ -76,8 +76,10 @@ opening a pull request.
 An episode ends only when the task moves to `review` or `done`, or an operator
 records `upgrade_readmission_reset`. Requeues, probes, waiting and time do not
 end it. To reset an exhausted episode, confirm `orbit doctor` reports the
-upgrade settled, then an operator runs `orbit task requeue <task-id> --reason
-'<why>'`.
+upgrade settled, then requeue the task (`orbit task requeue <task-id> --reason
+'<why>'` from an operator shell, or from an agent session raise
+`orbit.task.recover` action `requeue` as an `orbit` act via `orbit.decision`
+action `raise`).
 
 Requeue rechecks that the installed binary is compatible with live Orbit
 processes and that no upgrade is waiting to switch the store generation. If the

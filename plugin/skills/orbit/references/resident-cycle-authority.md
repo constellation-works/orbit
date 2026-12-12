@@ -81,12 +81,15 @@ live; any other workspace still reports them as `capability` degraded.
 
 The cycle's instruction gives the drain status read (`orbit.workflow` action `auto` with `mode: "status"`) and its limits. A workspace outside the grant is refused as `resident_scope_refused`. Both are reads only: they grant no write.
 
-Core enforces the grant on every call, not the prompt: a write without this
-cycle's live grant, outside the covered workspaces, or without its right is
-refused. A grant refusal (`capability_denied`, a missing right, or a workspace
-outside the grant) is information, not an obstacle to route around — record
-it in the checkpoint and continue with what the grant does permit. Never retry
-that refusal another way.
+Core enforces the grant on every call: a write without this cycle's live grant,
+outside covered workspaces, or without its right is refused. Record grant
+refusals (`capability_denied`, missing right, out-of-scope workspace) in the
+checkpoint and never retry past the grant.
+
+When escalation is warranted and the denied tool and targets are known, raise
+that call as an `orbit` or `script` act on the first `orbit.decision` action
+`raise` ([Acts](tool-surface-decisions-acts.md)) rather than asking in plain
+text or relaying a command.
 
 A decision raise refused because the target is not a
 human-crew task, and a raise the open-request cap refuses, are not grant
@@ -114,21 +117,16 @@ the `id` of a `blocked` task and a `reason`, both with the mandate's own
 workspace. These actions are permitted to the trusted live resident cycle
 under its `dispatch` grant; other managed runs remain operator-only.
 
-A resident
-requeue must omit `discard_candidate` or set it to `false`; setting it to
-`true` is refused with `capability_denied` because residents cannot discard a
-held candidate. An operator can decide to discard it. A fresh
-successful action returns its `resident_action_key`.
+A resident requeue must omit `discard_candidate` or set it to `false` (`true`
+is refused `capability_denied`); raise `orbit.task.recover` (`action: "requeue"`,
+`discard_candidate: true`) as an `orbit` act when discarding is warranted. A
+fresh action returns `resident_action_key`; a replay of a dead cycle's completed
+action returns `resident_action: "already_done"` with `key`, `ref` and `subject`.
 
-If a recovery call matches
-an action the dead cycle already completed, it returns
-`resident_action: "already_done"` with the original key in `key`, plus `ref`
-and `subject`, and does not return `resident_action_key`.
-
-Recovery actions outside these granted rights, `orbit.workflow` action `auto` drain controls (`start`, `stop`, `resize`), and `orbit.run` action
-`resume` stay operator-only and answer
-`capability_denied` even with the right: record that as a cost and leave them
-to the operator or the scheduler.
+Other recovery actions, `orbit.workflow` action `auto` controls (`start`,
+`stop`, `resize`), and `orbit.run` action `resume` stay operator-only
+(`capability_denied`): record the cost and raise an `orbit` act if operator
+action is needed (or leave to the scheduler).
 
 To refresh a held or review PR behind its base branch (e.g., for a base CI fix),
 call `orbit.workflow` action `refresh` with the mandate's workspace and

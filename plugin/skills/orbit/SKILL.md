@@ -13,7 +13,7 @@ checklist. An injected task snapshot is your starting context.
 
 Start an orchestrator or on-call inspection with `orbit attention --json` or the read-only `orbit.attention` tool.
 
-Task-level kinds cover pilot warnings and holds, human-waiting blocks, open decisions, settled reviews, stalled review deliveries and ready backlog tasks held only by `no-drain`.
+Task-level kinds cover pilot warnings and holds, human-waiting blocks, open decisions, open act requests (`act_open`), settled reviews, stalled review deliveries and ready backlog tasks held only by `no-drain`.
 Runtime kinds report failed or stuck runs, possibly stale claims and stale owner-base deliveries. They require Operator capability or a live resident cycle for its covered workspaces.
 Other kinds cover red base CI, open friction records and unhealthy or unreachable hosts.
 
@@ -149,28 +149,26 @@ history records it as a `forced` entry naming the human-crew bypass. Agents and
 MCP stay on the normal lifecycle for that task, and leaving `done` or
 `archived` still needs `--force`.
 
-When you need a person to choose between known options, such as a sign-off, a
-price or a policy fork, raise `orbit.decision` action `raise` on a human-crew task you
-filed instead of writing a free-text human task: a question, two to four options
-(one-line label and consequence, exactly one `recommended`), and a `topic` when
-a corpus rule should be able to match the request exactly.
+When you need a person to choose between known options (sign-off, price, policy
+fork), raise `orbit.decision` action `raise` on a human-crew task instead of a
+free-text human task: a question, 2–4 options (one-line label and consequence,
+one `recommended`), and an optional `topic` for an exact corpus rule.
 
-The operator can answer directly. Precedent can answer an eligible newly raised
-request only when its topic matches the exact qualified rule (`topic/rule`) or a
-unique bare rule ID, the rule is current and operator-approved for auto-answer
-(`auto`), and its answer chooses one of the request's offered options.
-Re-raising an identical open question returns the existing request unchanged.
+When the operator action is an Orbit write a registered tool or script can
+carry, attach concrete `acts` on the first `raise` (omit `task_id` for an
+`act-request` holder) instead of asking in plain text or relaying a command;
+see [Acts](references/tool-surface-decisions-acts.md).
 
-A manual operator answer or precedent answer is recorded in task history,
-completes the task and unblocks its `blocked_by` dependents. Free text stays for
-open-ended asks. Raw decision history is not authority.
+An operator answers directly; precedent auto-answers only an exact current
+operator-approved `auto` rule matching an offered option. Re-raising an
+identical open question returns it unchanged. Answers record in history,
+complete the task and unblock `blocked_by` dependents. Free text stays for
+open-ended asks; raw history is not authority.
 
-Only a merged `current` rule may be cited, and only while its review date has
-not passed and its `depends_on` digests still match. A stale or superseded
-rule is not cited and does not answer. You cannot set `auto`. An answer that
-changes lasting behaviour or policy must be carried into the doc, config or
-code that owns it, in the PR of the task it unblocks.
-Details: [Tool surface](references/tool-surface-decisions.md#raising-a-decision).
+Only merged `current` rules with valid review dates and `depends_on` digests
+may be cited; you cannot set `auto`. Carry lasting policy answers into the
+owning doc, config or code in the unblocked PR.
+Details: [Decisions](references/tool-surface-decisions.md#raising-a-decision).
 
 When you work a task directly in an interactive session instead of through a
 drain, set its `context_files` to the files the work will touch as you claim

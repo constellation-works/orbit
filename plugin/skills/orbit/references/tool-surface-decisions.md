@@ -115,8 +115,12 @@ prior epochs.
 ## Raising a decision
 
 `orbit_decision` action `raise` (`orbit.decision` action `raise`) is the one decision tool an agent
-session writes with. It raises a multiple-choice request on a task assigned to a
-human crew that is not `done`, `archived` or `rejected`. Inputs:
+session writes with. It raises a multiple-choice request on a non-terminal
+human-crew task, or omits `task_id` for an act request.
+
+For a denied Orbit write whose tool and targets are known, attach concrete
+`acts` on the first raise instead of asking in plain text or relaying a command
+([Acts](tool-surface-decisions-acts.md)). Inputs:
 
 - `task_id` and `question`: the decision needed, in one or two plain sentences.
 - `options`: two to four `{label, consequence, recommended}` objects. `label` and
@@ -154,17 +158,13 @@ to reverse it with `orbit decision reverse`. Reversal re-opens the request and
 restores the task status. An agent label cannot answer a human request, reverse a settlement, or set
 `auto` (`orbit decision rule-auto` is operator-only).
 
-A non-auto,
-stale, superseded, or ambiguous rule does not answer; neither does a topic
-that is missing, only similar, or just a decision file's name. The answer is
-recorded in the task's history (who, when, which option, with the option's consequence in a comment), the
-task moves to `done`, and `blocked_by` dependents become eligible. Raw
-decision history is not authority.
+An answer is recorded in task history (who, when, option, consequence), moves
+the task to `done`, and unblocks `blocked_by` dependents. Non-auto, stale,
+superseded or ambiguous rules do not answer; raw history is not authority.
 
-Only a merged `current` rule whose review
-date has not passed and whose `depends_on` digests still match may be cited.
-An answer that changes lasting behaviour or policy is carried by the task it
-unblocks into the doc, config or code that owns it, in that task's PR.
+Only merged `current` rules with valid review dates and `depends_on` digests may
+be cited. Carry lasting behaviour or policy answers into the owning doc, config
+or code in the unblocked task's PR.
 
 ## Resident consensus requests
 

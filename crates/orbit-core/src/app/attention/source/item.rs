@@ -104,9 +104,17 @@ pub(in crate::app::attention) fn finalize_attention_item(
             item.detail["subject"] = json!(apply.subject);
             item.detail["apply_tool"] = json!(apply.tool);
         }
-        if item.kind == AttentionKind::DecisionOpen && !plugin_request {
+        if matches!(
+            item.kind,
+            AttentionKind::DecisionOpen | AttentionKind::ActOpen
+        ) && !plugin_request
+        {
             let mut next = subject.show_next();
-            next.summary = "Read the decision options".into();
+            next.summary = if item.kind == AttentionKind::ActOpen {
+                "Inspect and answer the act request".into()
+            } else {
+                "Read the decision options".into()
+            };
             next.tool = Some("orbit.decision".into());
             next.input = Some(
                 json!({"action": "show", "id": request.id, "workspace": subject.workspace.id}),
@@ -123,15 +131,17 @@ pub(in crate::app::attention) fn finalize_attention_item(
             next.also.push(subject.show_next());
             item.next = next;
         }
-        if item.kind == AttentionKind::DecisionOpen
-            && ((request.expires_at - subject.now).num_seconds() <= 6 * 3600
-                || (!plugin_request
-                    && matches!(
-                        request.risk_tier,
-                        orbit_types::task::DecisionRiskTier::Irreversible
-                            | orbit_types::task::DecisionRiskTier::Authority
-                            | orbit_types::task::DecisionRiskTier::Spend
-                    )))
+        if matches!(
+            item.kind,
+            AttentionKind::DecisionOpen | AttentionKind::ActOpen
+        ) && ((request.expires_at - subject.now).num_seconds() <= 6 * 3600
+            || (!plugin_request
+                && matches!(
+                    request.risk_tier,
+                    orbit_types::task::DecisionRiskTier::Irreversible
+                        | orbit_types::task::DecisionRiskTier::Authority
+                        | orbit_types::task::DecisionRiskTier::Spend
+                )))
         {
             item.severity = S::High;
         }

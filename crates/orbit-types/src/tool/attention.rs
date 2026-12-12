@@ -79,6 +79,8 @@ pub enum AttentionKind {
     /// `in-progress` under `no-drain` for two hours whose footprint locks
     /// keep an eligible `backlog` task out of every drain.
     ParkedLock,
+    /// The `act_open` source condition: an open act request awaiting approval.
+    ActOpen,
 }
 
 impl AttentionKind {
@@ -106,6 +108,7 @@ impl AttentionKind {
         "provider_limit_wait",
         "final_recovery_wait",
         "parked_lock",
+        "act_open",
     ];
 
     /// Kinds read when a call names none: the kinds this build derives.
@@ -134,6 +137,7 @@ impl AttentionKind {
         "provider_limit_wait",
         "final_recovery_wait",
         "parked_lock",
+        "act_open",
     ];
 
     /// Task conditions reported by the workspace's owner host.
@@ -148,6 +152,7 @@ impl AttentionKind {
         "provider_limit_wait",
         "final_recovery_wait",
         "parked_lock",
+        "act_open",
     ];
 
     /// Stable wire name.
@@ -175,6 +180,7 @@ impl AttentionKind {
             Self::ProviderLimitWait => "provider_limit_wait",
             Self::FinalRecoveryWait => "final_recovery_wait",
             Self::ParkedLock => "parked_lock",
+            Self::ActOpen => "act_open",
         }
     }
 }

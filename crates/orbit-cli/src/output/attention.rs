@@ -159,23 +159,38 @@ fn attention_payload(value: Value, note: Option<String>) -> Payload {
     let mut rows = Vec::with_capacity(records.len());
     for item in &records {
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-        let reference = [
-            "task_id",
-            "notice_id",
-            "friction_id",
-            "run_id",
-            "claim_id",
-            "routine",
-            "seat",
-        ]
-        .into_iter()
-        .find_map(|key| {
-            item["refs"][key]
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .map(str::to_string)
-        })
-        .unwrap_or_default();
+        let ref_keys: &[&str] = if item["kind"].as_str() == Some("act_open") {
+            &[
+                "decision_id",
+                "task_id",
+                "notice_id",
+                "friction_id",
+                "run_id",
+                "claim_id",
+                "routine",
+                "seat",
+            ]
+        } else {
+            &[
+                "task_id",
+                "notice_id",
+                "friction_id",
+                "run_id",
+                "claim_id",
+                "routine",
+                "seat",
+            ]
+        };
+        let reference = ref_keys
+            .iter()
+            .copied()
+            .find_map(|key| {
+                item["refs"][key]
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
         rows.push(AttentionRow {
             severity: text(&item["severity"]),
             kind: text(&item["kind"]),

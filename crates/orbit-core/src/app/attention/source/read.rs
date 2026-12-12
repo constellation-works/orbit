@@ -26,6 +26,7 @@ struct PreparedTaskCandidates<'a> {
     tasks: &'a [Task],
     dependencies: Option<DependencyReadiness>,
     wants_decisions: bool,
+    wants_acts: bool,
 }
 
 struct HydratedTaskSubject {
@@ -83,13 +84,7 @@ pub(in crate::app::attention) fn read_attention_sources(
     else {
         return Ok(result);
     };
-    derive_task_attention_items(
-        context,
-        candidates.tasks,
-        candidates.dependencies.as_ref(),
-        candidates.wants_decisions,
-        &mut result,
-    );
+    derive_task_attention_items(context, &candidates, &mut result);
     Ok(result)
 }
 
@@ -349,6 +344,7 @@ fn prepare_task_candidates<'a>(
         read_parked_locks(context, tasks, result);
     }
     let wants_decisions = filter.selected(K::DecisionOpen);
+    let wants_acts = filter.selected(K::ActOpen);
     // `held_ready` reads the dependency projection admission reads, once.
     let dependencies = if filter.selected(K::HeldReady) {
         match task::observe_dependency_status_index(runtime.stored(), tasks)
@@ -372,17 +368,24 @@ fn prepare_task_candidates<'a>(
         tasks,
         dependencies,
         wants_decisions,
+        wants_acts,
     }))
 }
 
 fn derive_task_attention_items(
     context: &AttentionSourceContext<'_>,
-    tasks: &[Task],
-    dependencies: Option<&DependencyReadiness>,
-    wants_decisions: bool,
+    candidates: &PreparedTaskCandidates<'_>,
     result: &mut AttentionCandidates,
 ) {
     use AttentionKind as K;
+    let PreparedTaskCandidates {
+        tasks,
+        ref dependencies,
+        wants_decisions,
+        wants_acts,
+    } = *candidates;
+    let dependencies = dependencies.as_ref();
+    let wants_any_decision = wants_decisions || wants_acts;
     let AttentionSourceContext {
         runtime,
         workspace,
@@ -404,7 +407,7 @@ fn derive_task_attention_items(
             TaskStatus::Review => vec![K::ReviewWaiting],
             _ => vec![],
         };
-        if !wants_decisions && !candidate_kind.iter().any(|kind| filter.selected(*kind)) {
+        if !wants_any_decision && !candidate_kind.iter().any(|kind| filter.selected(*kind)) {
             continue;
         }
         let selected = candidate_kind
@@ -415,7 +418,7 @@ fn derive_task_attention_items(
                         && !matches!(kind, K::PilotWarning | K::HeldReady | K::FinalRecoveryWait))
             })
             .collect::<Vec<_>>();
-        let needs_decisions = wants_decisions
+        let needs_decisions = wants_any_decision
             || selected
                 .iter()
                 .any(|kind| !matches!(kind, K::PilotWarning | K::HeldReady | K::FinalRecoveryWait));
@@ -431,6 +434,7 @@ fn derive_task_attention_items(
                     .iter()
                     .copied()
                     .chain(wants_decisions.then_some(K::DecisionOpen))
+                    .chain(wants_acts.then_some(K::ActOpen))
                 {
                     result.degraded.push(item::workspace_degraded(
                         workspace,
@@ -519,10 +523,11 @@ fn derive_task_attention_items(
         }
         if wants_decisions {
             let started = Instant::now();
-            for request in requests
-                .iter()
-                .filter(|request| request.awaits_operator() && !folded.contains(&request.id))
-            {
+            for request in requests.iter().filter(|request| {
+                request.gate != DecisionGate::ActRequest
+                    && request.awaits_operator()
+                    && !folded.contains(&request.id)
+            }) {
                 let item = subject.item_for(
                     K::DecisionOpen,
                     &json!(request.id),
@@ -540,6 +545,37 @@ fn derive_task_attention_items(
                 ));
             }
             *elapsed.entry("decision_open".into()).or_default() += started.elapsed();
+        }
+        if wants_acts {
+            let started = Instant::now();
+            for request in requests.iter().filter(|request| {
+                request.gate == DecisionGate::ActRequest && request.awaits_operator()
+            }) {
+                let act_count: usize = request.answers.iter().map(|answer| answer.acts.len()).sum();
+                let mut detail = json!({
+                    "gate": request.gate,
+                    "act_count": act_count,
+                });
+                if let Some(filer) = &request.filer {
+                    detail["filer"] = json!(filer);
+                }
+                let item = subject.item_for(
+                    K::ActOpen,
+                    &json!(request.id),
+                    request.raised_at,
+                    request.summary.as_deref().unwrap_or(&task.title),
+                    detail,
+                    subject.show_next(),
+                );
+                result.items.push(item::finalize_attention_item(
+                    item,
+                    json!({"request_id": request.id}),
+                    Some(request),
+                    &subject,
+                    false,
+                ));
+            }
+            *elapsed.entry("act_open".into()).or_default() += started.elapsed();
         }
     }
     result.timings.extend(
