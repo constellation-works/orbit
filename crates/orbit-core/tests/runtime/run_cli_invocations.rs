@@ -57,8 +57,13 @@ fn invocation(runtime: &OrbitRuntime, event_id: &str, step: &str, stdout: &str) 
 fn watch_capture_reads(runtime: &OrbitRuntime, refs: &[&str]) -> (std::fs::File, Vec<i32>) {
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
+    // SAFETY: `inotify_init1` takes only flag bits here (`IN_NONBLOCK | IN_CLOEXEC`,
+    // both valid init flags) and no pointer arguments, so the call reads no memory.
     let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
     assert!(fd >= 0, "inotify: {}", std::io::Error::last_os_error());
+    // SAFETY: `fd` is non-negative per the assert above, so it names a live kernel
+    // descriptor freshly returned by `inotify_init1` and owned nowhere else; this
+    // single `from_raw_fd` makes `file` its sole owner.
     let file = unsafe { std::fs::File::from_raw_fd(fd) };
     let root = orbit_core::runtime::data_root(runtime.base()).join("state/audit/blobs");
     let watches = refs
@@ -66,6 +71,9 @@ fn watch_capture_reads(runtime: &OrbitRuntime, refs: &[&str]) -> (std::fs::File,
         .map(|hash| {
             let path = root.join(&hash[..2]).join(hash);
             let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            // SAFETY: `file` still owns the live inotify descriptor borrowed here, `path`
+            // is a NUL-terminated `CString` that outlives the call, and `IN_OPEN` is a
+            // valid watch mask, so the kernel reads only the pointed-to bytes.
             let wd =
                 unsafe { libc::inotify_add_watch(file.as_raw_fd(), path.as_ptr(), libc::IN_OPEN) };
             assert!(
