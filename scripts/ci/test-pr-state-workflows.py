@@ -1031,12 +1031,38 @@ class NextestShardWorkflowTests(unittest.TestCase):
         return [json.loads(line) for line in self.calls.read_text().splitlines()]
 
     ARCHIVE_PARTS = 4
+    ATTEMPT_1_ID = "nextest-archive-download"
+    ATTEMPT_1_NAME = "Download nextest archive part 1-4"
+
+    def part_retry_ids(self, part):
+        return [f"nextest-part-{part}-attempt-2", f"nextest-part-{part}-attempt-3"]
 
     def part_attempt_ids(self, part):
-        return [f"nextest-part-{part}", f"nextest-part-{part}-attempt-2", f"nextest-part-{part}-attempt-3"]
+        return [self.ATTEMPT_1_ID, *self.part_retry_ids(part)]
+
+    def run_extract_steps(self, job, expected_status=0):
+        """Run Start + Finish nextest archive extraction and return recorded stub calls."""
+        extract_dir = self.root / "archive-extract"
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir)
+        self.calls.write_text("")
+        steps = {step.get("name"): step for step in job["steps"]}
+        env = dict(os.environ, PATH=f"{self.root / 'bin'}:{os.environ['PATH']}",
+                   RUNNER_TEMP=str(self.root), SHARD_FIXTURE_EXIT=str(expected_status),
+                   **self.document["env"], **job.get("env", {}))
+        env = {key: str(value) for key, value in env.items()}
+        started = subprocess.run(
+            ["bash", "-e", "-c", steps["Start nextest archive extraction"]["run"]],
+            cwd=self.root, env=env, text=True, capture_output=True, timeout=10)
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        finished = subprocess.run(
+            ["bash", "-e", "-c", steps["Finish nextest archive extraction"]["run"]],
+            cwd=self.root, env=env, text=True, capture_output=True, timeout=10)
+        self.assertEqual(finished.returncode, expected_status, finished.stdout + finished.stderr)
+        return [json.loads(line) for line in self.calls.read_text().splitlines()]
 
     def check_archive_download(self, job, job_timeout=None):
-        """Assert the retry shape of a test job's archive download; the variants test feeds it mutations."""
+        """Assert parallel attempt-1 download plus per-part verified retries; the variants test feeds it mutations."""
         steps = job["steps"]
         names = [step.get("name") for step in steps]
         uploaded = {step["with"]["name"] for other in self.document["jobs"].values() for step in other["steps"]
@@ -1044,21 +1070,36 @@ class NextestShardWorkflowTests(unittest.TestCase):
                     and str(step["with"]["name"]).startswith("nextest-archive-")}
         self.assertEqual(len(uploaded), self.ARCHIVE_PARTS)
         downloads = [step for step in steps if str(step.get("uses", "")).startswith("actions/download-artifact@")]
-        expected_names = [f"Download nextest archive part {part}" + ("" if attempt == 1 else f" attempt {attempt}")
-                          for part in range(1, self.ARCHIVE_PARTS + 1) for attempt in (1, 2, 3)]
+        expected_names = [self.ATTEMPT_1_NAME] + [
+            f"Download nextest archive part {part} attempt {attempt}"
+            for part in range(1, self.ARCHIVE_PARTS + 1) for attempt in (2, 3)
+        ]
         self.assertEqual([step.get("name") for step in downloads], expected_names,
-                         "one step per part and attempt; a retry fetches only its own part")
+                         "attempt 1 downloads all parts concurrently; retries fetch only individual missing parts")
         self.assertEqual({step["uses"] for step in downloads}, {downloads[0]["uses"]})
         self.assertEqual(len({step["with"]["path"] for step in downloads}), len(downloads),
                          "every attempt writes its own directory, so a failed attempt's bytes are never reused")
+        attempt1 = downloads[0]
+        self.assertEqual(attempt1.get("id"), self.ATTEMPT_1_ID)
+        self.assertEqual(
+            set(attempt1["with"]), {"pattern", "merge-multiple", "digest-mismatch", "path"},
+            "attempt 1 uses run-scoped pattern only: no run-id, token or artifact ids")
+        self.assertEqual(attempt1["with"]["pattern"], "nextest-archive-*")
+        self.assertIs(attempt1["with"]["merge-multiple"], True)
+        self.assertEqual(attempt1["with"]["digest-mismatch"], "error")
+        self.assertTrue(attempt1["with"]["path"].startswith("${{ runner.temp }}/"))
+        self.assertGreaterEqual(attempt1.get("timeout-minutes", 0), 2)
+        self.assertNotIn("if", attempt1, "the first attempt always runs")
+        self.assertIs(attempt1.get("continue-on-error"), True)
+        retries = downloads[1:]
         for part in range(1, self.ARCHIVE_PARTS + 1):
-            ids = self.part_attempt_ids(part)
-            attempts = downloads[(part - 1) * 3:part * 3]
+            ids = self.part_retry_ids(part)
+            attempts = retries[(part - 1) * 2:part * 2]
             self.assertEqual([step.get("id") for step in attempts], ids)
-            for number, step in enumerate(attempts, 1):
+            for number, step in enumerate(attempts, 2):
                 self.assertEqual(
                     set(step["with"]), {"name", "digest-mismatch", "path"},
-                    "a download names only its own part: no pattern, run-id, token or artifact ids")
+                    "a retry names only its own part: no pattern, run-id, token or artifact ids")
                 self.assertEqual(step["with"]["name"], f"nextest-archive-{part}")
                 self.assertIn(step["with"]["name"], uploaded)
                 self.assertEqual(step["with"]["digest-mismatch"], "error",
@@ -1068,32 +1109,39 @@ class NextestShardWorkflowTests(unittest.TestCase):
                     step.get("timeout-minutes", 0), 2,
                     "the slowest of 285 first attempts took 50.7 s; a one-minute bound failed "
                     "all three attempts of a slow transfer (F2026-12-127)")
-                if number == 1:
-                    self.assertNotIn("if", step, "the first attempt always runs")
+                if number == 2:
+                    expected_if = f"${{{{ steps.{self.ATTEMPT_1_ID}.outcome == 'failure' }}}}"
                 else:
-                    earlier = " && ".join(f"steps.{earlier_id}.outcome == 'failure'" for earlier_id in ids[:number - 1])
-                    self.assertEqual(step.get("if"), "${{ " + earlier + " }}",
-                                     "a retry runs only when every earlier attempt of its part failed")
+                    expected_if = (f"${{{{ steps.{self.ATTEMPT_1_ID}.outcome == 'failure' && "
+                                   f"steps.{ids[0]}.outcome == 'failure' }}}}")
+                self.assertEqual(step.get("if"), expected_if,
+                                 "a retry runs only when every earlier attempt of its part failed")
                 if number < 3:
                     self.assertIs(step.get("continue-on-error"), True)
                 else:
                     self.assertNotIn(
                         "continue-on-error", step,
                         "a part still missing after its last attempt must fail the job before extraction")
-        self.assertEqual({step["with"]["name"] for step in downloads}, uploaded,
-                         "every shard downloads every part and nothing else")
+        self.assertEqual({step["with"]["name"] for step in retries}, uploaded,
+                         "per-part retries cover every uploaded part and nothing else")
         self.assertLess(
             sum(step["timeout-minutes"] for step in downloads),
             job_timeout if job_timeout is not None else job["timeout-minutes"],
             "the download attempts must fit the shard's job timeout, or the job timeout cancels "
             "a stalled shard before its last attempt fails the gate")
-        # Extraction reads only the gathered directory, filled from verified attempts.
+        # Extraction reads only the gathered directory, filled from verified attempts,
+        # and overlaps toolchain join, tool installs and Bubblewrap probe before nextest.
         gather_name = "Gather verified nextest archive parts"
+        start_extract = "Start nextest archive extraction"
+        finish_extract = "Finish nextest archive extraction"
         self.assertEqual(names.count(gather_name), 1)
         gather = steps[names.index(gather_name)]
         self.assertLess(names.index(downloads[-1]["name"]), names.index(gather_name))
-        self.assertLess(names.index(gather_name), names.index("Extract nextest archive"))
-        self.assertLess(names.index("Extract nextest archive"), names.index("Run nextest shard"))
+        self.assertLess(names.index(gather_name), names.index(start_extract))
+        self.assertLess(names.index(start_extract), names.index("Finish the pinned toolchain install"))
+        self.assertLess(names.index("Prepare and probe Bubblewrap for the Linux boundary tests"),
+                        names.index(finish_extract))
+        self.assertLess(names.index(finish_extract), names.index("Run nextest shard"))
         self.assertEqual(set(gather["env"]),
                          {f"NEXTEST_PART_{part}_DIR" for part in range(1, self.ARCHIVE_PARTS + 1)})
         for part in range(1, self.ARCHIVE_PARTS + 1):
@@ -1107,20 +1155,25 @@ class NextestShardWorkflowTests(unittest.TestCase):
                 used.append(match.group(1))
             self.assertEqual(sorted(used), sorted(self.part_attempt_ids(part)),
                              f"part {part} comes from one of its own attempts")
-        for name in (gather_name, "Extract nextest archive", "Run nextest shard"):
+        for name in (gather_name, start_extract, finish_extract, "Run nextest shard"):
             step = steps[names.index(name)]
             self.assertIsNone(re.search(r"always\(\)|failure\(\)|cancelled\(\)", str(step.get("if", ""))),
                               f"{name} must not run after a failed gather or download")
         self.assertIn('"$RUNNER_TEMP/nextest-archive/nextest-transfer.tar.zst"',
-                      steps[names.index("Extract nextest archive")]["run"])
+                      steps[names.index(start_extract)]["run"])
 
-    def gather_results(self, outcomes):
-        """Step results for a gather run. `outcomes` maps a part to its attempts' outcomes, in order;
-        every attempt gets a directory, and a `success` one holds the whole part while another
-        leaves partial bytes."""
+    def gather_results(self, attempt1_outcome, retry_outcomes):
+        """Step results for a gather run. `attempt1_outcome` is the parallel attempt-1 outcome;
+        `retry_outcomes` maps each part to its per-part retry outcomes (attempts 2 and 3)."""
         results = {}
-        for part, attempts in outcomes.items():
-            for attempt, (step_id, outcome) in enumerate(zip(self.part_attempt_ids(part), attempts), 1):
+        all_dir = self.root / "download-all-1"
+        all_dir.mkdir()
+        for part in range(1, self.ARCHIVE_PARTS + 1):
+            (all_dir / f"nextest-transfer.tar.zst.{part}").write_text(
+                f"part {part} attempt 1" if attempt1_outcome == "success" else "partial")
+        results[self.ATTEMPT_1_ID] = (attempt1_outcome, str(all_dir) if attempt1_outcome == "success" else "")
+        for part, attempts in retry_outcomes.items():
+            for attempt, (step_id, outcome) in enumerate(zip(self.part_retry_ids(part), attempts), 2):
                 directory = self.root / f"download-{part}-{attempt}"
                 directory.mkdir()
                 (directory / f"nextest-transfer.tar.zst.{part}").write_text(
@@ -1135,26 +1188,36 @@ class NextestShardWorkflowTests(unittest.TestCase):
 
     def test_gather_collects_each_part_from_the_attempt_that_verified_it(self):
         job = self.document["jobs"]["test-1"]
-        # Run 48707197536: different parts stall in different attempts. A timed-out
-        # attempt (failure) leaves partial bytes that must never be gathered.
-        results = self.gather_results({1: ["failure", "success"], 2: ["success"],
-                                       3: ["failure", "failure", "success"], 4: ["success"]})
+        # Happy path: parallel attempt 1 verified every part in one directory.
+        results = self.gather_results("success", {})
         self.run_step(job, "Gather verified nextest archive parts", step_results=results)
         gathered = self.root / "nextest-archive"
         self.assertEqual({path.name: path.read_text() for path in gathered.iterdir()},
-                         {"nextest-transfer.tar.zst.1": "part 1 attempt 2",
-                          "nextest-transfer.tar.zst.2": "part 2 attempt 1",
-                          "nextest-transfer.tar.zst.3": "part 3 attempt 3",
-                          "nextest-transfer.tar.zst.4": "part 4 attempt 1"})
-        [extract] = self.run_step(job, "Extract nextest archive")
+                         {f"nextest-transfer.tar.zst.{p}": f"part {p} attempt 1"
+                          for p in range(1, self.ARCHIVE_PARTS + 1)})
+        [extract] = self.run_extract_steps(job)
         self.assertEqual(extract[2:], [str(gathered / "nextest-transfer.tar.zst"), str(self.root),
                                        "--parts", str(self.ARCHIVE_PARTS)])
+        shutil.rmtree(gathered)
+        for directory in self.root.glob("download-*"):
+            shutil.rmtree(directory)
+        # Fallback path (ORB-35607): attempt 1 timed out leaving partial bytes,
+        # and per-part retries verified parts on different attempts.
+        results = self.gather_results("failure", {
+            1: ["success"], 2: ["failure", "success"],
+            3: ["success"], 4: ["failure", "success"]})
+        self.run_step(job, "Gather verified nextest archive parts", step_results=results)
+        self.assertEqual({path.name: path.read_text() for path in gathered.iterdir()},
+                         {"nextest-transfer.tar.zst.1": "part 1 attempt 2",
+                          "nextest-transfer.tar.zst.2": "part 2 attempt 3",
+                          "nextest-transfer.tar.zst.3": "part 3 attempt 2",
+                          "nextest-transfer.tar.zst.4": "part 4 attempt 3"})
 
     def test_gather_refuses_a_part_no_attempt_verified(self):
         job = self.document["jobs"]["test-1"]
-        for missing, outcomes in ((2, ["failure", "failure", "failure"]), (4, ["failure", "skipped"])):
+        for missing, outcomes in ((2, ["failure", "failure"]), (4, ["skipped"])):
             with self.subTest(part=missing):
-                results = self.gather_results({
+                results = self.gather_results("failure", {
                     **{part: ["success"] for part in range(1, self.ARCHIVE_PARTS + 1) if part != missing},
                     missing: outcomes})
                 self.run_step(job, "Gather verified nextest archive parts", expected_status=1,
@@ -1176,7 +1239,7 @@ class NextestShardWorkflowTests(unittest.TestCase):
             return next(step for step in steps if step.get("name") == name)
 
         def whole_archive_retry(steps):
-            # The shipped shape before this change: a retry fetches every part into one directory.
+            # A retry fetching every part again reintroduces the ORB-35607 failure mode.
             for step in steps:
                 if str(step.get("name", "")).endswith(("attempt 2", "attempt 3")):
                     step["with"] = {"pattern": "nextest-archive-*", "merge-multiple": True,
@@ -1186,6 +1249,9 @@ class NextestShardWorkflowTests(unittest.TestCase):
         def no_digest(steps):
             del by_name(steps, "Download nextest archive part 3 attempt 2")["with"]["digest-mismatch"]
 
+        def attempt1_no_digest(steps):
+            del by_name(steps, self.ATTEMPT_1_NAME)["with"]["digest-mismatch"]
+
         def last_attempt_continues(steps):
             by_name(steps, "Download nextest archive part 4 attempt 3")["continue-on-error"] = True
 
@@ -1194,34 +1260,35 @@ class NextestShardWorkflowTests(unittest.TestCase):
 
         def retry_reuses_directory(steps):
             by_name(steps, "Download nextest archive part 1 attempt 2")["with"]["path"] = \
-                by_name(steps, "Download nextest archive part 1")["with"]["path"]
+                by_name(steps, self.ATTEMPT_1_NAME)["with"]["path"]
 
         def gather_ignores_outcome(steps):
             gather = by_name(steps, "Gather verified nextest archive parts")
             gather["env"] = {key: value.replace(".outcome == 'success' && ", "").replace(
-                "steps.nextest-part-1-attempt-2.outputs.download-path", "steps.nextest-part-1.outputs.download-path")
+                "steps.nextest-part-1-attempt-2.outputs.download-path",
+                f"steps.{self.ATTEMPT_1_ID}.outputs.download-path")
                 for key, value in gather["env"].items()}
 
         def gather_missing(steps):
             steps.remove(by_name(steps, "Gather verified nextest archive parts"))
 
         def extraction_after_failure(steps):
-            by_name(steps, "Extract nextest archive")["if"] = "${{ always() }}"
+            by_name(steps, "Start nextest archive extraction")["if"] = "${{ always() }}"
 
         def other_run(steps):
-            by_name(steps, "Download nextest archive part 1")["with"]["run-id"] = "${{ github.run_id }}"
+            by_name(steps, self.ATTEMPT_1_NAME)["with"]["run-id"] = "${{ github.run_id }}"
 
         def unknown_artifact(steps):
-            by_name(steps, "Download nextest archive part 2")["with"]["name"] = "nextest-archive-other"
+            by_name(steps, "Download nextest archive part 2 attempt 2")["with"]["name"] = "nextest-archive-other"
 
         def forever(steps):
             for step in steps:
                 if str(step.get("name", "")).startswith("Download nextest archive part 1"):
                     step["timeout-minutes"] = 45
 
-        for change in (whole_archive_retry, no_digest, last_attempt_continues, retry_discards_verified_part,
-                       retry_reuses_directory, gather_ignores_outcome, gather_missing,
-                       extraction_after_failure, other_run, unknown_artifact, forever):
+        for change in (whole_archive_retry, no_digest, attempt1_no_digest, last_attempt_continues,
+                       retry_discards_verified_part, retry_reuses_directory, gather_ignores_outcome,
+                       gather_missing, extraction_after_failure, other_run, unknown_artifact, forever):
             with self.subTest(variant=change.__name__):
                 with self.assertRaises(AssertionError):
                     self.check_archive_download(mutate(change))
@@ -1257,7 +1324,7 @@ class NextestShardWorkflowTests(unittest.TestCase):
                 self.assertEqual(job["steps"], shard_jobs["test-1"]["steps"], "every shard runs the same steps")
                 [nextest] = self.run_step(job, "Run nextest shard")
                 self.check_nextest_tmpdir_record()
-                [extract] = self.run_step(job, "Extract nextest archive")
+                [extract] = self.run_extract_steps(job)
                 self.assertEqual(extract[:2], [pack[0], "extract"])
                 self.assertEqual(extract[2:], [str(self.root / "nextest-archive" / Path(pack[3]).name),
                                                str(self.root), "--parts", str(parts)])
@@ -1292,7 +1359,9 @@ class NextestShardWorkflowTests(unittest.TestCase):
                     self.assertEqual((completed.returncode, completed.stdout, completed.stderr),
                                      (status, "", stderr))
                 self.assertLess(step_names.index("Gather verified nextest archive parts"),
-                                step_names.index("Extract nextest archive"))
+                                step_names.index("Start nextest archive extraction"))
+                self.assertLess(step_names.index("Finish nextest archive extraction"),
+                                step_names.index("Run nextest shard"))
                 # nextest runs the tests the extraction wrote, from its metadata.
                 self.assertNotIn("--archive-file", nextest)
                 self.assertEqual(nextest[nextest.index("--binaries-metadata") + 1],
@@ -1341,15 +1410,62 @@ class NextestShardWorkflowTests(unittest.TestCase):
             start = names.index("Start the pinned toolchain install")
             finish = names.index("Finish the pinned toolchain install")
             self.assertEqual(start, 1, "the install starts right after the build gate")
-            for overlapped in ("Download nextest archive part 1", "Download nextest archive part 4 attempt 3"):
+            for overlapped in (self.ATTEMPT_1_NAME, "Download nextest archive part 4 attempt 3",
+                               "Start nextest archive extraction"):
                 self.assertLess(start, names.index(overlapped))
                 self.assertLess(names.index(overlapped), finish)
-            for needs_cargo in ("Install cargo-nextest", "Extract nextest archive", "Run nextest shard",
+            for needs_cargo in ("Install cargo-nextest", "Finish nextest archive extraction", "Run nextest shard",
                                 "Linux sandbox/policy enforcement gate"):
                 self.assertLess(finish, names.index(needs_cargo), needs_cargo)
             steps = {step.get("name"): step for step in job["steps"]}
             self.assertIn(f"rustup toolchain install {channel} ", steps["Start the pinned toolchain install"]["run"])
             self.assertIn(f"rustup default {channel}", steps["Start the pinned toolchain install"]["run"])
+
+    @unittest.skipUnless(shutil.which("flock"), "requires flock")
+    def test_shard_extraction_finish_waits_for_background_extract_and_propagates_status(self):
+        job = self.document["jobs"]["test-1"]
+        steps = {step.get("name"): step for step in job["steps"]}
+        start = steps["Start nextest archive extraction"]["run"]
+        finish = steps["Finish nextest archive extraction"]["run"]
+        for outcome in ("0", "7"):
+            with self.subTest(outcome=outcome):
+                root = self.root / f"extract-{outcome}"
+                (root / "bin").mkdir(parents=True)
+                py = root / "bin/python3"
+                py.write_text(
+                    '#!/bin/bash\necho "extract $*"\n'
+                    'touch "$RUNNER_TEMP/extracting"\n'
+                    'for _ in $(seq 1000); do [[ -e "$RUNNER_TEMP/release" ]] && break; sleep 0.01; done\n'
+                    f'exit {outcome}\n')
+                py.chmod(0o755)
+                env = dict(os.environ, RUNNER_TEMP=str(root), NEXTEST_ARCHIVE_PARTS=str(self.ARCHIVE_PARTS),
+                           PATH=f"{root / 'bin'}:{os.environ['PATH']}")
+                started = subprocess.run(["bash", "-e", "-c", start], cwd=root, env=env, text=True,
+                                         capture_output=True, timeout=10)
+                self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+                deadline = time.monotonic() + 10
+                while not (root / "extracting").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue((root / "extracting").exists(), "extraction runs in the background")
+                self.assertFalse((root / "archive-extract/status").exists())
+                waiting = subprocess.Popen(["bash", "-e", "-c", finish], cwd=root, env=env, text=True,
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                try:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        waiting.wait(timeout=0.3)
+                finally:
+                    (root / "release").touch()
+                stdout, stderr = waiting.communicate(timeout=10)
+                self.assertEqual(waiting.returncode, int(outcome), stdout + stderr)
+                self.assertIn("ci-repack-nextest.py extract", stdout)
+        lost = self.root / "extract-lost"
+        (lost / "archive-extract").mkdir(parents=True)
+        (lost / "archive-extract/lock").touch()
+        (lost / "archive-extract/output").touch()
+        completed = subprocess.run(["bash", "-e", "-c", finish], cwd=lost, text=True, capture_output=True,
+                                   timeout=10, env=dict(os.environ, RUNNER_TEMP=str(lost)))
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("without an exit status", completed.stderr)
 
     @unittest.skipUnless(shutil.which("flock"), "requires flock")
     def test_shard_toolchain_finish_waits_for_the_install_and_propagates_its_status(self):
@@ -1411,10 +1527,11 @@ class NextestShardWorkflowTests(unittest.TestCase):
     def test_repack_and_shard_failures_remain_failed_workflow_steps(self):
         for job, step in (("test-build", "Pack nextest archive for transfer"),
                           ("test-partition-2", "Run nextest shard"),
-                          ("test-1", "Extract nextest archive"),
                           ("test-1", "Run nextest shard")):
             with self.subTest(step=step):
                 self.run_step(self.document["jobs"][job], step, expected_status=7)
+        with self.subTest(step="Start/Finish nextest archive extraction"):
+            self.run_extract_steps(self.document["jobs"]["test-1"], expected_status=7)
 
     def test_an_affected_crates_archive_passes_empty_partitions_and_gates_only_orbit_exec(self):
         jobs = self.document["jobs"]
@@ -1625,11 +1742,18 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         # Markdown compiled into a crate or mirrored into the plugin is code,
         # and orbit-cli's tests read the configuration reference page.
         # Every selection adds the always-run security and recovery crates.
-        # orbit-types reads both sources; its reverse dependents cover the
-        # recorded workspace graph, so the scope must be the full suite.
-        self.assertEqual(self.pull_request("docs/guide.md", "crates/orbit-core/assets/skills/x.md"), "full")
-        self.assertEqual(self.pull_request("plugin/skills/x.md"), "full")
+        # Ordinary skill edits select orbit-core and its dependents, while both
+        # copies of run-debugging-delivery-holds.md are also read by orbit-types
+        # and still select the full suite.
         core_scope = self.pull_request("crates/orbit-core/src/lib.rs")
+        self.assertEqual(self.pull_request("docs/guide.md", "crates/orbit-core/assets/skills/x.md"), core_scope)
+        self.assertEqual(self.pull_request("plugin/skills/x.md"), core_scope)
+        self.assertEqual(
+            self.pull_request("crates/orbit-core/assets/skills/orbit-orchestrate/references/run-debugging-delivery-holds.md"),
+            "full")
+        self.assertEqual(
+            self.pull_request("plugin/skills/orbit-orchestrate/references/run-debugging-delivery-holds.md"),
+            "full")
         self.assertEqual(self.pull_request("plugin/plugin.json"), "full")
         # A governed tool added to orbit-tools still selects orbit-mcp's
         # task_route boundary test and orbit-cli's tool goldens.
