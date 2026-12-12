@@ -11,6 +11,8 @@
 //! the run resolves its intent as unmerged and asks again on fresh evidence,
 //! up to the same attempt ceiling `pr_complete` uses.
 
+#[path = "pending_check_run.rs"]
+mod pending_check_run;
 #[path = "quota.rs"]
 mod quota;
 

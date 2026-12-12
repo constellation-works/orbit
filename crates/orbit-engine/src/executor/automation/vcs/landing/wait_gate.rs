@@ -18,7 +18,9 @@ use crate::executor::automation::vcs::pr::{
 use crate::executor::automation::vcs::pr_answers::answers::{
     ReviewDecision, read_pr_status, read_required_checks_observed,
 };
-use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
+use crate::executor::automation::vcs::pr_answers::{
+    PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
+};
 
 /// Observe whether a stopped waiting gate has cleared without mutating the
 /// forge or candidate. This grants only a new attempt: normal landing rechecks
@@ -103,9 +105,24 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironm
         {
             return Ok(false);
         }
+        let tip = tip.trim();
+        let check_runs = read_commit_check_runs(host, workspace, tip, None)?;
+        let required_names: Vec<String> = required
+            .required
+            .iter()
+            .map(|(_, name)| name.clone())
+            .collect();
+        match check_runs.assess_required(&required_names, &[]) {
+            PendingChecksVerdict::Pending | PendingChecksVerdict::StaleHead => {
+                return Ok(false);
+            }
+            PendingChecksVerdict::AllConcluded
+            | PendingChecksVerdict::Unsuccessful
+            | PendingChecksVerdict::NeedsFullRead => {}
+        }
         let response = host.run_private_vcs_operation(
             operations::CI_COMMIT_JOBS,
-            json!({"commit":tip.trim(), "workspace_path":workspace,
+            json!({"commit":tip, "workspace_path":workspace,
                 "latest_push_branch":context.candidate.base_branch}),
         )?;
         let Some(answer) = CiCommitJobsAnswer::decode_response(response) else {

@@ -54,6 +54,14 @@ From then on, each accepted handoff is authorized in the same transaction that m
 
 ## How owner landing handles retries, locks, and drafts
 
+### Pending check-run polling
+
+Once an initial poll verifies the pull request identity and finds required check runs still queued or in progress on the pinned head, `handoff_land`, `pr_complete`, and the review-left check watch re-poll with a single REST read — `GET repos/{owner}/{repo}/commits/{sha}/check-runs?filter=latest&per_page=100` (paginating only when `total_count` exceeds the returned page) — instead of repeating full pull-request status or `actions/runs` and `/jobs` listings on every interval.
+
+- Every check run in the answer must carry the exact expected `head_sha`; a stale or mismatched answer is never accepted.
+- The single read never authorizes a merge or clears a wait gate on its own. Once all required checks conclude, any required check concludes unsuccessfully, or a stale head is observed, Orbit immediately falls through to the full pull-request status, required-checks, and `actions/runs` + `/jobs` classification reads on the current GitHub-reported head SHA.
+- `BaseChecksPending` wakes in the owner waiting-gate sweep use the same single check-runs read on the exact fetched base tip while base checks are still queued or in progress, falling back to the full push-jobs read only once required base checks conclude or fail.
+
 ### Transport retries and quota holds
 
 A provider transport failure—a TLS or request timeout, a reset connection, or an HTTP 5xx—is retried by the same landing job against the same handoff. This applies only before landing records a merge intent or requests a check rerun or branch update. It makes at most three passes, 20s and then 60s apart, within its check-wait budget.
@@ -288,7 +296,7 @@ An ambiguous provider reply is observed against the remote head and exact clean 
 
 ### Automatic waiting-gate retries
 
-The owner clock sweep resumes stopped waiting gates without an operator once a fresh observation shows the base checks green or the PR's required checks passed and mergeability ready.
+The owner clock sweep resumes stopped waiting gates without an operator once a fresh observation shows the base checks green or the PR's required checks passed and mergeability ready. While base checks on the exact base tip are still pending, a `BaseChecksPending` wake uses the single [pending check-run read](#pending-check-run-polling) and falls back to the full exact-tip push-jobs verification once every required check concludes or fails.
 
 The stop's typed `waiting_gate` field distinguishes these from candidate failures, conflicts, and review refusals; opaque diagnostic text does not authorize retries. The sweep uses the same guarded retry reservation as **Retry landing**, preserves the accepted handoff, and records each retry in `landing_retry_reserved` history.
 

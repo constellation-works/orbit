@@ -69,6 +69,7 @@ above.
 | .../vcs/operations/pr/retrigger.rs:32 | `gh pr view <n> --json state,isDraft,headRefOid` | execute_with_transient_retry | gh_env | pr.retrigger_checks |
 | .../vcs/operations/pr/retrigger.rs:71 | `gh api repos/{owner}/{repo}/actions/runs?head_sha=..&per_page=1` | execute_with_transient_retry | gh_env | pr.retrigger_checks |
 | .../vcs/operations/pr/retrigger.rs:133 / :143 | `gh pr close <n>` then `gh pr reopen <n>` | execute | gh_env | pr.retrigger_checks |
+| .../vcs/operations/ci/check_run.rs:30 (via local `run_gh`) | `gh api repos/{owner}/{repo}/commits/{commit}/check-runs?filter=latest&per_page=100` `--jq` | Deadline::execute / execute_with_transient_retry | gh_env | ci.commit_check_runs (Checks read; pending-wait poll and `BaseChecksPending` wake) |
 | .../vcs/operations/ci/jobs.rs:363, :465 (spawn :698) | `gh api repos/{owner}/{repo}/actions/runs ...`, `.../actions/runs/{id}/jobs` `--jq` | execute_with_transient_retry | gh_env | ci.commit_jobs |
 | .../vcs/operations/ci/jobs.rs:611 (guard :636 via `github_host::clear_gh_environment`) | `gh run view <run> --job <job> --log-failed` + `gh api .../actions/jobs/{id}/logs` fallbacks | `orbit_tools::github_cli::read_run_log_guarded` + `admit_gh_request_within_budget` [Delivery] | gh_env | ci.job_log |
 | .../vcs/operations/ci/rerun.rs:101, :230 (`prerequisite::api`) | `gh api .../actions/runs/{id}/attempts/{n}/jobs`, `.../contents/{path}?ref=` | `prerequisite/support.rs:17` `api` -> Deadline::execute | gh_env | ci.rerun_failed evidence |

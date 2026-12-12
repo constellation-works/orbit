@@ -45,7 +45,9 @@ use crate::executor::automation::vcs::pr::workflow_failure;
 use crate::executor::automation::vcs::pr_answers::answers::{
     PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final_before,
 };
-use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
+use crate::executor::automation::vcs::pr_answers::{
+    PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
+};
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 
 impl<'a, H: ?Sized> PollDriver<'a, H> {
@@ -683,12 +685,73 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             .observe(self.scope.host, &poll)
     }
 
+    /// Poll pending required check runs with one cheap commit check-runs read
+    /// before falling back to full PR status and required-checks reads.
+    fn poll_pending_check_runs(&mut self) -> Result<bool, OrbitError>
+    where
+        H: RunLifecycle + HostEnvironment,
+    {
+        let Some(target) = self.checks.pending_check_wait.clone() else {
+            return Ok(false);
+        };
+        self.budget.catch_up()?;
+        self.mutated = self.merge.requested() || self.refresh.attempted();
+        let scope = &self.scope;
+        match read_commit_check_runs(
+            scope.host,
+            scope.workspace(),
+            &target.head_sha,
+            self.budget.observation_budget(),
+        ) {
+            Ok(runs)
+                if matches!(
+                    runs.assess_required(&target.required_names, &target.owed_names),
+                    PendingChecksVerdict::Pending
+                ) =>
+            {
+                Ok(true)
+            }
+            Ok(_) => {
+                self.checks.pending_check_wait = None;
+                Ok(false)
+            }
+            Err(error)
+                if error.private_vcs_failure().is_some_and(|failure| {
+                    failure.class == orbit_common::PrivateVcsFailureClass::TransientObservation
+                        || failure.read_throttle.is_some()
+                }) || matches!(
+                    error,
+                    OrbitError::DeliveryRefused {
+                        refusal: DeliveryRefusal::CompletionBudgetExpired,
+                        ..
+                    }
+                ) =>
+            {
+                Err(self.context().observation_error(error))
+            }
+            Err(error) => {
+                tracing::warn!(
+                    pr_number = scope.pr_number,
+                    head = %target.head_sha,
+                    %error,
+                    "pr_complete: pending check-runs read fell back to full PR status"
+                );
+                self.checks.pending_check_wait = None;
+                Ok(false)
+            }
+        }
+    }
+
     /// Run the poll loop until a phase delivers or fails.
     pub(super) fn run(mut self) -> Result<Delivery, OrbitError>
     where
         H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
     {
         loop {
+            if self.poll_pending_check_runs()? {
+                self.wait_for_next_poll(None)?;
+                continue;
+            }
             let mut observed = match self.observe_poll()? {
                 ObserveFlow::ContinuePoll => continue,
                 ObserveFlow::Ready(observed) => *observed,
@@ -698,10 +761,32 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 RecoveryFlow::Ready => {}
             }
             self.recover_absent_check_runs(&observed)?;
+            let next_pending_wait = (!observed.infrastructure_wait
+                && observed.base_red_reason.is_none()
+                && !self.merge.requested()
+                && !self.checks.unreported.no_required_check_run()
+                && self.budget.max_wait_seconds > 0
+                && matches!(observed.state, PrMergeState::Pending))
+            .then(|| {
+                let owed = landing_owed_hosted_checks(self.scope.input);
+                self.checks
+                    .unreported
+                    .pending_check_target(&observed.status, &owed)
+            })
+            .flatten();
             match self.dispatch_state(observed)? {
-                DispatchFlow::ContinuePoll => continue,
+                DispatchFlow::ContinuePoll => {
+                    self.checks.pending_check_wait = None;
+                    continue;
+                }
                 DispatchFlow::Deliver(delivery) => return Ok(*delivery),
                 DispatchFlow::WaitPoll(base_red_reason) => {
+                    self.checks.pending_check_wait =
+                        if base_red_reason.is_none() && !self.merge.requested() {
+                            next_pending_wait
+                        } else {
+                            None
+                        };
                     self.wait_for_next_poll(base_red_reason.as_deref())?
                 }
             }

@@ -18,7 +18,9 @@ use crate::executor::automation::vcs::landing::observe::{adopt_base_update, pin_
 use crate::executor::automation::vcs::landing::record::{
     completion_hold_stop, describe, hold_pr, stop_pr,
 };
-use crate::executor::automation::vcs::landing::run::{LandingBudget, LandingPass};
+use crate::executor::automation::vcs::landing::run::{
+    LandingBudget, LandingPass, quota_failure, transport_failure,
+};
 use crate::executor::automation::vcs::pr::{
     OwedHostedChecks, UnreportedChecks, owed_hosted_checks,
 };
@@ -26,7 +28,8 @@ use crate::executor::automation::vcs::pr_answers::answers::{
     PullRequestStatus, read_pr_status, read_pr_status_before,
 };
 use crate::executor::automation::vcs::pr_answers::{
-    DeliveryPin, PrMergeState, classify_pr_state, diagnostics,
+    DeliveryPin, PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
+    diagnostics, read_commit_check_runs,
 };
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
@@ -69,6 +72,7 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     // same ceiling pr_complete uses.
     pub(super) base_modified_refusals: u32,
     pub(super) preflight_bubblewrap: Option<PreflightBubblewrap>,
+    pending_check_wait: Option<(PendingCheckTarget, OwedHostedChecks)>,
     pub(super) diagnostic: Value,
 }
 
@@ -114,6 +118,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             completion_hold_checked: false,
             base_modified_refusals: 0,
             preflight_bubblewrap: None,
+            pending_check_wait: None,
             diagnostic: json!({"pr":{"state":"not_collected"},
                 "required_checks":{"state":"not_collected"}, "status_observations":0,
                 "classification":{"state":"not_collected"}}),
@@ -206,6 +211,42 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             )
         } else {
             self.stop(false, &reason)
+        }
+    }
+
+    /// Poll pending required check runs on `target.head_sha` with one cheap
+    /// `ci.commit_check_runs` read. Returns `true` only when at least one
+    /// required or owed check is still queued/in progress, none failed, and
+    /// every check run carries `target.head_sha`.
+    fn poll_pending_check_runs(&self, target: &PendingCheckTarget) -> Result<bool, OrbitError> {
+        let deadline = (self.max_wait_seconds > 0).then_some(self.deadline_ms);
+        match read_commit_check_runs(self.host, &self.workspace, &target.head_sha, deadline) {
+            Ok(runs) => Ok(matches!(
+                runs.assess_required(&target.required_names, &target.owed_names),
+                PendingChecksVerdict::Pending
+            )),
+            Err(error)
+                if transport_failure(&error)
+                    || quota_failure(&error).is_some()
+                    || matches!(
+                        error,
+                        OrbitError::DeliveryRefused {
+                            refusal: DeliveryRefusal::CompletionBudgetExpired,
+                            ..
+                        }
+                    ) =>
+            {
+                Err(error)
+            }
+            Err(error) => {
+                tracing::warn!(
+                    pr_number = %self.pr_number,
+                    head = %target.head_sha,
+                    %error,
+                    "handoff_land: pending check-runs read fell back to full PR status"
+                );
+                Ok(false)
+            }
         }
     }
 
@@ -352,6 +393,14 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
     let mut poll = LandingPoll::new(host, context, number, budget, view, run_id);
     loop {
         poll.ensure_within_deadline()?;
+        if let Some((target, owed)) = poll.pending_check_wait.clone() {
+            if poll.poll_pending_check_runs(&target)? {
+                poll.note_elapsed()?;
+                poll.wait_or_time_out(&owed)?;
+                continue;
+            }
+            poll.pending_check_wait = None;
+        }
         let status = poll.read_status()?;
         let state = poll.observe_status(&status)?;
         if context.security_state_review_required
@@ -416,6 +465,16 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
                 }
             }
         }
+        poll.pending_check_wait = (!waiting_on_recovery
+            && poll.intent.is_none()
+            && poll.max_wait_seconds > 0
+            && poll.waiting_for_checks)
+            .then(|| {
+                poll.unreported
+                    .pending_check_target(&status, &context.owed_hosted_checks)
+                    .map(|target| (target, owed.clone()))
+            })
+            .flatten();
         // Requested already, or still waiting for required or owed checks.
         poll.wait_or_time_out(&owed)?;
     }

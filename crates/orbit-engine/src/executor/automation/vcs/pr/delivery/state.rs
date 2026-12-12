@@ -15,7 +15,7 @@ use crate::executor::automation::vcs::pr_answers::merge_state::{
     BlockedCheckRefusal, blocked_checks, has_failed_pr_check,
 };
 use crate::executor::automation::vcs::pr_answers::{
-    diagnostics, {PrMergeState, classify_pr_state},
+    PendingCheckTarget, PrMergeState, classify_pr_state, diagnostics,
 };
 
 /// Polls a `BLOCKED` head with no failed and no running check is waited on
@@ -128,6 +128,86 @@ impl UnreportedChecks {
     /// Absent-context recovery may still diagnose such a head.
     pub(in crate::executor::automation::vcs) fn awaiting_policy_checks(&self) -> bool {
         matches!(self.last, UnreportedWait::Missing(_))
+    }
+
+    /// The head SHA and required/owed check-run names a pending-wait loop can
+    /// re-poll with one `ci.commit_check_runs` read instead of full PR status
+    /// and jobs listings. Returns `None` unless the current rollup shows at
+    /// least one required (or owed) `CheckRun` still pending on the same head
+    /// and no required check has failed.
+    pub(in crate::executor::automation::vcs) fn pending_check_target(
+        &self,
+        status: &PullRequestStatus,
+        owed: &[String],
+    ) -> Option<PendingCheckTarget> {
+        let head_sha = status.head_sha.as_deref()?;
+        let checks = status.status_checks.as_deref()?;
+        if let Some(cached) = self.cached_required_checks.as_ref().filter(|cached| {
+            cached.head_sha == head_sha
+                && cached.reported_head_sha.as_deref() == Some(head_sha)
+                && !cached.checks.is_empty()
+        }) {
+            if cached
+                .checks
+                .iter()
+                .any(|check| check.state == Some(CheckState::Failed))
+            {
+                return None;
+            }
+            let required_names: Vec<String> = cached
+                .checks
+                .iter()
+                .filter(|check| check.is_check_run)
+                .filter_map(|check| check.name.clone())
+                .collect();
+            let pending_required_check_run = checks.iter().any(|check| {
+                check.is_check_run
+                    && check.state == Some(CheckState::Pending)
+                    && check
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| cached.requires(check.workflow_name.as_deref(), name))
+            });
+            let pending_owed_check_run = checks.iter().any(|check| {
+                check.is_check_run
+                    && check.owed_state == Some(CheckState::Pending)
+                    && owed.iter().any(|name| check.matches_name(name))
+            });
+            if (!required_names.is_empty() && pending_required_check_run) || pending_owed_check_run
+            {
+                return Some(PendingCheckTarget {
+                    head_sha: head_sha.to_string(),
+                    required_names,
+                    owed_names: owed.to_vec(),
+                });
+            }
+            return None;
+        }
+        if status
+            .merge_state_status
+            .as_deref()
+            .is_some_and(|merge_state| merge_state.eq_ignore_ascii_case("PENDING"))
+        {
+            if checks
+                .iter()
+                .any(|check| check.state == Some(CheckState::Failed))
+            {
+                return None;
+            }
+            let pending_check_runs: Vec<String> = checks
+                .iter()
+                .filter(|check| check.is_check_run && check.state == Some(CheckState::Pending))
+                .filter_map(|check| check.name.clone())
+                .collect();
+            if !pending_check_runs.is_empty() {
+                return Some(PendingCheckTarget {
+                    head_sha: head_sha.to_string(),
+                    required_names: pending_check_runs,
+                    owed_names: owed.to_vec(),
+                });
+            }
+        }
+        None
     }
 
     /// The existing branch-policy refinement, if it ran. This retains only

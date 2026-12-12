@@ -298,6 +298,13 @@ reads.
 A read the cache no longer holds, or that another process makes, spends quota again. Count
 those reads when troubleshooting a rate limit.
 
+While required check runs are still queued or in progress on a pinned head, completion and
+landing polls also switch to a single `GET commits/{sha}/check-runs?filter=latest&per_page=100`
+read (paginating only when `total_count` exceeds the page) instead of repeating full PR status
+or `actions/runs` and `/jobs` listings. Every check run must carry the expected `head_sha`; a
+stale answer is rejected, and once checks conclude or any required check fails, Orbit falls
+through to the full PR status, required-checks, and jobs reads before merging or classifying.
+
 ### A changed review obligation
 
 A changed review obligation refuses completion reuse and records `policy-changed`. A

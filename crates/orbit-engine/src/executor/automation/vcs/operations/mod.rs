@@ -83,6 +83,9 @@ pub(crate) const PR_RETRIGGER_CHECKS: &str = "pr.retrigger_checks";
 /// [ORB-15956] The hosted CI jobs that ran on one commit.
 pub(crate) const CI_COMMIT_JOBS: &str = "ci.commit_jobs";
 
+/// Latest check runs on one commit, for cheap pending-check polling.
+pub(crate) const CI_COMMIT_CHECK_RUNS: &str = "ci.commit_check_runs";
+
 /// [ORB-15956] One failed job's bounded failed-step log.
 pub(crate) const CI_JOB_LOG: &str = "ci.job_log";
 
