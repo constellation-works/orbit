@@ -131,6 +131,10 @@ post-handoff evidence: `merged`, and `required_checks` when owed and a fresh
 read shows every required check passed on the merged head (a skipped or
 neutral check counts only when complete history shows it never failed there).
 
+It also attaches `bubblewrap_tests` when owed and hosted Linux evidence
+proves the named deferred tests on the exact merged head with all required
+checks explicitly passed. `base_ci` is never observed.
+
 Each `partial` owed to observed evidence is recorded met in
 `unmet_criteria_met_by_pipeline` instead of holding. When every reported
 criterion is met this way, the task reaches `done` unless an independent hold
