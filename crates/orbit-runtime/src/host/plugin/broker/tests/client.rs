@@ -135,7 +135,11 @@ fn a_full_listener_queue_expires_the_connect_deadline() {
             worker.join().expect("broker call worker finished");
             outcome
         }
-        Err(wait) => {
+        Err(mpsc::RecvTimeoutError::Disconnected) => match worker.join() {
+            Err(payload) => std::panic::resume_unwind(payload),
+            Ok(()) => panic!("queue-fixture worker disconnected without sending an outcome"),
+        },
+        Err(mpsc::RecvTimeoutError::Timeout) => {
             // The call outlived its own deadline budget by orders of magnitude,
             // so the connect path is blocking. Closing the listener wakes the
             // pending connect with a refusal, then the test fails with a
@@ -145,7 +149,7 @@ fn a_full_listener_queue_expires_the_connect_deadline() {
             drop(_queued);
             panic!(
                 "full-queue fixture exceeded its {FIXTURE_DEADLINE:?} escape deadline \
-                (wait: {wait:?}); the connect path is blocking; listener closed and \
+                (wait: Timeout); the connect path is blocking; listener closed and \
                 queue holder dropped for cleanup; late worker outcome: {late:?}"
             );
         }
