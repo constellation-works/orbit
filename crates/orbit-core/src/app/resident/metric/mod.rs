@@ -1,8 +1,9 @@
 //! `orbit resident metrics`: the four widening measures of design §9,
-//! derived read-only from task history, decision requests, checkpoints and
-//! audit rows. No new store: checkpoints and answers are assignment
-//! comments, cycles and actions are assignment history, escalations are
-//! decision requests.
+//! derived read-only from task history, decision requests, eligible local
+//! task comments (including checkpoint and relay records), and invocation
+//! records for provider usage. No new store: checkpoints and answers are
+//! assignment comments, cycles and actions are assignment history,
+//! escalations are decision requests.
 //!
 //! Definitions (design §9):
 //! - manual interventions: human writes on the assignment or watched tasks

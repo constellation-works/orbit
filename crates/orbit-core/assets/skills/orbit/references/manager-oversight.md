@@ -50,7 +50,8 @@ Residents report only through Orbit; there is no inbox to check.
   of a manager session, on a regular cadence the human chooses, and on request.
 - `orbit resident metrics` (`orbit.resident.metrics`) — the widening measures
   behind widening decisions, derived read-only from task history, decision
-  requests, checkpoints and audit rows.
+  requests, eligible local task comments (including checkpoint and relay
+  records), and invocation records for provider usage.
   - It reports:
     - manual interventions (per
       mandate and per active mandate-day),
