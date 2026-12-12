@@ -91,9 +91,12 @@ stale hosted evidence, or evidence that omits any named test, prevents the
 merge: direct landing refuses and auto-landing skips the candidate. After
 merge, settlement uses only the evidence actually observed.
 
-A claimed PR landing records a `bubblewrap_tests`-owed partial met when hosted
-Linux evidence proves the named tests on the exact merged head with all
-required checks explicitly passed.
+Owner-policy claimed PR completion (`workflow.distributed_completion = "done"`)
+records a `bubblewrap_tests`-owed partial met when the named evidence is
+observed: hosted Linux evidence proves the named tests on the exact merged head
+with all required checks explicitly passed. An explicitly approved handoff
+(operator approval) records no pipeline-met criterion entry, even when that
+evidence exists.
 
 A task with any other criterion, unobserved evidence (`base_ci` is never
 observed) or an unreadable report is skipped without recording a new
