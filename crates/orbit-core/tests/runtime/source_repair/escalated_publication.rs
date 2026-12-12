@@ -1453,6 +1453,54 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
     }
 }
 
+/// An operator's `resume_delivery` on a successful owner-local publication
+/// derives its rework evidence from the diagnosis, so the diagnosis limit is
+/// the only one a caller meets: 32,768 bytes admit one repair with valid
+/// evidence, 32,769 are refused as a diagnosis before any reservation, and an
+/// identical retry replays the admitted repair.
+fn an_operator_diagnosis_at_the_limit_admits_one_repair_on_a_successful_publication() {
+    let published = conflicting_success();
+    let rt = &published.runtime;
+    let call = |diagnosis: &str| {
+        orbit_core::adapter::tool_execution::run_tool_as_human(
+            rt,
+            "orbit.task.resume_delivery",
+            json!({"id": published.task, "run_id": published.run_id, "diagnosis": diagnosis}),
+        )
+    };
+    let reservations = || {
+        let history = task::get_task_history(rt.stored(), &published.task).unwrap();
+        orbit_types::workflow::source_repair_reservations(&history).unwrap()
+    };
+
+    let error = call(&"x".repeat(32769)).unwrap_err().to_string();
+    assert!(error.contains("diagnosis must name"), "{error}");
+    assert!(!error.contains("unmet_acceptance"), "{error}");
+    assert!(reservations().is_empty());
+    assert_eq!(
+        task::get_task(rt.stored(), &published.task).unwrap().status,
+        TaskStatus::Review
+    );
+
+    // Multi-byte text cut at the evidence limit must not split a character.
+    let diagnosis = format!("{}{}", "é".repeat(16383), "ab");
+    assert_eq!(diagnosis.len(), 32768);
+    let first = call(&diagnosis).unwrap_or_else(|error| panic!("{error:?}"));
+    let reservations_after_first = reservations();
+    let [reservation] = reservations_after_first.as_slice() else {
+        panic!("one reservation expected: {reservations_after_first:?}");
+    };
+    let evidence = reservation.unmet_acceptance.as_deref().unwrap();
+    assert!(evidence.len() <= 32768 && !evidence.trim().is_empty());
+    assert!(evidence.starts_with("The operator chose to repair"));
+    assert!(reservation.policy_digest.is_some());
+
+    let replay = call(&diagnosis).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(replay["replayed"], true, "{replay}");
+    assert_eq!(replay["run_id"], first["run_id"]);
+    assert_eq!(reservations().len(), 1);
+}
+
 crate::scenario_table!(
     escalated_publication_scenarios,
     an_escalated_publication_with_green_checks_is_requeued_onto_its_pull_request,
@@ -1467,5 +1515,6 @@ crate::scenario_table!(
     succeeded_review_publication_is_requeued_preserving_repair_budget,
     combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication,
     repository_with_no_required_checks_allows_requeue_and_distinguishes_absent_checks,
-    conflicting_publications_guide_to_admissible_source_repair_or_discard
+    conflicting_publications_guide_to_admissible_source_repair_or_discard,
+    an_operator_diagnosis_at_the_limit_admits_one_repair_on_a_successful_publication
 );
