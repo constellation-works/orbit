@@ -147,7 +147,14 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
         orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap(),
     )
     .unwrap();
-    let (mut first, _) = failed_pre_adoption(&f, true);
+    let (first, _) = failed_pre_adoption(&f, true);
+    // `save_run` derives a terminal run's duration from its wall-clock
+    // timing, which can land on any value. Pin it to 42 ms, the value a fixed
+    // edit to 42 would silently repeat, so the change below must be made
+    // relative to the stored row.
+    let mut pinned = first.clone();
+    pinned.duration_ms = Some(42);
+    save_run(&f, &pinned);
     let (second, _) = failed_pre_adoption(&f, true);
     assert_eq!(
         task::get_task(f.runtime.stored(), &f.task)
@@ -186,8 +193,12 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     assert_eq!(resumed["prior_pull_request"], "17");
 
     // The digest covers the older member too, not only the current binding.
-    first.duration_ms = Some(42);
-    save_run(&f, &first);
+    let mut changed = orbit_core::test_support::EngineHost::new(&f.runtime)
+        .get_job_run(&first.run_id)
+        .unwrap()
+        .unwrap();
+    changed.duration_ms = Some(changed.duration_ms.map_or(1, |ms| ms + 1));
+    save_run(&f, &changed);
     let refused = execute_deterministic_action(
         &orbit_core::test_support::EngineHost::new(&f.runtime),
         "candidate_resume",
