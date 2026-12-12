@@ -172,6 +172,7 @@ fn store_script_act_request(fx: &Fixture, holder: &str, script_digest: &str) -> 
         input: json!({"name": "ada"}),
         reason: "Greet the new member.".into(),
         script_digest: script_digest.into(),
+        grant_and_run: true,
         digest: "script-act-fixture".into(),
     }));
     let request = DecisionRequest::new(
@@ -371,6 +372,45 @@ fn a_script_changed_after_the_raise_fails_as_grant_stale() {
     assert_eq!(executions(&fx.runtime), 0, "nothing ran");
     assert_eq!(answered.state, DecisionRequestState::Answered);
     assert_ne!(status(&fx, &holder), TaskStatus::Done);
+}
+
+fn a_granted_card_cannot_renew_a_revoked_or_expired_grant() {
+    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    for revoke in [true, false] {
+        let fx = Fixture::new();
+        write_script(&fx, "greeted");
+        grant(&fx);
+        install_worker(&fx);
+        let holder = fx.task("Welcome the new member", "dk");
+        let Some(id) = raise_or_defer(
+            &fx,
+            &holder,
+            "a_granted_card_cannot_renew_a_revoked_or_expired_grant",
+        ) else {
+            return;
+        };
+        let shown = task::decision_request_shown(&fx.runtime, &id, None).unwrap();
+        assert_eq!(
+            shown["answers"][0]["acts"][0]["card"]["grant_and_run"],
+            false
+        );
+        if revoke {
+            assert!(fx.runtime.revoke_script(SCRIPT).unwrap());
+        } else {
+            expire_grant(&fx);
+        }
+        let before = fx.runtime.verified_script_grant(SCRIPT).unwrap();
+        let refreshed = task::decision_request_shown(&fx.runtime, &id, None).unwrap();
+        let card = &refreshed["answers"][0]["acts"][0]["card"];
+        assert_eq!(card["unavailable"]["code"], "grant_changed", "{card}");
+        let answered = press(&fx, &id, true).unwrap();
+        let row = only_row(&answered);
+        assert_eq!(fx.runtime.verified_script_grant(SCRIPT).unwrap(), before);
+        assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
+        assert_eq!(row.code.as_deref(), Some("grant_changed"));
+        assert!(row.run_id.is_none());
+        assert_eq!(executions(&fx.runtime), 0);
+    }
 }
 
 fn grant_and_run_grants_as_the_operator_then_runs_once() {
@@ -615,6 +655,7 @@ fn a_hand_submitted_act_run_runs_nothing() {
 
 crate::scenario_table!(
     mutable_scenarios,
+    a_granted_card_cannot_renew_a_revoked_or_expired_grant,
     a_granted_script_act_runs_once_and_records_its_output,
     a_script_changed_after_the_raise_fails_as_grant_stale,
     grant_and_run_grants_as_the_operator_then_runs_once,

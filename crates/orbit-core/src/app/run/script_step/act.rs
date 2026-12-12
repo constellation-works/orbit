@@ -184,8 +184,12 @@ fn refusal_text(refusal: Refusal) -> String {
 }
 
 /// Check a proposed `script` act at the raise and return the script's
-/// content digest, or `<code>: <why>`.
-pub(crate) fn check_script_act(rt: &Stored, script: &str, input: &Value) -> Result<String, String> {
+/// content digest and whether approval would write a grant.
+pub(crate) fn check_script_act(
+    rt: &Stored,
+    script: &str,
+    input: &Value,
+) -> Result<(String, bool), String> {
     let catalog = rt
         .base()
         .v2_script_catalog()
@@ -207,10 +211,9 @@ pub(crate) fn check_script_act(rt: &Stored, script: &str, input: &Value) -> Resu
         .map_err(|error| format!("{}: {error}", script_refusal::INPUT_INVALID))?;
     // A grant at these bytes binds the interpreter it resolved; one that
     // now resolves elsewhere refuses the step, so it refuses the raise.
-    if let GrantStanding::Granted(grant) | GrantStanding::Short(grant, _) =
-        GrantStanding::of(rt, &snapshot)
-    {
-        admitted_interpreter(&snapshot, &grant).map_err(refusal_text)?;
+    let standing = GrantStanding::of(rt, &snapshot);
+    if let GrantStanding::Granted(grant) | GrantStanding::Short(grant, _) = &standing {
+        admitted_interpreter(&snapshot, grant).map_err(refusal_text)?;
     }
     let sandbox = script_sandbox_report(rt.base());
     if sandbox.strict_refuses {
@@ -225,7 +228,24 @@ pub(crate) fn check_script_act(rt: &Stored, script: &str, input: &Value) -> Resu
             script_refusal::SANDBOX_UNAVAILABLE
         )
     })?;
-    Ok(snapshot.asset.digest)
+    Ok((
+        snapshot.asset.digest,
+        !matches!(standing, GrantStanding::Granted(_)),
+    ))
+}
+
+fn check_grant_offer(act: &ScriptAct, standing: &GrantStanding) -> Result<(), ActFailure> {
+    let needs_grant = !matches!(standing, GrantStanding::Granted(_));
+    if act.grant_and_run != needs_grant {
+        return Err(ActFailure {
+            code: script_refusal::GRANT_CHANGED.into(),
+            message: format!(
+                "the grant for script `{}` changed since the request was raised. Raise a new request",
+                act.script
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// The card an open request shows for `act`.
@@ -244,7 +264,15 @@ pub(crate) fn script_act_card(rt: &Stored, act: &ScriptAct) -> Value {
     let asset = &snapshot.asset;
     let standing = GrantStanding::of(rt, &snapshot);
     let bytes_changed = asset.digest != act.script_digest;
-    let grant_and_run = !bytes_changed && !matches!(standing, GrantStanding::Granted(_));
+    if !bytes_changed && let Err(failure) = check_grant_offer(act, &standing) {
+        return json!({
+            "kind": "script",
+            "script": act.script,
+            "input": act.input,
+            "unavailable": { "code": failure.code, "message": failure.message },
+        });
+    }
+    let grant_and_run = !bytes_changed && act.grant_and_run;
     let grant = standing.grant();
     let args = match render_script_args(&asset.spec.args, &act.input) {
         Ok(args) => json!(args),
@@ -321,7 +349,8 @@ pub(crate) fn prepare_script_act(
         ));
     }
     let standing = GrantStanding::of(rt, &snapshot);
-    if !matches!(standing, GrantStanding::Granted(_)) {
+    check_grant_offer(act, &standing)?;
+    if act.grant_and_run {
         write_requested_grant(
             rt,
             &act.script,
@@ -420,9 +449,12 @@ pub(crate) fn load_script_act(
         ));
     }
     let digest = match &act {
-        DecisionAct::Script(act) => {
-            task::script_act_digest(&act.script, &act.script_digest, &act.input)
-        }
+        DecisionAct::Script(act) => task::script_act_digest(
+            &act.script,
+            &act.script_digest,
+            &act.input,
+            act.grant_and_run,
+        ),
         DecisionAct::FreeForm(act) => task::free_form_act_digest(
             &act.command,
             &act.cwd,

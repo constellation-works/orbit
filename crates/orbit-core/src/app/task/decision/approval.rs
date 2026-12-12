@@ -48,15 +48,13 @@ pub(crate) fn host_acts(rt: &Base) -> Result<ActsSettings, OrbitError> {
 }
 
 /// Who releases `act` under `acts`, or the operator when the table could
-/// not be read. `grants_script` is whether approving a `script` act would
-/// first grant the script ("Grant and run").
+/// not be read.
 pub(crate) fn act_release(
     rt: &Host,
     acts: Result<&ActsSettings, &OrbitError>,
     act: &DecisionAct,
-    grants_script: bool,
 ) -> ActRelease {
-    let release = council_release(rt, acts, act, grants_script);
+    let release = council_release(rt, acts, act);
     let shadow = acts.is_ok_and(|acts| acts.machine_approval == MachineApproval::Shadow);
     if shadow && release.approval != ActApproval::Operator {
         return ActRelease::operator(format!(
@@ -76,7 +74,6 @@ pub(crate) fn council_release(
     rt: &Host,
     acts: Result<&ActsSettings, &OrbitError>,
     act: &DecisionAct,
-    grants_script: bool,
 ) -> ActRelease {
     let acts = match acts {
         Ok(acts) => acts,
@@ -89,7 +86,7 @@ pub(crate) fn council_release(
     if acts.machine_approval == MachineApproval::Off {
         return ActRelease::operator("acts.machine_approval is off");
     }
-    if let Some(reason) = floor_reason(rt, act, grants_script) {
+    if let Some(reason) = floor_reason(rt, act) {
         return ActRelease::operator(format!(
             "{reason} stays the operator's under any [acts] table"
         ));
@@ -108,7 +105,7 @@ pub(crate) fn council_release(
 /// authority, a `script` act whose approval would grant the script, or a
 /// line that names an `ORBIT_*` variable, which could spell the operator
 /// override (operator acts §9, stage 4).
-fn floor_reason(rt: &Host, act: &DecisionAct, grants_script: bool) -> Option<&'static str> {
+fn floor_reason(rt: &Host, act: &DecisionAct) -> Option<&'static str> {
     match act {
         DecisionAct::Orbit(act) => {
             let (operation, call) = rt
@@ -117,7 +114,7 @@ fn floor_reason(rt: &Host, act: &DecisionAct, grants_script: bool) -> Option<&'s
                 .unwrap_or_else(|_| (act.tool.clone(), act.input.clone()));
             act_floor_reason(&operation, &call_inputs(&operation, &call))
         }
-        DecisionAct::Script(_) => grants_script.then_some("granting a script"),
+        DecisionAct::Script(script) => script.grant_and_run.then_some("granting a script"),
         DecisionAct::FreeForm(act) => act
             .command
             .contains("ORBIT_")

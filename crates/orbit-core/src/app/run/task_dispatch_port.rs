@@ -80,7 +80,7 @@ impl TaskDispatchPort for TaskPort<'_> {
             .map(|(result, _)| result.run_id)
     }
 
-    fn check_script_act(&self, script: &str, input: &Value) -> Result<String, String> {
+    fn check_script_act(&self, script: &str, input: &Value) -> Result<(String, bool), String> {
         crate::app::run::check_script_act(self.0.stored(), script, input)
     }
 

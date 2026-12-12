@@ -299,9 +299,10 @@ fn bind_script_act(
             ));
         }
     };
-    let script_digest = jobs.check_script_act(&script, &input)?;
+    let (script_digest, grant_and_run) = jobs.check_script_act(&script, &input)?;
     Ok(ScriptAct {
-        digest: script_act_digest(&script, &script_digest, &input),
+        digest: script_act_digest(&script, &script_digest, &input, grant_and_run),
+        grant_and_run,
         script,
         input,
         reason,
@@ -309,14 +310,19 @@ fn bind_script_act(
     })
 }
 
-/// `sha256:v2:` digest of a `script` act: over its target, the script's
-/// content digest and the canonical input, as a call's is over its tool and
-/// input.
-pub(crate) fn script_act_digest(script: &str, script_digest: &str, input: &Value) -> String {
-    canonical_call_digest(
-        &format!("script:{script}"),
-        &json!({ "digest": script_digest, "input": input }),
-    )
+/// Keep the original digest for run-only acts, including already admitted
+/// runs. Only an explicit grant offer authorizes a grant write.
+pub(crate) fn script_act_digest(
+    script: &str,
+    script_digest: &str,
+    input: &Value,
+    grant_and_run: bool,
+) -> String {
+    let mut binding = json!({ "digest": script_digest, "input": input });
+    if grant_and_run {
+        binding["grant_and_run"] = json!(true);
+    }
+    canonical_call_digest(&format!("script:{script}"), &binding)
 }
 
 /// The first field of `proposed` that only a `free_form` act takes.
@@ -643,11 +649,7 @@ pub(super) fn attach_act_cards(
                     card
                 }
             };
-            let grants_script = card
-                .get("grant_and_run")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let release = super::approval::act_release(rt, acts.as_ref(), act, grants_script);
+            let release = super::approval::act_release(rt, acts.as_ref(), act);
             if let Some(shown) = card.as_object_mut() {
                 shown.insert("approval".to_string(), release.shown());
             }

@@ -1509,7 +1509,7 @@ fn decision_cli_shows_script_act_output_caps() {
         )
         .unwrap();
     }
-    let request_id = {
+    let store_request = |grant_and_run| {
         let _authority = orbit_common::test_env::unset(
             orbit_common::test_env::INHERITED_AUTHORITY_ENV
                 .iter()
@@ -1543,6 +1543,7 @@ fn decision_cli_shows_script_act_output_caps() {
             input: serde_json::json!({}),
             reason: "Check the capped outputs.".into(),
             script_digest: digest,
+            grant_and_run,
             digest: "script-act-output-caps".into(),
         }));
         let request = DecisionRequest::new(
@@ -1572,6 +1573,7 @@ fn decision_cli_shows_script_act_output_caps() {
     };
 
     // A missing grant offers "Grant and run": the requested caps show.
+    let request_id = store_request(true);
     let output = fixture
         .command(&["decision", "show", &request_id])
         .assert()
@@ -1584,7 +1586,7 @@ fn decision_cli_shows_script_act_output_caps() {
         assert!(plain.contains(expected), "want {expected:?}: {plain}");
     }
 
-    // Once granted at those caps, the single capabilities line shows them.
+    // A fresh request after the grant shows the granted capabilities.
     {
         let _authority = orbit_common::test_env::unset(
             orbit_common::test_env::INHERITED_AUTHORITY_ENV
@@ -1603,8 +1605,9 @@ fn decision_cli_shows_script_act_output_caps() {
             )
             .unwrap();
     }
+    let granted_request = store_request(false);
     let output = fixture
-        .command(&["decision", "show", &request_id])
+        .command(&["decision", "show", &granted_request])
         .assert()
         .success()
         .get_output()
