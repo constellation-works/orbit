@@ -179,12 +179,15 @@ edit the store; use only the inspection and `--compact`.
 ## Logs
 
 The global JSONL trace at `~/.orbit/state/logs/orbit.jsonl` opens lazily, on
-the first emitted record. That write checks the active file's size once and
-walks archives only when the file exceeds its budget. Long-lived processes also
-walk archives at startup: `orbit mcp serve`, `orbit mcp listen`,
-`orbit web serve`, and `orbit clock tick` (compatibility spelling
-`orbit sweep`). A command that emits no records, such as `orbit --help`,
-neither opens the file nor walks the log directory.
+the first emitted record. That write checks the active file's size and starts
+roll-and-prune only when it exceeds its budget; the rolling step may check the
+size again before renaming.
+
+Long-lived processes separately run rotation and archive pruning at startup,
+even when the active file is within budget:
+`orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, and `orbit clock tick`
+(compatibility spelling `orbit sweep`). A command that emits no records, such
+as `orbit --help`, neither opens the file nor walks the log directory.
 
 Budgets are fixed in code, not tunable: seven days of archives, 500 MiB total, a
 100 MiB active-file threshold. The former `runtime.log_retention_days`,

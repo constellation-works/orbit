@@ -110,12 +110,13 @@ find "$orbit_root/state/logs" -maxdepth 1 -type f -exec ls -lh {} \;
 ```
 
 The log opens lazily, on the first emitted record. That write checks the active
-file's size once and walks archives only when the file is over its budget.
-A command that emits no records, such as `orbit --help`, never opens the file.
+file's size and starts roll-and-prune only when it exceeds its budget; the
+rolling step may check the size again before renaming. A command that emits no
+records, such as `orbit --help`, never opens the file.
 
-Long-lived processes also walk archives at startup, even when the active file
-is within budget: `orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, and
-`orbit clock tick` (compatibility spelling `orbit sweep`).
+Long-lived processes separately run rotation and archive pruning at startup,
+even when the active file is within budget: `orbit mcp serve`, `orbit mcp listen`,
+`orbit web serve`, and `orbit clock tick` (compatibility spelling `orbit sweep`).
 
 Fixed limits, not configurable: seven days of archives, 500 MiB archive budget,
 100 MiB active-file threshold. If the directory or file is absent, first ask
