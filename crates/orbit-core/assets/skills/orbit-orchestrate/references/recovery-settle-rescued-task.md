@@ -41,11 +41,21 @@ to `merged` is recorded met in `unmet_criteria_met_by_pipeline`, so a task
 whose only partials are owed to `merged` settles to `done` unless an
 independent hold such as an outstanding post-deploy measurement still applies.
 
+Orbit observes the required checks on the head before requesting the native
+merge; the `required_checks` proof is persisted only after the forge returns
+the merge commit, as a best-effort write bound to that exact PR, head and
+merge commit.
+
 A retry of a merge Orbit's own landing made, after its first post-merge read
-failed (manual land or sweep), also reuses the `required_checks` proof recorded
-before the merge, only when it names that exact PR, head and merge commit, and
-records a `required_checks`-owed partial met. `base_ci` is never observed. A
-stopped or revoked `handed_off` claim accepts neither.
+failed (manual land or sweep), reuses that persisted `required_checks` proof
+only when it names that exact PR, head and merge commit, and
+records a `required_checks`-owed partial met. `base_ci` is never observed.
+
+When that post-merge persistence write failed or never ran (the process died
+or the store write failed), no durable proof exists and the
+`required_checks`-owed partial stays held.
+
+A stopped or revoked `handed_off` claim accepts neither.
 
 When another criterion keeps an ordinary task held (and post-deploy criteria
 are all met), verifying the merge still records each `merged`-owed partial
