@@ -29,7 +29,12 @@ fn a_different_server_uid_is_refused() {
 /// exchange refuses it.
 #[test]
 fn a_response_still_arriving_at_the_deadline_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
+    // Keep the Unix socket pathname below SUN_LEN even when CI's configured
+    // temporary directory has a long root path.
+    let dir = tempfile::Builder::new()
+        .prefix("orbit-")
+        .tempdir_in("/tmp")
+        .unwrap();
     let socket = dir.path().join("broker.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let broker = thread::spawn(move || {
