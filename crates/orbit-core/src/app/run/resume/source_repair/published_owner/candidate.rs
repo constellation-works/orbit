@@ -107,6 +107,8 @@ pub(crate) fn read_owner_publication_binding_with(
                     run_id,
                     run.created_at,
                     &binding.task_digest,
+                    run.created_at,
+                    crate::app::run::resume::source_repair::adoption::admitted_repair_crew(&run),
                 )?
             })
             || output["phase"] != "candidate_resume"

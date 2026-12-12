@@ -7,6 +7,21 @@ use super::*;
 use crate::app::task;
 use crate::runtime::Host;
 
+/// Bounds and selected crew of one repair run's admission write-back.
+struct AdmissionWriteBack<'a> {
+    not_before: chrono::DateTime<Utc>,
+    not_after: chrono::DateTime<Utc>,
+    crew: &'a str,
+}
+
+/// Crew and source to restore when an entry is this run's admission write-back.
+struct WriteBackCrew<'a> {
+    before_crew: &'a str,
+    before_source: &'a orbit_types::task::CrewSource,
+    after_crew: &'a str,
+    after_source: &'a orbit_types::task::CrewSource,
+}
+
 pub(super) fn source_repair_adopted_binding_with(
     rt: &Host,
     source: &JobRun,
@@ -82,6 +97,8 @@ pub(super) fn source_repair_adopted_binding_with(
             &source.run_id,
             admission.authorized_at,
             &binding.task_digest,
+            source.created_at,
+            admitted_repair_crew(source),
         )?
     {
         return Err(refuse(
@@ -125,14 +142,16 @@ pub(super) fn source_repair_adopted_binding_with(
 }
 
 /// Compare the admitted task while accounting only for this run's durable host
-/// additions and system crew redraws. The task and the original reservation
-/// remain immutable here.
+/// additions, system crew redraws, and this run's own admission crew
+/// write-back. The task and the original reservation remain immutable here.
 pub(super) fn admitted_task_matches(
     task: &Task,
     entries: &[TaskHistoryEntry],
     run_id: &str,
     authorized_at: chrono::DateTime<Utc>,
     expected: &str,
+    run_created_at: chrono::DateTime<Utc>,
+    admitted_crew: Option<&str>,
 ) -> Result<bool, OrbitError> {
     // Delivery legitimately appends selectors for changed files. Account
     // only for this attempt's system-recorded additions in memory; arbitrary
@@ -160,7 +179,30 @@ pub(super) fn admitted_task_matches(
             }
         }
     }
-    task_matches_before_crew_redraws(&original_task, entries, authorized_at, expected)
+    let write_back = admitted_crew.and_then(|crew| {
+        admission_write_back_window(entries, run_id, authorized_at, run_created_at, crew)
+    });
+    match_task_before_admission_crew_changes(
+        &original_task,
+        entries,
+        authorized_at,
+        expected,
+        write_back.as_ref(),
+    )
+}
+
+/// The crew this run's admission recorded in `crew_selection`.
+///
+/// Admission writes that crew back onto the task when it differs from the
+/// crew the reservation digested. Callers pass it so only that write-back is
+/// reconciled; a missing selection fails closed.
+pub(super) fn admitted_repair_crew(run: &JobRun) -> Option<&str> {
+    let input = run.input.as_ref()?;
+    input
+        .get("crew_selection")
+        .and_then(|selection| selection.get("crew"))
+        .and_then(Value::as_str)
+        .filter(|crew| !crew.is_empty())
 }
 
 /// Whether `task` digests to `expected` now or as it stood before any
@@ -174,35 +216,149 @@ pub(super) fn admitted_task_matches(
 /// task holds at that point; any other crew change (an operator's, or a
 /// redraw that moved the source with the complexity) stops the walk, so it
 /// still changes the digest. Meaning, tools and complexity are never undone.
+///
+/// This walk does not undo an admission `crew_assigned` write-back. That
+/// reconciliation is [`admitted_task_matches`], which knows the repair run.
 pub(super) fn task_matches_before_crew_redraws(
     task: &Task,
     entries: &[TaskHistoryEntry],
     since: chrono::DateTime<Utc>,
     expected: &str,
 ) -> Result<bool, OrbitError> {
+    match_task_before_admission_crew_changes(task, entries, since, expected, None)
+}
+
+/// [`task_matches_before_crew_redraws`], also undoing `write_back` when this
+/// repair run's admission wrote the crew back after the reservation.
+///
+/// The digest definition stays [`task_digest`]. Only the in-memory crew and
+/// its source are restored, and only for the one system `crew_assigned`
+/// whose after-crew is the crew this run selected, recorded no earlier than
+/// the run and the reservation and no later than this run's
+/// `source_repair_linked` entry, with `crew_source` `redraw:*` and no
+/// assignment cause. An operator or agent change, a write before the
+/// reservation, a write tied to another run, and every other digest field
+/// still refuse.
+fn match_task_before_admission_crew_changes(
+    task: &Task,
+    entries: &[TaskHistoryEntry],
+    since: chrono::DateTime<Utc>,
+    expected: &str,
+    write_back: Option<&AdmissionWriteBack<'_>>,
+) -> Result<bool, OrbitError> {
     let mut earlier = task.clone();
     if task_digest(&earlier)? == expected {
         return Ok(true);
     }
-    for entry in entries
-        .iter()
-        .rev()
-        .filter(|entry| entry.at >= since && entry.event == orbit_types::task::CREW_REDRAWN_EVENT)
-    {
-        let Some((source, from, to)) = source_keeping_crew_redraw(entry) else {
-            return Ok(false);
+    for entry in entries.iter().rev().filter(|entry| entry.at >= since) {
+        if entry.event == orbit_types::task::CREW_REDRAWN_EVENT {
+            let Some((source, from, to)) = source_keeping_crew_redraw(entry) else {
+                return Ok(false);
+            };
+            if earlier.crew.as_deref() != Some(to.as_str())
+                || earlier.crew_source.as_ref() != Some(&source)
+            {
+                return Ok(false);
+            }
+            earlier.crew = Some(from);
+            if task_digest(&earlier)? == expected {
+                return Ok(true);
+            }
+            continue;
+        }
+        let Some(restored) = admission_write_back_restore(entry, write_back) else {
+            continue;
         };
-        if earlier.crew.as_deref() != Some(to.as_str())
-            || earlier.crew_source.as_ref() != Some(&source)
+        if earlier.crew.as_deref() != Some(restored.after_crew)
+            || earlier.crew_source.as_ref() != Some(restored.after_source)
         {
             return Ok(false);
         }
-        earlier.crew = Some(from);
+        earlier.crew = Some(restored.before_crew.to_string());
+        earlier.crew_source = Some(restored.before_source.clone());
         if task_digest(&earlier)? == expected {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// The admission window of this repair run, when its link and selected crew
+/// are both readable. Two links for the same run, a link that precedes the
+/// run, or an unreadable link leave no window, so the write-back is not
+/// reconciled.
+fn admission_write_back_window<'a>(
+    entries: &[TaskHistoryEntry],
+    run_id: &str,
+    since: chrono::DateTime<Utc>,
+    run_created_at: chrono::DateTime<Utc>,
+    admitted_crew: &'a str,
+) -> Option<AdmissionWriteBack<'a>> {
+    let mut linked_at = None;
+    for entry in entries {
+        if entry.by != "system" || entry.event != SOURCE_REPAIR_LINKED {
+            continue;
+        }
+        let Some(note) = entry.note.as_deref() else {
+            continue;
+        };
+        let Ok(link) = serde_json::from_str::<RepairLink>(note) else {
+            continue;
+        };
+        if link.run_id != run_id {
+            continue;
+        }
+        if linked_at.replace(entry.at).is_some() {
+            return None;
+        }
+    }
+    let not_after = linked_at?;
+    let not_before = since.max(run_created_at);
+    (not_after >= not_before).then_some(AdmissionWriteBack {
+        not_before,
+        not_after,
+        crew: admitted_crew,
+    })
+}
+
+/// The crew a system `crew_assigned` entry inside `window` wrote back at
+/// admission, borrowed from the entry's typed decision.
+///
+/// The decision must move the source to `redraw:*` and carry no assignment
+/// cause. A provider-limit reassignment, an explicit pin, a backfill and an
+/// experiment overlay do not match. A note with no typed decision stays
+/// fail-closed.
+fn admission_write_back_restore<'a>(
+    entry: &'a TaskHistoryEntry,
+    window: Option<&AdmissionWriteBack<'_>>,
+) -> Option<WriteBackCrew<'a>> {
+    let window = window?;
+    if entry.by != "system" || entry.event != orbit_types::task::CREW_ASSIGNED_EVENT {
+        return None;
+    }
+    if entry.at < window.not_before || entry.at > window.not_after {
+        return None;
+    }
+    let orbit_types::task::TaskDecision::CrewAssignment(recorded) = entry.decision.as_ref()? else {
+        return None;
+    };
+    if recorded.cause.is_some() {
+        return None;
+    }
+    let after_source = recorded.known_after_source()?;
+    if !matches!(after_source, orbit_types::task::CrewSource::Redraw(_)) {
+        return None;
+    }
+    let after_crew = recorded.known_after_crew()?;
+    if after_crew != window.crew {
+        return None;
+    }
+    Some(WriteBackCrew {
+        before_crew: recorded.known_before_crew()?,
+        before_source: recorded.known_before_source()?,
+        after_crew,
+        after_source,
+    })
 }
 
 /// `(source, from, to)` of a system `crew_redrawn` entry that kept the crew's
