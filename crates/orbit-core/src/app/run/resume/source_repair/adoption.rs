@@ -189,6 +189,7 @@ pub(super) fn admitted_task_matches(
         authorized_at,
         expected,
         write_back.as_ref(),
+        false,
     )
 }
 
@@ -207,26 +208,33 @@ pub(super) fn admitted_repair_crew(run: &JobRun) -> Option<&str> {
 }
 
 /// Whether `task` digests to `expected` now or as it stood before any
-/// unbroken run of the newest system crew redraws recorded since `since`.
+/// unbroken run of the newest system crew redraws, and provider-limit
+/// admission write-backs, recorded since `since`.
 ///
 /// Admission redraws an automatic crew under usage pressure [ORB-17770] and
 /// records it as a system `crew_redrawn` entry that keeps the crew's source.
-/// Such a redraw changes who runs the task, not what the task is, so it must
-/// not orphan an identity bound earlier [ORB-18560]. The redraws are undone in
-/// memory, newest first, only while each one names the crew and source the
-/// task holds at that point; any other crew change (an operator's, or a
-/// redraw that moved the source with the complexity) stops the walk, so it
-/// still changes the digest. Meaning, tools and complexity are never undone.
+/// A provider-limit draw records the replacement as `redraw:provider_limit`
+/// on a system `crew_assigned` entry with no assignment cause. Neither
+/// changes what the task is, so neither orphans an identity a preserved
+/// publication bound earlier [ORB-18560]. Each is undone in memory, newest
+/// first, only while it names the crew and source the task holds at that
+/// point. A recognized change that names a different crew or source stops
+/// the walk. An operator assignment, a caused reassignment, another redraw
+/// reason and a write-back whose before fields were not recorded are left
+/// in place, so the digest still differs. Meaning, tools and complexity
+/// are never undone.
 ///
-/// This walk does not undo an admission `crew_assigned` write-back. That
-/// reconciliation is [`admitted_task_matches`], which knows the repair run.
+/// Other admission `crew_assigned` write-backs stay with
+/// [`admitted_task_matches`], which knows the repair run. An ordinary
+/// published requeue has no `source_repair_linked` entry, so this walk does
+/// not use that window.
 pub(super) fn task_matches_before_crew_redraws(
     task: &Task,
     entries: &[TaskHistoryEntry],
     since: chrono::DateTime<Utc>,
     expected: &str,
 ) -> Result<bool, OrbitError> {
-    match_task_before_admission_crew_changes(task, entries, since, expected, None)
+    match_task_before_admission_crew_changes(task, entries, since, expected, None, true)
 }
 
 /// [`task_matches_before_crew_redraws`], also undoing `write_back` when this
@@ -240,12 +248,19 @@ pub(super) fn task_matches_before_crew_redraws(
 /// assignment cause. An operator or agent change, a write before the
 /// reservation, a write tied to another run, and every other digest field
 /// still refuse.
+///
+/// `reconcile_provider_limit_write_back` additionally undoes a system
+/// `crew_assigned` of `redraw:provider_limit` with no assignment cause and
+/// known before fields, without that repair-run window. Ordinary published
+/// adoption sets it. A repair run leaves it unset, so a write outside
+/// `write_back` still refuses.
 fn match_task_before_admission_crew_changes(
     task: &Task,
     entries: &[TaskHistoryEntry],
     since: chrono::DateTime<Utc>,
     expected: &str,
     write_back: Option<&AdmissionWriteBack<'_>>,
+    reconcile_provider_limit_write_back: bool,
 ) -> Result<bool, OrbitError> {
     let mut earlier = task.clone();
     if task_digest(&earlier)? == expected {
@@ -267,7 +282,14 @@ fn match_task_before_admission_crew_changes(
             }
             continue;
         }
-        let Some(restored) = admission_write_back_restore(entry, write_back) else {
+        let restored = admission_write_back_restore(entry, write_back).or_else(|| {
+            if reconcile_provider_limit_write_back {
+                provider_limit_publication_restore(entry)
+            } else {
+                None
+            }
+        });
+        let Some(restored) = restored else {
             continue;
         };
         if earlier.crew.as_deref() != Some(restored.after_crew)
@@ -356,6 +378,45 @@ fn admission_write_back_restore<'a>(
     }
     // An unknown before field stays fail-closed; a known empty one restores
     // as unset.
+    use orbit_types::task::CrewAssignmentField::{BeforeCrew, BeforeSource};
+    if !recorded.is_known(BeforeCrew) || !recorded.is_known(BeforeSource) {
+        return None;
+    }
+    Some(WriteBackCrew {
+        before_crew: recorded.before.crew.as_deref(),
+        before_source: recorded.before.source.as_ref(),
+        after_crew,
+        after_source,
+    })
+}
+
+/// A provider-limit admission write-back an ordinary published requeue can
+/// undo without a repair link.
+///
+/// The entry is the shape admission writes after a static draw replaces an
+/// exhausted pool crew: system `crew_assigned`, after source
+/// `redraw:provider_limit`, no assignment cause, and both before fields
+/// known. A known empty before field restores as unset. A caused
+/// reassignment, another redraw reason, an operator write and an unreadable
+/// before field do not match.
+fn provider_limit_publication_restore(entry: &TaskHistoryEntry) -> Option<WriteBackCrew<'_>> {
+    if entry.by != "system" || entry.event != orbit_types::task::CREW_ASSIGNED_EVENT {
+        return None;
+    }
+    let orbit_types::task::TaskDecision::CrewAssignment(recorded) = entry.decision.as_ref()? else {
+        return None;
+    };
+    if recorded.cause.is_some() {
+        return None;
+    }
+    let after_source = recorded.known_after_source()?;
+    if !matches!(
+        after_source,
+        orbit_types::task::CrewSource::Redraw(orbit_types::task::RedrawReason::ProviderLimit)
+    ) {
+        return None;
+    }
+    let after_crew = recorded.known_after_crew()?;
     use orbit_types::task::CrewAssignmentField::{BeforeCrew, BeforeSource};
     if !recorded.is_known(BeforeCrew) || !recorded.is_known(BeforeSource) {
         return None;

@@ -145,6 +145,8 @@ use completion::{
 };
 use crew_redraw::{
     crew_redraws_keep_every_other_adoption_refusal,
+    provider_limit_write_back_keeps_the_preserved_publication_adoptable,
+    provider_limit_write_back_refuses_unrelated_crew_and_meaning_changes,
     system_crew_redraws_keep_the_preserved_publication_adoptable,
 };
 use discarded_successors::{
@@ -1063,6 +1065,12 @@ crate::scenario_table!(
     crew_redraws_keep_every_other_adoption_refusal,
     published_requeue_is_admitted_past_held_locks_and_reuses_its_pr,
     operator_shipped_published_requeue_overrides_held_local_lock,
+);
+
+crate::scenario_table!(
+    provider_limit_publication_adoption,
+    provider_limit_write_back_keeps_the_preserved_publication_adoptable,
+    provider_limit_write_back_refuses_unrelated_crew_and_meaning_changes,
 );
 
 crate::scenario_table!(
