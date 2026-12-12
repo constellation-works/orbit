@@ -864,8 +864,11 @@ pub(in crate::executor::automation::vcs) fn read_required_checks_with_policy<
         "workspace_path": workspace_path.to_string_lossy(),
         "include_policy": true,
     });
-    if quota == RequiredChecksQuota::FinalPass {
-        input[operations::FINAL_PASS_FIELD] = json!(true);
+    match quota {
+        RequiredChecksQuota::Ordinary => {}
+        RequiredChecksQuota::FinalPass => {
+            input[operations::FINAL_PASS_FIELD] = json!(true);
+        }
     }
     let response = host.run_private_vcs_operation(operations::PR_REQUIRED_CHECKS, input)?;
     RequiredChecks::from_response(&response)
