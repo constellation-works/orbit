@@ -1,8 +1,7 @@
 use super::TASK_GRANT_TOOLS_OPERATION_ID;
 
 /// How an agent or operator repeats a pilot assessment the caller was refused.
-pub const TASK_REPILOT_REMEDY: &str = "Raise `orbit.task.recover` (`action: \"repilot\"`) as an \
-     `orbit` act with `orbit.decision` (`action: \"raise\"`), or an operator can run \
+pub const TASK_REPILOT_REMEDY: &str = "An operator can also run \
      `orbit task repilot <task-id>` on the owning workspace outside a managed activity.";
 
 /// Input-dependent floors. The tool chokepoint applies each one whose

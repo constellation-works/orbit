@@ -90,10 +90,12 @@ impl RuntimeKernel {
         if name == "orbit.pipeline.invoke"
             && !orbit_tools::has_pipeline_child_admission(tool_context)
         {
-            self.authorize_tool_operation(
+            self.authorize_tool_operation_recording(
                 "orbit.workflow.ship",
                 &tool_context.session_context,
                 capability_enforcement,
+                true,
+                Some(name),
             )?;
         }
         self.authorize_input_floors(
@@ -119,16 +121,19 @@ impl RuntimeKernel {
             .iter()
             .filter(|floor| floor.applies(name, input))
         {
-            let authorize = if floor.handler_records {
-                Self::refuse_tool_operation
-            } else {
-                Self::authorize_tool_operation
+            let act_target = match (name, floor.operation) {
+                (
+                    "orbit.auto_task.update" | "orbit.auto_task.mint" | "orbit.pipeline.invoke",
+                    "orbit.routine.control",
+                ) => Some(name),
+                _ => None,
             };
-            authorize(
-                self,
+            self.authorize_tool_operation_recording(
                 floor.operation,
                 session_context,
                 capability_enforcement,
+                !floor.handler_records,
+                act_target,
             )
             .map_err(|error| match (error, floor.remedy) {
                 (OrbitError::CapabilityDenied(message), Some(remedy)) => {

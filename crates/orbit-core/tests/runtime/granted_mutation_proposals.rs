@@ -830,3 +830,105 @@ crate::scenario_table!(
     external_merge_unapplied_proposal_blocks_case,
     applied_proposals_still_complete_case
 );
+
+fn delegated_floor_refusals_advise_the_callable_act() {
+    use orbit_runtime::host::exec::tool_exec::CapabilityEnforcement;
+    use orbit_tools::{ReservationOwnerContext, ToolContext};
+    use orbit_types::task::{PipelineChildAdmissionMeta, ReservationOwnerMetadata};
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+
+    let fixture = Fixture::new();
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Agent].into_iter().collect(),
+        ..Default::default()
+    };
+    for (name, input, target) in [
+        (
+            "orbit.auto_task.update",
+            json!({"expected_enabled": false}),
+            "`orbit.auto_task` (`action: \"update\"`)",
+        ),
+        (
+            "orbit.auto_task.mint",
+            json!({"acknowledge_unconditional": true}),
+            "`orbit.auto_task` (`action: \"mint\"`)",
+        ),
+        (
+            "orbit.task.update",
+            json!({"repilot": true}),
+            "`orbit.task.recover` (`action: \"repilot\"`)",
+        ),
+    ] {
+        let error = fixture
+            .runtime
+            .authorize_input_floors(
+                name,
+                &input,
+                &session,
+                CapabilityEnforcement::McpSessionOnly,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("Raise {target} as an `orbit` act")),
+            "{error}"
+        );
+        assert_eq!(error.matches("Raise ").count(), 1, "{error}");
+        assert!(!error.contains('\n'), "{error}");
+    }
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Runner].into_iter().collect(),
+        ..Default::default()
+    };
+    let mut context = ToolContext {
+        session_context: session,
+        ..Default::default()
+    };
+    let error = fixture
+        .runtime
+        .authorize_admitted_tool(
+            "orbit.pipeline.invoke",
+            &json!({}),
+            &context,
+            CapabilityEnforcement::McpSessionOnly,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Raise `orbit.pipeline.invoke` as an `orbit` act"),
+        "{error}"
+    );
+    context.reservation_owner = Some(ReservationOwnerContext {
+        owner_run_id: "parent".into(),
+        owner_metadata: Some(ReservationOwnerMetadata {
+            pipeline_child_admission: Some(PipelineChildAdmissionMeta {
+                action: "ship".into(),
+                parent_step_id: None,
+                blocking: false,
+            }),
+            ..Default::default()
+        }),
+    });
+    let error = fixture
+        .runtime
+        .authorize_admitted_tool(
+            "orbit.pipeline.invoke",
+            &json!({"default_input": true}),
+            &context,
+            CapabilityEnforcement::McpSessionOnly,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Raise `orbit.pipeline.invoke` as an `orbit` act"),
+        "{error}"
+    );
+    assert!(!error.contains('\n'), "{error}");
+}
+
+crate::scenario_table!(
+    delegated_floor_refusal_scenarios,
+    delegated_floor_refusals_advise_the_callable_act
+);

@@ -34,6 +34,7 @@ impl RuntimeKernel {
             session_context,
             capability_enforcement,
             true,
+            None,
         )
     }
 
@@ -50,6 +51,7 @@ impl RuntimeKernel {
             session_context,
             capability_enforcement,
             false,
+            None,
         )
     }
 
@@ -78,12 +80,13 @@ impl RuntimeKernel {
         );
     }
 
-    fn authorize_tool_operation_recording(
+    pub(crate) fn authorize_tool_operation_recording(
         &self,
         tool_name: &str,
         session_context: &ToolSessionContext,
         capability_enforcement: CapabilityEnforcement,
         record_success: bool,
+        act_target: Option<&str>,
     ) -> Result<(), OrbitError> {
         // A plugin tool is authorized by the generic row for its manifest's
         // execution kind; every other tool by its own row, if it has one.
@@ -140,7 +143,7 @@ impl RuntimeKernel {
             }
             CapabilityEnforcement::McpSessionOnly => CallerEnvelope::mcp_session(session_context),
         };
-        self.decide_recording(operation, envelope, record_success)
+        self.decide_recording(operation, envelope, record_success, act_target)
             .map_err(|error| {
                 if plugin_raise {
                     OrbitError::decision_refused(
