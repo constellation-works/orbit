@@ -1,6 +1,7 @@
 ---
 codebase: orbit
 owner: daniel
+tier: core
 summary: Orbit is a local-first runtime for coding agents.
 status: active
 stack: Rust
