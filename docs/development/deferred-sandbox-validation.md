@@ -26,13 +26,13 @@ Before you attempt or claim the handoff, follow the full [Sanctioned sandbox def
    ORBIT_VALIDATION_SUMMARY="$PWD/.orbit/tmp/gate-summary.json" make ci-test-affected CI_TEST_BASE=<base_sha>
    ```
 
-   For a required `orbit plugin test` gate inside a macOS worker, set all three validation variables, with `ORBIT_VALIDATION_GATE` spelled exactly as configured and `ORBIT_VALIDATION_BASE` set to the delivery base:
+   For a required `orbit plugin test` gate inside a macOS worker whose backend needs a Seatbelt profile, when the lane's Seatbelt apply probe reports a nested refusal, set all three validation variables, with `ORBIT_VALIDATION_GATE` spelled exactly as configured and `ORBIT_VALIDATION_BASE` set to the delivery base:
 
    ```sh
    ORBIT_VALIDATION_SUMMARY="$PWD/.orbit/tmp/plugin-summary.json" ORBIT_VALIDATION_GATE='<the gate exactly as configured>' ORBIT_VALIDATION_BASE=<base_sha> orbit plugin test <plugin-dir>
    ```
 
-   Without `ORBIT_VALIDATION_SUMMARY`, or without the `ORBIT_VALIDATION_GATE` and `ORBIT_VALIDATION_BASE` values, the run refuses with `[validation_route_unavailable]` and runs no case.
+   Only in that nested-refusal case does a missing `ORBIT_VALIDATION_SUMMARY`, or missing `ORBIT_VALIDATION_GATE` and `ORBIT_VALIDATION_BASE` values, refuse with `[validation_route_unavailable]` and run no case. An unsandboxed (`sandbox: none`) backend, or a lane where the probe applies, is absent, fails, or the host is not macOS, runs its cases as usual instead.
 
 2. Name only that summary in your handoff:
 
