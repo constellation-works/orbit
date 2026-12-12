@@ -569,7 +569,10 @@ impl SourceRepairSubmission<'_> {
 /// its base, and a policy that gates merges. An operator is not; as with an
 /// explicit `source_repair` submit, the operator decides. Its task must be
 /// blocked or in review, and its request key is bound to the source run so
-/// a repeated call replays the recorded run.
+/// a repeated call replays the recorded run. An operator's call on a
+/// successful owner-local publication also supplies the rework consent that
+/// publication needs: its diagnosis as the evidence and the policy digest
+/// inspected now. A claimed delivery is still refused.
 pub(crate) fn submit_delivery_recovery(
     rt: &OrbitRuntime,
     task_id: &str,
@@ -586,7 +589,7 @@ pub(crate) fn submit_delivery_recovery(
     // parked here and named only after the task write lock is released.
     let mut observation_refusal = None;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let (key, actor, provenance, binding) = match authority {
+        let (key, actor, provenance, binding, rework) = match authority {
             DeliveryRecoveryAuthority::Resident { action_key, actor } => {
                 if let Some(resumed) =
                     submit_resident_quota_completion(rt, task_id, source_id, actor)?
@@ -616,6 +619,7 @@ pub(crate) fn submit_delivery_recovery(
                     actor,
                     RESIDENT_SOURCE_REPAIR_PROVENANCE,
                     binding,
+                    (None, None),
                 )
             }
             DeliveryRecoveryAuthority::Operator { actor, provenance } => {
@@ -625,9 +629,13 @@ pub(crate) fn submit_delivery_recovery(
                     .find(|record| record.request_key == key);
                 // A replay answers with its recorded run, even after the task
                 // it readmitted has left these states and a newer run is
-                // bound, so it resubmits the reserved binding.
-                let binding = match prior {
-                    Some(record) => record.binding,
+                // bound, so it resubmits the reserved binding and the rework
+                // fields it reserved.
+                let (binding, rework) = match prior {
+                    Some(record) => (
+                        record.binding,
+                        (record.unmet_acceptance, record.policy_digest),
+                    ),
                     None => {
                         if !matches!(
                             task::get_task(rt.stored(), task_id)?.status,
@@ -638,7 +646,25 @@ pub(crate) fn submit_delivery_recovery(
                             ));
                         }
                         match observe_source_repair(rt, source_id, task_id, false, false, false) {
-                            Ok((_, _, binding)) => binding,
+                            Ok((source, _, binding)) => {
+                                // The operator's explicit call is the consent a
+                                // successful publication needs to be reworked: its
+                                // diagnosis is the evidence and the policy digest is
+                                // the one inspected now. Observation refused claimed
+                                // and foreign runs above.
+                                let rework = if source.state == JobRunState::Success {
+                                    (
+                                        Some(format!(
+                                            "The operator chose to repair the published \
+                                             candidate: {diagnosis}"
+                                        )),
+                                        Some(source_rework_policy(rt, actor, provenance)?),
+                                    )
+                                } else {
+                                    (None, None)
+                                };
+                                (binding, rework)
+                            }
                             Err(refusal) => {
                                 observation_refusal = Some(refusal);
                                 return Ok(());
@@ -646,19 +672,21 @@ pub(crate) fn submit_delivery_recovery(
                         }
                     }
                 };
-                (key, actor, provenance, binding)
+                (key, actor, provenance, binding, rework)
             }
         };
-        // Do not mint the additional operator consent needed to rework an
-        // already successful publication or a kept inline handoff.
+        let (unmet_acceptance, policy_digest) = rework;
+        // A resident never mints the consent needed to rework an already
+        // successful publication or a kept inline handoff; an operator's call
+        // on a successful publication carries it above.
         let request = Request {
             action: "submit".into(),
             task_id: task_id.into(),
             request_key: Some(key),
             binding: Some(binding),
             diagnosis: Some(diagnosis.into()),
-            unmet_acceptance: None,
-            policy_digest: None,
+            unmet_acceptance,
+            policy_digest,
             reservation_digest: None,
             adopt_retained_edits: None,
         };

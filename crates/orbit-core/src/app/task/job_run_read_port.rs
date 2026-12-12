@@ -37,6 +37,9 @@ pub(crate) enum DeliveryCompletion {
         /// passed on it: a forge read that reports no required check at all
         /// is not that evidence [ORB-26389].
         needs_passed_check: bool,
+        /// The run is a claimed follower's delivery, which operator source
+        /// repair refuses.
+        claimed: bool,
     },
 }
 

@@ -178,7 +178,7 @@ fn auto_land_one(
     {
         return Ok(None);
     }
-    let (run_id, needs_passed_check) =
+    let (run_id, needs_passed_check, claimed) =
         match crate::app::port::TaskJob(rt).delivery_completion(&id)? {
             DeliveryCompletion::Live => return Ok(None),
             DeliveryCompletion::NotAuthorized => {
@@ -191,7 +191,8 @@ fn auto_land_one(
             DeliveryCompletion::Authorized {
                 run_id,
                 needs_passed_check,
-            } => (run_id, needs_passed_check),
+                claimed,
+            } => (run_id, needs_passed_check, claimed),
         };
     if current_completion_hold(task.status, &history).is_some() {
         return Ok(None);
@@ -199,6 +200,7 @@ fn auto_land_one(
     let delivery = StoppedDelivery {
         run_id: &run_id,
         held: needs_passed_check,
+        claimed,
     };
     // Record the stop, then ask the operator once it has stood (see
     // `super::landing_stop`). `pulls` are the pull requests the stop names:

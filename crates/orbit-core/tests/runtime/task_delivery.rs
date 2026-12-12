@@ -4,7 +4,7 @@
 mod local_landing;
 mod resume;
 #[path = "source_repair.rs"]
-mod source_repair;
+pub(crate) mod source_repair;
 
 use chrono::{Duration, TimeZone, Utc};
 use orbit_common::OrbitError;

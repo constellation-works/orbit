@@ -20,7 +20,7 @@ mod desktop_native;
 #[path = "source_repair/discarded_successors.rs"]
 mod discarded_successors;
 #[path = "source_repair/escalated_publication.rs"]
-mod escalated_publication;
+pub(crate) mod escalated_publication;
 #[path = "source_repair/failed_publication.rs"]
 mod failed_publication;
 #[path = "source_repair/failed_successors.rs"]

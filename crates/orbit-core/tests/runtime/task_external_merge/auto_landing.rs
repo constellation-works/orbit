@@ -43,18 +43,29 @@ pub(super) fn delivery_run_for_tasks_at(
     code: Option<&str>,
     at: chrono::DateTime<Utc>,
 ) -> String {
+    delivery_run_with_input(
+        fx,
+        json!({ "task_ids": tasks, "completion": completion }),
+        state,
+        code,
+        at,
+    )
+}
+
+/// A finished delivery run recorded at `at` with `input`.
+pub(super) fn delivery_run_with_input(
+    fx: &Fixture,
+    input: serde_json::Value,
+    state: JobRunState,
+    code: Option<&str>,
+    at: chrono::DateTime<Utc>,
+) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
         fx.runtime.sqlite_store().unwrap(),
         fx.runtime.workspace_id().unwrap(),
     );
     let run = jobs
-        .insert_job_run(
-            "task_pr_pipeline",
-            1,
-            at,
-            Some(json!({ "task_ids": tasks, "completion": completion })),
-            None,
-        )
+        .insert_job_run("task_pr_pipeline", 1, at, Some(input), None)
         .unwrap();
     jobs.mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
