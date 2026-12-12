@@ -638,10 +638,18 @@ fn assert_record_lines(output: &Output, records: usize, header: bool, label: &st
     }
 }
 
-fn workspace() -> TestWorkspace {
+fn workspace_template() -> TaskSeed {
     let mut template = TaskSeed::new("");
     template.description = "A record whose rendered row must stay on one line.".into();
-    TestWorkspace::new("table-rendering-test", template)
+    template
+}
+
+fn workspace() -> TestWorkspace {
+    TestWorkspace::new("table-rendering-test", workspace_template())
+}
+
+fn unenclosed_workspace() -> TestWorkspace {
+    TestWorkspace::new_unenclosed("table-rendering-test", workspace_template())
 }
 
 /// The shortening hint is advisory. A stderr pipe whose reader is gone must not
@@ -1328,7 +1336,7 @@ fn notice_list_format_ndjson_streams_records_without_envelope() {
 fn notice_list_ndjson_reports_unreadable_federated_owner() {
     use std::os::unix::fs::PermissionsExt;
 
-    let workspace = workspace();
+    let workspace = unenclosed_workspace();
     workspace.run(
         &[
             "init",
@@ -1415,7 +1423,7 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
     use orbit_types::record::NoticeKind;
     use orbit_types::tool::{McpCapability, ToolSessionContext};
 
-    let workspace = workspace();
+    let workspace = unenclosed_workspace();
     workspace.run(
         &[
             "init",

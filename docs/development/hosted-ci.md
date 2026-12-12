@@ -95,7 +95,7 @@ Each download attempt writes to its own directory and verifies the artifact dige
 
 The job then reads the gathered parts and runs `ci-repack-nextest.py extract SOURCE DESTINATION --parts N`. Extraction decodes the concatenated parts once under the checkout's `target/`, admitting only regular files and directories under `target/` through tarfile's `data` filter. Nextest's own decoder cannot accept the 512 MiB transfer window directly.
 
-Extracting into the checkout places `target/debug/orbit` and the test binaries at the paths they were built for. Nextest then runs `cargo nextest run --profile ci --partition count:k/N` from `target/nextest/binaries-metadata.json` and `cargo-metadata.json`, where `N` is `NEXTEST_PARTITIONS` and `k` is the job's `PARTITION`.
+Extracting into the checkout places `target/debug/orbit` and the test binaries at the paths they were built for. Before invoking `cargo nextest run`, `Run nextest shard` creates a nested directory inside the checkout under `.orbit/tmp/` whose absolute path is at least the length of a managed full QA sweep's `TMPDIR` (141 bytes measured on a typical worktree; at least 120 bytes) and exports `TMPDIR` to it, leaving `HOME` unchanged. Managed full QA sweeps (`RB-14`) isolate `TMPDIR` inside `<worktree>/.orbit/tmp/orbit-qa-full-*`, so fixtures that bind Unix sockets directly under `std::env::temp_dir()` (`sun_path` limits) or discover the enclosing Git checkout would otherwise pass on the runner's short default `/tmp` and fail only at pre-release sign-off. Nextest then runs `cargo nextest run --profile ci --partition count:k/N` from `target/nextest/binaries-metadata.json` and `cargo-metadata.json`, where `N` is `NEXTEST_PARTITIONS` and `k` is the job's `PARTITION`.
 
 Profile `ci` starts measured long tests first using nextest's per-test priority (requires nextest 0.9.91 or newer). Scheduling changes within a shard without altering test identities, ignored-test rules, count partitions, group caps, or process isolation. The default local profile keeps its ordinary order. See the [timing notes](../design-patterns/test_strategy.md#quality-and-the-400-second-budget) before reading a local replay as hosted budget evidence.
 
@@ -119,7 +119,7 @@ All test jobs are separate literal jobs with no matrix, gated on `Live PR state`
 
 `scripts/ci/test-pr-state-workflows.py` executes each test job's restore and nextest steps, `Test build`'s pack step, and Check's wait with stub tools. It fails unless:
 
-- the test jobs select `count:1/N` through `count:N/N` once each;
+- the test jobs select `count:1/N` through `count:N/N` once each, and every `Run nextest shard` step exports `TMPDIR` to a created directory under `.orbit/tmp/` at least as long as a managed full QA sweep's `TMPDIR`;
 - `Test build`'s last upload precedes the partition-proof wait;
 - each test job needs `Test build`, starts with `Require a successful test build`, and downloads every uploaded part with no archive-poll wait; and
 - Check's wait names `Test build`, every shard, every extra partition job, `CI guardrails`, and `CI QA guardrails`.

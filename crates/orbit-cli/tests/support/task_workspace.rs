@@ -58,12 +58,24 @@ pub(crate) struct TestWorkspace {
 
 impl TestWorkspace {
     pub(crate) fn new(name: &str, template: TaskSeed) -> Self {
+        Self::new_in(name, template, None)
+    }
+
+    pub(crate) fn new_unenclosed(name: &str, template: TaskSeed) -> Self {
+        let parent = orbit_common::test_env::unenclosed_temp_dir();
+        Self::new_in(name, template, Some(parent.as_path()))
+    }
+
+    fn new_in(name: &str, template: TaskSeed, parent: Option<&Path>) -> Self {
         // A fixture command re-executes the calling case only as an entrypoint.
         // Finish its requested batch before any ordinary fixture setup runs.
         if seed_if_requested() {
             std::process::exit(0);
         }
-        let temp = tempdir().expect("task fixture");
+        let temp = match parent {
+            Some(dir) => tempfile::tempdir_in(dir).expect("task fixture"),
+            None => tempdir().expect("task fixture"),
+        };
         let home = temp.path().join("home");
         let work = home.join("work");
         fs::create_dir_all(&home).expect("create fixture home");

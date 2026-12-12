@@ -831,9 +831,16 @@ class NextestShardWorkflowTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.document = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
         self.calls = self.root / "calls"
+        self.tmpdir_records = self.root / "tmpdir-records"
         # Each stub records its argv, one JSON list per line. It names the real
         # interpreter: the python3 stub shadows it on PATH.
-        record = f"#!{sys.executable}\nimport json, os, sys\nopen({str(self.calls)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\nraise SystemExit(int(os.environ.get('SHARD_FIXTURE_EXIT', '0')))\n"
+        record = (
+            f"#!{sys.executable}\nimport json, os, sys\n"
+            f"open({str(self.calls)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "tmpdir = os.environ.get('TMPDIR')\n"
+            f"open({str(self.tmpdir_records)!r}, 'a').write(json.dumps({{'tmpdir': tmpdir, 'exists': bool(tmpdir and os.path.isdir(tmpdir))}}) + '\\n')\n"
+            "raise SystemExit(int(os.environ.get('SHARD_FIXTURE_EXIT', '0')))\n"
+        )
         for path in (self.root / "bin/python3", self.root / "scripts/build/cpu-utilisation.sh"):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(record)
@@ -978,6 +985,7 @@ class NextestShardWorkflowTests(unittest.TestCase):
     def run_step(self, job, name, expected_status=0, *, step_results=None):
         step = next(step for step in job["steps"] if step.get("name") == name)
         self.calls.write_text("")
+        self.tmpdir_records.write_text("")
         env = dict(PATH=f"{self.root / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(self.root),
                    SHARD_FIXTURE_EXIT=str(expected_status),
                    **self.document["env"], **job.get("env", {}))
@@ -1248,6 +1256,7 @@ class NextestShardWorkflowTests(unittest.TestCase):
                 self.assertNotIn("strategy", job, "Orbit's rerun certification needs literal shard jobs")
                 self.assertEqual(job["steps"], shard_jobs["test-1"]["steps"], "every shard runs the same steps")
                 [nextest] = self.run_step(job, "Run nextest shard")
+                self.check_nextest_tmpdir_record()
                 [extract] = self.run_step(job, "Extract nextest archive")
                 self.assertEqual(extract[:2], [pack[0], "extract"])
                 self.assertEqual(extract[2:], [str(self.root / "nextest-archive" / Path(pack[3]).name),
@@ -1431,6 +1440,76 @@ class NextestShardWorkflowTests(unittest.TestCase):
             with self.subTest(shard=shard, mode=mode):
                 self.assertEqual(evaluate(gate["if"], "pull_request", bindings={SCOPE: mode, "env.SHARD": shard}),
                                  runs, "the sandbox gate runs on the full archive and whenever orbit-exec changed")
+
+    # Measured on a typical managed worktree under `.orbit/tmp/orbit-qa-full-*/tmp`.
+    SWEEP_TMPDIR_MIN_LENGTH = 141
+    HOSTED_RUNNER_CHECKOUT = Path("/home/runner/work/orbit/orbit")
+
+    def check_nextest_tmpdir_record(self):
+        [record] = [json.loads(line) for line in self.tmpdir_records.read_text().splitlines()]
+        tmpdir = record["tmpdir"]
+        self.assertTrue(tmpdir, "Run nextest shard must set TMPDIR")
+        self.assertTrue(record["exists"], f"Run nextest shard must create TMPDIR before running nextest: {tmpdir!r}")
+        tmpdir_path = Path(tmpdir)
+        self.assertTrue(tmpdir_path.is_absolute(), f"TMPDIR must be an absolute path: {tmpdir!r}")
+        resolved = tmpdir_path.resolve()
+        checkout = self.root.resolve()
+        scratch_root = (checkout / ".orbit/tmp").resolve()
+        self.assertTrue(
+            resolved.is_relative_to(scratch_root),
+            f"TMPDIR {tmpdir!r} must be inside {scratch_root}",
+        )
+        self.assertGreaterEqual(
+            len(tmpdir),
+            self.SWEEP_TMPDIR_MIN_LENGTH,
+            f"TMPDIR {tmpdir!r} ({len(tmpdir)} bytes) must be at least {self.SWEEP_TMPDIR_MIN_LENGTH} bytes",
+        )
+        hosted_path = str(self.HOSTED_RUNNER_CHECKOUT / resolved.relative_to(checkout))
+        self.assertGreaterEqual(
+            len(hosted_path),
+            self.SWEEP_TMPDIR_MIN_LENGTH,
+            f"hosted runner TMPDIR {hosted_path!r} ({len(hosted_path)} bytes) must be at least "
+            f"{self.SWEEP_TMPDIR_MIN_LENGTH} bytes",
+        )
+
+    def check_nextest_tmpdir(self, job):
+        self.run_step(job, "Run nextest shard")
+        self.check_nextest_tmpdir_record()
+
+    def test_nextest_shard_accepts_nested_tmpdir_and_rejects_missing_variants(self):
+        jobs = self.document["jobs"]
+        for job_id in ("test-1", "test-partition-13"):
+            with self.subTest(job=job_id):
+                self.check_nextest_tmpdir(jobs[job_id])
+
+        def mutate_nextest_run(replacement):
+            variant = copy.deepcopy(jobs["test-1"])
+            step = next(item for item in variant["steps"] if item.get("name") == "Run nextest shard")
+            step["run"] = replacement
+            return variant
+
+        base_run = next(item for item in jobs["test-1"]["steps"] if item.get("name") == "Run nextest shard")["run"]
+        without_tmpdir = "\n".join(
+            line for line in base_run.splitlines()
+            if "TMPDIR" not in line and "nested_" not in line
+        ) + "\n"
+        outside_checkout = 'export TMPDIR="/tmp"\n' + without_tmpdir
+        uncreated_dir = (
+            'export TMPDIR="$PWD/.orbit/tmp/orbit-qa-full-hosted/'
+            'qa-sweep-pad-0000000000000000000/qa-sweep-pad-1111111111111111111/'
+            'qa-sweep-pad-2222/missing/tmp"\n' + without_tmpdir
+        )
+        too_short = 'mkdir -p "$PWD/.orbit/tmp/short"\nexport TMPDIR="$PWD/.orbit/tmp/short"\n' + without_tmpdir
+
+        for name, script in (
+            ("without_tmpdir", without_tmpdir),
+            ("outside_checkout", outside_checkout),
+            ("uncreated_dir", uncreated_dir),
+            ("too_short", too_short),
+        ):
+            with self.subTest(variant=name):
+                with self.assertRaises(AssertionError):
+                    self.check_nextest_tmpdir(mutate_nextest_run(script))
 
 
 @unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")

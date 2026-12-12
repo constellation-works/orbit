@@ -1499,6 +1499,19 @@ jobs:
           CI_TEST_SCOPE: ${{ needs.scope.outputs.mode }}
         run: |
           set -euo pipefail
+          # [ORB-35612 / F2026-12-247] Match RB-14's managed full QA sweep TMPDIR
+          # inside the checkout (141 bytes measured on a typical worktree;
+          # >= 120 bytes) so fixtures that bind Unix sockets under TMPDIR or
+          # discover the enclosing Git checkout fail in hosted PR shards instead
+          # of escaping to pre-release sign-off. Keep HOME isolation unchanged.
+          nested_root="$PWD/.orbit/tmp/orbit-qa-full-hosted"
+          nested_tmpdir="$nested_root/qa-sweep-pad-0000000000000000000/qa-sweep-pad-1111111111111111111/qa-sweep-pad-2222/tmp"
+          while (( ${#nested_tmpdir} < 141 )); do
+            nested_tmpdir="${nested_tmpdir%/tmp}/qa-sweep-pad-3333/tmp"
+          done
+          (umask 077 && mkdir -p "$nested_tmpdir")
+          trap 'rm -rf -- "$nested_root"' EXIT
+          export TMPDIR="$nested_tmpdir"
           # An `affected:` PR runs only its affected and always-run crates'
           # tests; the archive's feature anchors are built, not tested. The
           # partition guard lists the same filter.

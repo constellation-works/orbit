@@ -667,7 +667,8 @@ fn nonregular_read_roots_are_refused_promptly_without_blocking() {
             .expect("the root probe must not block on a non-regular root")
     }
 
-    let dir = tempfile::tempdir().expect("fixture");
+    let dir = tempfile::tempdir_in(orbit_common::test_env::short_socket_temp_dir("socket"))
+        .expect("fixture");
     let home = None;
 
     let fifo = dir.path().join("fifo");

@@ -96,7 +96,8 @@ mod git_spawns {
         )) {
             return;
         }
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp =
+            tempfile::tempdir_in(orbit_common::test_env::unenclosed_temp_dir()).expect("tempdir");
         let main = init_main_repo(temp.path());
         init_orbit_dir(&main.join(".orbit"));
         let worktree = temp.path().join("linked");
@@ -155,7 +156,8 @@ mod git_spawns {
         )) {
             return;
         }
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp =
+            tempfile::tempdir_in(orbit_common::test_env::unenclosed_temp_dir()).expect("tempdir");
         let main = init_main_repo(temp.path());
         let deep = main.join("sub").join("deep");
         std::fs::create_dir_all(&deep).expect("deep dir");
@@ -186,7 +188,8 @@ mod git_spawns {
         )) {
             return;
         }
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp =
+            tempfile::tempdir_in(orbit_common::test_env::unenclosed_temp_dir()).expect("tempdir");
         let main = init_main_repo(temp.path());
         init_orbit_dir(&main.join(".orbit"));
         let sub_src = temp.path().join("sub-src");
@@ -234,7 +237,8 @@ mod git_spawns {
         )) {
             return;
         }
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp =
+            tempfile::tempdir_in(orbit_common::test_env::unenclosed_temp_dir()).expect("tempdir");
         let main = init_main_repo(temp.path());
         init_orbit_dir(&main.join(".orbit"));
         let worktree = temp.path().join("linked");

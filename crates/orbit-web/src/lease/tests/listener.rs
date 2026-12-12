@@ -186,7 +186,8 @@ fn a_granted_lease_carries_the_tokens_principal_and_scope_through_the_intake_soc
         ("ORBIT_AGENT_NAME", Some("orbit-web-test")),
         ("ORBIT_AGENT_MODEL", Some("orbit-web-test")),
     ]);
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp =
+        tempfile::tempdir_in(orbit_common::test_env::short_socket_temp_dir("intake.sock")).unwrap();
     let global_root = tmp.path().join("global");
     let repo_root = tmp.path().join("repo");
     let workspace_root = repo_root.join(".orbit");
@@ -594,7 +595,8 @@ fn listener_notices_and_events_match_orbit_web_and_stay_in_the_tokens_workspaces
         ("ORBIT_AGENT_NAME", Some("orbit-web-test")),
         ("ORBIT_AGENT_MODEL", Some("orbit-web-test")),
     ]);
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp =
+        tempfile::tempdir_in(orbit_common::test_env::short_socket_temp_dir("intake.sock")).unwrap();
     let global_root = tmp.path().join("global");
     let repo_root = tmp.path().join("repo");
     let workspace_root = repo_root.join(".orbit");
