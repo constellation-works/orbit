@@ -230,7 +230,7 @@ fn merge_spends_the_delivery_reserve_that_polling_reads_may_not() {
             fx.script_lines("required-checks-outcomes", &["success"]);
             let now = u64::try_from(Utc::now().timestamp()).unwrap();
             let reset = now + 300;
-            quota_capacity(&fx, reset, RESERVE_AFTER_POLL, 4000);
+            quota_capacity(&fx, reset, RESERVE_AFTER_POLL, RESERVE_AFTER_POLL);
             let store = GithubQuotaStore::new(fx.forge.join("quota-reserve"));
             let result = complete_at(&host, &fx.complete_input(), now, store.clone()).unwrap();
             assert_eq!(result["merge"]["merged"], true, "{result}");
