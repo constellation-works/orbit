@@ -230,11 +230,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     ) -> Result<Option<CommitCheckRuns>, OrbitError> {
         let deadline = (self.max_wait_seconds > 0).then_some(self.deadline_ms);
         match read_commit_check_runs(self.host, &self.workspace, &target.head_sha, deadline) {
-            Ok(runs) => Ok(matches!(
-                target.assess(&runs),
-                PendingChecksVerdict::Pending
-            )
-            .then_some(runs)),
+            Ok(runs) => {
+                Ok(matches!(target.assess(&runs), PendingChecksVerdict::Pending).then_some(runs))
+            }
             Err(error)
                 if transport_failure(&error)
                     || quota_failure(&error).is_some()
