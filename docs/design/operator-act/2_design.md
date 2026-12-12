@@ -650,12 +650,14 @@ stage 1 to reject `cli_options` and run the task tool's full input checks at rai
 other points stand short of the text above:
 
 - **No `request_id` is passed (§3.4).** Every tool that takes one today gives it another
-  meaning: on `orbit.task.add` and `orbit.task.update` it selects the guarded write, which also
-  needs a workspace and an expected revision and refuses a `sha256:v2:` value; elsewhere it
-  names the request being answered. Each act's input reaches its tool exactly as approved. A
-  re-raise that would create the same thing twice is not stopped by the tool. The operator
-  decided this in [ORB-35161] (decision request `dr-3aafe5750def1464`, option 1): pass
-  nothing extra.
+  meaning: on `orbit.task.add` it selects guarded creation, which needs a workspace and a
+  valid request ID plus the creation fields, and on `orbit.task.update` it selects the
+  guarded update, which also needs an expected revision; a guarded creation refuses an
+  `expected_revision` as an unknown field, and either refuses a `sha256:v2:` value;
+  elsewhere `request_id` names the request being answered. Each act's input reaches its
+  tool exactly as approved. A re-raise that would create the same thing twice is not
+  stopped by the tool. The operator decided this in [ORB-35161] (decision request
+  `dr-3aafe5750def1464`, option 1): pass nothing extra.
 - **`needs` is not built (§2).** An act that names it is refused at the raise.
 - **Only the command line and the operator's dashboard approve.** An answer from any other
   surface, or from a dashboard served without `--operator`, is refused `caller_not_allowed`.

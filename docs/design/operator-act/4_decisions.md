@@ -168,10 +168,12 @@ against a pre-approved pattern is read into words and run directly, never given 
 [2_design.md §3.4](./2_design.md#34-what-an-approval-does) said the apply step passes each act's
 digest as `request_id` where the tool takes one, so a repeated call would not be a second
 write. Stage 1 found no registered tool takes `request_id` with that meaning: on
-`orbit.task.add` and `orbit.task.update` it selects the guarded write, which also needs a
-workspace and an expected revision and refuses a `sha256:v2:` value, and elsewhere it names
-the request being answered. Injecting the digest would change the approved call or get it
-refused, so stage 1 passes every act's input unchanged.
+`orbit.task.add` it selects guarded creation, which needs a workspace and a valid request
+ID plus the creation fields, and on `orbit.task.update` it selects the guarded update,
+which also needs an expected revision; a guarded creation refuses an `expected_revision`
+as an unknown field, and either refuses a `sha256:v2:` value, and elsewhere `request_id`
+names the request being answered. Injecting the digest would change the approved call or
+get it refused, so stage 1 passes every act's input unchanged.
 
 ### Decision
 
