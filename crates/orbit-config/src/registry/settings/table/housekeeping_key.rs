@@ -153,6 +153,19 @@ macro_rules! with_housekeeping_keys {
             act::resolve_env_pass(raw, "acts.council_ceiling.env_pass")
         },
     },
+    acts_allow: crate::act_allow::ActAllowList => Vec<crate::act_allow::RawActAllowEntry> {
+        key: "acts.allow", value_type: "array<table>",
+        description: "Command lines the operator approves ahead of time for free_form acts.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: format("ordered tables of line and cwd, with optional branch, by, approval and \
+                         timeout_seconds"),
+        detail: "A line matches when it is plain and its words match the entry's line word by \
+                 word, in exactly the entry's cwd. In a pattern, * matches a run of letters, \
+                 digits, '.', '_', '-' and '/', ? one of them, and a word that is exactly ** any \
+                 one word. An entry with a wildcard in its first word or a shell operator fails \
+                 the load. orbit act check shows what a line would match.",
+        resolve: crate::act_allow::admit_act_allow,
+    },
     resident_default_rights: Vec<orbit_types::workflow::ResidentRight> => Vec<String> {
         key: "resident.default_rights", value_type: "array<string>",
         description: "Rights a keeper-opened resident shift starts with.",

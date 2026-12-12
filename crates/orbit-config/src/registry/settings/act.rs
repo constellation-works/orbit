@@ -36,6 +36,10 @@ pub struct ActsSettings {
     pub council_runs: CouncilRuns,
     /// `[acts.council_ceiling]`.
     pub council_ceiling: CouncilCeiling,
+    /// `[[acts.allow]]`: the command lines the operator approves ahead of
+    /// time (operator acts §5.1). Live while listed, whatever
+    /// `machine_approval` says.
+    pub allow: crate::act_allow::ActAllowList,
 }
 
 impl ActsSettings {
@@ -83,6 +87,7 @@ impl ConfigSnapshot {
                 network: self.acts_council_ceiling_network,
                 env_pass: self.acts_council_ceiling_env_pass.clone(),
             },
+            allow: self.acts_allow.clone(),
         }
     }
 

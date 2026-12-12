@@ -200,6 +200,7 @@ fn authority_making_calls_are_on_the_floor_and_named_in_the_catalogue() {
 fn an_act_on_a_setting_keeps_the_resident_and_credential_keys_on_the_floor() {
     for key in [
         "acts.machine_approval",
+        "acts.allow",
         "consensus.quorum",
         "resident.shift_start",
         "resident.seats",
