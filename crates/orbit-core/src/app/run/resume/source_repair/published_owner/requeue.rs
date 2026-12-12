@@ -302,9 +302,15 @@ pub(crate) fn published_resume(
         return Ok(None);
     };
     // The record digests the task as stored; a caller's copy may carry
-    // admission's resolved crew. Later system crew redraws and a
-    // provider-limit admission write-back leave the preserved identity
-    // intact [ORB-18560].
+    // admission's resolved crew. The shared published-PR reconciliation walk
+    // used for durable `published_resume` eligibility and candidate adoption
+    // checks each entry against the crew/source state it claims to produce.
+    // It accepts source-preserving usage-pressure `crew_redrawn` entries and
+    // typed system `crew_assigned` write-backs from pool, provider hold,
+    // provider limit, allowlist, usage pressure and experiment when the
+    // assignment has no cause, both before fields are known, and its after
+    // crew/source match the current state. Explicit source repair uses its
+    // separate authorization window [ORB-36057].
     if record.schema_version != 1
         || record.failure_handoff
         || !crate::app::run::resume::source_repair::adoption::task_matches_before_crew_redraws(
