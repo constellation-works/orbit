@@ -190,11 +190,14 @@ answered on their task, and showing them here would put the same card in two pla
 | Kind | Questions and grants; Task handling; All | Questions and grants |
 | Text | Free text, sent as `q` | Empty |
 
-- *Questions and grants* is the gates `agent_request`, `plugin_request`,
-  `resident_authority` and `script_grant`: a question with its own options, or a right the
-  operator granted.
+- *Questions and grants* is the default group: `agent_request` (Question),
+  `plugin_request` (Plugin request), `resident_authority` (Resident grant), `script_grant`
+  (Script grant), `act_request` (Act request), `consensus_call` (Consensus call) and
+  `consensus_decision` (Consensus decision). It groups agent questions and requests for a
+  grant, an act, or a consensus call or decision.
 - *Task handling* is `block_triage`, `pilot_admission`, `proposed_approval`,
   `review_approval` and `model_answer_review`: what to do with one held task.
+- *All* includes every gate.
 - On the 2026-11-28 baseline the default showed 30 requests on ws_orbit. Task handling held
   the other 63 answered requests.
 
