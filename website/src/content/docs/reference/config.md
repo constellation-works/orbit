@@ -325,6 +325,7 @@ seeding is in
 | `acts.council_ceiling.write_roots` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Absolute directories a council-approved `free_form` act may write in the script sandbox. |
 | `acts.council_ceiling.network` | string · **Default:** `"none"`<br>Global config only. Network it may reach there: `none`, `https` or `any`. |
 | `acts.council_ceiling.env_pass` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Environment variable names it may be passed there; none may start with `ORBIT_`. |
+| `acts.allow` | array&lt;table&gt; · **Default:** `[]`<br>Global config only. Command lines the operator approves ahead of time, one `[[acts.allow]]` table each: `line` and `cwd` (required, the directory matched exactly), and optional `branch`, `by` (`resident` or `any`), `approval` (`none`, `single`, `quorum` or `all`) and `timeout_seconds`. A line matches an entry when it is plain and its words match the entry's `line` word by word. `orbit act check` shows what a line would match. Raised acts are not yet matched against the list, so each still waits for its approval. |
 | `seeding.routines` | string or array&lt;string&gt; · **Default:** `all`<br>Which shipped default routines this workspace seeds: `"all"`, `"none"` or a list of file stems. |
 | `seeding.auto_tasks` | string or array&lt;string&gt; · **Default:** `all`<br>The same policy for shipped default auto-tasks, by name. |
 | `retention.audit_days` | integer · **Default:** `60`<br>Days `orbit gc audit` keeps audit rows (1–36500). |

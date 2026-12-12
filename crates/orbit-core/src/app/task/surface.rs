@@ -117,6 +117,7 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
             Read::CompletionByComplexity => "completion-by-complexity",
             Read::NextStep { .. } => "next-step-show",
         }),
+        Command::ActCheck { .. } => Operation::command("act", "check"),
     }
 }
 

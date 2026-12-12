@@ -83,6 +83,8 @@
 //! - `experiment_keys` — typed workflow keys admitted for task-local experiments.
 //! - `review_skip_tags` — the `[workflow.review_skip_tags.<tag>]` review-skip mapping.
 //! - `completion_hold` — admission of the `[[completion.hold]]` rules.
+//! - `act_allow` — the `[[acts.allow]]` pre-approved command lines, the word
+//!   reader and the matcher (operator acts §5.1).
 //! - `store` — comment-preserving [`ConfigStore`] edits, the per-file write lock
 //!   and an atomic save that refuses to replace a file changed since the store
 //!   read it.
@@ -93,6 +95,7 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+mod act_allow;
 mod alias;
 mod completion_hold;
 mod consensus_policy;
@@ -128,6 +131,10 @@ use std::path::{Path, PathBuf};
 use crew::{auto_effort as crew_auto_effort, pools as crew_pools, task_type as crew_task_type};
 use document::{io as config_io, parse as config_toml, paths as config_document};
 
+pub use act_allow::{
+    ACTS_ALLOW_KEY, ActAllowCheck, ActAllowEntry, ActAllowList, ActAllowMiss, AllowApproval,
+    AllowBy, NotPlain, read_plain_words,
+};
 pub use alias::{WorkerContainmentMode, deprecated_key_rewrites};
 pub use consensus_policy::{CONSENSUS_KEY, ConsensusQuorum, ConsensusSettings};
 pub use crew_auto_effort::{AUTO_EFFORT_BANDS_KEY, AutoEffortBand, AutoEffortPolicy};

@@ -65,6 +65,8 @@ mod admission {
     }
 }
 
+#[path = "acts_allow.rs"]
+mod acts_allow;
 #[path = "acts_table.rs"]
 mod acts_table;
 #[path = "default_crew/crew_pools.rs"]

@@ -158,6 +158,8 @@ council_runs = "sandbox"     # sandbox | host
 write_roots = []
 network = "none"             # none | https | any
 env_pass = []
+
+# [[acts.allow]] entries: command lines approved ahead of time. None by default.
 ```
 
 | Key | Default | Allowed | What it sets |
@@ -173,8 +175,9 @@ env_pass = []
 | `acts.council_ceiling.write_roots` | `[]` | Absolute paths with no `..` | Directories a council-approved `free_form` act may write in the script sandbox |
 | `acts.council_ceiling.network` | `none` | `none`, `https`, `any` | Network it may reach there |
 | `acts.council_ceiling.env_pass` | `[]` | Environment variable names, none starting `ORBIT_` | Names it may be passed there |
+| `acts.allow` | `[]` | `[[acts.allow]]` tables (see [Pre-approve command lines](#pre-approve-command-lines)) | Command lines approved ahead of time for `free_form` acts |
 
-- `[acts]` is read from the host's global `~/.orbit/config.toml` only. A workspace `config.toml` that sets `[acts]` or `[acts.council_ceiling]` is refused at load, and `orbit config set` requires `--global` (`orbit config set --global acts.host_workspace <workspace>`).
+- `[acts]` is read from the host's global `~/.orbit/config.toml` only. A workspace `config.toml` that sets `[acts]`, `[acts.council_ceiling]` or `[[acts.allow]]` is refused at load, and `orbit config set` requires `--global` (`orbit config set --global acts.host_workspace <workspace>`).
 - An act request targeting a task lives in that task's workspace on the host that owns it, and an act request raised inside an owned workspace lives there.
 - A raise with no task and no owned workspace — such as an unbound MCP session raising a host-level act, a raise from a replica checkout, or a call naming `host` without `workspace` or a target task — lives in `acts.host_workspace`.
 - Without `acts.host_workspace`, a raise that needs it is refused, naming `acts.host_workspace`. Setting it to a missing workspace or a replica checkout this machine does not own is also refused.
@@ -257,6 +260,57 @@ A `free_form` act is one command line the operator approves on its card. Orbit r
 - An act may list more names in its `env`. Each must be in `acts.env_pass`, or the raise is refused naming it. A name removed from `acts.env_pass` after the raise fails the approved act as `script_act_unavailable` and runs nothing.
 - A listed name the Orbit process does not hold is left unset. The values of passed names are redacted from the run's log and record.
 - The act's directory must be inside a checkout registered on this host (`orbit workspace list`) or one of its linked worktrees, after symlinks are resolved.
+
+### Pre-approve command lines
+
+Each `[[acts.allow]]` entry is a `free_form` command line you approve ahead of time, for one directory. Orbit admits the list and `orbit act check` reads it. Raised acts are not yet matched against it, so each still waits for its approval.
+
+```toml
+[[acts.allow]]
+line     = "git tag -a v* * -m **"
+cwd      = "/srv/checkouts/orbit"   # required, matched exactly
+branch   = "agent-main"             # optional: the checkout is on this branch and clean
+by       = "resident"               # resident (default) | any
+approval = "none"                   # none (default) | single | quorum | all
+timeout_seconds = 1800
+```
+
+| Field | Default | Allowed | What it sets |
+|---|---|---|---|
+| `line` | required | A pattern (below) | The line it approves |
+| `cwd` | required | An absolute path with no `.` or `..` | The directory the line runs in, compared with the act's directory exactly |
+| `branch` | unset | A branch name | The branch the checkout must be on, clean |
+| `by` | `resident` | `resident`, `any` | `resident`: a caller holding a resident mandate in the checkout's workspace. `any`: any caller that may raise an act there |
+| `approval` | `none` | `none`, `single`, `quorum`, `all` | `none`: the entry is your standing consent. Otherwise a council reads each use at that threshold |
+| `timeout_seconds` | unset | 1 to 3600 | Seconds a matched line may run |
+
+**A line is read into words, never matched as text.** Spaces separate words, single and double quotes group them, and a backslash escapes the next character. Nothing is expanded. A line is *plain* when, outside quotes, it has none of ``; & | < > ( ) { } $ ` * ? [ ] ~ # !``, it has no `$` or backtick inside double quotes, it carries no control character, and its first word is not a `NAME=value` assignment. Only a plain line can match, so `git tag v1 && rm -rf x` never does. A quoted `&&` reaches the program as an argument.
+
+**A pattern** is written as a line and read into words the same way. It matches a line with the same number of words, word by word:
+
+| In a pattern word | Matches |
+|---|---|
+| `*` | Any run of letters, digits, `.`, `_`, `-` and `/` |
+| `?` | One such character |
+| A word that is exactly `**` | One word of any content, for a message |
+| Anything else | Itself |
+
+A word matched by `*` or `?` cannot begin with `-` and cannot contain `..`, so an option, a `src:dst` refspec, a `NAME=value` and a path that climbs out never match a wildcard. A quoted `*` or `?` is itself. Spell out what a wildcard cannot match.
+
+| Entry `line` | Matches | Does not match |
+|---|---|---|
+| `make install` | That line | `make install PREFIX=/x`, `make install -f other.mk` |
+| `git tag -a v* * -m **` | An annotated tag on one commit, with a message | `git tag -d v0.53.0`, `git tag -f …` |
+| `git push origin refs/tags/v*` | Pushing one tag | `--force`, `refs/tags/v1:refs/heads/main`, a branch |
+
+The load fails, naming the entry as `acts.allow[<n>]` (1-based), when an entry has a wildcard in its first word, a shell operator or other non-plain text in its `line`, no `cwd` or a relative one, a value outside a field's vocabulary, or an unknown field.
+
+`orbit act check` prints the entry a line would match in a directory and the words it would run, or why it matches none: the line is not plain, no entry names the directory, or each entry there and where the words differ. It reads the global config and changes nothing. A relative `--cwd` is read from the current directory, and symlinks are resolved as a raise resolves them.
+
+```bash
+orbit act check 'git tag -a v1 abc123 -m "msg"' --cwd /srv/checkouts/orbit
+orbit act check 'git tag -d v0.53.0' --cwd /srv/checkouts/orbit --json
+```
 
 ## Retry CI infrastructure failures and auto-archive sweep tasks
 

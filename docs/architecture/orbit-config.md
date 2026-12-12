@@ -32,6 +32,7 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 
 ## Ownership by module
 
+- `act_allow`: The `[[acts.allow]]` pre-approved command lines (operator acts §5.1): the shell-quoting word reader, the plain-line test, the word-by-word pattern matcher and entry admission for the `acts.allow` registry row; imports `orbit-common` and `orbit-types` only.
 - `alias`: Read-time translation aliases for deprecated configuration spellings; imports `document`, `crew`, `operation`, and `orbit-common`.
 - `completion_hold`: Parsing and validation for `[[completion.hold]]` rules; imports `orbit-common` and `orbit-types` only.
 - `consensus_policy`: Admission of `[consensus]`, the resident consensus lists and their selectors; imports `document` and `orbit-common`.

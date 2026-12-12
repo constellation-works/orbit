@@ -9,6 +9,19 @@ impl Commands {
     /// that keeps new CLI commands from silently inheriting policy defaults.
     pub fn operation(&self, env: &Env) -> CommandOperation {
         match self {
+            // A host read: the check reads the global `[[acts.allow]]` and
+            // needs no workspace.
+            Commands::Act(command) => CommandOperation::new(
+                RuntimeNeed::HostReadOnly,
+                Some(admin_meta(
+                    "act",
+                    Some(command.command.name()),
+                    Some("config"),
+                    None,
+                )),
+                None,
+                core_dispatch!(Act),
+            ),
             Commands::Consensus(command) => {
                 use crate::command::consensus_policy::ConsensusSubcommand;
                 let (runtime_need, target_type, target) = match &command.command {

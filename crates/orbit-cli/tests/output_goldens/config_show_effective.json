@@ -7,6 +7,13 @@
     "workspace_exists": true
   },
   "provenance": {
+    "acts.allow": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "acts.council": {
       "scope": "built-in",
       "state": "default",

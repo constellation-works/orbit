@@ -249,6 +249,10 @@ const ROOT_SERVICES: &[GroupedRow] = &[
 ];
 
 const ROOT_ADVANCED: &[GroupedRow] = &[
+    (
+        "act",
+        "Check command lines against the pre-approved act entries",
+    ),
     ("consensus", "Inspect resident consensus and name a leader"),
     (
         "decision",
