@@ -641,6 +641,7 @@
         "host/forge/tests/pr_forge_rerun.rs::rerun_still_refuses_without_failed_or_running_workflows_on_head",
         "host/forge/tests/pr_forge_rerun.rs::rerun_waits_for_running_workflow_before_requesting_failed_jobs",
         "host/plugin/broker/tests/client.rs::a_different_server_uid_is_refused",
+        "host/plugin/broker/tests/client.rs::a_full_listener_queue_expires_the_connect_deadline",
         "host/plugin/broker/tests/client.rs::a_response_still_arriving_at_the_deadline_is_refused",
         "host/plugin/broker/tests/peer.rs::a_process_that_does_not_descend_from_the_anchor_is_refused",
         "host/plugin/broker/tests/peer.rs::an_anchor_whose_pid_was_reused_is_refused",
