@@ -201,6 +201,11 @@ impl Base {
             .with_defaults(defaults);
     }
 
+    /// Replace the child-environment policy. The process environment is unchanged.
+    pub(crate) fn install_execution_env_policy(&mut self, policy: ExecutionEnvPolicy) {
+        self.policy.execution_env_policy = policy;
+    }
+
     pub(crate) fn set_actor(&mut self, actor: ActorIdentity) {
         self.settings.actor = actor;
     }

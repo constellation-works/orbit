@@ -151,15 +151,22 @@ Verify the actual launcher, not just an SSH login shell: run
 `orbit config get execution.env.pass`, `orbit config get crews.sol.env`
 (substitute the intended crew) and `orbit doctor --check env-pass --json`.
 Doctor's `env-pass` row counts a `pass` name supplied by a non-empty `clock.env`
-value as held, so its `ok` for that name covers timer-started runs, not a manual
-drain from this shell.
+value as held, so its `ok` for that name covers timer-started runs, dashboard
+jobs, and MCP-triggered owner jobs, not a manual drain from this shell.
 
-Dashboard runs inherit the web service; clock runs can read admitted names and
-crew sources from owner-only `~/.orbit/clock.env`, which doesn't supply the web
-service. A service started with `bash -lc` reads login exports at startup; a
-running process doesn't receive later profile edits. Inspect its effective unit
-and start time, then restart the affected service when authorized before
-starting a new drain.
+Dashboard jobs and MCP-triggered owner jobs read the web service or MCP server
+process, then fill admitted names and crew sources that process lacks from
+owner-only `~/.orbit/clock.env`. A non-empty value already in the process wins.
+A drain started from a shell does not read the file.
+
+The doctor's web-service process check still looks at that process alone, so
+it can warn about a crew source the job will still read from the file. A
+service started with `bash -lc` reads login exports at startup; a running
+process does not receive later profile edits.
+
+The file is read when the workspace runtime opens. A later edit applies after
+a configuration change or a restart of the service or MCP server. Inspect the
+unit and its start time, then restart that service when authorized.
 
 Check credential presence by name only in the live launcher or worker; never
 print environment values. Codex's `login status` describes the stored login and

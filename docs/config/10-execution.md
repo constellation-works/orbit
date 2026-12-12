@@ -133,9 +133,9 @@ The variables are `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` for `claude`
 
 ## Find out why a name is reported unset
 
-A `pass` name the launching process lacks reaches no agent. The one exception is a timer-started run that reads it from `~/.orbit/clock.env`. The provider may use another login instead, so this warning alone does not force API-key authentication or refuse the start.
+A `pass` name the launching process lacks reaches no agent, unless the host that starts the run reads it from `~/.orbit/clock.env`. The clock tick, the web service (dashboard jobs), and `orbit mcp serve` on the owner all read that file. A drain, ship, or job started from a shell does not: it uses only that shell. The provider may use another login instead, so this warning alone does not force API-key authentication or refuse the start.
 
-Start drains from a login shell, or export the variable in the service's environment. These warnings are warnings only: the start proceeds and no value is printed.
+Start a shell drain from a login shell. Dashboard and MCP owner jobs take a non-empty value from the web service or MCP server process when it has one, and otherwise from `~/.orbit/clock.env`. These warnings are warnings only: the start proceeds and no value is printed.
 
 ### Where the warning shows
 
@@ -145,7 +145,7 @@ A drain or ship start reports each unset or empty name you added in its `warning
 - MCP `orbit.workflow` action `auto` start, and action `ship`.
 - The dashboard.
 
-`orbit run job` warns once on stderr. These starts judge only the launching environment, so a name `~/.orbit/clock.env` supplies still warns there.
+`orbit run job` warns once on stderr. A shell start judges only that shell, so a name only `~/.orbit/clock.env` supplies still warns there. An MCP start on the owner and a dashboard start judge the MCP server or web service process plus `~/.orbit/clock.env`. A name either one supplies does not warn and is not recorded as unset. No value is printed or written on the run.
 
 All of them record the names on the run: `Unset env:` in `orbit run show`, `run.env_pass_unset` in JSON, and the dashboard run detail. Built-in defaults are not reported, because `CODEX_HOME` and macOS's `__CF_USER_TEXT_ENCODING` can legitimately be absent.
 
@@ -243,7 +243,7 @@ The tick's own process environment is never changed.
 - A dry run loads nothing.
 - Unit files never contain a secret.
 - `clock.env` must be a regular file owned by the user running the tick, with mode `600`. A symlink, another owner, or group or world read access is refused as a load error that names the fix, such as `chmod 600 ~/.orbit/clock.env`. The tick still runs, but loads nothing from the file.
-- The web service does not read `clock.env`.
+- The web service and `orbit mcp serve` read `clock.env` when they open a workspace runtime for owner jobs, using that workspace's admitted names. A non-empty value already in that process wins. The file is read at that open. A later edit applies when the runtime is opened again, after a configuration change or a restart of the service or MCP server. A shell-started command does not read the file. An observation or inspection open does not read it either.
 - `orbit clock tick --json` reports loaded names as `clock_env_loaded`, never values.
 - Sandboxed agents can't read `clock.env` itself. See [SECURITY.md](../../SECURITY.md#sandbox-model-and-known-limits).
 

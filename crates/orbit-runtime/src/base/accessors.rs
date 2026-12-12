@@ -46,6 +46,11 @@ impl RuntimeKernel {
     pub fn apply_child_env_defaults(&mut self, defaults: &[(String, String)]) {
         self.base_mut().apply_child_env_defaults(defaults);
     }
+
+    /// Install a child-environment policy. The process environment is unchanged.
+    pub fn install_execution_env_policy(&mut self, policy: orbit_config::ExecutionEnvPolicy) {
+        self.base_mut().install_execution_env_policy(policy);
+    }
 }
 
 impl Base {

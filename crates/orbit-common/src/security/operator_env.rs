@@ -1,12 +1,14 @@
 //! Operator credentials for processes no login shell starts [ORB-15154].
 //!
-//! `orbit clock tick` runs straight from launchd or a systemd user timer, so
-//! it holds none of the variables a login shell exports (a dedicated worker
-//! token, say) and every run it starts would lack them whatever
-//! `execution.env.pass` says. The operator keeps those values in one
-//! owner-only file beside the global `config.toml`; the tick admits from it
-//! only the names the effective `execution.env.pass` lists. The unit file
-//! never contains a secret.
+//! The clock tick, the web service, and `orbit mcp serve` can hold none of
+//! the variables a login shell exports (a dedicated worker token, say). Every
+//! run they start would then lack those variables whatever `execution.env.pass`
+//! says. The operator keeps the values in one owner-only file beside the
+//! global `config.toml`. Each caller admits from it only the names that
+//! workspace's effective `execution.env.pass` lists and the sources its crews'
+//! `env` entries read. Callers pass the values as child-environment data and
+//! report only names. The unit file never contains a secret. A shell-started
+//! command does not read the file.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};

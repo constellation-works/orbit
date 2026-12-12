@@ -480,7 +480,7 @@ impl ServerMcpHost {
             .unwrap_or_default();
         self.workspace_runtimes
             .resolve(&self.global_root, selected, host_plugins, || {
-                let core = RegisteredRuntimeFactory::open_registered_checkout_core_for(
+                let core = RegisteredRuntimeFactory::open_mcp_serve_checkout_core_for(
                     &self.global_root,
                     &selected.workspace,
                     &selected.checkout,
