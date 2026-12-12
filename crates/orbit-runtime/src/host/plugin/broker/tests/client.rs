@@ -89,6 +89,13 @@ fn a_response_still_arriving_at_the_deadline_is_refused() {
 fn a_full_listener_queue_expires_the_connect_deadline() {
     use std::os::fd::AsRawFd;
     use std::os::unix::net::UnixStream;
+    use std::sync::mpsc;
+    // Independent escape for the fixture itself (STD-03 §R22): the call under
+    // test must return on its own connect deadline, so this bounds how long
+    // the fixture waits. A blocking-connect regression trips this deadline and
+    // fails fast instead of hanging a plain `cargo test` past nextest's
+    // ten-minute ceiling.
+    const FIXTURE_DEADLINE: Duration = Duration::from_secs(10);
     let dir = tempfile::Builder::new()
         .prefix("orbit-")
         .tempdir_in("/tmp")
@@ -103,19 +110,50 @@ fn a_full_listener_queue_expires_the_connect_deadline() {
             .as_millis(),
     )
     .unwrap();
-    let started = Instant::now();
-    let result = forward_call_with_status(
-        &socket,
-        "github.pr.delivery",
-        json!({"number":"1", "deadline_ms":deadline_ms}),
-        Path::new("/"),
-        None,
-        "cli",
-    );
-    let elapsed = started.elapsed();
-    let Err(ForwardCallError::CallerAudit(error)) = result else {
-        panic!("connect deadline must be caller audited");
+    let (done_tx, done_rx) = mpsc::channel();
+    let call_socket = socket.clone();
+    let worker = thread::spawn(move || {
+        let started = Instant::now();
+        let result = forward_call_with_status(
+            &call_socket,
+            "github.pr.delivery",
+            json!({"number":"1", "deadline_ms":deadline_ms}),
+            Path::new("/"),
+            None,
+            "cli",
+        );
+        let elapsed = started.elapsed();
+        let (kind, detail) = match &result {
+            Err(ForwardCallError::CallerAudit(error)) => ("caller-audit", error.to_string()),
+            Err(ForwardCallError::BrokerAudit(error)) => ("broker-audit", error.to_string()),
+            Ok(value) => ("ok", value.to_string()),
+        };
+        let _ = done_tx.send((kind, detail, elapsed));
+    });
+    let (kind, detail, elapsed) = match done_rx.recv_timeout(FIXTURE_DEADLINE) {
+        Ok(outcome) => {
+            worker.join().expect("broker call worker finished");
+            outcome
+        }
+        Err(wait) => {
+            // The call outlived its own deadline budget by orders of magnitude,
+            // so the connect path is blocking. Closing the listener wakes the
+            // pending connect with a refusal, then the test fails with a
+            // diagnostic instead of hanging.
+            drop(listener);
+            let late = done_rx.recv_timeout(Duration::from_secs(2)).ok();
+            drop(_queued);
+            panic!(
+                "full-queue fixture exceeded its {FIXTURE_DEADLINE:?} escape deadline \
+                (wait: {wait:?}); the connect path is blocking; listener closed and \
+                queue holder dropped for cleanup; late worker outcome: {late:?}"
+            );
+        }
     };
-    assert!(error.to_string().contains("deadline elapsed"), "{error}");
+    assert_eq!(
+        kind, "caller-audit",
+        "connect deadline must be caller audited: {detail}"
+    );
+    assert!(detail.contains("deadline elapsed"), "{detail}");
     assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
 }
