@@ -154,7 +154,7 @@ turned green would not merge. A resident's conflict repair refuses a task with a
 | Option | Offered when | Recommended when |
 |---|---|---|
 | Repair it in place | The code is `required_checks_failed` or `pull_request_conflicting`, the pull request has a repair left of its three, and the delivery run is the owner's own (held or succeeded), not a claimed follower's | Whenever it is offered |
-| Discard the candidate and run the task again | Always | `publication_identity_changed`; a conflict or failed checks with no repair left |
+| Discard the candidate and run the task again | Always | `publication_identity_changed`; a conflict or failed checks on an owner-local delivery with no repair left |
 | Finish it by hand | Always | `review_not_settled`, `merge_refused`, `ambiguous_delivery_pull_requests`; a conflict or failed checks on a claimed follower's delivery |
 | Leave it | Always | Never |
 
@@ -234,8 +234,11 @@ supersedes the request as before.
 
 - The `landing_follow_up` entry, its codes and its once-per-code-and-head rule.
 - The `review_delivery_stalled` item. A stop is listed there whether or not it has asked.
-- Every repair route and its admission. No right, budget or tag rule changes, and a resident
-  holds exactly what it held.
+- The repair act uses the existing `resume_delivery` route and its guards. It is offered for a
+  conflict or failed checks with a repair left on the owner's own delivery run (held or succeeded),
+  not a claimed follower's. If that run succeeded, the operator's answer is bounded consent to
+  rework the publication as described in §7. The repair budget and tag rules do not change, and a
+  resident holds exactly what it held.
 - [ORB-34198] and [ORB-34199], which repair what Orbit records about its own recovery push. When
   they land, the head of an incident like #13627 is one the pass accepts, and the stop it raises
   is `required_checks_failed`, not `publication_identity_changed`.
