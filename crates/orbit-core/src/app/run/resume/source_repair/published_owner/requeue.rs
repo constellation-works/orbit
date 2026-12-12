@@ -302,8 +302,9 @@ pub(crate) fn published_resume(
         return Ok(None);
     };
     // The record digests the task as stored; a caller's copy may carry
-    // admission's resolved crew. Admission's later system crew redraws
-    // leave the preserved identity intact [ORB-18560].
+    // admission's resolved crew. Later system crew redraws and a
+    // provider-limit admission write-back leave the preserved identity
+    // intact [ORB-18560].
     if record.schema_version != 1
         || record.failure_handoff
         || !crate::app::run::resume::source_repair::adoption::task_matches_before_crew_redraws(

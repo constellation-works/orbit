@@ -5,7 +5,8 @@ use orbit_core::app::task::TaskUpdateParams;
 use orbit_store::contract::{TaskDocumentUpdateParams, TaskHistoryUpdateParams};
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::task::{
-    CrewAssignmentState, RecordedCrewAssignment, TaskComplexity, TaskDecision, TaskEnvelopeV2,
+    CREW_ASSIGNED_EVENT, CrewAssignmentCause, CrewAssignmentField, CrewAssignmentState, CrewSource,
+    RecordedCrewAssignment, RedrawReason, TaskComplexity, TaskDecision, TaskEnvelopeV2,
     TaskHistoryEntry,
 };
 
@@ -13,6 +14,11 @@ use super::published_owner::{checkpoint, next, publication, requeue, save_run};
 use super::*;
 
 const REFUSAL: &str = "published source is live, discarded, changed, or lacks an applied requeue";
+
+/// The crew a provider-limit admission write-back leaves. It is not a
+/// configured fixture crew: the document store writes it, the same way the
+/// production write-back does.
+const REPLACEMENT: &str = "terra";
 
 /// How a fixture redraw records its `crew_redrawn` entry.
 #[derive(Clone, Copy)]
@@ -218,6 +224,205 @@ pub(super) fn crew_redraws_keep_every_other_adoption_refusal() {
                 f.source.pid = Some(std::process::id());
                 save_run(&f, &f.source);
             }
+            _ => unreachable!(),
+        }
+        let (_, setup, resumed) = resume(&f);
+        let error = resumed.expect_err(case);
+        assert!(error.contains(REFUSAL), "{case}: {error}");
+        assert_eq!(
+            git(
+                &PathBuf::from(setup["workspace_path"].as_str().unwrap()),
+                &["status", "--porcelain"]
+            ),
+            "",
+            "{case}: refusal occurs before replacement implementation"
+        );
+    }
+}
+
+/// Record the durable shape `write_task_crew` writes when a static draw
+/// replaces an exhausted pool crew: system `crew_assigned`, after source
+/// `redraw:provider_limit`, no assignment cause, known before fields.
+fn write_provider_limit_crew(f: &Fixture) {
+    assign_system_crew(
+        f,
+        CrewSource::Redraw(RedrawReason::ProviderLimit),
+        None,
+        true,
+    );
+}
+
+/// Record a system `crew_assigned` to [`REPLACEMENT`]. `known_before` false
+/// leaves the before crew unrecorded, which the publication walk refuses.
+fn assign_system_crew(
+    f: &Fixture,
+    after_source: CrewSource,
+    cause: Option<CrewAssignmentCause>,
+    known_before: bool,
+) {
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    let from = task.crew.clone().expect("an assigned crew");
+    let mut recorded = RecordedCrewAssignment::new(
+        CrewAssignmentState::new(Some(from.clone()), task.crew_source.clone()),
+        CrewAssignmentState::new(Some(REPLACEMENT.into()), Some(after_source.clone())),
+    );
+    if let Some(cause) = cause {
+        recorded = recorded.with_cause(cause);
+    }
+    if !known_before {
+        recorded.unknown.push(CrewAssignmentField::BeforeCrew);
+    }
+    let note =
+        format!("crew changed from `{from}` to `{REPLACEMENT}` at admission ({after_source})");
+    let stores = f.runtime.stores();
+    stores
+        .task_documents()
+        .update_task_document(
+            &f.task,
+            TaskDocumentUpdateParams {
+                actor: "system".into(),
+                crew: Some(Some(REPLACEMENT.into())),
+                crew_source: Some(Some(after_source)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    stores
+        .task_history()
+        .update_task_history(
+            &f.task,
+            TaskHistoryUpdateParams {
+                actor: "system".into(),
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", CREW_ASSIGNED_EVENT)
+                        .with_note(Some(note))
+                        .with_decision(Some(TaskDecision::CrewAssignment(recorded))),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+/// A successor whose own provider-limit admission wrote another crew still
+/// adopts the preserved branch and pull request, then continues that branch.
+pub(super) fn provider_limit_write_back_keeps_the_preserved_publication_adoptable() {
+    let mut f = Fixture::new();
+    publication(&mut f);
+    requeue(&mut f);
+    let preserved = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    write_provider_limit_crew(&f);
+    let written = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    assert_eq!(written.crew.as_deref(), Some(REPLACEMENT));
+    assert_eq!(
+        written.crew_source,
+        Some(CrewSource::Redraw(RedrawReason::ProviderLimit))
+    );
+    assert_ne!(written.crew_source, preserved.crew_source);
+
+    let (run, setup, resumed) = resume(&f);
+    let resumed = resumed.unwrap_or_else(|error| panic!("adoption after write-back: {error}"));
+    assert_eq!(resumed["outcome"], "resumed_carried");
+    assert_eq!(resumed["implement"], false);
+    assert_eq!(resumed["source_run_id"], f.source.run_id);
+    assert_eq!(resumed["reused_branch"], f.branch);
+    assert_eq!(resumed["prior_pull_request"], "17");
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task)
+            .unwrap()
+            .crew
+            .as_deref(),
+        Some(REPLACEMENT),
+        "reconciliation is in memory; the admitted crew stays on the task"
+    );
+
+    checkpoint(&f, &run.run_id, 6, "resume_candidate", resumed);
+    let checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
+    let commit = f.action(
+        "git_commit",
+        json!({
+            "job_run_id": run.run_id,
+            "scope": "all",
+            "workspace_path": checkout,
+            "base_sha": setup["base_sha"],
+            "base_ref": setup["base_ref"]
+        }),
+    );
+    assert_eq!(commit["committed"], true);
+    let pushed = f.action(
+        "git_push",
+        json!({
+            "job_run_id": run.run_id,
+            "workspace_path": checkout,
+            "branch": f.branch,
+            "base": "main",
+            "base_ref": setup["base_ref"]
+        }),
+    );
+    assert_eq!(pushed["remote_sha_before"], f.head);
+}
+
+/// A provider-limit write-back does not mask another crew assignment or a
+/// meaning change. Each still refuses adoption with the existing refusal.
+pub(super) fn provider_limit_write_back_refuses_unrelated_crew_and_meaning_changes() {
+    for case in [
+        "title",
+        "operator_crew",
+        "run_crew",
+        "caused_reassignment",
+        "unknown_before",
+    ] {
+        let mut f = Fixture::new();
+        publication(&mut f);
+        requeue(&mut f);
+        match case {
+            "title" => {
+                write_provider_limit_crew(&f);
+                task::update_task_as_human(
+                    &f.runtime,
+                    &f.task,
+                    TaskUpdateParams {
+                        title: Some("Published repair, renamed".into()),
+                        ..Default::default()
+                    },
+                    "human".into(),
+                )
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            }
+            "operator_crew" => {
+                write_provider_limit_crew(&f);
+                task::update_task_as_human(
+                    &f.runtime,
+                    &f.task,
+                    TaskUpdateParams {
+                        crew: Some(Some("fixture".into())),
+                        ..Default::default()
+                    },
+                    "human".into(),
+                )
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            }
+            "run_crew" => {
+                assign_system_crew(&f, CrewSource::Redraw(RedrawReason::RunCrew), None, true)
+            }
+            "caused_reassignment" => {
+                let complexity = task::get_task(f.runtime.stored(), &f.task)
+                    .unwrap()
+                    .complexity
+                    .expect("an assessed complexity");
+                assign_system_crew(
+                    &f,
+                    CrewSource::Pool(complexity),
+                    Some(CrewAssignmentCause::ProviderLimitReassignment),
+                    true,
+                );
+            }
+            "unknown_before" => assign_system_crew(
+                &f,
+                CrewSource::Redraw(RedrawReason::ProviderLimit),
+                None,
+                false,
+            ),
             _ => unreachable!(),
         }
         let (_, setup, resumed) = resume(&f);
