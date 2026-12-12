@@ -3,10 +3,10 @@
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
-    ACT_COUNCIL_ACTOR, ActCouncilState, DECISION_ANSWERED_EVENT, DecisionAct, DecisionActApply,
-    DecisionActState, DecisionAction, DecisionApplyRecord, DecisionApplyState, DecisionGate,
-    DecisionRequest, DecisionResolution, MachineApproval, PilotAdmissionOperatorRecord,
-    PilotAdmissionVerdict, TaskHistoryEntry, TaskStatus,
+    ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, ActAllowCitation, ActCouncilState, DECISION_ANSWERED_EVENT,
+    DecisionAct, DecisionActApply, DecisionActState, DecisionAction, DecisionApplyRecord,
+    DecisionApplyState, DecisionGate, DecisionRequest, DecisionResolution, MachineApproval,
+    PilotAdmissionOperatorRecord, PilotAdmissionVerdict, TaskHistoryEntry, TaskStatus,
 };
 
 use super::act::{ActCalled, admit_act_answer, complete_when_every_act_applied, run_act_apply};
@@ -25,6 +25,7 @@ use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::TriageTarget;
 use crate::app::task::decision::act::operator_session;
+use crate::app::task::decision::allow_settle::ActAllows;
 use crate::app::task::decision::council::{ActCouncils, council_call_session};
 use crate::app::task::decision::handoff_landing::admit_handoff_landing;
 use crate::app::task::decision::listing::find_decision_request;
@@ -33,6 +34,14 @@ use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::{TaskDispatchPort, TaskRecords, TaskResidentPort, TaskReviewPort};
 use crate::app::task::{get_decision_request, get_task_decision_requests};
 use crate::app::tool_call::ToolInvocationPort;
+
+/// Who an answer is recorded as: the writer label, the surface or source
+/// it arrived through, and the pre-approved line it settles, if any.
+struct AnswerAuthor {
+    label: String,
+    provenance: Option<String>,
+    allowed: Option<ActAllowCitation>,
+}
 
 impl ActCouncils<'_> {
     /// Answer the act request `request_id` with `answer_id` as the council of
@@ -62,8 +71,11 @@ impl ActCouncils<'_> {
                 request_id,
                 answer_id,
                 None,
-                ACT_COUNCIL_ACTOR.to_string(),
-                Some(format!("council {run_id}")),
+                AnswerAuthor {
+                    label: ACT_COUNCIL_ACTOR.to_string(),
+                    provenance: Some(format!("council {run_id}")),
+                    allowed: None,
+                },
                 (
                     |request| self.approval_admitted(request, answer_id, run_id),
                     || {},
@@ -117,6 +129,44 @@ impl ActCouncils<'_> {
             ));
         }
         Ok(())
+    }
+}
+
+impl ActAllows<'_> {
+    /// Answer the act request `request_id` with `answer_id` as a pre-approved
+    /// line: the writer is `act:allow`, an automation actor, the provenance
+    /// names the entry, and the resolution records `allowed`, the entry and the
+    /// words its run executes. `admit` judges the request again on the fresh
+    /// read under the holder's write lock; a refusal applies nothing and leaves
+    /// the request open for its approval.
+    pub(in crate::app::task::decision) fn answer(
+        &self,
+        request_id: &str,
+        answer_id: &str,
+        allowed: ActAllowCitation,
+        admit: impl Fn(&DecisionRequest) -> Result<(), OrbitError>,
+    ) -> Result<DecisionRequest, OrbitError> {
+        let rt = self.0;
+        rt.ensure_coordination_task_write_permitted()?;
+        let mut write = task::current_task_write_provenance().unwrap_or_default();
+        write.actor = Some(Box::new(crate::runtime::record_actor::actor_for_label(
+            ACT_ALLOW_ACTOR,
+        )));
+        let provenance = Some(allowed.entry.clone());
+        task::with_task_write_provenance(write, || {
+            answer_decision_request_admitted(
+                rt,
+                request_id,
+                answer_id,
+                None,
+                AnswerAuthor {
+                    label: ACT_ALLOW_ACTOR.to_string(),
+                    provenance,
+                    allowed: Some(allowed),
+                },
+                (admit, || {}),
+            )
+        })
     }
 }
 
@@ -217,8 +267,11 @@ pub(crate) fn answer_decision_request_as_human_with_commit_hook(
             request_id,
             answer_id,
             note,
-            actor_label,
-            provenance,
+            AnswerAuthor {
+                label: actor_label,
+                provenance,
+                allowed: None,
+            },
             (|_| Ok(()), after_commit),
         )
     })
@@ -241,8 +294,11 @@ pub(crate) fn answer_final_recovery_triage_as_resident(
         request_id,
         answer_id,
         note,
-        actor_label.to_string(),
-        Some(format!("resident {action_key}")),
+        AnswerAuthor {
+            label: actor_label.to_string(),
+            provenance: Some(format!("resident {action_key}")),
+            allowed: None,
+        },
         (
             |request| {
                 if let Some(reason) = resident_triage_refusal(request) {
@@ -276,18 +332,22 @@ pub(crate) fn answer_final_recovery_triage_as_resident(
 /// the request is known answerable with `answer_id` and before anything
 /// applies; the caller has already refused any writer label its entry
 /// does not accept.
-pub(super) fn answer_decision_request_admitted(
+fn answer_decision_request_admitted(
     rt: &OrbitRuntime,
     request_id: &str,
     answer_id: &str,
     note: Option<String>,
-    actor_label: String,
-    provenance: Option<String>,
+    author: AnswerAuthor,
     hooks: (
         impl Fn(&DecisionRequest) -> Result<(), OrbitError>,
         impl FnOnce(),
     ),
 ) -> Result<DecisionRequest, OrbitError> {
+    let AnswerAuthor {
+        label: actor_label,
+        provenance,
+        allowed,
+    } = author;
     let (admit, after_commit) = hooks;
     let not_found = || {
         OrbitError::decision_refused(
@@ -359,6 +419,7 @@ pub(super) fn answer_decision_request_admitted(
             model: None,
             confirmation: None,
             apply,
+            allowed: allowed.clone(),
         };
         let entry = TaskHistoryEntry::new(now, actor_label.clone(), DECISION_ANSWERED_EVENT)
             .with_note(serde_json::to_string(&resolution).ok())
@@ -750,11 +811,11 @@ fn apply_decision_answer(
                 };
                 (update, DecisionAnswerEffects::default())
             };
-            if actor_label == ACT_COUNCIL_ACTOR {
-                ActCouncils(rt).write_holder(task_id, update)?;
-            } else {
-                task::update_task_as_human(rt, task_id, update, actor_label.to_string())?;
-            }
+            match actor_label {
+                ACT_COUNCIL_ACTOR => ActCouncils(rt).write_holder(task_id, update)?,
+                ACT_ALLOW_ACTOR => ActAllows(rt).write_holder(task_id, update)?,
+                _ => task::update_task_as_human(rt, task_id, update, actor_label.to_string())?,
+            };
             Ok(effects)
         }
         DecisionGate::ProposedApproval | DecisionGate::ReviewApproval => {

@@ -3,7 +3,7 @@ title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
 updated_date: 2026-12-12
-last_validated: 2026-12-11
+last_validated: 2026-12-12
 status: Accepted
 feature: operator-act
 doc_role: design
@@ -22,7 +22,7 @@ who may raise one and the build order. It builds on decision requests
 ([human-decision-channel](../human-decision-channel/2_design.md)) and leaves every existing gate
 as it is.
 
-**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), stage 2 is built ([ORB-34927] no-task raise and `acts.host_workspace` routing; [ORB-34928] `act_open` attention items, one-line act-raise refusals and embedded skill updates), stage 3's `script` acts are built ([ORB-34929]), stage 4's `free_form` acts are built in core, on the command line and on the dashboard ([ORB-34930], [ORB-34931]), stage 7's approval table and floor ([ORB-34937]) and its council ([ORB-34938]) are built, stage 6's "why stuck" buttons are built ([ORB-34939]), and stage 8's Doctor page buttons are built ([ORB-34940]); §9 says what stands and where the build stops short of this text. Code and documents were read at
+**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), stage 2 is built ([ORB-34927] no-task raise and `acts.host_workspace` routing; [ORB-34928] `act_open` attention items, one-line act-raise refusals and embedded skill updates), stage 3's `script` acts are built ([ORB-34929]), stage 4's `free_form` acts are built in core, on the command line and on the dashboard ([ORB-34930], [ORB-34931]), stage 5's pre-approved lines are built: the list, its matcher and `orbit act check` ([ORB-34932]), and the settled raise and its run with no shell ([ORB-34933]), stage 7's approval table and floor ([ORB-34937]) and its council ([ORB-34938]) are built, stage 6's "why stuck" buttons are built ([ORB-34939]), and stage 8's Doctor page buttons are built ([ORB-34940]); §9 says what stands and where the build stops short of this text. Code and documents were read at
 `eb80845ccf` (agent-main, 2026-12-10). Counts come from text searches over non-test Rust and the
 dashboard's JavaScript and are upper bounds within about a tenth. Figures marked as an estimate
 are not measured. §11 lists what was not checked.
@@ -462,8 +462,9 @@ what ran in his absence in one list.
 
 `make install` builds and writes `~/.orbit/bin/orbit` and does nothing else (`Makefile`,
 `install`). It does not apply migrations or repoint the scheduler unit; `orbit update` does
-both for a published release (`crates/orbit-cli/src/command/update.rs`). Whether the running
-host needs a restart to use the new binary was not checked. The entry trusts whatever the
+both for a published release (`crates/orbit-cli/src/command/update.rs`). A long-running host
+process keeps the binary it started with, so it needs a restart to use the new one (§11). The
+line also needs `cargo` on the `PATH` of the process that handled the raise. The entry trusts whatever the
 Makefile on that branch says at that commit.
 
 **Release preparation.** `RELEASING.md` gives the person two steps, confirming the breaking
@@ -638,7 +639,7 @@ tagged `operator-act`.
 | 2 | **Raise without a task.** The auto-filed holder, `host` and `acts.host_workspace`, an `act_open` attention item, and the skill and refusal text that name the raise. Built ([ORB-34927], [ORB-34928]) | An interactive session raises one and the operator presses |
 | 3 | **A `script` act, the operator's press.** The act job and its step over the script step's executor, the card with the grant's state, "Grant and run". Built ([ORB-34929]) | A granted script runs with new input on one press, with no new confinement to build |
 | 4 | **A `free_form` act, the operator's press.** The unsaved script, the `host` capability on a one-run grant, `acts.env_pass`, the card. The human-task copy panel goes. Built: core and command line ([ORB-34930]), the dashboard card and the panel's removal ([ORB-34931]) | A command that was pasted is pressed |
-| 5 | **Pre-approved lines.** `[[acts.allow]]`, the word reader and matcher, the run with no shell, `orbit act check`, the settled record. Filed ([ORB-34932], [ORB-34933]) | A resident installs a build and tags a release with no press |
+| 5 | **Pre-approved lines.** `[[acts.allow]]`, the word reader and matcher, the run with no shell, `orbit act check`, the settled record. Built ([ORB-34932], [ORB-34933]) | A resident installs a build and tags a release with no press |
 | 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one. Data and the "why stuck" buttons built ([ORB-34935], [ORB-34939]); the Attention page is built on the dashboard ([ORB-34941]) | `orbit attention` stops being a list of things to type |
 | 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report. Table and floor built ([ORB-34937]); council built ([ORB-34938]) | Shadow first: what the council would have approved beside what the operator did |
 | 8 | **Landing stops and doctor remediations** gain acts. Built ([ORB-34936], [ORB-34940]) | Two more surfaces stop handing over commands |
@@ -733,6 +734,38 @@ These points stand short of the text above:
   whole, and today every approval is the operator's own press. Stages 5 and 7 must not let an
   entry or a council approve such a line.
 - **A timeout kills the line's process group.** A child that starts its own session outlives it.
+
+Stage 5 run ([ORB-34933]): a raise whose request is an act request settles in the same call
+when the recommended option is the only option with acts and carries one `free_form` act, and
+its line matches a live entry. With every lock released, core reads the host's list: the first
+entry the line's words match in the line's exact directory must have `approval = "none"`, the
+checkout must be on the entry's `branch` with nothing uncommitted when it names one, and the
+caller must be the one `by` names. The answer is written by `act:allow`, an automation actor
+beside `act:council`, under the holder's write lock with the request read again; its
+provenance is the entry's name and the resolution's `allowed` record names the entry, its
+pattern, the line, the words and the timeout (the entry's, else the act's). Then the act's run
+starts as a pressed line's does. Its step reads the entry and the checkout again before it
+spawns, and runs nothing (`script_act_unavailable`) when the entry no longer releases the line
+or now names other words. It runs the words as a program and its arguments through the same
+supervisor, environment and record as a pressed line; the record's `argv` is the words and it
+names no interpreter. A failed or unknown row is a task-level `act_failed` attention item,
+severity high, while the holder is open. These points stand short of the text above:
+
+- **`by = "resident"` is the brokered cycle's call.** A resident cycle's call reaches the raise
+  through its broker with a ledger key the cycle guard wrote only after it authenticated the run
+  and found a live cycle grant on the mandate. The call qualifies when that mandate is in the
+  workspace the raise writes to (the call is not cross-workspace) and the line's directory is
+  in that workspace's own checkout or one of its linked worktrees, compared by path, so a
+  checkout nested inside it is its own. A session that holds a mandate but calls outside its
+  cycle's broker waits for the press.
+- **An entry that asks for a council waits for the operator.** Until the council reads
+  pre-approved lines, an entry with `single`, `quorum` or `all` is the operator's press.
+- **No line naming `ORBIT_` settles,** even one an entry spells out word for word. It closes the
+  stage 4 finding: no entry approves `env ORBIT_OPERATOR=1 orbit …`.
+- **One act, one option.** A request with two options carrying acts, or an option with more
+  than one act, waits for the press.
+- **A clean checkout counts untracked files.** `git status --porcelain` must print nothing.
+  Ignored files do not count.
 
 Stage 7 table ([ORB-34937]): the global `[acts]` section gains `machine_approval` (`off` by
 default), `orbit`, `script` and `free_form` (`single`, `single` and `all`), `council`,
@@ -956,10 +989,6 @@ operator sets `machine_approval` to `on`.
 
 **Not checked.**
 
-- Whether a resident's caller envelope names its mandate and workspace in a form `by =
-  "resident"` can test. §5.1 assumes it does, as the rights checks do.
-- Whether the host process's `PATH` finds `cargo` and `git` credentials for the worked cases
-  of §5.2, and whether a running host needs a restart after `make install`.
 - The two waits of 18 and 19 hours are taken from the brief, not re-measured.
 - Which tools refuse an automation writer. Rule 2 of §5 rests on those guards existing where
   they should.
@@ -992,6 +1021,29 @@ operator sets `machine_approval` to `on`.
   running `orbit decision answer` on an act request was refused and the request stayed open.
   The same line prefixed `ORBIT_OPERATOR=1` was accepted (§9, stage 4).
 
+**Checked at stage 5** ([ORB-34933]).
+
+- A resident's caller envelope can be tested. A cycle's brokered call carries the ledger key
+  `resident:<mandate>:<cycle>:<n>`, set only after the broker authenticated the run and the
+  cycle guard found a live grant; its ticket names the mandate and whether the call is
+  cross-workspace. A test raises through a cycle's broker and settles; the same line from an
+  agent outside a cycle waits.
+- `PATH` and credentials depend on the process that handled the raise: a matched line gets that
+  process's `PATH`. On the owner host checked, the clock tick's unit puts `~/.cargo/bin` on
+  `PATH`, the `orbit mcp serve` unit does not, so `make install` raised through it fails with
+  `cargo` not found, and `orbit web serve` takes the login shell's `PATH`. `git` credentials
+  come from a helper named by absolute path in `~/.gitconfig`, which reads its own config under
+  `HOME`; a token in the environment reaches the line only when `acts.env_pass` lists it and the
+  act names it. Whether a push succeeds with that helper was not checked: it was not logged in
+  where this was checked.
+- A running host needs a restart after `make install`. `install` writes a new file in place of
+  `~/.orbit/bin/orbit`, so a long-running `orbit mcp serve` or `orbit web serve` keeps the
+  binary it started with; a clock tick and every new command use the new one.
+- An entry that begins with `orbit` runs that command with no operator authority. The line has
+  no shell, a cleared environment with every `ORBIT_*` name removed, no stdin and its own
+  session, so it resolves as a local caller with no capability, as stage 4 checked. A line that
+  names `ORBIT_` never settles, so no entry can set the override.
+
 ## Task References
 
 - [ORB-34865] — asked for this design.
@@ -1010,8 +1062,8 @@ operator sets `machine_approval` to `on`.
 - [ORB-34929] — built stage 3 script acts.
 - [ORB-34930] — built stage 4 `free_form` acts in core and on the command line.
 - [ORB-34931] — built stage 4 on the dashboard: the `free_form` card, the apply rows with the exit code and a run link, and the removal of the human-task copy panel.
-- [ORB-34932] — filed stage 5 allowlist entries and matching.
-- [ORB-34933] — filed stage 5 pre-approved execution.
+- [ORB-34932] — built stage 5 allowlist entries, matching and `orbit act check`.
+- [ORB-34933] — built stage 5 pre-approved execution: the settled raise, the run with no shell and `act_failed`.
 - [ORB-34935] — built stage 6 tool and input data.
 - [ORB-34936] — built stage 8 landing-stop acts.
 - [ORB-34937] — built stage 7 approval table and floor.

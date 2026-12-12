@@ -445,6 +445,7 @@ fn seed_pending_acts(fx: &Fixture, request: &DecisionRequest, writer_pid: u32) {
             writer_pid: Some(writer_pid),
             rows: answer.acts.iter().map(DecisionActRow::pending).collect(),
         }),
+        allowed: None,
     };
     let entry = TaskHistoryEntry::new(
         resolution.answered_at,

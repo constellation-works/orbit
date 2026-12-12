@@ -6,7 +6,7 @@ use orbit_types::task::{CrewSource, Task, TaskHistoryEntry, TaskStatus};
 
 use crate::OrbitRuntime;
 use crate::app::task::CreationCrewAssignment;
-use crate::app::task::decision::ActCouncils;
+use crate::app::task::decision::{ActAllows, ActCouncils};
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRow, TaskUpdateParams};
 
 /// Which lifecycle rules a status change on this write must satisfy
@@ -110,12 +110,39 @@ impl ActCouncils<'_> {
             rt,
             id,
             params,
-            TaskUpdateContext {
-                actor_override: Some(orbit_types::task::ACT_COUNCIL_ACTOR.to_string()),
-                status_authority: StatusAuthority::Internal,
-                ..Default::default()
-            },
+            machine_act_holder_context(orbit_types::task::ACT_COUNCIL_ACTOR),
         )
+    }
+}
+
+impl ActAllows<'_> {
+    /// The holder write of a pre-approved line's settlement: the answer
+    /// comment, and the completion once its run applied. The writer is
+    /// `act:allow`, an automation actor; only the line's own answer entry
+    /// calls this, after admitting the line against the host's list.
+    pub(crate) fn write_holder(
+        &self,
+        id: &str,
+        params: TaskUpdateParams,
+    ) -> Result<Task, OrbitError> {
+        let rt = self.0;
+        rt.ensure_coordination_task_write_permitted()?;
+        super::locked::update_task_with_context(
+            rt,
+            id,
+            params,
+            machine_act_holder_context(orbit_types::task::ACT_ALLOW_ACTOR),
+        )
+    }
+}
+
+/// How a machine approver of an act request writes its holder: as `actor`,
+/// an automation actor, with an internal status move.
+fn machine_act_holder_context(actor: &'static str) -> TaskUpdateContext {
+    TaskUpdateContext {
+        actor_override: Some(actor.to_string()),
+        status_authority: StatusAuthority::Internal,
+        ..Default::default()
     }
 }
 

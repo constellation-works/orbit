@@ -108,7 +108,8 @@ pub struct ScriptStepLine {
     /// The act's digest: what the approval, and so this one run, is bound
     /// to.
     pub digest: String,
-    /// The line, handed whole to `/bin/sh -c`.
+    /// The line, handed whole to `/bin/sh -c` unless [`Self::allowed`] is
+    /// set.
     pub command: String,
     /// The directory it runs in.
     pub cwd: String,
@@ -119,6 +120,9 @@ pub struct ScriptStepLine {
     pub at_head: Option<String>,
     /// Who approved it: the grantor of the one-run grant.
     pub grantor: String,
+    /// Set when a pre-approved `[[acts.allow]]` entry settled the act
+    /// (operator acts §5.1): its words run directly, with no shell.
+    pub allowed: Option<orbit_types::task::ActAllowCitation>,
 }
 
 /// Why the host would not hand the step an act. Nothing ran.

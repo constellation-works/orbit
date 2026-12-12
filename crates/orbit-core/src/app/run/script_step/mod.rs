@@ -20,7 +20,8 @@ pub use grant_request::ScriptGrantOverview;
 pub(crate) use grant_request::{apply_script_grant_answer, raise_script_grant_request};
 pub use grant_request::{grant_script_from_dashboard, script_grant_overview};
 pub(crate) use line::{
-    check_free_form_act, free_form_act_card, prepare_free_form_act, run_script_line,
+    check_free_form_act, free_form_act_card, free_form_cwd_in_own_checkout, prepare_free_form_act,
+    run_script_line,
 };
 #[cfg(test)]
 pub(super) use output::keep_declared_outputs;

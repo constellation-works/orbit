@@ -166,6 +166,7 @@ impl ConsensusReader<'_> {
                     confirmation: None,
                     apply: None,
                     act_apply: None,
+                    allowed: None,
                 };
                 entries.push(
                     TaskHistoryEntry::new(now, CONSENSUS_PEER_ACTOR, DECISION_ANSWERED_EVENT)

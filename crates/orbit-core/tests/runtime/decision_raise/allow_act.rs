@@ -1,0 +1,330 @@
+//! Pre-approved lines: a `free_form` act whose line matches a live
+//! `[[acts.allow]]` entry settles in the call that raised it, as `act:allow`,
+//! and its run executes the matched words with no shell. Any other line,
+//! directory, caller or entry waits for its approval and runs nothing.
+
+use orbit_core::app::task;
+use orbit_types::task::{
+    ACT_ALLOW_ACTOR, DecisionActState, DecisionGate, DecisionRequest, DecisionRequestState,
+    TaskStatus,
+};
+use orbit_types::tool::{McpCapability, ToolSessionContext};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+use super::Fixture;
+use super::script_act::{install_worker, only_row, settled, status};
+
+/// The fixture checkout's `src` directory on its physical path: the
+/// directory every entry here names.
+fn src(fx: &Fixture) -> PathBuf {
+    fx.repo.canonicalize().unwrap().join("src")
+}
+
+/// Write the host's global `[[acts.allow]]` list: one table per entry.
+fn allow(fx: &Fixture, entries: &[&str]) {
+    let tables: Vec<String> = entries
+        .iter()
+        .map(|entry| format!("[[acts.allow]]\n{entry}\n"))
+        .collect();
+    std::fs::write(fx.global.join("config.toml"), tables.join("\n")).unwrap();
+}
+
+/// An entry for `line` in [`src`], usable by `by`.
+fn entry(fx: &Fixture, line: &str, by: &str) -> String {
+    format!(
+        "line = {line:?}\ncwd = {:?}\nby = {by:?}",
+        src(fx).display().to_string()
+    )
+}
+
+/// Raise `command` in `cwd` on a new holder, as an agent over the tool
+/// entry: no resident cycle makes the call.
+fn raise_line(fx: &Fixture, title: &str, command: &str, cwd: &Path) -> (String, Value) {
+    let holder = fx.task(title, "dk");
+    let raised = fx
+        .raise(
+            "codex",
+            json!({
+                "task_id": holder,
+                "question": format!("{title}?"),
+                "options": [{
+                    "label": title,
+                    "consequence": "The line runs once.",
+                    "acts": [{"kind": "free_form", "command": command, "cwd": cwd,
+                        "reason": "Fixture work."}],
+                }],
+            }),
+        )
+        .unwrap();
+    (holder, raised)
+}
+
+fn request(fx: &Fixture, holder: &str) -> DecisionRequest {
+    task::get_task_decision_requests(&fx.runtime, holder)
+        .unwrap()
+        .remove(0)
+}
+
+/// The request waits for its approval: open, unanswered, nothing started.
+fn assert_waits(fx: &Fixture, holder: &str, raised: &Value) {
+    assert_eq!(raised["state"], "open", "{raised}");
+    assert!(raised["resolution"].is_null(), "{raised}");
+    let stored = request(fx, holder);
+    assert_eq!(stored.state, DecisionRequestState::Open, "{stored:?}");
+    assert!(stored.resolution.is_none(), "{stored:?}");
+}
+
+/// The one `script_execution` entry of `run_id`.
+fn execution(
+    fx: &Fixture,
+    run_id: &str,
+) -> orbit_types::workflow::activity_job::ScriptExecutionRecord {
+    let view = fx.runtime.collect_run_audit_view(run_id).unwrap();
+    let [execution] = view.script_executions.as_slice() else {
+        panic!("one script execution: {:?}", view.script_executions);
+    };
+    execution.record.clone()
+}
+
+fn attention(fx: &Fixture, kind: &str) -> Value {
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        &fx.runtime,
+        "orbit.attention",
+        json!({"kind": kind}),
+        None,
+        None,
+        orbit_core::adapter::command::ToolEntryPoint::Mcp,
+        session,
+    )
+    .map(|outcome| outcome.value)
+    .unwrap_or_else(|error| panic!("attention call failed: {error}"))
+}
+
+fn a_matching_line_settles_at_its_raise_and_runs_its_words_once_with_no_shell() {
+    let fx = Fixture::new();
+    install_worker(&fx);
+    let cwd = src(&fx);
+    allow(
+        &fx,
+        &[
+            &entry(&fx, "mkdir ran-*", "any"),
+            &entry(&fx, "echo **", "any"),
+        ],
+    );
+
+    let (holder, raised) = raise_line(&fx, "Make the directory", "mkdir ran-one", &cwd);
+    assert_eq!(raised["state"], "answered", "{raised}");
+    let resolution = &raised["resolution"];
+    assert_eq!(resolution["answered_by"], ACT_ALLOW_ACTOR, "{raised}");
+    assert_eq!(resolution["provenance"], "acts.allow[1]", "{raised}");
+    assert_eq!(
+        resolution["allowed"],
+        json!({
+            "entry": "acts.allow[1]",
+            "pattern": "mkdir ran-*",
+            "line": "mkdir ran-one",
+            "words": ["mkdir", "ran-one"],
+            "timeout_seconds": 120,
+        }),
+        "{raised}"
+    );
+    let run_id = resolution["act_apply"]["rows"][0]["run_id"]
+        .as_str()
+        .expect("the settlement started the act's run")
+        .to_string();
+    let after = settled(&fx, &holder, &run_id);
+    let row = only_row(&after);
+    assert_eq!(row.state, DecisionActState::Applied, "{row:?}");
+    assert!(cwd.join("ran-one").is_dir());
+    assert_eq!(status(&fx, &holder), TaskStatus::Done);
+
+    // The run is the act's run, with no shell: the words are the argv.
+    let record = execution(&fx, &run_id);
+    assert_eq!(record.argv, ["mkdir", "ran-one"], "{record:?}");
+    assert!(record.interpreter_paths.is_empty(), "{record:?}");
+    assert_eq!(record.grantor.as_deref(), Some(ACT_ALLOW_ACTOR));
+    assert_eq!(record.cwd.as_deref(), Some(cwd.as_path()));
+    assert!(record.head.is_some(), "{record:?}");
+
+    // A quoted `&&` reaches the program as an argument and starts nothing.
+    let pwned = cwd.join("pwned");
+    let quoted = format!("echo \"x && mkdir {}\"", pwned.display());
+    let (holder, raised) = raise_line(&fx, "Echo the words", &quoted, &cwd);
+    assert_eq!(raised["state"], "answered", "{raised}");
+    let run_id = raised["resolution"]["act_apply"]["rows"][0]["run_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let row = only_row(&settled(&fx, &holder, &run_id));
+    assert_eq!(row.state, DecisionActState::Applied, "{row:?}");
+    assert!(!pwned.exists(), "no shell read the quoted words");
+    let record = execution(&fx, &run_id);
+    assert_eq!(
+        record.argv,
+        [
+            "echo".to_string(),
+            format!("x && mkdir {}", pwned.display())
+        ]
+    );
+
+    // Both list with the other settled decisions, as answered by `act:allow`.
+    let listed: Vec<DecisionRequest> =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ActRequest), None, true)
+            .unwrap();
+    let settled_by_allow = listed
+        .iter()
+        .filter(|request| {
+            request.state == DecisionRequestState::Answered
+                && request
+                    .resolution
+                    .as_ref()
+                    .is_some_and(|resolution| resolution.answered_by == ACT_ALLOW_ACTOR)
+        })
+        .count();
+    assert_eq!(settled_by_allow, 2, "{listed:?}");
+}
+
+fn a_line_that_does_not_match_waits_and_runs_nothing() {
+    let fx = Fixture::new();
+    install_worker(&fx);
+    let cwd = src(&fx);
+    allow(&fx, &[&entry(&fx, "mkdir *", "any")]);
+
+    // `&&` appended: not plain, so it never matches.
+    let (holder, raised) = raise_line(&fx, "Chain", "mkdir one && mkdir two", &cwd);
+    assert_waits(&fx, &holder, &raised);
+    // An option in place of the wildcard word.
+    let (holder, raised) = raise_line(&fx, "Option", "mkdir -p", &cwd);
+    assert_waits(&fx, &holder, &raised);
+    // The same line in another directory.
+    let (holder, raised) = raise_line(
+        &fx,
+        "Elsewhere",
+        "mkdir three",
+        &fx.repo.canonicalize().unwrap(),
+    );
+    assert_waits(&fx, &holder, &raised);
+    // A line naming an Orbit variable, even one an entry spells out.
+    allow(
+        &fx,
+        &[&entry(&fx, "env ORBIT_OPERATOR=1 mkdir four", "any")],
+    );
+    let (holder, raised) = raise_line(&fx, "Override", "env ORBIT_OPERATOR=1 mkdir four", &cwd);
+    assert_waits(&fx, &holder, &raised);
+
+    for name in ["one", "two", "-p", "three", "four"] {
+        assert!(!cwd.join(name).exists(), "{name} ran");
+    }
+    assert!(!fx.repo.join("three").exists());
+}
+
+fn only_the_caller_and_approval_the_entry_names_settle() {
+    let fx = Fixture::new();
+    install_worker(&fx);
+    let cwd = src(&fx);
+
+    // `by = "resident"`: an agent's raise outside a resident cycle waits.
+    allow(&fx, &[&entry(&fx, "mkdir *", "resident")]);
+    let (holder, raised) = raise_line(&fx, "Resident only", "mkdir by-resident", &cwd);
+    assert_waits(&fx, &holder, &raised);
+
+    // An entry that asks for a council reading waits for the operator's press.
+    allow(
+        &fx,
+        &[&format!(
+            "{}\napproval = \"single\"",
+            entry(&fx, "mkdir *", "any")
+        )],
+    );
+    let (holder, raised) = raise_line(&fx, "Council", "mkdir by-council", &cwd);
+    assert_waits(&fx, &holder, &raised);
+
+    // `branch`: the checkout must be on it and clean.
+    allow(
+        &fx,
+        &[&format!(
+            "{}\nbranch = \"release\"",
+            entry(&fx, "mkdir *", "any")
+        )],
+    );
+    let (holder, raised) = raise_line(&fx, "Other branch", "mkdir on-release", &cwd);
+    assert_waits(&fx, &holder, &raised);
+    allow(
+        &fx,
+        &[&format!(
+            "{}\nbranch = \"main\"",
+            entry(&fx, "mkdir *", "any")
+        )],
+    );
+    std::fs::write(cwd.join("dirty.txt"), "uncommitted\n").unwrap();
+    let (holder, raised) = raise_line(&fx, "Dirty", "mkdir on-dirty", &cwd);
+    assert_waits(&fx, &holder, &raised);
+    std::fs::remove_file(cwd.join("dirty.txt")).unwrap();
+    let (holder, raised) = raise_line(&fx, "Clean", "mkdir on-main", &cwd);
+    assert_eq!(raised["state"], "answered", "{raised}");
+    let run_id = raised["resolution"]["act_apply"]["rows"][0]["run_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let row = only_row(&settled(&fx, &holder, &run_id));
+    assert_eq!(row.state, DecisionActState::Applied, "{row:?}");
+
+    for name in ["by-resident", "by-council", "on-release", "on-dirty"] {
+        assert!(!cwd.join(name).exists(), "{name} ran");
+    }
+    assert!(cwd.join("on-main").is_dir());
+}
+
+fn a_failed_run_of_a_settled_line_is_an_attention_item() {
+    let fx = Fixture::new();
+    install_worker(&fx);
+    let cwd = src(&fx);
+    allow(&fx, &[&entry(&fx, "false", "any")]);
+
+    let (holder, raised) = raise_line(&fx, "Fail", "false", &cwd);
+    assert_eq!(raised["state"], "answered", "{raised}");
+    let run_id = raised["resolution"]["act_apply"]["rows"][0]["run_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let row = only_row(&settled(&fx, &holder, &run_id));
+    assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
+    assert_ne!(status(&fx, &holder), TaskStatus::Done);
+
+    let response = attention(&fx, "act_failed");
+    let items = response["items"].as_array().unwrap();
+    let [item] = items.as_slice() else {
+        panic!("one act_failed item: {response}");
+    };
+    let request_id = raised["id"].as_str().unwrap();
+    assert_eq!(item["kind"], "act_failed", "{item}");
+    assert_eq!(item["refs"]["decision_id"], request_id, "{item}");
+    assert_eq!(item["detail"]["entry"], "acts.allow[1]", "{item}");
+    assert_eq!(item["detail"]["words"], json!(["false"]), "{item}");
+    assert_eq!(item["detail"]["state"], "failed", "{item}");
+    assert_eq!(item["detail"]["run_id"], run_id.as_str(), "{item}");
+    assert_eq!(item["severity"], "high", "{item}");
+    assert!(
+        item["next"]["command"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("decision show {request_id}")),
+        "{item}"
+    );
+    // An open act request is not a failure, and a settled one is not open.
+    let open = attention(&fx, "act_open");
+    assert!(open["items"].as_array().unwrap().is_empty(), "{open}");
+}
+
+crate::scenario_table!(
+    mutable_scenarios,
+    a_matching_line_settles_at_its_raise_and_runs_its_words_once_with_no_shell,
+    a_line_that_does_not_match_waits_and_runs_nothing,
+    only_the_caller_and_approval_the_entry_names_settle,
+    a_failed_run_of_a_settled_line_is_an_attention_item,
+);

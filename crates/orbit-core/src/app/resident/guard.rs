@@ -155,6 +155,14 @@ impl ResidentActionTicket {
         &self.row.key
     }
 
+    /// The mandate task, when the call writes to the workspace its ledger
+    /// is in; a cross-workspace call writes elsewhere.
+    pub(crate) fn home_mandate(&self) -> Option<&str> {
+        self.ledger_runtime
+            .is_none()
+            .then_some(self.task_id.as_str())
+    }
+
     /// The mandate and cycle a call's key names, without that call's ordinal.
     /// Every same-cycle call shares it, so a retry sends the same mutation
     /// reason and replays its recorded receipt.

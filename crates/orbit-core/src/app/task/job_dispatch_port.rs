@@ -135,6 +135,11 @@ pub(crate) trait TaskDispatchPort {
     /// act is refused.
     fn check_free_form_act(&self, cwd: &str, env: &[String]) -> Result<String, String>;
 
+    /// Whether the physical directory `cwd` sits in this runtime's own
+    /// checkout or one of its linked worktrees, and in no other registered
+    /// checkout nested inside it; or why that could not be read.
+    fn free_form_cwd_in_own_checkout(&self, cwd: &str) -> Result<bool, String>;
+
     /// The card an open request shows for a `free_form` act: the line
     /// whole, then the host, the user, the directory with its workspace,
     /// branch and head read now, the `env` names, the timeout and what it

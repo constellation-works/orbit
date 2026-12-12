@@ -170,6 +170,10 @@ pub(crate) trait TaskResidentTicket {
     /// ordinal. Every same-cycle call shares it.
     fn cycle_scope(&self) -> String;
 
+    /// The mandate task the cycle runs under, when it lives in the
+    /// workspace the call writes to; `None` for a cross-workspace call.
+    fn home_mandate(&self) -> Option<&str>;
+
     /// Check the resident's approval authority on the locked `task` an
     /// update to `status` and `tags` will write. Return the audit text for a
     /// held approval, whose cited pilot assessment `assess_held` reads.

@@ -90,6 +90,7 @@ fn record_operator_answer(fx: &Fixture, task_id: &str, request_id: &str, answer:
         confirmation: None,
         apply: None,
         act_apply: None,
+        allowed: None,
     };
     fx.append_history(
         task_id,

@@ -25,6 +25,7 @@
 
 mod act;
 mod allow_check;
+mod allow_settle;
 mod answering;
 mod approval;
 mod candidate_disposition;
@@ -42,6 +43,7 @@ pub(crate) use act::{
     call_card, checked_write_call, free_form_act_digest, operator_session, script_act_digest,
 };
 pub(crate) use allow_check::check_allowed_line;
+pub(crate) use allow_settle::{ActAllows, ActRaiser, live_allowed_line};
 pub use answering::answer_decision_request_as_human;
 pub(crate) use answering::option_returns_blocked_task_to_backlog;
 pub(crate) use answering::resident_triage_refusal;

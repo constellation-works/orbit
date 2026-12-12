@@ -216,3 +216,10 @@ Severity is high (`authority` tier). `next` links to `orbit.decision` action
 `show` (`orbit --workspace '<ws>' decision show <id>`) so the operator inspects
 Orbit's card before answering, with allowed answers in `also`. The item clears
 as soon as the request is answered, superseded or expired.
+
+`act_failed` reports an act request a pre-approved `[[acts.allow]]` line
+settled with no press (answered by `act:allow`) whose run failed, timed out or
+ended with no outcome. It carries `refs.decision_id`, `detail.entry`,
+`detail.words`, `detail.state` (`failed` or `unknown`) and, when the run
+started, `detail.run_id` and `detail.code`. Severity is high. `next` is
+`orbit decision show <id>`. The item stays while its holder task is open.

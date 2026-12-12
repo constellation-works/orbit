@@ -36,7 +36,8 @@
 //!   whether this host can apply it and [`BUILD_FETCH_PHASE_SUPPORTED`]
 //!   whether it runs a network `fetch` phase at all
 //! - [`run_host_line`] — one operator-approved command line through
-//!   `/bin/sh -c` under no profile, with the script run's supervision
+//!   `/bin/sh -c`, or a pre-approved line's words with no shell, under no
+//!   profile, with the script run's supervision
 //! - [`ValidationEnvironment`] — the login-shell-resolved environment
 //!   owner-side repository tooling (required validation, `local_shell`) runs in
 //! - [`browser_kit`] — the host's headless browser kit: its layout, state
@@ -71,7 +72,7 @@ mod validation_env;
 
 pub use build_sandbox::{
     BUILD_FETCH_PHASE_SUPPORTED, BuildLog, BuildPhaseEnd, BuildPhaseNetwork, BuildPhaseRequest,
-    BuildSandboxProbe, BuildSandboxSpec, HostLineEnd, HostLineRequest, HostLineRun,
+    BuildSandboxProbe, BuildSandboxSpec, HostLine, HostLineEnd, HostLineRequest, HostLineRun,
     PLUGIN_BUILD_DIR_CAP_BYTES, PLUGIN_BUILD_FETCH_PORT, PLUGIN_BUILD_LOG_CAP_BYTES,
     SCRIPT_HTTPS_PORT, SCRIPT_LOG_CAP_BYTES, SCRIPT_MACOS_PROFILE_GAPS, SCRIPT_OPEN_FILES_LIMIT,
     SCRIPT_SANDBOX_MOUNT, SCRIPT_SCRATCH_DIRS, SCRIPT_STDOUT_CAP_BYTES, SCRIPT_TERMINATION_GRACE,

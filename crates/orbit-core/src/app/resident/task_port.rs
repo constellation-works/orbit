@@ -130,6 +130,10 @@ impl TaskResidentTicket for ResidentActionTicket {
         ResidentActionTicket::cycle_scope(self)
     }
 
+    fn home_mandate(&self) -> Option<&str> {
+        ResidentActionTicket::home_mandate(self)
+    }
+
     fn task_update_audit(
         &self,
         task: &Task,

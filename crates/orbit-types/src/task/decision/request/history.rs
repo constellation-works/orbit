@@ -508,6 +508,7 @@ pub fn decision_requests_from_history(
                         confirmation: None,
                         apply: None,
                         act_apply: None,
+                        allowed: None,
                     });
                 }
                 None => request.state = DecisionRequestState::Expired,

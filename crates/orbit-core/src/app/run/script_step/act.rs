@@ -26,7 +26,8 @@ use orbit_common::security::redaction::redact_sensitive_env_text;
 use orbit_engine::activity_job::{ScriptSnapshot, render_script_args};
 use orbit_engine::{ScriptActEnd, ScriptActLoaded, ScriptActRefusal, ScriptStepLine};
 use orbit_types::task::{
-    DecisionAct, DecisionActRow, DecisionActState, DecisionRequest, ScriptAct,
+    ACT_ALLOW_ACTOR, ActAllowCitation, DecisionAct, DecisionActRow, DecisionActState,
+    DecisionRequest, FreeFormAct, ScriptAct,
 };
 use orbit_types::workflow::JobRunTrigger;
 use orbit_types::workflow::activity_job::{
@@ -169,6 +170,8 @@ struct ApprovedScriptAct {
     act: DecisionAct,
     /// Who approved it.
     approver: String,
+    /// The entry and words, when a pre-approved line settled the request.
+    allowed: Option<ActAllowCitation>,
     /// The act's row as the request records it.
     state: Option<DecisionActState>,
 }
@@ -364,6 +367,35 @@ pub(crate) fn prepare_script_act(
     Ok(ScriptActStart::of(request_id, &act.digest, via))
 }
 
+/// The pre-approved entry's record of a line `act:allow` settled, checked
+/// against the line: its words are the line's own, read again here, so a
+/// record that names other words runs nothing. Any other approver's line
+/// has no record and runs through the shell.
+fn allowed_line(
+    request_id: &str,
+    act: &FreeFormAct,
+    approver: &str,
+    allowed: Option<ActAllowCitation>,
+) -> Result<Option<ActAllowCitation>, String> {
+    if approver != ACT_ALLOW_ACTOR {
+        return Ok(None);
+    }
+    let allowed = allowed.ok_or_else(|| {
+        format!(
+            "decision request `{request_id}` was settled by `{ACT_ALLOW_ACTOR}` with no entry recorded"
+        )
+    })?;
+    let words = orbit_config::read_plain_words(&act.command).map_err(|_| {
+        format!("the line of decision request `{request_id}` is not plain, so no entry can run it")
+    })?;
+    if words != allowed.words || allowed.line != act.command {
+        return Err(format!(
+            "the words recorded for decision request `{request_id}` are not its line's"
+        ));
+    }
+    Ok(Some(allowed))
+}
+
 /// The approved `script` or `free_form` act of `request_id` whose approval
 /// started `run_id`, from `found`, the lookup of that request.
 fn approved_script_act(
@@ -404,11 +436,13 @@ fn approved_script_act(
         .and_then(|apply| apply.rows.iter().find(|row| row.digest == act.digest()))
         .map(|row| row.state);
     let approver = resolution.answered_by.clone();
+    let allowed = resolution.allowed.clone();
     Ok(ApprovedScriptAct {
         task_id,
         request,
         act,
         approver,
+        allowed,
         state,
     })
 }
@@ -431,6 +465,7 @@ pub(crate) fn load_script_act(
     let ApprovedScriptAct {
         act,
         approver,
+        allowed,
         state,
         ..
     } = approved_script_act(rt, run_id, request_id, found)
@@ -475,15 +510,20 @@ pub(crate) fn load_script_act(
     let act = match act {
         DecisionAct::Script(act) => act,
         DecisionAct::FreeForm(act) => {
+            let allowed = allowed_line(request_id, &act, &approver, allowed)
+                .map_err(|message| unavailable(message, None))?;
             return Ok(ScriptActLoaded::Line(ScriptStepLine {
                 request_id: request_id.to_string(),
                 digest: act.digest,
                 command: act.command,
                 cwd: act.cwd,
-                timeout_seconds: act.timeout_seconds,
+                timeout_seconds: allowed
+                    .as_ref()
+                    .map_or(act.timeout_seconds, |allowed| allowed.timeout_seconds),
                 env: act.env,
                 at_head: act.at_head,
                 grantor: approver,
+                allowed,
             }));
         }
         DecisionAct::Orbit(_) => {

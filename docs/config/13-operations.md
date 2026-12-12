@@ -263,7 +263,19 @@ A `free_form` act is one command line the operator approves on its card. Orbit r
 
 ### Pre-approve command lines
 
-Each `[[acts.allow]]` entry is a `free_form` command line you approve ahead of time, for one directory. Orbit admits the list and `orbit act check` reads it. Raised acts are not yet matched against it, so each still waits for its approval.
+Each `[[acts.allow]]` entry is a `free_form` command line you approve ahead of time, for one directory. A raised `free_form` act whose line matches a live entry needs no press: the raise records the request as answered by `act:allow`, naming the entry and the matched words, and starts the act's run at once. The run executes the words directly, with no shell, with the same environment, user and record as a pressed line.
+
+A raise settles only when all of these hold. Otherwise the request waits for its approval as usual and nothing runs.
+
+- The request's recommended option is its only option with acts, and carries exactly one act: a `free_form` line.
+- The line names no `ORBIT_*` variable, even one an entry spells out.
+- The line is plain, and the first entry for its exact directory that its words match has `approval = "none"`. An entry with `single`, `quorum` or `all` waits for your press; no council approves a pre-approved line yet.
+- When the entry sets `branch`, the checkout is on that branch with nothing uncommitted, untracked files included.
+- When `by = "resident"`, a resident cycle raised the act through its broker, under a mandate in the workspace it raised in, and the line's directory is in that workspace's own checkout or one of its linked worktrees. Any other caller waits.
+
+The act's run reads the list and the checkout again before it starts, and runs nothing, failing as `script_act_unavailable`, when the entry no longer releases the line. A run whose line fails, times out or ends with no outcome is an `act_failed` attention item. The request lists with the other answered decisions (`orbit decision list --state answered`), and `orbit decision show` prints the entry and the words that ran.
+
+The line runs with the `PATH` of the Orbit process that handled the raise, so a program the line names must be on that process's `PATH`. A long-running `orbit mcp serve` or `orbit web serve` keeps running the binary it started with after `make install` replaces it; restart it to use the new one.
 
 ```toml
 [[acts.allow]]

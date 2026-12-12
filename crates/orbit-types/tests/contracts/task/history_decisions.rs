@@ -389,6 +389,7 @@ fn invalidated_decision_bindings_preserve_answers_and_current_expiry() {
         confirmation: None,
         apply: None,
         act_apply: None,
+        allowed: None,
     };
     history.push(entry(
         DECISION_ANSWERED_EVENT,
@@ -742,6 +743,7 @@ fn a_plugin_answer_derives_its_apply_state_from_history() {
             finished_at: None,
         }),
         act_apply: None,
+        allowed: None,
     };
     let answered_history = vec![
         request.history_entry("plugin:demo"),
@@ -1246,6 +1248,7 @@ fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
         confirmation: None,
         apply: None,
         act_apply: None,
+        allowed: None,
     };
     let encoded_op = serde_json::to_value(&operator).unwrap();
     assert!(encoded_op.get("consensus_source").is_none());
@@ -1291,6 +1294,7 @@ fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
         provenance: Some("seat stale".into()),
         consensus_source: Some(ConsensusResolutionSource::QuorumPanel),
         act_apply: None,
+        allowed: None,
         ..operator
     };
     assert_eq!(
@@ -1425,6 +1429,7 @@ fn a_script_act_row_is_settled_by_its_run_in_either_write_order() {
             writer_pid: None,
             rows: pending.clone(),
         }),
+        allowed: None,
     };
     let applied = |rows: Vec<DecisionActRow>| {
         entry(

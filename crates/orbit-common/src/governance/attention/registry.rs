@@ -49,6 +49,7 @@ const KINDS: &[EnumValue] = &[
     EnumValue::plain("final_recovery_wait"),
     EnumValue::plain("parked_lock"),
     EnumValue::plain("act_open"),
+    EnumValue::plain("act_failed"),
 ];
 
 const SEVERITIES: &[EnumValue] = &[

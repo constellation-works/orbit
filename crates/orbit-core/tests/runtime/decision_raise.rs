@@ -5,6 +5,8 @@
 
 mod act;
 #[cfg(unix)]
+mod allow_act;
+#[cfg(unix)]
 mod council;
 #[cfg(unix)]
 mod free_form_act;
@@ -1013,6 +1015,7 @@ fn seed_pending_apply(
             finished_at: None,
         }),
         act_apply: None,
+        allowed: None,
     };
     let mut history = vec![
         request.history_entry("plugin:fixture"),

@@ -9,7 +9,7 @@ use super::{
     AgentDecisionRaise, DecisionListProfile, DecisionListQuery, DecisionSubmitCaller,
     DecisionSubmitParams,
 };
-use super::{TaskPluginApplyPort, TaskResidentPort};
+use super::{TaskPluginApplyPort, TaskResidentPort, ToolCall};
 use super::{decision_request_json, raise_plugin_decision};
 use crate::OrbitRuntime;
 use crate::runtime::Base;
@@ -17,13 +17,19 @@ use crate::runtime::authorization::resolved_caller_capabilities;
 
 pub(super) fn dispatch(
     runtime: &OrbitRuntime,
+    call: ToolCall<'_>,
     verb: DecisionVerb,
     input: Value,
-    session_context: &ToolSessionContext,
-    agent: Option<&str>,
-    model: Option<&str>,
-    resident_action_key: Option<&str>,
 ) -> Result<Value, OrbitError> {
+    let session_context = call.caller.session_context;
+    let agent = call.caller.agent.as_deref();
+    let model = call.caller.model.as_deref();
+    let resident_action_key = call.resident_action_key;
+    // Only a brokered cycle's call has a key; its ticket names the mandate
+    // when that mandate lives in this workspace.
+    let resident_mandate = resident_action_key
+        .and(call.resident_ticket)
+        .and_then(|ticket| ticket.home_mandate());
     let input = verb.spec().parse_input(input)?;
     match verb {
         DecisionVerb::List => {
@@ -119,6 +125,7 @@ pub(super) fn dispatch(
                     topic,
                     filer,
                     mcp_session: session_context.origin_session_id.clone(),
+                    raiser: super::ActRaiser { resident_mandate },
                 }
                 .raise()?,
                 "agent_request" => return Err(OrbitError::InvalidInput(format!(

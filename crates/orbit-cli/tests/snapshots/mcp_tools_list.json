@@ -50,7 +50,8 @@
               "provider_limit_wait",
               "final_recovery_wait",
               "parked_lock",
-              "act_open"
+              "act_open",
+              "act_failed"
             ]
           },
           "description": "Include kinds."
@@ -82,7 +83,8 @@
               "provider_limit_wait",
               "final_recovery_wait",
               "parked_lock",
-              "act_open"
+              "act_open",
+              "act_failed"
             ]
           },
           "description": "Exclude kinds."

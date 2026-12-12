@@ -516,6 +516,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         confirmation: None,
         apply: None,
         act_apply: None,
+        allowed: None,
     };
     fx.runtime
         .stores()

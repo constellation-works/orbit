@@ -1,5 +1,7 @@
 //! One approved command line run with the `host` capability: `/bin/sh -c
-//! <line>` under no profile (`docs/design/operator-act/2_design.md` §4.2).
+//! <line>` under no profile (`docs/design/operator-act/2_design.md` §4.2),
+//! or, for a line a pre-approved entry matched (§5.1), its words run
+//! directly with no shell.
 //!
 //! It is the script run without its sandbox wrapper, and nothing else is
 //! taken away: the same supervisor starts the shell in its own session, so
@@ -19,11 +21,22 @@ use std::time::Duration;
 
 use super::{SCRIPT_LOG_CAP_BYTES, SCRIPT_TERMINATION_GRACE};
 
+/// What a host line runs.
+#[derive(Debug, Clone, Copy)]
+pub enum HostLine<'a> {
+    /// A line handed whole to the shell as `-c <line>`.
+    Shell(&'a str),
+    /// A program and its arguments, run directly. No shell reads them, so
+    /// no word is expanded, split or joined to another command. The program
+    /// is looked up on the request's `PATH`.
+    Words(&'a [String]),
+}
+
 /// One line to run on the host.
 #[derive(Debug, Clone, Copy)]
 pub struct HostLineRequest<'a> {
-    /// The line, handed whole to the shell as `-c <line>`.
-    pub line: &'a str,
+    /// What runs.
+    pub line: HostLine<'a>,
     /// The directory the shell starts in: absolute and physical.
     pub cwd: &'a Path,
     /// The shell's complete environment.
@@ -51,9 +64,10 @@ pub struct HostLineRun {
     pub duration: Duration,
 }
 
-/// Run `request.line` through [`orbit_types::workflow::activity_job::FREE_FORM_SHELL`]
-/// and wait for it. The shell is not a login shell, so no profile file is
-/// read.
+/// Run `request.line` and wait for it: a [`HostLine::Shell`] line through
+/// [`orbit_types::workflow::activity_job::FREE_FORM_SHELL`], which is not a
+/// login shell, so no profile file is read; [`HostLine::Words`] as its own
+/// program.
 pub fn run_host_line(request: HostLineRequest<'_>) -> Result<HostLineRun, OrbitError> {
     if !request.cwd.is_absolute() {
         return Err(OrbitError::InvalidInput(
@@ -62,9 +76,25 @@ pub fn run_host_line(request: HostLineRequest<'_>) -> Result<HostLineRun, OrbitE
     }
     #[cfg(unix)]
     {
-        let mut command =
-            std::process::Command::new(orbit_types::workflow::activity_job::FREE_FORM_SHELL);
-        command.arg("-c").arg(request.line);
+        let command = match request.line {
+            HostLine::Shell(line) => {
+                let mut command = std::process::Command::new(
+                    orbit_types::workflow::activity_job::FREE_FORM_SHELL,
+                );
+                command.arg("-c").arg(line);
+                command
+            }
+            HostLine::Words(words) => {
+                let Some((program, args)) = words.split_first() else {
+                    return Err(OrbitError::InvalidInput(
+                        "a command line with no words has nothing to run".to_string(),
+                    ));
+                };
+                let mut command = std::process::Command::new(program);
+                command.args(args);
+                command
+            }
+        };
         let phase = super::supervise::Phase {
             env: request.env,
             cwd: request.cwd,
