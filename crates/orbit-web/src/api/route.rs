@@ -389,6 +389,13 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
         .route("/agents/ci-failures", get(agents::agent_ci_failures))
         .route("/agents/{role}/scorecard", get(agents::agent_scorecard))
         .route("/agents/{role}/detail", get(agents::agent_detail))
+        // `orbit attention` for the selected host and workspace scope,
+        // including other registered hosts, plus the direct operator press
+        // for any item whose `next` is a registered write (operator acts §9,
+        // stage 6).
+        .route("/attention", get(attention::list_attention))
+        .route("/attention/items/{id}/next", get(attention::next_card))
+        .route("/attention/items/{id}/next/run", post(attention::run_next))
         // `orbit doctor` for the selected workspace: read-only, on demand and
         // cached [ORB-14830]. GET only; repairs stay on the CLI.
         .route("/doctor", get(doctor::doctor))

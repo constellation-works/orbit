@@ -2,7 +2,7 @@
 title: Operator Acts — Decisions
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-12
 last_validated: 2026-12-10
 status: Accepted
 feature: operator-act
@@ -158,10 +158,69 @@ against a pre-approved pattern is read into words and run directly, never given 
 - Cost: a compound command cannot be pre-approved as written. It becomes a script or a
   Makefile target, or it waits for an approval.
 
+## An approved act passes its input unchanged, with nothing as `request_id`
+
+**Recorded:** 2026-12-11 · [ORB-35161] (decision request `dr-3aafe5750def1464`, option 1)
+**Paths:** `crates/orbit-core/src/app/task/decision/act.rs`
+
+### Context
+
+[2_design.md §3.4](./2_design.md#34-what-an-approval-does) said the apply step passes each act's
+digest as `request_id` where the tool takes one, so a repeated call would not be a second
+write. Stage 1 found no registered tool takes `request_id` with that meaning: on
+`orbit.task.add` and `orbit.task.update` it selects the guarded write, which also needs a
+workspace and an expected revision and refuses a `sha256:v2:` value, and elsewhere it names
+the request being answered. Injecting the digest would change the approved call or get it
+refused, so stage 1 passes every act's input unchanged.
+
+### Decision
+
+An approved act's tool is called with the act's input exactly as approved, and nothing extra
+is passed as `request_id`. The digest still binds the approval to those bytes (§3.3), but it
+never enters the call.
+
+### Consequences
+
+- The card shows the whole call: what the approver reads is what runs.
+- A re-raise that would create the same thing twice is not stopped by the tool; stopping it
+  needs a mechanism that does not rewrite the approved input.
+- Cost: Orbit gives up tool-level deduplication of approved acts, so a repeated raise of the
+  same act runs twice unless something outside the call notices.
+
+## The council's twelve open points stand as built
+
+**Recorded:** 2026-12-12 · [ORB-35808] (decision request `dr-bd7a74f738623069`, option 1)
+
+### Context
+
+Stage 7 built the approving council on twelve points [2_design.md §6.2 to
+§6.4](./2_design.md#62-where-each-part-belongs) left open or that the build stands short of:
+the recommended option only, `single` and a decline, sealing while open, blindness by
+projection, no run reads, the ballot as the one write, member identity by provider and model,
+no council where its approval could release nothing, no hold on the task, a refused approval
+leaving the request open, no council on the cards, and the untested sandboxed line. The build
+took the narrowest reading of each and recorded all twelve in [2_design.md
+§9](./2_design.md#9-delivery) instead of guessing.
+
+### Decision
+
+All twelve stand as built. The design states them as decided; no code changes, and the
+council may be turned on.
+
+### Consequences
+
+- Shadow comparison and `machine_approval = "on"` run against the recorded twelve, so what
+  the council does is what the design says.
+- Cost: the narrowest reading is now the contract. Revisiting any of the twelve needs a new
+  decision, and where the build already runs under it, a migration of the behaviour in
+  flight.
+
 ## Task References
 
 - [ORB-34865] — asked for the design these decisions belong to.
 - [ORB-33806] — recorded the rule that every request routes through one table, which the third entry narrows.
 - [ORB-22824] — recorded that a plugin's effect is never written under the human's label, which the fourth entry extends to a council.
+- [ORB-35161] — answered what an approved act passes as `request_id`: nothing extra.
+- [ORB-35808] — confirmed the council's twelve points stand as built.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

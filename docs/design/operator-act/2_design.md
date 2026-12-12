@@ -2,7 +2,7 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-11
+updated_date: 2026-12-12
 last_validated: 2026-12-11
 status: Accepted
 feature: operator-act
@@ -632,7 +632,7 @@ tagged `operator-act`.
 | 3 | **A `script` act, the operator's press.** The act job and its step over the script step's executor, the card with the grant's state, "Grant and run". Built ([ORB-34929]) | A granted script runs with new input on one press, with no new confinement to build |
 | 4 | **A `free_form` act, the operator's press.** The unsaved script, the `host` capability on a one-run grant, `acts.env_pass`, the card. The human-task copy panel goes. Built: core and command line ([ORB-34930]), the dashboard card and the panel's removal ([ORB-34931]) | A command that was pasted is pressed |
 | 5 | **Pre-approved lines.** `[[acts.allow]]`, the word reader and matcher, the run with no shell, `orbit act check`, the settled record. Filed ([ORB-34932], [ORB-34933]) | A resident installs a build and tags a release with no press |
-| 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one. Data and the "why stuck" buttons built ([ORB-34935], [ORB-34939]); the attention page is filed ([ORB-34941]) | `orbit attention` stops being a list of things to type |
+| 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one. Data and the "why stuck" buttons built ([ORB-34935], [ORB-34939]); the Attention page is built on the dashboard ([ORB-34941]) | `orbit attention` stops being a list of things to type |
 | 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report. Table and floor built ([ORB-34937]); council built ([ORB-34938]) | Shadow first: what the council would have approved beside what the operator did |
 | 8 | **Landing stops and doctor remediations** gain acts. Built ([ORB-34936], [ORB-34940]) | Two more surfaces stop handing over commands |
 
@@ -770,8 +770,9 @@ whole capability set, the workspace's `.orbit/` and the global root masked, or u
 `council_runs = "host"`. Under `shadow` the ballots are recorded and nothing else changes.
 `orbit decision council-report`, an operator command, compares the council with the operator
 on every request both judged: by request, by act kind, and by ballot split on `same_family`.
-These points are choices the text above left open or stand short of it; the operator is asked
-to confirm them in [ORB-35808]:
+These points were choices the text above left open or stood short of it; the operator
+confirmed all twelve stand as built in [ORB-35808] (decision request
+`dr-bd7a74f738623069`, option 1):
 
 - **A council judges the recommended option only (§6.3).** A request that recommends no
   option, or whose recommended option carries an act that is the operator's, gets no council.
@@ -824,6 +825,8 @@ the step again and refuses a call other than the shown one with nothing run, the
 once as the operator through the entry an act's apply uses, with no act request. The panel
 shows the tool's answer, or its refusal word for word. A press runs under the serving process's
 identity, as stage 1's presses do.
+
+Stage 6 on the Attention page ([ORB-34941]): Work › Attention (`#attention`) reads `GET /api/attention` through the same core and federated `orbit.attention` read (on open and explicit Refresh only, never on a short timer), retaining the last good list and its age while refreshing and surfacing degraded/unreachable hosts explicitly so the page never reads as empty while any host did not answer. Every item whose `next` (or `also`) is a write with a registered tool gets the shared **Run** button and §3.1 card dialog (`GET /api/attention/items/{id}/next`, `POST /api/attention/items/{id}/next/run`, governed dashboard operation `attention.next_run`, operator-only), routing remote-host items through `/api/on-id/<machine_id>/...`; core re-derives the workspace and kind fresh, refuses mismatches with nothing run, and executes once as the operator with no act request. Reads stay links or copyable commands, and open `act_open` and decision items render their own live card and buttons.
 
 Stage 8 on the Doctor page ([ORB-34940]): a doctor row whose remediation is one Orbit write
 with complete input carries that call beside its text, as `call` (`command`, `tool`, `input`)
@@ -1005,11 +1008,11 @@ operator sets `machine_approval` to `on`.
 - [ORB-34936] — built stage 8 landing-stop acts.
 - [ORB-34937] — built stage 7 approval table and floor.
 - [ORB-34938] — built stage 7 council: the trigger, the job, ballots, the delegated capability, the confined line and the report.
-- [ORB-35808] — asks the operator to confirm the council's choices on the points §6.2 to §6.4 leave open.
+- [ORB-35808] — confirmed the council's choices on the points §6.2 to §6.4 left open: all twelve stand as built.
 - [ORB-34939] — built stage 6 buttons on the dashboard's "why stuck" panel.
 - [ORB-34940] — built stage 8 buttons on the dashboard's Doctor page.
-- [ORB-34941] — filed stage 6 attention page and buttons on the dashboard.
-- [ORB-35478] — is fixing stage 1 raise-time input validation.
-- [ORB-35161] — asks the operator what an approved act passes as `request_id`.
+- [ORB-34941] — built stage 6 attention page and buttons on the dashboard (`#attention`, `/api/attention`, `/api/attention/items/{id}/next` and `/run`).
+- [ORB-35478] — fixed stage 1 raise-time input validation.
+- [ORB-35161] — answered what an approved act passes as `request_id`: nothing extra; §3.4 amended.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

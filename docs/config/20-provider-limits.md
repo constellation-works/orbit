@@ -149,6 +149,10 @@ readiness wait, once both of these hold:
 1. It has waited at least an hour since it became ready.
 2. The limit resets more than an hour later.
 
+A crew switched off with `[crews.<name>] enabled = false` is not this wait.
+Admission draws another enabled member of that task's pool, or the drain skips
+that task. Attention does not report the disabled crew as `provider_limit_wait`.
+
 A shorter wait, or one whose reset is within the hour, raises nothing. So a five-hour
 window running out stays quiet. The item names the crew, provider, reading, reset and
 host, and suggests a next step. For a pool-drawn crew, clear the crew so the next pass

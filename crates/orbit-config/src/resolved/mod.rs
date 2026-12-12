@@ -26,7 +26,7 @@ pub(crate) use config::LayeredInputs;
 pub use config::{PrSettings, ResolvedConfig};
 pub use crew::{
     RETIRED_SYSTEM_CREW, RETIRED_SYSTEM_CREW_WARNING, disabled_crew_message, executor_host_os,
-    names_retired_system_crew,
+    is_disabled_crew_message, names_retired_system_crew,
 };
 pub use execution_env::{CodexExecutionPolicy, ExecutionEnvPolicy};
 

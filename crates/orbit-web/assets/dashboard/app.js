@@ -14,6 +14,7 @@ import { fetchAndRenderScoreboard, placeholdScoreboardAggregate } from './js/sco
 import { fetchAndRenderAgents, getAgentsRole, placeholdAgentsAggregate, setAgentsRole, wireAgentControls } from './js/agents.js';
 import { fetchAndRenderReliability, wireReliabilityWindowSelector } from './js/reliability.js';
 import { openDoctor, peekDoctor, wireDoctorPanel } from './js/doctor.js';
+import { openAttention, wireAttentionPanel } from './js/attention.js';
 import { initLogTail, fitLogPanelToViewport, noticesDockShown, residentsDockShown, setDockMode, setDockRouteShown } from './js/log-tail.js';
 import { initDockToggle, showDockBesideList } from './js/dock-toggle.js';
 import { initRailToggle } from './js/rail-toggle.js';
@@ -358,6 +359,8 @@ function routerContext() {
     fetchAgents: () => fetchAndRenderAgents().catch((e) => console.error("Failed to fetch the agent scorecard", e)),
     // ORB-14830: Doctor reads its report when the view opens, never per tick.
     openDoctor: () => openDoctor().catch((e) => console.error("Failed to run doctor", e)),
+    // Attention reads once per scope visit and on explicit Refresh, never per tick.
+    openAttention: () => openAttention().catch((e) => console.error("Failed to read attention", e)),
     fitLogPanelToViewport,
     setDrainView: (mode) => setDockMode(mode),
     setDockRouteShown,
@@ -1106,6 +1109,11 @@ function activeRefreshJobs({ poll = false } = {}) {
     return jobs;
   }
 
+  if (activeTab === "attention") {
+    add("Attention", openAttention());
+    return jobs;
+  }
+
   if (activeTab === "jobs") {
     add(`Jobs › ${activeJobsSubtab}`, activeJobsSubtab === "history" ? fetchAndRenderRuns() : fetchAndRenderJobs({ routinesRead: chrome?.routines }));
     return jobs;
@@ -1713,6 +1721,7 @@ wireChangeStream();
 wireReliabilityWindowSelector();
 wireWindowSelector("tools-window-selector", { windows: TOOLS_WINDOWS });
 wireDoctorPanel();
+wireAttentionPanel();
 setScopeChangeListener(() => {
   persistScopeToUrl();
   syncWindowSelectors();

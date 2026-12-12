@@ -61,7 +61,9 @@ Name at least one of these in `material_fields`.
 
 For an applied assessment, an edit to the description or criteria queues a fresh pilot through the task-pilot routine. A change to Orbit's shipped pilot feasibility rules also queues a fresh assessment and holds dispatch while the latest receipt lacks the current rules. This includes receipts written before Orbit recorded the rules. Feasibility rules apply independently of the configured material fields and source sensitivity. Changes outside the marked feasibility section of the pilot prompt leave its digest unchanged.
 
-The routine queues these assessments when it admits the task and no live execution claim or unresolved failed pilot holds it. A fresh assessment that finds an instruction to write the managed checkout's Git metadata holds for operator action. For a rebase, remove the instruction and let the delivery pipeline synchronize the base.
+The routine queues these assessments when it admits the task and no live execution claim or unresolved failed pilot holds it. A fresh assessment that finds an instruction to write the managed checkout's Git metadata holds for operator action. In particular, a `sandboxed_git_metadata` utility warning records a `host_operational_handoff` hold even with `disposition: selectors`; while the warning remains, plan and `context_files` edits do not release it. For a rebase, remove the instruction and let the delivery pipeline synchronize the base.
+
+A requested re-check of a receipt made under older shipped feasibility rules becomes a full assessment with `mode_reason: feasibility_rules_changed`; it does not reuse that receipt's re-check findings.
 
 Edits to the other fields never queue one on their own.
 
@@ -108,7 +110,7 @@ A request naming a task tagged `no-diff-expected`, `no-diff-needed` or `no-pilot
 
 ### What holds dispatch after an edit
 
-A description or criteria edit holds dispatch as `pilot_assessment_stale` until a new assessment completes. Two tags change that.
+A description or criteria edit, or an outdated shipped feasibility-rule digest, holds dispatch as `pilot_assessment_stale` until a new assessment completes. Two tags change that.
 
 - A task tagged `no-diff-expected` or `no-diff-needed` has no pilot hold, `host_operational` included.
 - An operator can skip pilot admission with `no-pilot`. It bypasses a stale assessment and ordinary findings, but not a current `host_operational` hold.

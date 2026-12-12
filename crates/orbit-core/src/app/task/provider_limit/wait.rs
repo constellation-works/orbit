@@ -100,16 +100,18 @@ impl ProviderLimitWaits<'_> {
             let Some(crews) = capability.crews.as_ref() else {
                 return Ok(None);
             };
-            if crews.unrunnable_reason(task.crew.as_deref()).is_none()
-                || crate::app::port::TaskJob(runtime)
-                    .executor_pool_redraw(
-                        task,
-                        crews,
-                        capability.os,
-                        &format!("wait:{}:{}", row.machine_id, task.id),
-                    )?
-                    .is_some()
-            {
+            let redrawn = match read_limit_or_disabled(
+                crate::app::port::TaskJob(runtime).executor_pool_redraw(
+                    task,
+                    crews,
+                    capability.os,
+                    &format!("wait:{}:{}", row.machine_id, task.id),
+                ),
+            )? {
+                LimitRead::NotALimit => return Ok(None),
+                LimitRead::Value(view) => view,
+            };
+            if crews.unrunnable_reason(task.crew.as_deref()).is_none() || redrawn.is_some() {
                 return Ok(None);
             }
             // Replay the claim at each reset, retaining other exclusions and
@@ -141,14 +143,17 @@ impl ProviderLimitWaits<'_> {
                 let chosen = if future.unrunnable_reason(task.crew.as_deref()).is_none() {
                     task.crew.clone().or_else(|| future.default_crew.clone())
                 } else {
-                    crate::app::port::TaskJob(runtime)
-                        .executor_pool_redraw(
+                    match read_limit_or_disabled(
+                        crate::app::port::TaskJob(runtime).executor_pool_redraw(
                             task,
                             &future,
                             capability.os,
                             &format!("wait:{}:{}", row.machine_id, task.id),
-                        )?
-                        .and_then(|view| view.crew)
+                        ),
+                    )? {
+                        LimitRead::NotALimit => return Ok(None),
+                        LimitRead::Value(view) => view.and_then(|view| view.crew),
+                    }
                 };
                 if let Some(exclusion) = chosen.as_deref().and_then(|crew| {
                     expired.iter().find(|entry| {
@@ -202,9 +207,15 @@ impl ProviderLimitWaits<'_> {
         if self.gate.is_empty() {
             return Ok(None);
         }
-        let Some((crew, reading, until)) =
-            first_local_limit_reset(runtime, task, &self.pools, &self.gate)?
-        else {
+        let Some((crew, reading, until)) = (match read_limit_or_disabled(first_local_limit_reset(
+            runtime,
+            task,
+            &self.pools,
+            &self.gate,
+        ))? {
+            LimitRead::NotALimit => return Ok(None),
+            LimitRead::Value(reset) => reset,
+        }) else {
             return Ok(None);
         };
         Ok(Some(Held {
@@ -223,5 +234,28 @@ impl ProviderLimitWaits<'_> {
                 .values()
                 .find(|crew| same_crew_family(&crew.name, name))
         })
+    }
+}
+
+/// A provider-limit read, or the signal that the failure is a disabled
+/// crew rather than a usage limit.
+enum LimitRead<T> {
+    Value(T),
+    /// `[crews.<name>] enabled = false`. Not a rate-limit wait.
+    NotALimit,
+}
+
+/// Map a disabled-crew refusal to [`LimitRead::NotALimit`]. Every other
+/// error still fails the read, so a real store or policy failure is not
+/// reported as "this task is not waiting".
+fn read_limit_or_disabled<T>(result: Result<T, OrbitError>) -> Result<LimitRead<T>, OrbitError> {
+    match result {
+        Ok(value) => Ok(LimitRead::Value(value)),
+        Err(OrbitError::InvalidInput(message))
+            if orbit_config::is_disabled_crew_message(&message) =>
+        {
+            Ok(LimitRead::NotALimit)
+        }
+        Err(error) => Err(error),
     }
 }
