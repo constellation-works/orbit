@@ -2,7 +2,7 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-11
+updated_date: 2026-12-12
 last_validated: 2026-12-11
 status: Accepted
 feature: operator-act
@@ -162,9 +162,12 @@ with any tool in place of a plugin's.
    the writing process. The decision is now final. A second press is refused as already
    answered.
 2. **Lock released.** Core calls each act's tool once, in order, through the audited tool
-   dispatch (`crates/orbit-core/src/adapter/command/dispatch/execute/runtime.rs`). Where the
-   tool takes a `request_id`, the act's digest is passed, so a later re-raise cannot create the
-   same thing twice.
+   dispatch (`crates/orbit-core/src/adapter/command/dispatch/execute/runtime.rs`), with each
+   act's input exactly as approved. Nothing extra is passed as `request_id`: every tool that
+   takes one today gives it another meaning, so injecting the act's digest would change the
+   approved call or get it refused. A re-raise that would create the same thing twice is not
+   stopped by the tool (decided in [ORB-35161], decision request `dr-3aafe5750def1464`,
+   option 1).
 3. **Recorded.** `decision_applied` gains one row per act: `applied`, `failed` with the tool's
    code and message verbatim, or `not_run` for every act after the first that did not apply.
 4. **The holder.** It completes when every act applied. Otherwise it stays open with the rows,
@@ -650,8 +653,9 @@ other points stand short of the text above:
   meaning: on `orbit.task.add` and `orbit.task.update` it selects the guarded write, which also
   needs a workspace and an expected revision and refuses a `sha256:v2:` value; elsewhere it
   names the request being answered. Each act's input reaches its tool exactly as approved. A
-  re-raise that would create the same thing twice is not yet stopped by the tool. The operator
-  is asked which way to settle it in [ORB-35161].
+  re-raise that would create the same thing twice is not stopped by the tool. The operator
+  decided this in [ORB-35161] (decision request `dr-3aafe5750def1464`, option 1): pass
+  nothing extra.
 - **`needs` is not built (§2).** An act that names it is refused at the raise.
 - **Only the command line and the operator's dashboard approve.** An answer from any other
   surface, or from a dashboard served without `--operator`, is refused `caller_not_allowed`.
@@ -770,8 +774,9 @@ whole capability set, the workspace's `.orbit/` and the global root masked, or u
 `council_runs = "host"`. Under `shadow` the ballots are recorded and nothing else changes.
 `orbit decision council-report`, an operator command, compares the council with the operator
 on every request both judged: by request, by act kind, and by ballot split on `same_family`.
-These points are choices the text above left open or stand short of it; the operator is asked
-to confirm them in [ORB-35808]:
+These points were choices the text above left open or stood short of it; the operator
+confirmed all twelve stand as built in [ORB-35808] (decision request
+`dr-bd7a74f738623069`, option 1):
 
 - **A council judges the recommended option only (§6.3).** A request that recommends no
   option, or whose recommended option carries an act that is the operator's, gets no council.
@@ -1005,11 +1010,11 @@ operator sets `machine_approval` to `on`.
 - [ORB-34936] — built stage 8 landing-stop acts.
 - [ORB-34937] — built stage 7 approval table and floor.
 - [ORB-34938] — built stage 7 council: the trigger, the job, ballots, the delegated capability, the confined line and the report.
-- [ORB-35808] — asks the operator to confirm the council's choices on the points §6.2 to §6.4 leave open.
+- [ORB-35808] — confirmed the council's choices on the points §6.2 to §6.4 left open: all twelve stand as built.
 - [ORB-34939] — built stage 6 buttons on the dashboard's "why stuck" panel.
 - [ORB-34940] — built stage 8 buttons on the dashboard's Doctor page.
 - [ORB-34941] — filed stage 6 attention page and buttons on the dashboard.
-- [ORB-35478] — is fixing stage 1 raise-time input validation.
-- [ORB-35161] — asks the operator what an approved act passes as `request_id`.
+- [ORB-35478] — fixed stage 1 raise-time input validation.
+- [ORB-35161] — answered what an approved act passes as `request_id`: nothing extra; §3.4 amended.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
