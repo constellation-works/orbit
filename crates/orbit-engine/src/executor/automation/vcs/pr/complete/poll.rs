@@ -703,14 +703,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             &target.head_sha,
             self.budget.observation_budget(),
         ) {
-            Ok(runs)
-                if matches!(
-                    runs.assess_required(&target.required_names, &target.owed_names),
-                    PendingChecksVerdict::Pending
-                ) =>
-            {
-                Ok(true)
-            }
+            Ok(runs) if matches!(target.assess(&runs), PendingChecksVerdict::Pending) => Ok(true),
             Ok(_) => {
                 self.checks.pending_check_wait = None;
                 Ok(false)

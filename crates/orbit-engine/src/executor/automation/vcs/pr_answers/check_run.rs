@@ -58,6 +58,30 @@ pub(in crate::executor::automation::vcs) struct PendingCheckTarget {
     pub(in crate::executor::automation::vcs) head_sha: String,
     pub(in crate::executor::automation::vcs) required_names: Vec<String>,
     pub(in crate::executor::automation::vcs) owed_names: Vec<String>,
+    /// True when `required_names` is a snapshot of the check runs pending when
+    /// the poll began, not the full required list. A failed check run outside
+    /// the snapshot then still ends the poll.
+    pub(in crate::executor::automation::vcs) names_are_pending_snapshot: bool,
+}
+
+impl PendingCheckTarget {
+    /// Assess one cheap check-runs answer against this target.
+    pub(in crate::executor::automation::vcs) fn assess(
+        &self,
+        runs: &CommitCheckRuns,
+    ) -> PendingChecksVerdict {
+        let verdict = runs.assess_required(&self.required_names, &self.owed_names);
+        if self.names_are_pending_snapshot
+            && verdict == PendingChecksVerdict::Pending
+            && runs
+                .check_runs
+                .iter()
+                .any(|run| run.state == Some(CheckState::Failed))
+        {
+            return PendingChecksVerdict::Unsuccessful;
+        }
+        verdict
+    }
 }
 
 /// The latest check runs for one commit, with explicit head-SHA freshness.
