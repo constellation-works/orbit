@@ -40,7 +40,7 @@ const CREW_FAMILY_PREFERENCE: &[&str] =
 const DEFAULT_CREW_BY_FAMILY: &[(&str, &str)] = &[
     ("claude", "opus"),
     ("codex", "astra"),
-    ("antigravity", "gemini-flash"),
+    ("antigravity", "neon"),
     ("grok", "grok"),
     ("copilot", "copilot"),
     ("muse", "muse-spark"),
@@ -190,11 +190,10 @@ impl ConfigSeed {
 
     /// The seeded complexity pools `[low, medium, hard, xhard]`, derived from
     /// the detected families. Codex and claude pick a base row; grok is
-    /// appended to medium; `agy` appends `gemini-flash` to low, `hydrogen` to
-    /// medium, `argon` and `neon` to hard and `carbon` to xhard; `muse`
-    /// appends `muse-spark`, `muse-wonder` and `muse-wonder-full` to low,
-    /// medium and hard. Copilot has no pool rule, and an empty pool routes to
-    /// `default_crew`.
+    /// appended to medium; `agy` appends `hydrogen` to medium, `neon` to hard
+    /// and `carbon` to xhard (nothing to low); `muse` appends `muse-spark`,
+    /// `muse-wonder` and `muse-wonder-full` to low, medium and hard. Copilot
+    /// has no pool rule, and an empty pool routes to `default_crew`.
     pub fn complexity_pools(&self) -> [Vec<&'static str>; 4] {
         let (codex, claude) = (self.has_family("codex"), self.has_family("claude"));
         let mut pools: [Vec<&'static str>; 4] = BASE_POOLS
@@ -206,9 +205,8 @@ impl ConfigSeed {
             pools[1].push("grok");
         }
         if self.has_family("antigravity") {
-            pools[0].push("gemini-flash");
             pools[1].push("hydrogen");
-            pools[2].extend(["argon", "neon"]);
+            pools[2].push("neon");
             pools[3].push("carbon");
         }
         if self.has_family("muse") {

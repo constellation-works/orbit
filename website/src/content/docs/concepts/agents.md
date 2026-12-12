@@ -98,9 +98,9 @@ model = "gpt-6.2-sol"        # effort: low, medium, high, xhigh, max
 provider = "muse"
 model = "muse-spark-1.3"     # effort: low, medium, high, xhigh, max
 
-[crews.gemini-flash]
+[crews.neon]
 provider = "antigravity"
-model = "gemini-3.8-flash-high"  # effort: low, medium, high
+model = "gemini-4-neon-high"     # effort: low, medium, high
 
 [crews.grok]
 provider = "grok"
@@ -139,9 +139,9 @@ Before your first dispatch you also need, on Linux, a working sandbox. See
   Gemini CLI id such as `gemini-3.8-flash` is rejected at config load.
 - `xhigh` and `max` are not accepted, although `agy --effort` advertises
   them.
-- When `agy` is detected, `orbit init` also seeds its built-in Gemini 4 crews
-  into the complexity pools: `hydrogen` in `medium`, `argon` and `neon` in
-  `hard`, and `carbon` (`gemini-4-carbon-high`) in `xhard`.
+- When `agy` is detected, `orbit init` seeds its built-in Gemini 4 crews into
+  the complexity pools: `hydrogen` in `medium`, `neon` in `hard`, and `carbon`
+  (`gemini-4-carbon-high`) in `xhard` (nothing in `low`).
 
 ## Crews
 

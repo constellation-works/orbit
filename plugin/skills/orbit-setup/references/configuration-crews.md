@@ -66,7 +66,7 @@ the crew, and continues. Config still loads; `orbit doctor` warns when a
 lane key names a disabled crew. Enable one with:
 
 ```bash
-orbit config set crews.argon.enabled true
+orbit config set crews.neon.enabled true
 ```
 
 A crew can opt out of image input with `vision = false`; see
@@ -113,14 +113,13 @@ pull-drain auth exclusions and probes, and
 
 `orbit init` writes every built-in crew (Claude: `opus`, `sonnet`, `haiku`, and
 `fable` pinned to `claude-fable-5-2`; Codex: `astra`, `sol`, `terra`, `luna`;
-Antigravity: `gemini-flash`, `argon`, `neon`, `hydrogen`, `carbon`; Grok:
-`grok`; Copilot: `copilot`; Muse: `muse-spark`, `muse-wonder`,
-`muse-wonder-full`; no built-in Gemini CLI crew; the `cursor`, `pi`, and
-`opencode` lanes were [retired](providers.md#provider-identity-and-resolution)):
+Antigravity: `neon`, `hydrogen`, `carbon`; Grok: `grok`; Copilot: `copilot`;
+Muse: `muse-spark`, `muse-wonder`, `muse-wonder-full`; no built-in Gemini CLI
+crew; the `cursor`, `pi`, and `opencode` lanes were
+[retired](providers.md#provider-identity-and-resolution)):
 - with `enabled = true` on crews whose agent CLI it detects and `enabled =
   false` on the rest, and points `workflow.default_crew` at the preferred
-  family's default (`opus` on a Claude host, `gemini-flash` on an Antigravity
-  host).
+  family's default (`opus` on a Claude host, `neon` on an Antigravity host).
 
 Interactive init offers the enabled crews by name; `--non-interactive` writes
 the recommendation.
@@ -133,8 +132,8 @@ families:
 - Codex only: `luna` / `terra` / `sol` / `astra`;
 - both: `haiku, luna` / `terra, sonnet` / `sol, opus` / `fable, astra`;
 - grok joins `medium`;
-- a detected `agy` appends `gemini-flash` to `low`, `hydrogen` to `medium`,
-  `argon` and `neon` to `hard`, and `carbon` to `xhard`;
+- a detected `agy` appends `hydrogen` to `medium`, `neon` to `hard`, and
+  `carbon` to `xhard` (nothing to `low`);
 - a detected `muse` appends `muse-spark`, `muse-wonder`, and `muse-wonder-full`
   to `low`, `medium`, and `hard`;
 - Copilot and other families leave them `[]`.

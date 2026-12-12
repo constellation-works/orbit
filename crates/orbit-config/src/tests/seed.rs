@@ -75,6 +75,42 @@ fn every_family_combination_seeds_valid_defaults_pools_and_enabled_flags() {
                 "crew `{name}` has a model"
             );
         }
+        let agy_crews: Vec<(&str, &str)> = crews
+            .iter()
+            .filter(|(_, crew)| crew.assignment.provider == "antigravity")
+            .map(|(name, crew)| (name.as_str(), crew.assignment.model.as_str()))
+            .collect();
+        assert_eq!(
+            agy_crews,
+            [
+                (
+                    "carbon",
+                    orbit_common::model_defaults::ANTIGRAVITY_CARBON_MODEL
+                ),
+                (
+                    "hydrogen",
+                    orbit_common::model_defaults::ANTIGRAVITY_HYDROGEN_MODEL
+                ),
+                (
+                    "neon",
+                    orbit_common::model_defaults::ANTIGRAVITY_DEFAULT_MODEL
+                ),
+            ],
+            "Antigravity ships only carbon, hydrogen and neon (default neon/gemini-4-neon-high)"
+        );
+        if detected == ["antigravity"] {
+            assert_eq!(lane(&config, "default_crew").as_deref(), Some("neon"));
+            assert_eq!(
+                pools(&config),
+                [
+                    Vec::<String>::new(),
+                    vec!["hydrogen".to_string()],
+                    vec!["neon".to_string()],
+                    vec!["carbon".to_string()],
+                ],
+                "Antigravity alone seeds hydrogen (medium), neon (hard), carbon (xhard), and nothing in low"
+            );
+        }
         // A lane appended later must not move a host's default crew: with any
         // earlier family detected, adding `muse` keeps it. [ORB-16577]
         if detected.contains(&"muse") && detected.len() > 1 {

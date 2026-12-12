@@ -138,15 +138,15 @@ Assistant/tool text and Orbit response envelopes are not provider error evidence
 This existing lane demonstrates the separation between executor identity and inference model. It is a configuration example, not an instruction to install or log into Antigravity during development.
 
 ```toml
-[crews.gemini-flash]
+[crews.neon]
 provider = "antigravity"
-model = "gemini-3.8-flash-high"
+model = "gemini-4-neon-high"
 effort = "high"
 description = "Antigravity through its local CLI"
 tags = ["implementation"]
 ```
 
-The crew chooses the `antigravity` executor. Orbit renders Antigravity's documented `--model gemini-3.8-flash-high` and `--effort high`, but the run remains `antigravity` for its agent directory, authentication, audit and sandbox policy. The shipped asset provides Antigravity's static non-interactive flags; `AntigravityCliTransport` supplies only per-run argv and stdin. Before changing this or adapting it to another CLI, inspect the effective installed definition rather than assuming a release's asset matches the checkout:
+The crew chooses the `antigravity` executor. Orbit renders Antigravity's documented `--model gemini-4-neon-high` and `--effort high`, but the run remains `antigravity` for its agent directory, authentication, audit and sandbox policy. The shipped asset provides Antigravity's static non-interactive flags; `AntigravityCliTransport` supplies only per-run argv and stdin. Before changing this or adapting it to another CLI, inspect the effective installed definition rather than assuming a release's asset matches the checkout:
 
 ```bash
 orbit config show

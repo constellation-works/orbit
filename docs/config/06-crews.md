@@ -78,9 +78,9 @@ effort = "high"
 description = "Systems implementation"
 tags = ["implementation", "review"]
 
-[crews.argon]
+[crews.neon]
 enabled = false
-model = "gemini-4-argon-high"
+model = "gemini-4-neon-high"
 provider = "antigravity"
 ```
 
@@ -109,7 +109,7 @@ written.
 |---|---|---|---|
 | `claude` | `claude` | `opus` (`opus`), `sonnet` (`sonnet`), `haiku` (`haiku`), `fable` (`claude-fable-5-2`) | `opus` |
 | `codex` | `codex` | `astra` (`gpt-6.3-astra`), `sol` (`gpt-6.2-sol`), `terra` (`gpt-6.1-terra`), `luna` (`gpt-6-luna`) | `astra` |
-| `antigravity` | `agy` | `gemini-flash` (`gemini-3.8-flash-high`), `argon` (`gemini-4-argon-high`), `neon` (`gemini-4-neon-high`), `hydrogen` (`gemini-4-hydrogen-high`), `carbon` (`gemini-4-carbon-high`) | `gemini-flash` |
+| `antigravity` | `agy` | `neon` (`gemini-4-neon-high`), `hydrogen` (`gemini-4-hydrogen-high`), `carbon` (`gemini-4-carbon-high`) | `neon` |
 | `grok` | `grok` | `grok` (`grok-4.7`) | `grok` |
 | `copilot` | `copilot` | `copilot` (`claude-sonnet-5`) | `copilot` |
 | `muse` | `muse` | `muse-spark` (`muse-spark-1.3`), `muse-wonder` (`muse-wonder-1.0`), `muse-wonder-full` (`muse-wonder-full-1.0`) | `muse-spark` |
@@ -133,6 +133,11 @@ The legacy Gemini CLI lane has no built-in crew. To use it, define one under
   [Fix a crew name that contains a colon](#fix-a-crew-name-that-contains-a-colon).
 - An Antigravity crew needs a model slug from `agy models`. A bare Gemini CLI ID, such as
   `gemini-3.8-flash`, fails with migration guidance.
+- Built-in `argon` and `gemini-flash` crews were removed. Use `neon` (the Antigravity default),
+  `hydrogen` or `carbon`, or define a custom `[crews.argon]` / `[crews.gemini-flash]` table with
+  `provider` and `model`. A bare reference in `workflow.default_crew`, a pool or a task crew fails
+  with migration guidance naming the replacement; a drain redraws automatic pool tasks or skips an
+  explicit pin with that message.
 - Agent activities always run through the provider's CLI. For the retired `backend`
   setting, in `[crews.<name>]`, `[runtime]` or `ORBIT_BACKEND`, an old `cli` value is
   accepted and ignored, and `http` and `auto` fail load with migration guidance. Remove
@@ -378,7 +383,7 @@ Crew fields are `crews.<name>.<field>`.
 ```bash
 orbit config set crews.sol.effort high
 orbit config get crews.sol.effort
-orbit config set crews.argon.enabled true
+orbit config set crews.neon.enabled true
 ```
 
 `config set` refuses invalid values, provider and model pairs that do not go together,

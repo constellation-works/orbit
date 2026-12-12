@@ -72,8 +72,8 @@ const CLI_CASES: &[CliCase] = &[
     CliCase {
         provider: "antigravity",
         binary: "agy",
-        model: "gemini-3.8-flash-high",
-        emitted_model: "gemini-3.8-flash-high",
+        model: "gemini-4-neon-high",
+        emitted_model: "gemini-4-neon-high",
         model_flag: "--model",
         effort_flag: Some("--effort"),
     },

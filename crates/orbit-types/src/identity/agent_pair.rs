@@ -21,6 +21,17 @@ use super::{AgentFamily, CrewEnvVar, IdentityError, ProviderModelError};
 /// `opus@medium`. Crew names may not contain it.
 pub const CREW_EFFORT_SEPARATOR: char = '@';
 
+/// Built-in crews removed from Orbit's default registry, paired with the
+/// replacement guidance shown when a bare reference names one without
+/// defining `[crews.<name>]`.
+const RETIRED_BUILTIN_CREWS: &[(&str, &str)] = &[
+    ("argon", "neon (or hydrogen, carbon)"),
+    (
+        "gemini-flash",
+        "neon (the Antigravity default) or hydrogen, carbon",
+    ),
+];
+
 /// A resolved (orchestrator, helper) duo for a given agent family.
 ///
 /// - `orchestrator` owns plan, review, and integration responsibilities.
@@ -236,7 +247,7 @@ impl Crew {
 /// Reject Gemini CLI model ids that `agy` does not accept.
 ///
 /// Verified against Antigravity CLI 1.1.27 (`agy models`): Gemini slugs carry
-/// an effort suffix (`gemini-3.8-flash-high`). Bare ids such as
+/// an effort suffix (`gemini-4-neon-high`). Bare ids such as
 /// `gemini-3.8-flash` fail at the CLI rather than falling back. Orbit fails
 /// the same way with migration text instead of rewriting the id. [ORB-11299]
 pub fn validate_antigravity_model(model: Option<&str>) -> Result<(), ProviderModelError> {
@@ -284,6 +295,28 @@ pub fn same_crew_family(left: &str, right: &str) -> bool {
     crew_reference_base(left) == crew_reference_base(right)
 }
 
+/// Replacement guidance for a removed built-in crew name (trimmed, ignoring
+/// any `@<effort>` suffix), or `None` for any other name.
+#[must_use]
+pub fn retired_builtin_crew_replacement(name: &str) -> Option<&'static str> {
+    let base = crew_reference_base(name);
+    RETIRED_BUILTIN_CREWS
+        .iter()
+        .find(|(crew, _)| *crew == base)
+        .map(|(_, replacement)| *replacement)
+}
+
+/// Refusal text for a bare reference to a removed built-in crew, naming the
+/// removed crew, its replacement, and how to keep the old name as a custom
+/// crew.
+#[must_use]
+pub fn retired_builtin_crew_message(crew: &str, replacement: &str) -> String {
+    format!(
+        "built-in crew '{crew}' was removed; use {replacement}, or define a custom [crews.{crew}] \
+         with provider and model"
+    )
+}
+
 /// Resolve a crew reference from the active registry.
 ///
 /// A reference is a crew name, or `<crew>@<effort>`. The latter resolves to a
@@ -304,6 +337,13 @@ pub fn resolve_crew(name: &str, registry: &BTreeMap<String, Crew>) -> Result<Cre
         None => (trimmed, None),
     };
     let crew = registry.get(base).cloned().ok_or_else(|| {
+        if let Some(replacement) = retired_builtin_crew_replacement(base) {
+            return IdentityError::RetiredBuiltinCrew {
+                crew: base.to_string(),
+                replacement,
+                did_you_mean: registry.keys().cloned().collect(),
+            };
+        }
         IdentityError::invalid_input_with_suggestions(
             format!("crew '{base}' is not defined in [crews.*]"),
             registry.keys().cloned().collect(),

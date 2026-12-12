@@ -156,6 +156,17 @@ pub fn is_disabled_crew_message(message: &str) -> bool {
     message.contains("which is disabled ([crews.") && message.contains("] enabled = false)")
 }
 
+/// Whether `message` is a retired built-in crew refusal from
+/// [`orbit_types::identity::IdentityError::RetiredBuiltinCrew`].
+///
+/// Drain admission and provider-limit wait checks use this alongside
+/// [`is_disabled_crew_message`] so a backlog task still pinned to a removed
+/// built-in crew skips with the migration message instead of crashing the
+/// drain or degrading attention as a provider-limit wait.
+pub fn is_retired_builtin_crew_message(message: &str) -> bool {
+    message.contains("built-in crew '") && message.contains("' was removed;")
+}
+
 fn disabled_crew_subject(crew: &str) -> String {
     format!("crew `{crew}`, which is disabled ([crews.{crew}] enabled = false)")
 }
@@ -333,7 +344,16 @@ pub(crate) fn explain_human_crew_reference(
     };
     for name in human_crews.keys() {
         let undefined = format!("crew '{name}' is not defined in [crews.*]");
-        if let Some((subject, scope)) = message.split_once(&undefined) {
+        let retired =
+            orbit_types::identity::retired_builtin_crew_replacement(name).map(|replacement| {
+                orbit_types::identity::retired_builtin_crew_message(name, replacement)
+            });
+        let matched = message.split_once(&undefined).or_else(|| {
+            retired
+                .as_deref()
+                .and_then(|pattern| message.split_once(pattern))
+        });
+        if let Some((subject, scope)) = matched {
             let subject = subject.trim_end_matches([':', ' ']);
             let subject = if subject.is_empty() {
                 "configuration"
