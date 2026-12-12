@@ -1,8 +1,10 @@
 //! Redaction of tracing fields before they reach a log writer.
 
-use orbit_common::observability::logging::RedactingFields;
+use orbit_common::Env;
+use orbit_common::observability::logging::{RedactingFields, global_jsonl_log_path};
 use orbit_common::test_env::scoped;
 use std::io::{self, Write};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tracing_subscriber::fmt::MakeWriter;
 
@@ -72,4 +74,24 @@ fn capture_redacted_info(emit: impl FnOnce()) -> String {
         .finish();
     tracing::subscriber::with_default(subscriber, emit);
     String::from_utf8(buffer.lock().expect("capture").clone()).expect("utf8 logs")
+}
+
+#[test]
+fn global_log_path_uses_valid_home_fallback() {
+    let env = Env::from_vars([("HOME", ""), ("USERPROFILE", "/profile")]);
+    assert_eq!(
+        global_jsonl_log_path(&env).expect("profile fallback"),
+        Path::new("/profile/.orbit/state/logs/orbit.jsonl")
+    );
+    for env in [
+        Env::default(),
+        Env::from_vars([("HOME", "  "), ("USERPROFILE", "  ")]),
+    ] {
+        let error = global_jsonl_log_path(&env).expect_err("missing home");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            error.to_string(),
+            "cannot resolve HOME/USERPROFILE for JSONL tracing log"
+        );
+    }
 }

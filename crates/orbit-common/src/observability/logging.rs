@@ -64,6 +64,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
 
 use crate::fs::io::{append_private_file, create_private_dir_all};
+use crate::fs::path::home_dir;
 use crate::security::redaction;
 
 /// The JSONL writer's guard. Statics are never dropped, so the guard is held
@@ -659,17 +660,13 @@ pub fn global_jsonl_log_path(env: &crate::Env) -> io::Result<PathBuf> {
             _ => managed_root,
         },
         None => {
-            let home = env
-                .home()
-                .or_else(|| env.userprofile())
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::NotFound,
-                        "cannot resolve HOME/USERPROFILE for JSONL tracing log",
-                    )
-                })?;
-            PathBuf::from(home).join(".orbit")
+            let home = home_dir(env).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "cannot resolve HOME/USERPROFILE for JSONL tracing log",
+                )
+            })?;
+            home.join(".orbit")
         }
     };
 
@@ -754,18 +751,14 @@ fn explicit_root_arg_value() -> Option<String> {
 fn resolve_explicit_log_root(env: &crate::Env, raw: &str) -> io::Result<PathBuf> {
     let value = raw.trim();
     let path = if value == "~" || value.starts_with("~/") {
-        let home = env
-            .home()
-            .or_else(|| env.userprofile())
-            .filter(|home| !home.is_empty())
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "cannot expand '~' in explicit root because HOME/USERPROFILE is not set",
-                )
-            })?;
+        let home = home_dir(env).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "cannot expand '~' in explicit root because HOME/USERPROFILE is not set",
+            )
+        })?;
         let suffix = value.strip_prefix("~/").unwrap_or("");
-        PathBuf::from(home).join(suffix.trim_start_matches('/'))
+        home.join(suffix.trim_start_matches('/'))
     } else {
         let path = PathBuf::from(value);
         if path.is_absolute() {

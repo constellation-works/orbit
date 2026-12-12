@@ -2,13 +2,14 @@
 
 use orbit_common::Env;
 use orbit_common::OrbitError;
+use orbit_common::fs::path::home_dir;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::format::{load_toml_document, write_or_remove_toml_document};
 use super::providers::*;
-use super::workspace::{embedded_launch_root, env_home_dir};
+use super::workspace::embedded_launch_root;
 use super::{
     McpClient, McpClientScope, ORBIT_MCP_SERVER_ID, client_config_paths, vscode_home_user_dir,
 };
@@ -419,7 +420,7 @@ pub fn init_auto_for_workspace(
     //
     // The workspace being registered is known here, so the generated server is
     // bound to it directly rather than re-derived from the checkout.
-    let home_dir = env_home_dir(env);
+    let home_dir = home_dir(env).ok();
     let clients = auto_detected_clients(Some(repo_root), home_dir.as_deref());
     let mut files = BTreeSet::new();
     let mut legacy_before = Vec::new();
