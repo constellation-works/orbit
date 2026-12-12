@@ -208,26 +208,24 @@ pub(super) fn admitted_repair_crew(run: &JobRun) -> Option<&str> {
 }
 
 /// Whether `task` digests to `expected` now or as it stood before any
-/// unbroken run of the newest system crew redraws, and provider-limit
+/// unbroken run of the newest system crew redraws, and automatic
 /// admission write-backs, recorded since `since`.
 ///
 /// Admission redraws an automatic crew under usage pressure [ORB-17770] and
 /// records it as a system `crew_redrawn` entry that keeps the crew's source.
-/// A provider-limit draw records the replacement as `redraw:provider_limit`
-/// on a system `crew_assigned` entry with no assignment cause. Neither
+/// An automatic admission draw records its source on a system
+/// `crew_assigned` entry with no assignment cause. Neither
 /// changes what the task is, so neither orphans an identity a preserved
 /// publication bound earlier [ORB-18560]. Each is undone in memory, newest
 /// first, only while it names the crew and source the task holds at that
 /// point. A recognized change that names a different crew or source stops
 /// the walk. An operator assignment, a caused reassignment, another redraw
-/// reason and a write-back whose before fields were not recorded are left
-/// in place, so the digest still differs. Meaning, tools and complexity
-/// are never undone.
+/// reason outside the automatic admission set and a write-back whose before
+/// fields were not recorded are left in place, so the digest still differs.
+/// Meaning, tools and complexity are never undone.
 ///
-/// Other admission `crew_assigned` write-backs stay with
-/// [`admitted_task_matches`], which knows the repair run. An ordinary
-/// published requeue has no `source_repair_linked` entry, so this walk does
-/// not use that window.
+/// An ordinary published requeue has no `source_repair_linked` entry, so
+/// this walk does not use the repair run's admission window.
 pub(super) fn task_matches_before_crew_redraws(
     task: &Task,
     entries: &[TaskHistoryEntry],
@@ -249,8 +247,8 @@ pub(super) fn task_matches_before_crew_redraws(
 /// reservation, a write tied to another run, and every other digest field
 /// still refuse.
 ///
-/// `reconcile_provider_limit_write_back` additionally undoes a system
-/// `crew_assigned` of `redraw:provider_limit` with no assignment cause and
+/// `reconcile_publication_write_back` additionally undoes a system
+/// `crew_assigned` of an automatic admission source with no assignment cause and
 /// known before fields, without that repair-run window. Ordinary published
 /// adoption sets it. A repair run leaves it unset, so a write outside
 /// `write_back` still refuses.
@@ -260,7 +258,7 @@ fn match_task_before_admission_crew_changes(
     since: chrono::DateTime<Utc>,
     expected: &str,
     write_back: Option<&AdmissionWriteBack<'_>>,
-    reconcile_provider_limit_write_back: bool,
+    reconcile_publication_write_back: bool,
 ) -> Result<bool, OrbitError> {
     let mut earlier = task.clone();
     if task_digest(&earlier)? == expected {
@@ -283,8 +281,8 @@ fn match_task_before_admission_crew_changes(
             continue;
         }
         let restored = admission_write_back_restore(entry, write_back).or_else(|| {
-            if reconcile_provider_limit_write_back {
-                provider_limit_publication_restore(entry)
+            if reconcile_publication_write_back {
+                publication_write_back_restore(entry)
             } else {
                 None
             }
@@ -390,16 +388,12 @@ fn admission_write_back_restore<'a>(
     })
 }
 
-/// A provider-limit admission write-back an ordinary published requeue can
+/// An automatic admission write-back an ordinary published requeue can
 /// undo without a repair link.
 ///
-/// The entry is the shape admission writes after a static draw replaces an
-/// exhausted pool crew: system `crew_assigned`, after source
-/// `redraw:provider_limit`, no assignment cause, and both before fields
-/// known. A known empty before field restores as unset. A caused
-/// reassignment, another redraw reason, an operator write and an unreadable
-/// before field do not match.
-fn provider_limit_publication_restore(entry: &TaskHistoryEntry) -> Option<WriteBackCrew<'_>> {
+/// Only recognized automatic draw sources are accepted; explicit run crews,
+/// other sources, caused assignments and unknown before fields fail closed.
+fn publication_write_back_restore(entry: &TaskHistoryEntry) -> Option<WriteBackCrew<'_>> {
     if entry.by != "system" || entry.event != orbit_types::task::CREW_ASSIGNED_EVENT {
         return None;
     }
@@ -412,7 +406,14 @@ fn provider_limit_publication_restore(entry: &TaskHistoryEntry) -> Option<WriteB
     let after_source = recorded.known_after_source()?;
     if !matches!(
         after_source,
-        orbit_types::task::CrewSource::Redraw(orbit_types::task::RedrawReason::ProviderLimit)
+        orbit_types::task::CrewSource::Experiment { .. }
+            | orbit_types::task::CrewSource::Redraw(
+                orbit_types::task::RedrawReason::ProviderLimit
+                    | orbit_types::task::RedrawReason::ProviderHold
+                    | orbit_types::task::RedrawReason::Allowlist
+                    | orbit_types::task::RedrawReason::UsagePressure
+                    | orbit_types::task::RedrawReason::Pool
+            )
     ) {
         return None;
     }

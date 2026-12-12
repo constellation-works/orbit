@@ -243,7 +243,7 @@ pub(super) fn crew_redraws_keep_every_other_adoption_refusal() {
 /// Record the durable shape `write_task_crew` writes when a static draw
 /// replaces an exhausted pool crew: system `crew_assigned`, after source
 /// `redraw:provider_limit`, no assignment cause, known before fields.
-fn write_provider_limit_crew(f: &Fixture) {
+pub(super) fn write_provider_limit_crew(f: &Fixture) {
     assign_system_crew(
         f,
         CrewSource::Redraw(RedrawReason::ProviderLimit),
@@ -260,11 +260,21 @@ fn assign_system_crew(
     cause: Option<CrewAssignmentCause>,
     known_before: bool,
 ) {
+    assign_system_crew_to(f, after_source, cause, known_before, REPLACEMENT);
+}
+
+pub(super) fn assign_system_crew_to(
+    f: &Fixture,
+    after_source: CrewSource,
+    cause: Option<CrewAssignmentCause>,
+    known_before: bool,
+    to: &str,
+) {
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let from = task.crew.clone().expect("an assigned crew");
     let mut recorded = RecordedCrewAssignment::new(
         CrewAssignmentState::new(Some(from.clone()), task.crew_source.clone()),
-        CrewAssignmentState::new(Some(REPLACEMENT.into()), Some(after_source.clone())),
+        CrewAssignmentState::new(Some(to.into()), Some(after_source.clone())),
     );
     if let Some(cause) = cause {
         recorded = recorded.with_cause(cause);
@@ -272,8 +282,7 @@ fn assign_system_crew(
     if !known_before {
         recorded.unknown.push(CrewAssignmentField::BeforeCrew);
     }
-    let note =
-        format!("crew changed from `{from}` to `{REPLACEMENT}` at admission ({after_source})");
+    let note = format!("crew changed from `{from}` to `{to}` at admission ({after_source})");
     let stores = f.runtime.stores();
     stores
         .task_documents()
@@ -281,7 +290,7 @@ fn assign_system_crew(
             &f.task,
             TaskDocumentUpdateParams {
                 actor: "system".into(),
-                crew: Some(Some(REPLACEMENT.into())),
+                crew: Some(Some(to.into())),
                 crew_source: Some(Some(after_source)),
                 ..Default::default()
             },
@@ -307,6 +316,30 @@ fn assign_system_crew(
 /// A successor whose own provider-limit admission wrote another crew still
 /// adopts the preserved branch and pull request, then continues that branch.
 pub(super) fn provider_limit_write_back_keeps_the_preserved_publication_adoptable() {
+    for source in [
+        CrewSource::Redraw(RedrawReason::Pool),
+        CrewSource::Redraw(RedrawReason::ProviderHold),
+        CrewSource::Redraw(RedrawReason::Allowlist),
+        CrewSource::Redraw(RedrawReason::UsagePressure),
+        CrewSource::Experiment {
+            experiment: "trial".into(),
+            arm: "candidate".into(),
+        },
+    ] {
+        let mut f = Fixture::new();
+        publication(&mut f);
+        requeue(&mut f);
+        // A prior provider-limit write-back may itself need to be undone.
+        write_provider_limit_crew(&f);
+        redraw_crew(&f, "sol", Recorded::Typed);
+        assign_system_crew(&f, source.clone(), None, true);
+        let (_, _, resumed) = resume(&f);
+        let resumed = resumed.unwrap_or_else(|error| panic!("{source}: {error}"));
+        assert_eq!(resumed["outcome"], "resumed_carried", "{source}");
+        assert_eq!(resumed["source_run_id"], f.source.run_id, "{source}");
+        assert_eq!(resumed["reused_branch"], f.branch, "{source}");
+        assert_eq!(resumed["prior_pull_request"], "17", "{source}");
+    }
     let mut f = Fixture::new();
     publication(&mut f);
     requeue(&mut f);

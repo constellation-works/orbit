@@ -1830,6 +1830,7 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
     let mut f = Fixture::drained();
     publication(&mut f);
     requeue(&mut f);
+    super::crew_redraw::write_provider_limit_crew(&f);
     let holder = task::add_task(
         &f.runtime,
         orbit_core::app::task::TaskAddParams {
@@ -1939,6 +1940,15 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
         task.job_run_id.as_deref(),
         Some(held.run_id.as_str()),
         "the requeue leaves the task bound to the held run"
+    );
+
+    // The next admission draws a different pool crew after the limit clears.
+    super::crew_redraw::assign_system_crew_to(
+        &f,
+        orbit_types::task::CrewSource::Redraw(orbit_types::task::RedrawReason::Pool),
+        None,
+        true,
+        "sol",
     );
 
     let entry = published_delivery(&f);
