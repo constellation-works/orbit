@@ -124,6 +124,14 @@ measurements settles in `review` until an operator records each criterion
 met). For execution mechanics, see
 [Distributed drain](../../orbit/references/setup/distributed-drain-setup.md).
 
+A report whose only partial is owed to `bubblewrap_tests` is eligible for
+native pre-merge candidate selection, as are reports whose partials are owed
+only to `required_checks` or `merged`. That eligibility does not mean the PR
+is ready to merge. Before requesting a merge, Orbit verifies hosted Linux
+evidence for every named test on the current head; absent or stale evidence,
+or a pass that omits a named test, prevents the merge (direct landing refuses
+and auto-landing skips the candidate).
+
 The owner also reads the newest unmet-criteria report when it lands a claimed
 leaf under `workflow.distributed_completion = "done"`. On a claimed PR
 landing (ordinary or intent reconciliation), the owner attaches observed

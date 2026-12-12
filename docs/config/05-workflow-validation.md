@@ -215,6 +215,8 @@ Claimed landing reads persisted obligations, so a repair or replacement handoff 
 
 Any other criterion an implementer hands off unmet or only partly met goes in `unmet_criteria`.
 
+A report whose only partial is owed to `bubblewrap_tests` is eligible for native pre-merge candidate selection, as are reports whose partials are owed only to `required_checks` or `merged`. That eligibility does not mean the PR is ready to merge. Before requesting a merge, Orbit must verify hosted Linux evidence for every named test on the current head; absent or stale evidence, or a pass that omits a named test, prevents the merge (direct landing refuses and auto-landing skips the candidate).
+
 A `--complete` run or `workflow.distributed_completion = "done"` owner landing keeps the task in `review` for a person while any reported criterion stays unmet or unobserved, or the newest report cannot be read; a `partial` whose `owed_to` evidence (`required_checks`, `merged` or `bubblewrap_tests`) the route observed on the landed PR head is recorded met by the pipeline instead — `bubblewrap_tests` counts when hosted Linux evidence proves the named tests on that head with all required checks explicitly passed — while independent holds such as outstanding post-deploy criteria or `completion.hold` rules still keep the task in `review` ([unmet criteria hold](11-review.md#unmet-criteria-hold)). `base_ci` is never observed.
 
 ## Post-sync build check
