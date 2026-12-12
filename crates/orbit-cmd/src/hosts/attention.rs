@@ -16,17 +16,37 @@ use orbit_mcp::federated::{
     FederatedMcpHost, InProcessDestinationProbe, SshDestinationProbe,
 };
 use orbit_mcp::{McpHost, McpSessionAuthority};
-use orbit_registry::hosts::load_host_registry;
 use orbit_registry::workspace_registry::{
     WorkspaceValidationMode, load_validated_registry_from, local_workspaces, registry_path_for,
 };
 use orbit_types::tool::{McpToolDefinition, ToolSessionContext, mcp_advertised_tool_name};
 use orbit_types::workspace::WorkspaceStatus;
 use serde_json::{Value, json};
+use std::borrow::Borrow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::registry_runtime::RegisteredRuntimeFactory;
+use crate::registry_runtime::{RegisteredRuntimeFactory, ResolvedWorkspaceSelection};
+
+/// Host coordinates for an unbound local `orbit.attention` read.
+pub struct LocalAttentionHost<'a> {
+    /// Global Orbit root holding the workspace registry.
+    pub global_root: &'a Path,
+    /// Machine ID stamped on the tool session context.
+    pub process_machine_id: &'a str,
+    /// Machine display name stamped on the tool session context.
+    pub process_machine_name: &'a str,
+}
+
+/// Result of one unbound local `orbit.attention` read.
+pub struct LocalAttentionRead {
+    /// Serialized attention envelope returned by Core.
+    pub output: Value,
+    /// Workspace checkout whose observational runtime served the read.
+    pub selected: ResolvedWorkspaceSelection,
+    /// Retired-name forwarding warnings raised while resolving selectors.
+    pub forward_warnings: Vec<String>,
+}
 
 /// Narrow in-process [`McpHost`] serving local workspace discovery and
 /// `orbit.attention` candidate/direct reads for the dashboard's attention
@@ -53,97 +73,34 @@ impl LocalAttentionMcpHost {
         ))
     }
 
-    fn open_observational(&self, selector: &str) -> Result<Core, OrbitError> {
-        let selected =
-            RegisteredRuntimeFactory::resolve_workspace_selector(&self.global_root, selector)?;
-        RegisteredRuntimeFactory::open_registered_checkout_observational(
-            &self.global_root,
-            &selected.workspace,
-            &selected.checkout,
-        )
-        .map(orbit_core::app::workspace::Opening::into_command_core)
-    }
-
-    fn open_any_active_local(&self, prior_error: Option<OrbitError>) -> Result<Core, OrbitError> {
-        let registry_path = registry_path_for(&self.global_root);
-        let registry =
-            load_validated_registry_from(&registry_path, WorkspaceValidationMode::InMemory)?;
-        let mut first_error = prior_error;
-        for (workspace, checkout) in local_workspaces(&registry) {
-            if workspace.status != WorkspaceStatus::Active {
-                continue;
-            }
-            match RegisteredRuntimeFactory::open_registered_checkout_observational(
-                &self.global_root,
-                workspace,
-                checkout,
-            ) {
-                Ok(opening) => return Ok(opening.into_command_core()),
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
-        }
-        Err(first_error.unwrap_or_else(|| {
-            OrbitError::InvalidInput(
-                "no active local workspace is registered on this host to read attention".into(),
-            )
-        }))
-    }
-
-    fn open_attention_core(
-        &self,
-        selectors: &[String],
-        candidate_read: bool,
-    ) -> Result<Core, OrbitError> {
-        if candidate_read && !selectors.is_empty() {
-            let mut first_error = None;
-            for selector in selectors {
-                match self.open_observational(selector) {
-                    Ok(core) => return Ok(core),
-                    Err(error) => {
-                        first_error.get_or_insert(error);
-                    }
-                }
-            }
-            return self.open_any_active_local(first_error);
-        }
-        if let Some(selector) = selectors.first() {
-            return self.open_observational(selector);
-        }
-        self.open_any_active_local(None)
-    }
-
     fn call_attention(
         &self,
-        mut input: Value,
-        mut context: ToolSessionContext,
+        input: Value,
+        context: ToolSessionContext,
     ) -> Result<Value, OrbitError> {
-        let selectors =
-            orbit_common::protocol::tool_input::optional_string_list_alias(&input, &["workspace"])?
-                .unwrap_or_default();
-        let candidate_read = input.get("candidate_read") == Some(&Value::Bool(true))
-            && context.mcp_client_name.as_deref() == Some(ATTENTION_AGGREGATOR_CLIENT);
-        if selectors.is_empty() && !candidate_read {
-            input["all"] = Value::Bool(true);
-        }
-        let core = self.open_attention_core(&selectors, candidate_read)?;
-        context.workspace_id = None;
-        context.workspace = None;
-        context.process_machine_id = Some(self.process_machine_id.clone());
-        context.process_machine_name = Some(self.process_machine_name.clone());
-        tool::exec(
-            &core,
-            tool::Command::Run {
-                name: "orbit.attention".to_string(),
-                input,
-                agent: None,
-                model: None,
-                entry_point: ToolEntryPoint::Mcp,
-                session: context,
+        read_local_attention(
+            LocalAttentionHost {
+                global_root: &self.global_root,
+                process_machine_id: &self.process_machine_id,
+                process_machine_name: &self.process_machine_name,
             },
-        )?
-        .into_value()
+            input,
+            context,
+            |selected| {
+                RegisteredRuntimeFactory::open_registered_checkout_observational(
+                    &self.global_root,
+                    &selected.workspace,
+                    &selected.checkout,
+                )
+                .map(orbit_core::app::workspace::Opening::into_command_core)
+            },
+            || {
+                OrbitError::InvalidInput(
+                    "no active local workspace is registered on this host to read attention".into(),
+                )
+            },
+        )
+        .map(|read| read.output)
     }
 }
 
@@ -189,6 +146,69 @@ impl McpHost for LocalAttentionMcpHost {
             "tool '{name}' is outside the attention reader's read-only surface"
         )))
     }
+}
+
+/// Open an observational runtime for an unbound local `orbit.attention` call
+/// and execute `orbit.attention` against it.
+///
+/// `open_core` chooses how each candidate checkout's observational [`Core`] is
+/// opened (per call for the dashboard, cached per server for the MCP host).
+/// `no_workspace_error` supplies the error when no active local workspace is
+/// registered and no earlier selector or open error was recorded.
+pub fn read_local_attention<C: Borrow<Core>>(
+    host: LocalAttentionHost<'_>,
+    mut input: Value,
+    mut context: ToolSessionContext,
+    mut open_core: impl FnMut(&ResolvedWorkspaceSelection) -> Result<C, OrbitError>,
+    no_workspace_error: impl FnOnce() -> OrbitError,
+) -> Result<LocalAttentionRead, OrbitError> {
+    let selectors =
+        orbit_common::protocol::tool_input::optional_string_list_alias(&input, &["workspace"])?
+            .unwrap_or_default();
+    let candidate_read = input.get("candidate_read") == Some(&Value::Bool(true))
+        && context.mcp_client_name.as_deref() == Some(ATTENTION_AGGREGATOR_CLIENT);
+    let mut forward_warnings = Vec::new();
+    let (selected, core) = if candidate_read && !selectors.is_empty() {
+        open_candidate_attention_core(
+            host.global_root,
+            &selectors,
+            &mut forward_warnings,
+            &mut open_core,
+            no_workspace_error,
+        )?
+    } else if let Some(selector) = selectors.first() {
+        let selected =
+            RegisteredRuntimeFactory::resolve_workspace_selector(host.global_root, selector)?;
+        if let Some(warning) = selected.forward_warning() {
+            forward_warnings.push(warning);
+        }
+        let core = open_core(&selected)?;
+        (selected, core)
+    } else {
+        input["all"] = Value::Bool(true);
+        open_any_active_local_core(host.global_root, None, &mut open_core, no_workspace_error)?
+    };
+    context.workspace_id = None;
+    context.workspace = None;
+    context.process_machine_id = Some(host.process_machine_id.to_string());
+    context.process_machine_name = Some(host.process_machine_name.to_string());
+    let output = tool::exec(
+        core.borrow(),
+        tool::Command::Run {
+            name: "orbit.attention".to_string(),
+            input,
+            agent: None,
+            model: None,
+            entry_point: ToolEntryPoint::Mcp,
+            session: context,
+        },
+    )?
+    .into_value()?;
+    Ok(LocalAttentionRead {
+        output,
+        selected,
+        forward_warnings,
+    })
 }
 
 /// Run `orbit.attention` for `workspace` (`None` or `Some("all")` selects
@@ -239,8 +259,68 @@ pub fn attention_read(
         )),
     );
     let client = FederatedMcpHost::new(destinations, Arc::new(probe))
-        .with_attention_fanout(attention_fanout(global_root));
+        .with_attention_fanout(federated::AttentionFanout::from_global_root(global_root));
     client.call_tool("orbit.attention", input, identity.session_context)
+}
+
+fn open_candidate_attention_core<C>(
+    global_root: &Path,
+    selectors: &[String],
+    forward_warnings: &mut Vec<String>,
+    open_core: &mut impl FnMut(&ResolvedWorkspaceSelection) -> Result<C, OrbitError>,
+    no_workspace_error: impl FnOnce() -> OrbitError,
+) -> Result<(ResolvedWorkspaceSelection, C), OrbitError> {
+    let mut first_error: Option<OrbitError> = None;
+    for selector in selectors {
+        let selected =
+            match RegisteredRuntimeFactory::resolve_workspace_selector(global_root, selector) {
+                Ok(selected) => selected,
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                    continue;
+                }
+            };
+        match open_core(&selected) {
+            Ok(core) => {
+                if let Some(warning) = selected.forward_warning() {
+                    forward_warnings.push(warning);
+                }
+                return Ok((selected, core));
+            }
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    open_any_active_local_core(global_root, first_error, open_core, no_workspace_error)
+}
+
+fn open_any_active_local_core<C>(
+    global_root: &Path,
+    mut first_error: Option<OrbitError>,
+    open_core: &mut impl FnMut(&ResolvedWorkspaceSelection) -> Result<C, OrbitError>,
+    no_workspace_error: impl FnOnce() -> OrbitError,
+) -> Result<(ResolvedWorkspaceSelection, C), OrbitError> {
+    let registry_path = registry_path_for(global_root);
+    let registry = load_validated_registry_from(&registry_path, WorkspaceValidationMode::InMemory)?;
+    for (workspace, checkout) in local_workspaces(&registry) {
+        if workspace.status != WorkspaceStatus::Active {
+            continue;
+        }
+        let selected = ResolvedWorkspaceSelection {
+            workspace: workspace.clone(),
+            checkout: checkout.clone(),
+            local_root: checkout.orbit_dir.clone(),
+            forwarded_from: None,
+        };
+        match open_core(&selected) {
+            Ok(core) => return Ok((selected, core)),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    Err(first_error.unwrap_or_else(no_workspace_error))
 }
 
 fn attention_input(workspace: Option<&str>) -> Value {
@@ -248,25 +328,4 @@ fn attention_input(workspace: Option<&str>) -> Value {
         None | Some("all") => json!({ "all": true }),
         Some(selector) => json!({ "workspace": [selector] }),
     }
-}
-
-fn attention_fanout(global_root: &Path) -> federated::AttentionFanout {
-    let mut fanout = federated::AttentionFanout {
-        host_registry_root: Some(global_root.to_path_buf()),
-        ..Default::default()
-    };
-    if let Ok(registry) = load_host_registry(global_root) {
-        fanout.host_names = registry
-            .hosts()
-            .entries()
-            .iter()
-            .map(|host| (host.machine_id.clone(), host.name.clone()))
-            .collect();
-        if let Some(local) = registry.local() {
-            fanout
-                .host_names
-                .insert(local.id.clone(), local.name.clone());
-        }
-    }
-    fanout
 }

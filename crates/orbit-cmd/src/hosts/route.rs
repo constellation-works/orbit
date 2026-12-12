@@ -114,20 +114,13 @@ pub fn routed_client(
         None,
         authority,
     );
-    let host_names = registry
-        .hosts()
-        .entries()
-        .iter()
-        .map(|entry| (entry.machine_id.clone(), entry.name.clone()))
-        .collect();
     let root = global_root.to_path_buf();
     Ok(FederatedMcpHost::new(destinations, Arc::new(probe))
         .with_task_prefix_routing(registry.task_prefix_table())
-        .with_attention_fanout(federated::AttentionFanout {
-            host_names,
-            host_registry_root: Some(global_root.to_path_buf()),
-            ..Default::default()
-        })
+        .with_attention_fanout(federated::AttentionFanout::from_host_registry(
+            global_root,
+            &registry,
+        ))
         .with_local_mirror_hint(Arc::new(move |task_id| {
             local_mirror_workspace(&root, task_id)
         })))

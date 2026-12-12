@@ -125,32 +125,10 @@ pub(crate) fn federated_aggregate_client(
         )),
     );
     Ok(
-        federated::FederatedMcpHost::new(destinations, Arc::new(probe))
-            .with_attention_fanout(attention_fanout(&global_root_for_fanout)),
+        federated::FederatedMcpHost::new(destinations, Arc::new(probe)).with_attention_fanout(
+            federated::AttentionFanout::from_global_root(&global_root_for_fanout),
+        ),
     )
-}
-
-/// The fixed attention fan-out budget, registered names for attribution,
-/// and the registry to reread for active offline acknowledgements.
-pub(crate) fn attention_fanout(global_root: &std::path::Path) -> federated::AttentionFanout {
-    let mut fanout = federated::AttentionFanout {
-        host_registry_root: Some(global_root.to_path_buf()),
-        ..Default::default()
-    };
-    if let Ok(registry) = orbit_registry::hosts::load_host_registry(global_root) {
-        fanout.host_names = registry
-            .hosts()
-            .entries()
-            .iter()
-            .map(|host| (host.machine_id.clone(), host.name.clone()))
-            .collect();
-        if let Some(local) = registry.local() {
-            fanout
-                .host_names
-                .insert(local.id.clone(), local.name.clone());
-        }
-    }
-    fanout
 }
 
 /// Serve the federated mux: the accepting machine plus operator-configured
@@ -232,7 +210,9 @@ pub(in crate::command::mcp) fn serve_mcp_federated_stdio(
             .with_local_mirror_hint(Arc::new(move |task_id| {
                 orbit_cmd::hosts::local_mirror_workspace(&mirror_root, task_id)
             }))
-            .with_attention_fanout(attention_fanout(&global_root_for_bridge)),
+            .with_attention_fanout(federated::AttentionFanout::from_global_root(
+                &global_root_for_bridge,
+            )),
     );
     let host = with_claimed_owner_bridge(
         host,
