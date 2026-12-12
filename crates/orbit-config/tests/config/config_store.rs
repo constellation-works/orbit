@@ -64,7 +64,7 @@ fn global_only_workspace_key_refusal_points_to_global_config_and_leaves_workspac
         .expect_err("acts.host_workspace must be refused in the workspace config")
         .to_string();
     assert!(
-        acts_refusal.contains("--global") && acts_refusal.contains(global_path_text.as_ref()),
+        acts_refusal.contains("--global") && acts_refusal.contains(&global_path_text),
         "acts.host_workspace workspace write refusal must point to --global: {acts_refusal}"
     );
     assert_eq!(
