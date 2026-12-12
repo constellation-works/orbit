@@ -50,7 +50,9 @@ macro_rules! assemble_config_settings {
     },
     machine_github_quota_delivery_reserve_percent: u8 => u8 {
         key: "machine.github_quota.delivery_reserve_percent", value_type: "integer",
-        description: "Share of the host's GitHub API core quota only delivery mutations may spend.",
+        description: "Share of the host's GitHub API core quota reserved for delivery \
+                      mutations; agent and background reads with a zero class reserve may spend \
+                      it, and the exhaustion hold still refuses all callers.",
         section: ConfigSection::Machine, order: 39,
         allowed: integers(0, 100, "%"),
         resolve: |raw: Option<u8>|
