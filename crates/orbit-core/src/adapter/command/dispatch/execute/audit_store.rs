@@ -8,9 +8,10 @@ use orbit_tools::ToolExecutionKind;
 use orbit_tools::plugin::{take_delivered_plugin_secret_names, take_plugin_secret_updates};
 use orbit_types::plugin::PluginProvenance;
 use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::workflow::PluginCallBinding;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::time::Instant;
 
@@ -33,6 +34,17 @@ const REFUSED_ARGUMENTS_MAX_BYTES: usize = 4096;
 
 thread_local! {
     static DENIAL_LIVENESS: Cell<Option<bool>> = const { Cell::new(None) };
+    static PLUGIN_CALL_BINDING: RefCell<Option<PluginCallBinding>> = const { RefCell::new(None) };
+}
+
+/// Record the run binding a bound run's call to the binding's plugin serves
+/// under, served or refused, for the enclosing audited dispatch's row.
+pub(crate) fn stamp_plugin_call_binding(binding: PluginCallBinding) {
+    PLUGIN_CALL_BINDING.with(|slot| *slot.borrow_mut() = Some(binding));
+}
+
+fn take_plugin_call_binding() -> Option<PluginCallBinding> {
+    PLUGIN_CALL_BINDING.with(|slot| slot.borrow_mut().take())
 }
 
 /// Outcome of [`crate::OrbitRuntime::execute_tool_command_dispatch`]: the tool's JSON
@@ -191,6 +203,7 @@ where
     // backend did with `secret_updates`: names and applied/refused only.
     let _ = take_delivered_plugin_secret_names();
     let _ = take_plugin_secret_updates();
+    let _ = take_plugin_call_binding();
     // Minted before the tool runs so a callback it binds can record this
     // row's id as `entry_execution_id`. The frame pops when this dispatch
     // ends, including when the tool fails.
@@ -204,6 +217,7 @@ where
     let resident_cycle_liveness = take_registered_tool_denial_liveness();
     let plugin_secrets = take_delivered_plugin_secret_names();
     let plugin_secret_updates = take_plugin_secret_updates();
+    let plugin_binding = take_plugin_call_binding();
     let callback = take_callback_plugin_provenance();
     let decision = match &callback {
         Some(callback) => callback.decision.clone(),
@@ -343,6 +357,7 @@ where
         brokered_peer_pid,
         session_model: session_model.as_deref(),
         decision: decision.as_ref(),
+        plugin_binding: plugin_binding.as_ref(),
     };
     let mut audit_write = persist_audit(&params, invocation());
     // The tool's store and the global audit database are different files, so

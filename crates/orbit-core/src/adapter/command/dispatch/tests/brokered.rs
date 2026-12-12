@@ -32,7 +32,7 @@ use crate::runtime::plugin::broker::{
 };
 use crate::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
 
-const RUN_ID: &str = "jrun-broker-run";
+pub(super) const RUN_ID: &str = "jrun-broker-run";
 
 const RUN_TASK: &str = "ORB-RUN-1";
 
@@ -43,7 +43,7 @@ const DECOY_TASK: &str = "ORB-DECOY-9";
 const DECOY_RUN: &str = "jrun-decoy";
 
 /// Echo the envelope back, so a test reads the call context the backend got.
-const ECHO_BACKEND: &str =
+pub(super) const ECHO_BACKEND: &str =
     "#!/bin/sh\ninput=$(cat)\nprintf '{\"ok\":true,\"output\":{\"envelope\":%s}}\\n' \"$input\"\n";
 
 /// Rotate `refresh_token` from the version the call was delivered.
@@ -101,18 +101,18 @@ impl FamilyDispatch for OrbitRuntime {
     }
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     // Dropped first, so HOME and the decoys are restored before the tree goes.
     _env: ScopedEnv,
     _root: TempDir,
-    global_root: PathBuf,
+    pub(super) global_root: PathBuf,
     workspace_root: PathBuf,
-    worktree: PathBuf,
+    pub(super) worktree: PathBuf,
     sources: PathBuf,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         // The broker refuses a socket path longer than `sun_path` rather than
         // moving it, and the default macOS temp directory is too deep for the
         // run directory beneath it. Keep the root short, as the broker's own
@@ -181,12 +181,12 @@ impl Fixture {
         }
     }
 
-    fn runtime(&self) -> OrbitRuntime {
+    pub(super) fn runtime(&self) -> OrbitRuntime {
         crate::composition::from_roots(&self.global_root, &self.workspace_root).expect("runtime")
     }
 
     /// Install and enable a one-tool exec plugin `<name>.hello`.
-    fn plugin(&self, name: &str, backend: &str, secrets: Option<&str>) {
+    pub(super) fn plugin(&self, name: &str, backend: &str, secrets: Option<&str>) {
         self.plugin_kind(name, backend, secrets, "exec");
     }
 
@@ -228,7 +228,7 @@ impl Fixture {
 
     /// The record the step runner builds for a sandboxed run whose activity
     /// allows `allowed`.
-    fn run(&self, allowed: &[&str]) -> PluginBrokerRun {
+    pub(super) fn run(&self, allowed: &[&str]) -> PluginBrokerRun {
         PluginBrokerRun {
             run_id: RUN_ID.to_string(),
             job_run_id: Some(RUN_ID.to_string()),
@@ -258,15 +258,15 @@ impl Fixture {
 }
 
 /// A broker serving `run` for this process, and the runtime its calls audit to.
-struct Serving {
+pub(super) struct Serving {
     broker: PluginBroker,
-    runtime: OrbitRuntime,
+    pub(super) runtime: OrbitRuntime,
 }
 
 impl Serving {
     /// Send one §4.3 request and return the broker's response, framed by
     /// hand so the wire format itself is under test.
-    fn call(&self, request: Value) -> Value {
+    pub(super) fn call(&self, request: Value) -> Value {
         let mut stream = UnixStream::connect(self.broker.socket_path()).expect("connect");
         stream
             .set_read_timeout(Some(Duration::from_secs(60)))
@@ -283,7 +283,7 @@ impl Serving {
         serde_json::from_slice(&response).expect("response is JSON")
     }
 
-    fn rows(&self, tool: &str) -> Vec<AuditEvent> {
+    pub(super) fn rows(&self, tool: &str) -> Vec<AuditEvent> {
         crate::app::audit::list_audit_events(
             self.runtime.stored(),
             None,
@@ -348,7 +348,7 @@ impl Drop for RestoreOrbitMode {
     }
 }
 
-fn serve(fixture: &Fixture, run: PluginBrokerRun) -> Serving {
+pub(super) fn serve(fixture: &Fixture, run: PluginBrokerRun) -> Serving {
     let runtime = fixture.runtime();
     let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run));
     let broker = PluginBroker::start(&fixture.global_root, RUN_ID, dispatch).expect("start broker");
@@ -358,7 +358,7 @@ fn serve(fixture: &Fixture, run: PluginBrokerRun) -> Serving {
     Serving { broker, runtime }
 }
 
-fn request(tool: &str, input: Value, cwd: &Path) -> Value {
+pub(super) fn request(tool: &str, input: Value, cwd: &Path) -> Value {
     json!({
         "schema_version": 1,
         "tool": tool,

@@ -843,6 +843,54 @@ impl std::fmt::Display for TaskPilotRefusalCode {
     }
 }
 
+/// Stable refusal codes of an owner-issued run binding, carried by
+/// [`crate::OrbitError::RunBindingRefused`] and reported unchanged by every
+/// transport. Each is an authority decision: issuance refuses the dispatch,
+/// and a bound run's call to the binding's plugin is refused rather than
+/// served as an unbound call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunBindingRefusalCode {
+    /// The dispatcher is not one the owner config lets issue the binding,
+    /// or the binding was supplied through a path that cannot issue one.
+    DispatchUnauthorized,
+    /// The owner config declares no binding by that name.
+    Unknown,
+    /// The binding is declared for another workspace.
+    WorkspaceMismatch,
+    /// The binding's `expires_at` has passed.
+    Expired,
+    /// The binding's definition or the role definition it names changed
+    /// since the run was issued the binding.
+    RevisionChanged,
+    /// The binding record, the definition it was issued from, or the role
+    /// definition that definition names is missing or unreadable.
+    Missing,
+    /// The run the binding was issued to has ended.
+    RunEnded,
+}
+
+impl RunBindingRefusalCode {
+    /// The protocol name exposed as the structured error code.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DispatchUnauthorized => "run_binding_dispatch_unauthorized",
+            Self::Unknown => "run_binding_unknown",
+            Self::WorkspaceMismatch => "run_binding_workspace_mismatch",
+            Self::Expired => "run_binding_expired",
+            Self::RevisionChanged => "run_binding_revision_changed",
+            Self::Missing => "run_binding_missing",
+            Self::RunEnded => "run_binding_run_ended",
+        }
+    }
+}
+
+impl std::fmt::Display for RunBindingRefusalCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Why a source-repair requeue refused the run it would repair, carried by
 /// [`crate::OrbitError::SourceRepairRunStateRefused`].
 ///

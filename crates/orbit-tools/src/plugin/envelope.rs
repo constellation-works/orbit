@@ -212,6 +212,12 @@ impl<'a> PluginSecretUpdateEntry<'a> {
 /// host sets, so a backend can bind a write to the task that authorized it;
 /// they are `null` for an interactive call. Tool input never reaches them.
 ///
+/// `binding` is the owner-issued run binding of that run
+/// ([`ToolContext::run_binding`]), delivered only when its plugin namespace is
+/// this plugin's. Every other plugin, an interactive call and an unbound run
+/// get `null`. The host set it after re-validating the binding, so a backend
+/// can trust it as the run's office; tool input never reaches it.
+///
 /// `tool_name` is `Some` only for `mcp`: the `exec` envelope already names the
 /// tool at its top level, while one `mcp` child serves every tool of its
 /// plugin and has no `ORBIT_TOOL_NAME` in its environment (§4.2).
@@ -242,6 +248,7 @@ pub(crate) fn call_context(
             .activity_binding
             .as_ref()
             .map(|binding| binding.job_run_id.as_str()),
+        "binding": delivered_run_binding(spec, ctx),
     });
     if let Some(fields) = context.as_object_mut() {
         if let Some(tool_name) = tool_name {
@@ -261,6 +268,18 @@ pub(crate) fn call_context(
         }
     }
     context
+}
+
+/// The run binding this plugin's call receives as `context.binding`: the
+/// host-set binding when its plugin namespace is this plugin's, else `null`.
+/// The namespace check is repeated here so no other plugin can read it, even
+/// if a host set it for a call it should not have.
+fn delivered_run_binding(spec: &PluginBackendSpec, ctx: &ToolContext) -> Value {
+    ctx.run_binding
+        .as_ref()
+        .filter(|binding| binding.plugin == spec.provenance.name)
+        .and_then(|binding| serde_json::to_value(binding).ok())
+        .unwrap_or(Value::Null)
 }
 
 /// Replace every occurrence of any pattern with one marker. Matches are found

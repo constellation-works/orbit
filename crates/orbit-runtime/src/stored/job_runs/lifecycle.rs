@@ -134,11 +134,26 @@ impl JobRuns {
         })
     }
 
+    /// Record the run's resolved crew and, for a bound run, stamp that crew
+    /// as its binding's actor in the same transaction. The actor is stamped
+    /// once: a later crew record leaves it unchanged.
     pub fn record_job_run_crew(&self, run_id: &str, crew: &Crew) -> Result<bool, OrbitError> {
-        self.update_run(run_id, |run| {
+        let actor = serde_json::to_string(&orbit_types::workflow::RunBindingActor {
+            crew: crew.name.clone(),
+            model: crew.assignment.model.clone(),
+            provider: crew.assignment.provider.clone(),
+        })
+        .map_err(|error| OrbitError::Store(format!("serialize run binding actor: {error}")))?;
+        self.store.write(|tx| {
+            let runs = tx.job_run();
+            let Some(mut run) = runs.get(&self.workspace_id, run_id)? else {
+                return Ok(false);
+            };
             run.resolved_crew = Some(crew.name.clone());
             run.crew_model = Some(crew.assignment.model.clone());
-            Ok(())
+            runs.put(&self.workspace_id, &run, None)?;
+            runs.stamp_binding_actor(&self.workspace_id, run_id, &actor)?;
+            Ok(true)
         })
     }
 

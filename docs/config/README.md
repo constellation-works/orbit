@@ -59,7 +59,7 @@ Pick the subject, then open its page. Every page in this folder is listed once.
 | Running agents safely | [Execution configuration](10-execution.md) | `[execution]`: the agent subprocess, its environment and provider credentials |
 | Upkeep and extras | [Operational settings and limits](13-operations.md) | Housekeeping, operator acts (`[acts]`), failing-job warnings, fixed limits, the security sweep and resident consensus |
 | Upkeep and extras | [Host-health configuration](29-host-health.md) | The weekly `host-health` auto-task: schedule, collection, service discovery, findings and artifacts |
-| Upkeep and extras | [Experiments, workspace seeding, and plugins](14-extensions.md) | Experiments, workspace seeding and plugins |
+| Upkeep and extras | [Experiments, workspace seeding, and plugins](14-extensions.md) | Experiments, workspace seeding, plugins and run bindings |
 | Errors | [Validation and errors](15-validation.md) | Config load errors, deprecated keys and how to fix each |
 
 The rest of this page explains the parts every page assumes: the two files, how they layer, and the `orbit config` commands.
@@ -123,7 +123,7 @@ A workspace file holding only `[plugin_enablement]` does not count as a workspac
 
 ### Keys that belong to one file
 
-- `[machine]`, `[acts]` and each crew's [`env`](19-crew-accounts.md#per-crew-credentials-env) are global-only.
+- `[machine]`, `[acts]`, [`[run_bindings]`](14-extensions.md#declare-run-bindings) and each crew's [`env`](19-crew-accounts.md#per-crew-credentials-env) are global-only.
 - `[plugin_enablement]` is workspace-only.
 - Any of them in the wrong file is refused at load, and the error names the file.
 
@@ -179,7 +179,7 @@ Both ship modes also get `review.minutes = 30`, an explicit 30-minute budget. Ea
 Without a workspace file, `config set` needs one of two flags:
 
 - `--fresh` starts an empty file.
-- `--seed-from-global` copies the global file without its global-only keys: `[machine]`, `[acts]` and each `[crews.<name>] env`.
+- `--seed-from-global` copies the global file without its global-only keys: `[machine]`, `[acts]`, `[run_bindings]` and each `[crews.<name>] env`.
 
 ## What `orbit config show` prints
 

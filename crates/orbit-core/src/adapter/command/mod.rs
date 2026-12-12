@@ -32,7 +32,9 @@ pub use dispatch::{
     execute_tool_command_dispatch_with_session_context_and_env,
     execute_tool_command_with_session_context,
 };
-pub(crate) use dispatch::{mark_tool_audit_recorded, stamp_registered_tool_denial_liveness};
+pub(crate) use dispatch::{
+    mark_tool_audit_recorded, stamp_plugin_call_binding, stamp_registered_tool_denial_liveness,
+};
 pub use orbit_tools::tool_suggestions;
 pub use plugin::{
     HostPluginMcpCache, HostPluginMcpSurface, MAX_PLUGIN_SECRET_BYTES, PluginAddOptions,

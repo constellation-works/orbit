@@ -14,7 +14,8 @@ pub use auto_drain_receipt::{
 pub(crate) use pipeline_run::{
     ChildPipelineAdmission, ChildSubmission, PipelineSubmission, SubmittedDefinition,
     submit_automation_pipeline_run, submit_catalog_job_run, submit_child_pipeline_run,
-    submit_no_input_catalog_job_run, submit_pipeline_run_with_trigger, submit_shipped_keyed_run,
+    submit_job_run_with_binding, submit_no_input_catalog_job_run, submit_pipeline_run_with_trigger,
+    submit_shipped_keyed_run,
 };
 pub use pipeline_run::{submit_job_run, submit_pipeline_run};
 pub use ship::{

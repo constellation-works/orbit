@@ -140,6 +140,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         retry_key,
         reconciliation,
         mut trigger,
+        operator_binding,
     } = submission;
     rt.ensure_registered_record_workspace()?;
     if admission.is_none() {
@@ -177,6 +178,17 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             "source repair input is reserved for explicit operator admission".into(),
         ));
     }
+    // An owner-issued run binding is resolved and authorized here, on the
+    // path every submission surface funnels through, and its input key is
+    // removed so no stored input, resume or child inherits it.
+    let mut input = input;
+    let run_binding = crate::app::run::admit_submission_binding(
+        rt,
+        &mut input,
+        operator_binding,
+        &trigger,
+        admission.map(|admission| admission.parent_run_id.as_str()),
+    )?;
     // Resolve cardinality before reclamation, policy capture, run insertion
     // or resume seeding. Refusal must leave retained candidates untouched.
     let mut catalog_path = None;
@@ -283,13 +295,18 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 reuse_admission || replay_source_run_id.is_some(),
             );
             let submitted_at = Utc::now();
-            let jobs = rt.stores().jobs().with_submission_trigger(trigger.clone());
+            let jobs = rt
+                .stores()
+                .jobs()
+                .with_submission_trigger(trigger.clone())
+                .with_run_binding(run_binding.clone());
             let mut existing_automation_run = false;
             let mut seed_after_insert = false;
             let run = if let Some(admission) = admission {
                 match rt
                     .stores()
                     .jobs()
+                    .with_run_binding(run_binding.clone())
                     .admit_child_job_run(&ChildJobRunAdmissionParams {
                         parent_run_id: admission.parent_run_id.clone(),
                         parent_step_id: admission.parent_step_id.clone(),

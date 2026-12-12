@@ -47,6 +47,9 @@ pub struct RunDetail {
     pub waiting_tasks: WaitingTasks,
     pub worker_limit: Option<orbit_store::contract::WorkerResourceLimitEvidence>,
     pub url: Option<String>,
+    /// The owner-issued run binding the run was issued and its state now;
+    /// `None` for an unbound run.
+    pub binding: Option<crate::app::run::RunBindingView>,
 }
 
 #[derive(Default)]
@@ -221,6 +224,13 @@ fn inspect_run(
     let worker_limit =
         crate::app::run::worker_resource_limit_evidence(runtime.stored(), &run.run_id)?;
     let url = crate::runtime::run_permalink_url(runtime.stored(), &run);
+    let binding = crate::app::run::run_binding_view(runtime, &run).unwrap_or_else(|error| {
+        warn(format!(
+            "warning: run binding unreadable for {}; run shown without it: {error}",
+            run.run_id
+        ));
+        None
+    });
     Ok(ShownRun::Full(Box::new(RunDetail {
         run,
         state,
@@ -243,6 +253,7 @@ fn inspect_run(
         waiting_tasks,
         worker_limit,
         url,
+        binding,
     })))
 }
 

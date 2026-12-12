@@ -10,7 +10,7 @@ mod runtime;
 pub(super) use audit_store::BrokeredAudit;
 #[cfg(test)]
 pub(super) use audit_store::ToolDispatchOutcome;
-pub(crate) use audit_store::stamp_registered_tool_denial_liveness;
+pub(crate) use audit_store::{stamp_plugin_call_binding, stamp_registered_tool_denial_liveness};
 pub(crate) use entry::mark_tool_audit_recorded;
 pub use entry::{ToolEntryPoint, take_tool_audit_recorded, tool_suggestion_context};
 pub(in crate::adapter::command) use global::execute_global_plugin_dispatch;

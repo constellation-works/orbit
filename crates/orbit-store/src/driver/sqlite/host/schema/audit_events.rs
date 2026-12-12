@@ -228,6 +228,14 @@ pub(super) fn apply_audit_plugin_secrets(conn: &Connection) -> Result<(), OrbitE
     add_column_if_missing(conn, "audit_events", "plugin_secrets", "TEXT")
 }
 
+/// v113 `audit_plugin_binding` migration: the id and revision of the run
+/// binding a plugin call served under, as a JSON object (design
+/// `docs/design/plugins/2_design.md` §4.2, "Run bindings"). Additive: an older
+/// binary ignores the column, and every other row leaves it `NULL`.
+pub(super) fn apply_audit_plugin_binding(conn: &Connection) -> Result<(), OrbitError> {
+    add_column_if_missing(conn, "audit_events", "plugin_binding", "TEXT")
+}
+
 /// v31 `audit_plugin_secret_updates` migration: each secret a plugin-backed
 /// tool call's backend asked to rotate through `secret_updates`, as a JSON
 /// object of name to `applied` or `refused` (design

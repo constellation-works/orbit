@@ -1,6 +1,6 @@
 ---
 type: context
-summary: "Settings for experiments ([experiments]), workspace seeding and presets ([seeding]), and plugins (.orbit/plugins.yaml, [plugins.<ns>], [plugin_enablement]), with what each key does."
+summary: "Settings for experiments ([experiments]), workspace seeding and presets ([seeding]), and plugins (.orbit/plugins.yaml, [plugins.<ns>], [plugin_enablement], [run_bindings]), with what each key does."
 created_date: 2026-11-27
 reader: "an operator configuring experiments, workspace seeding, presets or plugins"
 question: "what can I set, and what does each key do?"
@@ -8,7 +8,7 @@ question: "what can I set, and what does each key do?"
 
 # Experiments, workspace seeding, and plugins
 
-This page lists the settings for experiments (`[experiments]`), workspace seeding and presets (`[seeding]`), and plugins (`.orbit/plugins.yaml`, `[plugins.<ns>]`, `[plugin_enablement]`), and explains what each key does.
+This page lists the settings for experiments (`[experiments]`), workspace seeding and presets (`[seeding]`), and plugins (`.orbit/plugins.yaml`, `[plugins.<ns>]`, `[plugin_enablement]`, `[run_bindings]`), and explains what each key does.
 
 A *workspace* is a repository registered with Orbit. A *crew* is a named provider and model; see [Crews and crew selection](06-crews.md). *Admission* is when a drain (`orbit run auto`) or `orbit run ship` takes a task and starts a run. A *routine* or *auto-task* is scheduled work Orbit starts for you. A *plugin* is a host-installed add-on that contributes tools, schedules, skills or dashboard panels.
 
@@ -23,6 +23,7 @@ A *workspace* is a repository registered with Orbit. A *crew* is a named provide
 - [Apply a workspace preset](#apply-a-workspace-preset)
 - [Pin plugins for a workspace](#pin-plugins-for-a-workspace)
 - [Configure and toggle installed plugins](#configure-and-toggle-installed-plugins)
+- [Declare run bindings](#declare-run-bindings)
 
 <a id="experiments--experiments-over-agent-treatments"></a>
 
@@ -461,3 +462,57 @@ graph = false
 - An unset entry inherits the host enable state.
 - Setting `true` never enables a plugin that is disabled on the host (`enable --scope workspace` refuses instead).
 - `orbit plugin sync` applies a pin's `enabled: false` here, never to the host row.
+
+## Declare run bindings
+
+A *run binding* is a named set of opaque strings the owner lets an authorized dispatcher bind to one run. Calls that run makes to one plugin then receive the binding as `context.binding`, so the plugin can act for that subject. Orbit interprets none of the strings: what a role or mandate allows is the plugin's business. See the [plugin standard](../design/plugins/2_design.md), §4.2 "Run bindings".
+
+`[run_bindings.<name>]` is read from the global `~/.orbit/config.toml` only. A workspace `config.toml` that sets `[run_bindings]` is refused at load. So is a workspace `[plugins.<ns>.roles]` for a plugin any global binding names. `orbit config set` does not write the table; edit the global file.
+
+```toml
+# ~/.orbit/config.toml — owner only
+[run_bindings.governor]
+workspace = "ws_orbit"                          # the workspace ID it may be issued in
+plugin = "polity"                               # the one plugin namespace that receives it
+subject = "ws_orbit/governor"                   # opaque
+role = "governor"                               # opaque; its definition is below
+mandate = "steward"                             # opaque
+ttl = "8h"                                      # how long an issued binding lasts
+dispatchers = ["operator", "routine:polity-cycle", "job:polity_council"]
+
+[plugins.polity.roles.governor]                 # the role definition, opaque to Orbit
+may = ["convene", "vote"]
+```
+
+| Key | Values | Meaning |
+|---|---|---|
+| `workspace` | A workspace ID (`ws_*`) | The binding is issued only to runs in this workspace |
+| `plugin` | A plugin namespace | Only this plugin's calls receive `context.binding` |
+| `subject`, `role`, `mandate` | Non-empty strings up to 256 bytes, with no surrounding whitespace or control characters | Passed to the plugin unchanged |
+| `ttl` | Duration (`30m`, `8h`, `1d`, `1w`) | `expires_at` is `issued_at` plus this |
+| `dispatchers` | `operator`, `routine:<name>`, `job:<name>` | Who may issue it; at least one |
+
+The binding name is 1-64 ASCII letters, digits, `-`, `_` or `.`, starting with a letter or digit. An unknown key or a malformed value fails the load and names the key.
+
+**Revision.** Orbit computes each binding's revision as `sha256:<hex>` of the entry together with the role definition it names, read from the global `[plugins.<plugin>.roles.<role>]`. Changing any key of the entry, or that role definition, changes the revision. A binding whose role definition is missing cannot be issued.
+
+**Issuing a binding.** Only these dispatches issue one. Any other dispatch is refused with `run_binding_dispatch_unauthorized`, and nothing is submitted:
+
+- `operator`: `orbit run job <job> --binding <name>` from the operator's own terminal. An agent's nested `orbit`, an MCP session and the dashboard are refused.
+- `routine:<name>`: a run that routine fires with `binding = "<name>"` in its job input.
+- `job:<name>`: a child run that a parent run of job `<name>` dispatches with `binding` in its input.
+
+A `binding` key in the input of any other submission is refused, including `orbit run job --input binding=…`, `orbit.pipeline.invoke` and a foreground run. Admission removes the key before the run is stored, so a resume, replay or child of a bound run is not bound. Other refusals: `run_binding_unknown` (no such binding), `run_binding_missing` (its role definition is missing) and `run_binding_workspace_mismatch` (declared for another workspace).
+
+**What a bound run records.** The run records the binding's name, revision, workspace, plugin, subject, role, mandate, `issued_at` and `expires_at`. The actor is the run's resolved crew, model and provider, recorded once that crew resolves. `orbit run show` prints a `Binding:` line with its state. `orbit run show --json` carries it as `run.binding` with a `state` of `active`, `expired`, `revision_changed`, `missing` or `run_ended`.
+
+**Calls.** A call from a bound run to the binding's plugin is refused, never served unbound, when:
+
+| Code | When |
+|---|---|
+| `run_binding_expired` | `expires_at` has passed |
+| `run_binding_revision_changed` | The entry or its role definition changed since issue |
+| `run_binding_missing` | The entry or its role definition was removed, or the binding record cannot be read |
+| `run_binding_run_ended` | The run has ended |
+
+Every plugin call's audit row records the binding's name and revision in `plugin_binding`, whether the call was served or refused. This change configures no binding. Without a `[run_bindings]` table, every plugin call gets `context.binding: null`.

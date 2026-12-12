@@ -1452,3 +1452,50 @@ fn operator_bypass_committed_mid_sweep_still_fires_once_now() {
     assert!(breaker.trial_started_at.is_some(), "{breaker:?}");
     assert_eq!(breaker_events(&store), ["tripped", "bypass", "trial"]);
 }
+
+/// A routine that names a run binding fires through `submit_bound`. A
+/// dispatcher that cannot issue bindings refuses the fire; it never falls
+/// back to an unbound `submit`.
+#[test]
+fn a_routine_naming_a_binding_is_never_submitted_unbound() {
+    let store = Store::open_in_memory().expect("in-memory store");
+    let mut bound = routine("office", "allow");
+    bound.definition.binding = Some("governor".to_string());
+    bound.definition.validate().expect("a cron routine may name a binding");
+    store
+        .write(|tx| {
+            tx.routine()
+                .insert_cursor("office", &ts(2026, 1, 1, 0, 0, 0).to_rfc3339())
+        })
+        .unwrap();
+    let dispatch = FakeDispatch::default();
+    let reports = run_sweep_core(
+        &store,
+        &collection(vec![bound]),
+        &dispatch,
+        SweepOptions::default(),
+        ts(2026, 1, 1, 0, 1, 0),
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+    )
+    .unwrap();
+    assert_eq!(dispatch.submit_count(), 0, "{reports:?}");
+    let recorded = fires(&store, "office");
+    assert!(
+        recorded
+            .iter()
+            .all(|fire| fire.state != RoutineFireState::Dispatched),
+        "{recorded:?}"
+    );
+    assert!(
+        recorded.iter().any(|fire| fire
+            .detail
+            .as_deref()
+            .is_some_and(|error| error.contains("run_binding_dispatch_unauthorized"))),
+        "{recorded:?}"
+    );
+
+    // Only a cron routine may name one.
+    let mut state = state_routine("office-state", "preparation_eligible").definition;
+    state.binding = Some("governor".to_string());
+    assert!(state.validate().is_err());
+}

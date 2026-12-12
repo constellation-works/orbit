@@ -32,6 +32,7 @@ mod hosts;
 mod hub_registry_metadata;
 mod introspect;
 mod invocations;
+mod job_run_bindings;
 mod job_run_id_allocations;
 mod job_run_states;
 mod job_run_steps;
@@ -1011,6 +1012,18 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "drain_start_cutoff",
         compat: MigrationCompatibility::ReadCompatible,
         apply: drain_intents::apply_drain_start_cutoff,
+    },
+    Migration {
+        version: 112,
+        name: "job_run_bindings",
+        compat: MigrationCompatibility::Additive,
+        apply: job_run_bindings::apply_job_run_bindings,
+    },
+    Migration {
+        version: 113,
+        name: "audit_plugin_binding",
+        compat: MigrationCompatibility::Additive,
+        apply: audit_events::apply_audit_plugin_binding,
     },
 ];
 

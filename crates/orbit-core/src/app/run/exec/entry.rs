@@ -191,6 +191,18 @@ fn run_job_v2_from_yaml_with_retry_source(
             &job_name,
         ));
     }
+    // A foreground run has no authorized dispatcher to issue a run binding.
+    if input
+        .get(orbit_types::workflow::RUN_BINDING_INPUT_KEY)
+        .is_some()
+    {
+        return Err(OrbitError::run_binding_refused(
+            orbit_common::RunBindingRefusalCode::DispatchUnauthorized,
+            format!(
+                "job '{job_name}' runs in the foreground, which cannot issue a run binding;                  submit it with `orbit run job --binding`"
+            ),
+        ));
+    }
     let mut input = input;
     crate::app::run::validate_pilot_string_task_ids_input(rt.host(), &job_name, &spec, &input)?;
     delivery::normalize_delivery_input(&spec, &mut input)?;

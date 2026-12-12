@@ -5,7 +5,7 @@ use super::{
     ArtifactOrigin, CandidateAbsorbed, ClaimRefusalKind, DecisionRefusalCode,
     DependencyNotDelivered, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
     HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure, RecoverableVcsConflict,
-    RemoteToolCode, ResidentCheckpointRefused, SourceRepairAuthorityRefusal,
+    RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
     SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
     UnknownWorkspaceSelector, UpgradeAdmissionRefusal, WorkflowEvidenceUnavailable,
     WorkspaceClaimHeld,
@@ -141,6 +141,15 @@ pub enum OrbitError {
         /// Stable admission code that names the rejected prerequisite.
         code: TaskPilotRefusalCode,
         /// Reader-facing guidance from the admission check.
+        message: String,
+    },
+    /// An owner-issued run binding refused a dispatch, or refused a bound
+    /// run's call to the binding's plugin. The call never proceeds unbound.
+    #[error("{code}: {message}")]
+    RunBindingRefused {
+        /// Stable refusal classification for transport and audit.
+        code: RunBindingRefusalCode,
+        /// Reader-facing explanation of the refusal.
         message: String,
     },
     /// The owner's pull request contract differs from this executor's build.
@@ -911,6 +920,10 @@ impl OrbitError {
                 message: format!("{message}{suffix}"),
             },
             Self::TaskPilotRefused { code, message } => Self::TaskPilotRefused {
+                code,
+                message: format!("{message}{suffix}"),
+            },
+            Self::RunBindingRefused { code, message } => Self::RunBindingRefused {
                 code,
                 message: format!("{message}{suffix}"),
             },

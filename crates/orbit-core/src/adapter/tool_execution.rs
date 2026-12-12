@@ -331,7 +331,16 @@ fn execute_registered_tool_checked(
         return Ok(output);
     }
 
-    if rt.tool_registry().plugin_binding(name).is_some() {
+    if let Some(plugin) = rt.tool_registry().plugin_binding(name) {
+        // A bound run's call to its binding's plugin carries the binding,
+        // re-validated now, or is refused; it never proceeds unbound. Only a
+        // host-attested activity names the run, and anything already on the
+        // context is discarded first so no caller can supply one.
+        tool_context.run_binding = crate::app::run::plugin_call_binding(
+            rt,
+            tool_context.activity_binding.as_ref(),
+            &plugin.provenance.name,
+        )?;
         // Callback sessions inherit the workspace this host resolved.
         tool_context.session_context.workspace_id = rt.workspace_id().ok();
         if tool_context.trusted_actor_label.is_none() {

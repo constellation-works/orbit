@@ -22,6 +22,9 @@ pub(crate) struct PipelineSubmission<'a> {
     pub(crate) reconciliation: bool,
     /// How this run was submitted [ORB-12255].
     pub(crate) trigger: JobRunTrigger,
+    /// The run binding the operator's `orbit run job --binding` names. Only
+    /// that command sets it, after requiring the native operator.
+    pub(crate) operator_binding: Option<&'a str>,
 }
 
 impl<'a> PipelineSubmission<'a> {
@@ -39,6 +42,7 @@ impl<'a> PipelineSubmission<'a> {
             retry_key: None,
             reconciliation: false,
             trigger: JobRunTrigger::cli(),
+            operator_binding: None,
         }
     }
 
@@ -111,9 +115,39 @@ pub fn submit_job_run(
     input: Value,
     actor: Option<&str>,
 ) -> Result<PipelineInvokeResult, OrbitError> {
+    submit_job_run_with_binding(rt, job_ref, input, actor, None)
+}
+
+/// [`submit_job_run`] for the operator's `orbit run job --binding`: the run
+/// is issued `operator_binding` from the owner config, or refused. The caller
+/// has already required the native operator.
+pub(crate) fn submit_job_run_with_binding(
+    rt: &OrbitRuntime,
+    job_ref: &str,
+    input: Value,
+    actor: Option<&str>,
+    operator_binding: Option<&str>,
+) -> Result<PipelineInvokeResult, OrbitError> {
     let direct_path = Path::new(job_ref);
     if !direct_path.is_file() {
-        return submit_catalog_job_run(rt, job_ref, input, actor, JobRunTrigger::cli());
+        let entry = crate::app::run::show_job_catalog_entry(rt.host(), job_ref)?;
+        refuse_subroutine(&entry)?;
+        let result = crate::app::run::pipeline::admission::submit_persisted_pipeline_run(
+            rt,
+            PipelineSubmission {
+                operator_binding,
+                ..PipelineSubmission::catalog(&entry.job_id, input.clone(), actor)
+            },
+        );
+        crate::app::run::pipeline::admission::record_submission_audit(
+            rt.stored(),
+            &entry.job_id,
+            &input,
+            None,
+            actor,
+            SubmissionAuditOutcome::Pipeline(&result),
+        );
+        return result;
     }
 
     let (job_name, spec, yaml) = load_direct_job_definition(rt.base(), direct_path)?;
@@ -124,6 +158,7 @@ pub fn submit_job_run(
                 spec: &spec,
                 yaml: &yaml,
             },
+            operator_binding,
             ..PipelineSubmission::catalog(&job_name, input.clone(), actor)
         },
     );
@@ -168,6 +203,12 @@ pub fn submit_catalog_job_run(
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, OrbitError> {
     let entry = crate::app::run::show_job_catalog_entry(rt.host(), job_id)?;
+    refuse_subroutine(&entry)?;
+    submit_pipeline_run_with_trigger(rt, &entry.job_id, input, None, actor, trigger)
+}
+
+/// Refuse a catalog entry that declares `kind: subroutine`.
+fn refuse_subroutine(entry: &crate::app::run::JobCatalogEntry) -> Result<(), OrbitError> {
     if entry.kind() == orbit_types::workflow::JobKind::Subroutine {
         return Err(OrbitError::InvalidInput(format!(
             "job '{}' declares `kind: subroutine` and cannot be run directly (asset: {}).",
@@ -175,7 +216,7 @@ pub fn submit_catalog_job_run(
             entry.path.display()
         )));
     }
-    submit_pipeline_run_with_trigger(rt, &entry.job_id, input, None, actor, trigger)
+    Ok(())
 }
 
 /// Read and fully validate a direct-path job definition in the submitting

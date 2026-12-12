@@ -80,8 +80,8 @@ pub(crate) use submit::{PipelineSubmission, SubmittedDefinition};
 pub(crate) use submit::{
     canonical_allowed_crews, in_flight_ship_run_for_tasks, resolve_ship_mode,
     ship_submission_receipt, submit_automation_pipeline_run, submit_catalog_job_run,
-    submit_child_pipeline_run, submit_no_input_catalog_job_run, submit_pipeline_run_with_trigger,
-    submit_shipped_keyed_run,
+    submit_child_pipeline_run, submit_job_run_with_binding, submit_no_input_catalog_job_run,
+    submit_pipeline_run_with_trigger, submit_shipped_keyed_run,
 };
 pub use submit::{submit_job_run, submit_pipeline_run, submit_ship_run, submit_workspace_auto_run};
 #[cfg(test)]

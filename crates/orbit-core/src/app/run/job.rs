@@ -159,10 +159,14 @@ impl SubmittedJob {
 }
 
 impl<'a> Command<'a, SubmittedJob> {
+    /// Submit a job. `binding` names an owner-declared run binding to issue
+    /// the run; naming one requires the native operator, and the owner config
+    /// must list `operator` among the binding's dispatchers.
     pub fn submit_job(
         entry: JobEntry,
         id: &'a str,
         input: Value,
+        binding: Option<&'a str>,
         timeout: Option<u64>,
         mut warning: impl FnMut(String) + 'a,
     ) -> Self {
@@ -174,8 +178,12 @@ impl<'a> Command<'a, SubmittedJob> {
         Self {
             operation,
             flow: Box::new(move |core| {
+                if binding.is_some() {
+                    crate::app::run::require_operator_dispatch(core)?;
+                }
                 let runtime = core.runtime();
-                let invoke = crate::app::run::submit_job_run(runtime, id, input, None)?;
+                let invoke =
+                    crate::app::run::submit_job_run_with_binding(runtime, id, input, None, binding)?;
                 for message in [
                     runtime.unset_env_pass_warning(),
                     crate::app::run::unset_crew_env_warning(runtime),

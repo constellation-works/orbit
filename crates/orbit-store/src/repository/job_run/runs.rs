@@ -521,6 +521,24 @@ impl<Access> JobRunRepository<'_, Access> {
             .map_err(sqlite_store_error)
     }
 
+    /// The run binding `run_id` was issued, as `(binding_json, actor_json)`,
+    /// or `None` for an unbound run.
+    pub fn get_binding(
+        &self,
+        workspace_id: &str,
+        run_id: &str,
+    ) -> Result<Option<(String, Option<String>)>, OrbitError> {
+        self.conn
+            .query_row(
+                "SELECT binding_json, actor_json FROM job_run_bindings \
+                 WHERE workspace_id = ?1 AND run_id = ?2",
+                rusqlite::params![workspace_id, run_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(sqlite_store_error)
+    }
+
     /// Every `pending`, `running` or `retrying` run as `(run_id, job_id,
     /// pipeline_state_json)`, with no step, input or run-row decoding.
     pub fn list_active_with_pipeline_state(
@@ -649,8 +667,51 @@ impl JobRunRepository<'_, Tx<'_>> {
     pub fn delete(&self, workspace_id: &str, run_id: &str) -> Result<bool, OrbitError> {
         self.conn
             .execute(
+                "DELETE FROM job_run_bindings WHERE workspace_id = ?1 AND run_id = ?2",
+                rusqlite::params![workspace_id, run_id],
+            )
+            .map_err(sqlite_store_error)?;
+        self.conn
+            .execute(
                 "DELETE FROM job_runs WHERE workspace_id = ?1 AND run_id = ?2",
                 rusqlite::params![workspace_id, run_id],
+            )
+            .map(|count| count > 0)
+            .map_err(sqlite_store_error)
+    }
+
+    /// Record the run binding `run_id` was issued. Written once, in the
+    /// run's insert transaction: a second write for the same run fails, so a
+    /// binding is never replaced or widened.
+    pub fn put_binding(
+        &self,
+        workspace_id: &str,
+        run_id: &str,
+        binding_json: &str,
+    ) -> Result<(), OrbitError> {
+        self.conn
+            .execute(
+                "INSERT INTO job_run_bindings(workspace_id, run_id, binding_json) \
+                 VALUES (?1, ?2, ?3)",
+                rusqlite::params![workspace_id, run_id, binding_json],
+            )
+            .map_err(sqlite_store_error)?;
+        Ok(())
+    }
+
+    /// Stamp the actor of `run_id`'s binding, once. `false` when the run has
+    /// no binding or its actor is already stamped.
+    pub fn stamp_binding_actor(
+        &self,
+        workspace_id: &str,
+        run_id: &str,
+        actor_json: &str,
+    ) -> Result<bool, OrbitError> {
+        self.conn
+            .execute(
+                "UPDATE job_run_bindings SET actor_json = ?3 \
+                 WHERE workspace_id = ?1 AND run_id = ?2 AND actor_json IS NULL",
+                rusqlite::params![workspace_id, run_id, actor_json],
             )
             .map(|count| count > 0)
             .map_err(sqlite_store_error)

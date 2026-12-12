@@ -57,6 +57,9 @@ impl JobRuns {
                 &run,
                 self.initial_submission_state(&run).as_ref(),
             )?;
+            if let Some(binding) = self.submission_binding_json()? {
+                runs.put_binding(&self.workspace_id, &run.run_id, &binding)?;
+            }
             Ok(run)
         })
     }
@@ -103,6 +106,9 @@ impl JobRuns {
                 &run,
                 self.initial_submission_state(&run).as_ref(),
             )?;
+            if let Some(binding) = self.submission_binding_json()? {
+                runs.put_binding(&self.workspace_id, &run.run_id, &binding)?;
+            }
             Ok(run)
         })
     }
@@ -170,6 +176,9 @@ impl JobRuns {
                 &run,
                 self.initial_submission_state(&run).as_ref(),
             )?;
+            if let Some(binding) = self.submission_binding_json()? {
+                runs.put_binding(&self.workspace_id, &run.run_id, &binding)?;
+            }
             Ok(KeyedJobRunAdmission::Admitted(Box::new(run)))
         })
     }
@@ -214,6 +223,9 @@ impl JobRuns {
                 .initial_submission_state(&run)
                 .unwrap_or_else(|| PipelineState::new(id.clone(), job_id.into(), input));
             runs.put(&self.workspace_id, &run, Some(&state))?;
+            if let Some(binding) = self.submission_binding_json()? {
+                runs.put_binding(&self.workspace_id, &run.run_id, &binding)?;
+            }
             runs.put_automation_key(&self.workspace_id, key, &id)?;
             Ok(KeyedJobRunAdmission::Admitted(Box::new(run)))
         })
@@ -288,6 +300,9 @@ impl JobRuns {
             );
 
             runs.put(&self.workspace_id, &run, Some(&child_state))?;
+            if let Some(binding) = self.submission_binding_json()? {
+                runs.put_binding(&self.workspace_id, &run.run_id, &binding)?;
+            }
             let parent_state_json = serde_json::to_string(&parent_state)
                 .map_err(|error| OrbitError::Store(format!("serialize pipeline state: {error}")))?;
             runs.put_pipeline_state_json(
@@ -307,6 +322,16 @@ impl JobRuns {
         );
         state.trigger = Some(self.submission_trigger.clone()?);
         Some(state)
+    }
+
+    /// This handle's submission binding as the JSON its run's binding row
+    /// stores, written in the run's insert transaction.
+    fn submission_binding_json(&self) -> Result<Option<String>, OrbitError> {
+        self.submission_binding
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|error| OrbitError::Store(format!("serialize run binding: {error}")))
     }
 
     fn pending_run(&self, new: NewRun) -> JobRun {

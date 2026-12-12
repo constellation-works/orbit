@@ -2,7 +2,7 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-09
+updated_date: 2026-12-12
 last_validated: 2026-12-09
 status: Accepted
 feature: plugins
@@ -642,7 +642,7 @@ an environment token as a callback credential. `ORBIT_PLUGIN_CALLBACK` carries o
 non-secret marker: without a valid descriptor it causes refusal, including after an
 unsandboxed descendant detaches from its original process tree. It grants no authority.
 
-stdin:  `{"schema_version":1,"tool":"graph.recommend","input":{…},"context":{"workspace_root":…,"agent":…,"model":…,"config":{…},"task_id":…,"job_run_id":…,"secrets":{"<name>":{"value":…,"version":…}}}}`
+stdin:  `{"schema_version":1,"tool":"graph.recommend","input":{…},"context":{"workspace_root":…,"agent":…,"model":…,"config":{…},"task_id":…,"job_run_id":…,"binding":…,"secrets":{"<name>":{"value":…,"version":…}}}}`
 
 `context.secrets` is present only for a plugin that declares `spec.secrets` and holds the ones
 that are set (§3, "Plugin secrets").
@@ -697,6 +697,50 @@ No routine or auto-task id is sent. The run's trigger records the routine host-s
 neither the dispatcher's activity context nor the managed-run envelope carries it, so Orbit has
 no attested value to pass. A backend must not accept one from tool input instead.
 
+**Run bindings.** `context.binding` (the same key in `_meta.orbit`) is the owner-issued run
+binding of the run the call serves, or `null`. A run binding is a named set of opaque strings —
+`subject`, `role` and `mandate` — that the owner's global `config.toml` declares under
+`[run_bindings.<name>]` with a `ttl`, the one workspace it may be issued in, the one plugin
+namespace allowed to read it, and the dispatchers allowed to issue it (`operator`,
+`routine:<name>`, `job:<name>`). Orbit interprets none of the strings. Role semantics stay in the
+plugin's protected owner-side config, `[plugins.<ns>.roles.<role>]` in the global file; Orbit
+only digests the role definition. The binding's `revision` is `sha256:<hex>` of the canonical
+entry plus that role definition. A workspace `config.toml` cannot set `[run_bindings]`, nor
+`[plugins.<ns>.roles]` for a plugin a global binding names; both are refused at load
+([config reference](../../config/14-extensions.md#declare-run-bindings)).
+
+- **Issue.** Only an authorized dispatch issues a binding: the operator's own
+  `orbit run job --binding <name>`, a run the named routine fires with `binding` in its job
+  input, or a child a parent run of the named job dispatches with `binding` in its input. The
+  submission path every surface funnels through resolves it against the owner config and
+  removes the `binding` key from the input, so the stored input, a resume, a replay and a child
+  never carry it. Any other dispatch that names a binding is refused with
+  `run_binding_dispatch_unauthorized`, including MCP `orbit.pipeline.invoke`, an agent's nested
+  `orbit run job` and a foreground run. Other refusals are `run_binding_unknown`,
+  `run_binding_missing` (no role definition) and `run_binding_workspace_mismatch`.
+- **Record.** The issued binding is written beside the run, in the run's insert transaction, and
+  never updated: `id`, `revision`, `workspace`, `plugin`, `subject`, `role`, `mandate`,
+  `issued_at` and `expires_at` (`issued_at` + `ttl`). The `actor` (`crew`, `model` and
+  `provider` of the run's resolved crew) is stamped once that crew resolves, and is `null` before
+  and for a run that dispatches no agent. `orbit run show` prints it with its state, and
+  `orbit run show --json` carries it as `run.binding` with `state` set to `active`, `expired`,
+  `revision_changed`, `missing` or `run_ended`.
+- **Deliver.** A plugin call receives the record only when the call reaches Orbit with a
+  host-attested activity — a dispatcher's `plugin.tool_call` step, or a nested agent call its run
+  broker executes — and only when the plugin's namespace is the binding's. Every other plugin, an
+  interactive call, a call whose run identity came from the environment, a callback through a
+  backend's host callback session and an unbound run get `null`. Tool input, environment
+  variables and the checkout cannot supply, alter or widen it: the host discards any value on the
+  call context and reads the record by the host-attested run id.
+- **Deny without fallback.** Before each delivery the host re-reads the record and the owner
+  config. A bound run's call to the binding's plugin is refused with `run_binding_expired` after
+  `expires_at`, `run_binding_revision_changed` when the entry or its role definition changed,
+  `run_binding_missing` when either was removed or the record cannot be read, and
+  `run_binding_run_ended` after the run ended. It never proceeds as an unbound call.
+
+A backend that acts for an office checks `context.binding` and treats `null` as no office. This
+standard configures no binding.
+
 An error requires non-empty string `code` and `message`. `retryable` is a boolean and defaults
 to `false` when omitted; it says whether repeating the identical call can succeed. `detail` is
 optional JSON for actionable facts. Orbit retains it only when its serialized JSON is at most
@@ -733,7 +777,7 @@ the only client; the plugin never listens on a socket.
   ```
   {"name":"recommend","arguments":{…},
    "_meta":{"orbit":{"workspace_root":…,"agent":…,"model":…,"config":{…},"task_id":…,
-                     "job_run_id":…,"tool":"graph.recommend","secrets":{…}}}}
+                     "job_run_id":…,"binding":…,"tool":"graph.recommend","secrets":{…}}}}
   ```
 
   The plugin's declared secrets ride here too, read for each call and never placed in the
@@ -1070,6 +1114,8 @@ granting no ancestor of a denied path and granting each allowed sibling in its o
 - A call whose backend returned `secret_updates` records each name and outcome in
   `plugin_secret_updates` (a JSON object of name to `applied` or `refused`), again without a
   value.
+- A bound run's call to its binding's plugin records the binding's `id` and `revision` in
+  `plugin_binding`, whether the call was served or refused (§4.2, "Run bindings").
 - Tasks minted by a plugin auto-task carry `plugin:<ns>` beside `auto-task:<name>`; seeded
   definitions carry the provenance header. Removing a plugin never rewrites task history.
 
