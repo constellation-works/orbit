@@ -132,6 +132,18 @@ evidence for every named test on the current head; absent or stale evidence,
 or a pass that omits a named test, prevents the merge (direct landing refuses
 and auto-landing skips the candidate).
 
+For a claimed PR handoff without operator approval, the same preflight also
+settles a readable newest report that owes `bubblewrap_tests` as if the
+anticipated evidence were observed: the verified Bubblewrap coverage, `merged`
+and `required_checks`. Any criterion that settlement would still hold refuses
+the merge, so an `unmet` criterion, a `partial` without `owed_to`, or one owed
+to `base_ci` stops it.
+
+That refusal comes before any merge intent is recorded or merge sent: the pull
+request stays open, and it writes no `unmet_criteria_held` entry. The post-merge
+hold below is separate and applies only after a merge has landed. Operator
+approval skips the preflight (see below).
+
 The owner also reads the newest unmet-criteria report when it lands a claimed
 leaf under `workflow.distributed_completion = "done"`. On a claimed PR
 landing (ordinary or intent reconciliation), the owner attaches observed
@@ -148,17 +160,23 @@ Each `partial` owed to observed evidence is recorded met in
 criterion is met this way, the task reaches `done` unless an independent hold
 such as an outstanding post-deploy measurement still applies.
 
-Any remaining `unmet` criterion, `partial` without `owed_to`, `partial` owed
-to unobserved or unreadable evidence (`base_ci`, absent or malformed
-`post_handoff_evidence`, or non-PR local, no-diff and already-landed owner
-landings), or unreadable newest report does not stop the merge: the owner
-lands the candidate and leaves the task in `review` with `unmet_criteria_held`
-naming only the remaining criteria or unreadability.
+Outside that preflight, any remaining `unmet` criterion, `partial` without
+`owed_to`, `partial` owed to unobserved or unreadable evidence (`base_ci`,
+absent or malformed `post_handoff_evidence`, or non-PR local, no-diff and
+already-landed owner landings), or unreadable newest report does not stop the
+merge: the owner lands the candidate and leaves the task in `review` with
+`unmet_criteria_held` naming only the remaining criteria or unreadability.
+
+The preflight does not read an unreadable report, so that report follows this
+path. If the evidence observed after a merge falls short of the anticipated
+evidence, the same post-merge hold applies.
 
 An operator's approval of the handoff (`review` policy or **Approve handoff**)
 is exempt from the unmet-criteria hold and writes no
 `unmet_criteria_met_by_pipeline` entry, while outstanding post-deploy
-measurements still hold completion in `review`.
+measurements still hold completion in `review`. It also skips the Bubblewrap
+preflight, though the merge still waits for the forge to report the pull
+request mergeable and for any owed hosted check to pass.
 
 Verify the readback and the effective layer:
 
