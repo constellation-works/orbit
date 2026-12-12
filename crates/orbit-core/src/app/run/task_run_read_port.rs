@@ -85,6 +85,12 @@ impl TaskRunReadPort for TaskPort<'_> {
         };
         Ok(match (authorized, eligible) {
             (true, true) => DeliveryCompletion::Authorized {
+                claimed: run
+                    .input
+                    .as_ref()
+                    .and_then(|input| input.get("claimed"))
+                    .and_then(Value::as_bool)
+                    == Some(true),
                 run_id: run.run_id,
                 needs_passed_check,
             },

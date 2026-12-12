@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job]
 related_artifacts: []
-last_validated: 2026-12-09
+last_validated: 2026-12-12
 ---
 
 # Settle or merge an orphaned delivery pull request
@@ -212,14 +212,14 @@ The options:
 
 | Option | Offered | Recommended |
 |---|---|---|
-| Repair it in place | `required_checks_failed` or `pull_request_conflicting` with a repair left | Whenever offered |
+| Repair it in place | `required_checks_failed` or `pull_request_conflicting` with a repair left, on your own delivery run (not a claimed follower's) | Whenever offered |
 | Discard the candidate and run the task again | Always | `publication_identity_changed`, or a conflict or failed checks with no repair left |
-| Finish it by hand | Always | `review_not_settled`, `merge_refused`, `ambiguous_delivery_pull_requests` |
+| Finish it by hand | Always | `review_not_settled`, `merge_refused`, `ambiguous_delivery_pull_requests`, or a conflict or failed checks on a claimed follower's delivery |
 | Leave it | Always | Never |
 
 Answer it with `orbit decision answer` or on the operator's dashboard. The answer records the choice and completes the holder.
 
-- "Repair it in place" runs `orbit.task.recover` `resume_delivery`.
+- "Repair it in place" runs `orbit.task.recover` `resume_delivery`. On a delivery run that succeeded, your press is also the consent to rework the published candidate: Orbit records the stop as the evidence and the policy inspected at the press.
 - "Discard the candidate" runs its `requeue` with `discard_candidate`.
 - Each runs through its own guards. A call a guard refuses fails with the guard's reason and leaves the holder open.
 - "Finish it by hand" and "Leave it" run nothing; take the next step above yourself.

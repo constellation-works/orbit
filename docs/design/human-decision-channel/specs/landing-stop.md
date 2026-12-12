@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: when the owner landing leaves a review pull request unmerged and the stop still stands thirty minutes later, core raises one decision request per pull request and head on a human-crew task, the operator receives it, and core closes it when the stop ends"
-last_validated: 2026-12-10
+last_validated: 2026-12-12
 title: Spec — Landing stop requests
 owner: claude
 status: Accepted
@@ -9,7 +9,7 @@ feature: human-decision-channel
 tags: [human-decision-channel, owner-landing, operator-attention, spec]
 related_features: [operator-attention, distributed-drain, resident-orchestrator]
 related_artifacts: [ORB-34192, ORB-34235, ORB-34936, ORB-25966, ORB-25510, ORB-33806]
-last_updated: 2026-12-10
+last_updated: 2026-12-12
 ---
 
 # Spec: Landing stop requests
@@ -153,9 +153,9 @@ turned green would not merge. A resident's conflict repair refuses a task with a
 
 | Option | Offered when | Recommended when |
 |---|---|---|
-| Repair it in place | The code is `required_checks_failed` or `pull_request_conflicting`, and the pull request has a repair left of its three | Whenever it is offered |
+| Repair it in place | The code is `required_checks_failed` or `pull_request_conflicting`, the pull request has a repair left of its three, and the delivery run is the owner's own (held or succeeded), not a claimed follower's | Whenever it is offered |
 | Discard the candidate and run the task again | Always | `publication_identity_changed`; a conflict or failed checks with no repair left |
-| Finish it by hand | Always | `review_not_settled`, `merge_refused`, `ambiguous_delivery_pull_requests` |
+| Finish it by hand | Always | `review_not_settled`, `merge_refused`, `ambiguous_delivery_pull_requests`; a conflict or failed checks on a claimed follower's delivery |
 | Leave it | Always | Never |
 
 The pass judges publication identity before it judges a conflict or failed checks, so the two
@@ -217,7 +217,7 @@ operator press on the command line or the operator's dashboard answers it and ru
 
 | Answer | The act |
 |---|---|
-| Repair it in place | `orbit.task.recover` `resume_delivery` on the delivery task and the run the stop was judged on: the operator's source repair |
+| Repair it in place | `orbit.task.recover` `resume_delivery` on the delivery task and the run the stop was judged on: the operator's source repair. On a run that ended `success`, the operator's call is also the consent to rework that publication: its diagnosis, naming the stop, is the unmet-acceptance evidence, and the policy digest is the one inspected at the press. A claimed follower's delivery is never offered it, as source repair refuses claimed deliveries |
 | Discard the candidate and run the task again | `orbit.task.recover` `requeue` with `discard_candidate`: the requeue that closes the pull request and implements fresh |
 | Finish it by hand | None. The runbook's step for the code |
 | Leave it | None. The stop stays listed in `orbit attention` |

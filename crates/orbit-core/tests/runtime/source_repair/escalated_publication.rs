@@ -10,7 +10,7 @@
 
 use orbit_core::app::task;
 use orbit_core::runtime::task_pr_forge::{
-    ForgePullRequest, GhTaskPrForge, PullRequestBlockers, TaskPrForge,
+    ForgePullRequest, GhTaskPrForge, LeasePullRequest, PullRequestBlockers, TaskPrForge,
 };
 use orbit_engine::RunLifecycle;
 use std::path::Path;
@@ -58,6 +58,18 @@ impl TaskPrForge for ChecksForge {
         Ok((blockers.pull.number == number).then_some(blockers))
     }
 
+    fn lease_pull_request(
+        &self,
+        _: &Path,
+        _: &str,
+    ) -> Result<Option<LeasePullRequest>, orbit_common::OrbitError> {
+        Ok(Some(LeasePullRequest {
+            number: self.0.lock().unwrap().pull.number,
+            base_branch: "main".into(),
+            merged: false,
+        }))
+    }
+
     fn authenticated_login(&self, _: &Path) -> Result<String, orbit_common::OrbitError> {
         Ok("orbit-bot".into())
     }
@@ -86,6 +98,17 @@ type ChecksCase<'a> = (
 /// A provider case: its name and how it rewrites the PR's answer.
 type AnswerCase<'a> = (&'a str, &'a dyn Fn(&mut Value));
 
+/// A succeeded, owner-local delivery in review whose published pull request
+/// conflicts with its base, under a configured human crew: the publication a
+/// landing stop asks about. The runtime reads the forge's conflict.
+pub(crate) struct ConflictingSuccess {
+    pub(crate) runtime: orbit_core::runtime::OrbitRuntime,
+    pub(crate) task: String,
+    pub(crate) run_id: String,
+    pub(crate) head: String,
+    _fixture: Fixture,
+}
+
 /// Install a forge whose required checks all passed on the recorded head.
 pub(super) fn green_forge(f: &mut Fixture) -> ChecksForge {
     let forge = ChecksForge(Arc::new(Mutex::new(PullRequestBlockers {
@@ -103,6 +126,36 @@ pub(super) fn green_forge(f: &mut Fixture) -> ChecksForge {
     })));
     f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     forge
+}
+
+pub(crate) fn conflicting_success() -> ConflictingSuccess {
+    let mut f = Fixture::new();
+    // A real host publication: commit, push and a pull request, ending
+    // `success`. The delivery then carries completion authority, as a run
+    // whose pull request stayed in review after it was watched does.
+    super::published_owner::publication_number(&mut f, false, false, true, "17", false);
+    let mut run = f.source.clone();
+    run.input.as_mut().unwrap()["completion"] = json!("done");
+    super::published_owner::save_run(&f, &run);
+    f.source = run;
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Review),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    f.add_human_crew();
+    green_forge(&mut f).set_conflicting(true);
+    ConflictingSuccess {
+        runtime: f.runtime.clone(),
+        task: f.task.clone(),
+        run_id: f.source.run_id.clone(),
+        head: f.head.clone(),
+        _fixture: f,
+    }
 }
 
 /// Rewrite the provider's answer for PR 17.

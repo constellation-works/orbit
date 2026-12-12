@@ -166,6 +166,9 @@ pub(super) struct StoppedDelivery<'a> {
     pub(super) run_id: &'a str,
     /// It ended `held`, not `success`.
     pub(super) held: bool,
+    /// It is a claimed follower's delivery, which operator source repair
+    /// refuses.
+    pub(super) claimed: bool,
 }
 
 /// A holder's stop, read back from its identity line.
@@ -184,6 +187,7 @@ struct Stop<'a> {
     since: DateTime<Utc>,
     run_id: &'a str,
     held: bool,
+    claimed: bool,
     repairs_spent: u32,
 }
 
@@ -286,16 +290,21 @@ impl Stop<'_> {
     }
 
     /// Spec §3: repair in place while a repair is left of a conflict or failed
-    /// checks; otherwise discard for a moved publication or a spent budget,
-    /// and finish by hand for the rest. Leaving it is never recommended.
+    /// checks, for a held or succeeded owner-local run; a claimed follower's
+    /// delivery is finished by hand, as operator source repair refuses it.
+    /// Otherwise discard for a moved publication or a spent budget, and finish
+    /// by hand for the rest. Leaving it is never recommended.
     fn options(&self) -> Vec<AgentDecisionOptionInput> {
         let task = &self.task.id;
         let repairable = matches!(
             self.code(),
             "required_checks_failed" | "pull_request_conflicting"
         );
-        let repair = repairable && self.repairs_left() > 0;
-        let discard = !repair && (repairable || self.code() == "publication_identity_changed");
+        let claimed_repair = repairable && self.claimed;
+        let repair = repairable && self.repairs_left() > 0 && !self.claimed;
+        let discard = !repair
+            && !claimed_repair
+            && (repairable || self.code() == "publication_identity_changed");
         let by_hand = !repair && !discard;
         let mut options = Vec::with_capacity(4);
         if repair {
@@ -463,6 +472,7 @@ pub(super) fn ask_when_stood(
         since,
         run_id: delivery.run_id,
         held: delivery.held,
+        claimed: delivery.claimed,
         repairs_spent,
     };
     rt.ensure_coordination_task_write_permitted()?;

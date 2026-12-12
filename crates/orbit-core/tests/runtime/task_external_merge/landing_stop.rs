@@ -19,8 +19,9 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{JobRunState, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT};
 
-use super::auto_landing::{delivery_run, observe_passed};
+use super::auto_landing::{delivery_run, delivery_run_with_input, observe_passed};
 use super::*;
+use crate::task_delivery::source_repair::escalated_publication::conflicting_success;
 
 crate::scenario_table!(
     landing_stop,
@@ -31,7 +32,9 @@ crate::scenario_table!(
     each_code_recommends_the_option_the_spec_names,
     a_stop_shaped_like_pull_request_13627_recommends_the_discard,
     repair_and_discard_carry_their_act_and_the_other_options_none,
-    pressing_an_act_calls_the_guarded_entry_point_which_still_refuses
+    pressing_an_act_calls_the_guarded_entry_point_which_still_refuses,
+    pressing_the_repair_on_a_succeeded_publication_starts_the_source_repair,
+    a_claimed_followers_stop_withholds_the_repair_and_recommends_finishing_by_hand
 );
 
 const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
@@ -700,8 +703,17 @@ fn operator_override() -> orbit_common::test_env::ScopedEnv {
 
 /// The operator's press of answer `answer` on `request`, as the command line sends it.
 fn press(fx: &Fixture, request: &str, answer: &str) -> Result<DecisionRequest, OrbitError> {
+    press_on(&fx.runtime, request, answer)
+}
+
+/// [`press`] on a runtime a fixture other than the forge fixture built.
+fn press_on(
+    runtime: &orbit_core::runtime::OrbitRuntime,
+    request: &str,
+    answer: &str,
+) -> Result<DecisionRequest, OrbitError> {
     let operator =
-        orbit_core::runtime::with_actor(fx.runtime.clone(), ActorIdentity::human("human:operator"));
+        orbit_core::runtime::with_actor(runtime.clone(), ActorIdentity::human("human:operator"));
     let fields = json!({"id": request, "answer": answer})
         .as_object()
         .unwrap()
@@ -739,4 +751,131 @@ fn pressing_an_act_calls_the_guarded_entry_point_which_still_refuses() {
         let holder = task::get_task(fx.runtime.stored(), &holder.id).unwrap();
         assert_eq!(holder.status, TaskStatus::Backlog, "the holder stays open");
     }
+}
+
+/// A real published, succeeded, owner-local delivery whose pull request
+/// conflicts: pressing "Repair it in place" no longer fails with the rework
+/// refusal. The operator's press carries the consent a successful publication
+/// needs, so the source repair is admitted: the task returns to work and the
+/// reservation records the evidence and the inspected policy digest.
+fn pressing_the_repair_on_a_succeeded_publication_starts_the_source_repair() {
+    let published = conflicting_success();
+    let rt = &published.runtime;
+    let stop = LandingFollowUp {
+        code: "pull_request_conflicting".into(),
+        owner: "operator".into(),
+        pull_request: 17,
+        head_sha: Some(published.head.clone()),
+        detail: "pull request #17 conflicts with its base".into(),
+    };
+    orbit_core::test_support::EngineHost::new(rt)
+        .apply_task_automation_update(
+            &published.task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(
+                        Utc::now() - Age::minutes(STOOD),
+                        "owner-landing",
+                        LANDING_FOLLOW_UP_EVENT,
+                    )
+                    .with_note(Some(serde_json::to_string(&stop).unwrap())),
+                ],
+                ..TaskAutomationUpdate::default()
+            },
+        )
+        .unwrap();
+    task::land_completion_authorized_tasks(rt).unwrap();
+
+    let holders = task::list_tasks(rt.stored())
+        .unwrap()
+        .into_iter()
+        .filter(|task| task.tags.iter().any(|tag| tag == LANDING_STOP_DECISION_TAG))
+        .collect::<Vec<_>>();
+    let [holder] = holders.as_slice() else {
+        panic!("one holder expected: {holders:?}");
+    };
+    let open = task::get_task_decision_requests(rt, &holder.id)
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.state == DecisionRequestState::Open)
+        .collect::<Vec<_>>();
+    let [request] = open.as_slice() else {
+        panic!("one open request expected: {open:?}");
+    };
+    assert_eq!(labels(request)[0], REPAIR, "{request:?}");
+    let repair = request
+        .answers
+        .iter()
+        .find(|answer| answer.label == REPAIR)
+        .unwrap();
+    assert_eq!(acts_by_label(request)[0].2["run_id"], published.run_id);
+
+    let answered = press_on(rt, &request.id, &repair.id).unwrap();
+    let rows = answered
+        .resolution
+        .as_ref()
+        .and_then(|resolution| resolution.act_apply.as_ref())
+        .map(|apply| apply.rows.clone())
+        .unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].tool, "orbit.task.recover");
+    assert_eq!(rows[0].state, DecisionActState::Applied, "{rows:?}");
+    assert_eq!(
+        task::get_task(rt.stored(), &published.task).unwrap().status,
+        TaskStatus::InProgress,
+        "the source repair readmitted the task"
+    );
+    let history = task::get_task_history(rt.stored(), &published.task).unwrap();
+    let reservations = orbit_types::workflow::source_repair_reservations(&history).unwrap();
+    let [reservation] = reservations.as_slice() else {
+        panic!("one reservation expected: {reservations:?}");
+    };
+    assert_eq!(reservation.binding.source_run_id, published.run_id);
+    assert!(
+        reservation
+            .unmet_acceptance
+            .as_deref()
+            .is_some_and(|evidence| evidence.contains("pull_request_conflicting")),
+        "{reservation:?}"
+    );
+    assert!(reservation.policy_digest.is_some(), "{reservation:?}");
+    assert_eq!(
+        task::get_task(rt.stored(), &holder.id).unwrap().status,
+        TaskStatus::Done,
+        "the answer completes the holder"
+    );
+}
+
+/// A claimed follower's delivery is a run source repair refuses, so its stop
+/// offers no repair: finishing by hand is recommended and only the discard
+/// carries an act.
+fn a_claimed_followers_stop_withholds_the_repair_and_recommends_finishing_by_hand() {
+    let fx = Fixture::with_config(CONFIG);
+    let task = fx.add_task("Landing stop", TaskStatus::Review, &[LAND_PR]);
+    fx.forge.script_land(
+        &task,
+        &fx.base.clone(),
+        &[],
+        MergeabilityAnswer::Conflicting,
+    );
+    delivery_run_with_input(
+        &fx,
+        json!({ "task_ids": [task], "completion": "done", "claimed": true }),
+        JobRunState::Success,
+        None,
+        Utc::now(),
+    );
+    recorded_stop(
+        &fx,
+        &task,
+        "pull_request_conflicting",
+        Some(LAND_HEAD),
+        STOOD,
+    );
+    owner_pass(&fx);
+    assert_eq!(recommended_options(&fx), [BY_HAND, DISCARD, LEAVE]);
+    let holder = the_holder(&fx);
+    let acts = acts_by_label(&open_requests(&fx, &holder.id)[0]);
+    assert_eq!(acts.len(), 1, "{acts:?}");
+    assert_eq!(acts[0].0, DISCARD);
 }
