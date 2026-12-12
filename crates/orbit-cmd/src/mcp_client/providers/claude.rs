@@ -8,7 +8,8 @@ use std::fs;
 use std::path::Path;
 
 use super::common::{
-    ServerLaunch, mcp_server_json_value, preserve_json_operator, server_id, supply_json_root,
+    ServerLaunch, mcp_server_json_value, preserve_json_operator, remove_json_server, server_id,
+    supply_json_root,
 };
 use crate::mcp_client::dispatch::ConfigTarget;
 use crate::mcp_client::format::*;
@@ -94,15 +95,7 @@ pub(in crate::mcp_client) fn apply_claude_remove(
 ) -> Result<(), OrbitError> {
     let remove_mcp = || {
         let mut root = load_json_object(&target.mcp_path)?;
-        if let Some(mcp_servers) = root
-            .get_mut("mcpServers")
-            .and_then(JsonValue::as_object_mut)
-        {
-            mcp_servers.remove(server_id);
-            if mcp_servers.is_empty() {
-                root.remove("mcpServers");
-            }
-        }
+        remove_json_server(&mut root, "mcpServers", server_id);
         if target.scope == McpClientScope::Home {
             if target.mcp_path.exists() {
                 write_json_object(&target.mcp_path, &root, env)?;
@@ -169,15 +162,7 @@ fn cleanup_legacy_mcp_path(
     };
 
     let mut root = load_json_object(legacy_path)?;
-    if let Some(mcp_servers) = root
-        .get_mut("mcpServers")
-        .and_then(JsonValue::as_object_mut)
-    {
-        mcp_servers.remove(server_id);
-        if mcp_servers.is_empty() {
-            root.remove("mcpServers");
-        }
-    }
+    remove_json_server(&mut root, "mcpServers", server_id);
     write_or_remove_json_object(legacy_path, &root, env)
 }
 

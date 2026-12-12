@@ -221,3 +221,16 @@ pub(super) fn preserve_json_operator(entry: &serde_json::Value) -> bool {
         .and_then(serde_json::Value::as_array)
         .is_some_and(|args| preserve_operator(args.iter().filter_map(serde_json::Value::as_str)))
 }
+
+pub(super) fn remove_json_server(
+    root: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    server_id: &str,
+) {
+    if let Some(servers) = root.get_mut(key).and_then(serde_json::Value::as_object_mut) {
+        servers.remove(server_id);
+        if servers.is_empty() {
+            root.remove(key);
+        }
+    }
+}
