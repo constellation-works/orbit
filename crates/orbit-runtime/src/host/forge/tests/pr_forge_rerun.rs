@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 
 use crate::host::forge::{GhTaskPrForge, TaskPrForge};
 
+pub(crate) const FORGE_MUTATION_QUOTA_CALLER: orbit_tools::github_quota::GithubCaller =
+    orbit_tools::github_quota::GithubCaller::DeliveryMutation;
+
 const HEAD: &str = "0123456789012345678901234567890123456789";
 
 enum Reply {
@@ -63,6 +66,16 @@ impl Drop for Fixture {
 }
 
 // Crate visibility lets the sibling source module bind this test-only double.
+pub(crate) fn task_forge_gh_request_as(
+    env: &orbit_common::Env,
+    _caller: orbit_tools::github_quota::GithubCaller,
+    request: ExecRequest,
+    repo_root: &Path,
+    label: &str,
+) -> Result<String, OrbitError> {
+    task_forge_gh_request(env, request, repo_root, label)
+}
+
 pub(crate) fn task_forge_gh_request(
     _env: &orbit_common::Env,
     request: ExecRequest,

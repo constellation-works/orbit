@@ -35,7 +35,7 @@ pub use quota_store::GithubQuotaStore;
 pub(super) use record::rfc3339;
 pub use types::{
     CallCounts, ConsumerCalls, DEFAULT_AGENT_RESERVE_PERCENT, DEFAULT_BACKGROUND_RESERVE_PERCENT,
-    DEFAULT_REFRESH_INTERVAL, GithubCaller, GithubQuotaPolicy, GithubQuotaStatus,
-    GithubResourceStatus, GithubSpendWindow, ObservedQuota, QuotaRefusal, QuotaRefusalReason,
-    RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer,
+    DEFAULT_DELIVERY_RESERVE_PERCENT, DEFAULT_REFRESH_INTERVAL, GithubCaller, GithubQuotaPolicy,
+    GithubQuotaStatus, GithubResourceStatus, GithubSpendWindow, ObservedQuota, QuotaRefusal,
+    QuotaRefusalReason, RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer,
 };

@@ -11,7 +11,11 @@
 //! - an authenticated primary rate-limit answer (or an empty bucket) holds
 //!   every read of that resource until its reset; or
 //! - the remaining count is at or below the caller class's reserve (agent
-//!   20% and background 10% of the limit by default; delivery none).
+//!   20% and background 10% of the limit by default), or at or below the
+//!   delivery reserve (2%, 100 of 5,000 calls) for every caller but a delivery
+//!   mutation: merge and auto-merge requests, the reads their final pass needs
+//!   and CI rerun requests. Delivery's own polling reads cannot spend the
+//!   calls its merge needs.
 //!
 //! A local refusal is the same typed [`orbit_common::ProviderReadThrottle`] GitHub's own
 //! answer produces, naming the resource and the reset, so a caller that
@@ -48,9 +52,9 @@ pub use guard::{configure_host_policy, enable_host_guard, host_quota_status};
 pub use request::with_simulated_clipped_probe;
 pub use store::{
     CallCounts, ConsumerCalls, DEFAULT_AGENT_RESERVE_PERCENT, DEFAULT_BACKGROUND_RESERVE_PERCENT,
-    DEFAULT_REFRESH_INTERVAL, GithubCaller, GithubQuotaPolicy, GithubQuotaStatus, GithubQuotaStore,
-    GithubResourceStatus, GithubSpendWindow, ObservedQuota, QuotaRefusal, QuotaRefusalReason,
-    RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer,
+    DEFAULT_DELIVERY_RESERVE_PERCENT, DEFAULT_REFRESH_INTERVAL, GithubCaller, GithubQuotaPolicy,
+    GithubQuotaStatus, GithubQuotaStore, GithubResourceStatus, GithubSpendWindow, ObservedQuota,
+    QuotaRefusal, QuotaRefusalReason, RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use store::{

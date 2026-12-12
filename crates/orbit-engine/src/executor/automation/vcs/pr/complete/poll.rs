@@ -43,7 +43,7 @@ use crate::executor::automation::vcs::pr::infrastructure::{
 };
 use crate::executor::automation::vcs::pr::workflow_failure;
 use crate::executor::automation::vcs::pr_answers::answers::{
-    PullRequestStatus, read_pr_status, read_pr_status_before,
+    PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final_before,
 };
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
@@ -304,6 +304,15 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         let scope = &self.scope;
         if self.budget.max_wait_seconds == 0 {
             read_pr_status(scope.host, scope.workspace(), scope.pr_number)
+        } else if self.merge.merge_requested {
+            // A merge request was accepted: this read confirms it landed, the
+            // last read of the delivery, so it may spend the delivery reserve.
+            read_pr_status_final_before(
+                scope.host,
+                scope.workspace(),
+                scope.pr_number,
+                self.budget.deadline_ms,
+            )
         } else {
             read_pr_status_before(
                 scope.host,

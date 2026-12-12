@@ -713,7 +713,7 @@ pub(in crate::executor::automation::vcs) fn read_pr_status<H: HostEnvironment + 
     workspace_path: &Path,
     pr_number: &str,
 ) -> Result<PullRequestStatus, OrbitError> {
-    read_pr_status_with_deadline(host, workspace_path, pr_number, None)
+    read_pr_status_with_deadline(host, workspace_path, pr_number, None, false)
 }
 
 /// The same status observation within an existing completion/landing budget.
@@ -723,7 +723,21 @@ pub(in crate::executor::automation::vcs) fn read_pr_status_before<H: HostEnviron
     pr_number: &str,
     deadline_ms: u64,
 ) -> Result<PullRequestStatus, OrbitError> {
-    read_pr_status_with_deadline(host, workspace_path, pr_number, Some(deadline_ms))
+    read_pr_status_with_deadline(host, workspace_path, pr_number, Some(deadline_ms), false)
+}
+
+/// [`read_pr_status_before`] for a read of completion's final pass, which
+/// spends the delivery reserve that its polling reads may not
+/// ([`operations::FINAL_PASS_FIELD`]).
+pub(in crate::executor::automation::vcs) fn read_pr_status_final_before<
+    H: HostEnvironment + ?Sized,
+>(
+    host: &H,
+    workspace_path: &Path,
+    pr_number: &str,
+    deadline_ms: u64,
+) -> Result<PullRequestStatus, OrbitError> {
+    read_pr_status_with_deadline(host, workspace_path, pr_number, Some(deadline_ms), true)
 }
 
 fn read_pr_status_with_deadline<H: HostEnvironment + ?Sized>(
@@ -731,10 +745,14 @@ fn read_pr_status_with_deadline<H: HostEnvironment + ?Sized>(
     workspace_path: &Path,
     pr_number: &str,
     deadline_ms: Option<u64>,
+    final_pass: bool,
 ) -> Result<PullRequestStatus, OrbitError> {
     let mut input = json!({"pr":pr_number,"workspace_path":workspace_path.to_string_lossy()});
     if let Some(deadline) = deadline_ms {
         input["deadline_ms"] = json!(deadline);
+    }
+    if final_pass {
+        input[operations::FINAL_PASS_FIELD] = json!(true);
     }
     let response = host.run_private_vcs_operation(operations::PR_STATUS, input)?;
     Ok(PullRequestStatus::from_status_response(&response))
@@ -777,15 +795,17 @@ pub(in crate::executor::automation::vcs) fn read_required_checks_with_policy<
     host: &H,
     workspace_path: &Path,
     pr_number: &str,
+    final_pass: bool,
 ) -> Result<RequiredChecks, OrbitError> {
-    let response = host.run_private_vcs_operation(
-        operations::PR_REQUIRED_CHECKS,
-        json!({
-            "pr": pr_number,
-            "workspace_path": workspace_path.to_string_lossy(),
-            "include_policy": true,
-        }),
-    )?;
+    let mut input = json!({
+        "pr": pr_number,
+        "workspace_path": workspace_path.to_string_lossy(),
+        "include_policy": true,
+    });
+    if final_pass {
+        input[operations::FINAL_PASS_FIELD] = json!(true);
+    }
+    let response = host.run_private_vcs_operation(operations::PR_REQUIRED_CHECKS, input)?;
     RequiredChecks::from_response(&response)
 }
 

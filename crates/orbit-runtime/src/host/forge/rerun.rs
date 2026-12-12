@@ -110,8 +110,9 @@ pub(super) fn rerun_failed_head_workflows(
     };
     let mut rerun = Vec::new();
     for (run_id, name) in failed {
-        if let Err(error) = gh::task_forge_gh_request(
+        if let Err(error) = gh::task_forge_gh_request_as(
             env,
+            gh::FORGE_MUTATION_QUOTA_CALLER,
             orbit_tools::github_cli::rerun_failed_jobs_request(run_id),
             repo_root,
             "gh run rerun",

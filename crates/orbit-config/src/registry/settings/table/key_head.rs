@@ -48,6 +48,14 @@ macro_rules! assemble_config_settings {
         allowed: integers(0, 100, "%"),
         resolve: |raw: Option<u8>| resolve_bounded_range(raw, 10, "machine.github_quota.background_reserve_percent"),
     },
+    machine_github_quota_delivery_reserve_percent: u8 => u8 {
+        key: "machine.github_quota.delivery_reserve_percent", value_type: "integer",
+        description: "Share of the host's GitHub API quota only delivery mutations may spend.",
+        section: ConfigSection::Machine, order: 39,
+        allowed: integers(0, 100, "%"),
+        resolve: |raw: Option<u8>|
+            resolve_bounded_range(raw, 2, "machine.github_quota.delivery_reserve_percent"),
+    },
     machine_github_quota_refresh_interval_seconds: u32 => u32 {
         key: "machine.github_quota.refresh_interval_seconds", value_type: "integer",
         description: "Shortest interval between two reads of GitHub's rate-limit endpoint on this host.",

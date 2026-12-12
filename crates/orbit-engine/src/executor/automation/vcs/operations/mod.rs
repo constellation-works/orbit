@@ -10,6 +10,7 @@ mod pr;
 mod prerequisite;
 pub(super) mod process;
 mod push_retry;
+pub(super) mod quota_scope;
 mod read_cache;
 mod read_reset;
 mod recovery_log;
@@ -32,6 +33,7 @@ pub(super) use process::{
     GITHUB_TRANSIENT_ATTEMPTS, GITHUB_TRANSIENT_RETRY_DELAY, carry_class, is_transient,
 };
 pub(crate) use push_retry::valid_candidate_ref;
+pub(super) use quota_scope::delivery_caller;
 
 pub(crate) const PUSH: &str = "push";
 
@@ -128,6 +130,11 @@ pub(crate) const CI_EMISSION_OBSERVE: &str = "ci.emission_observe";
 pub(crate) const CI_CURRENT_GATES: &str = "ci.current_gates";
 
 pub(crate) const CI_RERUN_PLAN: &str = "ci.rerun_plan";
+
+/// The input field that marks a `pr.status`, `pr.view` or `pr.required_checks`
+/// read as part of completion's final pass: it spends the host's delivery
+/// reserve like the merge request it serves, which polling reads may not.
+pub(crate) const FINAL_PASS_FIELD: &str = "final_pass";
 
 /// Whether `operation` mutates a remote Git branch/ref, pull request, or
 /// hosted CI workflow rather than performing a read-only observation.

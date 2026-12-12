@@ -635,7 +635,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
             let admitted = crate::executor::automation::github_host::clear_gh_environment(
                 process_env,
                 &request,
-                orbit_tools::github_quota::GithubCaller::Delivery,
+                crate::executor::automation::vcs::operations::delivery_caller(),
             );
             if let (Some(deadline), Some(pre_timeout)) = (deadline, pre_timeout) {
                 // A refusal the guard counted is returned as decided; only the
