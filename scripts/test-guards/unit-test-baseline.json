@@ -130,6 +130,9 @@
         "process/tests/identity.rs::partial_linux_group_scans_cannot_certify_death_and_vanished_pids_do_not_delay_cleanup",
         "process/tests/signal.rs::retained_signal_identity_never_targets_a_reused_numeric_pid",
         "process/tests/stopped_descendants.rs::a_stopped_pid_with_another_start_identity_is_never_signalled",
+        "storage/tests/sqlite.rs::default_pragmas_keep_temp_store_in_memory",
+        "storage/tests/sqlite.rs::pin_does_not_create_a_missing_database",
+        "storage/tests/sqlite.rs::pin_recreates_wal_sidecars_and_holds_their_inodes",
         "storage/tests/sqlite.rs::private_permission_hardening_follows_the_opened_file_across_a_swap"
       ]
     },

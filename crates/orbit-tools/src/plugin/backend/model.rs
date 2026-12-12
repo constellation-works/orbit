@@ -20,9 +20,11 @@ pub(super) const ORBIT_TOOLS_GLOBAL_WRITE_DIRS: &[&str] = &["state/logs", "state
 ///
 /// Each is granted only when it already exists as a regular file. A Landlock
 /// rule binds an inode, so a name that is not there yet cannot be granted —
-/// and materialising one here would be a write no grant made. The host
-/// process that spawns the backend has already opened the store and pinned
-/// its own generation, so the file set is present for the call.
+/// and materialising one here would be a write no grant made. Before a
+/// confined spawn, the host pins `orbit.db` (and `semantic.db` when that file
+/// is named) so a missing WAL sidecar is created outside the sandbox and is
+/// not unlinked for the child's life. Generation locks are already pinned by
+/// the spawning process.
 pub(super) const ORBIT_TOOLS_GLOBAL_WRITE_FILES: &[&str] = &[
     "orbit.db",
     "orbit.db-wal",
