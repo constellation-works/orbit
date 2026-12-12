@@ -66,16 +66,16 @@ fn watch_capture_reads(runtime: &OrbitRuntime, refs: &[&str]) -> (std::fs::File,
     // single `from_raw_fd` makes `file` its sole owner.
     let file = unsafe { std::fs::File::from_raw_fd(fd) };
     let root = orbit_core::runtime::data_root(runtime.base()).join("state/audit/blobs");
+    let fd = file.as_raw_fd();
     let watches = refs
         .iter()
         .map(|hash| {
             let path = root.join(&hash[..2]).join(hash);
             let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-            // SAFETY: `file` still owns the live inotify descriptor borrowed here, `path`
-            // is a NUL-terminated `CString` that outlives the call, and `IN_OPEN` is a
-            // valid watch mask, so the kernel reads only the pointed-to bytes.
-            let wd =
-                unsafe { libc::inotify_add_watch(file.as_raw_fd(), path.as_ptr(), libc::IN_OPEN) };
+            // SAFETY: `file` stays live as the sole owner of this inotify descriptor while
+            // registering watches, and `path` is a NUL-terminated `CString` that outlives
+            // the call; `IN_OPEN` is a valid watch mask.
+            let wd = unsafe { libc::inotify_add_watch(fd, path.as_ptr(), libc::IN_OPEN) };
             assert!(
                 wd >= 0,
                 "inotify watch: {}",
