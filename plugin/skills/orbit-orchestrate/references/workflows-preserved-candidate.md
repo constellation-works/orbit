@@ -28,8 +28,21 @@ found, the outcome, source run, branch and SHA go to task history as a
 Context selectors are preparation hints: a pilot or operator editing them keeps
 the candidate, and the resumed review reads the current ones. A bound
 source-repair admission instead freezes tags, plan, selectors and other
-task-digest inputs, except the exact system-recorded host selector widening and
-source-preserving system crew redraw.
+task-digest inputs, except three system-recorded changes that resume reconciles
+in memory:
+
+- The exact host selector widening.
+- A source-preserving system crew redraw.
+- This run's own admission crew write-back: the `crew_assigned` entry that
+  admission recorded when it wrote the selected crew back after the reservation,
+  because that crew differed from the reserved one. Resume accepts it only when:
+  - it has no assignment cause and moves the crew source to `redraw:*`;
+  - it names the crew in the run's `crew_selection`;
+  - it falls no earlier than both the reservation and the run's creation, and no
+    later than the run's one `source_repair_linked` entry.
+
+A later change to that crew or source, an unreadable link or selection, or any
+other digest difference refuses as `task meaning changed`.
 
 Stop and review changed metadata; if scope materially changes, get a supported
 fresh operator decision first. Generic resume does not reauthorize a bound
