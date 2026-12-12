@@ -223,19 +223,23 @@ This is not a secrecy boundary. §16 lists how a seat can still learn or guess a
 
 ## 11. The floor and the operator's view
 
-**The floor is code** (`crates/orbit-common/src/governance/consensus_policy/floor.rs`). Three things are `operator_only` whatever the lists say:
+**The floor is code** (`crates/orbit-common/src/governance/consensus_policy/floor.rs`, the `FLOOR` table). As built, these calls are `operator_only` whatever the lists say:
 
-- granting or widening rights, default rights included;
-- any configuration change under `consensus.*`, `acts.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*`, or credential keys;
-- answering a `resident_authority` request.
+- granting or widening rights, default rights included: `orbit.resident.grant` and the dashboard's `resident.write`;
+- configuration changes to `consensus.*` or `acts.*`: `orbit.config.set` and the dashboard's `config.set`;
+- granting a script: `orbit.script.grant`, `script grant` and the dashboard's `script.grant`;
+- changing the plugin apply-tool allowlist: `orbit.decision.apply_tool_allow` and `orbit.decision.apply_tool_revoke`;
+- registering a decision channel: `orbit.decision.channel_register`;
+- enabling a plugin: the dashboard's `plugin.enable`;
+- answering a `resident_authority` request: `orbit.decision.answer` or `decision answer` with that gate.
 
 Without the floor, two residents could approve each other into anything. A configuration that lists a floor operation under a weaker list loads with a warning, and the floor still applies.
 
-As built, the floor includes `orbit.resident.grant` and the dashboard's `resident.write` (rights, default rights included); dashboard `config.set` for `consensus.*` and `acts.*`; resident `orbit.config.set` for `consensus.*`, `acts.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*` and credential-like keys, including `execution.env.login_auth`; `application consent`, `rotate` and `revoke`; and `orbit.decision.answer` or `decision answer` on a `resident_authority` request.
+The resident configuration floor is a separate check, `resident_config_floor_reason`. A resident's `orbit.config.set` is refused for `consensus.*`, `acts.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*`, credential-like keys and `execution.env.login_auth`. An act's approval reads both lists (`act_floor_reason`): a call on either floor, and an `orbit.config.set` act on a `resident.*` key, stays the operator's under every `[acts]` table.
 
 | Kept by | What |
 |---|---|
-| The floor | The three items above |
+| The floor | The items above |
 | `operator_only`, the operator's list | Starting a drain; decisions tagged `authority`, `security` or `release` |
 | Outside a resident's operations | Releases, tags, publishing and plugin installs. No resident operation performs them, so there is nothing to list |
 

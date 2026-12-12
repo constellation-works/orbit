@@ -126,10 +126,16 @@ tool and its command-line form, the input field by field, what the registry
 declares about the tool, each target task as it reads now, a one-sentence
 preview where the tool has one, and whether a dry run would admit the call.
 
-Each call's `approval` line says who may approve it under the host's `[acts]`
-table: `operator` unless the operator turned machine approval on, and always
-`operator` for a call that makes authority, such as a rights grant or an
-`acts.*` setting.
+Each call's `approval` line says who may release it under the host's `[acts]`
+table. It reads the kind's threshold (`single`, `quorum` or `all`) only when
+`acts.machine_approval` is `on` and no floor applies. Otherwise it reads
+`operator`, with a reason; under `shadow` the reason names the threshold a
+council's ballots are recorded against.
+
+The line gives the configured threshold, not whether a council sits. A council
+seats only while the `act-council` routine is enabled in the workspace holding
+the request ([Council approval](#council-approval)). Until then, only the
+operator's press releases the act.
 
 Your label, consequence and reason come last, marked as the raiser's. Write
 them to match the calls, because the operator sees both.
@@ -154,7 +160,9 @@ The operator approves with `orbit decision answer <id> <answer>` from their own
 terminal, or with one press on the request's card on a dashboard served with
 `--operator`, which shows the same account. An agent session, or a dashboard
 without the operator session, is refused. The only other approver is a
-[council](#council-approval), where the host's `[acts]` table gives it the act.
+[council](#council-approval), and only under `on`, for an act the host's
+`[acts]` table gives to a council, in a workspace that enables the `act-council`
+routine.
 
 Each act stores a digest of its call and, for a task it names, the task's
 description, acceptance criteria and status at the raise. If any of those has
@@ -202,9 +210,10 @@ retries an act. Read the rows with `orbit.decision` action `show`.
 ## Council approval
 
 While the host's `acts.machine_approval` is `off`, the default, no council
-exists. Otherwise the `act-council` routine, once enabled, starts one
-`act_council_pipeline` run for each open act request whose recommended option
-carries only acts the `[acts]` table gives to a council:
+exists. The `act-council` routine ships disabled, so under `shadow` or `on` no
+council sits in a workspace until that workspace enables it. Once enabled, the
+routine starts one `act_council_pipeline` run for each open act request whose
+recommended option carries only acts the `[acts]` table gives to a council:
 
 - One member sits for each crew in `acts.council`, except a crew the raiser
   runs on. Each reads the request and the checkout with read tools only and
