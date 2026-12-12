@@ -78,7 +78,7 @@ repair agent runs for a match.
 while obtaining another job's output, whose log is often truncated or names no
 failing command. Each entry is a step-name pattern matching the whole name,
 case-sensitively, with `*` for any characters, such as
-`["Download nextest archive", "Await the *"]`.
+`["Download nextest archive part *", "Await the *"]`.
 
 When every failed job's one failed step, per the provider's job listing,
 matches a pattern, the set gets these reruns from step names alone, without
