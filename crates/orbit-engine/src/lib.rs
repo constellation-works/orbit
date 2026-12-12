@@ -13,7 +13,7 @@
 //!   crate root
 //! - [`RuntimeHost`] — the single capability boundary used by job execution,
 //!   the supertrait of [`RunLifecycle`], [`ReviewGate`], [`HostEnvironment`],
-//!   [`Dispatch`] and [`Recovery`]
+//!   [`Dispatch`], [`Recovery`] and [`RuntimeHostProcessEnvironment`]
 //! - [`RuntimeHostProcessEnvironment`] — the required process environment
 //!   capability inherited by [`RuntimeHost`]
 //! - [`RuntimeHostRunSettings`] — the [`RunSettings`] a host resolved once

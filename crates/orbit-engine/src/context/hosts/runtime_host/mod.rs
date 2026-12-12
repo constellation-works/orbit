@@ -1,9 +1,10 @@
 //! The unified capability boundary between the engine and its runtime.
 //!
-//! The boundary is five traits, one per capability group: [`RunLifecycle`],
-//! [`ReviewGate`], [`HostEnvironment`], [`Dispatch`] and [`Recovery`].
-//! [`RuntimeHost`] is their supertrait, implemented for every type that
-//! implements all five.
+//! The boundary has six required traits: the five capability-group traits
+//! [`RunLifecycle`], [`ReviewGate`], [`HostEnvironment`], [`Dispatch`] and
+//! [`Recovery`], plus [`RuntimeHostProcessEnvironment`] for the process
+//! environment. [`RuntimeHost`] is their supertrait, implemented for every
+//! type that implements all six.
 
 mod dispatch;
 mod environment;
@@ -25,9 +26,10 @@ pub use review::ReviewGate;
 ///
 /// Deterministic actions, task/run persistence, environment resolution, agent
 /// dispatch, and audit/checkpoint hooks all cross this boundary exactly once.
-/// It declares no method of its own: each capability belongs to one of its
-/// five supertraits, and the blanket implementation below makes any type that
-/// implements all five a `RuntimeHost`.
+/// It declares no method of its own: its five capability-group supertraits
+/// and [`RuntimeHostProcessEnvironment`] provide the required capabilities,
+/// and the blanket implementation below makes any type that implements all
+/// six a `RuntimeHost`.
 ///
 /// Every method is required, so a new capability fails to compile until the
 /// production host answers it. Full dispatch and job execution compose the
