@@ -213,7 +213,7 @@ The options:
 | Option | Offered | Recommended |
 |---|---|---|
 | Repair it in place | `required_checks_failed` or `pull_request_conflicting` with a repair left, on your own delivery run (not a claimed follower's) | Whenever offered |
-| Discard the candidate and run the task again | Always | `publication_identity_changed`, or a conflict or failed checks with no repair left |
+| Discard the candidate and run the task again | Always | `publication_identity_changed`, or a conflict or failed checks on an owner-local delivery with no repair left |
 | Finish it by hand | Always | `review_not_settled`, `merge_refused`, `ambiguous_delivery_pull_requests`, or a conflict or failed checks on a claimed follower's delivery |
 | Leave it | Always | Never |
 
