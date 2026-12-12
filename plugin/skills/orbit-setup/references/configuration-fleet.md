@@ -84,17 +84,25 @@ A task's `requires_labels` lists labels a host must **all** carry to start
 it. `orbit task add` and task updates refuse a label set that no registered
 serving host carries together with the task's `os:` tags; the task is not
 written, and the error names the missing labels and known label sets. A task
-waits while a registered host carries its labels but none is live, or once none
-carries them. Task show (`Placement:`), task list and `orbit run readiness`
-report that wait:
+waits while a registered host carries its labels but none is live, or once
+none carries them. The task stays in the backlog while it waits.
 
-> waits for a host labelled `gpu` (requires_labels): no host carrying them is pulling now (`<host>` last pulled 12 min ago)
+Task show reports that fleet wait as `Placement:` in text and as
+`placement_wait` in JSON. Task list appends it to `RUNS ON` in text and
+includes `placement_wait` in JSON. `orbit run readiness --json` reports it
+in `placement_wait`. While an eligible carrier is registered but not pulling,
+those surfaces read:
 
-Once no registered host carries them, the wait reads:
+> waits for a host labelled `gpu` (requires_labels): no host carrying them is pulling now (<host> last pulled 12 min ago)
+
+Once no registered serving host carries them, those surfaces read:
 
 > waits for a host labelled `gpu` (requires_labels): no registered serving host carries them
 
-The task stays in the backlog while it waits.
+Plain `orbit run readiness` prints `detail` for `host_labels_missing`, naming
+the labels this host lacks:
+
+> waits for a host labelled `gpu` (requires_labels); this host lacks `gpu`
 
 Map tags to required capabilities in the owning workspace's configuration:
 
