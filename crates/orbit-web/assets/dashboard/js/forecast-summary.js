@@ -836,7 +836,8 @@ export function drainBacklogUnavailableReason(summary) {
 /// adjusted forecast is unavailable the link shows that state with the short
 /// visible reason beside it and labels any muted rows as a pre-regression
 /// baseline. The full reason, freshness and baseline caveat remain in the
-/// tooltip and accessible text.
+/// tooltip and accessible text. The scope summary is visible text only, so the
+/// tooltip and the hidden accessible text leave it out and it is read once.
 export function drainBacklogForecastLink(summary) {
   const unavailable = !summary || Boolean(summary.unavailable);
   const link = el("a", { class: unavailable ? "drain-backlog-forecast unavailable" : "drain-backlog-forecast" });
@@ -844,7 +845,7 @@ export function drainBacklogForecastLink(summary) {
   if (unavailable) {
     const reason = summary?.reason || "Backlog forecast unavailable";
     const freshness = summary?.freshness && `${summary.freshness}.`;
-    const detail = [reason, summary?.detail, freshness, summary?.baselineText, summary?.counts, summary?.scope?.compact].filter(Boolean).join(" ");
+    const detail = [reason, summary?.detail, freshness, summary?.baselineText, summary?.counts].filter(Boolean).join(" ");
     link.title = `${detail}\nAnalytics › Forecast`;
     if (summary) link.dataset.forecastReason = summary.reasonKind || "unknown";
     const bars = backlogBarList(summary?.baselineBars, null, summary?.baselineCaveat);
@@ -861,7 +862,7 @@ export function drainBacklogForecastLink(summary) {
     return link;
   }
   const detail = [
-    summary.freshness, summary.counts, summary.scope?.compact,
+    summary.freshness, summary.counts,
     summary.boundedGap?.detail,
     summary.drain && `Time to drain ${summary.drain}`, summary.cost && `Cost ${summary.cost}`,
     summary.tokens && `Tokens ${summary.tokens}`,
