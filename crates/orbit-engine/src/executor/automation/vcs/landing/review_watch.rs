@@ -122,12 +122,7 @@ pub(in crate::executor::automation) fn pr_checks_watch<
         }
         if let Some((target, last_status)) = pending_check_wait.clone() {
             match read_commit_check_runs(host, &workspace, &target.head_sha, Some(deadline_ms)) {
-                Ok(runs)
-                    if matches!(
-                        runs.assess_required(&target.required_names, &target.owed_names),
-                        PendingChecksVerdict::Pending
-                    ) =>
-                {
+                Ok(runs) if matches!(target.assess(&runs), PendingChecksVerdict::Pending) => {
                     if max_wait_seconds == 0 || now_ms()? >= deadline_ms {
                         return finish(
                             host,
@@ -540,6 +535,7 @@ fn watch_pending_target(status: &PullRequestStatus) -> Option<PendingCheckTarget
         head_sha: head_sha.to_string(),
         required_names,
         owed_names: Vec::new(),
+        names_are_pending_snapshot: true,
     })
 }
 

@@ -179,6 +179,7 @@ impl UnreportedChecks {
                     head_sha: head_sha.to_string(),
                     required_names,
                     owed_names: owed.to_vec(),
+                    names_are_pending_snapshot: false,
                 });
             }
             return None;
@@ -204,6 +205,7 @@ impl UnreportedChecks {
                     head_sha: head_sha.to_string(),
                     required_names: pending_check_runs,
                     owed_names: owed.to_vec(),
+                    names_are_pending_snapshot: true,
                 });
             }
         }

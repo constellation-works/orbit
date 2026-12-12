@@ -222,7 +222,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         let deadline = (self.max_wait_seconds > 0).then_some(self.deadline_ms);
         match read_commit_check_runs(self.host, &self.workspace, &target.head_sha, deadline) {
             Ok(runs) => Ok(matches!(
-                runs.assess_required(&target.required_names, &target.owed_names),
+                target.assess(&runs),
                 PendingChecksVerdict::Pending
             )),
             Err(error)
