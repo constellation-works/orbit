@@ -306,11 +306,19 @@ function segGroup(label, items, current, onPick) {
   }));
 }
 
+const SHORT_TRENDS = {
+  duration: "Duration", completed: "Completed", tokens: "Tokens/task",
+  turns: "First edit", diff: "Lines", friction: "Friction",
+};
+
 function trendTabs() {
   const list = el("div", { class: "mx-trend-tabs", role: "tablist", "aria-label": "Trend" });
   const tabs = TRENDS.map(([key, text]) => {
     const on = key === view.trend;
-    const tab = el("button", { class: on ? "mx-ttab on" : "mx-ttab", type: "button", role: "tab", text, "aria-selected": on ? "true" : "false", "aria-controls": "metrics-trend-view" });
+    const tab = el("button", { class: on ? "mx-ttab on" : "mx-ttab", type: "button", role: "tab", "aria-label": text, "aria-selected": on ? "true" : "false", "aria-controls": "metrics-trend-view" }, [
+      el("span", { class: "mx-tab-long", text }),
+      el("span", { class: "mx-tab-short", text: SHORT_TRENDS[key] || text }),
+    ]);
     tab.dataset.trend = key;
     tab.tabIndex = on ? 0 : -1;
     tab.addEventListener("click", () => pickTrend(key));
@@ -326,6 +334,11 @@ function trendTabs() {
     if (focus) focus.focus();
   });
   for (const tab of tabs) list.appendChild(tab);
+  requestAnimationFrame(() => {
+    if (list.scrollWidth <= list.clientWidth) return;
+    const active = list.querySelector(".on");
+    if (active) list.scrollLeft = active.offsetLeft - list.offsetLeft;
+  });
   return list;
 }
 
@@ -490,8 +503,9 @@ function figureState(value) {
 }
 
 function seriesCards(cards) {
+  const lines = cards.some((card) => card.key === "tests_share");
   return el("div", { class: "stat-tiles" }, [
-    el("div", { class: "stat-tiles-row", role: "group", "aria-label": "Series" }, cards.map((card) => {
+    el("div", { class: lines ? "stat-tiles-row mx-lines-row" : "stat-tiles-row", role: "group", "aria-label": "Series" }, cards.map((card) => {
       if (card.grouped) return groupedSeriesCard(card);
       // A figure derived from the series, not a series: no toggle.
       if (card.static) {
