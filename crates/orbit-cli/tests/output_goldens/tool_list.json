@@ -24,6 +24,12 @@
         "required": true
       },
       {
+        "name": "hostname",
+        "description": "Host for the read (only github.com)",
+        "param_type": "string",
+        "required": false
+      },
+      {
         "name": "deadline_ms",
         "description": "Read deadline as Unix milliseconds",
         "param_type": "integer",
