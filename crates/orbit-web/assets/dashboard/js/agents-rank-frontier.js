@@ -91,7 +91,7 @@ export function rankFrontierNode(payload, rows) {
       });
       return button;
     }));
-    const node = el("div", { class: "agents-rank-frontier" }, [
+    const node = el("section", { class: "agents-rank-frontier", "aria-label": "Score against cost" }, [
       switcher,
       el("div", { class: "agents-rank-frontier-body" }, [
         chartCard(chart, minCoverage),
