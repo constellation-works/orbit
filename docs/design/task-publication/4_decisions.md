@@ -2,15 +2,15 @@
 title: Task Publication — Decisions
 owner: codex
 created_date: 2026-08-29
-updated_date: 2026-11-04
-last_validated: 2026-10-28
+updated_date: 2026-12-12
+last_validated: 2026-12-12
 status: Accepted
 feature: task-publication
 doc_role: decisions
 type: design
 summary: Standing repository, authority, failure, and data-exposure rules for task publication.
 tags: [task-publication, task-artifacts, backup, git, multi-host]
-paths: ["crates/orbit-store/src/workflow/task/**", "crates/orbit-registry/**"]
+paths: ["crates/orbit-store/src/migrate/task/**", "crates/orbit-registry/**"]
 related_features: [task-publication, task-artifacts, remote-access, federated-mcp, host-registry]
 related_artifacts: [ORB-11068, ORB-11077]
 ---
@@ -56,7 +56,7 @@ concurrency design.
 
 **Recorded:** 2026-10-25 · [ORB-18375]
 
-**Code anchors:** `crates/orbit-store/src/workflow/task/publish.rs::publish_task_snapshot`, `crates/orbit-store/src/workflow/task/publish.rs::observe_remote`
+**Code anchors:** `crates/orbit-store/src/migrate/task/publish.rs::publish_task_snapshot`, `crates/orbit-store/src/migrate/task/publish.rs::observe_remote`
 
 ### Context
 
@@ -197,6 +197,7 @@ checks. Omission is recorded as incomplete backup state.
 ## Task References
 
 - [ORB-11068] — recorded the dedicated-repository, authority, acknowledgement, branch-conflict, and privacy rules.
+- [ORB-11077] — shipped the operator workflow these rules govern.
 - [ORB-18375] — shipped branch-scoped lineages in a shared publication repository, superseding the one-repository-per-workspace rule.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

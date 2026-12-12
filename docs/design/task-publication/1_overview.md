@@ -2,11 +2,11 @@
 title: Task Publication — Overview
 owner: codex
 created_date: 2026-08-29
-updated_date: 2026-11-04
-last_validated: 2026-11-06
-status: Implemented
+updated_date: 2026-12-12
+last_validated: 2026-12-12
+status: Accepted
 stage: shipped
-next: "—"
+next: "Shim retirement waits on a fleet inventory [ORB-31851]"
 feature: task-publication
 doc_role: overview
 type: design
@@ -118,7 +118,7 @@ encrypted secret store.
 | Operator CLI and network-free end-to-end contract | [`orbit-cli` publication commands](../../../crates/orbit-cli/src/command/task/publication.rs) | [ORB-11077] |
 | Portable migration archive primitives | [`orbit-store` task workflow](../../../crates/orbit-store/src/migrate/task/mod.rs) | — |
 
-The binding, snapshot, publication and inspection slices landed in [ORB-11072], [ORB-11073], [ORB-11074] and [ORB-11075], respectively. [ORB-18375] added shared repositories with separate branch-scoped lineages.
+The binding, snapshot, publication and inspection slices landed in [ORB-11072], [ORB-11073], [ORB-11074] and [ORB-11075], respectively. [ORB-18375] added shared repositories with separate branch-scoped lineages. The legacy single-file pending record is still read; retiring it waits on a fleet inventory [ORB-31851].
 
 ## Task References
 
@@ -130,5 +130,6 @@ The binding, snapshot, publication and inspection slices landed in [ORB-11072], 
 - [ORB-11076] — implemented fail-closed same-authority publication restore.
 - [ORB-11077] — shipped the explicit CLI workflow, end-to-end contract, and operator runbook.
 - [ORB-18375] — allowed several workspace lineages to share one publication repository on distinct branches.
+- [ORB-31851] — proposes retiring the legacy pending-publication reader after a fleet inventory.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

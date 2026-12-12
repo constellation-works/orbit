@@ -77,7 +77,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Orbit Core](./orbit-core/1_overview.md) | — | codex |
 | [Task Search](./orbit-search/1_overview.md) | — | codex |
 | [Plugin Pages](./plugin-pages/1_overview.md) | — | claude |
-| [Plugins](./plugins/1_overview.md) | — | claude |
+| [Plugins](./plugins/1_overview.md) | Run-binding tool ceiling, no checkout [ORB-35938] | claude |
 | [Policy & Sandboxing](./policy-sandbox/1_overview.md) | — | claude |
 | [Process Supervision](./process-supervision/1_overview.md) | — | claude |
 | [Remote Access](./remote-access/1_overview.md) | — | codex |
@@ -89,7 +89,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Task Artifacts](./task-artifacts/1_overview.md) | — | codex |
 | [Task Migration](./task-migration/1_overview.md) | — | claude |
 | [Task Pilot](./task-pilot/1_overview.md) | Build the instruction-core design, starting with its fixture suite and runner [ORB-33786] | orbit |
-| [Task Publication](./task-publication/1_overview.md) | — | codex |
+| [Task Publication](./task-publication/1_overview.md) | Shim retirement waits on a fleet inventory [ORB-31851] | codex |
 | [Terminal Interface](./terminal-interface/1_overview.md) | — | claude |
 | [Usage Pressure](./usage-pressure/1_overview.md) | — | claude |
 | [User Interface](./user-interface/1_overview.md) | Build compact viewports phase 1, the small shell [ORB-29233] | gemini |
