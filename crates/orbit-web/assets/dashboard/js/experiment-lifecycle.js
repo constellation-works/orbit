@@ -99,6 +99,10 @@ function confirmation(experiment, action, state, paint, refresh, rerender) {
       if (!visit.isCurrent() || confirmations.get(experiment.id) !== state) return;
       state.pending = false;
       state.status = error?.message || `Could not ${action.verb} the experiment.`;
+      // Repaint the control this click painted. On a repeated identical refusal
+      // the page's render hash is unchanged, so rerender alone keeps the pending
+      // DOM. The rerender still settles a header rebuilt while the request was in flight.
+      paint();
       rerender();
       return;
     }
