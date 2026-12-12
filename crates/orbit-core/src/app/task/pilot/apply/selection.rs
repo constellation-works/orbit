@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::admission::{PreparedTaskSnapshot, PromotionAuthority};
 use super::input::{AuthorityInput, ExcludedTask, PreparedPartition, Record};
 use super::partition::Partition;
-use crate::app::task::TaskSweepFilingPort;
 use crate::app::task::pilot::drain_promotion::DrainAuthority;
+use crate::app::task::{CiSweepFilingEvidence, TaskSweepFilingPort};
 use crate::runtime::Stored;
 
 /// The prepared selection an authority is checked against.
@@ -43,7 +43,17 @@ pub(super) fn authority<'a>(
     } else {
         None
     };
+    let verified_no_diff = if piloted_elsewhere.is_none() {
+        match ci_sweep_filing {
+            Some(filing) => verified_no_diff_exclusion(runtime, action, filing, selection)?,
+            None => None,
+        }
+    } else {
+        None
+    };
     if let Some(outcome) = &piloted_elsewhere {
+        carried_task_outcomes.push(outcome.clone());
+    } else if let Some(outcome) = &verified_no_diff {
         carried_task_outcomes.push(outcome.clone());
     } else if ci_sweep_filing.is_none() && selection.mode == "explicit" {
         carried_task_outcomes.extend(excluded_superseded(selection.excluded));
@@ -64,7 +74,10 @@ pub(super) fn authority<'a>(
         false
     };
     if ci_sweep_filing.is_some()
-        && selection.tasks.len() + usize::from(piloted_elsewhere.is_some() || reservation_deferred)
+        && selection.tasks.len()
+            + usize::from(
+                piloted_elsewhere.is_some() || verified_no_diff.is_some() || reservation_deferred,
+            )
             != 1
     {
         return Err(DispatchError::action_failed(
@@ -105,6 +118,72 @@ pub(super) fn authority<'a>(
         }
     }
     Ok(authority)
+}
+
+fn verified_no_diff_exclusion(
+    runtime: &Stored,
+    action: &str,
+    filing: &CiSweepFilingEvidence,
+    selection: &PreparedSelection<'_>,
+) -> Result<Option<Value>, DispatchError> {
+    let task_id = filing.required_task_id(action)?;
+    let prepared = selection.prepared;
+    if selection.mode != "explicit"
+        || prepared["task_count"].as_u64() != Some(0)
+        || ["task_ids", "tasks", "partitions"].iter().any(|field| {
+            prepared[*field]
+                .as_array()
+                .is_none_or(|items| !items.is_empty())
+        })
+        || prepared["excluded"].as_array().is_none_or(|items| {
+            items.len() != 1
+                || items[0]["task_id"] != task_id
+                || items[0]["reason"] != "pilot_verified_no_diff"
+        })
+    {
+        return Ok(None);
+    }
+    let failure_key = filing.required_failure_key(action)?;
+    filing.required_tested_commit(action)?;
+    filing.required_workflow(action)?;
+    filing.required_job(action)?;
+    filing.required_step(action)?;
+    if filing.required_run_urls(action)?.is_empty() {
+        return Err(DispatchError::action_failed(
+            action,
+            "CI-sweep filing has no source run URLs",
+        ));
+    }
+    let task = crate::app::task::get_task(runtime, task_id)
+        .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
+    let failure_tag = format!(
+        "{}{failure_key}",
+        orbit_types::task::CI_FAILURE_KEY_TAG_PREFIX
+    );
+    if !task.tags.iter().any(|tag| tag == "ci-failure-sweep")
+        || !task.tags.iter().any(|tag| tag == &failure_tag)
+    {
+        return Err(DispatchError::action_failed(
+            action,
+            format!("task {task_id} does not match its CI-sweep filing identity"),
+        ));
+    }
+    let finding = crate::app::task::pilot::no_diff::verified_no_diff(
+        runtime,
+        task_id,
+        task.status,
+        &task.tags,
+    )
+    .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
+    if finding.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(json!({
+        "task_id": task_id,
+        "outcome": "superseded",
+        "reason": "pilot_verified_no_diff",
+        "detail": "the current pilot assessment verified this task needs no change",
+    })))
 }
 
 /// The prepared partitions, refused unless together they name every prepared
