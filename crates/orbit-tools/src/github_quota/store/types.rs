@@ -29,12 +29,13 @@ pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 pub enum GithubCaller {
     /// The private VCS operations behind PR open, completion, landing and merge,
     /// and the task PR forge's delivery operations, except the mutation class.
-    /// Its polling reads stop at the delivery reserve.
+    /// Its Core polling reads stop at the Core delivery reserve; GraphQL
+    /// polling has no delivery reserve.
     Delivery,
     /// The delivery calls that finish a delivery: merge and auto-merge
     /// requests, the reads completion's final pass needs just before or after
-    /// them, and CI rerun requests. The only class that spends the delivery
-    /// reserve, down to an exhausted hold.
+    /// them, and CI rerun requests. The only class that may spend the Core
+    /// delivery reserve; an exhaustion hold still refuses it.
     DeliveryMutation,
     /// The CI and security-alert sweeps, auto-task sources, and `github.*`
     /// calls a deterministic job step makes.

@@ -309,14 +309,17 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         self.mutated = self.merge.requested() || self.refresh.attempted();
         let scope = &self.scope;
         if self.merge.merge_requested && self.budget.max_wait_seconds == 0 {
-            // A merge request was accepted: this read confirms it landed, the
-            // last read of the delivery, so it may spend the delivery reserve
-            // even with no wait budget.
+            // A merge request was accepted: this read confirms it landed and
+            // is the final pass, even with no wait budget. `gh pr view` uses
+            // GraphQL, which has no delivery reserve to spend; the final-pass
+            // class applies only to any Core-resource reads in the operation.
             read_pr_status_final(scope.host, scope.workspace(), scope.pr_number)
         } else if self.budget.max_wait_seconds == 0 {
             read_pr_status(scope.host, scope.workspace(), scope.pr_number)
         } else if self.merge.merge_requested {
-            // As above, within the wait budget.
+            // As above, within the wait budget. `gh pr view` uses GraphQL,
+            // which has no delivery reserve to spend; the final-pass class
+            // applies only to any Core-resource reads in the operation.
             read_pr_status_final_before(
                 scope.host,
                 scope.workspace(),

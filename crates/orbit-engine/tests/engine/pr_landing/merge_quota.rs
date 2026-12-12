@@ -218,8 +218,8 @@ fn local_merge_quota_holds_and_reobserves_before_resending() {
     );
 }
 
-/// The merge request spends the delivery reserve that completion's polling
-/// reads may not: with the bucket at the reserve, the merge still goes out.
+/// The Core merge request may spend the Core delivery reserve. Ordinary Core
+/// polling may not; GraphQL status polls follow their independent policy.
 #[test]
 fn merge_spends_the_delivery_reserve_that_polling_reads_may_not() {
     isolated(

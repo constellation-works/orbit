@@ -630,7 +630,8 @@ fn zero_reserve_disables_the_class_refusal() {
         QuotaRefusalReason::Reserve
     );
     assert!(admit(&defaults, Background).is_err());
-    // Delivery polling reads stop at the delivery reserve; its mutations do not.
+    // On Core, delivery polling reads stop at the delivery reserve; mutations
+    // may spend it, but an exhaustion hold still blocks them.
     assert!(admit(&defaults, Delivery).is_err());
     assert!(admit(&defaults, GithubCaller::DeliveryMutation).is_ok());
 }

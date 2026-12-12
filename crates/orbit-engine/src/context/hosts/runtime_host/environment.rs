@@ -16,7 +16,8 @@ use crate::context::hosts::{ScratchGcReport, ValidatedTree, WorktreeGcTaskLookup
 /// provider telemetry, tool runs and model identity.
 pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
     /// Tests hosted Linux CI recorded passing for this pull request head.
-    /// `final_pass` permits spending the delivery reserve immediately before merge.
+    /// `final_pass` permits Core-resource reads to spend the Core delivery
+    /// reserve immediately before merge; GraphQL has no delivery reserve.
     fn hosted_bubblewrap_tests(
         &self,
         _repo: &std::path::Path,
