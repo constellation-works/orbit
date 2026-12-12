@@ -667,6 +667,175 @@ fn ci_red_omits_stranded_repair_when_matching_host_is_live_or_task_is_young() {
     }
 }
 
+/// A proposed `ci-failure-sweep` repair for `recorded_run` of workflow `CI`
+/// on `main`, backdated by `age`: open, but never stranded (stranding
+/// requires `backlog`). Backdating keeps the newest-first listing order
+/// deterministic.
+fn add_proposed_repair(
+    fixture: &Fixture,
+    recorded_run: u64,
+    age: chrono::Duration,
+) -> orbit_types::task::Task {
+    let task = task::add_task(
+        &fixture.runtime,
+        orbit_core::app::task::TaskAddParams {
+            title: "Repair CI".into(),
+            description: "Repair.".into(),
+            acceptance_criteria: vec!["CI green.".into()],
+            status: Some(orbit_types::task::TaskStatus::Proposed),
+            tags: vec!["ci-failure-sweep".into()],
+            creation_decision: Some(orbit_types::task::TaskDecision::CiFailureIdentity(
+                orbit_types::task::CiFailureIdentity {
+                    failure_key: "key".into(),
+                    compiler_cause_digest: None,
+                    open_compiler_set: None,
+                    checks: vec![orbit_types::task::CiFailureCheck {
+                        branch: "main".into(),
+                        workflow: "CI".into(),
+                        job: "build".into(),
+                        run_id: recorded_run,
+                        job_id: 1,
+                        created_at: chrono::Utc::now() - age,
+                    }],
+                    signature: None,
+                    excerpt_signature: None,
+                    tested_commit: fixture.head.clone(),
+                    sources: vec![orbit_types::task::CiFailureSource {
+                        run_id: recorded_run.to_string(),
+                        job_id: "1".into(),
+                        checkout: fixture.head.clone(),
+                    }],
+                },
+            )),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let global = fixture.runtime.global_root();
+    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+        &orbit_store::maintenance::task_registry::task_registry_path(&global),
+    )
+    .unwrap();
+    let path = registry
+        .canonical_task_bundle_path(&fixture.runtime.workspace_id().unwrap(), &task.id)
+        .unwrap()
+        .join(orbit_types::task::TASK_ENVELOPE_FILE_NAME);
+    let mut envelope: orbit_types::task::TaskEnvelopeV2 =
+        serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    envelope.created_at = chrono::Utc::now() - age;
+    let replacement = path.with_extension("test-aging");
+    std::fs::write(&replacement, serde_yaml::to_string(&envelope).unwrap()).unwrap();
+    std::fs::rename(replacement, path).unwrap();
+    task
+}
+
+/// The stranded repair every assertion below expects on the item.
+fn assert_stranded_repair_item(item: Value, stranded_id: &str) {
+    assert_eq!(item["refs"]["task_id"], stranded_id, "{item}");
+    let stranded = &item["detail"]["os_stranded_repair"];
+    assert_eq!(stranded["task_id"], stranded_id, "{item}");
+    assert!(
+        item["reason"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("repair {stranded_id} waits for")),
+        "{item}"
+    );
+    assert_eq!(item["next"]["tool"], "orbit.workflow", "{item}");
+    assert_eq!(item["next"]["also"][0]["tool"], "orbit.task.show", "{item}");
+    assert!(!item["fingerprint"].as_str().unwrap().is_empty(), "{item}");
+}
+
+/// A newer non-stranded open repair for the same `(branch, workflow)` must
+/// not shadow an aged OS-stranded backlog repair: the stranded repair stays
+/// attached both when the newer task names the failing run by `run_id` and
+/// on a later run matched via `(branch, workflow)`.
+fn ci_red_newer_non_stranded_repair_does_not_shadow_stranded_alert() {
+    let fixture = Fixture::new(true);
+    let now = chrono::Utc::now().to_rfc3339();
+    fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
+    // Newer proposed repair naming the failing run: open and non-stranded,
+    // so the item starts without stranded state.
+    let newer = add_proposed_repair(&fixture, 42, chrono::Duration::zero());
+    let unstranded = only_ci_red_item(&fixture);
+    assert_eq!(unstranded["refs"]["task_id"], newer.id, "{unstranded}");
+    assert!(
+        unstranded["detail"].get("os_stranded_repair").is_none(),
+        "{unstranded}"
+    );
+    assert_eq!(
+        unstranded["next"]["tool"], "orbit.task.show",
+        "{unstranded}"
+    );
+    // Aged stranded backlog repair for the same `(branch, workflow)`,
+    // recorded against the earlier run. Backdated, so the newest-first
+    // listing still visits the newer repair first.
+    let (foreign, _) = foreign_and_local_os_tags();
+    let stranded = add_sweep_repair(&fixture, foreign, 41, chrono::Duration::hours(2));
+    // The failing run names the newer task by run id, yet the stranded
+    // repair wins — and its presence changes the fingerprint.
+    let item = only_ci_red_item(&fixture);
+    assert_eq!(item["refs"]["run_id"], "42", "{item}");
+    assert_stranded_repair_item(item.clone(), &stranded.id);
+    assert_ne!(
+        item["fingerprint"], unstranded["fingerprint"],
+        "os_stranded_repair must feed the fingerprint: {item}"
+    );
+    // A subsequent failing run no task names still resolves via
+    // `(branch, workflow)` to the stranded repair.
+    let head = fixture.advance_remote_head();
+    fixture.set_runs(json!([fixture.run(43, "failure", &now, &head)]));
+    let later = only_ci_red_item(&fixture);
+    assert_eq!(later["refs"]["run_id"], "43", "{later}");
+    assert_stranded_repair_item(later, &stranded.id);
+}
+
+/// With no stranded repair in play, the lookup keeps its precedence: a
+/// `run_id` match wins over the workflow index, and the newest open repair
+/// wins the workflow index.
+fn ci_red_lookup_keeps_run_then_newest_precedence_without_stranded() {
+    let fixture = Fixture::new(true);
+    let now = chrono::Utc::now().to_rfc3339();
+    fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
+    let older = add_proposed_repair(&fixture, 41, chrono::Duration::minutes(10));
+    let newer = add_proposed_repair(&fixture, 42, chrono::Duration::zero());
+    // The failing run names the newer task by run id.
+    let item = only_ci_red_item(&fixture);
+    assert_eq!(item["refs"]["run_id"], "42", "{item}");
+    assert_eq!(item["refs"]["task_id"], newer.id, "{item}");
+    assert!(item["detail"].get("os_stranded_repair").is_none(), "{item}");
+    assert_eq!(item["next"]["tool"], "orbit.task.show", "{item}");
+    // A later run no task names falls back to the workflow index, where the
+    // newest open repair wins.
+    let head = fixture.advance_remote_head();
+    fixture.set_runs(json!([fixture.run(43, "failure", &now, &head)]));
+    let later = only_ci_red_item(&fixture);
+    assert_eq!(later["refs"]["run_id"], "43", "{later}");
+    assert_eq!(later["refs"]["task_id"], newer.id, "{later}");
+    assert!(
+        later["detail"].get("os_stranded_repair").is_none(),
+        "{later}"
+    );
+    // A failing run naming the older task still resolves by run id. The
+    // advance must mint a distinct head: `commit-tree` reuses the parent,
+    // tree and message, so a same-second advance reproduces the previous
+    // sha and the CI cache would survive it.
+    let prev_head = head;
+    let mut head = fixture.advance_remote_head();
+    while head == prev_head {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        head = fixture.advance_remote_head();
+    }
+    fixture.set_runs(json!([fixture.run(41, "failure", &now, &head)]));
+    let older_run = only_ci_red_item(&fixture);
+    assert_eq!(older_run["refs"]["run_id"], "41", "{older_run}");
+    assert_eq!(older_run["refs"]["task_id"], older.id, "{older_run}");
+    assert!(
+        older_run["detail"].get("os_stranded_repair").is_none(),
+        "{older_run}"
+    );
+}
+
 /// A repair recorded against a different workflow is not attached to a newer
 /// failure of this one.
 fn ci_red_does_not_attach_a_repair_for_another_workflow() {
@@ -1585,5 +1754,7 @@ crate::scenario_table!(
     ci_red_keeps_stranded_repair_visible_on_a_newer_run,
     ci_red_omits_stranded_repair_when_matching_host_is_live_or_task_is_young,
     ci_red_does_not_attach_a_repair_for_another_workflow,
+    ci_red_newer_non_stranded_repair_does_not_shadow_stranded_alert,
+    ci_red_lookup_keeps_run_then_newest_precedence_without_stranded,
     friction_untriaged_lists_only_open,
 );
