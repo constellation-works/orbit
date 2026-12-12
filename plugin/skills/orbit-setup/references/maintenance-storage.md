@@ -186,8 +186,12 @@ size again before renaming.
 Long-lived processes separately run rotation and archive pruning at startup,
 even when the active file is within budget:
 `orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, and `orbit clock tick`
-(compatibility spelling `orbit sweep`). A command that emits no records, such
-as `orbit --help`, neither opens the file nor walks the log directory.
+(compatibility spelling `orbit sweep`).
+
+Outside invocations that run startup maintenance, a command that emits no file-routed records—such as `orbit --help`
+when it emits no file-routed diagnostics—neither opens the file nor walks the
+log directory. Plugin discovery can emit a warning while help builds the
+command surface; that record can open the log.
 
 Budgets are fixed in code, not tunable: seven days of archives, 500 MiB total, a
 100 MiB active-file threshold. The former `runtime.log_retention_days`,

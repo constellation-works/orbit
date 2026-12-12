@@ -111,8 +111,10 @@ find "$orbit_root/state/logs" -maxdepth 1 -type f -exec ls -lh {} \;
 
 The log opens lazily, on the first emitted record. That write checks the active
 file's size and starts roll-and-prune only when it exceeds its budget; the
-rolling step may check the size again before renaming. A command that emits no
-records, such as `orbit --help`, never opens the file.
+rolling step may check the size again before renaming. Ordinary `orbit --help`
+does not open the file when it emits no file-routed diagnostics. Plugin
+discovery can emit a warning while help builds the command surface, and that
+record can open `orbit.jsonl`.
 
 Long-lived processes separately run rotation and archive pruning at startup,
 even when the active file is within budget: `orbit mcp serve`, `orbit mcp listen`,
