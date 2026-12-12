@@ -2,7 +2,7 @@ use orbit_common::OrbitError;
 use orbit_config::{
     CrewPoolEntry, canonical_crew_pool, canonical_crew_pool_entries, executor_host_os,
 };
-use orbit_types::identity::Crew;
+use orbit_types::identity::{Crew, find_crew, same_crew_family};
 use orbit_types::task::{
     CrewSource, RedrawReason, Task, TaskComplexity, TaskPriority, TaskStatus, TaskType,
 };
@@ -800,11 +800,18 @@ fn unheld_task_crew_candidates_for(
         ));
     }
     // A task minted with the retired `system` crew routes like an
-    // unassigned one [ORB-15663].
+    // unassigned one [ORB-15663]. A pool or purpose member stored as the
+    // task's own crew — an explicit write, a template, or a record with
+    // no automatic source — is drawn again once that crew is disabled.
+    // A pin of a crew outside those pools stays the caller's decision
+    // and is resolved below, with no substitution.
     if let Some(crew) = rt
         .crew_unless_retired(task.crew.as_deref())
         .and_then(non_empty)
     {
+        if let Some(redrawn) = disabled_pool_member_redraw(rt.host(), task, pools, crew, host)? {
+            return Ok(redrawn);
+        }
         return Ok((
             vec![sole_candidate(rt.resolve_crew_for_task(None, Some(crew))?)],
             "task.crew".to_string(),
@@ -822,6 +829,78 @@ fn unheld_task_crew_candidates_for(
         vec![sole_candidate(rt.effective_task_crew(task)?)],
         "default".to_string(),
     ))
+}
+
+/// Draw the other enabled members of the purpose or complexity pool that
+/// names disabled `crew`.
+///
+/// `None` when `crew` is enabled, or is not a positive-weight member of
+/// either pool: the caller then resolves the stored crew and refuses it.
+/// The purpose pool wins when the task's tags name one and that pool
+/// lists the crew's family. A pool that lists the family and has no
+/// enabled member left is also `None`, so the caller refuses the stored
+/// crew instead of spending a different pool.
+fn disabled_pool_member_redraw(
+    rt: &Host,
+    task: &Task,
+    pools: &CapturedCrewPools,
+    crew: &str,
+    host: PoolHost<'_>,
+) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
+    let settings = rt.admission_crew_settings();
+    let registry = &settings.crews;
+    if !find_crew(crew, registry).is_some_and(|found| !found.enabled) {
+        return Ok(None);
+    }
+    if let Some(purpose) = task_crew_purpose(&task.tags).filter(|purpose| purpose.has_purpose_key())
+    {
+        let key = purpose.config_key();
+        let pool = canonical_crew_pool(settings.purpose_crews.pool(purpose), registry, key)?;
+        if pool_names_family(&pool.entries, crew) {
+            return enabled_members_except(rt, task, &pool.entries, key, crew, host);
+        }
+    }
+    if let Some(pool) = task
+        .complexity
+        .and_then(|complexity| pools.get(complexity.as_str()))
+        .filter(|pool| !pool.crews.is_empty())
+    {
+        let entries = canonical_crew_pool_entries(&pool.crews, registry, &pool.source)?;
+        if pool_names_family(&entries, crew) {
+            return enabled_members_except(rt, task, &entries, &pool.source, crew, host);
+        }
+    }
+    Ok(None)
+}
+
+fn pool_names_family(entries: &[CrewPoolEntry], crew: &str) -> bool {
+    entries
+        .iter()
+        .any(|entry| entry.weight > 0 && same_crew_family(&entry.name, crew))
+}
+
+/// The enabled, positive-weight members of `entries` other than `crew`'s
+/// family, tagged so the selection record says why the stored crew moved.
+fn enabled_members_except(
+    rt: &Host,
+    task: &Task,
+    entries: &[CrewPoolEntry],
+    source: &str,
+    crew: &str,
+    host: PoolHost<'_>,
+) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
+    let Some((candidates, source)) = pool_member_candidates(rt, entries, source, host)? else {
+        return Ok(None);
+    };
+    let candidates = candidates
+        .into_iter()
+        .filter(|candidate| candidate.weight > 0 && !same_crew_family(&candidate.crew.name, crew))
+        .collect::<Vec<_>>();
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let candidates = reresolve_auto_candidates(rt, candidates, &task_auto_effort_subject(task))?;
+    Ok(Some((candidates, format!("{source}; disabled crew"))))
 }
 
 /// The enabled pool members configured for `complexity`, with the

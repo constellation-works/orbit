@@ -250,14 +250,31 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             {
                 refuse_step_bound_start(rt, task_id)?;
             }
-            let mut admission_task_writes = crew_pool::install_auto_crew_admission(
+            let mut admission_task_writes = match crew_pool::install_auto_crew_admission(
                 rt,
                 job_name,
                 &mut input,
                 admission.map(|admission| admission.parent_run_id.as_str()),
                 reuse_admission,
                 &mut crew_pool::random_crew_ticket,
-            )?;
+            ) {
+                Ok(writes) => writes,
+                // A parent drain must keep admitting the rest of the window
+                // when one backlog task still names a crew that has since
+                // been switched off. A direct submit keeps the refusal.
+                Err(OrbitError::InvalidInput(message))
+                    if admission.is_some() && orbit_config::is_disabled_crew_message(&message) =>
+                {
+                    tracing::warn!(
+                        job = job_name,
+                        "drain admission skipped a task whose assigned crew is disabled: {message}"
+                    );
+                    return Ok(PipelineCrewAdmission::Resolved(ChildSubmission::Skipped(
+                        format!("disabled crew: {message}"),
+                    )));
+                }
+                Err(error) => return Err(error),
+            };
             super::worker::install_resource_class_admission(
                 rt.stored(),
                 job_name,
