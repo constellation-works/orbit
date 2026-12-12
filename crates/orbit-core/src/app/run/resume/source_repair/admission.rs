@@ -906,6 +906,8 @@ pub(crate) fn validate_source_repair_admission(
         run_id,
         record.authorized_at,
         &binding.task_digest,
+        run.created_at,
+        super::adoption::admitted_repair_crew(&run),
     )? {
         return Err(refuse_authority(
             SourceRepairAuthorityRefusal::TaskMeaningChanged,

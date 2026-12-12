@@ -1,6 +1,8 @@
 //! Cancelled owner-local source recovery through the public tool/runtime carrier.
 #![cfg(unix)]
 
+#[path = "source_repair/admission_write_back.rs"]
+mod admission_write_back;
 #[path = "source_repair/adoption_conflict.rs"]
 mod adoption_conflict;
 #[path = "source_repair/association.rs"]
@@ -86,6 +88,14 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use admission_write_back::{
+    acceptance_criterion_change_after_write_back_refuses_task_meaning,
+    context_files_change_after_write_back_refuses_task_meaning,
+    description_change_after_write_back_refuses_task_meaning,
+    non_system_crew_change_after_write_back_refuses_task_meaning,
+    provider_limit_write_back_passes_candidate_resume,
+    system_crew_assignment_outside_this_admission_refuses_task_meaning,
+};
 use completion::base_wait::{
     completion_requeues_under_base_wait_before_asking_recovery,
     expired_published_base_wait_settles_through_its_options,
@@ -1195,4 +1205,14 @@ crate::scenario_table!(
 crate::scenario_table!(
     source_repair_decision_hold,
     unbound_published_candidate_resume_holds_the_run,
+);
+
+crate::scenario_table!(
+    admission_write_back_scenarios,
+    provider_limit_write_back_passes_candidate_resume,
+    non_system_crew_change_after_write_back_refuses_task_meaning,
+    description_change_after_write_back_refuses_task_meaning,
+    acceptance_criterion_change_after_write_back_refuses_task_meaning,
+    context_files_change_after_write_back_refuses_task_meaning,
+    system_crew_assignment_outside_this_admission_refuses_task_meaning,
 );
