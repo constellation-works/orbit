@@ -141,11 +141,11 @@ The Check seeder makes the same checkout before its lookup. Without that checkou
 
 ## The workspace-output cache
 
-The separate Test build workspace-output cache retains `target/`, including workspace units and `target/.orbit-source-inputs.json`.
+The separate Test build workspace-output cache retains workspace-owned outputs in `target/` and `target/.orbit-source-inputs.json`.
 
-- In v2, a protected push packs the directory with a 512 MiB Zstandard history before the cache action saves it.
-- A v2 miss tries the legacy v1 target cache.
-- The job unpacks any file restored from v2 before verifying the source manifest.
+- In v3, a protected push runs `ci-workspace-cache.py pack --exclude-package orbit-cli` to pack only `target/.orbit-source-inputs.json` and non-excluded workspace-member outputs under `target/debug/{deps,.fingerprint,build,examples}` with a 512 MiB Zstandard history before the cache action saves it. Third-party dependency artifacts (already restored one step earlier by `Swatinem/rust-cache`), `orbit-cli` (which always rebuilds per commit because `build.rs` embeds HEAD), and `target/cargo-timings/` are omitted.
+- A v3 miss falls back to the previous v2 full-target archive.
+- The job unpacks any archive restored from v3 or v2 before verifying the source manifest.
 
 The namespace binds the runner OS, pinned compiler, Cargo manifests/lock/configuration, lint wrapper, and source-manifest helper. Workflow-only edits retain that identity. Cargo still fingerprints changed compiler/profile environment settings, and the source manifest refreshes changed workflow bytes if a build consumes them.
 
@@ -167,9 +167,9 @@ Cargo retains its compiler, feature, environment, dependency and missing-input c
 
 ### Costs and limits
 
-Missing both formats performs the ordinary cold workspace build. The v2 format needs an executed protected-push `Test build` before PRs can benefit. The [skip-only seeders](#how-a-skipped-push-still-seeds-the-caches) populate the dependency-only caches.
+Missing both formats performs the ordinary cold workspace build. The v3 format needs an executed protected-push `Test build` before PRs can benefit (PRs fall back to v2 until then). The [skip-only seeders](#how-a-skipped-push-still-seeds-the-caches) populate the dependency-only caches.
 
-Source changes below core can invalidate most cached units, and the workspace archive uses repository cache quota and download time. For v2 hits, the hosted handoff includes both the cache action and the `workspace_cache_unpack_seconds` line.
+Source changes below core can invalidate most cached units, and the workspace archive uses repository cache quota and download time. For v3 and v2 hits, the hosted handoff includes both the cache action and the `workspace_cache_unpack_seconds` line.
 
 ## Who writes the caches
 

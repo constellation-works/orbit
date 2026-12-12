@@ -87,13 +87,13 @@ Every test job specifies `needs: [pr-state, scope, test-build]`, so it starts on
 
 Each test job installs the pinned Rust toolchain in the background (`Start the pinned toolchain install`) while checkout and archive download run. It uses the same exclusive lock pattern, and `Finish the pinned toolchain install` waits on that lock before any step invokes `cargo`. Keep that toolchain version aligned with `rust-toolchain.toml`.
 
-Each test job downloads the archive parts one at a time, each by its own step (`Download nextest archive part N`, `name: nextest-archive-N`, so only this run's parts are fetched). Each part makes at most three attempts of two minutes each. An attempt runs only if every earlier attempt of that part failed, so a part that arrived and passed its digest check is never downloaded again. In 285 measured transfers of all four parts together, the slowest took 50.7 s.
+Each test job downloads all archive parts concurrently on Attempt 1 (`Download nextest archive part 1-4`, `pattern: nextest-archive-*`, `merge-multiple: true`, `digest-mismatch: error`, `timeout-minutes: 2`, `continue-on-error: true`). Only if Attempt 1 fails does the job run per-part verified retries (`Download nextest archive part N attempt 2` and `attempt 3`, `name: nextest-archive-N`, two minutes each). A part retry runs only if Attempt 1 and every earlier attempt of that part failed, so a clean Attempt 1 finishes in one parallel step without re-downloading.
 
-Each download attempt writes to its own directory and verifies the artifact digest (`digest-mismatch: error`). A failure or timeout on attempts 1 or 2 triggers the next attempt of that part; a failure or timeout on attempt 3 fails the job before extraction.
+Each download attempt writes to its own directory and verifies the artifact digest (`digest-mismatch: error`). A failure or timeout on Attempt 1 triggers per-part Attempt 2; a failure or timeout on Attempt 2 triggers Attempt 3 for that part; a failure or timeout on Attempt 3 fails the job before extraction.
 
-`Gather verified nextest archive parts` moves each part from the directory of the attempt that succeeded into one directory, never from a failed or timed-out attempt's partial output, and fails the job if any part has no successful attempt.
+`Gather verified nextest archive parts` moves each part from the directory of the attempt that succeeded into one directory (using Attempt 1's directory only when Attempt 1's outcome is `success`), never from a failed or timed-out attempt's partial output, and fails the job if any part has no successful attempt.
 
-The job then reads the gathered parts and runs `ci-repack-nextest.py extract SOURCE DESTINATION --parts N`. Extraction decodes the concatenated parts once under the checkout's `target/`, admitting only regular files and directories under `target/` through tarfile's `data` filter. Nextest's own decoder cannot accept the 512 MiB transfer window directly.
+Immediately after gathering, `Start nextest archive extraction` launches `ci-repack-nextest.py extract SOURCE DESTINATION --parts N` in the background under an exclusive `flock`, overlapping extraction with `Finish the pinned toolchain install`, the tool-cache restore/install steps (`cargo-nextest`, `ripgrep`, `uv`), and `Prepare and probe Bubblewrap`. `Finish nextest archive extraction` waits on that lock, prints extraction output, and propagates any non-zero or missing exit status before `Run nextest shard`. Extraction decodes the concatenated parts once under the checkout's `target/`, admitting only regular files and directories under `target/` through tarfile's `data` filter. Nextest's own decoder cannot accept the 512 MiB transfer window directly.
 
 Extracting into the checkout places `target/debug/orbit` and the test binaries at the paths they were built for. Before invoking `cargo nextest run`, `Run nextest shard` creates a nested directory inside the checkout under `.orbit/tmp/` whose absolute path is at least the length of a managed full QA sweep's `TMPDIR` (141 bytes measured on a typical worktree; at least 120 bytes) and exports `TMPDIR` to it, leaving `HOME` unchanged. Managed full QA sweeps (`RB-14`) isolate `TMPDIR` inside `<worktree>/.orbit/tmp/orbit-qa-full-*`, so fixtures that bind Unix sockets directly under `std::env::temp_dir()` (`sun_path` limits) or discover the enclosing Git checkout would otherwise pass on the runner's short default `/tmp` and fail only at pre-release sign-off. Nextest then runs `cargo nextest run --profile ci --partition count:k/N` from `target/nextest/binaries-metadata.json` and `cargo-metadata.json`, where `N` is `NEXTEST_PARTITIONS` and `k` is the job's `PARTITION`.
 
@@ -257,7 +257,8 @@ Cargo metadata cannot see a test reading files from another crate or from the re
 
 | Path or prefix in `FILE_READERS` | Selected reader crates |
 |---|---|
-| `crates/orbit-core/assets/skills/`, `plugin/skills/` | `orbit-types` (and `orbit-core` for `plugin/skills/`, the generated skill mirror), which selects the full workspace |
+| `crates/orbit-core/assets/skills/orbit-orchestrate/references/run-debugging-delivery-holds.md`, `plugin/skills/orbit-orchestrate/references/run-debugging-delivery-holds.md` | `orbit-types` (which selects the full workspace) |
+| `plugin/skills/` | `orbit-core` (the generated skill mirror; selects `orbit-core` and its dependents plus `ALWAYS_RUN`) |
 | `crates/orbit-core/assets/{jobs,activities,executors,auto_tasks}` | `orbit-engine` (`jobs`, `activities`) and `orbit-cli` (`jobs`, `executors`, `auto_tasks`) |
 | `crates/orbit-web/assets/dashboard/vendor` | `orbit-mcp` (compiles in vendored dashboard scripts without depending on `orbit-web`) |
 | `crates/orbit-engine/tests/engine/pr_landing/fixtures/base-refresh-forge.sh`, `crates/orbit-tools/tests/fixtures/plugins`, `crates/orbit-agent/tests/provider_invocation/fixtures` | `orbit-core`, `orbit-cli`, and `orbit-engine` respectively |
@@ -442,7 +443,7 @@ Hosted CI keeps no shared compiler-object cache:
 
 ### Workspace output cache in Test build
 
-`Test build` separately restores workspace member outputs into `target/`. The v2 cache stores a tar stream compressed with a 512 MiB Zstandard window to deduplicate repeated linked code across test executables. A v2 miss falls back to the legacy v1 target cache.
+`Test build` separately restores workspace member outputs into `target/`. The v3 cache uses `ci-workspace-cache.py pack --exclude-package orbit-cli` to store a 512 MiB Zstandard-window tar stream containing only `target/.orbit-source-inputs.json` and non-excluded workspace-member outputs, omitting third-party dependency artifacts already restored by `Swatinem/rust-cache` and `orbit-cli` (which always rebuilds per commit because `build.rs` embeds HEAD). A v3 miss falls back to the previous v2 full-target cache until an executed protected-branch push populates v3.
 
 The cache key binds the Rust toolchain, root and member Cargo manifests, `Cargo.lock`, `.cargo/config.toml`, `scripts/ci/with-test-build-lint.sh`, and `scripts/ci/ci-workspace-cache.py`. `ci.yml` is intentionally excluded so job-scheduling edits reuse workspace outputs. Only protected-branch pushes save this cache.
 
@@ -557,3 +558,25 @@ once the latest 20 completed PR runs carry the revision, run
 `python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400`. Report
 executed, skipped, cancelled, and missing counts. Report the self-test stratum
 with a `CI guardrails` job over 600 s separately and keep queue waits separate.
+
+### Pass 21 — Test-lane workspace cache trimming, parallel archive download, background extraction, skill scope narrowing, and long-test scheduling
+
+The 2026-12-11 watch (`ORB-35649`, latest 20 completed `pull_request` `ci.yml` runs `48756446048` back to `48747232774`) recorded a nearest-rank Check p90 of `649 s` over 7 executed runs (5 success, 2 failure; 13 skipped docs-only, 0 cancelled, 0 missing; ascending `247, 438, 481, 503, 565, 582, 649` s; median `503 s`; successes n=5 p90 `582 s`). The Test lane (`Test build` + slowest test partition) bound 5 of 7 executed runs and exceeded `400 s` on 6 of 7 (`+473..+663 s`). See the [budget pass record](../design-patterns/test_strategy.md#pass-21--test-lane-workspace-cache-trimming-parallel-archive-download-background-extraction-skill-scope-narrowing-and-long-test-scheduling).
+
+Against pre-edit base `48db7fbfc9d0d3245c55e91efb8af6ba5fde7be8` under matching CI-profile conditions (`rustc`/`cargo 1.98.1`, `ORBIT_COMPILER_CACHE=0`, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_{DEV,TEST}_DEBUG=0`, `CARGO_PROFILE_{DEV,TEST}_STRIP=symbols`), the candidate delivers five deterministic Test-lane reductions:
+
+- **Workspace output cache `v3` (`ci-workspace-cache.py pack --exclude-package orbit-cli`, with `v2` fallback):** packed files drop `3,643 -> 427` (`-88.3%`), raw bytes drop `6,216.3 MiB -> 3,587.2 MiB` (`-42.3%`), and `zstd -3 --long=29 -T4` compressed bytes drop `1,176.6 MiB -> 660.3 MiB` (`-43.9%`; local diagnostic pack/unpack wall `8.66 s -> 5.35 s` and `4.814 s -> 2.903 s`). Background `Start the shard coverage proof` also runs at `nice -n 19` to yield CPU to `Pack nextest archive for transfer`.
+- **Parallel Attempt-1 shard archive download:** normal-path downloads collapse from 4 serial steps (`19.2–31.9 s` hosted) to 1 parallel 4-part step (`Download nextest archive part 1-4`, `digest-mismatch: error`), while retaining per-part verified retry attempts 2 and 3 on Attempt-1 failure.
+- **Background shard archive extraction:** `Start nextest archive extraction` overlaps `ci-repack-nextest.py extract` behind an exclusive `flock` with `Finish the pinned toolchain install`, the 3 tool-cache restore/install steps, and `Prepare and probe Bubblewrap` (removing 8 serial steps ahead of extraction), joining at `Finish nextest archive extraction` before `Run nextest shard`.
+- **Narrowed `FILE_READERS` skill escalation:** non-delivery-holds skill edits (e.g., `crates/orbit-core/assets/skills/orbit/SKILL.md`) drop from `full` (`20` crates, `53` test binaries, `5,261` tests) to `affected:8` (`8` crates, `26` test binaries, `3,425` tests, `0` feature anchors; `-60.0%` crates / `-50.9%` binaries / `-34.9%` tests), while both `run-debugging-delivery-holds.md` copies still select `orbit-types` (`full`).
+- **`[profile.ci]` long-test priority scheduling:** all `41` live unprioritized cohort `>= 12 s` + Partition-6 tail tests (`10.70–50.07 s` hosted) now run with `priority = 100`.
+
+Every required check, `ALWAYS_RUN` crate (`orbit-auth`, `orbit-exec`, `orbit-policy`, `orbit-store`), shard-1 capability/sandbox gate, and exact-once 13-partition proof (`5,261` tests) stays enabled with no retries, sleeps, hidden skips, or weakened assertions.
+
+Local measurements are diagnostic only and do **not** certify hosted `400 s` p90 compliance. After merge (and once an executed protected-branch push populates the `v3` workspace cache and 20 completed `pull_request` `ci.yml` runs carry the merged revision), the operator runs:
+
+```bash
+python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400
+```
+
+Report executed, skipped, cancelled, and missing counts, executed failures, and separate runner queue wait without subtracting queue wait from the 400 s Check budget.

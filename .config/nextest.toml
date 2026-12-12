@@ -109,6 +109,61 @@ priority = 100
 filter = "package(orbit-web) & binary(http_api) & (test(=backlog_forecast::arrivals_past_the_generation_bound_report_the_cut_and_withhold_totals) | test(=workflows::replay_returns_a_durable_receipt_while_the_job_runs_in_a_detached_worker) | test(=agents_implementers::four_tier_sub_grid_excess_keeps_its_score_sign))"
 priority = 100
 
+# Refresh from the 2026-12-11 hosted CI cohort (ORB-35649, runs 48747232774,
+# 48747676247, 48751168393, 48754317603, 48755026217). Every unprioritized
+# carrier observed at >= 12 s hosted (up to 50.1 s), plus the 10.7 s
+# replica_readiness test that created a 7.9 s idle tail on Partition 6.
+# Starting them ahead of the ordinary queue overlaps their work with short
+# cases without changing test identities, count partitions, retries or caps.
+[[profile.ci.overrides]]
+filter = '''
+  (package(orbit-core) & binary(runtime) & (
+    test(=final_recovery::repair_commit::final_recovery_repair_commit_gets_a_fresh_before_pr_review_scenarios) |
+    test(=task_delivery::source_repair::reconciliation::source_repair_reconciliation_scenarios) |
+    test(=task_delivery::source_repair::handoff_landing::handoff_landing_regressions) |
+    test(=distributed_drain::claimed_host_evidence::deferred::a_broader_run_deferring_only_host_tests_scenarios) |
+    test(=task_pilot::admission::operator_validation_holds_human_approved_work_and_requires_an_evidenced_decision_scenarios) |
+    test(=drain_approval::advisory::advisory_promotion_scenarios) |
+    test(=review_evidence_fulfilment::package_wide::package_wide_host_evidence_scenarios) |
+    test(=worker_fixture::an_unwritable_release_marker_still_settles_and_keeps_the_workspace) |
+    test(=resident_cycle::resident_cycle_scenarios) |
+    test(=task_delivery::source_repair::reviewer_push::reviewer_push_scenarios) |
+    test(=review_owner_host_evidence::owner_landing_host_replay_refusals) |
+    test(=task_delivery::source_repair::decision_answer::decision_answer_scenarios) |
+    test(=task_pilot::artifact_attachment::screenshot_attachment_is_feasible_and_an_ungranted_tool_still_warns_scenarios) |
+    test(=task_delivery::source_repair::base_only_merge::base_only_merge_scenarios) |
+    test(=task_delivery::source_repair::retained_edit::retained_edit_scenarios) |
+    test(=task_pilot::creation::declared_creation_targets_survive_prepare_apply_restart_and_replay_scenarios) |
+    test(=task_delivery::source_repair::published_settlement::published_settlement_scenarios) |
+    test(=task_pilot::native_os::tagged_unfounded_and_other_os_tasks_keep_their_admission_scenarios) |
+    test(=task_delivery::source_repair::held_publication::held_publication_source_repair))) |
+  (package(orbit-engine) & binary(engine) & (
+    test(=pr_landing::auto_fix::auto_fix_holds_an_inherited_failure_until_the_base_proves_it) |
+    test(=pr_landing::auto_fix::auto_fix_names_every_failed_sibling_partition_and_preserves_rejections) |
+    test(=pr_landing::auto_fix::auto_fix_includes_authenticated_waiter_dependency_failure) |
+    test(=pr_landing::absent_context::live_pr_gate_emission_contract_and_push_only_platform_workflows) |
+    test(=pr_landing::merge_refusal_bounds) |
+    test(=pr_landing::infrastructure::missing_required_prerequisite_recovers_once_without_source_repair) |
+    test(=pr_landing::infrastructure::bounds::prerequisite_bounds_entire_repeated_failed_job) |
+    test(=v2_worktree_lifecycle::preparation::preparation_contracts) |
+    test(=pr_landing::infrastructure::missing_required_prerequisite_requires_a_literal_api_read) |
+    test(=pr_landing::auto_fix::auto_fix_preserves_complete_oversized_failure_regions) |
+    test(=pr_landing::auto_fix::auto_fix_waits_out_a_throttled_failed_log_read_within_the_completion_deadline) |
+    test(=pr_landing::infrastructure::missing_required_prerequisite_refuses_incomplete_or_foreign_evidence) |
+    test(=pr_landing::absent_context::review_decision_variants_gate_accepted_landing_and_preserve_spelling) |
+    test(=pr_landing::ci_rerun::unreadable_log::owner_auto_fix_reruns_a_truncated_required_job_once) |
+    test(=pr_landing::linux_deferral_contracts) |
+    test(=v2_runtime::runtime_contracts_4) |
+    test(=v2_worktree_lifecycle::absorbed_candidate::absorption_contracts_1))) |
+  (package(orbit-cli) & binary(mcp) & test(=mcp_roundtrip::fresh_workspace_init_mcp_explains_local_ship_and_allows_pr_worktree_setup)) |
+  (package(orbit-tools) & binary(tools) & test(=public_tool_surface::github_log_goldens::fallback_fixture_goldens)) |
+  (package(orbit-web) & binary(http_api) & (
+    test(=backlog_forecast::arrivals_past_the_compute_budget_report_the_cut_and_withhold_totals) |
+    test(=agents_implementers::escaped_regression_below_display_precision_keeps_its_score_sign) |
+    test(=replica_report::replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role)))
+'''
+priority = 100
+
 # Per-test durations for the slowest-test table in
 # docs/design-patterns/test_strategy.md. Each CI shard uploads its report.
 [profile.ci.junit]

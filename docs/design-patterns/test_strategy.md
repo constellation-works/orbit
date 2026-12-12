@@ -2094,6 +2094,40 @@ Hosted compliance with the 400 s budget remains unverified. Follow the
 [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff)
 after merge.
 
+### Pass 21 — Test-lane workspace cache trimming, parallel archive download, background extraction, skill scope narrowing, and long-test scheduling
+
+The 2026-12-11 watch (`ORB-35649`, all 20 completed `pull_request` `ci.yml` runs `48756446048` back to `48747232774`, created `2026-12-11T08:42:20Z–09:41:20Z`) measured **Check / Clippy / Test** at nearest-rank p90 **649 s** against the **<= 400 s** PR budget: 7 executed (5 success, 2 failure), 13 skipped (docs-only N/A), 0 cancelled, 0 missing; ascending executed Check elapsed `247, 438, 481, 503, 565, 582, 649` s (median `503 s`; successes n=5 p90 `582 s`). The **Test lane** (`Test build` + slowest partition) bound 5 of 7 executed runs and exceeded `400 s` on 6 of 7 (`+473..+663 s` relative to Check start).
+
+Profiling the 7 executed hosted runs plus a full CI-profile local build at pre-edit base `48db7fbfc9d0d3245c55e91efb8af6ba5fde7be8` (`rustc`/`cargo 1.98.1`, `zstd`, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `CARGO_PROFILE_DEV_STRIP=symbols`, `CARGO_PROFILE_TEST_STRIP=symbols`, `ORBIT_COMPILER_CACHE=0`; `77` workspace units, `54` binaries, `5,261` tests) identified five deterministic Test-lane reductions:
+
+1. **Trim `Test build` workspace output cache (`v2` -> `v3`):** `v2` packed all of `target/` (`6,216.3 MiB` raw, `3,643` files), including `819.2 MiB` (`3,147` files) of third-party dependency artifacts already restored one step earlier by `Swatinem/rust-cache` and `1,809.2 MiB` of `orbit-cli` artifacts that always rebuild per commit (`crates/orbit-cli/build.rs` embeds `ORBIT_BUILD_SOURCE_COMMIT=HEAD`). `ci-workspace-cache.py pack --exclude-package orbit-cli` packs only `target/.orbit-source-inputs.json` and non-excluded workspace-member outputs (`v3` key with `v2` fallback). Also lowered the background `Start the shard coverage proof` CPU priority (`nice -n 19`) so it yields to `Pack nextest archive for transfer` (`zstd -T0`) while finishing inside the upload window.
+2. **Parallelize shard archive Attempt-1 download while preserving per-part verified retries:** Serializing the 4 `actions/download-artifact` steps raised shard download time to `19.2–31.9 s` (`48751168393` Partition 6: `31.9 s`; `48755026217` Partition 2: `25.5 s`). Attempt 1 now fetches all 4 parts concurrently (`Download nextest archive part 1-4`, `pattern: nextest-archive-*`, `merge-multiple: true`, `digest-mismatch: error`, `timeout-minutes: 2`, `continue-on-error: true`), falling back to the per-part verified retry attempts 2 and 3 only if Attempt 1 fails. `Gather verified nextest archive parts` still admits only verified output from a succeeded attempt.
+3. **Overlap shard archive extraction with tool setup:** `Start nextest archive extraction` now launches `ci-repack-nextest.py extract` in the background immediately after `Gather verified nextest archive parts` under an exclusive `flock`, overlapping extraction (`6.6–27.0 s` hosted) with `Finish the pinned toolchain install`, the 3 tool-cache restore/install steps (`cargo-nextest`, `ripgrep`, `uv`), and `Prepare and probe Bubblewrap`. `Finish nextest archive extraction` joins on that lock and propagates exit status before `Run nextest shard`.
+4. **Narrow `FILE_READERS` skill escalation:** Only `crates/orbit-types/tests/contracts/workflow/stale_branch_guidance.rs` reads a skill file outside `orbit-core` and its dependents, and it reads only `run-debugging-delivery-holds.md`. Narrowing the `orbit-types` edge to the two `run-debugging-delivery-holds.md` copies (keeping `plugin/skills/` -> `orbit-core`) keeps non-delivery-holds skill PRs (such as hosted `48747676247`) on `affected:8` instead of `full`.
+5. **Prioritize unprioritized `>= 12 s` hosted long tests in `.config/nextest.toml`:** `40` hosted tests taking `12.17–50.07 s` (plus a `10.70 s` Partition 6 tail test) had `priority = 0`, causing up to `18.84 s` idle shard tail gaps (`48747232774` Partition 8: `18.84 s`; `48747676247` Partition 12: `18.79 s`; `48755026217` Partition 12: `16.95 s`; `48751168393` Partition 6: `44.83 s` finishing last). All `41` live test identities now have `priority = 100` under `[profile.ci]`.
+
+| Metric (base `48db7fbfc9d0` vs candidate, matching CI-profile conditions) | Before | After | Delta |
+|---|---:|---:|---:|
+| Workspace cache packed files (`select_workspace_target_files`, excl. manifest) | 3,643 | 427 | -3,216 (-88.3%) |
+| Workspace cache packed raw bytes | 6,518,282,110 B (6,216.3 MiB) | 3,761,489,501 B (3,587.2 MiB) | -2,756,792,609 B (-42.3%) |
+| Workspace cache compressed bytes (`zstd -3 --long=29 -T4`) | 1,233,788,789 B (1,176.6 MiB) | 692,415,144 B (660.3 MiB) | -541,373,645 B (-43.9%) |
+| Workspace cache local pack / unpack wall (`-T4`, diagnostic only) | 8.66 s / 4.814 s | 5.35 s / 2.903 s | -38.2% / -39.7% |
+| Non-delivery-holds skill PR scope (`crates/orbit-core/assets/skills/orbit/SKILL.md`) | `full` (20 crates, 53 binaries, 5,261 tests) | `affected:8` (8 crates, 26 binaries, 3,425 tests; 0 anchors) | -60.0% crates / -50.9% binaries / -34.9% tests |
+| Delivery-holds skill PR scope (`run-debugging-delivery-holds.md`, both copies) | `full` (20 crates) | `full` (20 crates) | Preserved (`orbit-types`) |
+| Shard normal-path serial download steps | 4 sequential part downloads | 1 parallel 4-part download (per-part retries preserved on failure) | -3 serial steps |
+| Shard serial setup steps after `Gather` before extraction starts | 8 serial steps before `Extract` | 0 (overlapped behind `flock` lock) | -8 serial steps |
+| Cohort `>= 12 s` + Partition-6 tail long tests with `profile.ci` `priority = 100` | 0 / 41 | 41 / 41 (verified live in archive) | +41 scheduled first |
+
+No test, assertion, retry (`retries` stays 0), sleep, hidden skip, `ALWAYS_RUN` crate (`orbit-auth`, `orbit-exec`, `orbit-policy`, `orbit-store`), shard-1 capability/sandbox gate, required check name, or exact-once 13-partition coverage proof (`5,261` tests) was dropped or weakened. Note that `v3` workspace cache savings take effect on PRs after the first executed protected-branch `push` `Test build` populates a `v3` entry (PRs fall back to `v2` until then).
+
+Local work counts and timings are diagnostic only and do **not** certify hosted `400 s` p90 compliance. Hosted compliance is **not run, owed after merge** (operator-owned). Once 20 completed `pull_request` `ci.yml` runs carry the merged revision (after an executed protected-branch push populates `v3`), run the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff):
+
+```bash
+python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400
+```
+
+Report executed, skipped, cancelled, and missing counts, executed failures, and separate runner queue wait without subtracting queue wait from the 400 s Check budget.
+
 ## Why
 
 On 2026-10-03, unit tests under `crates/*/src/**` were about 295k lines and 7,675 test functions, more lines than the production code they covered. Crate-root integration tests were 37k lines. Most unit tests pinned internals, so a refactor that kept behaviour unchanged still broke dozens of them, and each break cost an agent tokens to repair a test rather than find a bug. A review of all of them kept 180 (2.3%).

@@ -111,7 +111,12 @@ FILE_READERS = (
     (Path("docs/config/01-environment.md"), ("orbit-cli",)),
     (Path("website/src/content/docs/reference/resident-mandates.md"), ("orbit-core",)),
     (Path("docs/README.md"), ("orbit-core",)),
-    (Path("crates/orbit-core/assets/skills"), ("orbit-types",)),
+    # Only stale_branch_guidance in orbit-types reads the delivery-holds guide;
+    # other skills under crates/orbit-core/assets/skills belong to orbit-core.
+    (
+        Path("crates/orbit-core/assets/skills/orbit-orchestrate/references/run-debugging-delivery-holds.md"),
+        ("orbit-types",),
+    ),
     # The scripted-QA recipe regression extracts and runs this recipe.
     (Path("docs/development/qa.md"), ("orbit-cli",)),
     (Path("crates/orbit-engine/tests/engine/pr_landing/fixtures/base-refresh-forge.sh"), ("orbit-core",)),
@@ -126,8 +131,13 @@ FILE_READERS = (
     (Path("plugin/hooks"), ("orbit-cli",)),
     (Path("server.json"), ("orbit-cli",)),
     (Path("website/src/content/docs/reference/config.md"), ("orbit-cli",)),
-    # default_catalog reads the generated setup references as well as their source.
-    (Path("plugin/skills"), ("orbit-core", "orbit-types")),
+    # default_catalog reads the generated setup references as well as their source;
+    # only stale_branch_guidance in orbit-types reads the delivery-holds mirror.
+    (
+        Path("plugin/skills/orbit-orchestrate/references/run-debugging-delivery-holds.md"),
+        ("orbit-core", "orbit-types"),
+    ),
+    (Path("plugin/skills"), ("orbit-core",)),
     # Read only by scripts/qa/test-qa-full-sweep.py, which the guardrails run.
     (Path("scripts/qa/qa-full-sweep-inventory.json"), ()),
     # review_baseline_hold executes the sweep and its imported npm validator.

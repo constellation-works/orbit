@@ -893,20 +893,20 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/workspace-test-outputs.tar.zst
-          key: v2-workspace-tests-${{ runner.os }}-rust-1.98.1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/ci/with-test-build-lint.sh', 'scripts/ci/ci-workspace-cache.py', 'crates/*/Cargo.toml') }}-${{ github.sha }}
+          key: v3-workspace-tests-${{ runner.os }}-rust-1.98.1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/ci/with-test-build-lint.sh', 'scripts/ci/ci-workspace-cache.py', 'crates/*/Cargo.toml') }}-${{ github.sha }}
           restore-keys: |
-            v2-workspace-tests-${{ runner.os }}-rust-1.98.1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/ci/with-test-build-lint.sh', 'scripts/ci/ci-workspace-cache.py', 'crates/*/Cargo.toml') }}-
+            v3-workspace-tests-${{ runner.os }}-rust-1.98.1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/ci/with-test-build-lint.sh', 'scripts/ci/ci-workspace-cache.py', 'crates/*/Cargo.toml') }}-
 
-      # Keep the prior target cache available until a protected push has
-      # published a packed entry for this build-input identity.
+      # Keep the prior packed target cache available until a protected push has
+      # published a trimmed v3 workspace-only entry for this build-input identity.
       - name: Restore legacy workspace test outputs
         if: ${{ steps.workspace-test-cache.outputs.cache-matched-key == '' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: target
-          key: v1-workspace-tests-${{ runner.os }}-rust-1.98.1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/ci/with-test-build-lint.sh', 'scripts/ci/ci-workspace-cache.py', 'crates/*/Cargo.toml') }}-${{ github.sha }}
+          path: ${{ runner.temp }}/workspace-test-outputs.tar.zst
+          key: v2-workspace-tests-${{ runner.os }}-rust-1.98.1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/ci/with-test-build-lint.sh', 'scripts/ci/ci-workspace-cache.py', 'crates/*/Cargo.toml') }}-${{ github.sha }}
           restore-keys: |
-            v1-workspace-tests-${{ runner.os }}-rust-1.98.1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/ci/with-test-build-lint.sh', 'scripts/ci/ci-workspace-cache.py', 'crates/*/Cargo.toml') }}-
+            v2-workspace-tests-${{ runner.os }}-rust-1.98.1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/ci/with-test-build-lint.sh', 'scripts/ci/ci-workspace-cache.py', 'crates/*/Cargo.toml') }}-
 
       - name: Verify cached workspace inputs
         run: |
@@ -989,7 +989,7 @@ jobs:
           flock 9
           (
             status=0
-            $(test -f scripts/ci/ci-guardrails.sh && echo ./scripts/ci/ci-guardrails.sh || echo ./scripts/ci-guardrails.sh) --test-partitions "$RUNNER_TEMP/nextest-archive.tar.zst" || status=$?
+            nice -n 19 $(test -f scripts/ci/ci-guardrails.sh && echo ./scripts/ci/ci-guardrails.sh || echo ./scripts/ci-guardrails.sh) --test-partitions "$RUNNER_TEMP/nextest-archive.tar.zst" || status=$?
             echo "$status" >"$proof/status"
           ) >"$proof/output" 2>&1 </dev/null &
 
@@ -1070,15 +1070,19 @@ jobs:
           fi
           exit "$(cat "$proof/status")"
 
-      # The wider history compresses repeated linked sections across the
-      # test executables before actions/cache wraps the file for storage.
+      # Pack only non-excluded workspace outputs with the 512 MiB window:
+      # Swatinem/rust-cache already restores third-party dependencies, and
+      # orbit-cli always rebuilds per commit (build.rs embeds HEAD).
       - name: Pack workspace test outputs
         if: ${{ github.event_name == 'push' && steps.workspace-test-cache.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           python3 .orbit/tmp/workflow-ci/scripts/ci/ci-workspace-cache.py capture --workspace "$GITHUB_WORKSPACE"
           TIMEFORMAT='workspace_cache_pack_seconds=%R'
-          time { tar -cf - target | zstd -q -c -3 --long=29 -T0 > "$RUNNER_TEMP/workspace-test-outputs.tar.zst"; }
+          time python3 .orbit/tmp/workflow-ci/scripts/ci/ci-workspace-cache.py pack \
+            --workspace "$GITHUB_WORKSPACE" \
+            --output "$RUNNER_TEMP/workspace-test-outputs.tar.zst" \
+            --exclude-package orbit-cli
 
       - name: Save workspace test outputs
         if: ${{ github.event_name == 'push' && steps.workspace-test-cache.outputs.cache-hit != 'true' }}
@@ -1179,47 +1183,32 @@ jobs:
 
       - *workflow-ci
 
-      # One download step per part, each artifact fetched by its exact name
-      # (`nextest-archive-N`, this run's upload; no `run-id`, token, pattern or
-      # artifact-id input can reach another run's artifact). Each part has up to
-      # three attempts. An attempt runs only if every earlier attempt of the
-      # same part failed, so a part that arrived and passed the action's digest
-      # check is never fetched again, and a retry downloads only what is still
-      # missing. Every attempt writes to its own directory, so bytes a timed-out
-      # or digest-failed attempt left behind sit where nothing reads them:
-      # "Gather verified nextest archive parts" takes a part only from the
-      # directory of an attempt whose outcome is `success`, which is the one
-      # the action finished after verifying the digest.
-      #
-      # Timing. Run 48707197536 (PR #14171) stalled different parts in each of
-      # three all-parts attempts although every part arrived within 6 s at least
-      # once, so the whole-archive retries failed together; six PRs between
-      # 2026-12-08 and 2026-12-11 lost a job that way. Earlier measurement (285
-      # first attempts in 22 full-scope runs, 2026-12-07): all four parts
-      # together took 1.64-50.7 s (median 5.6), and a stall can last minutes
-      # (run 44227650517 held a part 647 s). A part now streams alone, so each
-      # attempt keeps two minutes, as the whole archive had, and a stalled
-      # attempt costs at most 120 s of that one part. The twelve attempts add
-      # up to 24 minutes only if every attempt of every part hangs, well inside
-      # the shard's 45 minutes (docs/design-patterns/test_strategy.md); the
-      # job fails at the first part whose third attempt fails, before
-      # extraction. `digest-mismatch: error` is the action's rule that a part
-      # whose digest differs fails the attempt; it is pinned on every attempt,
-      # and the `digest-mismatch: error` line each log prints is that input
-      # echoed, not a mismatch.
-      - name: Download nextest archive part 1
-        id: nextest-part-1
+      # Attempt 1 downloads all four archive parts concurrently through one
+      # `actions/download-artifact` pattern invocation (median 5.6 s across 285
+      # hosted transfers vs 19-32 s when four sequential steps run on every
+      # shard), verifying every part's digest (`digest-mismatch: error`) inside
+      # this run only (no `run-id`, token or artifact-id input). If attempt 1
+      # fails or times out, retries fall back to one step per part (attempts 2
+      # and 3, 2 min each, own directory per attempt) so a transient stall on
+      # different parts across attempts never discards verified parts
+      # (ORB-35607). Every attempt writes to its own directory, and "Gather
+      # verified nextest archive parts" reads a directory only when its step's
+      # outcome is `success`. The step names keep the `Download nextest archive
+      # part *` prefix matched by workflow.ci_infrastructure_retry.handoff_steps.
+      - name: Download nextest archive part 1-4
+        id: nextest-archive-download
         timeout-minutes: 2
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: nextest-archive-1
+          pattern: nextest-archive-*
+          merge-multiple: true
           digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-parts/1-attempt-1
+          path: ${{ runner.temp }}/nextest-archive-parts/all-attempt-1
 
       - name: Download nextest archive part 1 attempt 2
         id: nextest-part-1-attempt-2
-        if: ${{ steps.nextest-part-1.outcome == 'failure' }}
+        if: ${{ steps.nextest-archive-download.outcome == 'failure' }}
         timeout-minutes: 2
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1230,7 +1219,7 @@ jobs:
 
       - name: Download nextest archive part 1 attempt 3
         id: nextest-part-1-attempt-3
-        if: ${{ steps.nextest-part-1.outcome == 'failure' && steps.nextest-part-1-attempt-2.outcome == 'failure' }}
+        if: ${{ steps.nextest-archive-download.outcome == 'failure' && steps.nextest-part-1-attempt-2.outcome == 'failure' }}
         timeout-minutes: 2
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1238,19 +1227,9 @@ jobs:
           digest-mismatch: error
           path: ${{ runner.temp }}/nextest-archive-parts/1-attempt-3
 
-      - name: Download nextest archive part 2
-        id: nextest-part-2
-        timeout-minutes: 2
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nextest-archive-2
-          digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-parts/2-attempt-1
-
       - name: Download nextest archive part 2 attempt 2
         id: nextest-part-2-attempt-2
-        if: ${{ steps.nextest-part-2.outcome == 'failure' }}
+        if: ${{ steps.nextest-archive-download.outcome == 'failure' }}
         timeout-minutes: 2
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1261,7 +1240,7 @@ jobs:
 
       - name: Download nextest archive part 2 attempt 3
         id: nextest-part-2-attempt-3
-        if: ${{ steps.nextest-part-2.outcome == 'failure' && steps.nextest-part-2-attempt-2.outcome == 'failure' }}
+        if: ${{ steps.nextest-archive-download.outcome == 'failure' && steps.nextest-part-2-attempt-2.outcome == 'failure' }}
         timeout-minutes: 2
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1269,19 +1248,9 @@ jobs:
           digest-mismatch: error
           path: ${{ runner.temp }}/nextest-archive-parts/2-attempt-3
 
-      - name: Download nextest archive part 3
-        id: nextest-part-3
-        timeout-minutes: 2
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nextest-archive-3
-          digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-parts/3-attempt-1
-
       - name: Download nextest archive part 3 attempt 2
         id: nextest-part-3-attempt-2
-        if: ${{ steps.nextest-part-3.outcome == 'failure' }}
+        if: ${{ steps.nextest-archive-download.outcome == 'failure' }}
         timeout-minutes: 2
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1292,7 +1261,7 @@ jobs:
 
       - name: Download nextest archive part 3 attempt 3
         id: nextest-part-3-attempt-3
-        if: ${{ steps.nextest-part-3.outcome == 'failure' && steps.nextest-part-3-attempt-2.outcome == 'failure' }}
+        if: ${{ steps.nextest-archive-download.outcome == 'failure' && steps.nextest-part-3-attempt-2.outcome == 'failure' }}
         timeout-minutes: 2
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1300,19 +1269,9 @@ jobs:
           digest-mismatch: error
           path: ${{ runner.temp }}/nextest-archive-parts/3-attempt-3
 
-      - name: Download nextest archive part 4
-        id: nextest-part-4
-        timeout-minutes: 2
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nextest-archive-4
-          digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-parts/4-attempt-1
-
       - name: Download nextest archive part 4 attempt 2
         id: nextest-part-4-attempt-2
-        if: ${{ steps.nextest-part-4.outcome == 'failure' }}
+        if: ${{ steps.nextest-archive-download.outcome == 'failure' }}
         timeout-minutes: 2
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1323,7 +1282,7 @@ jobs:
 
       - name: Download nextest archive part 4 attempt 3
         id: nextest-part-4-attempt-3
-        if: ${{ steps.nextest-part-4.outcome == 'failure' && steps.nextest-part-4-attempt-2.outcome == 'failure' }}
+        if: ${{ steps.nextest-archive-download.outcome == 'failure' && steps.nextest-part-4-attempt-2.outcome == 'failure' }}
         timeout-minutes: 2
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1341,22 +1300,22 @@ jobs:
           NEXTEST_PART_1_DIR: >-
             ${{ steps.nextest-part-1-attempt-3.outcome == 'success' && steps.nextest-part-1-attempt-3.outputs.download-path
                 || steps.nextest-part-1-attempt-2.outcome == 'success' && steps.nextest-part-1-attempt-2.outputs.download-path
-                || steps.nextest-part-1.outcome == 'success' && steps.nextest-part-1.outputs.download-path
+                || steps.nextest-archive-download.outcome == 'success' && steps.nextest-archive-download.outputs.download-path
                 || '' }}
           NEXTEST_PART_2_DIR: >-
             ${{ steps.nextest-part-2-attempt-3.outcome == 'success' && steps.nextest-part-2-attempt-3.outputs.download-path
                 || steps.nextest-part-2-attempt-2.outcome == 'success' && steps.nextest-part-2-attempt-2.outputs.download-path
-                || steps.nextest-part-2.outcome == 'success' && steps.nextest-part-2.outputs.download-path
+                || steps.nextest-archive-download.outcome == 'success' && steps.nextest-archive-download.outputs.download-path
                 || '' }}
           NEXTEST_PART_3_DIR: >-
             ${{ steps.nextest-part-3-attempt-3.outcome == 'success' && steps.nextest-part-3-attempt-3.outputs.download-path
                 || steps.nextest-part-3-attempt-2.outcome == 'success' && steps.nextest-part-3-attempt-2.outputs.download-path
-                || steps.nextest-part-3.outcome == 'success' && steps.nextest-part-3.outputs.download-path
+                || steps.nextest-archive-download.outcome == 'success' && steps.nextest-archive-download.outputs.download-path
                 || '' }}
           NEXTEST_PART_4_DIR: >-
             ${{ steps.nextest-part-4-attempt-3.outcome == 'success' && steps.nextest-part-4-attempt-3.outputs.download-path
                 || steps.nextest-part-4-attempt-2.outcome == 'success' && steps.nextest-part-4-attempt-2.outputs.download-path
-                || steps.nextest-part-4.outcome == 'success' && steps.nextest-part-4.outputs.download-path
+                || steps.nextest-archive-download.outcome == 'success' && steps.nextest-archive-download.outputs.download-path
                 || '' }}
         run: |
           set -euo pipefail
@@ -1373,6 +1332,26 @@ jobs:
             mv "$directory/$file" "$dest/$file"
           done
           ls -l "$dest"
+
+      # Extraction needs only python3 and zstd and writes exclusively under
+      # target/, disjoint from the toolchain join, tool caches (.tool-cache/,
+      # $CARGO_HOME/bin) and Bubblewrap probe below. Start it immediately after
+      # gathering verified parts using the same flock handoff pattern as the
+      # toolchain install and partition proof; "Finish nextest archive
+      # extraction" blocks on that lock before nextest starts and propagates
+      # any failure or missing status.
+      - name: Start nextest archive extraction
+        run: |
+          set -euo pipefail
+          extract="$RUNNER_TEMP/archive-extract"
+          mkdir "$extract"
+          exec 9>"$extract/lock"
+          flock 9
+          (
+            status=0
+            python3 .orbit/tmp/workflow-ci/scripts/ci/ci-repack-nextest.py extract "$RUNNER_TEMP/nextest-archive/nextest-transfer.tar.zst" "$PWD" --parts "$NEXTEST_ARCHIVE_PARTS" || status=$?
+            echo "$status" >"$extract/status"
+          ) >"$extract/output" 2>&1 </dev/null &
 
       # [ORB-28514] The toolchain finished installing while the checkout and the
       # archive download ran. Everything below that needs `cargo` follows this
@@ -1474,17 +1453,20 @@ jobs:
           key: orbit-tool-uv-${{ runner.os }}-linux-x86_64-${{ env.UV_VERSION }}-${{ env.UV_LINUX_SHA256 }}
       - *bubblewrap-probe
 
-      # The gather step above fails the job before this one unless it holds
-      # every part, each verified by the attempt that downloaded it. Native
-      # nextest decoders cap their history below the transfer window.
-      # [ORB-24987] Decode every part in order (a missing or truncated part
-      # fails) and extract the tar stream once, under this checkout's target/,
-      # instead of re-encoding it for nextest and having nextest decode and
-      # extract it again (9-13 s plus 5-7 s on the critical path hosted).
-      # Only regular files and directories under target/ pass tarfile's
-      # `data` filter.
-      - name: Extract nextest archive
-        run: python3 .orbit/tmp/workflow-ci/scripts/ci/ci-repack-nextest.py extract "$RUNNER_TEMP/nextest-archive/nextest-transfer.tar.zst" "$PWD" --parts "$NEXTEST_ARCHIVE_PARTS"
+      # Wait for the background extraction started after gathering verified
+      # parts, print its output and propagate any failure or missing status
+      # before running nextest.
+      - name: Finish nextest archive extraction
+        run: |
+          set -euo pipefail
+          extract="$RUNNER_TEMP/archive-extract"
+          flock "$extract/lock" true
+          cat "$extract/output"
+          if [[ ! -s "$extract/status" ]]; then
+            echo "nextest archive extraction ended without an exit status" >&2
+            exit 1
+          fi
+          exit "$(cat "$extract/status")"
 
       # The archive extracts to target/ under this checkout, the path the test
       # build compiled against, so `env!("CARGO_BIN_EXE_orbit")` and fixture
