@@ -324,6 +324,57 @@ fn torn_rebind_retry_survives_registry_normalization() {
     );
 
     fs::remove_file(&history).expect("remove the history blocker");
+
+    // A decision from a newer schema is refused before any registry change.
+    let checkouts = |path: &Path| -> Value {
+        let registry: Value =
+            serde_json::from_slice(&fs::read(path).expect("registry")).expect("parse registry");
+        registry["checkouts"].clone()
+    };
+    let checkouts_before = checkouts(&registry_path);
+    let mut newer = pending_json.clone();
+    newer["schema_version"] = serde_json::json!(2);
+    fs::write(
+        &pending,
+        serde_json::to_vec_pretty(&newer).expect("newer pending JSON"),
+    )
+    .expect("write schema 2 pending decision");
+    let refused = run(
+        &home,
+        &home,
+        &[
+            "--workspace",
+            WORKSPACE,
+            "workspace",
+            "rebind",
+            "--path",
+            &moved.to_string_lossy(),
+            "--json",
+        ],
+    );
+    assert!(
+        !refused.status.success(),
+        "a schema 2 pending decision must be refused\n{}",
+        text(&refused)
+    );
+    assert!(
+        text(&refused).contains("unsupported schema 2; upgrade Orbit"),
+        "refusal must carry the upgrade message\n{}",
+        text(&refused)
+    );
+    assert_eq!(
+        checkouts_before,
+        checkouts(&registry_path),
+        "the refusal must not change the registered checkouts"
+    );
+    assert!(pending.is_file(), "the refusal must keep the decision");
+
+    // Schema 1 resumes to completion.
+    fs::write(
+        &pending,
+        serde_json::to_vec_pretty(&pending_json).expect("pending JSON"),
+    )
+    .expect("restore schema 1 pending decision");
     succeed(
         &home,
         &home,

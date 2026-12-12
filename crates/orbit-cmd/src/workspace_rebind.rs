@@ -57,19 +57,17 @@ pub fn require_checkout_rebind_host_store(global_root: &Path) -> Result<(), Orbi
     Ok(())
 }
 
-/// Keep runtime construction closed until every projection of a rebind is durable.
-/// The runtime-free rebind command is the recovery route; it uses the saved decision.
-pub(crate) fn refuse_pending_checkout_rebind(
-    global_root: &Path,
-    workspace_orbit_root: &Path,
-) -> Result<(), OrbitError> {
+/// The one read of the pending rebind decision; `None` when none is saved.
+/// Refuses a decision whose schema this Orbit does not know, so no caller
+/// trusts its fields.
+fn read_pending_decision(global_root: &Path) -> Result<Option<RebindDecision>, OrbitError> {
     // The configured global root reaches this read through request-handler
     // state. Canonicalize it, rejoin the fixed leaf, and keep `starts_with`
     // inline: that is the barrier on the path the read receives. A missing
     // root has no decision file, the same outcome as a missing read.
     let root = match global_root.canonicalize() {
         Ok(path) => path,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let pending = root.join(PENDING_REBIND);
@@ -81,7 +79,7 @@ pub(crate) fn refuse_pending_checkout_rebind(
     }
     let bytes = match std::fs::read(&pending) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let decision: RebindDecision = serde_json::from_slice(&bytes).map_err(|error| {
@@ -96,6 +94,18 @@ pub(crate) fn refuse_pending_checkout_rebind(
             decision.schema_version,
         )));
     }
+    Ok(Some(decision))
+}
+
+/// Keep runtime construction closed until every projection of a rebind is durable.
+/// The runtime-free rebind command is the recovery route; it uses the saved decision.
+pub(crate) fn refuse_pending_checkout_rebind(
+    global_root: &Path,
+    workspace_orbit_root: &Path,
+) -> Result<(), OrbitError> {
+    let Some(decision) = read_pending_decision(global_root)? else {
+        return Ok(());
+    };
     if workspace_orbit_root == decision.old.orbit_dir
         || workspace_orbit_root == decision.new.orbit_dir
     {
@@ -174,16 +184,11 @@ pub fn rebind_checkout_directory(
     let expected_partition = match task_registry.find_checkout_by_orbit_dir(&old.orbit_dir)? {
         Some(binding) => binding.partition_id,
         None => {
-            let pending = global_root.join(PENDING_REBIND);
-            if !pending.try_exists()? {
+            let Some(saved) = read_pending_decision(global_root)? else {
                 return Err(refused(
                     "registered checkout has no task-store identity; restore its original binding before moving it",
                 ));
-            }
-            let saved: RebindDecision = serde_json::from_str(&std::fs::read_to_string(pending)?)
-                .map_err(|error| {
-                    refused(format!("cannot read pending checkout rebind: {error}"))
-                })?;
+            };
             if saved.workspace_id != workspace.id || saved.new.repo_root != target {
                 return Err(refused(
                     "a different checkout rebind is pending; finish that rebind first",
@@ -237,14 +242,10 @@ pub fn rebind_checkout_directory(
                 "workspace registry changed during validation; repeat the rebind command",
             ));
         }
-        let pending_path = global_root.join(PENDING_REBIND);
-        let mut decision = if pending_path.try_exists()? {
-            let saved: RebindDecision = serde_json::from_str(&std::fs::read_to_string(
-                &pending_path,
-            )?)
-            .map_err(|error| refused(format!("cannot read pending checkout rebind: {error}")))?;
-            if saved.schema_version != 1
-                || saved.workspace_id != decision.workspace_id
+        let saved = read_pending_decision(global_root)?;
+        let resuming = saved.is_some();
+        let mut decision = if let Some(saved) = saved {
+            if saved.workspace_id != decision.workspace_id
                 || saved.new.repo_root != target
                 || saved.partition_id != decision.partition_id
                 || !(checkout_binding_matches(&decision.old, &saved.old)
@@ -296,9 +297,9 @@ pub fn rebind_checkout_directory(
             return Ok(result);
         }
         // Nothing mutates either registry until every refusal check succeeds.
-        if !pending_path.try_exists()? {
+        if !resuming {
             atomic_write_text(
-                &pending_path,
+                &global_root.join(PENDING_REBIND),
                 &serde_json::to_string_pretty(&decision)
                     .map_err(|error| OrbitError::Store(error.to_string()))?,
             )?;
