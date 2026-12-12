@@ -450,12 +450,11 @@ fn bubblewrap_evidence<H: HostEnvironment + ?Sized>(
     quota: RequiredChecksQuota,
 ) -> Option<ObservedEvidence> {
     required_checks_evidence(host, workspace, pr, head, true, quota)?;
-    match host.hosted_bubblewrap_tests(
-        workspace,
-        pr.parse().ok()?,
-        head,
-        quota == RequiredChecksQuota::FinalPass,
-    ) {
+    let final_pass = match quota {
+        RequiredChecksQuota::Ordinary => false,
+        RequiredChecksQuota::FinalPass => true,
+    };
+    match host.hosted_bubblewrap_tests(workspace, pr.parse().ok()?, head, final_pass) {
         Ok(coverage) => coverage,
         Err(error) => {
             tracing::warn!(pr, %error, "could not verify hosted Linux Bubblewrap test passes");
