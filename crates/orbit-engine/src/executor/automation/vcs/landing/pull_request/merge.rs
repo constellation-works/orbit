@@ -414,7 +414,8 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             }
             // This caller does not opt into completion's reconciliation or
             // its conflict read, so neither answer reaches it.
-            ReviewedMergeOutcome::Ambiguous { diagnostic }
+            ReviewedMergeOutcome::Throttled { diagnostic }
+            | ReviewedMergeOutcome::Ambiguous { diagnostic }
             | ReviewedMergeOutcome::Conflict { diagnostic } => {
                 return Err(OrbitError::Execution(diagnostic));
             }

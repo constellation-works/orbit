@@ -111,6 +111,9 @@ pub(crate) const BASE_MODIFIED_REFUSAL: &str = "base_modified";
 /// A reviewed merge is already in flight; callers may read but never resend.
 pub(crate) const MERGE_IN_PROGRESS_REFUSAL: &str = "merge_in_progress";
 
+/// The provider refused this merge because the repository is throttled.
+pub(crate) const MERGE_THROTTLED_REFUSAL: &str = "merge_throttled";
+
 /// [F2026-11-440] The SHA-conditioned head no longer merges cleanly into the
 /// base. Reported only to a caller that opts in with `report_conflict`; it
 /// permits one status read, never a second mutation.

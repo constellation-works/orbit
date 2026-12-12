@@ -8,13 +8,18 @@ use crate::executor::automation::vcs::operations::input::{
 };
 use crate::executor::automation::vcs::operations::process::{execute, run_vcs_process, succeeded};
 use crate::executor::automation::vcs::operations::{
-    BASE_MODIFIED_REFUSAL, MERGE_CONFLICT_REFUSAL, MERGE_IN_PROGRESS_REFUSAL, SLOW_TIMEOUT_MS,
+    BASE_MODIFIED_REFUSAL, MERGE_CONFLICT_REFUSAL, MERGE_IN_PROGRESS_REFUSAL,
+    MERGE_THROTTLED_REFUSAL, SLOW_TIMEOUT_MS,
 };
 
 /// GitHub's reason for refusing a merge because another merge moved the base
 /// between its mergeability check and the mutation (F2026-10-071). The `sha`
 /// condition was not what failed.
 const BASE_MODIFIED_REASON: &str = "Base branch was modified. Review and try the merge again.";
+
+/// GitHub's repository-wide concurrent-merge throttle.
+const MERGE_THROTTLED_REASON: &str =
+    "Too many merges are in progress for this repository. Please try again shortly.";
 
 /// GitHub's reason for refusing a merge whose head no longer merges cleanly
 /// into a base that advanced after its mergeability check (F2026-11-440).
@@ -29,6 +34,7 @@ struct ReviewedMergeReports {
     base_modified: bool,
     ambiguous: bool,
     conflict: bool,
+    throttled: bool,
 }
 
 pub(in crate::executor::automation::vcs::operations) fn pr_merge(
@@ -73,6 +79,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_merge(
                 base_modified: flag("report_base_modified"),
                 ambiguous: flag("report_ambiguous"),
                 conflict: flag("report_conflict"),
+                throttled: flag("report_merge_throttled"),
             },
         );
     }
@@ -188,6 +195,17 @@ fn pr_merge_reviewed(
             "stderr": result.stderr,
         }));
     }
+    if reports.throttled
+        && result.exit_code.is_some()
+        && is_merge_refusal_with_status(&result, MERGE_THROTTLED_REASON, 429)
+    {
+        return Ok(json!({
+            "merged": false,
+            "refusal": MERGE_THROTTLED_REFUSAL,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+        }));
+    }
     if reports.conflict
         && result.exit_code.is_some()
         && is_exact_merge_refusal(&result, MERGE_CONFLICT_REASON)
@@ -260,9 +278,17 @@ fn is_base_modified_refusal(result: &orbit_exec::ExecutionResult) -> bool {
 
 /// Match only one whole HTTP 405 diagnostic and a consistent optional body.
 fn is_exact_merge_refusal(result: &orbit_exec::ExecutionResult, reason: &str) -> bool {
+    is_merge_refusal_with_status(result, reason, 405)
+}
+
+fn is_merge_refusal_with_status(
+    result: &orbit_exec::ExecutionResult,
+    reason: &str,
+    status: u64,
+) -> bool {
     if result.success
         || result.timed_out
-        || result.stderr.trim() != format!("gh: {reason} (HTTP 405)")
+        || result.stderr.trim() != format!("gh: {reason} (HTTP {status})")
     {
         return false;
     }
@@ -273,10 +299,15 @@ fn is_exact_merge_refusal(result: &orbit_exec::ExecutionResult, reason: &str) ->
     let Ok(Value::Object(body)) = serde_json::from_str::<Value>(body) else {
         return false;
     };
+    if status == 429 && !body.contains_key("status") {
+        return false;
+    }
+    let status_number = status;
+    let status_code = status.to_string();
     body.get("message").and_then(Value::as_str) == Some(reason)
-        && body
-            .get("status")
-            .is_none_or(|status| status.as_str() == Some("405") || status.as_u64() == Some(405))
+        && body.get("status").is_none_or(|status| {
+            status.as_str() == Some(&status_code) || status.as_u64() == Some(status_number)
+        })
 }
 
 /// A completed `gh` run whose whole diagnostic is the JSON decoder's `unexpected

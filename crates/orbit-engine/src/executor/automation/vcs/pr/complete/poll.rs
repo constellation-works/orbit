@@ -71,7 +71,10 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             self.scope.pr_number,
             self.budget.waited_seconds,
             self.budget.max_wait_seconds,
-            self.merge.base_race.as_deref(),
+            self.merge
+                .merge_throttle
+                .as_deref()
+                .or(self.merge.base_race.as_deref()),
             &self.checks.unreported,
         ))
     }
