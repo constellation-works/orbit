@@ -382,8 +382,8 @@ The view is Observe › Fleet (`#fleet`). Legacy `#config/hosts` links normalize
   Other hosts read resources independently, and every panel refresh rereads drain state
   for hosts that are not already known unreachable. A missing workspace row shows drain
   unavailable rather than idle. Older remote
-  hosts without the aggregate or its independent drain/pull fields retain the
-  per-workspace readiness compatibility path until they are upgraded. The serving host is answered locally. The Hosts list shows CPU load/utilization, memory, disk and I/O (Linux PSI full avg60), with stale or unavailable readings left unknown. The diagnostic drawer shows drain warnings; use the host picker to switch the dashboard to a host. Unreachable or unprobed hosts are not asked for health readings,
+  hosts without the aggregate, its independent drain/pull fields or its
+  `owner_admissions_stopped` flag retain the per-workspace readiness compatibility path until they are upgraded. The serving host is answered locally. The Hosts list shows CPU load/utilization, memory, disk and I/O (Linux PSI full avg60), with stale or unavailable readings left unknown. The diagnostic drawer shows drain warnings; use the host picker to switch the dashboard to a host. Unreachable or unprobed hosts are not asked for health readings,
   and a failed reading is shown without suppressing other hosts. The dashboard fleet poll
   uses the same rule for `/api/on/<host>/fleet/drains`: a remote known unreachable stays
   in the registry, is shown as unreachable, and is not requested again until ten minutes

@@ -96,8 +96,9 @@ Selecting a row switches host and workspace. Legacy `#drain`, `#drain/start` and
 workspace on the addressed host. Each row includes `workspace_id`, `workspace_name`,
 `phase`, `slots_used`, `slots_ceiling`, `eligible_count`, `top_wait_reason`,
 `holds`, and `queued_drains` (readiness's windows waiting for the live one).
-`drain_phase`, `pull_active`, and `pull_admissions_stopped` preserve independent
-drain/pull states for Settings Hosts, including a pull concurrent with a drain.
+`drain_phase`, `owner_admissions_stopped`, `pull_active`, and `pull_admissions_stopped`
+preserve independent drain/pull states for Settings Hosts, including a pull concurrent with a drain.
+`holds` merges the owner and pull admission stops, so read `owner_admissions_stopped` for the owner's.
 These fields are null on unavailable workspaces. Failed/inactive workspaces stay visible with `phase: "unavailable"`, an
 `error`, and null counts. Counts use the read-only readiness snapshot (up to 500
 tasks); `counts_truncated` marks a lower bound, displayed with `+`. The top wait
