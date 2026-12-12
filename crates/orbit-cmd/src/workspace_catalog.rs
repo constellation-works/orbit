@@ -128,12 +128,10 @@ impl RegistryWorkspaceCatalog {
             .workspaces
             .iter()
             .find(|workspace| workspace.id == target.workspace_id)
-            .zip(
-                registry
-                    .checkouts
-                    .iter()
-                    .find(|checkout| checkout.workspace_id == target.workspace_id),
-            )
+            .zip(workspace_registry::find_checkout_by_id(
+                &registry,
+                &target.workspace_id,
+            ))
             .map(|(workspace, checkout)| RegisteredCheckout::of(workspace, checkout))
             .ok_or_else(|| {
                 OrbitError::WorkspaceError(format!(

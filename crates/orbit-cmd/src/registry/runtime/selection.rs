@@ -321,10 +321,7 @@ pub(super) fn resolve_named_cli_checkout<'a>(
 ) -> Result<(&'a Workspace, &'a WorkspaceCheckout, Option<&'a str>), OrbitError> {
     let resolved = workspace_registry::resolve_logical_workspace_with_forward(registry, selector)?;
     let workspace = resolved.workspace;
-    let checkout = registry
-        .checkouts
-        .iter()
-        .find(|checkout| checkout.workspace_id == workspace.id)
+    let checkout = workspace_registry::find_checkout_by_id(registry, &workspace.id)
         .ok_or_else(|| unsupported_cli_workspace(selector))?;
     Ok((workspace, checkout, resolved.forwarded_from))
 }
