@@ -96,15 +96,25 @@ follower settled needs no task answer: the owner holds its delivery, so its
 worktree is collected and `detail` names the settled claim.
 
 For other worktrees, GC reads tasks with this machine's prefix from its local
-store and asks the owner only for the owner's prefix, learned from existing
-claim admissions or a single foreign prefix among stored tasks. Claims identify
-the owner even beside other foreign task mirrors; without claims, multiple
-foreign prefixes are ambiguous.
+store. Every other prefix is resolved through the host registry's task-prefix
+table, which names the prefix's holder: GC never infers the holder from
+mirrored task prefixes, and no pull is needed first to identify a host.
 
-An unknown or ambiguous prefix keeps the worktree as
-`skipped:task_prefix_unroutable`, with no owner call. Missing local or owner
-tasks stay `skipped:task_unresolved`. Owner lookups use the owner's tool surface
-through the claim's own route (owner registered with `orbit host add`).
+A prefix the registry maps to the owner is asked through the owner's workspace
+route — the run's claim admission destination first, else this checkout's
+registered workspace on the owner. The claim admission only chooses the
+workspace selector after the registry already identified the holder as the
+owner.
+
+A prefix mapped to another registered host is asked on that host by global
+task ID, outside the owner's workspace route. Multiple foreign mirrors are
+fine: each prefix resolves independently.
+
+A prefix no registered host claims keeps the worktree as
+`skipped:task_prefix_unroutable`, with no remote call — even when a stored
+mirror carries that prefix. Missing local or holder tasks stay
+`skipped:task_unresolved`. Holder lookups use that host's tool surface (hosts
+registered with `orbit host add`).
 
 A transport failure keeps the worktree as `skipped:owner_unreachable`, error in
 `detail`; rerun GC once the owner answers. `skipped:no_owner_route` means no
