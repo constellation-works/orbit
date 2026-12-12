@@ -41,6 +41,9 @@ pub struct JobRuns {
     /// caller input nor updates to existing runs can rewrite a run's origin.
     executed_on: Option<ExecutionLocation>,
     submission_trigger: Option<orbit_types::workflow::JobRunTrigger>,
+    /// The owner-issued binding the next admission records with its run, in
+    /// the same transaction. Only an authorized dispatch sets it.
+    submission_binding: Option<orbit_types::workflow::RunBinding>,
 }
 
 impl JobRuns {
@@ -52,6 +55,7 @@ impl JobRuns {
             workspace_id: workspace_id.into(),
             executed_on: None,
             submission_trigger: None,
+            submission_binding: None,
         }
     }
 
@@ -74,6 +78,46 @@ impl JobRuns {
             submission_trigger: Some(trigger),
             ..self.clone()
         }
+    }
+
+    /// This handle, recording `binding` with the next admitted run. The
+    /// caller has resolved and authorized it against the owner config.
+    pub fn with_run_binding(&self, binding: Option<orbit_types::workflow::RunBinding>) -> Self {
+        Self {
+            submission_binding: binding,
+            ..self.clone()
+        }
+    }
+
+    /// The binding `run_id` was issued, with its stamped actor; `None` for an
+    /// unbound run. A row that no longer parses is refused as
+    /// `run_binding_missing`, never read as unbound.
+    pub fn get_run_binding(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<orbit_types::workflow::RunBinding>, OrbitError> {
+        let Some((binding_json, actor_json)) = self
+            .store
+            .read()?
+            .job_run()
+            .get_binding(&self.workspace_id, run_id)?
+        else {
+            return Ok(None);
+        };
+        let unreadable = || {
+            OrbitError::run_binding_refused(
+                orbit_common::RunBindingRefusalCode::Missing,
+                format!("run '{run_id}' has a binding record that cannot be read"),
+            )
+        };
+        let mut binding: orbit_types::workflow::RunBinding =
+            serde_json::from_str(&binding_json).map_err(|_| unreadable())?;
+        binding.actor = actor_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|_| unreadable())?;
+        Ok(Some(binding))
     }
 
     /// The workspace partition this handle reads and writes runs under.

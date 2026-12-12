@@ -184,6 +184,11 @@ pub struct AuditInvocationFields<'a> {
     /// The human answer a plugin decision request's apply call runs under,
     /// on that call's row and on each callback it makes. `None` otherwise.
     pub decision: Option<&'a orbit_types::task::DecisionApplyProvenance>,
+    /// The id and revision of the run binding a plugin call served under
+    /// (design `docs/design/plugins/2_design.md` §4.2, "Run bindings"), on a
+    /// bound run's call to the binding's plugin, served or refused. `None`
+    /// otherwise.
+    pub plugin_binding: Option<&'a orbit_types::workflow::PluginCallBinding>,
 }
 
 /// Per-(actor, attribution) aggregate of audited tool calls [ORB-10890].

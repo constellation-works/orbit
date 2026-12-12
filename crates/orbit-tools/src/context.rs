@@ -153,6 +153,13 @@ pub struct ToolContext {
     /// Host-attested managed activity this call serves. `None` for an
     /// interactive call. Tool input cannot set it.
     pub activity_binding: Option<ActivityBinding>,
+    /// The owner-issued run binding of the run this call serves. Only the
+    /// host sets it, for a call to the binding's own plugin namespace that
+    /// arrived with a host-attested [`Self::activity_binding`], after it
+    /// re-validated the binding against the owner config. A plugin backend
+    /// receives it as `context.binding` (`plugin::envelope`). Tool input,
+    /// the environment and the checkout never set it.
+    pub run_binding: Option<orbit_types::workflow::RunBinding>,
     /// Set only by a run's plugin broker, for a call it executes on a
     /// sandboxed agent's behalf: a plugin backend is then confined by the
     /// plugin profile narrowed to this caller
@@ -204,6 +211,7 @@ impl std::fmt::Debug for ToolContext {
             .field("fs_profile", &self.fs_profile)
             .field("reservation_owner", &self.reservation_owner)
             .field("activity_binding", &self.activity_binding)
+            .field("run_binding", &self.run_binding)
             .field("brokered_caller", &self.brokered_caller)
             .field("decision_apply", &self.decision_apply)
             .field("has_orbit_host", &self.orbit_host.is_some())

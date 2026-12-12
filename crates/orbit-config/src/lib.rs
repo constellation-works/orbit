@@ -119,6 +119,7 @@ mod regression_layers;
 mod resolved;
 mod review_skip_tags;
 mod roots;
+mod run_bindings;
 mod seed;
 mod seeding;
 mod store;
@@ -196,6 +197,7 @@ pub use resolved::{
 };
 pub use review_skip_tags::ReviewSkipSettings;
 pub use roots::ConfigRoots;
+pub use run_bindings::{RUN_BINDINGS_KEY, RunBindings, load_run_bindings};
 pub use seed::{ConfigSeed, seed_default_config, seed_new_machine_defaults, seed_workspace_review};
 pub use seeding::{
     DEMOTED_DEFAULT_AUTO_TASKS, RETIRED_DEFAULT_AUTO_TASKS, RETIRED_DEFAULT_ROUTINES,

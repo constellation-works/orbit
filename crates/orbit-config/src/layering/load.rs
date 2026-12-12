@@ -23,6 +23,7 @@ use crate::registry::{
     CONFIG_KEY_REGISTRY, GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range,
 };
 use crate::resolved::{LayeredInputs, ResolvedConfig, warn_compatibility_keys};
+use crate::run_bindings::{RUN_BINDINGS_KEY, RunBindings, reject_workspace_run_bindings};
 
 pub(super) struct ConfigDocument {
     pub(super) path: PathBuf,
@@ -134,6 +135,7 @@ pub(crate) fn resolve_workspace_file_document(
     reject_workspace_acts_table(&workspace.value, workspace_path)?;
     reject_workspace_crew_env(&workspace.value, workspace_path)?;
     let mut global = parse_config_document(global_path, global_raw)?;
+    reject_workspace_run_bindings(Some(&global.value), &workspace.value, workspace_path)?;
     translate_layers(Some(&mut global), Some(&mut workspace))?;
     for document in [&global, &workspace] {
         reject_unpoolable_crew_names_in_document(&document.value, &document.path)?;
@@ -225,6 +227,16 @@ fn load_layered_resolved_with_staged(
         reject_workspace_machine_table(&workspace_document.value, &workspace_document.path)?;
         reject_workspace_acts_table(&workspace_document.value, &workspace_document.path)?;
         reject_workspace_crew_env(&workspace_document.value, &workspace_document.path)?;
+        reject_workspace_run_bindings(
+            global.as_ref().map(|document| &document.value),
+            &workspace_document.value,
+            &workspace_document.path,
+        )?;
+    }
+    // `[run_bindings]` is admitted strictly by its own reader; a malformed
+    // entry fails the load like any other setting.
+    if let Some(global_document) = &global {
+        RunBindings::from_global_document(&global_document.value, &global_document.path)?;
     }
 
     // Missing files still admit an empty document: environment defaults and
@@ -402,12 +414,13 @@ fn resolve_operation_layers(
 }
 
 /// Remove from a global document being copied into a new workspace file every
-/// key the workspace layer refuses: `[machine]`, `[acts]` and each
-/// `[crews.<name>] env`. It pairs with the `reject_workspace_*` checks below
+/// key the workspace layer refuses: `[machine]`, `[acts]`, `[run_bindings]`
+/// and each `[crews.<name>] env`. It pairs with the `reject_workspace_*` checks below
 /// and reads the same key definitions, so a seeded file always passes them.
 pub(crate) fn strip_workspace_refused_keys(document: &mut toml_edit::DocumentMut) {
     document.remove(GLOBAL_ONLY_KEY_PREFIX.trim_end_matches('.'));
     document.remove(GLOBAL_ONLY_ACTS_KEY_PREFIX.trim_end_matches('.'));
+    document.remove(RUN_BINDINGS_KEY);
     if let Some(crews) = document
         .get_mut("crews")
         .and_then(toml_edit::Item::as_table_like_mut)

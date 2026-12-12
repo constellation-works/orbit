@@ -109,12 +109,22 @@ pub(super) fn fire(
     }
 
     let actor = format!("routine/{name}");
-    match dispatch.submit(
-        &routine.source_orbit_dir,
-        definition.target.job_name(),
-        &actor,
-        slot,
-    ) {
+    let submitted = match definition.binding.as_deref() {
+        Some(binding) => dispatch.submit_bound(
+            &routine.source_orbit_dir,
+            definition.target.job_name(),
+            &actor,
+            slot,
+            binding,
+        ),
+        None => dispatch.submit(
+            &routine.source_orbit_dir,
+            definition.target.job_name(),
+            &actor,
+            slot,
+        ),
+    };
+    match submitted {
         Ok(run_id) => {
             store.write(|tx| {
                 tx.routine().update_fire(

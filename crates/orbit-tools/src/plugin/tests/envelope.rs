@@ -149,3 +149,71 @@ fn a_delivered_value_in_an_update_name_cannot_reach_diagnostics_or_audit() {
         "cause preserved: {logs}"
     );
 }
+
+/// A run binding issued to `plugin`, as the host sets it on a bound call.
+fn run_binding(plugin: &str) -> orbit_types::workflow::RunBinding {
+    let issued_at = chrono::DateTime::from_timestamp(1_800_000_000, 0).expect("timestamp");
+    orbit_types::workflow::RunBinding {
+        id: "governor".into(),
+        revision: "sha256:abc".into(),
+        actor: Some(orbit_types::workflow::RunBindingActor {
+            crew: "opus".into(),
+            model: "claude-opus".into(),
+            provider: "anthropic".into(),
+        }),
+        workspace: "ws_orbit".into(),
+        plugin: plugin.into(),
+        subject: "ws_orbit/governor".into(),
+        role: "governor".into(),
+        mandate: "steward".into(),
+        issued_at,
+        expires_at: issued_at + chrono::Duration::hours(1),
+    }
+}
+
+#[test]
+fn context_binding_reaches_only_the_bindings_own_plugin() {
+    use crate::plugin::envelope::{call_context, exec_envelope};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let spec = configured_spec(temp.path());
+    let secrets = CallSecrets::default();
+    let bound = crate::ToolContext {
+        activity_binding: Some(crate::ActivityBinding {
+            job_run_id: "jrun-1".into(),
+            task_id: None,
+        }),
+        run_binding: Some(run_binding("demo")),
+        ..Default::default()
+    };
+    let context = call_context(&spec, &bound, Some("demo.hello"), &secrets);
+    assert_eq!(context["binding"]["id"], "governor");
+    assert_eq!(context["binding"]["revision"], "sha256:abc");
+    assert_eq!(context["binding"]["actor"]["provider"], "anthropic");
+    assert_eq!(context["binding"]["subject"], "ws_orbit/governor");
+    assert_eq!(context["job_run_id"], "jrun-1");
+
+    // A binding issued to another namespace never reaches this plugin.
+    let other = crate::ToolContext {
+        run_binding: Some(run_binding("polity")),
+        ..bound.clone()
+    };
+    let context = call_context(&spec, &other, None, &secrets);
+    assert!(context["binding"].is_null());
+
+    // Interactive and unbound calls carry the key as null.
+    let context = call_context(&spec, &crate::ToolContext::default(), None, &secrets);
+    assert!(context.get("binding").is_some_and(serde_json::Value::is_null));
+
+    // A `binding` in tool input stays input and nothing else.
+    let forged = json!({"binding": run_binding("demo")});
+    let envelope = exec_envelope(
+        &spec,
+        &crate::ToolContext::default(),
+        "demo.hello",
+        forged.clone(),
+        &secrets,
+    );
+    assert!(envelope["context"]["binding"].is_null());
+    assert_eq!(envelope["input"], forged);
+}
