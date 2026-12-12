@@ -182,8 +182,12 @@ lists that row's tasks, using its model and effort and the scorecard's window.
 **Experiments** shows the experiments in the selected workspace: how close
 each arm is to its minimum sample and what the readout says so far. With an
 [operator session](/how-to/dashboard/access/#authorization) you can create, edit, start, and conclude
-an experiment here. Pause, resume, reweight, clone, and abandon stay in the
-terminal. See [Run an experiment](/how-to/experiments/).
+an experiment here. On an experiment's page, a running experiment offers
+**Pause** and a paused one offers **Resume**; each asks for an optional reason
+and shows any refusal beside it. Pause enrolls no new tasks until you resume,
+and tasks already assigned keep their arm. Resume is refused while three other
+experiments are running. Reweight, clone, and abandon stay in the terminal.
+See [Run an experiment](/how-to/experiments/).
 
 Open an experiment for its detail:
 
