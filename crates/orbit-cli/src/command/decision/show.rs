@@ -63,6 +63,7 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         card::calls_section(&mut out, value);
         out.push('\n');
     }
+    card::council_section(&mut out, value);
     if let Some(grant) = value.get("script_grant").filter(|value| value.is_object()) {
         script_grant_section(&mut out, grant);
     }

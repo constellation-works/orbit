@@ -749,7 +749,6 @@ points stand short of the text above:
 - **Plugin install has no operation to place on the floor.** `orbit plugin add` is an
   ungoverned command, not a registered tool, so no `orbit` act can name it.
 - **`needs` is still refused at the raise**, so rule 4 holds by that refusal.
-- **The dashboard card does not show the approval yet.** The approval is in the card's data.
 
 Stage 7 council ([ORB-34938]): the `act_requested` state trigger yields one member for each
 open act request a council may approve, and the shipped `act-council` routine, seeded disabled,
@@ -775,7 +774,7 @@ whole capability set, the workspace's `.orbit/` and the global root masked, or u
 `orbit decision council-report`, an operator command, compares the council with the operator
 on every request both judged: by request, by act kind, and by ballot split on `same_family`.
 These points were choices the text above left open or stood short of it; the operator
-confirmed all twelve stand as built in [ORB-35808] (decision request
+confirmed twelve stand as built in [ORB-35808]; the twelfth, that the cards did not show the council, is now built, and the rest are below (decision request
 `dr-bd7a74f738623069`, option 1):
 
 - **A council judges the recommended option only (§6.3).** A request that recommends no
@@ -810,8 +809,6 @@ confirmed all twelve stand as built in [ORB-35808] (decision request
   seated again by the next run, and the first council's ballots stay in the history.
 - **A refused approval leaves the request open.** The ballot stands, the member's receipt
   carries `approval_refused`, and the request waits for the operator.
-- **The cards do not show the council.** `orbit decision show --json` carries `act_council`;
-  the text card and the dashboard card do not render it yet.
 - **The sandboxed line has no test on a host that cannot nest the profile.** The run under
   the script profile is covered where Bubblewrap can start; the refusal of a name above the
   ceiling and the `host` run are covered everywhere.
