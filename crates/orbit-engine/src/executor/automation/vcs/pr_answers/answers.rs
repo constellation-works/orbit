@@ -195,6 +195,8 @@ pub(crate) struct StatusCheck {
     pub(crate) workflow_name: Option<String>,
     /// The CheckRun's app identity (`checkSuite.app.databaseId`), when reported.
     pub(in crate::executor::automation::vcs) app_id: Option<u64>,
+    /// True for a GitHub CheckRun; false for a legacy commit StatusContext.
+    pub(crate) is_check_run: bool,
     check_identity: Option<CheckIdentity>,
     /// Branch-protection reading. A completed `SKIPPED` or `NEUTRAL`
     /// conclusion counts as passed. `None` for a value this reader does not
@@ -216,6 +218,8 @@ impl StatusCheck {
             app_id: check
                 .pointer("/checkSuite/app/databaseId")
                 .and_then(Value::as_u64),
+            is_check_run: check.get("__typename").and_then(Value::as_str) != Some("StatusContext")
+                && check.get("state").is_none(),
             check_identity: check.get("checkSuite").and_then(CheckIdentity::parse),
             state,
             owed_state: Self::classify_owed(check, state),

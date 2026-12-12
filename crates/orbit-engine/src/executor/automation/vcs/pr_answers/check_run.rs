@@ -1,0 +1,240 @@
+//! The `ci.commit_check_runs` answer, parsed once.
+//!
+//! `operations/ci/check_run.rs` reads `commits/{sha}/check-runs?filter=latest`
+//! and returns its JSON payload. This module is the single reader of that JSON:
+//! every pending-wait decision takes [`CommitCheckRuns`] and never indexes the
+//! provider payload by field name. Unknown fields are ignored.
+
+use orbit_common::OrbitError;
+use serde_json::{Value, json};
+use std::path::Path;
+
+use super::answers::{CheckState, classify_check_fields};
+use crate::context::HostEnvironment;
+use crate::executor::automation::vcs::operations;
+
+/// One latest check run reported for a commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) struct CommitCheckRun {
+    /// The check run's name, trimmed.
+    pub(in crate::executor::automation::vcs) name: String,
+    /// The commit SHA the provider reported for this check run, trimmed.
+    pub(in crate::executor::automation::vcs) head_sha: Option<String>,
+    /// Branch-protection classification (`SKIPPED`/`NEUTRAL` count as passed).
+    pub(in crate::executor::automation::vcs) state: Option<CheckState>,
+    /// Owner-owed classification (only explicit `SUCCESS` counts as passed).
+    pub(in crate::executor::automation::vcs) owed_state: Option<CheckState>,
+}
+
+/// What one cheap check-runs read tells a pending-wait caller.
+///
+/// The cheap read never authorizes a merge or clears a wait gate by itself:
+/// [`Self::AllConcluded`] tells the caller to fall through to the full final
+/// verification read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) enum PendingChecksVerdict {
+    /// At least one reported required or owed check is still queued or in
+    /// progress, none has failed, and every check run matches the expected
+    /// head SHA. Keep waiting.
+    Pending,
+    /// Every required and owed check has concluded successfully on the
+    /// expected head SHA. Re-verify through the full gate read.
+    AllConcluded,
+    /// At least one required or owed check concluded unsuccessfully. Fall back
+    /// to the full jobs read and failure classification.
+    Unsuccessful,
+    /// The check-runs answer omitted or disagreed on the expected head SHA.
+    /// Never accept it; fall back to a full read or keep the gate closed.
+    StaleHead,
+    /// The required list is empty or a required check reported an unrecognized
+    /// state. Fall back to the full read.
+    NeedsFullRead,
+}
+
+/// The head commit and required/owed check-run names a pending-wait loop polls
+/// with one `ci.commit_check_runs` read before falling back to full PR reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) struct PendingCheckTarget {
+    pub(in crate::executor::automation::vcs) head_sha: String,
+    pub(in crate::executor::automation::vcs) required_names: Vec<String>,
+    pub(in crate::executor::automation::vcs) owed_names: Vec<String>,
+}
+
+/// The latest check runs for one commit, with explicit head-SHA freshness.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) struct CommitCheckRuns {
+    pub(in crate::executor::automation::vcs) commit: String,
+    pub(in crate::executor::automation::vcs) check_runs: Vec<CommitCheckRun>,
+    /// True when the response's commit or any check run's `head_sha` is
+    /// missing or disagrees with the requested commit. A stale-head answer
+    /// is never accepted as pending or passed.
+    pub(in crate::executor::automation::vcs) stale_head: bool,
+}
+
+impl CommitCheckRuns {
+    /// Parse a `ci.commit_check_runs` response against `expected_commit`.
+    pub(in crate::executor::automation::vcs) fn from_response(
+        expected_commit: &str,
+        response: &Value,
+    ) -> Result<Self, OrbitError> {
+        let unreadable =
+            |what: &str| OrbitError::Execution(format!("the commit check-runs answer {what}"));
+        let list = response
+            .get("check_runs")
+            .and_then(Value::as_array)
+            .ok_or_else(|| unreadable("carried no check_runs list"))?;
+        if let Some(total) = response.get("total_count") {
+            let Some(total) = total.as_u64() else {
+                return Err(unreadable("carried an unreadable total_count"));
+            };
+            if u64::try_from(list.len()).ok() != Some(total) {
+                return Err(unreadable("was truncated or inconsistent with total_count"));
+            }
+        }
+        let mut stale_head = false;
+        if let Some(reported_commit) = response.get("commit")
+            && reported_commit
+                .as_str()
+                .map(str::trim)
+                .filter(|sha| !sha.is_empty())
+                != Some(expected_commit)
+        {
+            stale_head = true;
+        }
+        let mut check_runs = Vec::with_capacity(list.len());
+        for entry in list {
+            let name = entry
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| unreadable("named a check run without a name"))?
+                .to_string();
+            let head_sha = entry
+                .get("head_sha")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|sha| !sha.is_empty())
+                .map(ToOwned::to_owned);
+            if head_sha.as_deref() != Some(expected_commit) {
+                stale_head = true;
+            }
+            let status = entry.get("status").and_then(Value::as_str);
+            let conclusion = entry.get("conclusion").and_then(Value::as_str);
+            let state = classify_check_fields(None, status, conclusion);
+            let owed_state = match state {
+                Some(CheckState::Passed)
+                    if !conclusion.is_some_and(|c| c.eq_ignore_ascii_case("success")) =>
+                {
+                    Some(CheckState::Pending)
+                }
+                other => other,
+            };
+            check_runs.push(CommitCheckRun {
+                name,
+                head_sha,
+                state,
+                owed_state,
+            });
+        }
+        Ok(Self {
+            commit: expected_commit.to_string(),
+            check_runs,
+            stale_head,
+        })
+    }
+
+    /// Decide whether `required_names` and `owed_names` are still pending on
+    /// this commit, or whether the caller must fall back to the full read.
+    pub(in crate::executor::automation::vcs) fn assess_required(
+        &self,
+        required_names: &[String],
+        owed_names: &[String],
+    ) -> PendingChecksVerdict {
+        if self.stale_head {
+            return PendingChecksVerdict::StaleHead;
+        }
+        if required_names.is_empty() && owed_names.is_empty() {
+            return PendingChecksVerdict::NeedsFullRead;
+        }
+        let mut any_pending = false;
+        let mut any_missing = false;
+        let mut any_unreadable = false;
+        for required in required_names {
+            let required = required.trim();
+            let mut matched = false;
+            for run in &self.check_runs {
+                if run.name != required {
+                    continue;
+                }
+                matched = true;
+                match run.state {
+                    Some(CheckState::Failed) => return PendingChecksVerdict::Unsuccessful,
+                    Some(CheckState::Pending) => any_pending = true,
+                    Some(CheckState::Passed) => {}
+                    None => any_unreadable = true,
+                }
+            }
+            if !matched {
+                any_missing = true;
+            }
+        }
+        for owed in owed_names {
+            let owed = owed.trim();
+            let mut matched = false;
+            for run in &self.check_runs {
+                if !matches_owed_name(&run.name, owed) {
+                    continue;
+                }
+                matched = true;
+                match run.owed_state {
+                    Some(CheckState::Failed) => return PendingChecksVerdict::Unsuccessful,
+                    Some(CheckState::Pending) => any_pending = true,
+                    Some(CheckState::Passed) => {}
+                    None => any_unreadable = true,
+                }
+            }
+            if !matched {
+                any_missing = true;
+            }
+        }
+        if any_unreadable {
+            PendingChecksVerdict::NeedsFullRead
+        } else if any_pending {
+            PendingChecksVerdict::Pending
+        } else if any_missing {
+            PendingChecksVerdict::NeedsFullRead
+        } else {
+            PendingChecksVerdict::AllConcluded
+        }
+    }
+}
+
+/// Match an owner-owed check name (either bare `<job>` or `<workflow> / <job>`)
+/// against a check run's bare name. Used only for pending-wait polling; final
+/// verification checks the full workflow-qualified name from `PullRequestStatus`.
+fn matches_owed_name(check_run_name: &str, owed: &str) -> bool {
+    check_run_name == owed
+        || owed
+            .rsplit_once(" / ")
+            .is_some_and(|(_, job)| check_run_name == job.trim())
+}
+
+/// Read the latest check runs for `commit` through `ci.commit_check_runs` and
+/// parse the answer against `commit`.
+pub(in crate::executor::automation::vcs) fn read_commit_check_runs<H: HostEnvironment + ?Sized>(
+    host: &H,
+    workspace_path: &Path,
+    commit: &str,
+    deadline_ms: Option<u64>,
+) -> Result<CommitCheckRuns, OrbitError> {
+    let mut input = json!({
+        "commit": commit,
+        "workspace_path": workspace_path.to_string_lossy(),
+    });
+    if let Some(deadline_ms) = deadline_ms {
+        input["deadline_ms"] = json!(deadline_ms);
+    }
+    let response = host.run_private_vcs_operation(operations::CI_COMMIT_CHECK_RUNS, input)?;
+    CommitCheckRuns::from_response(commit, &response)
+}

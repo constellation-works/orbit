@@ -822,6 +822,43 @@ PYVIEW
         else
             echo '[]'
         fi ;;
+    "api repos/{owner}/{repo}/commits/"*"/check-runs"*)
+        if [ -s "$forge/status-faults" ] && [ "$(cat "$forge/status-faults")" -gt 0 ]; then
+            printf '%s\n' "$(( $(cat "$forge/status-faults") - 1 ))" > "$forge/status-faults"
+            cat "$forge/status-fault-stderr" >&2
+            exit 1
+        fi
+        next_read=$(( $(cat "$forge/reads" 2>/dev/null || echo 0) + 1 ))
+        observed=$(sed -n "${next_read}p" "$forge/checks")
+        [ -n "$observed" ] || observed=$(tail -n 1 "$forge/checks")
+        reported_head=$(head_sha)
+        if [ -f "$forge/stale-check-runs-head" ]; then
+            reported_head=$(cat "$forge/stale-check-runs-head")
+        fi
+        if [ -f "$forge/merged" ]; then
+            printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$reported_head"
+            exit
+        fi
+        case "$observed" in
+            pending|merge_pending)
+                printf '%s\n' "$next_read" > "$forge/reads"
+                printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"in_progress","conclusion":null}]}\n' "$reported_head" ;;
+            mixed_pending)
+                printf '%s\n' "$next_read" > "$forge/reads"
+                printf '{"total_count":2,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"in_progress","conclusion":null},{"id":2,"name":"coverage","head_sha":"%s","status":"completed","conclusion":"failure"}]}\n' "$reported_head" "$reported_head" ;;
+            mixed_failure)
+                printf '{"total_count":2,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"failure"},{"id":2,"name":"coverage","head_sha":"%s","status":"completed","conclusion":"failure"}]}\n' "$reported_head" "$reported_head" ;;
+            mixed_success)
+                printf '{"total_count":2,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"success"},{"id":2,"name":"coverage","head_sha":"%s","status":"completed","conclusion":"failure"}]}\n' "$reported_head" "$reported_head" ;;
+            paired_pending)
+                printf '{"total_count":2,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"failure"},{"id":2,"name":"lint","head_sha":"%s","status":"in_progress","conclusion":null}]}\n' "$reported_head" "$reported_head" ;;
+            failure|dirty_failure|clean_failure|unstable_failure)
+                printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"failure"}]}\n' "$reported_head" ;;
+            skipped|neutral)
+                printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"%s"}]}\n' "$reported_head" "$observed" ;;
+            *)
+                printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$reported_head" ;;
+        esac ;;
     "api repos/{owner}/{repo}/pulls/42/merge") merge "$@" ;;
     "api --method") commit_ci_api "$@" ;;
     "run view") commit_ci_log "$@" ;;

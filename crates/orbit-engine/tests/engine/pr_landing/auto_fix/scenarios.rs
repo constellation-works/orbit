@@ -3301,10 +3301,11 @@ fn auto_fix_watches_required_running_beside_optional_failure() {
                 [
                     ("PR status".into(), 15_000),
                     ("PR required checks".into(), 15_000),
-                    // [ORB-24403] The second BLOCKED poll still shows the
-                    // cached required check pending, so it reads no
-                    // required checks; the success poll reads fresh.
-                    ("PR status".into(), 10_000),
+                    // Pending polls read only commit check-runs under the same
+                    // absolute deadline; once checks conclude, the final gate
+                    // re-verifies with fresh PR status and required checks.
+                    ("commit check runs".into(), 10_000),
+                    ("commit check runs".into(), 5_000),
                     ("PR status".into(), 5_000),
                     ("PR required checks".into(), 5_000)
                 ],
