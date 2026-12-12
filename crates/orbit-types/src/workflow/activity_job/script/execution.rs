@@ -8,6 +8,9 @@ pub mod script_refusal {
     /// The grant was made at another digest than the bytes about to run.
     pub const GRANT_STALE: &str = "grant_stale";
 
+    /// The grant needed at approval differs from the offer at the raise.
+    pub const GRANT_CHANGED: &str = "grant_changed";
+
     /// The manifest requests a capability the grant does not hold.
     pub const GRANT_INSUFFICIENT: &str = "grant_insufficient";
 

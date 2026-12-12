@@ -107,8 +107,8 @@ pub(crate) trait TaskDispatchPort {
     /// the script is in the workspace's catalogue, `input` passes its input
     /// schema and renders its arguments, its granted interpreter is
     /// unchanged and this host has the script profile. Returns the
-    /// script's content digest, or `<code>: <why>` with the step's code.
-    fn check_script_act(&self, script: &str, input: &Value) -> Result<String, String>;
+    /// script's content digest and whether the card must offer a grant.
+    fn check_script_act(&self, script: &str, input: &Value) -> Result<(String, bool), String>;
 
     /// The card an open request shows for a `script` act: the script, its
     /// grant's state, the input and rendered arguments, and for a missing,

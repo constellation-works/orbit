@@ -223,7 +223,11 @@ widens a grant.
 | The interpreter changed, or no sandbox on this host | Refused, with the script step's own code | — | — |
 
 "Grant and run" is a grant, so it is the operator's under any table (§5, rule 1). It is a
-standing grant, as every script grant is, and the card says so.
+standing grant, as every script grant is, and the card says so. The raise binds that offer
+into the act digest. The card and the press both check whether the script still needs a
+grant. If that answer changes, including through revocation or expiry, the act reports
+`grant_changed`. It writes no grant and starts no run. Raise a new request to review the
+current offer. Older requests retain their run-only digest and cannot write a grant.
 
 **Default approval.** The operator's press, as for every kind while machine approval is off.
 With it on, `single` is the starting value, the lowest of the three kinds: the bytes and what

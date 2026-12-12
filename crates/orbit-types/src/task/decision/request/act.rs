@@ -120,8 +120,12 @@ pub struct ScriptAct {
     /// The script's content digest at the raise: the bytes the approval is
     /// for. A run of any other bytes is refused as `grant_stale`.
     pub script_digest: String,
-    /// `sha256:v2:` digest over the script, its content digest and the
-    /// canonical input.
+    /// Whether the raise offered a standing grant as well as a run.
+    /// Older acts carry consent for a run only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grant_and_run: bool,
+    /// `sha256:v2:` digest over the script, its content digest, the
+    /// canonical input and any grant offer.
     pub digest: String,
 }
 

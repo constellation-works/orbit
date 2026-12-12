@@ -37,12 +37,11 @@ use orbit_types::task::{
 };
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::act::operator_session;
 use super::approval::{council_release, host_acts};
 use crate::OrbitRuntime;
-use crate::app::task::TaskDispatchPort;
 use crate::runtime::Stored;
 
 pub(crate) use ballot::CouncilCaller;
@@ -92,18 +91,9 @@ impl ActCouncils<'_> {
         if answer.acts.is_empty() {
             return Err("the recommended option carries no act".to_string());
         }
-        let jobs = crate::app::port::TaskJob(rt);
         let mut approval = ActApproval::Single;
         for act in &answer.acts {
-            let grants_script = match act {
-                DecisionAct::Script(script) => jobs
-                    .script_act_card(script)
-                    .get("grant_and_run")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                DecisionAct::Orbit(_) | DecisionAct::FreeForm(_) => false,
-            };
-            let release = council_release(rt.host(), acts.as_ref(), act, grants_script);
+            let release = council_release(rt.host(), acts.as_ref(), act);
             if release.approval == ActApproval::Operator {
                 return Err(release.reason);
             }
