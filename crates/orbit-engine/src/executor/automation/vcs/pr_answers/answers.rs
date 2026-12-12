@@ -663,6 +663,17 @@ pub(in crate::executor::automation::vcs) struct RequiredCheckRun {
     pub(in crate::executor::automation::vcs) app_id: Option<u64>,
 }
 
+/// The quota class one required-check read spends. Ordinary evidence stops at
+/// the host's delivery reserve; completion's final pass, the read taken just
+/// before a merge, may spend it ([`operations::FINAL_PASS_FIELD`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) enum RequiredChecksQuota {
+    /// Ordinary evidence: the read stops at the delivery reserve.
+    Ordinary,
+    /// Completion's final pass before a merge: the read may spend the reserve.
+    FinalPass,
+}
+
 /// Classify one status-check rollup context for branch protection.
 ///
 /// This is the single spelling of the state/status/conclusion → pass/fail/
@@ -792,21 +803,22 @@ pub(in crate::executor::automation::vcs) fn read_required_checks_observed<
 
 /// Read which checks branch protection requires on pull request
 /// `pr_number`'s head alongside the base branch's configured required-check
-/// policy (classic branch protection and active rulesets).
+/// policy (classic branch protection and active rulesets), spending the quota
+/// class `quota` names.
 pub(in crate::executor::automation::vcs) fn read_required_checks_with_policy<
     H: HostEnvironment + ?Sized,
 >(
     host: &H,
     workspace_path: &Path,
     pr_number: &str,
-    final_pass: bool,
+    quota: RequiredChecksQuota,
 ) -> Result<RequiredChecks, OrbitError> {
     let mut input = json!({
         "pr": pr_number,
         "workspace_path": workspace_path.to_string_lossy(),
         "include_policy": true,
     });
-    if final_pass {
+    if quota == RequiredChecksQuota::FinalPass {
         input[operations::FINAL_PASS_FIELD] = json!(true);
     }
     let response = host.run_private_vcs_operation(operations::PR_REQUIRED_CHECKS, input)?;
