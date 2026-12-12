@@ -28,6 +28,13 @@ impl PreparedPluginLaunch {
     /// The child is owned before `bind_pid` runs, so a failed bind kills it
     /// rather than leaking it.
     pub(crate) fn spawn_bound(&mut self) -> Result<OwnedChild, OrbitError> {
+        // Landlock and seatbelt bind the inodes present at spawn. Pin first,
+        // while this process is still unconfined, so a missing WAL sidecar is
+        // created here and stays linked until the session drops with the child.
+        if !self.sandbox.unsandboxed {
+            self.callback
+                .pin_granted_sqlite_stores(&self.sandbox.write_files)?;
+        }
         let child = OwnedChild::from_spawned(self.sandbox.spawn(&self.request)?);
         self.callback.bind_pid(child.pid())?;
         Ok(child)
