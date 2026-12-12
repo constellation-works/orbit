@@ -1,5 +1,9 @@
 # Route fresh CI and QA findings into repairs
 
+## Contents
+
+- [CI and QA: verify freshness before filing](#ci-and-qa-verify-freshness-before-filing)
+
 ## CI and QA: verify freshness before filing
 
 Use `ci_failure_sweep_pipeline` for CI discovery. Its admission path files
@@ -52,8 +56,17 @@ This is durable operator coverage of the evidenced cause: later sweeps report
 `covered` with the archived owner and cover, and create no pilot candidate. A
 compiler error's key includes the checkout, so the hold also follows the same
 complete diagnostic set (paths and messages, ignoring line and column) to later
-checkouts; an owner filed before that set was recorded in its description holds
-only at its own checkout. A rejected finding can carry the same relation.
+checkouts.
+
+A legacy archived or rejected owner can still establish that set from retained
+complete evidence: its complete-cause digest must match the retained
+diagnostics, or a typed excerpt marked complete must reproduce its stored
+signature.
+
+Partial, truncated, omitted, or otherwise unverified excerpts do not establish
+cross-checkout coverage. Without retained proof of the complete set, an owner
+filed before that set was recorded in its description holds only at its own
+checkout. A rejected finding can carry the same relation.
 
 A missing or unreadable cover stays withheld with `operator_cover_unavailable`;
 inspect that reason rather than assume the PR is open. A closed, unmerged PR (or
