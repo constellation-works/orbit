@@ -19,7 +19,7 @@ pub(super) fn escalate(f: &Fixture, id: &str) {
         requeue_bound: Default::default(),
     };
     let outcome = task::apply_final_recovery(
-        &f.runtime,
+        f.runtime.run(),
         &request,
         Some(&json!({
             "decision": "escalate",
@@ -45,7 +45,7 @@ fn infra_escalate(
         FinalRecoveryApplied,
     };
     let admission = Recovery::admit_final_recovery(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
         run_id,
         &FinalRecoveryAdmissionRequest {
             task_id: f.task.clone(),
@@ -56,7 +56,7 @@ fn infra_escalate(
     .unwrap();
     assert_eq!(admission, FinalRecoveryAdmission::Admitted);
     let applied = Recovery::apply_final_recovery(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
         run_id,
         &FinalRecoveryApplication {
             fault: Default::default(),
@@ -89,7 +89,7 @@ fn failed_after_push_gets_fresh_authority_without_replaying_the_attempt() {
     let f = Fixture::with_policy("before-landing");
     let first_input = f.submit(f.inspect());
     let first = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         first_input.clone(),
     )
@@ -103,7 +103,7 @@ fn failed_after_push_gets_fresh_authority_without_replaying_the_attempt() {
     let mut inspect = f.request("inspect");
     inspect["id"] = json!(id);
     let observed = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         inspect,
     )
@@ -115,7 +115,7 @@ fn failed_after_push_gets_fresh_authority_without_replaying_the_attempt() {
     submit["id"] = json!(id);
     submit["source_repair"]["request_key"] = json!("failed-publication-repair");
     let next = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         submit.clone(),
     )
@@ -123,21 +123,22 @@ fn failed_after_push_gets_fresh_authority_without_replaying_the_attempt() {
     let next_id = next["run_id"].as_str().unwrap();
     f.wait(next_id);
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         submit,
     )
     .unwrap();
     assert_eq!(replay["run_id"], next_id);
     let old_replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         first_input,
     )
     .unwrap();
     assert_eq!(old_replay["run_id"], id);
-    let error = orbit_core::app::run::submit_resume_run(&f.runtime, id, Some("operator"), None)
-        .unwrap_err();
+    let error =
+        orbit_core::app::run::submit_resume_run(f.runtime.run(), id, Some("operator"), None)
+            .unwrap_err();
     assert!(error.to_string().contains("one attempt"), "{error}");
     let next_head = generations::publish_and_cancel(&f, next_id, 2);
     assert_ne!(next_head, head);
@@ -165,7 +166,7 @@ fn scheduled_failed_publication_waits_before_source_repair() {
     published_owner::requeue(&mut f);
     let set_schedule = |time: &str| {
         orbit_core::adapter::tool_execution::run_tool(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.task.update",
             json!({
                 "id": f.task, "not_before": time, "model": "codex"
@@ -179,11 +180,12 @@ fn scheduled_failed_publication_waits_before_source_repair() {
         TaskStatus::Backlog
     );
     let before_history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-    let before_runs = orbit_core::app::run::list_job_runs(&f.runtime, JobRunListParams::default())
-        .unwrap()
-        .len();
+    let before_runs =
+        orbit_core::app::run::list_job_runs(f.runtime.run(), JobRunListParams::default())
+            .unwrap()
+            .len();
     let binding = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -191,7 +193,7 @@ fn scheduled_failed_publication_waits_before_source_repair() {
         .clone();
     let input = f.submit(binding);
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -208,7 +210,7 @@ fn scheduled_failed_publication_waits_before_source_repair() {
         before_history.len()
     );
     assert_eq!(
-        orbit_core::app::run::list_job_runs(&f.runtime, JobRunListParams::default())
+        orbit_core::app::run::list_job_runs(f.runtime.run(), JobRunListParams::default())
             .unwrap()
             .len(),
         before_runs
@@ -216,7 +218,7 @@ fn scheduled_failed_publication_waits_before_source_repair() {
 
     set_schedule("2000-01-01T00:00:00Z");
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -225,7 +227,7 @@ fn scheduled_failed_publication_waits_before_source_repair() {
     let id = admitted["run_id"].as_str().unwrap();
     f.wait(id);
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input,
     )
@@ -325,7 +327,7 @@ fn escalated_handoff(
             "default_input":{"ownership_base_sha":"{{ steps.review_gate_settle.output.implementation_head_sha }}"}}));
     }
     std::fs::write(&definition_path, serde_yaml::to_string(&job).unwrap()).unwrap();
-    let mut run = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let mut run = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .insert_job_run("task_pr_pipeline", 1, Utc::now(),
         Some(json!({"task_ids":[f.task],"base_branch":"main","completion":"review","auto_fix":false})), None).unwrap();
     run.state = JobRunState::Running;
@@ -341,7 +343,7 @@ fn escalated_handoff(
         ),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -363,7 +365,7 @@ fn escalated_handoff(
         "inventory awaiting repair\n",
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(&f.task, TaskAutomationUpdate {
         execution_summary: Some("Outcome: success\nChanges: prepare candidate inventory.\nAssessment: host checks required.".into()),
         ..Default::default()
@@ -398,7 +400,7 @@ fn escalated_handoff(
         let error = orbit_engine::test_support::with_prerequisite_clock(
             move || {
                 // Expire the budget after the first refresh is recorded.
-                if orbit_core::test_support::EngineHost::new(&runtime)
+                if orbit_core::test_support::EngineHost::new(runtime.run())
                     .rebase_recovery_attempts(&run_id, "sync_base_preparation")
                     .unwrap()
                     .is_empty()
@@ -411,7 +413,7 @@ fn escalated_handoff(
             |_, _| {},
             || {
                 execute_deterministic_action(
-                    &orbit_core::test_support::EngineHost::new(&f.runtime),
+                    &orbit_core::test_support::EngineHost::new(f.runtime.run()),
                     "git_rebase",
                     &json!({}),
                     &input,
@@ -429,7 +431,7 @@ fn escalated_handoff(
             "{error}"
         );
         assert_eq!(
-            orbit_core::test_support::EngineHost::new(&f.runtime)
+            orbit_core::test_support::EngineHost::new(f.runtime.run())
                 .rebase_recovery_attempts(&run.run_id, "sync_base_preparation")
                 .unwrap()
                 .len(),
@@ -455,7 +457,7 @@ fn escalated_handoff(
         )
         .unwrap();
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
             "pr_open",
             &json!({}),
             &open,
@@ -496,7 +498,7 @@ fn escalated_handoff(
             old_head.clone()
         };
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
             "candidate_validate",
             &json!({}),
             &validation,
@@ -602,7 +604,7 @@ fn failure_handoff_reconstructs_the_exact_repair_and_requires_fresh_gates() {
     .unwrap();
     let input = f.submit(binding);
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -610,7 +612,7 @@ fn failure_handoff_reconstructs_the_exact_repair_and_requires_fresh_gates() {
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input,
     )
@@ -674,7 +676,7 @@ pub(super) fn refused_without_writes(f: &Fixture, source: &str, binding: &Value,
     submit["source_repair"]["request_key"] = json!("refused-publication");
     for input in [inspect, submit] {
         let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             input,
         )
@@ -708,7 +710,7 @@ pub(super) fn refused_without_writes(f: &Fixture, source: &str, binding: &Value,
 fn failed_push_refusals_preserve_task_and_receipts() {
     let f = Fixture::with_policy("before-landing");
     let first = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.submit(f.inspect()),
     )
@@ -719,7 +721,7 @@ fn failed_push_refusals_preserve_task_and_receipts() {
     let mut inspect = f.request("inspect");
     inspect["id"] = json!(id);
     let binding = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         inspect,
     )
@@ -824,11 +826,17 @@ fn failed_push_refusals_preserve_task_and_receipts() {
                 ..Default::default()
             }
         };
-        task::update_task_with_identity(&f.runtime, &f.task, params, None, Some("codex".into()))
-            .unwrap();
+        task::update_task_with_identity(
+            f.runtime.run(),
+            &f.task,
+            params,
+            None,
+            Some("codex".into()),
+        )
+        .unwrap();
         refused_without_writes(&f, id, &binding, "task meaning/scope");
         task::update_task_with_identity(
-            &f.runtime,
+            f.runtime.run(),
             &f.task,
             orbit_core::app::task::TaskUpdateParams {
                 description: Some(task.description.clone()),
@@ -967,7 +975,7 @@ fn settle_and_publish_reviewer(
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, report.to_string()).unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.artifact.put",
         json!({"id":f.task,"model":"codex",
         "path":REVIEW_REPORT_ARTIFACT,"source_path":path}),
@@ -1034,7 +1042,7 @@ fn validated_reviewer_handoffs_keep_identity_and_require_fresh_gates() {
             assert_eq!(f.head, reviewed);
         }
         let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             f.submit(binding),
         )
@@ -1297,7 +1305,7 @@ fn escalated_completion_receipt_requires_explicit_rework_authority() {
     let history =
         serde_json::to_value(task::get_task_history(f.runtime.stored(), &f.task).unwrap()).unwrap();
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.submit(f.inspect()),
     )
@@ -1523,7 +1531,7 @@ fn uncertified_rebase_tips_and_drifted_publications_still_refuse() {
         )
         .unwrap();
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
             "candidate_resume",
             &json!({}),
             &resume_input(&run, &setup, &f.task),
@@ -1644,7 +1652,7 @@ fn uncertified_rebase_tips_and_drifted_publications_still_refuse() {
         ],
     );
     let refused = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
         "candidate_resume",
         &json!({}),
         &resume_input(&run, &setup, &f.task),

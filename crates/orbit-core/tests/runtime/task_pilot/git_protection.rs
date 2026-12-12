@@ -73,8 +73,8 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
         .unwrap();
 
     let run_worker = |run_id: &str| {
-        let _ = orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, run_id);
-        orbit_core::app::run::show_job_run(&workspace.runtime, run_id).unwrap()
+        let _ = orbit_core::app::run::execute_pipeline_run_worker(workspace.runtime.run(), run_id);
+        orbit_core::app::run::show_job_run(workspace.runtime.run(), run_id).unwrap()
     };
     let run_explicit_pilot = || {
         let input =
@@ -100,7 +100,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
     mixed_crews::install_routine(&workspace);
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     let (run_id, _) = mixed_crews::claimed_preparation_run(&workspace, &[&task]);
     let object_id = workspace.object("HEAD:README.md");
     let git_dir = workspace.repo.join(".git");
@@ -136,7 +136,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
         &child.stdout,
         &child.stderr,
     );
-    let held = orbit_core::app::run::show_job_run(&workspace.runtime, &run_id).unwrap();
+    let held = orbit_core::app::run::show_job_run(workspace.runtime.run(), &run_id).unwrap();
     assert_eq!(held.state, JobRunState::Held, "{:?}", held.steps);
     let diagnostic = held.steps.last().expect("held pilot diagnostic");
     assert_eq!(
@@ -177,7 +177,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
     // Even after the original retry deadline, the scheduler waits on the
     // held run without consuming an attempt or retiring the task as failed.
     let later = now + Duration::hours(2);
-    evaluate_routine(&workspace.runtime, &routine, false, later).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, later).unwrap();
     let members = workspace.routine_state().members.unwrap();
     assert!(members.failed.is_empty());
     let active = members.active.unwrap();
@@ -186,7 +186,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
 
     // The drain's result reader consumes the same durable child outcome.
     let drain_task = task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "another proposal ready for a pilot".into(),
             description: "Prepare the README change.".into(),
@@ -231,7 +231,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
     let masking = git_dir.join("fixture-masking-symlink");
     symlink(&object, &masking).unwrap();
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         later + Duration::seconds(30),
@@ -252,7 +252,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
 
     fs::remove_file(&outside).unwrap();
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         later + Duration::minutes(1),
@@ -307,7 +307,7 @@ fn held_pilot_fixture_worker() {
     let workspace = std::env::var_os("ORBIT_TEST_GIT_HOLD_WORKSPACE").unwrap();
     let run_id = std::env::var("ORBIT_TEST_GIT_HOLD_RUN").unwrap();
     let runtime = runtime_at(Path::new(&global), Path::new(&workspace));
-    let _ = orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run_id);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), &run_id);
 }
 
 fn pilot_events(workspace: &Workspace, run: &JobRun) -> Vec<V2AuditEventKind> {

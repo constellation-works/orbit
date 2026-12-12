@@ -13,7 +13,7 @@ const PLACEHOLDER: &str = "To be authored by executing agent at start time.";
 
 fn set_plan(f: &Fixture, plan: &str) {
     task::update_task_with_identity(
-        &f.runtime,
+        f.runtime.run(),
         &f.task,
         TaskUpdateParams {
             plan: Some(plan.into()),
@@ -28,7 +28,7 @@ fn set_plan(f: &Fixture, plan: &str) {
 fn snapshot(f: &Fixture) -> Value {
     json!({"task":task::get_task(f.runtime.stored(), &f.task).unwrap(),
         "history":task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
-        "runs":orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline").unwrap(),
+        "runs":orbit_core::app::run::job_history(f.runtime.run(), "task_pr_pipeline").unwrap(),
         "source":
             orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap(),
         "refs":git(&f.repo, &["ls-remote", "origin"])})
@@ -38,7 +38,7 @@ fn invalid_plans_refuse_before_any_admission_effect() {
     for status in [TaskStatus::Blocked, TaskStatus::Review] {
         for plan in ["", PLACEHOLDER] {
             let (f, _, _) = super::inline_publication::supported_incident();
-            orbit_core::test_support::EngineHost::new(&f.runtime)
+            orbit_core::test_support::EngineHost::new(f.runtime.run())
                 .apply_task_automation_update(
                     &f.task,
                     TaskAutomationUpdate {
@@ -51,7 +51,7 @@ fn invalid_plans_refuse_before_any_admission_effect() {
             let request = super::inline_publication::rework(&f);
             let before = snapshot(&f);
             let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-                &f.runtime,
+                f.runtime.run(),
                 "orbit.workflow.run.resume",
                 request,
             )
@@ -75,7 +75,7 @@ fn unset_crew_source_refuses_before_any_admission_effect() {
     let request = super::inline_publication::rework(&f);
     let before = snapshot(&f);
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request.clone(),
     )
@@ -98,7 +98,7 @@ fn unset_crew_source_refuses_before_any_admission_effect() {
     f.runtime
         .apply_child_env_defaults(&[(CREW_SOURCE.into(), "fixture-secret-never-print".into())]);
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request,
     )
@@ -137,7 +137,7 @@ fn mixed_crew_pool_refuses_before_any_admission_effect() {
     let request = super::inline_publication::rework(&f);
     let before = snapshot(&f);
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request,
     )

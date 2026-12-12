@@ -60,7 +60,7 @@ fn extend(
 
 /// The drain's own window answer for the stamp its loop echoes.
 fn window(pair: &Pair, drain: &str, echoed: DateTime<Utc>) -> Value {
-    orbit_core::test_support::EngineHost::new(&pair.follower)
+    orbit_core::test_support::EngineHost::new(pair.follower.run())
         .run_deterministic(
             "drain_window",
             &json!({}),
@@ -162,7 +162,7 @@ fn a_closed_pull_window_ends_the_drain_and_refuses_a_later_extension() {
     let open = Utc::now() + Duration::minutes(10);
     let stopped = timed_drain(&pair, open);
     orbit_core::app::run::stop_workspace_auto_admissions(
-        &pair.follower,
+        pair.follower.run(),
         orbit_core::app::run::DrainAdmissionsStopRequest {
             actor: "operator",
             source: "run_auto_stop",

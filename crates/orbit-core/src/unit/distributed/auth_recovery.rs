@@ -13,9 +13,9 @@ use orbit_store::contract::{ClaimMutation, JobRunQuery, LocalPullAdmission};
 use orbit_types::workflow::{Provider, PullAuthExclusion, PullAuthRecovery};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 const INITIAL_DELAY: Duration = Duration::minutes(10);
 
@@ -23,16 +23,19 @@ const MAX_DELAY: Duration = Duration::minutes(30);
 
 /// Active authentication incidents across this workspace's live pull drains.
 /// Read-only: doctor never launches a provider or alters a backoff.
-pub fn active_pull_auth_exclusions(
-    rt: &OrbitRuntime,
-) -> Result<Vec<PullAuthExclusion>, OrbitError> {
+pub fn active_pull_auth_exclusions(rt: &Run) -> Result<Vec<PullAuthExclusion>, OrbitError> {
     let mut exclusions = Vec::new();
-    for run in rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        job_id: Some(crate::app::run::PULL_DRAIN_JOB.into()),
-        active_only: true,
-        include_steps: false,
-        ..Default::default()
-    })? {
+    for run in rt
+        .stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            job_id: Some(crate::app::run::PULL_DRAIN_JOB.into()),
+            active_only: true,
+            include_steps: false,
+            ..Default::default()
+        })?
+    {
         if let Some(window) = super::settlement::pull_drain_crew_window(rt, &run.run_id)? {
             exclusions.extend(window.auth_exclusions);
         }
@@ -52,7 +55,7 @@ pub fn active_pull_auth_exclusions(
 /// Project an incident without writing it. The leaf's finish time anchors
 /// the first delay, even when the drain or diagnostic reads it much later.
 pub(crate) fn pull_auth_incident(
-    rt: &OrbitRuntime,
+    rt: &Run,
     record: &LocalPullAdmission,
     stored: &BTreeMap<String, PullAuthRecovery>,
 ) -> Result<Option<PullAuthRecovery>, OrbitError> {
@@ -72,7 +75,7 @@ pub(crate) fn pull_auth_incident(
     let Some(crew) = unavailable
         .crew
         .as_deref()
-        .and_then(|name| orbit_types::identity::find_crew(name, rt.settings().crews()))
+        .and_then(|name| orbit_types::identity::find_crew(name, rt.base().settings().crews()))
     else {
         return Ok(None);
     };
@@ -80,12 +83,13 @@ pub(crate) fn pull_auth_incident(
         .map(|provider| provider.as_str().to_string())
         .unwrap_or_else(|_| crew.assignment.provider.clone());
     let probe = rt
+        .stored()
         .get_executor_def(&provider)?
         .and_then(|def| def.auth_probe);
     let leaf = record
         .leaf_run_id
         .as_deref()
-        .map(|id| rt.stores().jobs().get_job_run(id))
+        .map(|id| rt.stored().stores().jobs().get_job_run(id))
         .transpose()?
         .flatten();
     let at = leaf
@@ -126,15 +130,17 @@ pub(crate) fn pull_auth_incident(
 /// Probe due auth exclusions once per provider account. Reserving the
 /// backoff before spawn makes a crash/retry wait too; capacity and
 /// refusal never enter here.
-pub(crate) fn recover_pull_auth_exclusions(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<(), OrbitError> {
+pub(crate) fn recover_pull_auth_exclusions(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
     let stored = crate::app::run::read_run_state(rt.stored(), run_id)?
         .map(|state| state.pull_drain.pull_auth_recovery)
         .unwrap_or_default();
     let mut incidents = BTreeMap::new();
-    for record in rt.stores().jobs().local_pull_claims_admitted_by(run_id)? {
+    for record in rt
+        .stored()
+        .stores()
+        .jobs()
+        .local_pull_claims_admitted_by(run_id)?
+    {
         if let Some(incident) = pull_auth_incident(rt, &record, &stored)? {
             incidents.insert(record.request.request_id, incident);
         }
@@ -142,7 +148,8 @@ pub(crate) fn recover_pull_auth_exclusions(
     if incidents.is_empty() {
         return Ok(());
     }
-    rt.stores()
+    rt.stored()
+        .stores()
         .jobs()
         .update_run_state(run_id, &mut |_, state| {
             for (id, incident) in &incidents {
@@ -171,6 +178,7 @@ pub(crate) fn recover_pull_auth_exclusions(
     for (provider, account) in due {
         // An operator may remove the declaration; retain the exclusion.
         let Some(probe) = rt
+            .stored()
             .get_executor_def(&provider)?
             .and_then(|def| def.auth_probe)
         else {
@@ -186,7 +194,8 @@ pub(crate) fn recover_pull_auth_exclusions(
             .map(|(id, _)| id.clone())
             .collect();
         let mut reserved = false;
-        rt.stores()
+        rt.stored()
+            .stores()
             .jobs()
             .update_run_state(run_id, &mut |_, state| {
                 if state.pull_drain.drain_cancel.is_some()
@@ -235,11 +244,12 @@ pub(crate) fn recover_pull_auth_exclusions(
             &crew_env,
             &probe,
             run_id,
-            &rt.paths().repo_root,
+            &rt.base().paths().repo_root,
         );
         let passed = outcome.as_ref().is_ok_and(|outcome| outcome.passed);
         let finished = Utc::now();
-        rt.stores()
+        rt.stored()
+            .stores()
             .jobs()
             .update_run_state(run_id, &mut |_, state| {
                 for id in &ids {

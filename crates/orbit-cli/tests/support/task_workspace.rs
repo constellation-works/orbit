@@ -365,7 +365,7 @@ fn seed_if_requested() -> bool {
         .map(|task| {
             let history = task.history;
             let created = orbit_core::app::task::add_task(
-                &runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: task.title,
                     description: task.description,
@@ -379,7 +379,7 @@ fn seed_if_requested() -> bool {
             .expect("seed task through runtime");
             if !history.is_empty() {
                 RunLifecycle::apply_task_automation_update(
-                    &orbit_core::test_support::EngineHost::new(&runtime),
+                    &orbit_core::test_support::EngineHost::new(runtime.run()),
                     &created.id,
                     TaskAutomationUpdate {
                         append_history: history,

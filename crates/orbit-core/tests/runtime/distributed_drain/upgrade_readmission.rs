@@ -151,7 +151,7 @@ fn upgrade_releases_spend_the_owners_readmission_episode() {
     );
 
     task::requeue_task_as_operator(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &task,
         "upgrade settled",
         task::OperatorRequeueDisposition::Resume,

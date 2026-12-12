@@ -20,7 +20,6 @@ use super::{
     DEFAULT_FULFILMENT_MIN_FREE_MIB, EVIDENCE_FULFILMENT_AUDIT, EvidenceRun, FulfilmentRefusal,
     HOLD_KEY_FIELD,
 };
-use crate::OrbitRuntime;
 use crate::app::review::evidence::{
     canonical_requirements, evidence_artifact_path, route_evidence_findings,
 };
@@ -29,6 +28,7 @@ use crate::app::task::EngineHostPort;
 use crate::app::task::recovery_checkout_path;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskUpdateParams};
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// Bytes of the findings summary a task comment carries; the artifact has
 /// every summarized result.
@@ -47,11 +47,7 @@ enum AdmittedCommand {
 /// The fulfilment step: re-check the hold, admit every command, gate on
 /// host and disk, run each named command at the held commit, and attach
 /// the logs — plus the results, when every run passed. Always audited.
-pub(crate) fn fulfil_evidence(
-    rt: &OrbitRuntime,
-    input: &Value,
-    run_id: &str,
-) -> Result<Value, OrbitError> {
+pub(crate) fn fulfil_evidence(rt: &Run, input: &Value, run_id: &str) -> Result<Value, OrbitError> {
     let task_id = input
         .get("task_id")
         .and_then(Value::as_str)
@@ -68,7 +64,7 @@ pub(crate) fn fulfil_evidence(
         None => Err((FulfilmentRefusal::HoldNotCurrent, String::new())),
         Some(hold) => fulfil_hold(rt, &task, hold, run_id, min_free_mib),
     };
-    let free_mib = free_mib(&rt.paths().state_dir).ok();
+    let free_mib = free_mib(&rt.base().paths().state_dir).ok();
     let (refusal, detail, runs) = match outcome {
         Ok(runs) => (
             runs.iter().find_map(|run| run.refusal),
@@ -130,7 +126,7 @@ pub(crate) fn fulfil_evidence(
 /// outside its allowlist refuses the whole hold before any host gate, so
 /// nothing runs and only the refused commands' logs are attached.
 fn fulfil_hold(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     hold: &ReviewEvidenceHold,
     run_id: &str,
@@ -147,7 +143,7 @@ fn fulfil_hold(
     if let Some((refusal, reason)) = super::tick::fulfilment_owner_refusal(rt.base()) {
         return Err((refusal, reason));
     }
-    let owner_required = rt.workflow_required_validation_commands();
+    let owner_required = rt.base().workflow_required_validation_commands();
     let admitted = hold
         .requirements
         .iter()
@@ -171,7 +167,7 @@ fn fulfil_hold(
     if let Some((refusal, reason)) = super::tick::fulfilment_host_refusal(rt.base()) {
         return Err((refusal, reason));
     }
-    let free = free_mib(&rt.paths().state_dir)
+    let free = free_mib(&rt.base().paths().state_dir)
         .map_err(|error| (FulfilmentRefusal::DiskInsufficient, error.to_string()))?;
     if free < min_free_mib {
         return Err((
@@ -179,10 +175,11 @@ fn fulfil_hold(
             format!("{free} MiB free under the state directory; the run needs {min_free_mib}"),
         ));
     }
-    let repo_root = &rt.paths().repo_root;
+    let repo_root = &rt.base().paths().repo_root;
     let commit = &hold.candidate.commit;
-    let reachable = orbit_engine::review_gate::fetch_landed_commit(rt.env(), repo_root, commit)
-        .and_then(|()| orbit_engine::review_gate::revision(rt.env(), repo_root, commit));
+    let reachable =
+        orbit_engine::review_gate::fetch_landed_commit(rt.base().env(), repo_root, commit)
+            .and_then(|()| orbit_engine::review_gate::revision(rt.base().env(), repo_root, commit));
     match reachable {
         Ok(revision) if revision == hold.candidate => {}
         Ok(revision) => {
@@ -256,7 +253,7 @@ pub(super) fn remove_evidence_checkout(rt: &Base, checkout_id: &str) -> Result<(
 /// Run one admitted host sandbox test at the held commit, outside any
 /// sandbox, and judge it with the contract a claimed leaf uses.
 fn run_host_test(
-    rt: &OrbitRuntime,
+    rt: &Run,
     hold: &ReviewEvidenceHold,
     run_id: &str,
     requirement: &ReviewEvidenceRequirement,
@@ -264,7 +261,7 @@ fn run_host_test(
 ) -> EvidenceRun {
     let ran = run_host_sandbox_test(
         &rt.engine_host(),
-        &rt.paths().repo_root,
+        &rt.base().paths().repo_root,
         &hold.candidate,
         command,
         run_id,
@@ -307,7 +304,7 @@ fn run_host_test(
 /// [`REVIEW_EVIDENCE_FINDINGS_ARTIFACT`] and queues the task to repair
 /// its kept candidate from them instead of leaving the hold in place.
 fn attach_fulfilment(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     hold: &ReviewEvidenceHold,
     run_id: &str,
@@ -497,7 +494,7 @@ fn bounded_comment(summary: &str) -> String {
 /// [`REVIEW_EVIDENCE_FULFILMENT_JOB`]. A refusal is a successful step whose
 /// output names the reason; only an Orbit failure fails the step.
 pub(crate) fn fulfil_review_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     run_id: Option<&str>,

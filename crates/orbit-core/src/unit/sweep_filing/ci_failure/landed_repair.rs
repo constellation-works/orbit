@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use super::cluster::FailureCluster;
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use super::identity::CiTaskIdentities;
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::runtime::Run;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 use crate::unit::sweep_filing::{digest, display, full_revision, landed_task_commit};
@@ -30,18 +30,18 @@ const LOOKBACK_DAYS: i64 = 30;
 const MAX_DELIVERY_READS: usize = 16;
 
 pub(super) struct LandedRepairs<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     source: Source<'a>,
     remaining: usize,
 }
 
 impl<'a> LandedRepairs<'a> {
-    pub(super) fn new(runtime: &'a OrbitRuntime) -> Self {
+    pub(super) fn new(runtime: &'a Run) -> Self {
         Self {
             runtime,
             source: Source::new(
-                &runtime.paths().repo_root,
-                runtime.execution_env_policy().process_env(),
+                &runtime.base().paths().repo_root,
+                runtime.base().execution_env_policy().process_env(),
             ),
             remaining: MAX_DELIVERY_READS,
         }
@@ -61,6 +61,7 @@ impl<'a> LandedRepairs<'a> {
         let tasks = lookup.list_task_metadata()?;
         let now = self
             .runtime
+            .base()
             .ci_failure_time()
             .unwrap_or_else(chrono::Utc::now);
         let cutoff = now - chrono::Duration::days(LOOKBACK_DAYS);

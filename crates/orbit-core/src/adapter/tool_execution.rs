@@ -7,10 +7,11 @@ use orbit_types::record::OrbitEvent;
 use serde_json::Value;
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::app::resident;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Base;
+use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::tool_exec::{
     CapabilityEnforcement, check_activity_tool_policy, corrupted_drain_identity,
@@ -21,7 +22,7 @@ use crate::runtime::{check_worker_host_input, is_coordination_tool};
 /// Application use cases reach tool execution through this port [ORB-22004].
 /// Each method delegates to the inherent entry point of the same behaviour, so
 /// audit rows and capability checks are unchanged.
-impl ToolInvocationPort for OrbitRuntime {
+impl ToolInvocationPort for Run {
     fn run_tool_command_with_session(
         &self,
         name: &str,
@@ -66,7 +67,7 @@ impl ToolInvocationPort for OrbitRuntime {
         session_context: orbit_types::tool::ToolSessionContext,
     ) -> Result<crate::app::tool_call::ToolAdmission, OrbitError> {
         crate::adapter::command::run_tool_dry_run_with_session_context(
-            self,
+            self.host(),
             name,
             input,
             session_context,
@@ -85,14 +86,14 @@ impl ToolInvocationPort for OrbitRuntime {
         tool_context: &ToolContext,
         enforcement: CapabilityEnforcement,
     ) -> Result<(), OrbitError> {
-        authorize_registered_tool(self, name, input, tool_context, enforcement)
+        authorize_registered_tool(self.host(), name, input, tool_context, enforcement)
     }
 }
 
 /// In-process owner transport. The accepting runtime still applies the
 /// worker session's transaction fence; only execution-host routing is removed.
 pub fn execute_owner_coordination(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     input: Value,
     mut session: orbit_types::tool::ToolSessionContext,
@@ -101,13 +102,13 @@ pub fn execute_owner_coordination(
         .worker_invocation
         .as_ref()
         .ok_or_else(|| OrbitError::PolicyDenied("worker context required".into()))?;
-    if rt.automation_machine_identity() != Some(binding.owner_machine_id.as_str()) {
+    if rt.stored().automation_machine_identity() != Some(binding.owner_machine_id.as_str()) {
         return Err(OrbitError::PolicyDenied(
             "owner process identity mismatch".into(),
         ));
     }
-    let owner = crate::runtime::without_worker_routing(rt);
-    session.process_machine_id = rt.automation_machine_identity().map(str::to_owned);
+    let owner = rt.without_worker_routing();
+    session.process_machine_id = rt.stored().automation_machine_identity().map(str::to_owned);
     session
         .effective_capabilities
         .remove(&orbit_types::tool::McpCapability::Operator);
@@ -127,7 +128,7 @@ pub fn execute_owner_coordination(
 }
 
 pub(crate) fn execute_worker_projection(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     input: &Value,
     session: &orbit_types::tool::ToolSessionContext,
@@ -144,14 +145,14 @@ pub(crate) fn execute_worker_projection(
     )
 }
 
-pub fn run_tool(rt: &OrbitRuntime, name: &str, input: Value) -> Result<Value, OrbitError> {
+pub fn run_tool(rt: &Run, name: &str, input: Value) -> Result<Value, OrbitError> {
     run_tool_with_context(rt, name, input, ToolContext::default())
 }
 
 /// Run a registered tool for a human-operated in-process adapter.
 /// The trusted label lives in `ToolContext`, never in agent-controlled
 /// input, so the ordinary public tool path remains family-validated.
-pub fn run_tool_as_human(rt: &OrbitRuntime, name: &str, input: Value) -> Result<Value, OrbitError> {
+pub fn run_tool_as_human(rt: &Run, name: &str, input: Value) -> Result<Value, OrbitError> {
     run_tool_with_context(
         rt,
         name,
@@ -164,7 +165,7 @@ pub fn run_tool_as_human(rt: &OrbitRuntime, name: &str, input: Value) -> Result<
 }
 
 pub(crate) fn run_tool_with_context(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     input: Value,
     tool_context: ToolContext,
@@ -179,14 +180,15 @@ pub(crate) fn run_tool_with_context(
 }
 
 pub(crate) fn run_tool_with_context_and_capability(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     input: Value,
     mut tool_context: ToolContext,
     capability_enforcement: CapabilityEnforcement,
 ) -> Result<Value, OrbitError> {
-    rt.bind_worker_session(&mut tool_context.session_context)?;
-    if !rt.tool_registry().has(name) {
+    rt.stored()
+        .bind_worker_session(&mut tool_context.session_context)?;
+    if !rt.host().tool_registry().has(name) {
         crate::adapter::command::ensure_tool_agent_facing_with_context(
             rt.host(),
             name,
@@ -208,7 +210,7 @@ pub(crate) fn run_tool_with_context_and_capability(
 /// Admission shared by dispatch and dry-run, including input-dependent
 /// capability floors. This never invokes a tool implementation.
 pub(crate) fn authorize_registered_tool(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
     input: &Value,
     tool_context: &ToolContext,
@@ -233,7 +235,7 @@ pub(crate) fn authorize_registered_tool(
 /// through the owner coordinator and dispatches local registry
 /// executions.
 fn execute_registered_tool(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     input: Value,
     tool_context: ToolContext,
@@ -254,7 +256,7 @@ fn execute_registered_tool(
 }
 
 fn execute_registered_tool_checked(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     input: Value,
     mut tool_context: ToolContext,
@@ -262,7 +264,7 @@ fn execute_registered_tool_checked(
 ) -> Result<Value, OrbitError> {
     // Every check below keys on the operation a family call reaches.
     let (operation, input) = if orbit_types::tool::tool_family(name).is_some() {
-        rt.tool_registry().resolve_tool_call(name, input)?
+        rt.host().tool_registry().resolve_tool_call(name, input)?
     } else {
         (name.to_string(), input)
     };
@@ -278,10 +280,16 @@ fn execute_registered_tool_checked(
 
     populate_filesystem_policy_context(rt.base(), &mut tool_context)?;
 
-    authorize_registered_tool(rt, name, &input, &tool_context, capability_enforcement)?;
+    authorize_registered_tool(
+        rt.host(),
+        name,
+        &input,
+        &tool_context,
+        capability_enforcement,
+    )?;
     check_activity_tool_policy(name, &tool_context).map_err(|error| match error {
         OrbitError::PolicyDenied(reason) => {
-            rt.record_activity_tool_policy_denial(
+            rt.stored().record_activity_tool_policy_denial(
                 name,
                 &reason,
                 &tool_context.session_context,
@@ -302,10 +310,10 @@ fn execute_registered_tool_checked(
             .as_ref()
             .and_then(|host| host.task_scope().run_id)
     {
-        crate::app::run::ensure_run_not_terminal(rt.stores().jobs(), &run_id)?;
+        crate::app::run::ensure_run_not_terminal(rt.stored().stores().jobs(), &run_id)?;
     }
 
-    if let Some(owner) = rt.run().claim_owner()
+    if let Some(owner) = rt.claim_owner()
         && is_coordination_tool(name)
     {
         let input = if name == "orbit.task.artifact.put" {
@@ -331,11 +339,12 @@ fn execute_registered_tool_checked(
         return Ok(output);
     }
 
-    if rt.tool_registry().plugin_binding(name).is_some() {
+    if rt.host().tool_registry().plugin_binding(name).is_some() {
         // Callback sessions inherit the workspace this host resolved.
-        tool_context.session_context.workspace_id = rt.workspace_id().ok();
+        tool_context.session_context.workspace_id = rt.base().workspace_id().ok();
         if tool_context.trusted_actor_label.is_none() {
             tool_context.trusted_actor_label = rt
+                .base()
                 .actor()
                 .resolve_write_label(
                     tool_context.agent_name.as_deref(),
@@ -345,13 +354,14 @@ fn execute_registered_tool_checked(
         }
     }
     let output = match rt
+        .host()
         .tool_registry()
         .execute(name, &tool_context, input)
         .map_err(redact_all_error)
     {
         Ok(output) => output,
         Err(error) if error.is_policy_denial() => {
-            rt.with_mutation(|| {
+            rt.base().with_mutation(|| {
                 Ok((
                     (),
                     OrbitEvent::PolicyDenied {
@@ -365,7 +375,7 @@ fn execute_registered_tool_checked(
     };
     let output = redact_sensitive_env_json(output);
 
-    rt.with_mutation(|| {
+    rt.base().with_mutation(|| {
         Ok((
             (),
             OrbitEvent::ToolExecuted {

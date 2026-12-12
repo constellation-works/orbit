@@ -4,11 +4,11 @@ use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use super::{Command, Operation, RunRead};
-use crate::OrbitRuntime;
 use crate::app::run::{
     JobRunListParams, JobRunListStates, JobRunOrder, fold_run_incidents, job_run_task_ids,
     run_error_step,
 };
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The failure outcomes the dashboard's `failed` filter and failure tile mean.
@@ -243,7 +243,7 @@ type FailureFacts = (Vec<String>, Option<String>, Option<String>, Option<String>
 /// An upgrade's designed pause is left out and only counted. The cause is the root-cause run's own error, first line only, with no
 /// character cap. `--limit` still bounds the runs scanned.
 fn failure_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     read: RunRead,
     runs: &[JobRun],
     states: &[Option<&PipelineState>],
@@ -318,7 +318,7 @@ fn is_reported_failure(state: JobRunState) -> bool {
 /// Missing runs contribute nothing; the caller fills step and tasks from the
 /// recorded cause.
 fn root_facts(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     read: RunRead,
     runs: &[JobRun],
     listed: &HashMap<&str, usize>,

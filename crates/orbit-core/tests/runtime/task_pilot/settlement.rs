@@ -65,7 +65,7 @@ fn a_state_pilot_whose_apply_requests_a_repair_settles_with_the_repair_apply() {
     let task = workspace.task("needs a repair");
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     let attempt = workspace.admitted(&task, 2);
     let run_id = start_run(&workspace, &attempt);
 
@@ -77,7 +77,7 @@ fn a_state_pilot_whose_apply_requests_a_repair_settles_with_the_repair_apply() {
     // apply record, so the running run settles nothing yet.
     workspace.record_steps(&run_id, &[("prepare", &prepared), ("pilots", &pilots)]);
     let running = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(3),
@@ -89,7 +89,7 @@ fn a_state_pilot_whose_apply_requests_a_repair_settles_with_the_repair_apply() {
     assert_eq!(first["repair_count"], 1, "{first}");
     workspace.record_steps(&run_id, &[("apply", &first)]);
     let repairing = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(4),
@@ -129,7 +129,7 @@ fn a_state_pilot_whose_apply_requests_a_repair_settles_with_the_repair_apply() {
     finish_run(&workspace, &run_id);
 
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(5),
@@ -172,7 +172,7 @@ fn a_step_inserted_before_apply_does_not_move_what_settles_a_member() {
     let task = workspace.task("applies after an inserted step");
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     let attempt = workspace.admitted(&task, 2);
     let run_id = start_run(&workspace, &attempt);
     let prepared = prepare_claim(&workspace, &attempt);
@@ -196,7 +196,7 @@ fn a_step_inserted_before_apply_does_not_move_what_settles_a_member() {
         "apply's shipped position holds another step's checkpoint"
     );
     let running = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(3),
@@ -207,7 +207,7 @@ fn a_step_inserted_before_apply_does_not_move_what_settles_a_member() {
     workspace.record_steps(&run_id, &[("apply", &applied)]);
     finish_run(&workspace, &run_id);
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(4),
@@ -228,7 +228,7 @@ fn a_one_task_apply_rejected_after_repair_is_held_not_failed() {
     let task = workspace.task("rejected after repair");
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     let attempt = workspace.admitted(&task, 2);
     let run_id = start_run(&workspace, &attempt);
 
@@ -279,7 +279,7 @@ fn a_one_task_apply_rejected_after_repair_is_held_not_failed() {
     );
     finish_run(&workspace, &run_id);
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(5),
@@ -308,7 +308,7 @@ fn a_one_task_apply_rejected_after_repair_is_held_not_failed() {
 fn other_apply_failures_still_fail_and_partial_apply_still_holds() {
     let workspace = Workspace::new();
     let guard = |input: Value| {
-        orbit_core::test_support::EngineHost::new(&workspace.runtime)
+        orbit_core::test_support::EngineHost::new(workspace.runtime.run())
             .run_deterministic(
                 "pipeline_success_guard",
                 &json!({}),
@@ -406,7 +406,7 @@ fn a_delivery_routine_settles_held_and_timed_out_jobs_without_retrying() {
         }))
         .unwrap();
         let now = Utc::now();
-        let baseline = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+        let baseline = evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
         assert_eq!(baseline.reason, "baselined", "{baseline:?}");
         let state = baseline.state.unwrap();
         workspace.commit_file("README.md", "landed change\n", "landed change");
@@ -501,14 +501,15 @@ fn a_delivery_routine_settles_held_and_timed_out_jobs_without_retrying() {
             .jobs
             .finalize_job_run(&run.run_id, terminal, now, Some(1))
             .unwrap();
-        let stopped = orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id).unwrap();
+        let stopped =
+            orbit_core::app::run::show_job_run(workspace.runtime.run(), &run.run_id).unwrap();
         assert_eq!(stopped.state, terminal);
         // The run was only marked running and finalized, never executed.
         assert!(stopped.steps.is_empty(), "{:?}", stopped.steps);
 
         for minutes in [1, 2] {
             let result = evaluate_routine(
-                &workspace.runtime,
+                workspace.runtime.run(),
                 &routine,
                 false,
                 now + Duration::minutes(minutes),

@@ -38,7 +38,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     let owner = OwnerLocal::requiring(KEPT_CHECK, IMPLEMENTER_CREW);
     let task = owner.pair.tasks[0].clone();
     task::update_task_as_human(
-        &owner.pair.wire.owner,
+        owner.pair.wire.owner.run(),
         &task,
         orbit_core::app::task::TaskUpdateParams {
             crew: Some(Some("implementer".into())),
@@ -150,7 +150,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     // leaf's worker has exited. It reports the candidate it resumes.
     drop(worker);
     let requeued = task::requeue_task_as_operator(
-        &owner.pair.wire.owner,
+        owner.pair.wire.owner.run(),
         &task,
         REQUEUE_REASON,
         task::OperatorRequeueDisposition::Resume,
@@ -204,7 +204,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         },
     )
     .expect("deploy the shipped jobs and activities");
-    let binding = orbit_core::runtime::worker_invocation(&owner.bound(&next))
+    let binding = orbit_core::runtime::worker_invocation((owner.bound(&next)).run())
         .cloned()
         .unwrap();
     let refusals = [
@@ -225,7 +225,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         ),
     ];
     for (case, worker) in refusals {
-        let refused = orbit_core::app::run::execute_pipeline_run_worker(&worker, &next)
+        let refused = orbit_core::app::run::execute_pipeline_run_worker(worker.run(), &next)
             .expect_err(&format!("{case} must be refused"));
         assert!(
             matches!(refused, OrbitError::PolicyDenied(_)),
@@ -246,7 +246,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     // The implementer is the one scripted step: it leaves the applied
     // candidate as it found it.
     implementer_succeeds(&owner.pair);
-    orbit_core::app::run::execute_pipeline_run_worker(&owner.bound(&next), &next)
+    orbit_core::app::run::execute_pipeline_run_worker((owner.bound(&next)).run(), &next)
         .expect("the claim's bound worker runs its leaf");
     assert_eq!(owner.pair.run_state(&next), JobRunState::Success);
     let state = orbit_core::app::run::read_run_state(owner.pair.follower.stored(), &next)

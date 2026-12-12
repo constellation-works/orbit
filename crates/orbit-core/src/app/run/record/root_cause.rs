@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 use super::projection::{job_run_task_ids, run_error_step};
-use crate::OrbitRuntime;
 use crate::app::run::JobPullSettlementPort;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run::{AuditStepOutcome, RunAuditStep};
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
@@ -299,7 +299,7 @@ pub(crate) fn record_run_root_cause(rt: &Stored, run_id: &str, cause: &RunRootCa
 /// failure the profile survives is passed to `warn` as it happens, so a
 /// later failure does not hide it.
 pub(crate) fn run_failure_context(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     state: Option<&PipelineState>,
     profile: RunFailureContextProfile,
@@ -361,7 +361,7 @@ pub(crate) fn run_failure_cause(
 }
 
 fn read_failure_descendant(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     read: RunFailureRead,
 ) -> Result<JobRun, OrbitError> {
@@ -380,7 +380,7 @@ fn read_failure_descendant(
 /// Walk `run`'s child dispatches depth first; whether its subtree holds a
 /// cause. Depth 0 is the run being viewed.
 fn walk_run_failure(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     state: Option<&PipelineState>,
     depth: usize,

@@ -9,8 +9,8 @@ use orbit_types::workflow::FinalRecoveryAct;
 use super::FINAL_RECOVERY_UNRESUMABLE_PUBLICATION_EVENT;
 use super::plan::Plan;
 use super::request::FinalRecoveryRequest;
-use crate::OrbitRuntime;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskPublicationPort};
+use crate::runtime::Run;
 
 /// The escalation a requeue of `task` (by `step`) takes instead when the
 /// failed run published a candidate whose source the next run's
@@ -19,7 +19,7 @@ use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskPublicationPort};
 /// failed identity predicate as a typed history entry and asks for a
 /// discard. `None` when nothing is published or the source passes.
 pub(super) fn unresumable_publication(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     request: &FinalRecoveryRequest,
     header: &str,

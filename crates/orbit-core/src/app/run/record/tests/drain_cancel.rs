@@ -118,7 +118,7 @@ fn graceful_cancel_initialization_preserves_worker_checkpoint_and_merges_control
 
         let cancel = || {
             crate::app::run::cancel_job_run_with_options_and_policy(
-                &runtime,
+                runtime.run(),
                 &run.run_id,
                 "operator",
                 "fixture",
@@ -197,7 +197,7 @@ fn graceful_cancel_initialization_refuses_concurrent_terminalization() {
             });
 
             let result = crate::app::run::cancel_job_run_with_options_and_policy(
-                &runtime,
+                runtime.run(),
                 &run.run_id,
                 "operator",
                 "fixture",
@@ -276,6 +276,7 @@ pub(super) fn in_progress_task(runtime: &OrbitRuntime, run: &JobRun) -> String {
         })
         .expect("create task");
     runtime
+        .run()
         .engine_host()
         .apply_task_automation_update(
             &task.id,
@@ -301,7 +302,7 @@ fn operator_leaf_cancel_requeues_with_reason_by_default_and_block_preserves_lega
     let run = insert_pending_run(&runtime, "task_pr_pipeline");
     let task_id = in_progress_task(&runtime, &run);
     let cancelled = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
-        &runtime,
+        runtime.run(),
         &run.run_id,
         CancellationRequest {
             actor: "operator",
@@ -342,7 +343,7 @@ fn operator_leaf_cancel_requeues_with_reason_by_default_and_block_preserves_lega
     let run = insert_pending_run(&runtime, "task_pr_pipeline");
     let task_id = in_progress_task(&runtime, &run);
     let cancelled = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
-        &runtime,
+        runtime.run(),
         &run.run_id,
         CancellationRequest {
             actor: "operator",
@@ -391,7 +392,7 @@ fn cancellation_policy_is_durable_before_the_owner_is_signalled() {
     let task_id = in_progress_task(&runtime, &run);
 
     let cancelled = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
-        &runtime,
+        runtime.run(),
         &run.run_id,
         CancellationRequest {
             actor: "operator",
@@ -403,7 +404,7 @@ fn cancellation_policy_is_durable_before_the_owner_is_signalled() {
         false,
         |_| {
             crate::app::run::finalize_job_run_with_reservation_cleanup(
-                &runtime,
+                runtime.run(),
                 &run.run_id,
                 JobRunState::Cancelled,
                 Utc::now(),
@@ -563,7 +564,7 @@ fn forced_pull_cancel_releases_admissions_persisted_during_stop_and_keeps_inheri
     );
 
     let cancel = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
-        &runtime,
+        runtime.run(),
         &selected.run_id,
         CancellationRequest {
             actor: "operator",
@@ -640,7 +641,7 @@ fn forced_pull_cancel_stops_a_late_launch_without_touching_another_live_drains_a
     );
     let mut late_leaf = None;
     let cancel = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
-        &runtime,
+        runtime.run(),
         &selected.run_id,
         CancellationRequest {
             actor: "operator",
@@ -735,7 +736,7 @@ fn forced_local_cancel_handles_children_persisted_during_stop_and_preserves_othe
     );
 
     let cancel = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
-        &runtime,
+        runtime.run(),
         &selected.run_id,
         CancellationRequest {
             actor: "operator",
@@ -831,7 +832,7 @@ fn forced_pull_cancel_applies_the_operators_block_choice_to_a_stopped_leaf_and_a
         let mut leaf = None;
         let mut task_id = None;
         let cancel = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
-            &runtime,
+            runtime.run(),
             &selected.run_id,
             CancellationRequest {
                 actor: "operator",
@@ -917,7 +918,7 @@ fn cancelled_parent_cascades_the_operators_block_choice_to_its_blocking_child() 
         crate::app::run::write_run_state(runtime.stored(), &parent.run_id, &state).unwrap();
 
         crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
-            &runtime,
+            runtime.run(),
             &parent.run_id,
             CancellationRequest {
                 actor: "operator",

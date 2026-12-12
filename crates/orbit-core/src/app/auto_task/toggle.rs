@@ -10,7 +10,7 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::AutoTaskDefinition;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// How a toggle is checked before it writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +89,7 @@ impl From<AutoTaskToggleError> for OrbitError {
 /// Disabling pauses an auto-task and preserves the definition;
 /// `auto_task_delete` removes it.
 pub fn auto_task_toggle_command(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     enabled: bool,
     profile: AutoTaskToggleProfile,
@@ -100,7 +100,8 @@ pub fn auto_task_toggle_command(
         AutoTaskToggleProfile::Observed { expected_enabled } => {
             // Refuse an unpermitted write before any comparison, and
             // compare against the checkout-local catalog the write edits.
-            rt.ensure_coordination_task_write_permitted()
+            rt.stored()
+                .ensure_coordination_task_write_permitted()
                 .map_err(AutoTaskToggleError::Write)?;
             let Some(current) = super::crud::find_validated_auto_task(rt.base(), name)
                 .map_err(AutoTaskToggleError::Read)?
@@ -126,7 +127,7 @@ pub fn auto_task_toggle_command(
 /// [`auto_task_toggle_command`] under
 /// [`AutoTaskToggleProfile::Unconditional`].
 pub fn auto_task_toggle(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     enabled: bool,
 ) -> Result<AutoTaskDefinition, OrbitError> {
@@ -137,12 +138,12 @@ pub fn auto_task_toggle(
 /// Set the enabled flag while holding the scheduler cursor lock, first
 /// comparing the raw flag with `expected` when one is given.
 fn write_auto_task_enabled(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     expected: Option<bool>,
     enabled: bool,
 ) -> Result<AutoTaskDefinition, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     super::crud::try_edit_auto_task(rt, name, |definition| {
         if expected.is_some_and(|expected| definition.enabled != expected) {
             return Err(stale_auto_task_state());

@@ -23,7 +23,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
     }
     let runtime = Arc::new(orbit_core::composition::in_memory().unwrap());
     let original = orbit_core::app::auto_task::auto_task_add(
-        &runtime,
+        runtime.run(),
         AutoTaskAddParams {
             name: "concurrent-template".into(),
             description: "Concurrent template edits".into(),
@@ -64,7 +64,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
                 started_tx.send(()).unwrap();
                 done_tx
                     .send(orbit_core::app::auto_task::auto_task_update(
-                        &editor,
+                        editor.run(),
                         "concurrent-template",
                         title_edit,
                     ))
@@ -80,7 +80,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
             );
             // Re-enter the held lock to commit while the title editor waits.
             let priority_edit = orbit_core::app::auto_task::auto_task_update(
-                &runtime,
+                runtime.run(),
                 "concurrent-template",
                 AutoTaskUpdateParams {
                     template: Some(AutoTaskTemplatePatch {
@@ -119,7 +119,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
 fn schedule_fixture(name: &str) -> OrbitRuntime {
     let runtime = orbit_core::composition::in_memory().unwrap();
     orbit_core::app::auto_task::auto_task_add(
-        &runtime,
+        runtime.run(),
         AutoTaskAddParams {
             name: name.into(),
             description: "Schedule edits".into(),
@@ -167,7 +167,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
 
     assert!(matches!(
         orbit_core::app::auto_task::auto_task_schedule_command(
-            &runtime,
+            runtime.run(),
             "missing",
             next.clone(),
             observed(&current)
@@ -176,7 +176,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
         AutoTaskScheduleOutcome::NotFound
     ));
     match orbit_core::app::auto_task::auto_task_schedule_command(
-        &runtime,
+        runtime.run(),
         "scheduled",
         next.clone(),
         observed(&next),
@@ -190,7 +190,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
     }
     assert!(matches!(
         orbit_core::app::auto_task::auto_task_schedule_command(
-            &runtime,
+            runtime.run(),
             "scheduled",
             current.clone(),
             observed(&current)
@@ -213,7 +213,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
     }))
     .unwrap();
     let refused = orbit_core::app::auto_task::auto_task_schedule_command(
-        &runtime,
+        runtime.run(),
         "scheduled",
         retired,
         observed(&current),
@@ -226,7 +226,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
 
     assert!(matches!(
         orbit_core::app::auto_task::auto_task_schedule_command(
-            &runtime,
+            runtime.run(),
             "scheduled",
             next.clone(),
             observed(&current),
@@ -240,7 +240,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
     // The ordinary profile writes and stamps even when nothing changes.
     assert!(matches!(
         orbit_core::app::auto_task::auto_task_schedule_command(
-            &runtime,
+            runtime.run(),
             "scheduled",
             next.clone(),
             AutoTaskScheduleProfile::Unconditional,
@@ -260,7 +260,7 @@ fn compound_update_writes_schedule_and_other_fields_in_one_edit() {
     }
     let runtime = schedule_fixture("compound");
     let edited = orbit_core::app::auto_task::auto_task_update(
-        &runtime,
+        runtime.run(),
         "compound",
         AutoTaskUpdateParams {
             description: Some("Edited together".into()),

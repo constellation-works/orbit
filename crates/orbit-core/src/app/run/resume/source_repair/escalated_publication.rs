@@ -32,6 +32,7 @@ use orbit_types::workflow::{DeliveryRefusal, FailureActivityCheckpoint, FailureH
 use super::*;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 impl crate::app::run::TaskPort<'_> {
     /// Whether `task`'s newest `task_pr_pipeline` run is a conclusively stopped
@@ -44,7 +45,7 @@ impl crate::app::run::TaskPort<'_> {
         task: &Task,
     ) -> Result<bool, OrbitError> {
         let rt = self.0;
-        if !rt.task_run_is_local(task) {
+        if !rt.stored().task_run_is_local(task) {
             return Ok(false);
         }
         let Some(bound_id) = task.job_run_id.as_deref() else {
@@ -87,7 +88,7 @@ impl crate::app::run::TaskPort<'_> {
         run_id: &str,
     ) -> Result<Option<String>, OrbitError> {
         let rt = self.0;
-        if !rt.task_run_is_local(task) {
+        if !rt.stored().task_run_is_local(task) {
             return Ok(None);
         }
         let Some(bound_id) = task.job_run_id.as_deref() else {
@@ -168,7 +169,7 @@ impl crate::app::run::TaskPort<'_> {
 /// Check local escalated/pipeline publication requeue preconditions without
 /// contacting remotes or the forge.
 pub(crate) fn escalated_publication_local_gate(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
 ) -> Result<(String, JobRun), OrbitError> {
     let (source_id, source, _) = escalated_publication_local_gate_with(rt, task, None, false)?;
@@ -176,7 +177,7 @@ pub(crate) fn escalated_publication_local_gate(
 }
 
 pub(crate) fn escalated_publication_local_gate_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: Option<&[TaskHistoryEntry]>,
     observational: bool,
@@ -287,7 +288,7 @@ pub(crate) fn escalated_publication_local_gate_with(
 /// the binding it resumes. Called before the task write lock, since it asks
 /// the remote and the forge; nothing is written here.
 pub(crate) fn escalated_publication_requeue_record_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: Option<&[TaskHistoryEntry]>,
     observational: bool,

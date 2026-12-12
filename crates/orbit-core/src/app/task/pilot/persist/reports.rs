@@ -9,12 +9,12 @@ use std::collections::BTreeMap;
 use super::apply_task::{CONTEXT_CREATION_CHANGED, CONTEXT_CREATION_CHANGED_DETAIL};
 use super::drift::task_snapshot_drift;
 use super::history::{material_change_detail, status_only_fingerprint};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SUPERSEDED_BY_SOURCE;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::legacy_decision;
 use crate::app::task::pilot::apply::admission::PreparedTaskSnapshot;
+use crate::runtime::Run;
 
 pub(in crate::app::task::pilot) fn stale_task(task_id: &str, reason: &str, detail: &str) -> Value {
     json!({
@@ -29,7 +29,7 @@ pub(in crate::app::task::pilot) fn stale_task(task_id: &str, reason: &str, detai
 /// the pilot fail. Durable task edits still refuse the stale write, but settle
 /// it as superseded, as do admission, execution claims and terminal decisions.
 pub(in crate::app::task::pilot) fn superseded_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     snapshot: &PreparedTaskSnapshot,
     policy: &PreparationPolicy,
@@ -53,7 +53,7 @@ pub(in crate::app::task::pilot) fn superseded_task(
 /// read and two history reads per locked application without changing the
 /// decision.
 pub(in crate::app::task::pilot) fn superseded_with_current(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     current: &Task,
     history: &[TaskHistoryEntry],
     snapshot: &PreparedTaskSnapshot,

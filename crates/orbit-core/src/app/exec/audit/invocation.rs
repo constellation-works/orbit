@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use crate::app::exec::Operation;
 use crate::app::exec::operation::AuditRole;
+use crate::runtime::Run;
 use crate::{Core, Error};
 
 thread_local! {
@@ -41,7 +42,7 @@ impl StreamAudit {
 /// or a panic still leaves it. Until [`Self::finished`] is called the row says
 /// the command failed with exit code -1.
 pub(in crate::app) struct AuditGuard {
-    runtime: crate::OrbitRuntime,
+    runtime: Run,
     operation: Operation,
     execution_id: String,
     start: Instant,
@@ -65,7 +66,7 @@ impl AuditGuard {
 
     fn row(&self) -> AuditEventInsertParams {
         let runtime = &self.runtime;
-        let env = runtime.env();
+        let env = runtime.base().env();
         let env_text = |value: Option<&OsStr>| {
             value
                 .and_then(OsStr::to_str)
@@ -92,7 +93,7 @@ impl AuditGuard {
                     agent.as_deref(),
                     model.as_deref(),
                 ),
-                None => runtime.actor().audit_role().to_string(),
+                None => runtime.base().actor().audit_role().to_string(),
             },
             status: self.status,
             exit_code: self.exit_code,
@@ -107,6 +108,7 @@ impl AuditGuard {
                 .and_then(OsStr::to_str)
                 .map(ToOwned::to_owned),
             workspace_id: runtime
+                .base()
                 .workspace_runtime_binding()
                 .map(|binding| binding.task_partition_id.clone()),
             task_id: env_text(env.orbit_task_id()),

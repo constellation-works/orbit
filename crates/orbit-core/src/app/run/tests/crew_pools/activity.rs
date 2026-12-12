@@ -72,7 +72,7 @@ fn persisted_run(runtime: &OrbitRuntime) -> String {
 }
 
 fn draw(runtime: &OrbitRuntime, input: &Value, ticket: u64) -> Result<String, OrbitError> {
-    crew_pool::final_recovery_crew(runtime, input, &mut || Ok(ticket)).map(|crew| crew.name)
+    crew_pool::final_recovery_crew(runtime.run(), input, &mut || Ok(ticket)).map(|crew| crew.name)
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn final_recovery_crew_is_drawn_once_and_frozen_for_the_run() {
         "opus"
     );
     let calls = Cell::new(0);
-    let again = crew_pool::final_recovery_crew(&runtime, &input, &mut || {
+    let again = crew_pool::final_recovery_crew(runtime.run(), &input, &mut || {
         calls.set(calls.get() + 1);
         Ok(SOL_TICKET)
     })

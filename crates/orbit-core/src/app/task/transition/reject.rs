@@ -4,6 +4,7 @@ use super::*;
 use crate::app::task;
 use crate::app::task::TaskNoticePort;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The inputs `reject_task_recording` writes: the operator's note and optional
@@ -194,7 +195,7 @@ fn reject_task_recording(
     Ok((result, previous_status, reason))
 }
 
-pub(crate) fn archive_task(rt: &OrbitRuntime, id: &str) -> Result<(), OrbitError> {
+pub(crate) fn archive_task(rt: &Run, id: &str) -> Result<(), OrbitError> {
     task::update_task(
         rt,
         id,
@@ -208,11 +209,7 @@ pub(crate) fn archive_task(rt: &OrbitRuntime, id: &str) -> Result<(), OrbitError
 
 /// Archive a task in any status. A live local run must release the task
 /// first unless the operator requests `force`, which records a forced archive.
-pub fn archive_task_as_operator(
-    rt: &OrbitRuntime,
-    id: &str,
-    force: bool,
-) -> Result<(), OrbitError> {
+pub fn archive_task_as_operator(rt: &Run, id: &str, force: bool) -> Result<(), OrbitError> {
     if force {
         return task::force_update_task_with_identity(
             rt,
@@ -226,8 +223,12 @@ pub fn archive_task_as_operator(
         )
         .map(|_| ());
     }
-    let recovery =
-        run_ownership_recovery_for_identity(rt.actor().kind, None, None, rt.actor().label.as_str());
+    let recovery = run_ownership_recovery_for_identity(
+        rt.base().actor().kind,
+        None,
+        None,
+        rt.base().actor().label.as_str(),
+    );
     ensure_status_change_not_run_owned(rt.stored(), id, recovery)?;
     // The preflight can go stale while a local run starts owning the
     // task. Re-read ownership under the task write lock and hold it
@@ -236,7 +237,7 @@ pub fn archive_task_as_operator(
         #[cfg(test)]
         apply_transition_read_hook(rt.stored(), id)?;
         #[cfg(any(test, feature = "test-support"))]
-        apply_transition_run_hook(rt, id)?;
+        apply_transition_run_hook(rt.stored(), id)?;
         ensure_status_change_not_run_owned(rt.stored(), id, recovery)?;
         archive_task(rt, id)
     })
@@ -274,7 +275,7 @@ pub(super) fn apply_transition_read_hook(rt: &Stored, id: &str) -> Result<(), Or
 /// path calls this after its outer pre-check and before its under-lock
 /// recheck, so the recheck observes the lost race.
 #[cfg(any(test, feature = "test-support"))]
-pub(super) fn apply_transition_run_hook(rt: &OrbitRuntime, id: &str) -> Result<(), OrbitError> {
+pub(super) fn apply_transition_run_hook(rt: &Stored, id: &str) -> Result<(), OrbitError> {
     if let Some(hook_id) = rt.transition_run_hook_task()
         && hook_id == id
     {

@@ -215,7 +215,7 @@ impl Host<'_> {
         id: &str,
         now: DateTime<Utc>,
     ) -> Result<NoticeDisposition, AutomationError> {
-        let Some(wait) = self.runtime.decision_channel_notice_after() else {
+        let Some(wait) = self.runtime.base().decision_channel_notice_after() else {
             return Ok(NoticeDisposition::Off);
         };
         let now = self.notice_clock(now);
@@ -243,7 +243,7 @@ impl Host<'_> {
     }
 
     fn standing_notices(&self, now: DateTime<Utc>) -> Result<Vec<Notice>, AutomationError> {
-        let Some(wait) = self.runtime.decision_channel_notice_after() else {
+        let Some(wait) = self.runtime.base().decision_channel_notice_after() else {
             return Ok(Vec::new());
         };
         let now = self.notice_clock(now);

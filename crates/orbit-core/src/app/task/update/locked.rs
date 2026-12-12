@@ -18,7 +18,6 @@ use super::artifacts::admit_task_artifact;
 use super::entry::{
     LockedTaskUpdate, StatusAuthority, TaskFieldWriter, TaskUpdateContext, task_field_writer,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::transition::{
     FORCED_STATUS_EVENT, HUMAN_CREW_BYPASS_NOTE, ensure_completion_run_stopped,
@@ -30,6 +29,7 @@ use crate::app::task::{
     TaskRecords, TaskResidentPort, TaskReviewPort, TaskRow, TaskRunReadPort, TaskUpdateParams,
     assemble_task_attribution, build_task_comments, describe_optional_field_value,
 };
+use crate::runtime::Run;
 
 /// Apply an update, holding the task's write lock across the whole
 /// read-modify-write.
@@ -42,7 +42,7 @@ use crate::app::task::{
 /// lock is re-entrant per thread, so the store's own per-write locking
 /// still holds underneath this one.
 pub(super) fn update_task_with_context(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     context: TaskUpdateContext,
@@ -53,7 +53,7 @@ pub(super) fn update_task_with_context(
 /// [`update_task_with_context`], also returning the post-write row
 /// when the write did not change status or attach evidence.
 pub(super) fn update_task_applied(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     context: TaskUpdateContext,
@@ -69,8 +69,8 @@ pub(super) fn update_task_applied(
     let mut provenance = task::current_task_write_provenance().unwrap_or_default();
     if provenance.actor.is_none() {
         let actor = match context.calling_run_id.as_deref() {
-            Some(run_id) => rt.automated_record_actor(Some(run_id)),
-            None => rt.local_record_actor(),
+            Some(run_id) => rt.host().automated_record_actor(Some(run_id)),
+            None => rt.host().local_record_actor(),
         };
         if actor.job_run_id.is_some() {
             provenance.actor = Some(Box::new(actor));
@@ -227,7 +227,7 @@ pub(crate) fn ensure_seat_admitted(
 }
 
 pub(super) fn update_task_locked(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     mut params: TaskUpdateParams,
     context: TaskUpdateContext,
@@ -249,7 +249,9 @@ pub(super) fn update_task_locked(
         Some(_) => {
             crate::runtime::context::trusted_write_identity(agent.as_deref(), model.as_deref())
         }
-        None => rt.try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?,
+        None => rt
+            .base()
+            .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?,
     };
     let task = task::get_task(rt.stored(), id)?;
     crate::app::port::TaskResident(rt).admit_locked_resident_comment(
@@ -292,7 +294,7 @@ pub(super) fn update_task_locked(
     let classification_label = if let Some(label) = actor_override.as_deref() {
         normalize_attribution_label(label, None)
     } else if canonical_agent.is_none() && canonical_model.is_none() {
-        rt.actor().label.clone()
+        rt.base().actor().label.clone()
     } else {
         String::new()
     };
@@ -308,7 +310,7 @@ pub(super) fn update_task_locked(
         && !system_writer
     {
         let recovery = run_ownership_recovery_for_caller(
-            rt.actor().kind,
+            rt.base().actor().kind,
             writer == TaskFieldWriter::Operator,
             canonical_agent.as_deref(),
             canonical_model.as_deref(),
@@ -328,7 +330,8 @@ pub(super) fn update_task_locked(
         && !matches!(task.status, TaskStatus::Done | TaskStatus::Archived)
         && writer == TaskFieldWriter::Operator
     {
-        rt.human_crew(task.crew.as_deref())
+        rt.host()
+            .human_crew(task.crew.as_deref())
             .map(|crew| crew.name.clone())
     } else {
         None
@@ -420,8 +423,9 @@ pub(super) fn update_task_locked(
             .as_ref()
             .map_or(task.crew.as_deref(), Option::as_deref);
         if let Some(human) = rt
+            .host()
             .human_crew(task.crew.as_deref())
-            .or_else(|| rt.human_crew(next_crew))
+            .or_else(|| rt.host().human_crew(next_crew))
         {
             return Err(OrbitError::PolicyDenied(format!(
                 "task {id} is assigned to human crew '{}': only an operator may move it to done",
@@ -484,7 +488,7 @@ pub(super) fn update_task_locked(
         None
     };
 
-    let actor = rt.actor().clone();
+    let actor = rt.base().actor().clone();
     let attribution = assemble_task_attribution(
         &task,
         TaskAttributionInput {
@@ -753,7 +757,7 @@ pub(super) fn update_task_locked(
         (Some(crew), None) => Some(format!("{HUMAN_CREW_BYPASS_NOTE} '{crew}'")),
         (None, note) => note,
     };
-    let row = rt.stores().task_records().update_returning_row(
+    let row = rt.stored().stores().task_records().update_returning_row(
         id,
         TaskRecordUpdateParams {
             artifact_owner_run_id: artifact_owner.clone(),
@@ -798,11 +802,7 @@ pub(super) fn update_task_locked(
 /// `source_repair_linked` history entry; request input and actor labels
 /// contribute nothing. A run that is terminal, carries no source-repair
 /// admission for this task, or was never linked by the system is not one.
-fn live_source_repair_owned_by(
-    rt: &OrbitRuntime,
-    task: &Task,
-    owner: &str,
-) -> Result<bool, OrbitError> {
+fn live_source_repair_owned_by(rt: &Run, task: &Task, owner: &str) -> Result<bool, OrbitError> {
     let Some(run) = crate::app::port::TaskJob(rt).stored_job_run(owner)? else {
         return Ok(false);
     };

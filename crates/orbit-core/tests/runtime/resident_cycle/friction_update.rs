@@ -104,12 +104,16 @@ fn seed_friction(runtime: &OrbitRuntime, title: &str, body: &str) -> String {
 }
 
 fn show_friction(runtime: &OrbitRuntime, id: &str) -> Value {
-    orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.friction.show", json!({"id": id}))
-        .unwrap()
+    orbit_core::adapter::tool_execution::run_tool(
+        runtime.run(),
+        "orbit.friction.show",
+        json!({"id": id}),
+    )
+    .unwrap()
 }
 
 fn list_frictions(runtime: &OrbitRuntime) -> Vec<Value> {
-    orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.friction.list", json!({}))
+    orbit_core::adapter::tool_execution::run_tool(runtime.run(), "orbit.friction.list", json!({}))
         .unwrap()
         .as_array()
         .unwrap()
@@ -277,7 +281,7 @@ fn resident_cycle_updates_friction_in_covered_workspaces_including_observe_only(
     });
     assert_eq!(replayed["resident_action"], "already_done", "{replayed}");
     assert_eq!(replayed["key"], expected_key_1, "{replayed}");
-    resident::finish_resident_cycle(&fx.runtime, &recovery).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &recovery).unwrap();
 
     // 2. A cycle narrowed to observe-only by a maintenance notice still updates friction.
     let notice_fric = seed_friction(&fx.runtime, "Notice-window friction", "Initial body.");
@@ -483,7 +487,7 @@ fn friction_update_carrying_rehome_to_is_refused_as_resident_tool_refused() {
     );
 
     // After the cycle finishes, updates are refused as stale.
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     fx.as_cycle_agent(&run, || {
         let error = update_friction(
             &fx.runtime,

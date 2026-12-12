@@ -15,9 +15,9 @@ use orbit_types::task::{TaskArtifact, TaskComplexity, TaskOrigin};
 use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 
 /// One mandate to set up.
 #[derive(Debug, Clone)]
@@ -38,10 +38,10 @@ pub struct ResidentMandateCreateParams {
 /// cycle_routine_name}`, plus a `warning` naming the disabled cycle
 /// routine when this workspace's routine is disabled.
 pub fn create_resident_mandate(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: ResidentMandateCreateParams,
 ) -> Result<Value, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let bytes = serde_json::to_vec(&params.mandate)
         .map_err(|error| OrbitError::InvalidInput(format!("mandate: {error}")))?;
     let mandate =
@@ -68,8 +68,8 @@ pub fn create_resident_mandate(
                 ..TaskAddParams::default()
             },
         )?;
-        let actor = rt.actor().resolve_write_label(None, None)?;
-        rt.stores()
+        let actor = rt.base().actor().resolve_write_label(None, None)?;
+        rt.stored().stores()
             .task_records()
             .update(
                 &task.id,

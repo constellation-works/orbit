@@ -15,10 +15,10 @@ use super::crew_window::{
     phase_name,
 };
 use super::entries::{PullLeafClaim, RefusedPullSettlement};
-use crate::OrbitRuntime;
 use crate::app::run::{ClaimedLeafStage, DrainClaimedLeaf};
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The admissions a pull drain carries that still hold a slot: every one
@@ -194,10 +194,10 @@ pub fn pull_drain_refused_settlements(
 
 /// The crew window of a pull drain run; `None` for every other run.
 pub fn pull_drain_crew_window(
-    rt: &OrbitRuntime,
+    rt: &Run,
     drain_run_id: &str,
 ) -> Result<Option<PullCrewWindow>, OrbitError> {
-    let jobs = rt.stores().jobs();
+    let jobs = rt.stored().stores().jobs();
     match jobs.get_job_run(drain_run_id)? {
         Some(run) if run.job_id == crate::app::run::PULL_DRAIN_JOB => {}
         _ => return Ok(None),
@@ -210,7 +210,7 @@ pub fn pull_drain_crew_window(
 /// [`pull_drain_crew_window`] over a preflight the caller holds,
 /// for a pass that could not persist the one it just took.
 pub(crate) fn crew_window_from(
-    rt: &OrbitRuntime,
+    rt: &Run,
     drain_run_id: &str,
     preflight: Option<PullCrewPreflight>,
 ) -> Result<PullCrewWindow, OrbitError> {
@@ -227,9 +227,10 @@ pub(crate) fn crew_window_from(
     let mut owner_busy = OwnerBusyReleases::default();
     let default_crew = match &preflight {
         Some(preflight) => preflight.default_crew.clone(),
-        None => rt.settings().default_crew().map(ToOwned::to_owned),
+        None => rt.base().settings().default_crew().map(ToOwned::to_owned),
     };
     for record in rt
+        .stored()
         .stores()
         .jobs()
         .local_pull_claims_admitted_by(drain_run_id)?
@@ -416,21 +417,22 @@ pub(crate) fn crew_window_from(
     // owner drain: a name this host no longer configures fails the pass
     // rather than widening it.
     let input = rt
+        .stored()
         .stores()
         .jobs()
         .get_job_run(drain_run_id)?
         .and_then(|run| run.input)
         .unwrap_or(serde_json::Value::Null);
-    let allowlist = rt.crew_allowlist_from_input(&input)?;
+    let allowlist = rt.host().crew_allowlist_from_input(&input)?;
     let gate = task::provider_limit_gate(rt.host(), now);
-    for crew in rt.settings().crews().values() {
+    for crew in rt.base().settings().crews().values() {
         if excluded.iter().any(|exclusion| exclusion.crew == crew.name) {
             continue;
         }
         // A crew the window's allowlist forbids never runs here, so its
         // limit reset is no forecast of when this executor can take work.
         if let Some(allowlist) = &allowlist
-            && !rt.crew_allowlist_permits(allowlist, &crew.name)
+            && !rt.host().crew_allowlist_permits(allowlist, &crew.name)
         {
             continue;
         }
@@ -441,7 +443,9 @@ pub(crate) fn crew_window_from(
                 reason: format!(
                     "{}; reading from host {}",
                     limit.describe(),
-                    rt.automation_machine_identity().unwrap_or("unregistered")
+                    rt.stored()
+                        .automation_machine_identity()
+                        .unwrap_or("unregistered")
                 ),
                 until: Some(limit.until),
             });
@@ -475,7 +479,7 @@ pub(crate) fn crew_window_from(
         Some(allowlist) => Some(match &reviewable {
             Some(crews) => crews
                 .iter()
-                .filter(|crew| rt.crew_allowlist_permits(allowlist, crew))
+                .filter(|crew| rt.host().crew_allowlist_permits(allowlist, crew))
                 .cloned()
                 .collect(),
             None => allowlist
@@ -497,9 +501,10 @@ pub(crate) fn crew_window_from(
     // readings, recomputed each pass like the limit gate above. Under
     // `static` nothing is reported, so admission and offer order are
     // unchanged.
-    let usage_pressure = if rt.provider_limit_policy().usage_pressure.applies() {
+    let usage_pressure = if rt.host().provider_limit_policy().usage_pressure.applies() {
         let read = task::usage_pressure_read(rt.host(), now);
         let mut crews: Vec<_> = rt
+            .base()
             .settings()
             .crews()
             .values()

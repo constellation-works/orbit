@@ -5,22 +5,27 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::workflow::JobRunState;
 
-use crate::OrbitRuntime;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::runtime::Run;
 
 /// Hand every due parked run a worker. The run stays the same logical
 /// execution: the worker adopts it under the store's compare-and-set and
 /// continues from its checkpoint, so a repeated wake starts nothing new
 /// and resets no deadline. Owner-only; returns the woken run ids.
 pub(crate) fn wake_parked_job_runs(
-    rt: &OrbitRuntime,
+    rt: &Run,
     now: DateTime<Utc>,
 ) -> Result<Vec<String>, OrbitError> {
-    if rt.is_write_free() || rt.role().is_replica() {
+    if rt.stored().is_write_free() || rt.base().role().is_replica() {
         return Ok(Vec::new());
     }
     let mut woken = Vec::new();
-    for run in rt.stores().jobs().list_all_pending_or_running_runs()? {
+    for run in rt
+        .stored()
+        .stores()
+        .jobs()
+        .list_all_pending_or_running_runs()?
+    {
         if run.state != JobRunState::Running || run_owner_liveness(&run) == RunOwnerLiveness::Alive
         {
             continue;

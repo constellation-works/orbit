@@ -27,9 +27,9 @@ use orbit_types::task::{
 use std::path::Path;
 
 use super::approval::host_acts;
-use crate::OrbitRuntime;
 use crate::app::task::TaskDispatchPort;
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// Who raised an act, as an entry's `by` reads it.
 #[derive(Debug, Clone, Copy, Default)]
@@ -51,7 +51,7 @@ pub(crate) struct AllowedLine {
 
 /// The pre-approved lines' flows over one runtime: settling a raise and
 /// recording its answer as `act:allow`.
-pub(crate) struct ActAllows<'rt>(pub(crate) &'rt OrbitRuntime);
+pub(crate) struct ActAllows<'rt>(pub(crate) &'rt Run);
 
 impl ActAllows<'_> {
     /// Settle the act request a raise just returned as `act:allow` when its

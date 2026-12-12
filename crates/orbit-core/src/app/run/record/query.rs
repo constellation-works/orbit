@@ -9,12 +9,12 @@ use orbit_types::workflow::JobRun;
 use super::projection::ActivityInvocationEvidence;
 use super::reconcile::ReconcilePass;
 use super::types::JobRunListParams;
-use crate::OrbitRuntime;
 use crate::app::run::JobDrainLeafPort;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
-pub fn job_history(rt: &OrbitRuntime, job_id: &str) -> Result<Vec<JobRun>, OrbitError> {
+pub fn job_history(rt: &Run, job_id: &str) -> Result<Vec<JobRun>, OrbitError> {
     let mut pass = ReconcilePass::default();
     super::reconcile::reconcile_stale_job_runs_with_pass(rt, Some(job_id), &mut pass)?;
     match crate::app::run::load_v2_job_asset_by_name(rt.host(), job_id) {
@@ -31,10 +31,7 @@ pub fn job_history(rt: &OrbitRuntime, job_id: &str) -> Result<Vec<JobRun>, Orbit
     }
 }
 
-pub fn list_job_runs(
-    rt: &OrbitRuntime,
-    params: JobRunListParams,
-) -> Result<Vec<JobRun>, OrbitError> {
+pub fn list_job_runs(rt: &Run, params: JobRunListParams) -> Result<Vec<JobRun>, OrbitError> {
     let mut pass = ReconcilePass::default();
     super::reconcile::reconcile_stale_job_runs_with_pass(rt, params.job_id.as_deref(), &mut pass)?;
     ensure_listable_job(rt.host(), params.job_id.as_deref())?;
@@ -48,7 +45,7 @@ pub fn list_job_runs(
     }
 }
 
-pub fn show_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<JobRun, OrbitError> {
+pub fn show_job_run(rt: &Run, run_id: &str) -> Result<JobRun, OrbitError> {
     let run = show_job_run_without_drain_leaf_settlement(rt, run_id)?;
     // [ORB-23198] A drain's leaf can end after the drain's last admission
     // pass; this reconciling read records it terminal on the dispatch.
@@ -60,7 +57,7 @@ pub fn show_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<JobRun, OrbitErro
 /// leaves. Read projections that separately display live child outcomes
 /// can use this to keep the parent's dispatch checkpoint unchanged.
 pub(crate) fn show_job_run_without_drain_leaf_settlement(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
 ) -> Result<JobRun, OrbitError> {
     let run = show_job_run_observed(rt.stored(), run_id)?;
@@ -186,12 +183,10 @@ pub(super) fn list_job_runs_filtered_backend(
 
 /// How many runs match `params`, without hydrating any of them. `limit`
 /// is ignored: a count is a count.
-pub(crate) fn count_job_runs(
-    rt: &OrbitRuntime,
-    params: JobRunListParams,
-) -> Result<u64, OrbitError> {
+pub(crate) fn count_job_runs(rt: &Run, params: JobRunListParams) -> Result<u64, OrbitError> {
     super::reconcile::reconcile_stale_job_runs(rt, params.job_id.as_deref())?;
-    rt.stores()
+    rt.stored()
+        .stores()
         .jobs()
         .count_job_runs_filtered(&job_run_query(params))
 }
@@ -199,11 +194,12 @@ pub(crate) fn count_job_runs(
 /// Recorded wall-clock durations of every run matching `params`, for
 /// percentile baselines. `limit` is ignored.
 pub(crate) fn list_job_run_durations(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: JobRunListParams,
 ) -> Result<Vec<u64>, OrbitError> {
     super::reconcile::reconcile_stale_job_runs(rt, params.job_id.as_deref())?;
-    rt.stores()
+    rt.stored()
+        .stores()
         .jobs()
         .list_job_run_durations_filtered(&job_run_query(params))
 }

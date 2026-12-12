@@ -24,10 +24,15 @@ fn desktop_status_receipt_does_not_grant_authority() {
     }
     let (_root, runtime) = test_runtime();
     let agent = session(false);
-    let snapshot =
-        task::desktop_task_write(&runtime, create("authority-create"), None, None, &agent)
-            .unwrap()
-            .snapshot;
+    let snapshot = task::desktop_task_write(
+        runtime.run(),
+        create("authority-create"),
+        None,
+        None,
+        &agent,
+    )
+    .unwrap()
+    .snapshot;
     let edit = DesktopTaskRequest {
         request_id: "authority-status".into(),
         operation: DesktopTaskOperation::Edit {
@@ -41,25 +46,25 @@ fn desktop_status_receipt_does_not_grant_authority() {
     };
     let anonymous = ToolSessionContext::default();
     let anonymous_snapshot =
-        task::desktop_task_snapshot(&runtime, &snapshot.task.id, &anonymous).unwrap();
+        task::desktop_task_snapshot(runtime.run(), &snapshot.task.id, &anonymous).unwrap();
     assert!(!anonymous_snapshot.actions.edit.enabled);
     let mut crew_edit = edit.clone();
     if let DesktopTaskOperation::Edit { fields, .. } = &mut crew_edit.operation {
         fields.status = None;
         fields.crew = Some(String::new());
     }
-    assert!(task::desktop_task_write(&runtime, crew_edit, None, None, &anonymous).is_err());
-    assert!(task::desktop_task_write(&runtime, edit.clone(), None, None, &anonymous).is_err());
+    assert!(task::desktop_task_write(runtime.run(), crew_edit, None, None, &anonymous).is_err());
+    assert!(task::desktop_task_write(runtime.run(), edit.clone(), None, None, &anonymous).is_err());
     assert_eq!(
-        task::desktop_task_snapshot(&runtime, &snapshot.task.id, &agent)
+        task::desktop_task_snapshot(runtime.run(), &snapshot.task.id, &agent)
             .unwrap()
             .revision,
         snapshot.revision
     );
-    let result = task::desktop_task_write(&runtime, edit.clone(), None, None, &agent).unwrap();
-    assert!(task::desktop_task_write(&runtime, edit, None, None, &anonymous).is_err());
+    let result = task::desktop_task_write(runtime.run(), edit.clone(), None, None, &agent).unwrap();
+    assert!(task::desktop_task_write(runtime.run(), edit, None, None, &anonymous).is_err());
     assert_eq!(
-        task::desktop_task_snapshot(&runtime, &snapshot.task.id, &agent)
+        task::desktop_task_snapshot(runtime.run(), &snapshot.task.id, &agent)
             .unwrap()
             .revision,
         result.snapshot.revision

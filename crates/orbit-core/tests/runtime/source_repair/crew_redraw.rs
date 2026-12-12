@@ -88,7 +88,7 @@ fn redraw_crew(f: &Fixture, to: &str, recorded: Recorded) {
 fn resume(f: &Fixture) -> (orbit_types::workflow::JobRun, Value, Result<Value, String>) {
     let (run, setup) = next(f);
     let resumed = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
         "candidate_resume",
         &json!({}),
         &json!({"job_run_id":run.run_id,"task_ids":[f.task],"workspace_path":setup["workspace_path"],"base_sha":setup["base_sha"]}),
@@ -151,7 +151,7 @@ pub(super) fn crew_redraws_keep_every_other_adoption_refusal() {
         requeue(&mut f);
         redraw_crew(&f, "sol", Recorded::LegacyNote);
         let human = |params: TaskUpdateParams| {
-            task::update_task_as_human(&f.runtime, &f.task, params, "human".into())
+            task::update_task_as_human(f.runtime.run(), &f.task, params, "human".into())
                 .unwrap_or_else(|error| panic!("{case}: {error}"));
         };
         match case {
@@ -412,7 +412,7 @@ pub(super) fn provider_limit_write_back_refuses_unrelated_crew_and_meaning_chang
             "title" => {
                 write_provider_limit_crew(&f);
                 task::update_task_as_human(
-                    &f.runtime,
+                    f.runtime.run(),
                     &f.task,
                     TaskUpdateParams {
                         title: Some("Published repair, renamed".into()),
@@ -425,7 +425,7 @@ pub(super) fn provider_limit_write_back_refuses_unrelated_crew_and_meaning_chang
             "operator_crew" => {
                 write_provider_limit_crew(&f);
                 task::update_task_as_human(
-                    &f.runtime,
+                    f.runtime.run(),
                     &f.task,
                     TaskUpdateParams {
                         crew: Some(Some("fixture".into())),

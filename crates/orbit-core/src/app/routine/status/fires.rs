@@ -22,11 +22,12 @@ pub(super) fn automation_fires(
     let Some((_, runtime)) = discovered
         .entries
         .iter()
-        .find(|(_, runtime)| runtime.shared_root() == routine.source_orbit_dir)
+        .find(|(_, runtime)| runtime.base().shared_root() == routine.source_orbit_dir)
     else {
         return Ok(Vec::new());
     };
     let runs = runtime
+        .stored()
         .stores()
         .jobs()
         .list_job_runs_filtered(&JobRunQuery {

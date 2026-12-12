@@ -9,13 +9,13 @@ use std::collections::BTreeSet;
 
 use super::backlog_exclusion;
 use super::claim_holder::ClaimHolders;
-use crate::OrbitRuntime;
 use crate::app::run::JobAdmissionPort;
 use crate::app::run::PublishedDelivery;
+use crate::runtime::Run;
 use crate::runtime::stored::locks::ReservationOutcome;
 
 /// Adapter binding the job admission port to the admission unit.
-pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct JobPort<'a>(pub(crate) &'a Run);
 
 impl JobAdmissionPort for JobPort<'_> {
     fn preview_named_ship(&self, input: &Value) -> Result<Value, OrbitError> {

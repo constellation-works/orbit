@@ -207,7 +207,7 @@ pub(super) fn land_tasks_and_evaluate(
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    evaluate_auto_task(runtime, &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
     let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let before = store
@@ -238,7 +238,7 @@ pub(super) fn land_tasks_and_evaluate(
             .unwrap();
     }
     for _ in 0..3 {
-        let diagnostic = evaluate_auto_task(runtime, &definition, false, Utc::now()).unwrap();
+        let diagnostic = evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
         if let Some(minted) = diagnostic
             .state
             .and_then(|state| state.active)
@@ -462,7 +462,7 @@ fn after_landing_review_mints_exactly_when_the_auto_task_is_enabled() {
     toggle(&fixture, "on");
     let runtime = open_runtime(&fixture);
     let listed = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &runtime,
+        runtime.run(),
         "orbit.auto_task",
         json!({"action": "list"}),
     )
@@ -582,7 +582,7 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
     let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let baselined = store
@@ -705,7 +705,7 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
     let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let baselined = store
@@ -739,7 +739,7 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
     let recoveries = store
         .read()
         .and_then(|snapshot| snapshot.automation().recoveries(&consumer, 10))
@@ -809,7 +809,7 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    let held = evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
+    let held = evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
     assert_eq!(held.reason, "definition_changed");
     assert!(held.refusals.contains(&"branch_changed".to_string()));
     assert_eq!(

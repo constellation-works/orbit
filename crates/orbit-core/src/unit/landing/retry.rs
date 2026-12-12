@@ -39,10 +39,10 @@ use orbit_types::workflow::handoff::{LandingAttemptState, LandingRetryRequest};
 use super::attempt;
 use super::dispatch;
 use super::{LANDING_JOB, LandingDispatch};
-use crate::OrbitRuntime;
 use crate::app::review::operator_input;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// Retry a stopped, terminal-job dispatched, or uncertain landing under
 /// trusted operator authority. The store proves exact terminal owner-job
@@ -50,7 +50,7 @@ use crate::runtime::Host;
 /// `owner_workspace_id` is explicit and must identify this owner partition.
 /// Replaying a receipt returns its original run even after it settles.
 pub(crate) fn retry_handoff_as_operator(
-    rt: &OrbitRuntime,
+    rt: &Run,
     owner_workspace_id: &str,
     request: &LandingRetryRequest,
     actor: &str,
@@ -63,18 +63,18 @@ pub(crate) fn retry_handoff_as_operator(
 /// by `retry_handoff_as_operator`; the owner's automatic waiting-gate retry
 /// calls this directly with its own internal keys.
 pub(super) fn reserve_landing_retry(
-    rt: &OrbitRuntime,
+    rt: &Run,
     owner_workspace_id: &str,
     request: &LandingRetryRequest,
     actor: &str,
 ) -> Result<LandingDispatch, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
-    if actor.trim().is_empty() || rt.workspace_id()? != owner_workspace_id {
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    if actor.trim().is_empty() || rt.base().workspace_id()? != owner_workspace_id {
         return Err(OrbitError::CapabilityDenied(
             "explicit current owner workspace and operator required".into(),
         ));
     }
-    let tasks = rt.stores().tasks();
+    let tasks = rt.stored().stores().tasks();
     let receipt = tasks.landing_retry_receipt(&request.handoff_id, &request.request_key)?;
     if let Some(receipt) = &receipt {
         if receipt.request != *request || receipt.actor != actor {
@@ -83,7 +83,7 @@ pub(super) fn reserve_landing_retry(
             ));
         }
         let key = format!("landing:{}:{}", request.handoff_id, receipt.attempt);
-        if let Some(run_id) = rt.stores().jobs().automation_job_for_key(&key)? {
+        if let Some(run_id) = rt.stored().stores().jobs().automation_job_for_key(&key)? {
             // Advisory replay is never new launch authority. A lost attach
             // is recovered by the normal pending outbox dispatch as well.
             let attempt = tasks
@@ -147,6 +147,7 @@ pub(super) fn reserve_landing_retry(
         if let Some(recorded) =
             tasks.landing_retry_receipt(&request.handoff_id, &request.request_key)?
             && rt
+                .stored()
                 .stores()
                 .jobs()
                 .automation_job_for_key(&format!(

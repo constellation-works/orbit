@@ -15,8 +15,8 @@ use orbit_types::task::{ADMISSION_AFFINITY, ExecutorOsLimit, Task};
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
@@ -132,8 +132,8 @@ fn drain_running(rt: &Stored, run_id: &str) -> bool {
 /// host's OS and verified browser kit, and the crews the drain's window
 /// can run (its preflight less provider-limit exclusions). Best effort:
 /// a row that cannot be written leaves the last one, which ages out.
-pub(crate) fn record_owner_census(rt: &OrbitRuntime, run_id: &str) {
-    let Some(owner) = rt.automation_machine_identity() else {
+pub(crate) fn record_owner_census(rt: &Run, run_id: &str) {
+    let Some(owner) = rt.stored().automation_machine_identity() else {
         return;
     };
     let crews = match crate::unit::pull_drain::crew_window(rt, run_id) {
@@ -161,13 +161,13 @@ pub(crate) fn record_owner_census(rt: &OrbitRuntime, run_id: &str) {
         capability: ExecutorCapability {
             os: crate::runtime::host_os(rt.base()),
             crews,
-            browser_kit: rt.browser_kit_verified(),
-            labels: rt.machine_labels().to_vec(),
+            browser_kit: rt.host().browser_kit_verified(),
+            labels: rt.base().machine_labels().to_vec(),
         },
         run_id: run_id.to_string(),
         seen_at: Utc::now(),
     };
-    if let Err(error) = rt.stores().tasks().record_executor_census(&entry) {
+    if let Err(error) = rt.stored().stores().tasks().record_executor_census(&entry) {
         tracing::warn!(
             target: "orbit.core.admission",
             run_id,

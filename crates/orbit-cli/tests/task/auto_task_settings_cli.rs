@@ -1328,7 +1328,7 @@ fn execute_submitted_auto_task_job() {
     let run = std::env::var("ORBIT_TEST_AUTO_TASK_RUN").expect("worker run id");
     let runtime = orbit_core::composition::from_roots(Path::new(&global), Path::new(&workspace))
         .unwrap_or_else(|error| panic!("worker runtime: {error}"));
-    orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run)
+    orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), &run)
         .unwrap_or_else(|error| panic!("worker {run}: {error}"));
 }
 
@@ -1364,7 +1364,7 @@ fn submit_auto_task_job<'a>(
     auto_task: &str,
 ) -> AutoTaskWorkerGuard<'a> {
     let submitted = orbit_core::app::run::submit_job_run(
-        runtime,
+        runtime.run(),
         path.to_str().unwrap_or_else(|| panic!("{job} path")),
         json!({}),
         Some("test"),
@@ -1401,7 +1401,7 @@ fn await_auto_task_park(
     if let Some(reason) = parked_after_worker_exit(runtime, job, run_id) {
         return reason;
     }
-    let run = orbit_core::app::run::show_job_run(runtime, run_id)
+    let run = orbit_core::app::run::show_job_run(runtime.run(), run_id)
         .unwrap_or_else(|error| panic!("{job} show {run_id}: {error}"));
     panic!(
         "{job} run {run_id} did not park within {timeout:?} ({:?}); worker terminated and reaped: {reaped}; worker log:\n{}",
@@ -1417,7 +1417,7 @@ fn parked_after_worker_exit(
     job: &str,
     run_id: &str,
 ) -> Option<String> {
-    let run = orbit_core::app::run::show_job_run(runtime, run_id)
+    let run = orbit_core::app::run::show_job_run(runtime.run(), run_id)
         .unwrap_or_else(|error| panic!("{job} show {run_id}: {error}"));
     let pid = run.pid?;
     if !orbit_core::test_support::pipeline_worker_observer_completed(
@@ -1456,7 +1456,7 @@ fn evaluate_named(
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
         .unwrap()
         .expect(name);
-    evaluate_auto_task(runtime, &definition, false, Utc::now())
+    evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
         .unwrap_or_else(|error| panic!("{name}: {error}"))
 }
 

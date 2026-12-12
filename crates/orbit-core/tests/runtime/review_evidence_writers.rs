@@ -74,7 +74,7 @@ fn refused_agent_hold_does_not_fail_later_artifact_writes_or_review_admission() 
     std::fs::write(&source, "{").unwrap();
 
     orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.task.artifact.put",
         json!({
             "id": fixture.task_id,
@@ -97,7 +97,7 @@ fn refused_agent_hold_does_not_fail_later_artifact_writes_or_review_admission() 
     let later_artifact = fixture.repo.join(".orbit/tmp/later-evidence.json");
     std::fs::write(&later_artifact, "{\"result\":\"ready\"}").unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.task.artifact.put",
         json!({
             "id": fixture.task_id,
@@ -168,7 +168,7 @@ fn agent_written_evidence_neither_reaches_the_reviewer_nor_settles_nor_releases_
     );
     let hold: ReviewEvidenceHold = artifact(&fixture, REVIEW_EVIDENCE_HOLD_ARTIFACT);
     assert_eq!(
-        orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id)
+        orbit_core::app::run::show_job_run(fixture.runtime.run(), &hold.run_id)
             .unwrap()
             .state,
         JobRunState::Held
@@ -227,7 +227,7 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
             let before =
                 task::get_task_artifact_manifest(runtime.stored(), &fixture.task_id).unwrap();
             orbit_core::adapter::command::execute_tool_command_with_session_context(
-                &runtime,
+                runtime.run(),
                 "orbit.task.artifact",
                 family_put(forged),
                 None,
@@ -240,7 +240,7 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
                 before
             );
             orbit_core::adapter::command::execute_tool_command_with_session_context(
-                &runtime,
+                runtime.run(),
                 "orbit.task.artifact",
                 family_put(input),
                 None,
@@ -262,7 +262,7 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
         orbit_core::runtime::context::ActorIdentity::agent("human:operator"),
     ] {
         orbit_core::adapter::command::execute_tool_command_with_session_context(
-            &orbit_core::runtime::with_actor(runtime.clone(), actor),
+            (orbit_core::runtime::with_actor(runtime.clone(), actor)).run(),
             "orbit.task.artifact",
             json!({"action": "put", "id": fixture.task_id, "source_path": source, "path": "evidence/override.json"}),
             None, None,

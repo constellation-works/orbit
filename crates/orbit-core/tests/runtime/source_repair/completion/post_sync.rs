@@ -59,7 +59,7 @@ fn validate_after_sync(f: &Fixture, checkout: &std::path::Path, synchronized: bo
 }
 
 fn authenticate(f: &Fixture) -> Result<bool, orbit_common::OrbitError> {
-    orbit_core::test_support::EngineHost::new(&f.runtime).authenticate_completion_tail(
+    orbit_core::test_support::EngineHost::new(f.runtime.run()).authenticate_completion_tail(
         &f.source.run_id,
         &f.task,
         "complete_pr",
@@ -139,7 +139,7 @@ pub(crate) fn rewritten_candidate_with_both_command_kinds_validates_the_ordered_
             "missing_post_sync_receipt" => validate_after_sync(&f, &checkout, false),
             "changed_post_sync_policy" => configure_post_sync(&mut f, "test -d ."),
             "removed_post_sync_policy" => configure_post_sync(&mut f, ""),
-            "forged_receipt" => orbit_core::test_support::EngineHost::new(&f.runtime)
+            "forged_receipt" => orbit_core::test_support::EngineHost::new(f.runtime.run())
                 .attach_task_validation_log(
                     &f.task,
                     &f.source.run_id,

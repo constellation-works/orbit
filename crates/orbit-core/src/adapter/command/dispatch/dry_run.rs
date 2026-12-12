@@ -12,10 +12,11 @@ use super::callback::{
     enforce_plugin_callback_allowlist, read_activity_tool_policy_from_env,
     take_callback_plugin_provenance,
 };
+use crate::runtime::Host;
 use crate::runtime::tool_exec::{
     CapabilityEnforcement, check_activity_tool_policy, populate_filesystem_policy_context,
 };
-use crate::{NotFoundKind, OrbitError, OrbitRuntime};
+use crate::{NotFoundKind, OrbitError};
 
 /// Tool admission and required-input presence, without execution.
 #[derive(Debug, Clone)]
@@ -30,7 +31,7 @@ pub struct DryRunResult {
 /// checks as CLI dispatch. Tool bodies and their input-specific validation
 /// are never invoked; capability decisions retain their ordinary audit.
 pub(crate) fn run_tool_dry_run_with_session_context(
-    rt: &OrbitRuntime,
+    rt: &Host,
     name: &str,
     input: &Value,
     session_context: ToolSessionContext,
@@ -46,9 +47,9 @@ pub(crate) fn run_tool_dry_run_with_session_context(
     let name = operation;
     let admission = (|| {
         let callback = enforce_plugin_callback_allowlist(
-            rt.env(),
-            &rt.global_root(),
-            rt.stores().host_store(),
+            rt.base().env(),
+            &rt.base().global_root(),
+            rt.stored().stores().host_store(),
             name,
         );
         // Dispatch consumes this attribution when it writes its audit row.
@@ -56,16 +57,16 @@ pub(crate) fn run_tool_dry_run_with_session_context(
         take_callback_plugin_provenance();
         callback?;
         crate::adapter::command::ensure_tool_agent_facing_with_context(
-            rt.host(),
+            rt,
             call_name,
             &super::execute::tool_suggestion_context(
-                rt.execution_env_policy().process_env(),
+                rt.base().execution_env_policy().process_env(),
                 super::execute::ToolEntryPoint::Cli,
                 session_context.clone(),
             ),
         )?;
 
-        let env = rt.execution_env_policy().process_env();
+        let env = rt.base().execution_env_policy().process_env();
         let activity_policy = read_activity_tool_policy_from_env(env);
         let mut context = ToolContext {
             cwd: std::env::current_dir()
@@ -76,7 +77,8 @@ pub(crate) fn run_tool_dry_run_with_session_context(
             tool_deny_policy: activity_policy.deny_policy,
             ..Default::default()
         };
-        rt.bind_worker_session(&mut context.session_context)?;
+        rt.stored()
+            .bind_worker_session(&mut context.session_context)?;
         populate_filesystem_policy_context(rt.base(), &mut context)?;
         crate::adapter::tool_execution::authorize_registered_tool(
             rt,

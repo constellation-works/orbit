@@ -43,7 +43,7 @@ fn landed_creation_is_held_without_losing_authority_or_redispatching() {
     );
     let outstanding = workspace.task("outstanding", &[], &["file:README.md"], TaskComplexity::Low);
     let pending = task::add_task_screened(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "unfulfilled creation".into(),
             description: "Create the pending module and update README.md.".into(),
@@ -139,7 +139,7 @@ fn landed_creation_is_held_without_losing_authority_or_redispatching() {
         assert_eq!(held_reason(&next, task), Some("already_landed"), "{next}");
     }
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &[],
         None,
         50,

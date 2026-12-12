@@ -21,7 +21,6 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::automation_port::JobAutomationPort;
-use crate::OrbitRuntime;
 use crate::app::run::JobRunListParams;
 use crate::app::task;
 use crate::app::task::pilot::{
@@ -29,6 +28,7 @@ use crate::app::task::pilot::{
     pilot_assessable_status,
 };
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// Bound on the live pilot runs scanned for one task; non-terminal runs are
 /// always among the newest rows.
@@ -237,7 +237,7 @@ impl<'a> JsonTemplateParser<'a> {
 /// not an agent-supplied flag, is how a later drain tells this request
 /// from one of its own children.
 pub fn submit_explicit_task_pilot(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     actor: Option<&str>,
     trigger: JobRunTrigger,
@@ -247,13 +247,13 @@ pub fn submit_explicit_task_pilot(
 
 /// [`submit_explicit_task_pilot`] with a [`PilotRequestMode`].
 pub(crate) fn submit_explicit_task_pilot_in_mode(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     actor: Option<&str>,
     trigger: JobRunTrigger,
     mode: PilotRequestMode,
 ) -> Result<TaskPilotSubmission, TaskPilotSubmitError> {
-    if let Some(owner) = rt.replica_owner_machine() {
+    if let Some(owner) = rt.base().replica_owner_machine() {
         return Err(TaskPilotSubmitError::Refused(
             TaskPilotRefusal::ReplicaCheckout {
                 owner: owner.to_string(),
@@ -261,28 +261,31 @@ pub(crate) fn submit_explicit_task_pilot_in_mode(
         ));
     }
     let mut submitted = None;
-    rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        submitted = Some(
-            check_task_pilot_request(rt, task_id, false, mode.force).and_then(|()| {
-                let mut input = json!({"task_ids": [task_id]});
-                if mode.full {
-                    input["full_pilot"] = json!(true);
-                }
-                if mode.force {
-                    input["force_no_diff"] = json!(true);
-                }
-                crate::app::run::submit_catalog_job_run(
-                    rt,
-                    TASK_PILOT_PIPELINE_JOB,
-                    input,
-                    actor,
-                    trigger.clone(),
-                )
-                .map_err(TaskPilotSubmitError::from)
-            }),
-        );
-        Ok(())
-    })?;
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(task_id, &mut || {
+            submitted = Some(
+                check_task_pilot_request(rt, task_id, false, mode.force).and_then(|()| {
+                    let mut input = json!({"task_ids": [task_id]});
+                    if mode.full {
+                        input["full_pilot"] = json!(true);
+                    }
+                    if mode.force {
+                        input["force_no_diff"] = json!(true);
+                    }
+                    crate::app::run::submit_catalog_job_run(
+                        rt,
+                        TASK_PILOT_PIPELINE_JOB,
+                        input,
+                        actor,
+                        trigger.clone(),
+                    )
+                    .map_err(TaskPilotSubmitError::from)
+                }),
+            );
+            Ok(())
+        })?;
     let invoke = submitted.ok_or_else(|| {
         TaskPilotSubmitError::Runtime(OrbitError::Execution("pilot submission did not run".into()))
     })??;
@@ -298,7 +301,7 @@ pub(crate) fn submit_explicit_task_pilot_in_mode(
 
 /// Check an explicit request before its accompanying task edit is written.
 pub(crate) fn check_explicit_task_pilot(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<(), TaskPilotSubmitError> {
     check_task_pilot_request(rt, task_id, false, false)
@@ -306,19 +309,19 @@ pub(crate) fn check_explicit_task_pilot(
 
 /// Decision recovery may return a blocked task to backlog before submission.
 pub(crate) fn check_decision_task_pilot(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<(), TaskPilotSubmitError> {
     check_task_pilot_request(rt, task_id, true, false)
 }
 
 fn check_task_pilot_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     allow_blocked: bool,
     force: bool,
 ) -> Result<(), TaskPilotSubmitError> {
-    if let Some(owner) = rt.replica_owner_machine() {
+    if let Some(owner) = rt.base().replica_owner_machine() {
         return Err(TaskPilotSubmitError::Refused(
             TaskPilotRefusal::ReplicaCheckout {
                 owner: owner.to_string(),
@@ -344,7 +347,7 @@ fn check_task_pilot_request(
             },
         ));
     }
-    if let Some(human) = rt.human_crew(task.crew.as_deref()) {
+    if let Some(human) = rt.host().human_crew(task.crew.as_deref()) {
         return Err(TaskPilotSubmitError::Refused(TaskPilotRefusal::HumanCrew {
             crew: human.name.clone(),
             task_id: task.id,
@@ -371,14 +374,11 @@ fn check_task_pilot_request(
 
 /// The live pilot run holding `task_id`: one that names it in its input,
 /// or whose reservation or prepare checkpoint holds it.
-pub(crate) fn live_task_pilot_run(
-    rt: &OrbitRuntime,
-    task_id: &str,
-) -> Result<Option<String>, OrbitError> {
+pub(crate) fn live_task_pilot_run(rt: &Run, task_id: &str) -> Result<Option<String>, OrbitError> {
     live_pilot_run_for_task(rt, task_id)
 }
 
-fn live_pilot_run_for_task(rt: &OrbitRuntime, task_id: &str) -> Result<Option<String>, OrbitError> {
+fn live_pilot_run_for_task(rt: &Run, task_id: &str) -> Result<Option<String>, OrbitError> {
     let named = crate::app::run::list_job_runs(
         rt,
         JobRunListParams {

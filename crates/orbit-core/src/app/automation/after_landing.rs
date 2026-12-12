@@ -22,12 +22,12 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 
 use super::{AutomationReviewPort, inspect};
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::{RemoteObservation, Source};
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::crew_pool::seeded_crew_ticket;
 
@@ -258,7 +258,7 @@ fn review_crew_pool(runtime: &Base, definition: &AutoTaskDefinition) -> Vec<Stri
 }
 
 fn eligible_review_pool(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
 ) -> Result<ReviewPool, OrbitError> {
     let pool = review_crew_pool(runtime.base(), definition);
@@ -293,7 +293,7 @@ fn minted_tags(runtime: &Host, definition: &AutoTaskDefinition) -> Result<Vec<St
 /// template's crew. The evaluator holds the claimed batch on this rather than
 /// failing its mint every tick.
 pub(super) fn review_crew_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
 ) -> Result<Option<CrewOsHold>, OrbitError> {
     let pool = eligible_review_pool(runtime, definition)?;
@@ -331,7 +331,7 @@ fn crew_os_hold(
 /// pool and tags are unchanged. With no eligible member this refuses, naming
 /// the hold, and never substitutes another crew.
 pub(crate) fn minted_review_crew(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     attempt: &BatchAttempt,
 ) -> Result<Option<String>, OrbitError> {
@@ -413,7 +413,7 @@ fn is_false(value: &bool) -> bool {
 /// The after-landing consumer's health on this host, or `None` when
 /// after-landing review is off.
 pub(crate) fn after_landing_health(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     now: DateTime<Utc>,
 ) -> Result<Option<AfterLandingHealth>, OrbitError> {
     let definition = after_landing_definition(runtime.host())?;
@@ -488,8 +488,8 @@ pub(crate) fn after_landing_health(
 
     health.branch_error = inspect::branch_unavailable(
         &Source::new(
-            &runtime.paths().repo_root,
-            runtime.execution_env_policy().process_env(),
+            &runtime.base().paths().repo_root,
+            runtime.base().execution_env_policy().process_env(),
         ),
         &declared.branch,
     );
@@ -538,7 +538,7 @@ pub(crate) fn after_landing_health(
             }
         }
         if let Some(crew) = &health.crew
-            && let Err(error) = runtime.resolve_crew_for_task(Some(crew), None)
+            && let Err(error) = runtime.host().resolve_crew_for_task(Some(crew), None)
         {
             health.crew_error = Some(error.to_string());
             health
@@ -558,7 +558,7 @@ pub(crate) fn after_landing_health(
 
     // Consumer state is keyed by this host's machine identity; without one
     // the ownership problem above already says why nothing is admitted.
-    if runtime.automation_machine_identity().is_none() {
+    if runtime.stored().automation_machine_identity().is_none() {
         health.problems.extend(crew_hold_problem);
         return Ok(Some(health));
     }
@@ -670,7 +670,7 @@ pub(crate) fn after_landing_health(
     });
     apply_remote_trail(
         &mut health,
-        &runtime.paths().repo_root,
+        &runtime.base().paths().repo_root,
         &declared.branch,
         declared.max_wait_minutes,
         diagnostic
@@ -678,7 +678,7 @@ pub(crate) fn after_landing_health(
             .as_ref()
             .map(|state| state.observed.commit.as_str()),
         now,
-        runtime.execution_env_policy().process_env(),
+        runtime.base().execution_env_policy().process_env(),
     );
 
     Ok(Some(health))

@@ -6,10 +6,10 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::hosts::{self, FollowerEvidence, FollowerEvidenceStatus};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ProviderLimitWaits;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::HOST_SHUTDOWN_SCHEDULED;
@@ -62,7 +62,7 @@ pub(super) struct ReadinessProjection<'a> {
 }
 
 pub(super) fn project_readiness_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     inputs: ReadinessProjection<'_>,
 ) -> Vec<Value> {
     let ReadinessProjection {

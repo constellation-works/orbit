@@ -41,8 +41,8 @@ impl ConsensusReader<'_> {
                 "raise a consensus decision on the calling cycle's mandate task",
             ));
         }
-        rt.ensure_coordination_task_write_permitted()?;
-        let (tags, list) = classify_tags(rt.consensus_settings(), tags)?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
+        let (tags, list) = classify_tags(rt.base().consensus_settings(), tags)?;
         let question = task::normalize_decision_question(&params.question)?;
         let (answers, recommended) = agent_decision_answers(&params.options)
             .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
@@ -141,7 +141,7 @@ impl ConsensusReader<'_> {
             )
             .with_summary(question.to_string(), Some(recommended.clone()))
             .with_topic_and_filer(topic, seat.clone())
-            .with_category(&rt.workspace_id()?);
+            .with_category(&rt.base().workspace_id()?);
             request.consensus_decision = Some(Box::new(ConsensusDecision {
                 tags,
                 cycle: cycle.to_string(),
@@ -192,7 +192,7 @@ impl ConsensusReader<'_> {
                     ));
                 }
             }
-            rt.stores().task_records().update(
+            rt.stored().stores().task_records().update(
                 mandate,
                 TaskRecordUpdateParams {
                     actor: seat,
@@ -235,7 +235,8 @@ impl ConsensusReader<'_> {
                 "an election takes no tags: its quorum route is fixed",
             ));
         }
-        let (mut tags, list) = classify_tags(owner.0.consensus_settings(), vec![tag.to_string()])?;
+        let (mut tags, list) =
+            classify_tags(owner.0.base().consensus_settings(), vec![tag.to_string()])?;
         let tag = tags
             .pop()
             .ok_or_else(|| refused("consensus_tag_refused", "a tag is required"))?;

@@ -30,8 +30,8 @@ use serde::Serialize;
 use serde_json::json;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
 use crate::app::run::PipelineWaitStatus;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::executor::declared_image_input;
 
@@ -143,12 +143,12 @@ struct CanaryCheck {
 /// before anything launches, as an explicit image-input selection does
 /// at dispatch; an unnamed one is reported as a row.
 pub fn vision_probe(
-    rt: &OrbitRuntime,
+    rt: &Run,
     crews: &[String],
     timeout_seconds: u64,
 ) -> Result<VisionProbeReport, OrbitError> {
     let started_at = Utc::now();
-    let registry = rt.settings().crews();
+    let registry = rt.base().settings().crews();
     let explicit = !crews.is_empty();
     let selected: Vec<&Crew> = if explicit {
         crews
@@ -207,7 +207,7 @@ pub fn vision_probe(
             VisionCapability::Able(mode) => {
                 row.mode = Some(mode);
                 let input = json!({
-                    "workspace_path": rt.paths().repo_root.display().to_string(),
+                    "workspace_path": rt.base().paths().repo_root.display().to_string(),
                     "crew": crew.name,
                     "image_input": { "images": [] },
                 });

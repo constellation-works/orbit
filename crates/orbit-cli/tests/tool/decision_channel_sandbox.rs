@@ -534,7 +534,7 @@ printf '{"ok":true,"output":{}}\n'
             chrono::Utc::now(),
         );
         let id = request.id.clone();
-        EngineHost::new(&runtime)
+        EngineHost::new(runtime.run())
             .apply_task_automation_update(
                 &task_id,
                 TaskAutomationUpdate {
@@ -979,7 +979,7 @@ esac
         vec![],
     )
     .unwrap();
-    let token = task::mint_decision_token(&runtime, "channel-a", &first).unwrap();
+    let token = task::mint_decision_token(runtime.run(), "channel-a", &first).unwrap();
     let params = DecisionSubmitParams {
         channel: "channel-a".into(),
         request_id: first.clone(),
@@ -1012,7 +1012,7 @@ esac
     let submit_runtime = runtime.clone();
     let submit_params = params.clone();
     let submit = std::thread::spawn(move || {
-        task::submit_decision_via_channel(&submit_runtime, submit_params)
+        task::submit_decision_via_channel(submit_runtime.run(), submit_params)
     });
     let reached = ready_rx.recv_timeout(Duration::from_secs(25)).is_ok();
     if !reached {
@@ -1032,7 +1032,10 @@ esac
     let (replay_tx, replay_rx) = std::sync::mpsc::channel();
     let replay_runtime = runtime.clone();
     let replay = std::thread::spawn(move || {
-        let _ = replay_tx.send(task::submit_decision_via_channel(&replay_runtime, params));
+        let _ = replay_tx.send(task::submit_decision_via_channel(
+            replay_runtime.run(),
+            params,
+        ));
     });
     let other_before_release = done_rx.recv_timeout(Duration::from_secs(20));
     let replay_before_release = replay_rx.recv_timeout(Duration::from_secs(20));
@@ -1123,7 +1126,7 @@ esac
         );
         for writer in ["precedent", "system", "claude"] {
             let refused = task::answer_decision_request_as_human(
-                &runtime,
+                runtime.run(),
                 &second,
                 "accept",
                 None,
@@ -1195,11 +1198,11 @@ esac
             let _ = ready_tx.send(line);
         }
     });
-    let token = task::mint_decision_token(&runtime, "channel-a", &fourth).unwrap();
+    let token = task::mint_decision_token(runtime.run(), "channel-a", &fourth).unwrap();
     let submit_runtime = runtime.clone();
     let submit = std::thread::spawn(move || {
         task::submit_decision_via_channel(
-            &submit_runtime,
+            submit_runtime.run(),
             DecisionSubmitParams {
                 channel: "channel-a".into(),
                 request_id: fourth,

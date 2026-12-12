@@ -360,7 +360,7 @@ fn build_runtime(
     let runtime = crate::runtime::from_kernel(kernel);
     let _generation = generation;
     if !read_only && !write_free && !managed_run_context_from_env(&env) {
-        crate::app::run::reconcile_stale_job_runs_on_open(&runtime);
+        crate::app::run::reconcile_stale_job_runs_on_open(runtime.run());
     }
     if !write_free && !read_only && !managed_run_context_from_env(&env) {
         // Records an earlier release wrote with pre-family tool names

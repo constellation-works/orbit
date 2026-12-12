@@ -61,7 +61,7 @@ fn raise_line(fx: &Fixture, title: &str, command: &str, cwd: &Path) -> (String, 
 }
 
 fn request(fx: &Fixture, holder: &str) -> DecisionRequest {
-    task::get_task_decision_requests(&fx.runtime, holder)
+    task::get_task_decision_requests(fx.runtime.run(), holder)
         .unwrap()
         .remove(0)
 }
@@ -93,7 +93,7 @@ fn attention(fx: &Fixture, kind: &str) -> Value {
         ..Default::default()
     };
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        &fx.runtime,
+        fx.runtime.run(),
         "orbit.attention",
         json!({"kind": kind}),
         None,
@@ -174,7 +174,7 @@ fn a_matching_line_settles_at_its_raise_and_runs_its_words_once_with_no_shell() 
 
     // Both list with the other settled decisions, as answered by `act:allow`.
     let listed: Vec<DecisionRequest> =
-        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ActRequest), None, true)
+        task::list_decision_requests(fx.runtime.run(), Some(DecisionGate::ActRequest), None, true)
             .unwrap();
     let settled_by_allow = listed
         .iter()

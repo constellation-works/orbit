@@ -101,7 +101,7 @@ impl PreparedOriginFixture {
         assert!(add_remote.success, "git remote add: {}", add_remote.stderr);
 
         let task = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "Origin fetch retry fixture".to_string(),
                 description: "Verify pilot source snapshot origin fetch retry.".to_string(),
@@ -139,7 +139,7 @@ impl PreparedOriginFixture {
 
     fn prepare_inner(&self, base_branch: &str) -> Result<Value, DispatchError> {
         let path = self.repo.canonicalize().expect("canonicalize repo");
-        self.runtime.engine_host().run_deterministic(
+        self.runtime.run().engine_host().run_deterministic(
             "prepare_task_pilot",
             &json!({}),
             &json!({

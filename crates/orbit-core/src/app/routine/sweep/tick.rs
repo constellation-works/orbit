@@ -409,7 +409,7 @@ fn run_pre_admission_maintenance(
         skipped_workspaces,
         Some("sweep.notice_closure_failed"),
         |_, runtime| {
-            if !runtime.role().is_replica() {
+            if !runtime.base().role().is_replica() {
                 crate::app::notice::run_notice_closure_tick(runtime.stored())?;
             }
             Ok(())
@@ -483,7 +483,7 @@ fn run_work_admission(
             .entries
             .iter()
             .chain(&discovered.replicas)
-            .map(|(_, runtime)| (runtime.shared_root(), runtime))
+            .map(|(_, runtime)| (runtime.base().shared_root(), runtime))
             .collect(),
         shown_runs: RefCell::new(HashMap::new()),
         source_cache: SourceCache::default(),

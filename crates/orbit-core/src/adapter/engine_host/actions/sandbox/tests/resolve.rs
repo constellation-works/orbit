@@ -286,7 +286,7 @@ fn linux_worktree_sandbox_preparation_revalidates_disappearing_git_entries() {
             }
             Ok(())
         });
-        let sandbox = EngineHost::new(&runtime)
+        let sandbox = EngineHost::new(runtime.run())
             .resolve_executor_sandbox("claude", None, Some(&worktree))
             .expect("a genuinely vanished Git lock must not deny sandbox preparation")
             .unwrap();
@@ -359,7 +359,7 @@ fn linux_worktree_sandbox_preparation_refuses_git_aliases_when_scan_workers_cann
         Some(orbit_types::workflow::ExecutorSandboxKind::LinuxBwrap),
     );
     let refusal = GitWorkerSpawnRefusal::install();
-    EngineHost::new(&runtime)
+    EngineHost::new(runtime.run())
         .resolve_executor_sandbox("claude", None, None)
         .expect("a clean store prepares without scan workers");
     assert!(refusal.refused() > 0, "the spawn failure must be exercised");
@@ -367,7 +367,7 @@ fn linux_worktree_sandbox_preparation_refuses_git_aliases_when_scan_workers_cann
     let outside = repo_root.join("outside-object");
     std::fs::write(&outside, "host state").unwrap();
     std::fs::hard_link(&outside, objects.join("62/escaped")).unwrap();
-    let error = EngineHost::new(&runtime)
+    let error = EngineHost::new(runtime.run())
         .resolve_executor_sandbox("claude", None, None)
         .expect_err("an aliased object must refuse preparation, not pass unscanned");
     assert!(
@@ -404,9 +404,14 @@ fn shipped_agent_executor_without_a_host_backend_is_refused_with_remedies() {
     seed_shipped_executors(&runtime, "windows");
 
     for provider in ["claude", "codex"] {
-        let error =
-            resolve_executor_sandbox_on(&runtime, provider, Some("implementer"), None, "windows")
-                .expect_err("an unavailable declared sandbox must not resolve to a bare spawn");
+        let error = resolve_executor_sandbox_on(
+            runtime.stored(),
+            provider,
+            Some("implementer"),
+            None,
+            "windows",
+        )
+        .expect_err("an unavailable declared sandbox must not resolve to a bare spawn");
         let DispatchError::CliInvocationPermanent(message) = error else {
             panic!("refusal must be permanent so retries do not re-attempt it: {error:?}");
         };
@@ -438,10 +443,15 @@ fn explicit_off_still_resolves_on_a_host_without_a_backend() {
     seed_executor(&runtime, "claude", Some(ExecutorSandboxKind::Off));
     seed_shipped_executors(&runtime, "windows");
 
-    let resolved =
-        resolve_executor_sandbox_on(&runtime, "claude", Some("implementer"), None, "windows")
-            .expect("explicit off resolves")
-            .expect("explicit off is carried to the runner for auditing");
+    let resolved = resolve_executor_sandbox_on(
+        runtime.stored(),
+        "claude",
+        Some("implementer"),
+        None,
+        "windows",
+    )
+    .expect("explicit off resolves")
+    .expect("explicit off is carried to the runner for auditing");
     assert_eq!(resolved.kind, ExecutorSandboxKind::Off);
     assert_eq!(
         resolved.fs_profile.name,
@@ -464,10 +474,11 @@ fn undeclared_sandbox_still_resolves_to_none_on_every_os() {
         seed_shipped_executors(&runtime, target_os);
 
         for provider in ["local-shell", "custom-agent"] {
-            let resolved = resolve_executor_sandbox_on(&runtime, provider, None, None, target_os)
-                .unwrap_or_else(|error| {
-                    panic!("{provider} on {target_os} must keep resolving: {error}")
-                });
+            let resolved =
+                resolve_executor_sandbox_on(runtime.stored(), provider, None, None, target_os)
+                    .unwrap_or_else(|error| {
+                        panic!("{provider} on {target_os} must keep resolving: {error}")
+                    });
             assert!(
                 resolved.is_none(),
                 "{provider} on {target_os} declared no sandbox: {resolved:?}"
@@ -479,7 +490,7 @@ fn undeclared_sandbox_still_resolves_to_none_on_every_os() {
 /// The side roots must be in play, or the reachability assertions are vacuous.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn assert_codex_side_roots_configured(runtime: &crate::OrbitRuntime) {
-    let config = HostEnvironment::agent_provider_config(&EngineHost::new(runtime));
+    let config = HostEnvironment::agent_provider_config(&EngineHost::new(runtime.run()));
     let dirs: Vec<String> = serde_json::from_str(
         config
             .get("writable_dirs_json")

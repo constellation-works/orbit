@@ -12,12 +12,12 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::review::{MAX_RESUME_CHAIN, automation_error, lineage_key, resumes_owner};
 use crate::app::review::{apply_security_state_review, run_review_admission};
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Shared inputs of both gate steps.
@@ -74,7 +74,7 @@ impl GateContext {
     }
 
     pub(super) fn load(
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         input: &Value,
         admission: Option<ReviewAdmission>,
     ) -> Result<Self, OrbitError> {
@@ -129,7 +129,7 @@ impl GateContext {
             // claim, checked above, is what ties that task to this run.
             let task = task::get_task(runtime.stored(), task_id)?;
             if claim_id.is_none()
-                && (!runtime.task_run_is_local(&task)
+                && (!runtime.stored().task_run_is_local(&task)
                     || (task.job_run_id.as_deref() != Some(run_id.as_str())
                         && (resumed_owner.is_none()
                             || task.job_run_id.as_deref() != resumed_owner)))
@@ -140,7 +140,7 @@ impl GateContext {
             }
             tasks.push(task);
         }
-        let claimed_leaf = if runtime.role().is_worker() {
+        let claimed_leaf = if runtime.base().role().is_worker() {
             Some(crate::app::run::current_claimed_leaf(runtime)?)
         } else {
             None
@@ -168,13 +168,13 @@ impl GateContext {
             None => lineage_root(runtime.host(), &run_id)?,
         };
         let repository = Source::new(
-            &runtime.paths().repo_root,
-            runtime.execution_env_policy().process_env(),
+            &runtime.base().paths().repo_root,
+            runtime.base().execution_env_policy().process_env(),
         )
         .repository()
         .map_err(automation_error)?;
         Ok(Self {
-            env: runtime.env().clone(),
+            env: runtime.base().env().clone(),
             run_id,
             lineage_root,
             task_ids,
@@ -184,7 +184,7 @@ impl GateContext {
             base_branch,
             base_sync,
             admission,
-            workspace_id: runtime.workspace_id()?,
+            workspace_id: runtime.base().workspace_id()?,
             repository,
             task_digests,
             claimed: claim_id.is_some(),
@@ -315,11 +315,11 @@ pub(super) fn reconcile_claimed_review_admission(
 /// gate reviews exactly the claimed task as that leaf's bound run, or not at
 /// all.
 fn claimed_leaf_claim(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     task_ids: &[String],
 ) -> Result<Option<String>, OrbitError> {
-    if !runtime.role().is_worker() {
+    if !runtime.base().role().is_worker() {
         return Ok(None);
     }
     let leaf = crate::app::run::current_claimed_leaf(runtime)?;

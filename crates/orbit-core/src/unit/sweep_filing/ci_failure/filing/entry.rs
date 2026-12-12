@@ -10,18 +10,15 @@ use super::assess::{ClusterAssessments, assess_clusters};
 use super::file_clusters::{dependency_fold, file_clusters};
 use super::report::{current_failures_outcome, empty_clusters_outcome};
 use super::snapshot::{SnapshotPreparation, prepare_snapshot, register_clusters};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
+use crate::runtime::Run;
 use crate::unit::sweep_filing::ci_failure::branch_observation::{
     note_branch_retention, retain_branch_observations,
 };
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 
-pub(crate) fn file_ci_failure_tasks(
-    runtime: &OrbitRuntime,
-    input: &Value,
-) -> Result<Value, OrbitError> {
+pub(crate) fn file_ci_failure_tasks(runtime: &Run, input: &Value) -> Result<Value, OrbitError> {
     let output = file_ci_failure_tasks_with_ops(runtime, input, runtime, |params| {
         task::add_task(runtime, params).map(|task| task.id)
     })?;
@@ -70,7 +67,7 @@ pub(crate) fn file_ci_failure_tasks(
 }
 
 pub(crate) fn file_ci_failure_tasks_with_ops<L, F>(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     lookup: &L,
     mut add_task: F,
@@ -79,7 +76,10 @@ where
     L: DuplicateTaskLookup + ?Sized,
     F: FnMut(TaskAddParams) -> Result<String, OrbitError>,
 {
-    let now = runtime.ci_failure_time().unwrap_or_else(chrono::Utc::now);
+    let now = runtime
+        .base()
+        .ci_failure_time()
+        .unwrap_or_else(chrono::Utc::now);
     let mut snapshot = match prepare_snapshot(runtime.stored(), input, lookup, &mut add_task, now)?
     {
         SnapshotPreparation::Finished(output) => return Ok(output),

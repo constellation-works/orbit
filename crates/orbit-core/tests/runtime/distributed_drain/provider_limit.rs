@@ -488,7 +488,7 @@ fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
     // The owner's readiness reports the wait with its reset.
     let owner = &pair.wire.owner;
     let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner.run(), &[], None, 50, &[])
             .unwrap();
     let entry = readiness["tasks"]
         .as_array()
@@ -514,7 +514,7 @@ fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
     };
     let attention =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            owner,
+            owner.run(),
             "orbit.attention",
             json!({"kind": ["provider_limit_wait"]}),
             None,
@@ -644,7 +644,7 @@ fn a_stopped_owner_census_row_falls_back_to_local_provider_limits() {
     );
 
     let running =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner.run(), &[], None, 50, &[])
             .unwrap();
     let running_task = running["tasks"]
         .as_array()
@@ -668,7 +668,7 @@ fn a_stopped_owner_census_row_falls_back_to_local_provider_limits() {
     let run_before = jobs.get_job_run(&run_id).unwrap().unwrap();
 
     let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner.run(), &[], None, 50, &[])
             .unwrap();
     let entry = readiness["tasks"]
         .as_array()
@@ -694,7 +694,7 @@ fn a_stopped_owner_census_row_falls_back_to_local_provider_limits() {
     };
     let attention =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            owner,
+            owner.run(),
             "orbit.attention",
             json!({"kind": ["provider_limit_wait"]}),
             None,
@@ -750,7 +750,7 @@ fn distinct_pool_resets_drive_readiness_and_attention() {
     let drain = pair.run_drain();
     pair.pass(&drain);
     let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner.run(), &[], None, 50, &[])
             .unwrap();
     for (index, crew, reset) in [(0, "luna", short), (1, "sol", long)] {
         let row = readiness["tasks"]
@@ -774,7 +774,7 @@ fn distinct_pool_resets_drive_readiness_and_attention() {
     };
     let attention =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            owner,
+            owner.run(),
             "orbit.attention",
             json!({"kind": ["provider_limit_wait"]}),
             None,
@@ -812,7 +812,7 @@ fn an_allowlisted_member_sets_the_reset_when_a_disallowed_member_resets_sooner()
     let pass = pair.pass(&drain);
     assert!(pair.owner_claims().is_empty(), "{pass:#}");
     let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner.run(), &[], None, 50, &[])
             .unwrap();
     for task in &pair.tasks {
         let row = readiness["tasks"]
@@ -842,7 +842,7 @@ fn an_allowlisted_member_sets_the_reset_when_a_disallowed_member_resets_sooner()
     };
     let attention =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            owner,
+            owner.run(),
             "orbit.attention",
             json!({"kind": ["provider_limit_wait"]}),
             None,
@@ -873,7 +873,7 @@ fn distinct_local_pool_resets_select_the_earliest_member() {
         orbit_core::runtime::record_provider_limit(owner.stored(), &reading).unwrap();
     }
     let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner.run(), &[], None, 50, &[])
             .unwrap();
     for (index, crew, reset) in [(0, "luna", short), (1, "sol", long)] {
         let row = readiness["tasks"]
@@ -921,7 +921,7 @@ fn a_crew_the_follower_lacks_is_still_crew_unavailable() {
     );
     assert!(receipt.provider_limited.is_empty(), "{receipt:#?}");
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &[],
         None,
         50,

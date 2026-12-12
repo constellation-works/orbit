@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 
 use super::snapshot::{self, MAX_READINESS_LIMIT, ReadinessDepth, ReadinessDetail};
 use super::{drain_progress, hosts};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::workspace_auto::drains::workspace_drains;
 
@@ -21,7 +21,7 @@ pub struct FleetReadinessFacts {
 
 /// Read-only projection of the current auto-drain admission snapshot.
 pub fn workspace_auto_readiness(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_ids: &[String],
     max_active_leaf_runs: Option<u32>,
     limit: usize,
@@ -38,7 +38,7 @@ pub fn workspace_auto_readiness(
 /// stale-run reconciliation: it neither reserves work nor creates a pipeline
 /// run, and its answer can go stale immediately after the stores are read.
 pub(crate) fn workspace_auto_readiness_with_statuses(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_ids: &[String],
     max_active_leaf_runs: Option<u32>,
     limit: usize,
@@ -64,7 +64,7 @@ pub(crate) fn workspace_auto_readiness_with_statuses(
 /// (`reason: task_not_found`) instead of failing the listing. `None`
 /// is [`workspace_auto_readiness`].
 pub(crate) fn workspace_auto_readiness_with_detail(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_ids: &[String],
     detail_task_id: Option<&str>,
     max_active_leaf_runs: Option<u32>,
@@ -119,7 +119,7 @@ pub fn fleet_readiness_facts(rt: &Stored) -> FleetReadinessFacts {
 /// (`approvals` is null; `blocking_claims`, `replica` and
 /// `validation_env_warning` are absent). Read-only like that snapshot.
 pub fn workspace_fleet_readiness(
-    rt: &OrbitRuntime,
+    rt: &Run,
     facts: &FleetReadinessFacts,
 ) -> Result<Value, OrbitError> {
     snapshot::readiness_snapshot(

@@ -37,7 +37,7 @@ description = "Operator work"
 
 fn file(runtime: &crate::OrbitRuntime, description: &str) -> Vec<String> {
     task::add_task_screened(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Operator task".into(),
             description: description.into(),

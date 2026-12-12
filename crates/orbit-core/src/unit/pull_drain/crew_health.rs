@@ -9,12 +9,12 @@ use orbit_types::workflow::{CrewExclusion, CrewExclusionSource, CrewPoolExclusio
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::unit::crew_pool;
 
 pub(crate) fn record_pool_crew_health(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     input: &Value,
     allowed: Option<&CrewAllowlist>,
@@ -38,7 +38,7 @@ pub(crate) fn record_pool_crew_health(
         let window_allowed = window
             .allowed
             .as_ref()
-            .map(|names| runtime.crew_allowlist(names))
+            .map(|names| runtime.host().crew_allowlist(names))
             .transpose()?
             .flatten();
         let allowed = allowed.or(window_allowed.as_ref());
@@ -48,7 +48,7 @@ pub(crate) fn record_pool_crew_health(
             exclusions
         };
         let unset = crate::app::run::unset_crew_env(runtime);
-        let crew_settings = runtime.admission_crew_settings();
+        let crew_settings = runtime.host().admission_crew_settings();
         let crews = &crew_settings.crews;
         let mut excluded = BTreeMap::new();
         // Crews excluded by a provider usage window with a known reset, and
@@ -100,6 +100,7 @@ pub(crate) fn record_pool_crew_health(
         let now = Utc::now();
         let mut warnings = Vec::new();
         runtime
+            .stored()
             .stores()
             .jobs()
             .update_run_state(run_id, &mut |_, state| {
@@ -156,7 +157,7 @@ pub(crate) fn record_pool_crew_health(
                 &open_pool_crew_filter(&crew),
                 &|row| exclusion_reason_from_body(&row.record.body, &crew).as_deref() == Some(streak.reason.as_str()),
                 FrictionAddParams {
-                actor: Some(Box::new(runtime.automated_record_actor(Some(run_id)))),
+                actor: Some(Box::new(runtime.host().automated_record_actor(Some(run_id)))),
                 model: "system".into(),
                 title: Some(format!("Pool crew `{crew}` excluded on every admission pass")),
                 body: format!("{}\nInspect `orbit run show {run_id}` and the managed launcher's environment; after repairing an env source, restart the service and start a new drain.\ndedupe-key: {key}\n", streak.describe(&crew)),

@@ -13,16 +13,16 @@ use super::pilot::PilotRequestMode;
 use super::show::show;
 use super::write::TaskWriteOutput;
 use super::{TaskDispatchPort, TaskReviewPort, ToolCall};
-use crate::OrbitRuntime;
 use crate::app::port::{TaskJob, TaskReview};
 use crate::app::task;
 use crate::app::tool_fields::serialize_error;
+use crate::runtime::Run;
 
 /// Run one migrated task verb. A write also answers the id it persisted, for
 /// the redaction audit. A resident action key comes from the authenticated
 /// broker and records that the live cycle held the right this write needs.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     call: ToolCall<'_>,
     verb: TaskVerb,
     input: Value,
@@ -38,7 +38,7 @@ pub(super) fn dispatch(
     let resident_cycle_admitted = call.resident_action_key.is_some();
     // A managed agent's declared context, read once for the verbs that refuse it.
     let managed_agent = orbit_common::governance::authorization::agent_context_declared(
-        runtime.execution_env_policy().process_env(),
+        runtime.base().execution_env_policy().process_env(),
     );
     let read = |value: Result<Value, OrbitError>| value.map(|value| (value, None));
     let written = |output: Result<TaskWriteOutput, OrbitError>| {
@@ -84,6 +84,7 @@ pub(super) fn dispatch(
         TaskVerb::Repilot => {
             if !resident_cycle_admitted {
                 runtime
+                    .stored()
                     .admit_operator_operation("orbit.task.repilot", call.caller.session_context)?;
             }
             let id = input.required_string("id")?;

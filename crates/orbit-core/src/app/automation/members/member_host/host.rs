@@ -91,7 +91,7 @@ impl MemberHost for Host<'_> {
         // Only a status inspection (`dry_run`) reads the shared index: a real
         // evaluation retires members from this check, so it keeps its fresh
         // per-evaluation read.
-        let workspace_key = self.runtime.shared_root().display().to_string();
+        let workspace_key = self.runtime.base().shared_root().display().to_string();
         let cached_index;
         let direct_index;
         let indexed: &std::collections::BTreeMap<String, TaskStatus> = match self.inspection_cache {
@@ -139,6 +139,7 @@ impl MemberHost for Host<'_> {
 
     fn lookup(&self, attempt: &MemberAttempt) -> Result<Option<String>, AutomationError> {
         self.runtime
+            .stored()
             .stores()
             .jobs()
             .automation_job_for_key(&attempt.action_key)
@@ -146,10 +147,13 @@ impl MemberHost for Host<'_> {
     }
 
     fn admit(&self, attempt: &MemberAttempt) -> Result<String, AutomationError> {
-        self.runtime.ensure_coordination_task_write_permitted()?;
+        self.runtime
+            .stored()
+            .ensure_coordination_task_write_permitted()?;
 
         let state = self
             .runtime
+            .stored()
             .sqlite_store()?
             .read()
             .and_then(|snapshot| snapshot.automation().state(&attempt.consumer))?
@@ -245,7 +249,7 @@ impl Host<'_> {
     pub(super) fn cached_task(&self, id: &str) -> Result<Task, OrbitError> {
         match self.inspection_cache {
             Some(cache) if self.dry_run => {
-                let workspace_key = self.runtime.shared_root().display().to_string();
+                let workspace_key = self.runtime.base().shared_root().display().to_string();
                 cache.task(&workspace_key, id, || {
                     task::get_task(self.runtime.stored(), id)
                 })
@@ -266,7 +270,7 @@ impl Host<'_> {
     ) -> Result<BTreeMap<String, std::collections::BTreeSet<String>>, OrbitError> {
         match self.inspection_cache {
             Some(cache) if self.dry_run => {
-                let workspace_key = self.runtime.shared_root().display().to_string();
+                let workspace_key = self.runtime.base().shared_root().display().to_string();
                 cache.preparations(&workspace_key, kind, fetch)
             }
             _ => fetch(),

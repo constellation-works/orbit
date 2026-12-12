@@ -87,6 +87,9 @@ pub struct Base {
     /// The observation clock for deterministic CI-failure filing. `None` is
     /// the current UTC time.
     pub(crate) ci_failure_time: Option<chrono::DateTime<chrono::Utc>>,
+    /// The repository this checkout delivers to, or why it could not be
+    /// read, remembered after the first read. Clones of one runtime share it.
+    delivery_repository: Arc<std::sync::OnceLock<Result<String, String>>>,
     /// Keeps an in-memory runtime's roots alive. Declared last so every path
     /// above is dropped before the directory is removed.
     _temp_dir: Option<Arc<tempfile::TempDir>>,
@@ -122,8 +125,18 @@ impl Base {
             workspace_forward_warning: None,
             composition_snapshot: None,
             ci_failure_time: None,
+            delivery_repository: Arc::default(),
             _temp_dir: temp_dir,
         }
+    }
+
+    /// The repository this checkout delivers to, read with `read` the first
+    /// time and remembered, failure included.
+    pub fn delivery_repository(
+        &self,
+        read: impl FnOnce() -> Result<String, String>,
+    ) -> Result<String, String> {
+        self.delivery_repository.get_or_init(read).clone()
     }
 
     /// The process's role, resolved once when this base was built.

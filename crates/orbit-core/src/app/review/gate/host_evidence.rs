@@ -50,13 +50,13 @@ use std::collections::BTreeMap;
 
 use super::context::GateContext;
 use super::judgement::{Judgement, write_artifact};
-use crate::OrbitRuntime;
 use crate::app::review::CargoOwners;
 use crate::app::review::evidence::{
     canonical_requirements, covers_deferral, satisfied_external_evidence,
 };
 use crate::app::review::fulfilment_artifact_paths;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 
 impl Judgement {
     /// Run each `host_sandbox_test` requirement this settlement's host can
@@ -64,7 +64,7 @@ impl Judgement {
     /// to count on `candidate`.
     pub(super) fn fulfil_host_evidence(
         &mut self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         context: &GateContext,
         attempt_id: &str,
         candidate: &SourceRevision,

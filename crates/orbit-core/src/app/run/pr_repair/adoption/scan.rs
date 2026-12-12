@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 use super::pass_types::TASK_LEAF_SCAN;
 use super::{PassReads, RepairAuthority, RepairObservation, Verdict};
 use super::{plan_repair, repair_verdict, skip_detail_with_budget, start_repair};
-use crate::OrbitRuntime;
 use crate::app::run::AdoptionAuthority;
 use crate::app::run::OUT_OF_RUN_AUTO_FIX_KEY;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
@@ -19,7 +19,7 @@ use crate::runtime::run_input::carried_task_ids;
 /// Returns the repairs started and the candidates left alone, and the
 /// pass's own error when it could not read its candidates. Never fails.
 pub(crate) fn repair_out_of_run_pull_requests(
-    rt: &OrbitRuntime,
+    rt: &Run,
     authority: &AdoptionAuthority<'_>,
     budget: usize,
 ) -> Value {
@@ -32,10 +32,10 @@ pub(crate) fn repair_out_of_run_pull_requests(
                        request out of run",
         });
     }
-    if rt.is_write_free() {
+    if rt.stored().is_write_free() {
         return json!({ "started": [], "skipped": [], "hold_reason": "write_free" });
     }
-    let throttled = rt.resource_admission().throttle.is_some();
+    let throttled = rt.host().resource_admission().throttle.is_some();
     let repair_authority = RepairAuthority {
         drain_run_id: Some(authority.drain_run_id),
         actor: Some(authority.drain_run_id),

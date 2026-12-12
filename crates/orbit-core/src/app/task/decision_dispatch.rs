@@ -11,12 +11,12 @@ use super::{
 };
 use super::{TaskPluginApplyPort, TaskResidentPort, ToolCall};
 use super::{decision_request_json, raise_plugin_decision};
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::authorization::resolved_caller_capabilities;
 
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     call: ToolCall<'_>,
     verb: DecisionVerb,
     input: Value,
@@ -61,7 +61,7 @@ pub(super) fn dispatch(
                         "`options` must be an array of {{label, consequence, recommended}} objects: {error}"
                     ))
                 })?;
-            let filer = super::effective_actor_label(runtime.actor_label(), agent, model)?;
+            let filer = super::effective_actor_label(runtime.base().actor_label(), agent, model)?;
             let task_id = input.optional_string("task_id")?;
             let host = input.optional_string("host")?;
             let question = input.required_string("question")?;

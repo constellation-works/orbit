@@ -17,7 +17,7 @@ pub(super) fn select_workspace(fx: &mut Fixture, rt: OrbitRuntime) {
 pub(super) fn seated(fx: &Fixture, seat: &str, title: &str) -> (String, String) {
     let (watched, mandate) = fx.watched_mandate(title);
     let mut doc =
-        resident::show_resident_mandate(&fx.runtime, &mandate).unwrap()["mandate"].clone();
+        resident::show_resident_mandate(fx.runtime.run(), &mandate).unwrap()["mandate"].clone();
     doc["seat"] = json!(seat);
     doc["workspaces"] = json!([seat]);
     fx.update_task(
@@ -35,7 +35,7 @@ pub(super) fn seated(fx: &Fixture, seat: &str, title: &str) -> (String, String) 
 
 pub(super) fn close_cycle(fx: &Fixture, brief: &Value, run: &str) {
     fx.checkpoint(brief, run);
-    resident::finish_resident_cycle(&fx.runtime, run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), run).unwrap();
     fx.stop_run(run, JobRunState::Success);
 }
 
@@ -111,7 +111,7 @@ fn operator_queue_contains(fx: &Fixture, id: &str) -> bool {
 }
 
 pub(super) fn request(rt: &OrbitRuntime, id: &str) -> DecisionRequest {
-    task::get_decision_request(rt, id).unwrap().unwrap()
+    task::get_decision_request(rt.run(), id).unwrap().unwrap()
 }
 
 #[test]
@@ -742,7 +742,7 @@ fn exercise_reader(shadow: bool) {
         Some("fixture-machine".into()),
     );
     let due = |at| {
-        evaluate_routine(&clock, &routine(), true, at)
+        evaluate_routine(clock.run(), &routine(), true, at)
             .unwrap()
             .state
             .and_then(|state| state.members)
@@ -954,7 +954,8 @@ fn exercise_reader(shadow: bool) {
         assert!(request(&fx.runtime, &declined).awaits_operator());
 
         let reversed =
-            task::reverse_decision_answer(&fixture_operator(&fx), &id, "human:fixture").unwrap();
+            task::reverse_decision_answer((fixture_operator(&fx)).run(), &id, "human:fixture")
+                .unwrap();
         assert!(reversed.awaits_operator());
         assert!(reversed.resolution.is_none());
 
@@ -1007,7 +1008,7 @@ fn exercise_lease_transitions() {
     assert_eq!(lease.mandate, preferred);
     assert_eq!(lease.term, 2);
     fx.checkpoint_with_outcome(&brief, &run, "handoff");
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     fx.stop_run(&run, JobRunState::Success);
     assert_eq!(store.consensus_lease().unwrap().unwrap().expires_at_ms, 0);
 

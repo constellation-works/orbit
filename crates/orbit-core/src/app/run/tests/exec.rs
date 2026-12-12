@@ -133,7 +133,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                     .finish();
                 tracing::subscriber::with_default(subscriber, || {
                     crate::app::run::finalize_v2_pipeline_run(
-                        &runtime,
+                        runtime.run(),
                         &run,
                         &input,
                         started,
@@ -275,7 +275,7 @@ fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
             let error = crate::OrbitError::Execution(limit.into());
             let outcome = if as_error { Err(&error) } else { Ok(&result) };
             crate::app::run::finalize_v2_pipeline_run(
-                &runtime,
+                runtime.run(),
                 &run,
                 &input,
                 started,
@@ -401,7 +401,7 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
         parked: None,
     };
     crate::app::run::finalize_v2_pipeline_run(
-        &runtime,
+        runtime.run(),
         &run,
         &input,
         started,
@@ -497,7 +497,7 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
         parked: None,
     };
     crate::app::run::finalize_v2_pipeline_run(
-        &runtime,
+        runtime.run(),
         &run,
         &input,
         started,

@@ -16,7 +16,7 @@ fn raise(fx: &Fixture, filer: &str, task: &str, question: &str, topic: &str) -> 
 }
 
 fn list(fx: &Fixture, input: Value) -> Value {
-    orbit_core::adapter::tool_execution::run_tool(&fx.runtime, "orbit.decision.list", input)
+    orbit_core::adapter::tool_execution::run_tool(fx.runtime.run(), "orbit.decision.list", input)
         .unwrap()
 }
 
@@ -62,7 +62,7 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
     assert_eq!(price["recommended"], "1", "{price}");
     let operator = fx.operator();
     task::answer_decision_request_as_human(
-        &operator,
+        operator.run(),
         &price_id,
         "1",
         Some("Kept per the vendor quote".into()),
@@ -71,7 +71,7 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
     )
     .unwrap();
     task::answer_decision_request_as_human(
-        &operator,
+        operator.run(),
         &cache_id,
         "2",
         None,
@@ -175,7 +175,7 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
 
     // The dashboard envelope carries the same page.
     let dashboard = task::list_decision_requests_projected(
-        &fx.runtime,
+        fx.runtime.run(),
         &DecisionListQuery {
             states: vec!["answered".into()],
             limit: Some(1),
@@ -203,7 +203,7 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
         json!({"limit": -1}),
     ] {
         let error = orbit_core::adapter::tool_execution::run_tool(
-            &fx.runtime,
+            fx.runtime.run(),
             "orbit.decision.list",
             refused.clone(),
         )
@@ -215,20 +215,20 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
     }
 
     // The single-request read serves the show form and refuses unknown ids.
-    let shown = task::decision_request_shown(&fx.runtime, &cache_id, None).unwrap();
+    let shown = task::decision_request_shown(fx.runtime.run(), &cache_id, None).unwrap();
     assert_eq!(shown["state"], "answered");
     assert_eq!(shown["resolution"]["answer_id"], "2", "{shown}");
     assert_eq!(
         shown,
         orbit_core::adapter::tool_execution::run_tool(
-            &fx.runtime,
+            fx.runtime.run(),
             "orbit.decision.show",
             json!({"id": cache_id})
         )
         .unwrap()
     );
     assert!(matches!(
-        task::decision_request_shown(&fx.runtime, "dr-missing", None),
+        task::decision_request_shown(fx.runtime.run(), "dr-missing", None),
         Err(OrbitError::DecisionRefused {
             code: DecisionRefusalCode::RequestNotFound,
             ..

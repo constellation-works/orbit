@@ -8,9 +8,10 @@ use crate::app::run::{
     JobRunProjectionEvidence, JobRunProjectionProfile, RecordedJobRun,
     display_steps_with_agent_execution_to_json, project_job_run, run_display_steps,
 };
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run::{RunAuditView, RunProviderProcess};
-use crate::{JobRun, NotFoundKind, OrbitError, OrbitRuntime};
+use crate::{JobRun, NotFoundKind, OrbitError};
 
 /// One lazy scan of a run's audit trail, shared by the steps and
 /// provider-process halves of a single run-detail response.
@@ -42,7 +43,7 @@ impl LazyRunAuditView<'_> {
     }
 }
 
-pub(super) fn job_run_detail_to_json(runtime: &OrbitRuntime, run: &JobRun) -> Value {
+pub(super) fn job_run_detail_to_json(runtime: &Run, run: &JobRun) -> Value {
     // [ORB-10971] Read the run's pipeline state. This projection used to drop
     // it entirely, so the dashboard could not see the waiting reasons or the
     // child-dispatch lineage the CLI already showed.
@@ -157,7 +158,7 @@ pub(super) fn job_run_detail_to_json(runtime: &OrbitRuntime, run: &JobRun) -> Va
     // The registered workspace that holds the run. `locate_run` may serve a
     // run from a workspace other than the requested one, so a client cannot
     // infer the owner from the `workspace` it asked for.
-    let workspace_id = runtime.workspace_id().ok();
+    let workspace_id = runtime.base().workspace_id().ok();
     let mut detail = json!({
         "run": full,
         "workspace_id": workspace_id,
@@ -226,7 +227,7 @@ pub(super) fn recorded_run_detail_to_json(reader: &Stored, recorded: &RecordedJo
 /// A non-terminal row is replaced by [`crate::app::run::show_job_run`] so a
 /// dead leaf does not stay running. A row that cannot be read is left out,
 /// and the dispatch renders with null state and task labels.
-fn load_child_runs(runtime: &OrbitRuntime, child_ids: &[String]) -> HashMap<String, JobRun> {
+fn load_child_runs(runtime: &Run, child_ids: &[String]) -> HashMap<String, JobRun> {
     if child_ids.is_empty() {
         return HashMap::new();
     }

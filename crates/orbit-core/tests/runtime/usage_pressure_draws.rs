@@ -157,7 +157,7 @@ impl Fixture {
     ) -> Task {
         std::fs::write(self.root.path().join("repo").join(name), "fixture\n").unwrap();
         orbit_core::app::task::add_task(
-            &self.runtime(),
+            self.runtime().run(),
             TaskAddParams {
                 title: format!("Usage pressure fixture {name}"),
                 description: "A task whose crew draw weighs usage pressure.".into(),
@@ -205,7 +205,7 @@ impl Fixture {
         jobs.finalize_job_run(&source.run_id, JobRunState::Failed, Utc::now(), Some(1))
             .unwrap();
         let replay = orbit_core::app::run::submit_replay_run(
-            &runtime,
+            runtime.run(),
             &source.run_id,
             None,
             None,
@@ -562,7 +562,7 @@ fn a_complexity_rerate_of_a_pool_task_draws_with_usage_pressure() {
         let task = fx.task("rerated.txt", TaskComplexity::Medium, None, &[]);
         assert_eq!(task.crew.as_deref(), Some("sol"));
         orbit_core::adapter::tool_execution::run_tool(
-            &fx.runtime(),
+            fx.runtime().run(),
             "orbit.task.update",
             json!({"id": task.id, "complexity": "hard", "model": "codex"}),
         )

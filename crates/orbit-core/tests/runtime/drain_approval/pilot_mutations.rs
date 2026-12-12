@@ -77,8 +77,13 @@ fn replay_does_not_certify_operator_edits_as_pilot_output() {
             .action("apply_task_pilot_results", input.clone())
             .unwrap();
         assert_eq!(written["applied_count"], 1, "{written}");
-        task::update_task_as_human(&workspace.runtime, &task.id, edit, "human:fixture".into())
-            .unwrap();
+        task::update_task_as_human(
+            workspace.runtime.run(),
+            &task.id,
+            edit,
+            "human:fixture".into(),
+        )
+        .unwrap();
         input["promotion_authorized"] = json!(true);
         input["drain_promotion"] = json!({"run_id": drain});
         let replay = workspace.action("apply_task_pilot_results", input).unwrap();
@@ -136,7 +141,7 @@ fn pilot_routing_and_crew_redraw_are_approved_once_and_preserve_host_holds() {
             TaskComplexity::Low,
         );
         let task = task::update_task_as_human(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &task.id,
             TaskUpdateParams {
                 acceptance_criteria: Some(vec![
@@ -245,7 +250,7 @@ fn pilot_routing_and_crew_redraw_are_approved_once_and_preserve_host_holds() {
             orbit_core::runtime::with_host_os(workspace.runtime.clone(), Some(HostOs::Linux));
         assert_eq!(exclusion(&workspace).as_deref(), Some("host_os_mismatch"));
         task::update_task_as_human(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &task.id,
             TaskUpdateParams {
                 tags: Some(vec![]),

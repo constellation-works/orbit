@@ -11,7 +11,7 @@ use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 pub(super) fn add_task(runtime: &crate::OrbitRuntime, title: &str) -> orbit_types::task::Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: "Exercise transition compare-and-set behavior.".to_string(),
@@ -27,7 +27,7 @@ pub(super) fn add_task(runtime: &crate::OrbitRuntime, title: &str) -> orbit_type
 
 pub(super) fn set_status(runtime: &crate::OrbitRuntime, id: &str, status: TaskStatus) {
     task::update_task(
-        runtime,
+        runtime.run(),
         id,
         TaskUpdateParams {
             status: Some(status),

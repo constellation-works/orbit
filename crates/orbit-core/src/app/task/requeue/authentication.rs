@@ -11,10 +11,10 @@ use super::candidate::{
 };
 use super::operator::unsettled_run;
 use super::{HandoffReceipt, operator_discard_hint};
-use crate::OrbitRuntime;
 use crate::app::task::ConflictSourceRepairRoute;
 use crate::app::task::authoritative_recovery_outcome;
 use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
+use crate::runtime::Run;
 
 /// Why a plain blocked-to-backlog move is already guaranteed to fail based
 /// solely on local state, and which operator action can succeed instead.
@@ -45,14 +45,14 @@ impl BacklogReturnOverride {
 /// published). A refusal leaves the task in its current status with
 /// nothing written.
 pub(crate) fn authenticate_published_backlog_return(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
 ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
     authenticate_published_backlog_return_with(rt, task, None, false)
 }
 
 pub(crate) fn authenticate_published_backlog_return_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: Option<&[TaskHistoryEntry]>,
     observational: bool,
@@ -84,7 +84,7 @@ pub(crate) fn authenticate_published_backlog_return_with(
 /// already guaranteed to fail based solely on local state (without querying
 /// remotes or the forge), and the operator action that can succeed.
 pub(crate) fn backlog_return_refused_locally(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
 ) -> Option<BacklogReturnOverride> {
     let cancel_if_live = |run_id: &str| {
@@ -149,7 +149,7 @@ pub(crate) fn backlog_return_refused_locally(
 }
 
 pub(super) fn authenticate_operator_requeue(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     receipt: Option<&HandoffReceipt>,
 ) -> Result<Option<(Option<TaskHistoryEntry>, SourceRepairBinding)>, OrbitError> {
@@ -157,7 +157,7 @@ pub(super) fn authenticate_operator_requeue(
 }
 
 pub(super) fn authenticate_operator_requeue_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     receipt: Option<&HandoffReceipt>,
     history: Option<&[TaskHistoryEntry]>,

@@ -34,7 +34,6 @@ use super::requeue_count::recent_requeues;
 use super::{
     FINAL_RECOVERY_CI_RERUN_EVENT, FINAL_RECOVERY_REQUEUED_EVENT, FINAL_RECOVERY_RESUMED_EVENT,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskDispatchPort;
@@ -42,6 +41,7 @@ use crate::app::task::blocked_recovery::{
     BLOCKED_TASK_TRIAGE_RESUMED_EVENT, BlockSource, blocking_run_of,
 };
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::stored::friction::FrictionReach;
 
@@ -87,7 +87,7 @@ pub(in crate::app::task) fn mechanical_bound(
 
 /// `resume_run`: resume the blocking run once, readmitting the task.
 pub(super) fn plan_resume_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     request: &FinalRecoveryRequest,
     header: &str,
@@ -159,7 +159,7 @@ pub(super) fn plan_resume_run(
 /// per head, and requeue the task. The check read does not wait on
 /// GitHub mergeability: `UNKNOWN` still carries the failed checks.
 pub(super) fn plan_rerun_ci(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     request: &FinalRecoveryRequest,
     header: &str,
@@ -203,8 +203,8 @@ pub(super) fn plan_rerun_ci(
             .github_pr_number()
             .and_then(|number| number.parse::<u64>().ok())
             .ok_or_else(|| format!("{STEP} refused: the task records no pull request"))?;
-        let repo_root = &rt.paths().repo_root;
-        let forge = rt.task_pr_forge();
+        let repo_root = &rt.base().paths().repo_root;
+        let forge = rt.host().task_pr_forge();
         let blockers = forge
             .pull_request_required_checks(repo_root, number)
             .map_err(|error| {

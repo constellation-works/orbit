@@ -9,15 +9,15 @@ use super::{
     ResidentMandateState, hand_off_stopped_resident_at, resident_cycle_id, resident_due,
     resident_view,
 };
-use crate::OrbitRuntime;
 use crate::app::automation::{
     AutomationResidentPort, DueMandate, MandateDue, MandateEvaluationMode,
 };
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Binds the `resident_due` consumer's mandate reads to the current
 /// workspace runtime.
-pub(crate) struct AutomationPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct AutomationPort<'a>(pub(crate) &'a Run);
 
 impl AutomationResidentPort for AutomationPort<'_> {
     fn mandate_due(

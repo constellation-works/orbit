@@ -9,12 +9,12 @@ use serde_json::Value;
 use std::str::FromStr;
 
 use super::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Run one search verb. The tool entry checked `input` against the verb's
 /// spec.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     verb: SearchVerb,
     input: &OperationInput,
     hub_granted: bool,

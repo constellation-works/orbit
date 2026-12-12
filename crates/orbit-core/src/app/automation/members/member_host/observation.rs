@@ -54,7 +54,7 @@ impl Host<'_> {
         // it in memory, exactly as the store's in-memory selection derives
         // it. Every observed status is in the snapshot's status set. A real
         // evaluation keeps its per-evaluation candidate read, as at base.
-        let workspace_key = self.runtime.shared_root().display().to_string();
+        let workspace_key = self.runtime.base().shared_root().display().to_string();
         let tasks = match self.inspection_cache {
             Some(cache)
                 if self.dry_run
@@ -135,7 +135,7 @@ impl Host<'_> {
             match self.trigger.kind {
                 StateTriggerKind::PreparationEligible => {
                     // Operator work: the pilot never assesses a human crew's task.
-                    if self.runtime.is_human_crew(task.crew.as_deref()) {
+                    if self.runtime.host().is_human_crew(task.crew.as_deref()) {
                         withheld.insert(task.id, "human_crew".into());
                         continue;
                     }
@@ -192,7 +192,7 @@ impl Host<'_> {
                     // the same binding notified once never refires, and a
                     // fresh request for a later binding is a new member.
                     // With the channel off the trigger is inert, as raising is.
-                    let requests = if self.runtime.decision_channel_enabled() {
+                    let requests = if self.runtime.base().decision_channel_enabled() {
                         task::get_task_decision_requests(self.runtime, &task.id)?
                     } else {
                         Vec::new()
@@ -224,7 +224,7 @@ impl Host<'_> {
                     // the request id, so one request gets one council. A
                     // request whose approval is `operator`, or whose council
                     // already settled, is the operator's and no member.
-                    if !self.runtime.is_human_crew(task.crew.as_deref()) {
+                    if !self.runtime.host().is_human_crew(task.crew.as_deref()) {
                         continue;
                     }
                     let requests =
@@ -380,7 +380,12 @@ impl Host<'_> {
             .filter(|(_, status)| SNAPSHOT_STATUSES.contains(status))
             .map(|(id, _)| id.clone())
             .collect();
-        let mut envelopes = self.runtime.stores().tasks().task_envelopes_for_ids(&ids)?;
+        let mut envelopes = self
+            .runtime
+            .stored()
+            .stores()
+            .tasks()
+            .task_envelopes_for_ids(&ids)?;
         if envelopes.len() != ids.len()
             || envelopes
                 .iter()

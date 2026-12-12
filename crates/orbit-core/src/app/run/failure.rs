@@ -10,8 +10,9 @@ use super::{Command, Operation};
 use crate::app::run::{
     RunFailureCause, RunFailureContextProfile, RunFailureContextWarning, RunFailureEvidence,
 };
+use crate::runtime::Run;
 use crate::runtime::Stored;
-use crate::{JobRun, JobRunState, OrbitRuntime, V2AuditEventFilter};
+use crate::{JobRun, JobRunState, V2AuditEventFilter};
 
 /// Exact phrase when a cancelled run has no recorded reason.
 const NO_REASON_RECORDED: &str = "no reason recorded";
@@ -26,7 +27,7 @@ impl<'a> Command<'a, Option<RunFailureCause>> {
 }
 
 /// The deepest recorded cause of `run`, falling back to its own evidence.
-fn failure_cause(rt: &OrbitRuntime, run: &JobRun) -> Option<RunFailureCause> {
+fn failure_cause(rt: &Run, run: &JobRun) -> Option<RunFailureCause> {
     let state = read_state(rt.stored(), &run.run_id);
     let chain = failure_root(rt, run, state.as_ref()).filter(|cause| {
         [cause.step.as_deref(), cause.message.as_deref()]
@@ -46,7 +47,7 @@ fn failure_cause(rt: &OrbitRuntime, run: &JobRun) -> Option<RunFailureCause> {
 }
 
 /// The diagnostic cause line the dashboard's task detail shows for `run`.
-pub(crate) fn failure_root_line(runtime: &OrbitRuntime, run: &JobRun) -> Option<String> {
+pub(crate) fn failure_root_line(runtime: &Run, run: &JobRun) -> Option<String> {
     let cause = failure_cause(runtime, run)?;
     format_cause_line(
         &cause.run_id,
@@ -89,7 +90,7 @@ fn format_cause_line(
 /// when the record has none. A failed supplementary read is logged and left
 /// out; it does not fail the detail page.
 pub(super) fn attach_run_failure_context(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &JobRun,
     state: Option<&PipelineState>,
     full: &mut Value,
@@ -106,7 +107,7 @@ pub(super) fn attach_run_failure_context(
 /// The deepest failed descendant, through the shared failure query. Every
 /// read this profile makes is supplementary, so it is logged, never raised.
 fn failure_root(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &JobRun,
     state: Option<&PipelineState>,
 ) -> Option<RunFailureCause> {

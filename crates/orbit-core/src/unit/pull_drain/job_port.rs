@@ -5,11 +5,11 @@ use orbit_store::contract::LocalPullAdmission;
 use orbit_types::workflow::JobRun;
 
 use super::settle;
-use crate::OrbitRuntime;
 use crate::app::run::JobPullSettlementPort;
 use crate::app::run::PullSettlementEntry;
+use crate::runtime::Run;
 
-pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct JobPort<'a>(pub(crate) &'a Run);
 
 impl JobPullSettlementPort for JobPort<'_> {
     fn settle_orphaned_admissions(&self) -> Vec<PullSettlementEntry> {

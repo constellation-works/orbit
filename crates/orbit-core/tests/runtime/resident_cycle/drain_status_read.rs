@@ -158,7 +158,7 @@ fn a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right(
             .expect("a cycle with no granted rights still reads its own workspace drain status");
         assert_status_payload(&reply, &home_id, false);
     });
-    resident::finish_resident_cycle(&fx.runtime, &run_no_grant).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run_no_grant).unwrap();
 
     // Mandate covering both `home` and `other`, with `workspaces` granted and
     // zero rights (`add: []`).
@@ -204,7 +204,7 @@ fn a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right(
             .expect("reads covered workspace drain status without rights");
         assert_status_payload(&other_reply, &other_id, false);
     });
-    resident::finish_resident_cycle(&fx.runtime, &run_multi).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run_multi).unwrap();
 
     // Also succeeds when the cycle holds a right (e.g. `dispatch`).
     let dispatch_mandate = fx.mandate(&watched);
@@ -331,7 +331,7 @@ fn drain_controls_from_a_cycle_and_status_outside_a_cycle_keep_operator_requirem
     });
 
     // (c) A finished (no longer live) resident cycle run.
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     fx.as_cycle_agent(&run, || {
         let error = drain_status(&fx.runtime, &workspace, McpCapability::Agent)
             .expect_err("finished resident cycle is refused");
@@ -804,7 +804,7 @@ fn denial_liveness_is_read_from_the_dispatching_env_not_the_runtime_env() {
     );
     let error =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-            &fx.runtime,
+            fx.runtime.run(),
             &dispatching,
             orbit_core::adapter::command::ToolCommandCall {
                 name: &tool,

@@ -12,12 +12,13 @@ use serde_json::{Value, json};
 
 use super::scheduler::open_auto_task_instances_from_tasks;
 use super::{AutoTaskListingRow, AutoTaskSkip, ListedAutoTask};
+use crate::Task;
 use crate::app::auto_task::ScheduleDisplayState;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run_logs::bounded_redacted_text;
-use crate::{OrbitRuntime, Task};
 
 /// The existing list document contract of each caller. Profiles perform only
 /// the reads that caller already required; HTTP supplies its request-wide task scan.
@@ -65,7 +66,7 @@ impl AutoTaskListingProfile<'_> {
 
 /// Project one list row using the caller's explicit public contract.
 pub fn project_auto_task_listing_row(
-    rt: &OrbitRuntime,
+    rt: &Run,
     row: &AutoTaskListingRow,
     profile: AutoTaskListingProfile<'_>,
 ) -> Result<Value, OrbitError> {
@@ -346,7 +347,7 @@ pub(crate) fn auto_task_definition_document(
 }
 
 fn http_listing_json(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &AutoTaskListingRow,
     minted: Result<&[&Task], &OrbitError>,
     now: DateTime<Utc>,

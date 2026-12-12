@@ -41,7 +41,7 @@ fn cancel_without_effort(pair: &Pair, leaf: String) -> (String, String) {
         .write(|tx| tx.job_run().put(&workspace, &run, None))
         .unwrap();
     orbit_core::app::run::cancel_job_run_with_options_and_policy(
-        &pair.follower,
+        pair.follower.run(),
         &leaf,
         "operator",
         "cli",
@@ -126,7 +126,7 @@ fn record_follower_launch_on(pair: &Pair, leaf: &str, effort: ReasoningEffort, m
 /// The owner's implementer scorecard model and effort of each row.
 fn owner_models_and_efforts(pair: &Pair) -> Vec<(Value, Value)> {
     let card = orbit_core::adapter::tool_execution::run_tool(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         "orbit.agents.scorecard",
         json!({"role": "implementers"}),
     )
@@ -174,7 +174,7 @@ fn forget_owner_settlement(pair: &Pair, claim: &str, field: Option<&str>) {
 /// The owner's implementer scorecard effort of each row.
 fn owner_efforts(pair: &Pair) -> Vec<Value> {
     let card = orbit_core::adapter::tool_execution::run_tool(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         "orbit.agents.scorecard",
         json!({"role": "implementers"}),
     )
@@ -221,7 +221,7 @@ fn a_followers_late_report_moves_a_settled_attempt_out_of_effort_unknown() {
 
     record_follower_launch(&pair, &leaf, ReasoningEffort::High);
     let rows_before = owner_coordination_rows(&pair);
-    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower)
+    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run())
         .expect("follower backfill");
     let added: Vec<_> = owner_coordination_rows(&pair)
         .into_iter()
@@ -248,7 +248,7 @@ fn a_followers_late_report_moves_a_settled_attempt_out_of_effort_unknown() {
     assert_eq!(reports, [sent]);
 
     let before = owner_state(&pair);
-    let again = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower)
+    let again = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run())
         .expect("second backfill");
     assert_eq!(
         (again.examined, again.recorded, again.replayed),
@@ -354,11 +354,11 @@ fn a_late_report_disagreeing_with_a_held_effort_is_refused_and_counted() {
     let pair = Pair::with_crews(&[Some("sol")]);
     let (leaf, _) = settled_without_effort(&pair);
     record_follower_launch(&pair, &leaf, ReasoningEffort::High);
-    let first = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower).unwrap();
+    let first = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run()).unwrap();
     assert_eq!(first.recorded, 1, "{first:#?}");
     record_follower_launch(&pair, &leaf, ReasoningEffort::Low);
     let before = owner_state(&pair);
-    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower).unwrap();
+    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run()).unwrap();
     assert_eq!(
         (report.examined, report.recorded, report.conflicting),
         (1, 0, 1),
@@ -376,7 +376,7 @@ fn a_leaf_without_a_follower_record_stays_unknown_and_is_counted() {
     let pair = Pair::with_crews(&[Some("sol")]);
     settled_without_effort(&pair);
     let before = owner_state(&pair);
-    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower).unwrap();
+    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run()).unwrap();
     assert_eq!(
         (report.examined, report.recorded, report.effort_unknown),
         (1, 0, 1),
@@ -404,7 +404,7 @@ fn an_owner_that_predates_the_report_refuses_it_without_changing_state() {
     *pair.wire.predates_late_effort.lock().unwrap() = true;
     let owner_before = owner_state(&pair);
     let follower_before = pair.follower_jobs.local_pull_admissions().unwrap();
-    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower).unwrap();
+    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run()).unwrap();
     assert_eq!(
         (report.examined, report.recorded, report.owner_unsupported),
         (2, 0, 2),
@@ -441,7 +441,7 @@ fn another_rpc_refusal_is_refused_without_changing_state() {
     *pair.wire.late_effort_rpc_refusal.lock().unwrap() =
         Some((-32603, "internal error".to_string()));
     let owner_before = owner_state(&pair);
-    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower).unwrap();
+    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run()).unwrap();
     assert_eq!(
         (
             report.examined,
@@ -466,7 +466,7 @@ fn a_connection_failure_remains_owner_unreachable() {
     *pair.wire.unreachable.lock().unwrap() = true;
     let owner_before = owner_state(&pair);
     let follower_before = pair.follower_jobs.local_pull_admissions().unwrap();
-    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower).unwrap();
+    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run()).unwrap();
     assert_eq!(
         (report.examined, report.recorded, report.owner_unreachable),
         (1, 0, 1),
@@ -523,7 +523,7 @@ fn a_late_report_for_a_claim_without_a_settlement_record_is_recorded() {
         "a refused report changes nothing"
     );
 
-    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower).unwrap();
+    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run()).unwrap();
     assert_eq!(
         (report.examined, report.recorded, report.refused),
         (1, 1, 0),
@@ -537,7 +537,7 @@ fn a_late_report_for_a_claim_without_a_settlement_record_is_recorded() {
     );
 
     let before = owner_state(&pair);
-    let again = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower).unwrap();
+    let again = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run()).unwrap();
     assert_eq!(
         (again.recorded, again.replayed, again.models_replayed),
         (0, 1, 1),
@@ -558,7 +558,7 @@ fn a_late_model_report_fills_an_absent_model_and_never_overwrites_one() {
         "the settlement recorded neither"
     );
     record_follower_launch_on(&pair, &leaf, ReasoningEffort::High, "model-fixture");
-    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower).unwrap();
+    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run()).unwrap();
     assert_eq!(
         (report.recorded, report.models_recorded),
         (1, 1),
@@ -619,7 +619,7 @@ fn a_replayed_crewless_report_can_be_enriched_with_its_crew() {
     );
 
     set_follower_run_crew(&pair, &leaf, "luna");
-    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower).unwrap();
+    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run()).unwrap();
     assert_eq!(
         (report.replayed, report.models_replayed),
         (1, 1),
@@ -648,7 +648,7 @@ fn set_follower_run_crew(pair: &Pair, leaf: &str, crew: &str) {
 /// The owner's implementer scorecard rows as `(crew, model, effort)`.
 fn owner_crew_models_and_efforts(pair: &Pair) -> Vec<(Value, Value, Value)> {
     let card = orbit_core::adapter::tool_execution::run_tool(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         "orbit.agents.scorecard",
         json!({"role": "implementers"}),
     )
@@ -682,7 +682,7 @@ fn a_re_crewed_task_keys_each_late_attempt_to_its_reported_crew() {
     record_follower_launch_on(&pair, &first_leaf, ReasoningEffort::High, "model-luna");
 
     task::update_task_as_human(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &task,
         orbit_core::app::task::TaskUpdateParams {
             crew: Some(Some("opus".into())),
@@ -699,7 +699,7 @@ fn a_re_crewed_task_keys_each_late_attempt_to_its_reported_crew() {
     set_follower_run_crew(&pair, &second_leaf, "opus");
     record_follower_launch_on(&pair, &second_leaf, ReasoningEffort::High, "model-opus");
 
-    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower).unwrap();
+    let report = orbit_core::app::agent::backfill_claimed_leaf_effort(pair.follower.run()).unwrap();
     assert_eq!(
         (report.examined, report.recorded, report.models_recorded),
         (2, 2, 2),
@@ -748,7 +748,7 @@ fn late_report(pair: &Pair, claim: &str, leaf: &str, crew: Option<&str>, model: 
 /// The crews the owner's live model ranking lists under `model`.
 fn owner_rank_crews(pair: &Pair, model: &str) -> Vec<Value> {
     let query = orbit_core::app::agent::RankQuery::parse(None, None, None, None, true).unwrap();
-    let rank = orbit_core::app::agent::rank(&pair.wire.owner, &query).expect("owner rank");
+    let rank = orbit_core::app::agent::rank(pair.wire.owner.run(), &query).expect("owner rank");
     rank["rows"]
         .as_array()
         .unwrap()
@@ -774,7 +774,7 @@ fn a_crewless_late_report_is_not_keyed_to_a_history_crew_of_another_model() {
     assert_eq!(pair.claimed_task(&leaf), re_crewed);
     late_report(&pair, &claim, &leaf, None, "model-opus");
     task::update_task_as_human(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &re_crewed,
         orbit_core::app::task::TaskUpdateParams {
             crew: Some(Some("opus".into())),
@@ -799,7 +799,7 @@ fn a_crewless_late_report_is_not_keyed_to_a_history_crew_of_another_model() {
     late_report(&pair, &claim, &leaf, Some("sol"), "model-sol");
 
     let card = orbit_core::adapter::tool_execution::run_tool(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         "orbit.agents.scorecard",
         json!({"role": "implementers"}),
     )

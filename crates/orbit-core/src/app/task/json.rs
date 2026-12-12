@@ -8,10 +8,10 @@ use super::{
     TaskLintReport, TaskRow, task_fields_response_json_projected_hydrated, task_record_json,
     task_reference_status_index, task_row_with_sidecars, task_show_json,
 };
-use crate::OrbitRuntime;
 use crate::app::tool_fields::serialize_error;
+use crate::runtime::Run;
 
-pub(crate) fn serialize_task(runtime: &OrbitRuntime, task: &Task) -> Result<Value, OrbitError> {
+pub(crate) fn serialize_task(runtime: &Run, task: &Task) -> Result<Value, OrbitError> {
     let status_by_id = task_reference_status_index(runtime.stored(), task)?;
     let row = task_row_with_sidecars(runtime.stored(), task.clone())?;
     task_record_json(runtime, &row, &status_by_id).map(Value::Object)
@@ -20,10 +20,7 @@ pub(crate) fn serialize_task(runtime: &OrbitRuntime, task: &Task) -> Result<Valu
 /// The full `orbit.task.show` record. This is [`task_show_json`] and nothing
 /// else: `next_step` and `final_recovery` are part of that record, present
 /// only when they apply.
-pub(crate) fn serialize_task_show(
-    runtime: &OrbitRuntime,
-    row: &TaskRow,
-) -> Result<Value, OrbitError> {
+pub(crate) fn serialize_task_show(runtime: &Run, row: &TaskRow) -> Result<Value, OrbitError> {
     let status_by_id = task_reference_status_index(runtime.stored(), &row.task)?;
     task_show_json(runtime, row, &status_by_id).map(Value::Object)
 }
@@ -36,7 +33,7 @@ pub(crate) fn serialize_task_lint_report(report: &TaskLintReport) -> Result<Valu
 /// `orbit.task.show` already hydrated,
 /// so its sidecar fields do not re-read the store.
 pub(crate) fn task_fields_to_json_from_row(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     fields: &[String],
     keyed_single: bool,

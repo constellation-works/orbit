@@ -22,9 +22,9 @@ use orbit_store::contract::{
 use orbit_types::workflow::{DrainWaitingTask, JobRun};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::{ChildPipelineAdmission, ChildSubmission};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::ALLOWED_CREWS_INPUT_KEY;
 
@@ -86,18 +86,18 @@ pub(crate) fn is_owner_repair_pull(
 /// Report each pending repair on the owner drain's pass, and start a
 /// repair-only pull for those whose fallback window has passed.
 pub(crate) fn owner_repair_fallback(
-    rt: &OrbitRuntime,
+    rt: &Run,
     drain: &OwnerRepairDrain<'_>,
 ) -> Result<OwnerRepairPass, OrbitError> {
     // A replica's checkout serves no claims.
-    if rt.role().is_replica() {
+    if rt.base().role().is_replica() {
         return Ok(OwnerRepairPass::default());
     }
-    let Some(location) = rt.automation_execution_location().cloned() else {
+    let Some(location) = rt.stored().automation_execution_location().cloned() else {
         return Ok(OwnerRepairPass::default());
     };
     let owner = AdmissionIdentity::trusted_local(location.clone());
-    let repairs = rt.stores().tasks().pending_repairs(&owner)?;
+    let repairs = rt.stored().stores().tasks().pending_repairs(&owner)?;
     if repairs.is_empty() {
         return Ok(OwnerRepairPass::default());
     }
@@ -159,10 +159,7 @@ pub(crate) fn owner_repair_fallback(
 }
 
 /// Why no repair pull may start this pass, or `None` when one may.
-fn repair_pull_wait(
-    rt: &OrbitRuntime,
-    drain: &OwnerRepairDrain<'_>,
-) -> Result<Option<String>, OrbitError> {
+fn repair_pull_wait(rt: &Run, drain: &OwnerRepairDrain<'_>) -> Result<Option<String>, OrbitError> {
     const DUE: &str = "its original executor has not taken it within the fallback window";
     if let Some(held) = drain.held {
         return Ok(Some(format!(
@@ -180,7 +177,7 @@ fn repair_pull_wait(
                  repair"
         )));
     }
-    let jobs = rt.stores().jobs();
+    let jobs = rt.stored().stores().jobs();
     if let Some(live) = jobs
         .list_pending_or_running_job_runs(PULL_DRAIN_JOB)?
         .into_iter()
@@ -224,21 +221,21 @@ fn repair_pull_wait(
 /// the drain, with the drain's crew restriction. `None` when the drain
 /// acknowledged an admissions stop first.
 fn submit_owner_repair_pull(
-    rt: &OrbitRuntime,
+    rt: &Run,
     drain: &OwnerRepairDrain<'_>,
     machine_id: &str,
 ) -> Result<Option<String>, OrbitError> {
     let Some(parent) = drain.drain_run_id else {
         return Ok(None);
     };
-    let logical = match rt.workspace_runtime_binding() {
+    let logical = match rt.base().workspace_runtime_binding() {
         Some(binding) => binding.logical_workspace_id.clone(),
-        None => rt.workspace_id()?,
+        None => rt.base().workspace_id()?,
     };
     let destination = PullDestination {
         owner_machine_id: machine_id.to_string(),
         selector: format!("{machine_id}/{logical}"),
-        owner_workspace_id: rt.workspace_id()?,
+        owner_workspace_id: rt.base().workspace_id()?,
         execution_machine_id: machine_id.to_string(),
     };
     let mut input = json!({
@@ -252,6 +249,7 @@ fn submit_owner_repair_pull(
         OWNER_REPAIR_PULL_INPUT_KEY: true,
     });
     if let Some(crews) = rt
+        .stored()
         .stores()
         .jobs()
         .get_job_run(parent)?

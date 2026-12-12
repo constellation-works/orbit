@@ -186,7 +186,7 @@ pub fn wait_with_grant(
 ) -> Result<AttentionWaitOutcome, OrbitError> {
     let runtime = core.runtime();
     wait_for_attention_delta(input, timeout, interval, &mut |input| {
-        let scope = AttentionWaitScope::redeem(&runtime.global_root(), token)?;
+        let scope = AttentionWaitScope::redeem(&runtime.base().global_root(), token)?;
         scope.check_input(&input)?;
         let session_context = ToolSessionContext {
             effective_capabilities: [McpCapability::Agent].into(),

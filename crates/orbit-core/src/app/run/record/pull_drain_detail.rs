@@ -5,13 +5,13 @@ use orbit_store::contract::DrainLeafOccupancy;
 use orbit_types::workflow::{PipelineState, PullBreaker};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::run::JobDrainPort;
 use crate::app::run::{DrainClaimedLeaf, PullCrewWindow, PullLeafClaim, RefusedPullSettlement};
+use crate::runtime::Run;
 
 /// Whether the run has a registered runtime capable of reading live evidence.
 pub(crate) enum RunPullDrainSource<'a> {
-    Registered(&'a OrbitRuntime),
+    Registered(&'a Run),
     /// Stored runs retain their checkpoint breaker, but have no live sections.
     Recorded,
 }

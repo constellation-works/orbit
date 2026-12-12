@@ -70,8 +70,8 @@ use orbit_types::workflow::OWNER_ROUTE_UNAVAILABLE_ERROR_CODE;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::runtime::Run;
 
 pub(super) const GET: &str = "orbit.task.artifact.get";
 
@@ -508,16 +508,15 @@ pub(super) fn denied(reason: &str) -> OrbitError {
 /// A claim whose owner is this machine is served only for a `review-*` read
 /// or put, which needs the activity scope the worker cannot derive itself.
 fn claim_binding<'a>(
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     run: &orbit_engine::PluginBrokerRun,
     review_artifact: bool,
 ) -> Result<&'a WorkerInvocation, OrbitError> {
     let binding = runtime
-        .run()
         .claim_owner()
         .map(|owner| owner.binding())
         .ok_or_else(|| denied("this run is not bound to a claim"))?;
-    let machine = runtime.automation_machine_identity();
+    let machine = runtime.stored().automation_machine_identity();
     let served = remote_owner(Some(binding), machine).is_some()
         || (review_artifact && machine.is_some_and(|machine| local_owner(binding, machine)));
     if !served {
@@ -699,7 +698,7 @@ pub(super) fn put_content(object: &Map<String, Value>) -> Result<Vec<u8>, OrbitE
 /// The caller has already checked the request's `cwd` and the run's tool
 /// policy, and records the audit row around this.
 pub(in crate::adapter::command::dispatch) fn execute_brokered(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &orbit_engine::PluginBrokerRun,
     tool: &str,
     input: Value,
@@ -708,7 +707,7 @@ pub(in crate::adapter::command::dispatch) fn execute_brokered(
     if matches!(tool, TASK_ADD | PUT)
         && let Some(run_id) = run.job_run_id.as_deref()
     {
-        crate::app::run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+        crate::app::run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
     }
     let object = input
         .as_object()
@@ -837,7 +836,7 @@ pub(in crate::adapter::command::dispatch) fn execute_brokered(
             )));
         }
     };
-    runtime.authorize_tool_operation(
+    runtime.host().authorize_tool_operation(
         tool,
         &session,
         crate::runtime::tool_exec::CapabilityEnforcement::McpSessionOnly,

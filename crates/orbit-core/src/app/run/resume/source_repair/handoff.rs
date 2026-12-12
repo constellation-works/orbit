@@ -7,6 +7,7 @@ use super::observation::authenticated_checkpoint;
 use super::resumed_recovery::authenticated_repair_parent;
 use super::*;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// Read context for [`observe_handoff_publication_with`].
 #[derive(Clone, Copy)]
@@ -33,7 +34,7 @@ pub(super) fn routes_failure_handoff(job: &JobV2, receipt: &FailureActivityCheck
 }
 
 pub(super) fn observe_handoff_publication(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     state: PipelineState,
@@ -54,7 +55,7 @@ pub(super) fn observe_handoff_publication(
 }
 
 pub(super) fn observe_handoff_publication_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     state: PipelineState,
@@ -127,7 +128,7 @@ pub(super) fn observe_handoff_publication_with(
             && result.2.candidate_head_sha.is_none()
         {
             if !observation::is_exact_sha(candidate_head)
-                || !observation::resolves_to_commit(&rt.paths().repo_root, candidate_head)?
+                || !observation::resolves_to_commit(&rt.base().paths().repo_root, candidate_head)?
             {
                 return Err(refuse("adopted candidate object unavailable or inexact"));
             }
@@ -271,7 +272,7 @@ pub(super) fn observe_handoff_publication_with(
     // A hook may commit dirty repairs after validation failed. Its immediate
     // parent must be the immutable setup base or a successful host candidate;
     // an arbitrary descendant supplied as a receipt is insufficient.
-    let repo = &rt.paths().repo_root;
+    let repo = &rt.base().paths().repo_root;
     let preservation = output
         .get("preservation_commit_created")
         .and_then(Value::as_bool)
@@ -524,7 +525,12 @@ fn authenticate_adoption_conflict_prior(
         ));
     }
     let verified = super::adoption_conflict::authenticate_blocked_adoption_conflict(
-        rt, source, task, state, definition, true,
+        rt.stored(),
+        source,
+        task,
+        state,
+        definition,
+        true,
     )?;
     let worktree = authenticated_checkpoint(definition, state, "worktree", "worktree_setup")?;
     let prior = if source

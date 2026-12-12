@@ -248,7 +248,7 @@ fn a_sandboxed_cycle_reads_review_delivery_through_its_host_broker() {
     });
     let covered = BTreeSet::from([fx.runtime.workspace_id().unwrap()]);
     let due_check = |label: &str| {
-        let items = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
+        let items = orbit_core::app::attention::ResidentDueAttention(fx.runtime.run())
             .query(json!({"kind": ["review_delivery_stalled"]}), &covered)
             .unwrap()
             .items;
@@ -269,7 +269,7 @@ fn a_sandboxed_cycle_reads_review_delivery_through_its_host_broker() {
     assert_source_unavailable(&refused, &review, "not in the activity allowlist");
     assert!(read_calls(&host_calls).is_empty() && read_calls(&local_calls).is_empty());
     assert!(due_check("after a refusal").is_empty());
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
 
     // The shipped cycle policy admits the read; a host whose `gh` cannot
     // authenticate fails it, and that failure is reported, not hidden.
@@ -321,7 +321,7 @@ fn a_sandboxed_cycle_reads_review_delivery_through_its_host_broker() {
     );
     assert!(read_calls(&local_calls).is_empty(), "no local `gh` ran");
     assert!(!read.to_string().contains(HOST_TOKEN));
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
 
     // The read filled the cache the due check reads, which still calls
     // nothing.
@@ -413,7 +413,7 @@ fn stalled_broker_read_preserves_other_attention() {
             .any(|item| item["kind"] == "run_failed"),
         "{response}"
     );
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
 }
 
 #[cfg(target_os = "linux")]
@@ -495,7 +495,7 @@ fn full_broker_queue_degrades_review_and_preserves_other_attention() {
             .any(|item| item["kind"] == "run_failed"),
         "{response}"
     );
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
 }
 
 #[test]
@@ -540,7 +540,7 @@ fn brokered_review_is_bound_to_the_selected_workspace() {
         ],
     );
     let review = task::add_task(
-        &other,
+        other.run(),
         TaskAddParams {
             title: "Target review".into(),
             description: "Review in the other workspace".into(),
@@ -626,7 +626,7 @@ fn brokered_review_is_bound_to_the_selected_workspace() {
     );
     assert_source_unavailable(&response, &review, "repository mismatch");
     assert_eq!(read_calls(&state.join("calls")).lines().count(), 2);
-    let cached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
+    let cached = orbit_core::app::attention::ResidentDueAttention(fx.runtime.run())
         .query(
             json!({"kind":["review_delivery_stalled"],"workspace":other_id}),
             &BTreeSet::from([other_id]),
@@ -634,5 +634,5 @@ fn brokered_review_is_bound_to_the_selected_workspace() {
         .unwrap();
     assert!(cached.items.is_empty());
     drop(broker);
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
 }

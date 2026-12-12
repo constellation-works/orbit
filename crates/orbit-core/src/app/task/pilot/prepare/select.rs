@@ -86,7 +86,7 @@ impl Prep<'_> {
                 );
                 continue;
             }
-            let reason = if runtime.is_human_crew(task.crew.as_deref()) {
+            let reason = if runtime.host().is_human_crew(task.crew.as_deref()) {
                 // Operator work: no pilot assessment, warning or hold.
                 Some(HUMAN_CREW_EXCLUSION)
             } else if !self.force_no_diff
@@ -151,6 +151,7 @@ impl Prep<'_> {
         let mut excluded = ExcludedEvidence::default();
         for envelope in &envelopes {
             let reason = runtime
+                .host()
                 .is_human_crew(envelope.crew.as_deref())
                 .then_some(HUMAN_CREW_EXCLUSION)
                 .or_else(|| {

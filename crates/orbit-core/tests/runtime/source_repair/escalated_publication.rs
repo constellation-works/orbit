@@ -138,7 +138,7 @@ pub(crate) fn conflicting_success() -> ConflictingSuccess {
     run.input.as_mut().unwrap()["completion"] = json!("done");
     super::published_owner::save_run(&f, &run);
     f.source = run;
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -199,7 +199,7 @@ fn an_escalated_publication_with_green_checks_is_requeued_onto_its_pull_request(
         TaskStatus::Blocked
     );
     let repair = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -403,7 +403,7 @@ fn escalated_publication_requeue_refuses_a_changed_specification_and_terminal_ta
     let (mut f, _, _) = escalated_completion_fixture();
     green_forge(&mut f);
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("A different mandate than the one published".into()),
@@ -422,7 +422,7 @@ fn escalated_publication_requeue_refuses_a_changed_specification_and_terminal_ta
     for terminal in [TaskStatus::Done, TaskStatus::Rejected, TaskStatus::Archived] {
         let (mut f, _, _) = escalated_completion_fixture();
         green_forge(&mut f);
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -452,7 +452,7 @@ fn a_resume_whose_worktree_is_gone_is_refused_before_the_task_moves() {
     let history =
         serde_json::to_value(task::get_task_history(f.runtime.stored(), &f.task).unwrap()).unwrap();
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         json!({"id": f.source.run_id}),
     )
@@ -493,7 +493,7 @@ fn record_pr_auto_fix_attempt(f: &Fixture) {
         crew_source: "default".into(),
     })
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -555,7 +555,7 @@ fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget(
     published_owner::save_run(&f, &f.source);
     green_forge(&mut f);
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("A new specification after cancellation".into()),
@@ -573,7 +573,8 @@ fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget(
     );
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-    let next = task::blocked_next_step(&f.runtime, &task, &history).expect("blocked next step");
+    let next =
+        task::blocked_next_step(f.runtime.run(), &task, &history).expect("blocked next step");
     assert_eq!(
         next.requeue_command,
         format!(
@@ -615,7 +616,8 @@ fn live_run_refusal_and_next_step_name_cancel() {
     assert!(!error.is_empty());
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-    let next = task::blocked_next_step(&f.runtime, &task, &history).expect("blocked next step");
+    let next =
+        task::blocked_next_step(f.runtime.run(), &task, &history).expect("blocked next step");
     assert_eq!(next.resume_command, None);
     assert_eq!(next.resume, None);
     assert_eq!(
@@ -654,7 +656,7 @@ fn succeeded_review_publication_is_requeued_preserving_repair_budget() {
     record_pr_auto_fix_attempt(&f);
     let forge = green_forge(&mut f);
 
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -723,7 +725,7 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
         f.source.state = JobRunState::Success;
         published_owner::save_run(&f, &f.source);
         green_forge(&mut f);
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -759,10 +761,13 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
             .as_object_mut()
             .unwrap()
             .extend(edit.as_object().unwrap().clone());
-        let error =
-            orbit_core::adapter::tool_execution::run_tool(&f.runtime, "orbit.task.update", input)
-                .expect_err("combined edit and backlog move was accepted")
-                .to_string();
+        let error = orbit_core::adapter::tool_execution::run_tool(
+            f.runtime.run(),
+            "orbit.task.update",
+            input,
+        )
+        .expect_err("combined edit and backlog move was accepted")
+        .to_string();
         assert!(error.contains("specification changed"), "{edit}: {error}");
         assert!(error.contains("--discard-candidate"), "{edit}: {error}");
         assert_eq!(
@@ -784,7 +789,7 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
 
         // An explicit discard still starts fresh work with the new text.
         task::update_task_as_human(
-            &f.runtime,
+            f.runtime.run(),
             &f.task,
             orbit_core::app::task::TaskUpdateParams {
                 status: Some(TaskStatus::Backlog),
@@ -807,7 +812,7 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
     let f = succeeded_review();
     let stored = task::get_task(f.runtime.stored(), &f.task).unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.update",
         json!({
             "id": f.task, "workspace": f.repo, "status": "backlog", "model": "claude",
@@ -1108,7 +1113,7 @@ fn layered_classic_and_ruleset_checks_refuse_requeue_until_every_check_passes() 
 /// explain why source repair is unavailable and name the discard exit.
 fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
     let set_review = |fixture: &Fixture| {
-        orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        orbit_core::test_support::EngineHost::new(fixture.runtime.run())
             .apply_task_automation_update(
                 &fixture.task,
                 TaskAutomationUpdate {
@@ -1171,7 +1176,7 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
         );
 
         let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.workflow.run.resume",
             fixture.request("inspect"),
         )
@@ -1184,7 +1189,7 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
 
         let missing_rework = fixture.submit(inspected["binding"].clone());
         let submit_err = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.workflow.run.resume",
             missing_rework,
         )
@@ -1199,7 +1204,7 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
             json!("PR #17 conflicts with base main on the published head.");
         with_rework["source_repair"]["policy_digest"] = json!(digest);
         let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.workflow.run.resume",
             with_rework,
         )
@@ -1245,7 +1250,7 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
         }
 
         let inspect_err = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.workflow.run.resume",
             fixture.request("inspect"),
         )
@@ -1282,14 +1287,14 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
         );
 
         let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.workflow.run.resume",
             fixture.request("inspect"),
         )
         .unwrap();
         assert!(inspected["policy_digest"].is_null(), "{inspected}");
         let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.workflow.run.resume",
             fixture.submit(inspected["binding"].clone()),
         )
@@ -1322,7 +1327,7 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
             "Cancelled/Blocked must not instruct unavailable inspect/submit: {error}"
         );
         let inspect_err = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.workflow.run.resume",
             fixture.request("inspect"),
         )
@@ -1350,7 +1355,7 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
         );
 
         let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.workflow.run.resume",
             fixture.request("inspect"),
         )
@@ -1364,7 +1369,7 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
             json!("PR #17 conflicts with base main on the published head.");
         with_rework["source_repair"]["policy_digest"] = json!(digest);
         let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.workflow.run.resume",
             with_rework,
         )
@@ -1398,7 +1403,7 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
         let mut request = fixture.request("inspect");
         request["source_repair"]["adopt_retained_edits"] = json!(true);
         let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.workflow.run.resume",
             request,
         )
@@ -1440,7 +1445,7 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
         let mut request = fixture.request("inspect");
         request["source_repair"]["adopt_retained_edits"] = json!(true);
         let inspect_error = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.workflow.run.resume",
             request,
         )
@@ -1463,7 +1468,7 @@ fn an_operator_diagnosis_at_the_limit_admits_one_repair_on_a_successful_publicat
     let rt = &published.runtime;
     let call = |diagnosis: &str| {
         orbit_core::adapter::tool_execution::run_tool_as_human(
-            rt,
+            rt.run(),
             "orbit.task.resume_delivery",
             json!({"id": published.task, "run_id": published.run_id, "diagnosis": diagnosis}),
         )

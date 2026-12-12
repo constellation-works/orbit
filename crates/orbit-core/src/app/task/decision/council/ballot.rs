@@ -39,7 +39,7 @@ impl ActCouncils<'_> {
         input: &Value,
     ) -> Result<Value, OrbitError> {
         let rt = self.0;
-        rt.ensure_coordination_task_write_permitted()?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
         let request_id = text(input, "id").ok_or_else(|| {
             OrbitError::InvalidInput("a council ballot names its decision request in `id`".into())
         })?;
@@ -72,7 +72,7 @@ impl ActCouncils<'_> {
                 )
             })?;
         let mut receipt = None;
-        rt.stores()
+        rt.stored().stores()
             .tasks()
             .with_task_write_lock(&task_id, &mut || {
                 let read = || -> Result<_, OrbitError> {
@@ -98,7 +98,7 @@ impl ActCouncils<'_> {
                     ));
                 }
                 let live = rt
-                    .stores()
+                    .stored().stores()
                     .jobs()
                     .get_job_run_state(caller.run_id)?
                     .is_some_and(|state| !state.is_terminal());
@@ -154,7 +154,7 @@ impl ActCouncils<'_> {
                 let entry = TaskHistoryEntry::new(now, ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT)
                     .with_note(serde_json::to_string(&ballot).ok())
                     .with_operation_id(Some(request_id.to_string()));
-                rt.stores().task_records().update(
+                rt.stored().stores().task_records().update(
                     &task_id,
                     TaskRecordUpdateParams {
                         actor: ACT_COUNCIL_ACTOR.to_string(),

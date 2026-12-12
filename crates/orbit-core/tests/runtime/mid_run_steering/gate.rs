@@ -261,7 +261,7 @@ impl_test_host! {
                         input["task_id"].as_str().unwrap()
                     };
                     let prompt = Dispatch::task_context_for_agent_input(
-                        &orbit_core::test_support::EngineHost::new(&self.runtime()),
+                        &orbit_core::test_support::EngineHost::new(self.runtime().run()),
                         &self.run,
                         "implement_one",
                         &json!({ "task_id": task }),
@@ -277,7 +277,7 @@ impl_test_host! {
                 }
                 "commit" if self.candidate.is_some() => {
                     return orbit_engine::execute_deterministic_action(
-                        &orbit_core::test_support::EngineHost::new(&self.runtime()),
+                        &orbit_core::test_support::EngineHost::new(self.runtime().run()),
                         "git_commit",
                         &json!({}),
                         input,
@@ -303,7 +303,7 @@ impl_test_host! {
                 task_id
             };
             let reading = Dispatch::steering_gate(
-                &orbit_core::test_support::EngineHost::new(&self.runtime()),
+                &orbit_core::test_support::EngineHost::new(self.runtime().run()),
                 run_id,
                 task,
                 candidate_source,
@@ -323,7 +323,7 @@ impl_test_host! {
             candidate_source: Option<&str>,
         ) -> Result<SteeringRoundAdmission, OrbitError> {
             Dispatch::admit_steering_round(
-                &orbit_core::test_support::EngineHost::new(&self.fx.runtime),
+                &orbit_core::test_support::EngineHost::new(self.fx.runtime.run()),
                 run_id,
                 task_id,
                 outstanding,
@@ -345,7 +345,7 @@ impl_test_host! {
             update: TaskAutomationUpdate,
         ) -> Result<(), OrbitError> {
             RunLifecycle::apply_task_automation_update(
-                &orbit_core::test_support::EngineHost::new(&self.fx.runtime),
+                &orbit_core::test_support::EngineHost::new(self.fx.runtime.run()),
                 task_id,
                 update,
             )
@@ -366,7 +366,7 @@ pub(super) fn admitted(config: &str) -> Fixture {
     let fx = Fixture::new(config);
     for status in [TaskStatus::Backlog, TaskStatus::InProgress] {
         task::update_task_as_human(
-            &fx.runtime,
+            fx.runtime.run(),
             &fx.task,
             TaskUpdateParams {
                 status: Some(status),
@@ -516,7 +516,7 @@ fn a_refusal_spends_one_round_whose_prompt_delivers_and_then_commits() {
         assert_eq!(rounds(&fx, &run), 1, "{pipeline}");
         assert_eq!(
             Dispatch::steering_gate(
-                &orbit_core::test_support::EngineHost::new(&fx.runtime),
+                &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
                 &run,
                 &fx.task,
                 None
@@ -660,7 +660,7 @@ fn a_fresh_run_carrying_a_candidate_delivers_guidance_written_after_its_source_p
         assert_eq!(fx.deliveries().len(), 1, "{pipeline}");
         assert_eq!(
             Dispatch::steering_gate(
-                &orbit_core::test_support::EngineHost::new(&fx.runtime),
+                &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
                 &run,
                 &fx.task,
                 Some(&source)
@@ -950,7 +950,7 @@ fn an_unreadable_gate_fails_closed_and_a_later_comment_waits_for_the_next_gate()
             .len()
             - 1;
         let SteeringGateReading::Outstanding(outstanding) = Dispatch::steering_gate(
-            &orbit_core::test_support::EngineHost::new(&fx.runtime),
+            &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
             &run,
             &fx.task,
             None,
@@ -977,7 +977,7 @@ fn a_terminal_task_stops_the_run_and_reports_its_outstanding_steering() {
         host.on_implement = Box::new(|fx, _| {
             fx.operator_comment("STEER: never mind, this is done elsewhere.");
             RunLifecycle::apply_task_automation_update(
-                &orbit_core::test_support::EngineHost::new(&fx.runtime),
+                &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
                 &fx.task,
                 TaskAutomationUpdate {
                     status: Some(TaskStatus::Archived),

@@ -46,7 +46,7 @@ mod unix {
                 updated_at: Utc::now(),
             };
             Ok(DiscoveredWorkspaces {
-                entries: vec![(workspace, self.0.clone())],
+                entries: vec![(workspace, self.0.run().clone())],
                 ..DiscoveredWorkspaces::default()
             })
         }

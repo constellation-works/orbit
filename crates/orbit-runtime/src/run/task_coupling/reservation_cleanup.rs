@@ -67,27 +67,8 @@ impl RuntimeKernel {
         owner_run_id: &str,
         release_reason: TaskReservationReleaseReason,
     ) -> Result<Vec<ReleasedTaskReservation>, OrbitError> {
-        let result = self
-            .stores()
-            .task_reservations()
-            .release_task_reservations_by_owner_run_id(TaskReservationReleaseByOwnerParams {
-                workspace_orbit_dir: workspace_orbit_dir(self.base()),
-                workspace_id: workspace_task_reservation_id(self.base())?,
-                owner_run_id: owner_run_id.to_string(),
-                release_reason,
-                release_metadata_json: Some(
-                    json!({
-                        "owner_run_id": owner_run_id,
-                        "release_reason": release_reason.as_str(),
-                    })
-                    .to_string(),
-                ),
-            })?;
-        emit_expired_reservation_events(self.stored(), &result.expired_reservations)?;
-        for reservation in &result.released_reservations {
-            emit_task_lock_release_event(self.stored(), reservation, release_reason)?;
-        }
-        Ok(result.released_reservations)
+        self.stored()
+            .release_task_reservations_for_owner_run_id(owner_run_id, release_reason)
     }
 
     pub fn best_effort_release_task_reservations_for_owner_run_id(
@@ -95,15 +76,8 @@ impl RuntimeKernel {
         owner_run_id: &str,
         release_reason: TaskReservationReleaseReason,
     ) {
-        if let Err(error) =
-            self.release_task_reservations_for_owner_run_id(owner_run_id, release_reason)
-        {
-            tracing::warn!(
-                owner_run_id = owner_run_id,
-                release_reason = release_reason.as_str(),
-                "failed to release task reservations for terminal job run: {error}"
-            );
-        }
+        self.stored()
+            .best_effort_release_task_reservations_for_owner_run_id(owner_run_id, release_reason)
     }
 }
 
@@ -208,6 +182,50 @@ impl Stored {
                 &workspace_orbit_dir(self.base()),
                 workspace_task_reservation_id(self.base())?.as_deref(),
             )
+    }
+
+    pub fn release_task_reservations_for_owner_run_id(
+        &self,
+        owner_run_id: &str,
+        release_reason: TaskReservationReleaseReason,
+    ) -> Result<Vec<ReleasedTaskReservation>, OrbitError> {
+        let result = self
+            .stores()
+            .task_reservations()
+            .release_task_reservations_by_owner_run_id(TaskReservationReleaseByOwnerParams {
+                workspace_orbit_dir: workspace_orbit_dir(self.base()),
+                workspace_id: workspace_task_reservation_id(self.base())?,
+                owner_run_id: owner_run_id.to_string(),
+                release_reason,
+                release_metadata_json: Some(
+                    json!({
+                        "owner_run_id": owner_run_id,
+                        "release_reason": release_reason.as_str(),
+                    })
+                    .to_string(),
+                ),
+            })?;
+        emit_expired_reservation_events(self, &result.expired_reservations)?;
+        for reservation in &result.released_reservations {
+            emit_task_lock_release_event(self, reservation, release_reason)?;
+        }
+        Ok(result.released_reservations)
+    }
+
+    pub fn best_effort_release_task_reservations_for_owner_run_id(
+        &self,
+        owner_run_id: &str,
+        release_reason: TaskReservationReleaseReason,
+    ) {
+        if let Err(error) =
+            self.release_task_reservations_for_owner_run_id(owner_run_id, release_reason)
+        {
+            tracing::warn!(
+                owner_run_id = owner_run_id,
+                release_reason = release_reason.as_str(),
+                "failed to release task reservations for terminal job run: {error}"
+            );
+        }
     }
 
     /// The workspace-wide facts stale classification consults, read once per

@@ -100,7 +100,7 @@ impl TaskPrForge for MergedForge {
 fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
     let mut fixture = Fixture::before_landing();
     task::update_task_with_identity(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.task_id,
         orbit_core::app::task::TaskUpdateParams {
             execution_summary: Some(
@@ -116,7 +116,7 @@ fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
         .unwrap()
         .execution_summary;
     let run_id = fixture.input["job_run_id"].as_str().unwrap();
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .checkpoint_step(
             run_id,
             0,
@@ -152,7 +152,7 @@ fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
 /// out reviewer alike — and finalizing the failed run does not block it.
 fn a_before_landing_review_that_does_not_approve_keeps_the_pr_open_in_review() {
     let mut fixture = Fixture::before_landing();
-    let pre_push = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let pre_push = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .run_deterministic(
             "review_gate_admit",
             &json!({}),
@@ -222,14 +222,14 @@ fn a_before_landing_review_that_does_not_approve_keeps_the_pr_open_in_review() {
 
     let run_id = fixture.input["job_run_id"].as_str().unwrap();
     RunLifecycle::mark_job_run_running(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         run_id,
         Utc::now(),
         std::process::id(),
     )
     .unwrap();
     RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         run_id,
         JobRunState::Failed,
         Utc::now(),
@@ -245,7 +245,7 @@ fn a_before_landing_review_that_does_not_approve_keeps_the_pr_open_in_review() {
 
 /// `pr_open` published PR #42 and `pr_promote` moved the task to review.
 pub(super) fn published(fixture: &Fixture) {
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .apply_task_automation_update(
             &fixture.task_id,
             TaskAutomationUpdate {
@@ -304,7 +304,7 @@ fn failure_handoff_after(
         .unwrap()
         .extend(steps.as_object().unwrap().clone());
     execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         "pr_failure_handoff",
         &json!({}),
         &json!({

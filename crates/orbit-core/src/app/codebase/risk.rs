@@ -49,9 +49,9 @@ use super::diff_stat::{candidate_diff_lines, landed_diff_stats};
 use super::fact::{Anchor, CodebaseFacts};
 use super::regression::RegressionFilter;
 use super::section::{Params, Rollup};
-use crate::OrbitRuntime;
 use crate::app::run::CodebaseDeliveryScan;
 use crate::app::task::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessEstimator};
+use crate::runtime::Run;
 
 /// Trailing days of done tasks the riskiness model observes: the former
 /// `workflow.regression_risk.window_days` default, fixed when the key was
@@ -458,7 +458,7 @@ struct FitStep {
 /// Read the windowed regression facts and the recorded diff sizes once
 /// and build the model that estimates every task's riskiness from them,
 /// over a fixed 30-day window with a minimum support of 5.
-pub fn task_riskiness_model(rt: &OrbitRuntime) -> Result<TaskRiskinessModel, OrbitError> {
+pub fn task_riskiness_model(rt: &Run) -> Result<TaskRiskinessModel, OrbitError> {
     let since = Utc::now() - Duration::days(i64::from(RISKINESS_WINDOW_DAYS));
     let facts = super::fact::scan_regressions(rt.stored(), since)?;
     let mut diff_lines: HashMap<String, u64> = landed_diff_stats(rt.stored(), None)
@@ -483,7 +483,7 @@ pub fn task_riskiness_model(rt: &OrbitRuntime) -> Result<TaskRiskinessModel, Orb
 /// The lines changed by each review task's candidate, from the commit
 /// its delivery run made against the base it started from.
 fn add_review_candidate_lines(
-    rt: &OrbitRuntime,
+    rt: &Run,
     facts: &CodebaseFacts,
     diff_lines: &mut HashMap<String, u64>,
 ) {
@@ -507,7 +507,7 @@ fn add_review_candidate_lines(
             continue;
         }
         let repo = repo
-            .get_or_insert_with(|| git2::Repository::open(&rt.paths().repo_root).ok())
+            .get_or_insert_with(|| git2::Repository::open(&rt.base().paths().repo_root).ok())
             .as_ref();
         // A missing commit is not remembered: a later fetch can supply it.
         let Some(lines) =

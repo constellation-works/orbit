@@ -45,7 +45,7 @@ fn attaching_a_valid_mandate_activates_a_proposed_assignment() {
     };
     let assignment = || {
         task::add_task(
-            &fx.runtime,
+            fx.runtime.run(),
             TaskAddParams {
                 title: "[resident]: scribe - sol".into(),
                 tags: vec!["resident".into()],
@@ -120,7 +120,7 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
     let mandate = fx.mandate(&watched);
     fx.grant(&mandate, &["dispatch"]);
     let run = fx.cycle_run(&mandate, "handoff-cycle");
-    let brief = resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
+    let brief = resident::begin_resident_cycle(fx.runtime.run(), &run, Utc::now()).unwrap();
     assert_eq!(brief["cycle_count"], 1, "{brief}");
     let status_post = fx
         .as_cycle_agent(&run, || {
@@ -152,7 +152,7 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
     );
 
     fx.checkpoint_with_outcome(&brief, &run, "handoff");
-    let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    let finished = resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     assert_eq!(finished["handoff"], "review", "{finished}");
     fx.stop_run(&run, JobRunState::Success);
     let task = task::get_task(fx.runtime.stored(), &mandate).unwrap();
@@ -163,7 +163,7 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
         task.execution_summary
     );
     assert_eq!(
-        resident::show_resident_mandate(&fx.runtime, &mandate).unwrap()["state"],
+        resident::show_resident_mandate(fx.runtime.run(), &mandate).unwrap()["state"],
         "handed_off"
     );
     let status_notice = call(
@@ -186,14 +186,14 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
     let later = Utc::now() + Duration::hours(3);
     assert!(fx.due_mandates(later).is_empty());
     let next = fx.cycle_run(&mandate, "after-handoff");
-    let skipped = resident::begin_resident_cycle(&fx.runtime, &next, later).unwrap();
+    let skipped = resident::begin_resident_cycle(fx.runtime.run(), &next, later).unwrap();
     assert_eq!(skipped["cycle_count"], 0, "{skipped}");
     assert_eq!(skipped["skip_reason"], "mandate_not_active", "{skipped}");
     fx.stop_run(&next, JobRunState::Success);
 
     // Reopening resumes the mandate instead of handing it off again.
     task::update_task_as_human(
-        &fx.runtime,
+        fx.runtime.run(),
         &mandate,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -203,7 +203,7 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
     )
     .unwrap();
     let reopened = fx.cycle_run(&mandate, "after-reopen");
-    let resumed = resident::begin_resident_cycle(&fx.runtime, &reopened, later).unwrap();
+    let resumed = resident::begin_resident_cycle(fx.runtime.run(), &reopened, later).unwrap();
     assert_eq!(resumed["cycle_count"], 1, "{resumed}");
 }
 
@@ -218,18 +218,21 @@ fn a_handoff_whose_finalize_never_ran_settles_instead_of_starting_a_cycle() {
     let watched = fx.task("Watched work");
     let mandate = fx.mandate(&watched);
     let run = fx.cycle_run(&mandate, "handoff-then-killed");
-    let brief = resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
+    let brief = resident::begin_resident_cycle(fx.runtime.run(), &run, Utc::now()).unwrap();
     fx.checkpoint_with_outcome(&brief, &run, "handoff");
     fx.stop_run(&run, JobRunState::Failed);
 
     let recovery = fx.cycle_run(&mandate, "handoff-recovery");
-    let settled =
-        resident::begin_resident_cycle(&fx.runtime, &recovery, Utc::now() + Duration::minutes(11))
-            .unwrap();
+    let settled = resident::begin_resident_cycle(
+        fx.runtime.run(),
+        &recovery,
+        Utc::now() + Duration::minutes(11),
+    )
+    .unwrap();
     assert_eq!(settled["cycle_count"], 0, "{settled}");
     assert_eq!(settled["handoff"], "review", "{settled}");
     assert_eq!(status(&fx, &mandate), TaskStatus::Review);
-    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    let shown = resident::show_resident_mandate(fx.runtime.run(), &mandate).unwrap();
     assert!(shown["live_cycle"].is_null(), "{shown}");
 }
 
@@ -250,7 +253,7 @@ fn a_stop_settles_an_assignment_from_any_open_status() {
 
     let blocked = fx.mandate(&watched);
     task::update_task_as_human(
-        &fx.runtime,
+        fx.runtime.run(),
         &blocked,
         TaskUpdateParams {
             status: Some(TaskStatus::Blocked),

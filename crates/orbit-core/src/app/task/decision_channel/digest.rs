@@ -6,13 +6,13 @@ use orbit_types::task::{
 use std::collections::BTreeSet;
 
 use super::model::{DecisionDigest, DecisionDigestNotice, DecisionSubmitCaller};
-use crate::OrbitRuntime;
 use crate::app::port::{
     NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
 };
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 
 /// The decision digest one transport call renders (design §7):
 /// raise the approval request every `proposed` task is missing (and
@@ -33,7 +33,7 @@ use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 /// for submission. With `[decision_channel]` disabled the digest
 /// raises nothing, writes nothing and returns no requests.
 pub fn decision_digest(
-    rt: &OrbitRuntime,
+    rt: &Run,
     channel: &str,
     caller: DecisionSubmitCaller,
 ) -> Result<DecisionDigest, OrbitError> {
@@ -46,7 +46,7 @@ pub fn decision_digest(
             ));
         }
     }
-    if !rt.decision_channel_enabled() {
+    if !rt.base().decision_channel_enabled() {
         return Ok(DecisionDigest {
             requests: Vec::new(),
             raised: Vec::new(),
@@ -66,7 +66,7 @@ pub fn decision_digest(
             ),
         ));
     }
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let mut raised = Vec::new();
     let mut approvals = Vec::new();
     let mut warnings = Vec::new();
@@ -126,7 +126,7 @@ pub fn decision_digest(
     }
     requests.sort_by(|a, b| (a.raised_at, &a.id).cmp(&(b.raised_at, &b.id)));
     let now = chrono::Utc::now();
-    let notices = if rt.decision_channel_notice_after().is_some() {
+    let notices = if rt.base().decision_channel_notice_after().is_some() {
         let filter = NoticeListFilter {
             isolate_unreadable: true,
             status: NoticeStatusFilter::All,
@@ -137,19 +137,23 @@ pub fn decision_digest(
         };
         let listing = list_notices(rt.stored(), &filter)?;
         warnings.extend(listing.degraded);
-        select_standing_notices(listing.notices, now, rt.decision_channel_notice_after())
-            .into_iter()
-            .map(|notice| DecisionDigestNotice {
-                id: notice.id,
-                title: notice.title,
-                workspace: notice.workspace,
-                linked_task: notice.linked_task,
-                age_seconds: now
-                    .signed_duration_since(notice.opened_at)
-                    .num_seconds()
-                    .max(0) as u64,
-            })
-            .collect()
+        select_standing_notices(
+            listing.notices,
+            now,
+            rt.base().decision_channel_notice_after(),
+        )
+        .into_iter()
+        .map(|notice| DecisionDigestNotice {
+            id: notice.id,
+            title: notice.title,
+            workspace: notice.workspace,
+            linked_task: notice.linked_task,
+            age_seconds: now
+                .signed_duration_since(notice.opened_at)
+                .num_seconds()
+                .max(0) as u64,
+        })
+        .collect()
     } else {
         Vec::new()
     };
@@ -168,74 +172,77 @@ pub fn decision_digest(
 /// `None` when the task left the gate's status; the caller has
 /// already checked the channel is enabled.
 fn raise_approval_decision_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     gate: DecisionGate,
 ) -> Result<Option<(DecisionRequest, bool)>, OrbitError> {
     let mut outcome: Option<(DecisionRequest, bool)> = None;
-    rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let task = task::get_task(rt.stored(), task_id)?;
-        let expected = match gate {
-            DecisionGate::ProposedApproval => TaskStatus::Proposed,
-            DecisionGate::ReviewApproval => TaskStatus::Review,
-            DecisionGate::BlockTriage
-            | DecisionGate::PilotAdmission
-            | DecisionGate::AgentRequest
-            | DecisionGate::ActRequest
-            | DecisionGate::ModelAnswerReview
-            | DecisionGate::ResidentAuthority
-            | DecisionGate::ScriptGrant
-            | DecisionGate::PluginRequest
-            | DecisionGate::ConsensusCall
-            | DecisionGate::ConsensusDecision => {
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(task_id, &mut || {
+            let task = task::get_task(rt.stored(), task_id)?;
+            let expected = match gate {
+                DecisionGate::ProposedApproval => TaskStatus::Proposed,
+                DecisionGate::ReviewApproval => TaskStatus::Review,
+                DecisionGate::BlockTriage
+                | DecisionGate::PilotAdmission
+                | DecisionGate::AgentRequest
+                | DecisionGate::ActRequest
+                | DecisionGate::ModelAnswerReview
+                | DecisionGate::ResidentAuthority
+                | DecisionGate::ScriptGrant
+                | DecisionGate::PluginRequest
+                | DecisionGate::ConsensusCall
+                | DecisionGate::ConsensusDecision => {
+                    return Ok(());
+                }
+            };
+            if task.status != expected
+                || crate::app::task::has_open_plugin_decision(rt.stored(), &task)?
+            {
                 return Ok(());
             }
-        };
-        if task.status != expected
-            || crate::app::task::has_open_plugin_decision(rt.stored(), &task)?
-        {
-            return Ok(());
-        }
-        let candidate = if gate == DecisionGate::ReviewApproval {
-            current_candidate_identity(&task::get_task_history(rt.stored(), task_id)?)
-        } else {
-            None
-        };
-        let binding = DecisionBinding::for_task(&task, candidate);
-        let existing = crate::app::task::get_task_decision_requests(rt, task_id)?
-            .into_iter()
-            .find(|request| {
-                request.gate == gate
-                    && request.binding == binding
-                    && request.state == DecisionRequestState::Open
-            });
-        if let Some(existing) = existing {
-            outcome = Some((existing, false));
-            return Ok(());
-        }
-        let request = DecisionRequest::new(
-            task_id.to_string(),
-            gate,
-            gate.approval_answers(),
-            binding,
-            "digest".to_string(),
-            chrono::Utc::now(),
-        )
-        .with_category(&rt.workspace_id()?);
-        rt.stores().task_records().update(
-            task_id,
-            TaskRecordUpdateParams {
-                actor: SYSTEM_ACTOR_LABEL.to_string(),
-                append_history: vec![request.history_entry(SYSTEM_ACTOR_LABEL)],
-                ..Default::default()
-            },
-        )?;
-        let stored = crate::app::task::get_task_decision_requests(rt, task_id)?
-            .into_iter()
-            .find(|candidate| candidate.id == request.id)
-            .unwrap_or(request);
-        outcome = Some((stored, true));
-        Ok(())
-    })?;
+            let candidate = if gate == DecisionGate::ReviewApproval {
+                current_candidate_identity(&task::get_task_history(rt.stored(), task_id)?)
+            } else {
+                None
+            };
+            let binding = DecisionBinding::for_task(&task, candidate);
+            let existing = crate::app::task::get_task_decision_requests(rt, task_id)?
+                .into_iter()
+                .find(|request| {
+                    request.gate == gate
+                        && request.binding == binding
+                        && request.state == DecisionRequestState::Open
+                });
+            if let Some(existing) = existing {
+                outcome = Some((existing, false));
+                return Ok(());
+            }
+            let request = DecisionRequest::new(
+                task_id.to_string(),
+                gate,
+                gate.approval_answers(),
+                binding,
+                "digest".to_string(),
+                chrono::Utc::now(),
+            )
+            .with_category(&rt.base().workspace_id()?);
+            rt.stored().stores().task_records().update(
+                task_id,
+                TaskRecordUpdateParams {
+                    actor: SYSTEM_ACTOR_LABEL.to_string(),
+                    append_history: vec![request.history_entry(SYSTEM_ACTOR_LABEL)],
+                    ..Default::default()
+                },
+            )?;
+            let stored = crate::app::task::get_task_decision_requests(rt, task_id)?
+                .into_iter()
+                .find(|candidate| candidate.id == request.id)
+                .unwrap_or(request);
+            outcome = Some((stored, true));
+            Ok(())
+        })?;
     Ok(outcome)
 }

@@ -20,10 +20,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::facts::{self, FactInputs, natural_id_order};
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::runtime::Run;
 
 /// Longest rendering of one `{{subject.*}}` placeholder value.
 const PLACEHOLDER_LIMIT: usize = 200;
@@ -53,7 +53,7 @@ impl Target<'_> {
 }
 
 pub(crate) struct Host<'a> {
-    pub(crate) runtime: &'a OrbitRuntime,
+    pub(crate) runtime: &'a Run,
     pub(crate) checked: &'a CheckedCondition,
     pub(crate) condition: &'a ConditionTrigger,
     pub(crate) target: Target<'a>,
@@ -330,6 +330,7 @@ impl ConditionHost for Host<'_> {
             Target::Mint(_) => {
                 let Some(task) = self
                     .runtime
+                    .stored()
                     .stores()
                     .tasks()
                     .automation_task_for_key(&fire.action_key)?
@@ -344,6 +345,7 @@ impl ConditionHost for Host<'_> {
             }
             Target::Job(_) => Ok(self
                 .runtime
+                .stored()
                 .stores()
                 .jobs()
                 .automation_job_for_key(&fire.action_key)?),
@@ -371,7 +373,9 @@ impl ConditionHost for Host<'_> {
     }
 
     fn admit(&self, fire: &ConditionFire) -> Result<String, AutomationError> {
-        self.runtime.ensure_coordination_task_write_permitted()?;
+        self.runtime
+            .stored()
+            .ensure_coordination_task_write_permitted()?;
         let id = match self.target {
             Target::Mint(definition) => self.mint(definition, fire)?,
             Target::Job(definition) => {
@@ -386,7 +390,7 @@ impl ConditionHost for Host<'_> {
                     },
                 });
                 input[crate::app::run::ROUTINE_DISPATCH_ORBIT_DIR_FIELD] =
-                    json!(self.runtime.shared_root().to_string_lossy());
+                    json!(self.runtime.base().shared_root().to_string_lossy());
                 crate::app::run::submit_automation_pipeline_run(
                     self.runtime,
                     definition.target.job_name(),

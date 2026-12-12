@@ -43,10 +43,10 @@ use std::collections::BTreeSet;
 
 use super::SYSTEM_ACTOR_LABEL;
 use super::helpers::is_automation_actor;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::is_requeue_record;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run::transport::ClaimOwner;
 use crate::runtime::run_input::carried_task_ids;
@@ -85,13 +85,13 @@ struct PendingComment {
 /// comments stay undelivered. A claimed leaf reads and records through
 /// its owner, so an owner it cannot reach fails the prompt.
 pub(crate) fn steer_task_prompt(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     step_id: &str,
     task: &Task,
     comments: &[TaskComment],
 ) -> Result<Option<Value>, OrbitError> {
-    let state = rt.stores().jobs().read_run_state(run_id)?;
+    let state = rt.stored().stores().jobs().read_run_state(run_id)?;
     let mut watermark = steering_watermark(rt.stored(), &task.id, state.as_ref())?;
     let round = state
         .as_ref()
@@ -333,13 +333,13 @@ fn owner_claim_steering(rt: &Stored, task_id: &str) -> Result<ClaimSteeringReadi
 /// Record that `step_id` built a prompt for `task_id` with no steering
 /// block, whose newest comment is `newest`.
 fn record_steering_snapshot(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
     newest: Option<CommentLogMark>,
 ) -> Result<(), OrbitError> {
-    if let Some(owner) = rt.run().claim_owner() {
+    if let Some(owner) = rt.claim_owner() {
         return record_claim_steering(
             owner,
             task_id,
@@ -359,7 +359,7 @@ fn record_steering_snapshot(
 /// block carried `delivered` in full and cut `truncated` down, and after
 /// which every operator comment up to `through` reached a prompt in full.
 fn record_steering_delivery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -369,7 +369,7 @@ fn record_steering_delivery(
 ) -> Result<(), OrbitError> {
     // The owner records a claimed leaf's event and watermark in one
     // commit.
-    if let Some(owner) = rt.run().claim_owner() {
+    if let Some(owner) = rt.claim_owner() {
         return record_claim_steering(
             owner,
             task_id,

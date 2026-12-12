@@ -36,7 +36,7 @@ fn directory_sites_cover_site_only_descendants() {
             ("child culprit", vec![site, "file:src/area-other/a.rs"]),
         ] {
             let culprit = task::add_task(
-                &runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: title.into(),
                     description: "Site-only descendant fixture".into(),
@@ -47,7 +47,7 @@ fn directory_sites_cover_site_only_descendants() {
             )
             .unwrap();
             task::add_task_screened(
-                &runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: format!("Fix {title}"),
                     description: "Site-only descendant fixture".into(),
@@ -86,7 +86,7 @@ fn directory_sites_cover_site_only_descendants() {
             ),
         ] {
             let query = CodebaseQuery::parse(Some("all"), Some(min_support), Some(rollup)).unwrap();
-            let analytics = scan_analytics(&runtime, &query).unwrap();
+            let analytics = scan_analytics(runtime.run(), &query).unwrap();
             let rows = analytics["regressions"]["rows"].as_array().unwrap();
             let row = rows
                 .iter()

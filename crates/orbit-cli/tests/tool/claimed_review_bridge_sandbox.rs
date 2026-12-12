@@ -624,8 +624,8 @@ impl Confined {
             env!("CARGO_BIN_EXE_orbit").to_string(),
         ];
         argv.extend(args.iter().map(ToString::to_string));
-        let mut env =
-            orbit_core::test_support::EngineHost::new(runner).agent_subprocess_environment(&[]);
+        let mut env = orbit_core::test_support::EngineHost::new(runner.run())
+            .agent_subprocess_environment(&[]);
         env.push((
             "ORBIT_PLUGIN_BROKER".to_string(),
             brokers[0].socket_path().display().to_string(),
@@ -648,12 +648,12 @@ impl Confined {
         // The provider waits on `start_signal` before it opens the follower
         // store, so these writes finish first.
         RunLifecycle::register_worker_process(
-            &orbit_core::test_support::EngineHost::new(runner),
+            &orbit_core::test_support::EngineHost::new(runner.run()),
             pid,
         )
         .expect("record the worker");
         RunLifecycle::register_worker_pid_namespace(
-            &orbit_core::test_support::EngineHost::new(runner),
+            &orbit_core::test_support::EngineHost::new(runner.run()),
             pid,
         )
         .expect("record the namespace");
@@ -1428,7 +1428,7 @@ fn sandbox_fixture() {
     fs::create_dir_all(&scratch).expect("scratch");
     let attach = |path: &str, bytes: &[u8]| {
         route_worker_host_tool(
-            &runner,
+            runner.run(),
             "orbit.task.artifact",
             json!({"action": "put", "id": task, "artifacts": [{
                 "path": path, "content": bytes, "media_type": "application/json",
@@ -1505,7 +1505,7 @@ fn sandbox_fixture() {
     fs::write(&provider, PROVIDER).expect("provider");
 
     // Phase 1: the running reviewer reads, writes, retries and is refused.
-    let broker = orbit_core::test_support::EngineHost::new(&runner)
+    let broker = orbit_core::test_support::EngineHost::new(runner.run())
         .start_plugin_broker(&broker_run(LEAF, REVIEWER, &task, &workspace, &caller))
         .expect("start broker")
         .expect("Unix broker");
@@ -1788,7 +1788,7 @@ fn sandbox_fixture() {
             )
         })
         .expect("reviewer finished");
-    let stopped = orbit_core::test_support::EngineHost::new(&runner)
+    let stopped = orbit_core::test_support::EngineHost::new(runner.run())
         .start_plugin_broker(&broker_run(
             "leaf-review-stopped",
             REVIEWER,
@@ -1800,7 +1800,7 @@ fn sandbox_fixture() {
         .expect("Unix broker");
     let dead_socket = stopped.socket_path().to_path_buf();
     drop(stopped);
-    let finished = orbit_core::test_support::EngineHost::new(&runner)
+    let finished = orbit_core::test_support::EngineHost::new(runner.run())
         .start_plugin_broker(&broker_run(
             "leaf-review-finished",
             REVIEWER,
@@ -1810,7 +1810,7 @@ fn sandbox_fixture() {
         ))
         .expect("start broker")
         .expect("Unix broker");
-    let implementer = orbit_core::test_support::EngineHost::new(&runner)
+    let implementer = orbit_core::test_support::EngineHost::new(runner.run())
         .start_plugin_broker(&broker_run(
             "leaf-implement",
             "agent_implement",
@@ -1902,7 +1902,7 @@ fn sandbox_fixture() {
         })
         .expect("reviewer restarted");
     let bridged = |run_id: &str| {
-        let broker = orbit_core::test_support::EngineHost::new(&runner)
+        let broker = orbit_core::test_support::EngineHost::new(runner.run())
             .start_plugin_broker(&broker_run(run_id, REVIEWER, &task, &workspace, &caller))
             .expect("start broker")
             .expect("Unix broker");
@@ -1939,7 +1939,7 @@ fn sandbox_fixture() {
     {
         let _gate = OwnerRuntimeLock::acquire(&base);
         orbit_core::app::review::recover_claim_as_operator(
-            &owner_runtime,
+            owner_runtime.run(),
             claim["claim_id"].as_str().expect("claim id"),
             "running",
             TaskStatus::Backlog,
@@ -2006,7 +2006,8 @@ fn elapse_reservation(owner: &OrbitRuntime, claim_id: &str, base: &Path) -> Valu
     // until the ssh stand-in's runtime has exited before spending it.
     let _gate = OwnerRuntimeLock::acquire(base);
     let console = || {
-        orbit_core::app::review::distributed_claim_console(owner).expect("owner console")["claims"]
+        orbit_core::app::review::distributed_claim_console(owner.run())
+            .expect("owner console")["claims"]
             .as_array()
             .expect("claims")
             .iter()

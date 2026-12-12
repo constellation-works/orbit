@@ -56,7 +56,7 @@ fn final_recovery_requeue(f: &Fixture) -> FinalRecoveryOutcome {
         requeue_bound: Default::default(),
     };
     task::apply_final_recovery(
-        &f.runtime,
+        f.runtime.run(),
         &request,
         Some(&json!({"decision":"requeue","reason":"observation connectivity recovered"})),
     )
@@ -115,7 +115,7 @@ pub(super) fn candidate_resume_identity_refusals_name_their_predicate() {
         break_identity(&mut f, predicate);
         let (run, setup) = next(&f);
         let refused = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
             "candidate_resume",
             &json!({}),
             &json!({
@@ -184,7 +184,7 @@ pub(super) fn requeue_refuses_a_push_with_no_pr_open_checkpoint() {
         reason.contains(": pr_checkpoint_missing ("),
         "the refusal names the missing PR checkpoint: {reason}"
     );
-    let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
+    let requests = task::get_task_decision_requests(f.runtime.run(), &f.task).unwrap();
     let action = requests
         .iter()
         .find_map(|request| request.human_action.as_deref())
@@ -249,7 +249,7 @@ pub(super) fn requeue_reports_unreadable_source_definition() {
         requeue_bound: Default::default(),
     };
     let error = task::apply_final_recovery(
-        &f.runtime,
+        f.runtime.run(),
         &request,
         Some(&json!({"decision":"requeue","reason":"observation connectivity recovered"})),
     )

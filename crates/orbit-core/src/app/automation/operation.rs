@@ -6,12 +6,12 @@ use orbit_common::governance::automation::AutomationVerb;
 use orbit_common::governance::operation::OperationInput;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Run one automation verb. The tool entry checked `input` against the
 /// verb's spec.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     verb: AutomationVerb,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {

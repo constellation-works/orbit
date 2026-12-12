@@ -91,7 +91,7 @@ pub fn hydrate<'a, O: FollowerRunObserver>(
             ),
         move |core| {
             let rt = core.runtime();
-            let root = rt.global_root();
+            let root = rt.base().global_root();
             let caller = match inspect_machine_identity(&root)? {
                 MachineIdentityState::Present(identity) => identity.id,
                 MachineIdentityState::Absent => {

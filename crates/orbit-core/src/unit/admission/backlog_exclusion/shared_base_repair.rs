@@ -66,10 +66,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::{BacklogTaskExclusion, BacklogTaskExclusionReason};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::AgentDecisionRaise;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
 
@@ -438,7 +438,7 @@ fn wait_participants(description: &str) -> Option<(&str, &str)> {
 /// pass also raises each wait's decision request once. An unreadable history
 /// proves nothing, so it leaves the exclusion as it was.
 pub(super) fn annotate_shared_base_repair_waits(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_lookup: &BTreeMap<String, Task>,
     excluded: &mut [BacklogTaskExclusion],
     lock_modes: &FootprintLockModes,
@@ -741,11 +741,14 @@ fn recorded_decision(
 /// admission passes; the repair's history is re-read under it. `Ok(None)` when
 /// no human crew can hold it.
 fn raise_decision_once(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     wait: &SharedBaseRepairWait,
 ) -> Result<Option<SharedBaseDecision>, OrbitError> {
-    runtime.ensure_coordination_task_write_permitted()?;
-    let Some(crew) = task::decision_human_crew(runtime.configured_crew_registry_projection())
+    runtime
+        .stored()
+        .ensure_coordination_task_write_permitted()?;
+    let Some(crew) =
+        task::decision_human_crew(runtime.base().configured_crew_registry_projection())
     else {
         tracing::warn!(
             task_id = %wait.repair_task_id,
@@ -755,6 +758,7 @@ fn raise_decision_once(
     };
     let key = wait.key();
     let lock_target = runtime
+        .base()
         .paths()
         .orbit_dir
         .join("tasks/shared-base-repair-decision");

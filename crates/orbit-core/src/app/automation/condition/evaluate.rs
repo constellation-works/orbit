@@ -11,9 +11,9 @@ use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, RoutineDefinit
 
 use super::facts;
 use super::host::{self, Target};
-use crate::OrbitRuntime;
 use crate::app::automation::consumer_key;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// A definition carrying a condition, with what it fires.
@@ -101,7 +101,7 @@ pub(crate) fn condition_consumer(
 
 /// One firing pass for a condition definition on this host.
 pub(crate) fn evaluate_condition_definition(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &ConditionDefinition<'_>,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -117,7 +117,7 @@ pub(crate) fn evaluate_condition_definition(
         consumer: &consumer,
     };
     evaluate_condition(
-        &runtime.sqlite_store()?,
+        &runtime.stored().sqlite_store()?,
         &host,
         ConditionEvaluation {
             consumer: &consumer,
@@ -134,7 +134,7 @@ pub(crate) fn evaluate_condition_definition(
 }
 
 pub(crate) fn evaluate_routine_condition(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -145,7 +145,7 @@ pub(crate) fn evaluate_routine_condition(
 }
 
 pub(crate) fn evaluate_auto_task_condition(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -158,7 +158,7 @@ pub(crate) fn evaluate_auto_task_condition(
 /// Evaluate a `when:` guard over the workspace at a due moment. A guard that
 /// does not check or cannot be read is unknown, which holds the fire.
 pub(crate) fn evaluate_guard(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     source: &str,
     clause: &str,
     carrier: ConditionCarrier,

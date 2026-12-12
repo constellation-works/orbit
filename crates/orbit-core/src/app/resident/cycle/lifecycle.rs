@@ -5,13 +5,13 @@ use orbit_types::workflow::{RESIDENT_CYCLE_CHANGED_EVENT, ResidentCycleChange, R
 
 #[cfg(feature = "test-support")]
 use super::test_support;
-use crate::OrbitRuntime;
 use crate::app::resident::ResidentMandateState;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 
 struct ResidentCycleMutation<'a> {
-    rt: &'a OrbitRuntime,
+    rt: &'a Run,
     task_id: &'a str,
     expected_cycle: Option<&'a str>,
     change: ResidentCycleChange,
@@ -24,7 +24,7 @@ impl ResidentCycleMutation<'_> {
         let expected_cycle = self.expected_cycle;
         let change = self.change;
 
-        rt.ensure_coordination_task_write_permitted()?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
         match &change {
             ResidentCycleChange::Started(next) => {
                 if next.cycle.trim().is_empty()
@@ -41,34 +41,37 @@ impl ResidentCycleMutation<'_> {
             ResidentCycleChange::Cleared => {}
         }
         let mut prior_history = Vec::new();
-        rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-            let task = task::get_task(rt.stored(), task_id)?;
-            crate::app::resident::comment::ensure_resident_comment_assignment(rt, &task)?;
-            let history = task::get_task_history(rt.stored(), task_id)?;
-            match &change {
-                ResidentCycleChange::Started(_) => {
-                    if crate::app::resident::read::resident_view(rt, task, &history)?
-                        .state()
-                        .0
-                        != ResidentMandateState::Active
-                    {
-                        return Err(OrbitError::PolicyDenied(
+        rt.stored()
+            .stores()
+            .tasks()
+            .with_task_write_lock(task_id, &mut || {
+                let task = task::get_task(rt.stored(), task_id)?;
+                crate::app::resident::comment::ensure_resident_comment_assignment(rt, &task)?;
+                let history = task::get_task_history(rt.stored(), task_id)?;
+                match &change {
+                    ResidentCycleChange::Started(_) => {
+                        if crate::app::resident::read::resident_view(rt, task, &history)?
+                            .state()
+                            .0
+                            != ResidentMandateState::Active
+                        {
+                            return Err(OrbitError::PolicyDenied(
                             "resident_cycle_not_active: the mandate no longer admits new cycles"
                                 .into(),
                         ));
+                        }
                     }
+                    ResidentCycleChange::Cleared => {}
                 }
-                ResidentCycleChange::Cleared => {}
-            }
-            let current = live_cycle_from_history(&history)?;
-            if current.as_ref().map(|cycle| cycle.cycle.as_str()) != expected_cycle {
-                return Err(OrbitError::PolicyDenied(
-                    "resident_cycle_stale: the live cycle changed".into(),
-                ));
-            }
-            match &change {
-                ResidentCycleChange::Started(next) => {
-                    if history.iter().any(|entry| {
+                let current = live_cycle_from_history(&history)?;
+                if current.as_ref().map(|cycle| cycle.cycle.as_str()) != expected_cycle {
+                    return Err(OrbitError::PolicyDenied(
+                        "resident_cycle_stale: the live cycle changed".into(),
+                    ));
+                }
+                match &change {
+                    ResidentCycleChange::Started(next) => {
+                        if history.iter().any(|entry| {
                         matches!(
                             ResidentCycleChange::from_entry(entry),
                             Some(Ok(ResidentCycleChange::Started(old))) if old.cycle == next.cycle
@@ -78,33 +81,37 @@ impl ResidentCycleMutation<'_> {
                             "resident cycle ids cannot be reused".into(),
                         ));
                     }
+                    }
+                    ResidentCycleChange::Cleared => {}
                 }
-                ResidentCycleChange::Cleared => {}
-            }
-            let note = change
-                .to_note()
-                .map_err(|error| OrbitError::Execution(format!("serialize live cycle: {error}")))?;
-            let mut entries = vec![
-                TaskHistoryEntry::new(Utc::now(), "system", RESIDENT_CYCLE_CHANGED_EVENT)
-                    .with_note(Some(note)),
-            ];
-            if let ResidentCycleChange::Started(next) = &change {
-                entries.push(
-                    TaskHistoryEntry::new(Utc::now(), "system", "resident_model_launch_tracked")
+                let note = change.to_note().map_err(|error| {
+                    OrbitError::Execution(format!("serialize live cycle: {error}"))
+                })?;
+                let mut entries = vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", RESIDENT_CYCLE_CHANGED_EVENT)
+                        .with_note(Some(note)),
+                ];
+                if let ResidentCycleChange::Started(next) = &change {
+                    entries.push(
+                        TaskHistoryEntry::new(
+                            Utc::now(),
+                            "system",
+                            "resident_model_launch_tracked",
+                        )
                         .with_note(Some(next.cycle.clone())),
-                );
-            }
-            rt.stores().task_records().update(
-                task_id,
-                TaskRecordUpdateParams {
-                    actor: "system".into(),
-                    append_history: entries,
-                    ..Default::default()
-                },
-            )?;
-            prior_history = history;
-            Ok(())
-        })?;
+                    );
+                }
+                rt.stored().stores().task_records().update(
+                    task_id,
+                    TaskRecordUpdateParams {
+                        actor: "system".into(),
+                        append_history: entries,
+                        ..Default::default()
+                    },
+                )?;
+                prior_history = history;
+                Ok(())
+            })?;
         Ok(prior_history)
     }
 }
@@ -117,7 +124,7 @@ impl ResidentCycleMutation<'_> {
 /// cycle's start and stays pending for the next cycle. Publication rechecks the
 /// mandate's active state under the same lock as manager control.
 pub(crate) fn publish_resident_live_cycle(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     expected_cycle: Option<&str>,
     next: &ResidentLiveCycle,
@@ -136,7 +143,7 @@ pub(crate) fn publish_resident_live_cycle(
 /// cannot clear a newer cycle. Clearing an admitted cycle remains allowed after
 /// pause, takeover or stop.
 pub(crate) fn clear_resident_live_cycle(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     expected_cycle: &str,
 ) -> Result<(), OrbitError> {
@@ -156,7 +163,7 @@ pub(crate) fn clear_resident_live_cycle(
 /// This entry point has no tool/CLI write surface.
 #[cfg(feature = "test-support")]
 pub fn set_resident_live_cycle(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     expected_cycle: Option<&str>,
     next: Option<&ResidentLiveCycle>,

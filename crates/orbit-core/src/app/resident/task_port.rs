@@ -11,14 +11,14 @@ use super::grant::apply_resident_grant_answer;
 use super::guard::{ResidentActionTicket, resident_task_update_audit};
 use super::read::check_resident_mandate;
 use super::shortfall::resident_task_done_audit;
-use crate::OrbitRuntime;
 use crate::app::task::{
     ResidentMandateAttachment, ShortfallAcceptanceRecord, TaskResidentPort, TaskResidentTicket,
 };
+use crate::runtime::Run;
 use crate::runtime::{Host, Stored};
 
 /// Binds task's resident policy to the current workspace runtime.
-pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct TaskPort<'a>(pub(crate) &'a Run);
 
 impl TaskResidentPort for TaskPort<'_> {
     fn apply_resident_authority_decision_answer(

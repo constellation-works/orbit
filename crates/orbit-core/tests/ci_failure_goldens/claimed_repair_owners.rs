@@ -55,7 +55,7 @@ fn claimed_compiler_owner(
     let first = file(runtime, vec![failure(&log, 0, commit)]);
     let owner = first["filed"][0]["task_id"].as_str().unwrap().to_string();
     task::update_task_as_human(
-        runtime,
+        runtime.run(),
         &owner,
         TaskUpdateParams {
             plan: Some("Reproduce the compiler error and repair its source.".into()),
@@ -171,7 +171,7 @@ fn partly_retained_compiler_observation_completes_on_settlement() {
         commits[1]
     );
     task::update_task_as_human(
-        &runtime,
+        runtime.run(),
         &owner,
         TaskUpdateParams {
             comment: Some(comment.clone()),
@@ -239,7 +239,7 @@ fn record_verified_repair(
     use orbit_common::security::release::sha256_hex;
     use orbit_types::task::TaskArtifact;
     use orbit_types::workflow::{JobRunState, PipelineState};
-    let mut job = orbit_core::test_support::EngineHost::new(runtime)
+    let mut job = orbit_core::test_support::EngineHost::new(runtime.run())
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -300,7 +300,7 @@ fn record_verified_repair(
     })
     .to_string();
     task::update_task_as_human(
-        runtime,
+        runtime.run(),
         owner,
         TaskUpdateParams {
             // Only the verified evidence may cover it, not the brief's text.
@@ -316,7 +316,7 @@ fn record_verified_repair(
         "human:fixture".into(),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .apply_task_automation_update(
             owner,
             TaskAutomationUpdate {

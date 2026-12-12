@@ -15,11 +15,11 @@ use super::binding::{
     resume_binding_task_ids, review_checkpoints, task_ids_from_input,
 };
 use super::completion_repair::{grant_completion_repair, rewind_to_completion};
-use crate::OrbitRuntime;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::TaskRecords;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::resumed_task_run_id;
 
@@ -98,10 +98,7 @@ pub(crate) struct PinnedRunDefinition {
 ///
 /// Shared by production detached submission and the in-process test
 /// fixtures, so admission and checkpoint rules stay aligned.
-pub(crate) fn plan_job_run_resume(
-    rt: &OrbitRuntime,
-    source_run_id: &str,
-) -> Result<ResumePlan, OrbitError> {
+pub(crate) fn plan_job_run_resume(rt: &Run, source_run_id: &str) -> Result<ResumePlan, OrbitError> {
     plan_resume(rt, source_run_id, None)
 }
 
@@ -113,7 +110,7 @@ pub(crate) fn plan_job_run_resume(
 /// The run's own `completion` grant is unchanged, so a run that never
 /// held `--complete` still never merges.
 pub(crate) fn plan_completion_repair_resume(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source_run_id: &str,
     repair: &Value,
 ) -> Result<ResumePlan, OrbitError> {
@@ -121,7 +118,7 @@ pub(crate) fn plan_completion_repair_resume(
 }
 
 fn plan_resume(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source_run_id: &str,
     repair: Option<&Value>,
 ) -> Result<ResumePlan, OrbitError> {
@@ -129,6 +126,7 @@ fn plan_resume(
     // retain immutable bindings, so even a revoked attempt cannot resume.
     let recorded = crate::app::run::get_job_run_backend(rt.stored(), source_run_id)?;
     if rt
+        .stored()
         .stores()
         .jobs()
         .local_pull_for_run(source_run_id)?
@@ -147,6 +145,7 @@ fn plan_resume(
     // unrelated happens to.
     let claims = task::resolve_execution_claims(rt.stored()).map_err(|error| {
         let partition = rt
+            .base()
             .workspace_id()
             .unwrap_or_else(|_| "<unresolved>".to_string());
         OrbitError::Store(format!(
@@ -385,7 +384,8 @@ fn plan_resume(
     };
     orbit_engine::resolve_job_catalog_refs_for_execution(
         &mut definition,
-        &rt.v2_activity_catalog()
+        &rt.host()
+            .v2_activity_catalog()
             .map_err(|error| OrbitError::JobValidation(error.to_string()))?,
     )
     .map_err(orbit_engine::dispatch_error_to_orbit)?;

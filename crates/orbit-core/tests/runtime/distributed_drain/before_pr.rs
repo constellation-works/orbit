@@ -154,7 +154,7 @@ impl ReviewedHandoff {
         );
         install_pull_lookup();
         orbit_core::adapter::tool_execution::run_tool(
-            &owner,
+            owner.run(),
             "orbit.auto_task.add",
             json!({
                 "name": CONSUMER,
@@ -171,7 +171,7 @@ impl ReviewedHandoff {
             }),
         )
         .expect("consumer");
-        orbit_core::app::auto_task::auto_task_toggle(&owner, CONSUMER, true).unwrap();
+        orbit_core::app::auto_task::auto_task_toggle(owner.run(), CONSUMER, true).unwrap();
         let definition = orbit_core::app::auto_task::auto_task_show(owner.base(), CONSUMER)
             .unwrap()
             .unwrap();
@@ -476,7 +476,7 @@ impl ReviewedHandoff {
             light_delivery: Vec::new(),
         };
         orbit_core::app::review::accept_task_handoff(
-            &owner,
+            owner.run(),
             &worker,
             "handoff",
             handoff,

@@ -32,7 +32,7 @@ fn dated_task_with(
     steps: &[(DateTime<Utc>, TaskStatus)],
 ) -> String {
     let id = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: "Observed attempts".into(),
             complexity,
@@ -322,7 +322,7 @@ fn abandoned_and_blocked_tasks_do_not_corrupt_settled_actuals() {
             let done_at = now - Duration::days(2);
             let delivered = completed(&fixture, done_at);
             let rejected = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Abandoned".into(),
                     complexity: TaskComplexity::Medium,
@@ -334,7 +334,7 @@ fn abandoned_and_blocked_tasks_do_not_corrupt_settled_actuals() {
             .id
             .to_string();
             let blocked = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Still blocked".into(),
                     complexity: TaskComplexity::Medium,

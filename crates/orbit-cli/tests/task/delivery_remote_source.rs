@@ -206,7 +206,7 @@ fn baseline_named_consumer(
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
         .unwrap()
         .unwrap();
-    evaluate_auto_task(&runtime, &definition, false, Utc::now()).expect("baseline");
+    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).expect("baseline");
     runtime
 }
 
@@ -316,8 +316,8 @@ fn remote_only_landing_mints_a_batch_without_moving_the_checkout() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    let diagnostic =
-        evaluate_auto_task(&runtime, &definition, false, Utc::now()).expect("remote observation");
+    let diagnostic = evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
+        .expect("remote observation");
     let state = diagnostic
         .state
         .clone()
@@ -376,7 +376,7 @@ fn fetch_failure_defers_without_falling_back_to_the_local_branch() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    let error = evaluate_auto_task(&runtime, &definition, false, Utc::now())
+    let error = evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
         .expect_err("a failed fetch defers");
     assert!(error.to_string().contains("source_fetch_failed"), "{error}");
     assert_eq!(
@@ -418,7 +418,7 @@ fn force_pushed_remote_history_defers_as_history_diverged() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    match evaluate_auto_task(&runtime, &definition, false, Utc::now()) {
+    match evaluate_auto_task(runtime.run(), &definition, false, Utc::now()) {
         Ok(diagnostic) => {
             assert!(
                 diagnostic.reason.contains("history_diverged"),
@@ -460,7 +460,7 @@ fn evaluate_consumer(
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    evaluate_auto_task(runtime, &definition, false, Utc::now())
+    evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
 }
 
 fn with_pull_lookup<T>(fixture: &Fixture, body: impl FnOnce() -> T) -> T {
@@ -587,7 +587,7 @@ fn complete_evidence(attempt: &BatchAttempt) -> CoverageEvidence {
 /// Records an execution summary as the review agent's own.
 fn persist_agent_summary(runtime: &orbit_core::runtime::OrbitRuntime, action_id: &str) {
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         action_id,
         TaskAutomationUpdate {
             execution_summary: Some("Read fixture.txt in the frozen delivery; no defects.".into()),
@@ -649,7 +649,7 @@ fn stamp_coverage_is_refused_and_per_delivery_evidence_settles() {
                 orbit_core::app::auto_task::auto_task_show(runtime.base(), REVIEW_CONSUMER)
                     .unwrap()
                     .unwrap();
-            evaluate_auto_task(&runtime, &definition, false, Utc::now())
+            evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
         })
         .expect("evaluate the refused evidence");
         assert!(diagnostic.receipts.is_empty(), "{reason}: {diagnostic:#?}");
@@ -672,7 +672,7 @@ fn stamp_coverage_is_refused_and_per_delivery_evidence_settles() {
             orbit_core::app::auto_task::auto_task_show(runtime.base(), REVIEW_CONSUMER)
                 .unwrap()
                 .unwrap();
-        evaluate_auto_task(&runtime, &definition, false, Utc::now())
+        evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
     })
     .expect("evaluate complete evidence");
     let state = named_consumer_state(&runtime, REVIEW_CONSUMER);
@@ -714,7 +714,7 @@ fn admitted_action(
         let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
             .unwrap()
             .unwrap();
-        evaluate_auto_task(&runtime, &definition, false, Utc::now())
+        evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
             .expect("admit the remote delivery");
     });
 
@@ -726,7 +726,7 @@ fn admitted_action(
     let action_id = attempt.action_id.clone().expect("admitted action");
 
     let run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "delivery-evidence",
         1,
         Utc::now(),
@@ -735,7 +735,7 @@ fn admitted_action(
     )
     .expect("insert the executor run");
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         &action_id,
         TaskAutomationUpdate {
             job_run_id: Some(run.run_id.clone()),
@@ -960,7 +960,7 @@ fn baseline_review_consumer(fixture: &Fixture, max_wait_minutes: u32) -> String 
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), REVIEW_CONSUMER)
         .unwrap()
         .unwrap();
-    evaluate_auto_task(&runtime, &definition, false, Utc::now()).expect("baseline");
+    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).expect("baseline");
     local_branch(fixture)
 }
 

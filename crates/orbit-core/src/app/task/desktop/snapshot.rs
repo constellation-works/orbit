@@ -13,12 +13,12 @@ use super::authorization::{
 };
 use super::review::desktop_current_pull_request;
 use super::validation::invalid;
-use crate::OrbitRuntime;
 use crate::app::task::TaskReviewPort;
 use crate::app::task::task_status_transition_allowed;
+use crate::runtime::Run;
 
 pub fn desktop_task_snapshot(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     session: &ToolSessionContext,
 ) -> Result<DesktopTaskSnapshot, OrbitError> {
@@ -26,7 +26,7 @@ pub fn desktop_task_snapshot(
 }
 
 pub(crate) fn desktop_task_snapshot_page(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     comments_offset: usize,
     history_offset: usize,
@@ -41,7 +41,7 @@ pub(crate) fn desktop_task_snapshot_page(
         history,
         artifacts,
         write_disabled_reason,
-    } = rt.stores().tasks().read_desktop_task(id)?;
+    } = rt.stored().stores().tasks().read_desktop_task(id)?;
     let (review_projection, review_reason) =
         match crate::app::port::TaskReview(rt).task_review_evidence(&task, &artifacts) {
             Ok(Some(value)) => {
@@ -168,7 +168,7 @@ pub(crate) fn desktop_task_snapshot_page(
             })
         })
         .collect();
-    let writable = rt.ensure_coordination_task_write_permitted();
+    let writable = rt.stored().ensure_coordination_task_write_permitted();
     let reason = writable
         .err()
         .map(|e| e.to_string())
@@ -340,7 +340,7 @@ pub(crate) fn desktop_task_snapshot_page(
             reason: Some(reason),
         };
     }
-    if rt.stores().tasks().desktop_task_revision(id)? != snapshot.revision {
+    if rt.stored().stores().tasks().desktop_task_revision(id)? != snapshot.revision {
         return Err(OrbitError::TaskRevisionConflict { task_id: id.into() });
     }
     Ok(snapshot)

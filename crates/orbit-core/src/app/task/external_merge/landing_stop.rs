@@ -59,12 +59,12 @@ use super::auto_land::{
     AMBIGUOUS_DELIVERY_CODE, AUTO_LAND_ACTOR, COMPLETION_NOT_AUTHORIZED_CODE,
     LANDING_FOLLOW_UP_EVENT, LandingFollowUp,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
     AgentDecisionRaise, TaskAddParams, TaskRecordUpdateParams, TaskRecords, TaskRunReadPort,
     TaskUpdateParams,
 };
+use crate::runtime::Run;
 use crate::runtime::task_pr_forge::TaskPrForge;
 
 /// How long a review delivery's stop must stand before it counts as stalled:
@@ -124,7 +124,7 @@ pub(crate) struct OpenLandingStopRequest {
 }
 
 /// Reads the landing stops the owner pass has asked about.
-pub(crate) struct LandingStops<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct LandingStops<'a>(pub(crate) &'a Run);
 
 impl LandingStops<'_> {
     /// The open landing-stop request that covers pull request `number`, if any.
@@ -450,7 +450,7 @@ impl Stop<'_> {
 /// file one when the stop never asked; raise its request when it holds none
 /// open; and record the ask on the delivery task once.
 pub(super) fn ask_when_stood(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     follow_up: &LandingFollowUp,
@@ -475,9 +475,13 @@ pub(super) fn ask_when_stood(
         claimed: delivery.claimed,
         repairs_spent,
     };
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let identity = stop.identity();
-    let lock_target = rt.paths().orbit_dir.join("tasks/landing-stop-decision");
+    let lock_target = rt
+        .base()
+        .paths()
+        .orbit_dir
+        .join("tasks/landing-stop-decision");
     orbit_common::fs::io::with_exclusive_file_lock(
         &lock_target,
         "landing stop decision",
@@ -505,7 +509,7 @@ pub(super) fn ask_when_stood(
                 (None, Some(_)) => return Ok(()),
                 (None, None) => {
                     let Some(crew) =
-                        task::decision_human_crew(rt.configured_crew_registry_projection())
+                        task::decision_human_crew(rt.base().configured_crew_registry_projection())
                     else {
                         tracing::warn!(
                             target: "orbit.core.external_merge",
@@ -554,7 +558,8 @@ pub(super) fn ask_when_stood(
                     holder,
                     request_id,
                 };
-                rt.stores()
+                rt.stored()
+                    .stores()
                     .task_records()
                     .update(&task.id, asked.history_update()?)?;
             }
@@ -732,8 +737,8 @@ fn recorded_ask(history: &[TaskHistoryEntry], identity: &str) -> Option<LandingS
 /// `review`, its pull request closed, or its head moved. A holder whose
 /// delivery is still in review costs one forge read. A holder that cannot be
 /// judged is logged and kept.
-pub(super) fn close_ended_holders(rt: &OrbitRuntime) -> Result<(), OrbitError> {
-    let repo_root = rt.paths().repo_root.clone();
+pub(super) fn close_ended_holders(rt: &Run) -> Result<(), OrbitError> {
+    let repo_root = rt.base().paths().repo_root.clone();
     for listed in task::list_task_metadata_with_any_tag(rt.stored(), &holder_tag())? {
         if listed.status.is_terminal() {
             continue;
@@ -743,7 +748,7 @@ pub(super) fn close_ended_holders(rt: &OrbitRuntime) -> Result<(), OrbitError> {
             continue;
         };
         let delivery = task::get_task(rt.stored(), &identity.task_id);
-        match ended(&identity, delivery, rt.task_pr_forge(), &repo_root) {
+        match ended(&identity, delivery, rt.host().task_pr_forge(), &repo_root) {
             Ok(Some(reason)) => {
                 if let Err(error) = task::update_task_as_system(
                     rt,

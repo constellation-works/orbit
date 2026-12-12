@@ -24,8 +24,8 @@ use serde::Serialize;
 
 use super::gate::ProviderLimitGate;
 use super::gate::first_local_limit_reset;
-use crate::OrbitRuntime;
 use crate::app::task::{CrewPools, TaskCrewPoolPort};
+use crate::runtime::Run;
 
 /// One task's provider-limit wait.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -59,7 +59,7 @@ struct Held {
 /// census, this host's limits and the owner's policies, read once by
 /// [`super::gate::provider_limit_waits`].
 pub(crate) struct ProviderLimitWaits<'a> {
-    pub(super) runtime: &'a OrbitRuntime,
+    pub(super) runtime: &'a Run,
     pub(super) census: Vec<ExecutorCensusEntry>,
     pub(super) gate: ProviderLimitGate,
     pub(super) pools: CrewPools,
@@ -75,7 +75,8 @@ impl ProviderLimitWaits<'_> {
     /// take it, or no executor holds it for a live limit.
     pub(crate) fn wait_for(&self, task: &Task) -> Result<Option<ProviderLimitWait>, OrbitError> {
         let runtime = self.runtime;
-        if task.status != TaskStatus::Backlog || runtime.is_human_crew(task.crew.as_deref()) {
+        if task.status != TaskStatus::Backlog || runtime.host().is_human_crew(task.crew.as_deref())
+        {
             return Ok(None);
         }
         let mut held: Vec<Held> = Vec::new();
@@ -228,7 +229,7 @@ impl ProviderLimitWaits<'_> {
 
     /// The configured crew `name` names, exactly or by crew family.
     fn configured_crew(&self, name: &str) -> Option<&Crew> {
-        let crews = self.runtime.settings().crews();
+        let crews = self.runtime.base().settings().crews();
         crews.get(name).or_else(|| {
             crews
                 .values()

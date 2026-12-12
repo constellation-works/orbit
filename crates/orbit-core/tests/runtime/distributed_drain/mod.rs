@@ -425,7 +425,7 @@ impl Pair {
         for (key, value) in overrides.as_object().expect("override object") {
             input[key] = value.clone();
         }
-        orbit_core::test_support::EngineHost::new(&self.follower)
+        orbit_core::test_support::EngineHost::new(self.follower.run())
             .run_deterministic("pull_refill", &json!({}), &input, ToolContext::default())
             .expect("a pass reports its errors instead of failing the drain")
     }
@@ -607,7 +607,7 @@ impl Pair {
 
     fn owner_task(&self, id: &str) -> Value {
         orbit_core::adapter::tool_execution::run_tool(
-            &self.wire.owner,
+            self.wire.owner.run(),
             "orbit.task.show",
             json!({"id": id}),
         )
@@ -803,8 +803,13 @@ fn evaluate_landing(
     orbit_core::test_support::with_delivery_source_clock(
         move || now,
         || {
-            orbit_core::app::automation::evaluate_auto_task(runtime, definition, false, Utc::now())
-                .unwrap()
+            orbit_core::app::automation::evaluate_auto_task(
+                runtime.run(),
+                definition,
+                false,
+                Utc::now(),
+            )
+            .unwrap()
         },
     )
 }
@@ -985,7 +990,7 @@ impl Wire {
         };
         let request = format!("handoff:{}", handoff.claim_id);
         orbit_core::app::review::accept_task_handoff(
-            &self.owner,
+            self.owner.run(),
             &context,
             &request,
             handoff,
@@ -1121,7 +1126,7 @@ impl DrainOwnerTransport for Wire {
             effective_capabilities: BTreeSet::from([McpCapability::Agent]),
             ..ToolSessionContext::default()
         };
-        let mut answer = orbit_core::test_support::EngineHost::new(&self.owner)
+        let mut answer = orbit_core::test_support::EngineHost::new(self.owner.run())
             .run_tool_with_context(
                 name,
                 input,
@@ -1177,7 +1182,7 @@ impl DrainOwnerTransport for Wire {
                 payload: json!({"code": code, "message": message}),
             });
         }
-        orbit_core::adapter::tool_execution::run_tool(&self.owner, "orbit.task.show", input)
+        orbit_core::adapter::tool_execution::run_tool(self.owner.run(), "orbit.task.show", input)
     }
 
     fn task_prefix_host(&self, prefix: &str) -> Result<Option<String>, OrbitError> {
@@ -1198,9 +1203,11 @@ impl DrainOwnerTransport for Wire {
         let prefix = orbit_types::task::task_id_prefix(&id).unwrap_or_default();
         let host = self.prefix_hosts.lock().unwrap().get(prefix).cloned();
         match host {
-            Some((_, runtime)) => {
-                orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.show", input)
-            }
+            Some((_, runtime)) => orbit_core::adapter::tool_execution::run_tool(
+                runtime.run(),
+                "orbit.task.show",
+                input,
+            ),
             None => Err(OrbitError::UnreachableDestination(format!(
                 "no host answers for prefix {prefix}"
             ))),
@@ -1304,17 +1311,17 @@ fn backlog_task_with_input(
     for (key, value) in extra.as_object().expect("extra task fields") {
         input[key] = value.clone();
     }
-    let task = orbit_core::adapter::tool_execution::run_tool(owner, "orbit.task.add", input)
+    let task = orbit_core::adapter::tool_execution::run_tool(owner.run(), "orbit.task.add", input)
         .expect("add task");
     let id = task["id"].as_str().unwrap().to_string();
     orbit_core::adapter::tool_execution::run_tool(
-        owner,
+        owner.run(),
         "orbit.task.update",
         json!({"id": id, "plan": "1. Change it.", "model": "codex"}),
     )
     .expect("plan");
     task::update_task_as_human(
-        owner,
+        owner.run(),
         &id,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(orbit_types::task::TaskStatus::Backlog),

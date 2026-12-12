@@ -1,8 +1,9 @@
 use serde_json::{Value, json};
 
+use crate::OrbitError;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::pipeline::{PipelineInvokeResult, SubmissionKind, SubmissionNotices};
-use crate::{OrbitError, OrbitRuntime};
+use crate::runtime::Run;
 
 /// Surface compatibility profile for a ship submission receipt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +73,7 @@ impl ShipSubmissionReceipt {
 /// Capture the persisted review layer and shared notices for an accepted
 /// ship run. `explicit` distinguishes named tasks from backlog discovery.
 pub fn ship_submission_receipt(
-    rt: &OrbitRuntime,
+    rt: &Run,
     invoke: &PipelineInvokeResult,
     explicit: bool,
     profile: ShipSubmissionProfile,

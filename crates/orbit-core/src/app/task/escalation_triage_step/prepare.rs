@@ -12,7 +12,6 @@ use std::collections::BTreeSet;
 
 use super::candidacy::pilot_warning_candidacy_of;
 use super::{HeldPilotWarnings, PilotWarningCandidacy};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ESCALATION_TRIAGE_JOB;
 use crate::app::task::batch_prepare::{
@@ -25,6 +24,7 @@ use crate::app::task::{
     TaskAutomationPort, TaskCrewPoolPort, TaskDistributedPort, TaskRunReadPort,
 };
 use crate::app::task::{TaskListFilter, crew_named_by};
+use crate::runtime::Run;
 
 /// Refuting a pilot finding takes the strongest reading of the source, so a
 /// triager with no purpose pool to draw from comes from this tier.
@@ -95,7 +95,7 @@ struct TriagerDraw {
 }
 
 pub(crate) fn prepare(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     run_id: Option<&str>,
@@ -152,7 +152,7 @@ pub(crate) fn prepare(
             before_task_count: Vec::new(),
         },
         BatchHooks {
-            held: |runtime: &OrbitRuntime| {
+            held: |runtime: &Run| {
                 crate::app::port::TaskAutomation(runtime).escalation_triage_holders()
             },
             keep_automatic: |_: &Task| true,
@@ -196,7 +196,7 @@ pub(crate) fn prepare(
 /// `task`'s prepared row and the crew to pass over when it qualifies for
 /// `subject`, else the stable reason it does not.
 fn qualify(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     subject: Subject,
     task: &Task,
 ) -> Result<Result<(Value, Option<String>), &'static str>, OrbitError> {
@@ -225,7 +225,7 @@ fn qualify(
 /// The crew that wrote the held assessment: the pilot run's frozen draw.
 /// `None` when the audit names no run, or the run's state is gone.
 fn assessment_author(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     warnings: &HeldPilotWarnings,
 ) -> Result<Option<String>, OrbitError> {
     let Some(run_id) = &warnings.pilot_run_id else {
@@ -247,7 +247,7 @@ fn assessment_author(
 /// another. With none eligible, preparation fails with
 /// `inspection_crew_unavailable` before any triager launches.
 fn triager(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     subject: Subject,
     task: &Task,
     author: Option<&str>,

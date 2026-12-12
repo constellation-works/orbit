@@ -63,7 +63,7 @@ impl Gated {
     /// Record `run_id` as running since `started_at`.
     pub(super) fn start(&self, run_id: &str, started_at: chrono::DateTime<Utc>) {
         RunLifecycle::mark_job_run_running(
-            &self.fixture.runtime.engine_host(),
+            &self.fixture.runtime.run().engine_host(),
             run_id,
             started_at,
             std::process::id(),
@@ -77,7 +77,7 @@ impl Gated {
 
     pub(super) fn admit_in(&self, run_id: &str) -> Result<Value, orbit_engine::DispatchError> {
         review_gate_admit(
-            &self.fixture.runtime,
+            self.fixture.runtime.run(),
             "review_gate_admit",
             &json!({
                 "job_run_id": run_id,
@@ -138,7 +138,7 @@ pub(super) fn git(current_dir: &Path, args: &[&str]) -> String {
 /// A task in progress whose scope is the seeded source file.
 fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
@@ -167,7 +167,7 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
         .install_review_admission(job, &mut input, None, false)
         .expect("capture admission");
     let run = RunLifecycle::insert_job_run(
-        &runtime.engine_host(),
+        &runtime.run().engine_host(),
         job,
         1,
         Utc::now(),
@@ -183,7 +183,7 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
 fn bind_tasks(runtime: &OrbitRuntime, task_ids: &[String], run_id: &str) {
     for task_id in task_ids {
         task::update_task(
-            runtime,
+            runtime.run(),
             task_id,
             TaskUpdateParams {
                 execution_summary: Some(

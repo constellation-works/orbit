@@ -66,7 +66,7 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
     expected_required_tools.sort();
     expected_required_tools.dedup();
     let task = task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "Review requiring task creation".into(),
             description: "The implementer files review findings as tasks.".into(),
@@ -148,7 +148,7 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
         }),
         &pilot,
         audit.clone(),
-        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
         None,
     )
     .expect("ORB-15207: the approval drain's pilot must admit implementer tool requirements");

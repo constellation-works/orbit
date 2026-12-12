@@ -15,13 +15,13 @@ use super::handoff::external_handoff_settlement_context;
 use super::model::{BacklogDelivery, ExternalMergeSettlement, HeadObservedEvidence};
 use super::rescued::check_recovered_merge;
 use super::{refusal, rescued};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::{
     TaskRecordUpdateParams, TaskRecords, TaskRunReadPort, TaskWorkspaceAutoPort,
 };
+use crate::runtime::Run;
 use crate::runtime::task_pr_forge::MergedPullRequest;
 
 /// What a settlement's landing note records besides the merge.
@@ -47,13 +47,18 @@ pub(super) struct OwnerPublicationRevision {
 }
 
 pub(super) fn owner_publication_revision(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
 ) -> Result<Option<OwnerPublicationRevision>, OrbitError> {
     let Some(run) = crate::app::port::TaskJob(rt).current_publication_run_digest(task)? else {
         return Ok(None);
     };
-    let history = match rt.stores().task_history().task_history_stamp(&task.id)? {
+    let history = match rt
+        .stored()
+        .stores()
+        .task_history()
+        .task_history_stamp(&task.id)?
+    {
         Some(stamp) => stamp,
         None => {
             let history = serde_json::to_vec(&task::get_task_history(rt.stored(), &task.id)?)
@@ -69,7 +74,7 @@ pub(super) fn owner_publication_revision(
 /// Settle `candidate` from `landing`, through its revoked handoff's claim
 /// when it has one.
 pub(super) fn write_settlement(
-    rt: &OrbitRuntime,
+    rt: &Run,
     candidate: &Candidate,
     landing: &DeliveryLanding,
 ) -> Result<ExternalMergeSettlement, OrbitError> {
@@ -81,7 +86,7 @@ pub(super) fn write_settlement(
 /// head before it merged; settlement admits only entries matching `landing`
 /// and adds the merge it verified.
 pub(super) fn write_settlement_as(
-    rt: &OrbitRuntime,
+    rt: &Run,
     candidate: &Candidate,
     landing: &DeliveryLanding,
     actor: Option<&str>,
@@ -114,7 +119,7 @@ pub(super) fn write_settlement_as(
 /// attempt and an unresolved merge intent, so a refused write leaves the
 /// claim handed off and the task in review.
 fn write_revoked_handoff_settlement(
-    rt: &OrbitRuntime,
+    rt: &Run,
     observed: &Task,
     revoked: &RevokedHandoff,
     landing: &MergedPullRequest,
@@ -188,7 +193,7 @@ fn write_revoked_handoff_settlement(
 /// recorded pre-merge evidence matching `landing`'s pull request, head and
 /// merge commit, is recorded met in the same write.
 pub(super) fn write_external_merge_settlement_as(
-    rt: &OrbitRuntime,
+    rt: &Run,
     observed: &Task,
     landing: &MergedPullRequest,
     actor: Option<&str>,
@@ -287,7 +292,7 @@ pub(super) fn write_external_merge_settlement_as(
             let Some(proven) = proven_while_held(rt.stored(), id, &evidence) else {
                 return Err(refusal::refused(id, &owed));
             };
-            rt.stores().task_records().update(
+            rt.stored().stores().task_records().update(
                 id,
                 TaskRecordUpdateParams {
                     actor: history_actor.clone(),
@@ -332,7 +337,7 @@ pub(super) fn write_external_merge_settlement_as(
             .trim()
             .is_empty()
             .then(|| format!("Delivered by {landed}."));
-        let updated = rt.stores().task_records().update(
+        let updated = rt.stored().stores().task_records().update(
             id,
             TaskRecordUpdateParams {
                 actor: history_actor.clone(),

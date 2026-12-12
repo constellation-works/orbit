@@ -20,9 +20,9 @@ use orbit_store::contract::{
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::FinalRecoveryDecision;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest, FinalRecoveryRequeueBound};
+use crate::runtime::Run;
 
 /// Apply `final_recovery` after `result` settled `claim` as failed.
 ///
@@ -34,7 +34,7 @@ use crate::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest, FinalRecov
 /// applied. A replayed settlement, or one an operator has already acted
 /// on, changes nothing.
 pub(super) fn apply_settled_final_recovery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     claim: &ExecutionClaim,
     run_id: Option<&str>,
     result: &ClaimMutationResult,
@@ -54,7 +54,7 @@ pub(super) fn apply_settled_final_recovery(
 }
 
 fn try_apply_settled_final_recovery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     claim: &ExecutionClaim,
     run_id: Option<&str>,
     result: &ClaimMutationResult,
@@ -83,7 +83,7 @@ fn try_apply_settled_final_recovery(
         task_id: claim.task_id.clone(),
         run_id: final_recovery.run_id.clone(),
         observed: observed.clone(),
-        repo_root: rt.paths().repo_root.clone(),
+        repo_root: rt.base().paths().repo_root.clone(),
         base_ref: claimed_recovery_base_ref(&ship)?,
         completion: FinalRecoveryCompletion::Review,
         requeue_bound: FinalRecoveryRequeueBound::default(),

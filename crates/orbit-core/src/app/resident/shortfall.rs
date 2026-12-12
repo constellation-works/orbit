@@ -21,10 +21,10 @@ use std::collections::BTreeSet;
 use super::guard::{
     ResidentActionTicket, canonical_workspace_ids, refused, require_right, resident_workspace_ids,
 };
-use crate::OrbitRuntime;
 use crate::app::notice::{NoticeListFilter, NoticeStatusFilter, ResidentNoticeClient};
 use crate::app::task;
 use crate::app::task::ShortfallAcceptanceRecord;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The `orbit.task.update` field that carries a resident's acceptance of a
@@ -66,8 +66,8 @@ pub(super) struct EligiblePartialHold {
 }
 
 /// Evaluates partial-criteria holds (`unmet_criteria_held`), brief entries,
-/// checkpoint deferral requirements and deferral warns against an [`OrbitRuntime`].
-pub(crate) struct ShortfallHolds<'a>(pub(crate) &'a OrbitRuntime);
+/// checkpoint deferral requirements and deferral warns against a [`Run`].
+pub(crate) struct ShortfallHolds<'a>(pub(crate) &'a Run);
 
 impl ShortfallHolds<'_> {
     /// Inspect `task` and its `history` for a current `unmet_criteria_held` hold.
@@ -173,7 +173,7 @@ impl ShortfallHolds<'_> {
             .base()
             .settings()
             .resident_shortfall_deferral_warn_cycles() as usize;
-        let home = self.0.workspace_id()?;
+        let home = self.0.base().workspace_id()?;
         Ok(holds
             .into_iter()
             .map(|hold| {
@@ -296,7 +296,7 @@ impl ShortfallHolds<'_> {
             .base()
             .settings()
             .resident_shortfall_deferral_warn_cycles() as usize;
-        let home = self.0.workspace_id()?;
+        let home = self.0.base().workspace_id()?;
         let notices = crate::app::notice::list_notices(
             self.0.stored(),
             &NoticeListFilter {

@@ -29,15 +29,19 @@ pub(super) fn decide(core: &Core, operation: &Operation) -> Result<(), Error> {
     let runtime = core.runtime();
     let caller = core.caller();
     if caller == Caller::CommandLine && operation.command_row {
-        runtime.authorize_command_operation(operation.command, &operation.subcommand)?;
+        runtime
+            .stored()
+            .authorize_command_operation(operation.command, &operation.subcommand)?;
     }
     for requirement in &operation.requirements {
         match requirement {
             Requirement::Governed(governed) => require(core, governed)?,
             Requirement::NativeOperator(_) if caller == Caller::Tool => {}
             Requirement::NativeOperator(refusal) => {
-                let process =
-                    CallerEnvelope::from_process_env(runtime.env(), &ToolSessionContext::default());
+                let process = CallerEnvelope::from_process_env(
+                    runtime.base().env(),
+                    &ToolSessionContext::default(),
+                );
                 if process.agent_declared
                     || !CallerCapabilities::resolve(&process)
                         .grants()
@@ -53,8 +57,10 @@ pub(super) fn decide(core: &Core, operation: &Operation) -> Result<(), Error> {
     };
     // The session the tool entry decides the same call under.
     let mut session = ToolSessionContext::default();
-    runtime.bind_worker_session(&mut session)?;
-    runtime.authorize_tool_operation(tool_name, &session, CapabilityEnforcement::Enforce)
+    runtime.stored().bind_worker_session(&mut session)?;
+    runtime
+        .host()
+        .authorize_tool_operation(tool_name, &session, CapabilityEnforcement::Enforce)
 }
 
 /// Decide one governed requirement for the caller of `core`. A flow calls

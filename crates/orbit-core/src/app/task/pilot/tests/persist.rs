@@ -83,7 +83,7 @@ pub(super) fn proof(prepared: &Value) -> (String, String) {
 
 fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: format!("{title} description"),
@@ -100,6 +100,7 @@ fn prepare(workspace: &Workspace, task_id: &str) -> Value {
     let path = workspace.repo.canonicalize().expect("canonicalize repo");
     workspace
         .runtime
+        .run()
         .engine_host()
         .run_deterministic(
             "prepare_task_pilot",
@@ -142,6 +143,7 @@ fn apply_naming_blockers(
     });
     let (revision, tree) = proof(prepared);
     runtime
+        .run()
         .engine_host()
         .run_deterministic(
             "apply_task_pilot_results",
@@ -179,7 +181,7 @@ fn overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge() {
     let [a, b, c, d] = <[String; 4]>::try_from(ids).expect("four tasks");
     for (task, dependency) in [(&b, &c), (&d, &a)] {
         task::update_task(
-            &workspace.runtime,
+            workspace.runtime.run(),
             task,
             TaskUpdateParams {
                 dependencies: Some(vec![dependency.clone()]),
@@ -280,7 +282,7 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
     git(&workspace.repo, &["add", "SEED.md"]);
     git(&workspace.repo, &["commit", "-m", "seed file"]);
     let task = task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "Seeded sweep task".to_string(),
             description: "Seeded description".to_string(),
@@ -301,7 +303,7 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
     let task_entry = prepared["tasks"][0].clone();
     let (revision, tree) = proof(&prepared);
     let output = workspace
-        .runtime.engine_host()
+        .runtime.run().engine_host()
         .run_deterministic(
             "apply_task_pilot_results",
             &json!({}),
@@ -353,6 +355,7 @@ fn apply_finding_invalid(runtime: &OrbitRuntime, prepared: &Value) -> Value {
     let task = &prepared["tasks"][0];
     let (revision, tree) = proof(prepared);
     runtime
+        .run()
         .engine_host()
         .run_deterministic(
             "apply_task_pilot_results",
@@ -408,7 +411,7 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
     for change in [Change::Edit, Change::Settle, Change::Untouched] {
         let workspace = workspace(None);
         let task = task::add_task(
-            &workspace.runtime,
+            workspace.runtime.run(),
             TaskAddParams {
                 title: "README is parsed twice".into(),
                 description: "The review claims README.md is parsed twice.".into(),
@@ -435,7 +438,7 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
                 .expect("runtime");
             if edit {
                 task::update_task(
-                    &runtime,
+                    runtime.run(),
                     &id,
                     TaskUpdateParams {
                         description: Some("The review now claims something else.".into()),
@@ -446,7 +449,7 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
             }
             if settle {
                 task::update_task(
-                    &runtime,
+                    runtime.run(),
                     &id,
                     TaskUpdateParams {
                         status: Some(TaskStatus::Archived),

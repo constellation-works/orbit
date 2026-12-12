@@ -33,7 +33,7 @@ fn files_shape_reservations_reject_outside_workspace_before_persisting() {
     );
 
     let locks =
-        orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.locks", json!({}))
+        orbit_core::adapter::tool_execution::run_tool(runtime.run(), "orbit.task.locks", json!({}))
             .expect("list task locks");
     assert_eq!(locks["total_reservations"], 0);
 }

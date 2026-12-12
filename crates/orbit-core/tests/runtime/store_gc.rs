@@ -142,7 +142,7 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
         let (_root, runtime) = gc_runtime();
         let owner = orbit_common::test_env::spawn_unrelated_process();
         let started = Utc::now() - chrono::Duration::minutes(9);
-        let run = orbit_core::test_support::EngineHost::new(&runtime)
+        let run = orbit_core::test_support::EngineHost::new(runtime.run())
             .insert_job_run("store_gc_pipeline", 1, started, None, None)
             .unwrap();
         runtime
@@ -167,7 +167,7 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
             })
             .unwrap();
         assert_eq!(
-            orbit_core::app::run::show_job_run(&runtime, &run.run_id)
+            orbit_core::app::run::show_job_run(runtime.run(), &run.run_id)
                 .unwrap()
                 .state,
             JobRunState::Running,
@@ -187,7 +187,7 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
             ).unwrap();
         }
         let before_reconciliation = Utc::now();
-        let shown = orbit_core::app::run::show_job_run(&runtime, &run.run_id).unwrap();
+        let shown = orbit_core::app::run::show_job_run(runtime.run(), &run.run_id).unwrap();
         assert_eq!(shown.state, JobRunState::Interrupted);
         assert!(
             shown.duration_ms.unwrap() >= 538_000,

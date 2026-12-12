@@ -203,7 +203,8 @@ fn cancel_job_run_does_not_signal_reused_pid_identity_mismatch() -> Outcome {
         &format!("{STABLE_TOKEN_PREFIX}definitely-not-the-sentinel-start-token"),
     );
 
-    let result = orbit_core::app::run::cancel_job_run(&runtime, &run.run_id).expect("cancel run");
+    let result =
+        orbit_core::app::run::cancel_job_run(runtime.run(), &run.run_id).expect("cancel run");
 
     assert!(result.signal_attempted);
     assert_eq!(
@@ -257,7 +258,8 @@ fn cancel_job_run_leaves_a_process_that_only_reuses_the_provider_pid() -> Outcom
         &format!("{STABLE_TOKEN_PREFIX}the-original-provider-started-earlier"),
     );
 
-    let result = orbit_core::app::run::cancel_job_run(&runtime, &run.run_id).expect("cancel run");
+    let result =
+        orbit_core::app::run::cancel_job_run(runtime.run(), &run.run_id).expect("cancel run");
 
     assert_eq!(result.provider_processes_stopped, 0);
     assert!(

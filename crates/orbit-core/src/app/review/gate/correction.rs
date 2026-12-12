@@ -26,8 +26,8 @@ use serde_json::json;
 use super::context::GateContext;
 use super::judgement::Judgement;
 use super::settle::validation_scope;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 
 /// The open attempt's report, judged as settlement would read it, and the
 /// scope settlement would judge it over.
@@ -44,7 +44,7 @@ struct OpenAttemptJudgement {
 /// when the candidate moved under the reviewer (settlement refuses that on
 /// its own).
 pub(crate) fn review_report_correction(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &ReviewReportCorrectionRequest,
 ) -> Result<Option<String>, OrbitError> {
     let Some(judged) = judge_open_attempt(runtime, request)? else {
@@ -67,7 +67,7 @@ pub(crate) fn review_report_correction(
 /// still judges the report on its own afterwards; this only decides that it
 /// is worth judging.
 pub(crate) fn review_report_evidence_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &ReviewReportCorrectionRequest,
 ) -> Result<Option<String>, OrbitError> {
     let Some(judged) = judge_open_attempt(runtime, request)? else {
@@ -102,7 +102,7 @@ pub(crate) fn review_report_evidence_hold(
 /// `None` when there is no open, unreleased attempt with its manifest to
 /// judge, or when the candidate moved under the reviewer.
 fn judge_open_attempt(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &ReviewReportCorrectionRequest,
 ) -> Result<Option<OpenAttemptJudgement>, OrbitError> {
     let context = GateContext::load(
@@ -114,11 +114,15 @@ fn judge_open_attempt(
         }),
         None,
     )?;
-    let Some(ledger) = runtime.sqlite_store()?.read().and_then(|snapshot| {
-        snapshot
-            .review()
-            .ledger(&context.workspace_id, &request.lineage_key)
-    })?
+    let Some(ledger) = runtime
+        .stored()
+        .sqlite_store()?
+        .read()
+        .and_then(|snapshot| {
+            snapshot
+                .review()
+                .ledger(&context.workspace_id, &request.lineage_key)
+        })?
     else {
         return Ok(None);
     };
@@ -143,18 +147,19 @@ fn judge_open_attempt(
     else {
         return Ok(None);
     };
-    if revision(runtime.env(), &context.workspace_path, "HEAD")?.commit != attempt.candidate.commit
+    if revision(runtime.base().env(), &context.workspace_path, "HEAD")?.commit
+        != attempt.candidate.commit
     {
         return Ok(None);
     }
     let reviewed = candidate_identity_at(
-        runtime.env(),
+        runtime.base().env(),
         &context.workspace_path,
         &manifest.base.commit,
         &attempt.candidate.commit,
     )?;
     let judgement = Judgement::from_report(runtime.stored(), &context, attempt)?;
-    let uncommitted = uncommitted_paths(runtime.env(), &context.workspace_path)?;
+    let uncommitted = uncommitted_paths(runtime.base().env(), &context.workspace_path)?;
     let owners = if uncommitted.is_empty() {
         crate::app::review::CargoOwners::at(&context.workspace_path, &attempt.candidate.tree)
     } else {

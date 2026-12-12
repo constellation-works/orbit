@@ -6,15 +6,15 @@ use serde_json::{Value, json};
 use super::json::{serialize_task_show, task_fields_to_json_from_row};
 use super::lifecycle::delivery;
 use super::listing::projection_fields;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRow;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::stored::task_access::ListedRow;
 
 /// `orbit.task.show`: the full record, a field projection, or the delivery
 /// observation.
-pub(super) fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+pub(super) fn show(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let id = input.required_string("id")?;
     let fields = projection_fields(input)?;
     if fields.as_ref().is_some_and(|projection| {

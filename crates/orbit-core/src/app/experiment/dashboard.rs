@@ -131,8 +131,8 @@ impl Command<'_, (ExperimentSettings, ConfiguredCrewRegistryProjection)> {
         Self::dashboard("experiment-authoring", |core| {
             let runtime = core.runtime();
             Ok((
-                runtime.experiment_settings().clone(),
-                runtime.configured_crew_registry_projection(),
+                runtime.base().experiment_settings().clone(),
+                runtime.base().configured_crew_registry_projection(),
             ))
         })
     }

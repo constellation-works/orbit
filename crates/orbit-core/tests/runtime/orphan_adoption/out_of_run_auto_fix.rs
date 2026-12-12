@@ -205,7 +205,7 @@ fn one_tasks_repair_starts_without_a_drain_and_refusals_are_typed() {
     fx.blocked(&clean, "fff6", BOT, false, &[]);
     let closed = fx.stopped_leaf(127, "review", Shelf::Review);
     let undelivered = task::add_task(
-        &fx.runtime,
+        fx.runtime.run(),
         TaskAddParams {
             title: "Never delivered".into(),
             description: "No delivery run of its own.".into(),
@@ -657,7 +657,7 @@ fn full_capacity_still_reports_the_pull_requests_left_alone() {
     fx.blocked(&leaf, "capacity-head", BOT, true, &[]);
     let drain = fx.drain();
     let pass_with_slots = |slots: u64| {
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .run_deterministic(
                 "adopt_orphaned_deliveries",
                 &json!({}),
@@ -1556,7 +1556,7 @@ fn idle_pass_reads_only_stopped_leaf_tasks_and_sees_new_candidates() {
     let fx = fixture();
     for index in 0..64 {
         task::add_task(
-            &fx.runtime,
+            fx.runtime.run(),
             TaskAddParams {
                 title: format!("Closed history {index}"),
                 status: Some(TaskStatus::Done),

@@ -31,6 +31,7 @@ use serde_json::Value;
 use super::body::RunTrailRow;
 use super::trail::RunAuditEvent;
 use crate::RuntimeKernel;
+use crate::stored::Stored;
 
 /// Hard cap on rows a kind-filtered forward page scans from one run.
 pub const RUN_EVENTS_MAX_SCAN_ROWS: usize = 50_000;
@@ -84,6 +85,34 @@ pub enum RunEventsPageResult {
 }
 
 impl RuntimeKernel {
+    pub fn run_events_trail(
+        &self,
+        run: &JobRun,
+        selection: RunEventsSelection<'_>,
+    ) -> Result<Vec<RunAuditEvent>, OrbitError> {
+        self.stored().run_events_trail(run, selection)
+    }
+
+    pub fn run_events_page(
+        &self,
+        run: &JobRun,
+        page: RunEventsPage<'_>,
+    ) -> Result<RunEventsPageResult, OrbitError> {
+        self.stored().run_events_page(run, page)
+    }
+
+    pub fn run_events_page_in_workspace(
+        &self,
+        workspace_id: &str,
+        run_id: &str,
+        page: RunEventsPage<'_>,
+    ) -> Result<RunEventsPageResult, OrbitError> {
+        self.stored()
+            .run_events_page_in_workspace(workspace_id, run_id, page)
+    }
+}
+
+impl Stored {
     /// `run`'s complete trail, oldest first, in the enriched projection,
     /// narrowed to `selection`'s exact step and event type. `run` is the
     /// record the caller already read under its own read policy; this read
@@ -114,7 +143,7 @@ impl RuntimeKernel {
         run: &JobRun,
         page: RunEventsPage<'_>,
     ) -> Result<RunEventsPageResult, OrbitError> {
-        self.run_events_page_in_workspace(&self.workspace_id()?, &run.run_id, page)
+        self.run_events_page_in_workspace(&self.base().workspace_id()?, &run.run_id, page)
     }
 
     /// [`Self::run_events_page`] for a run this host's store records under

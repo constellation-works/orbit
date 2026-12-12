@@ -14,6 +14,7 @@ use crate::app::run::resume::source_repair::*;
 use crate::app::task;
 use crate::app::task::{OwnerSourceIdentityRefusal, PipelineWaitPublication};
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 impl crate::app::run::TaskPort<'_> {
@@ -51,7 +52,7 @@ impl crate::app::run::TaskPort<'_> {
         task: &Task,
     ) -> Result<Option<PipelineWaitPublication>, OrbitError> {
         let rt = self.0;
-        if !rt.task_run_is_local(task) {
+        if !rt.stored().task_run_is_local(task) {
             return Ok(None);
         }
         let Some(bound_id) = task.job_run_id.as_deref() else {
@@ -245,13 +246,13 @@ pub(crate) fn published_owner_requeue_record_with(
 /// authentication — branch, remote and pull-request heads — still runs
 /// when the next run adopts, and refuses what this cannot see.
 pub(crate) fn published_resume(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
 ) -> Result<Option<PublishedResume>, OrbitError> {
     let Some(bound_id) = task.job_run_id.as_deref() else {
         return Ok(None);
     };
-    if task.status != TaskStatus::Backlog || !rt.task_run_is_local(task) {
+    if task.status != TaskStatus::Backlog || !rt.stored().task_run_is_local(task) {
         return Ok(None);
     }
     // A footprint hold requeues the task still bound to the held run,
@@ -390,7 +391,7 @@ pub(crate) fn failure_handoff_local_gate_with(
 /// takes the task write lock, since authenticating asks the remote and
 /// the forge; nothing is written here.
 pub(crate) fn failure_handoff_requeue_record_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: Option<&[TaskHistoryEntry]>,
     observational: bool,

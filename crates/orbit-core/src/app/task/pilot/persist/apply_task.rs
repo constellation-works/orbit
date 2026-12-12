@@ -21,7 +21,6 @@ use super::history::{
 #[cfg(test)]
 use super::lock_hook;
 use super::reports::{source_superseded, superseded_task, superseded_with_current};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::pilot::apply::admission::{
     Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
@@ -29,6 +28,7 @@ use crate::app::task::pilot::apply::admission::{
 use crate::app::task::pilot::feasibility::{FEASIBILITY_RULES, sandboxed_git_metadata_warning};
 use crate::app::task::pilot::recheck;
 use crate::app::task::{TaskAutomationPort, TaskCrewPoolPort, finding_fingerprint};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Lock rounds before an assessment whose dependency graph keeps growing
@@ -78,7 +78,7 @@ fn task_deleted() -> ApplyTaskOutcome {
 }
 
 pub(in crate::app::task::pilot) fn apply_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     snapshot: &PreparedTaskSnapshot,
     task: &mut ValidatedTask,
     prepared: &Value,
@@ -102,7 +102,7 @@ pub(in crate::app::task::pilot) fn apply_task(
     // publication. Missing and other-workspace IDs remain warning text.
     let mut local_findings = BTreeSet::new();
     for id in crate::app::task::pilot::promotion::promotion_task_ids(&task.assessment) {
-        if runtime.stores().tasks().get_task(&id)?.is_some() {
+        if runtime.stored().stores().tasks().get_task(&id)?.is_some() {
             local_findings.insert(id);
         }
     }

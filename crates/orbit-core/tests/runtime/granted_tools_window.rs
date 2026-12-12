@@ -41,7 +41,7 @@ fn fixture(status: TaskStatus) -> (tempfile::TempDir, OrbitRuntime, PathBuf, Tas
     );
     let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Grant window fixture".into(),
             status: Some(status),
@@ -111,7 +111,7 @@ fn change_grant(
     tools: Vec<String>,
 ) -> Result<Task, OrbitError> {
     task::update_task_with_identity(
-        runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             granted_tools: Some(tools),
@@ -185,7 +185,7 @@ fn preserved_worktrees_refuse_grant_changes_until_removed() {
                 JobRunState::Failed,
             );
             task::update_task_with_identity(
-                &runtime,
+                runtime.run(),
                 &task.id,
                 TaskUpdateParams {
                     job_run_id: Some(Some(latest.run_id)),

@@ -57,7 +57,7 @@ model = "fixture-hard"
 
 fn task(workspace: &Workspace, explicit: bool) -> Task {
     task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "Crew rerating fixture".into(),
             description: "Repair the README fixture.".into(),
@@ -122,7 +122,7 @@ fn pilot_redraws_automatic_assignments_and_preserves_add_and_update_pins() {
         if pin == "update" {
             // Pinning the same name must replace the pool provenance too.
             task = task::update_task_with_identity(
-                &workspace.runtime,
+                workspace.runtime.run(),
                 &task.id,
                 TaskUpdateParams {
                     crew: Some(Some("low_lane".into())),
@@ -215,7 +215,7 @@ fn complexity_update_redraws_automatic_assignments_and_clear_draws_current_tier(
         let workspace = workspace_with_low_pool(populated);
         let task = task(&workspace, explicit);
         let updated = task::update_task_with_identity(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &task.id,
             TaskUpdateParams {
                 complexity: Some(TaskComplexity::Hard),
@@ -231,7 +231,7 @@ fn complexity_update_redraws_automatic_assignments_and_clear_draws_current_tier(
         );
         assert_eq!(redraws(&workspace, &task), usize::from(!explicit));
         let cleared = task::update_task_with_identity(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &task.id,
             TaskUpdateParams {
                 crew: Some(None),
@@ -277,7 +277,7 @@ fn admission_recovers_automatic_history_and_reports_current_tier_selection() {
         let mut task = task(&workspace, pin == "add");
         if pin == "update" {
             task = task::update_task_with_identity(
-                &workspace.runtime,
+                workspace.runtime.run(),
                 &task.id,
                 TaskUpdateParams {
                     crew: Some(Some("low_lane".into())),
@@ -354,7 +354,7 @@ fn admission_recovers_automatic_history_and_reports_current_tier_selection() {
             "--list".to_string(),
         ]);
         let submitted = orbit_core::app::run::submit_pipeline_run(
-            &workspace.runtime,
+            workspace.runtime.run(),
             "task_local_pipeline",
             json!({"task_id": task.id}),
             None,

@@ -9,7 +9,6 @@ use orbit_types::task::{
 };
 use orbit_types::tool::{TOOL_ACTION_SEPARATOR, tool_family_action, tool_requirement_name};
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::CreationCrewAssignment;
 use crate::app::task::{
@@ -19,6 +18,7 @@ use crate::app::task::{
     normalize_context_files_for_write,
 };
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const AUTO_TASK_TITLE_PREFIX: &str = "[auto-task] ";
@@ -65,7 +65,7 @@ pub struct TaskAddOptions<'a> {
 /// lift it later. A missing activity or allow-mode catalog does not invent
 /// a refusal; a catalog that fails to load fails the call.
 pub fn validate_required_tools(
-    rt: &OrbitRuntime,
+    rt: &Run,
     required_tools: &[String],
 ) -> Result<Vec<String>, OrbitError> {
     // The activity catalog is fail-closed for the global and explicit
@@ -80,6 +80,7 @@ pub fn validate_required_tools(
     for name in normalize_required_tools(required_tools.to_vec()) {
         let name = tool_requirement_name(&name);
         if rt
+            .host()
             .tool_registry()
             .plugin_binding(&name)
             .is_some_and(|binding| {
@@ -181,14 +182,14 @@ fn ungrantable_required_tool(rt: &Host, message: String) -> OrbitError {
     OrbitError::invalid_input_with_suggestions(message, agent_facing_names)
 }
 
-pub fn add_task(rt: &OrbitRuntime, params: TaskAddParams) -> Result<Task, OrbitError> {
+pub fn add_task(rt: &Run, params: TaskAddParams) -> Result<Task, OrbitError> {
     add_task_with_options(rt, params, TaskAddOptions::default()).map(|(task, _)| task)
 }
 
 /// Create a task with its options, returning it with the warnings the create
 /// raised.
 pub fn add_task_with_options(
-    rt: &OrbitRuntime,
+    rt: &Run,
     mut params: TaskAddParams,
     options: TaskAddOptions<'_>,
 ) -> Result<(Task, Vec<String>), OrbitError> {
@@ -198,7 +199,7 @@ pub fn add_task_with_options(
         action_key,
         request_digest: digest,
     } = options;
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     // A requirement from a definition written before tool families is
     // stored as its family action, so the new task never holds an old
     // name [ORB-23552].
@@ -264,9 +265,10 @@ pub fn add_task_with_options(
     });
     params.title = title_with_provenance_prefix(&params.title, provenance_prefix);
 
-    let (canonical_agent, canonical_model) =
-        rt.try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
-    let actor = rt.actor().clone();
+    let (canonical_agent, canonical_model) = rt
+        .base()
+        .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
+    let actor = rt.base().actor().clone();
     let effective_label = effective_actor_label(
         &actor.label,
         canonical_agent.as_deref(),
@@ -285,7 +287,7 @@ pub fn add_task_with_options(
     let dependencies = normalize_task_dependencies(params.dependencies.clone())?;
     // A task may name a human crew: it then waits for that operator, and
     // no drain, follower or pilot picks it up.
-    rt.canonical_task_crew_name(params.crew.as_deref())?;
+    rt.host().canonical_task_crew_name(params.crew.as_deref())?;
     // [ORB-12717] Crew is initially decided here, and never by a later status
     // transition. A caller-supplied crew is kept verbatim; otherwise the
     // purpose pool its tags name, then the complexity pools (then
@@ -310,14 +312,14 @@ pub fn add_task_with_options(
         .as_ref()
         .map(|assignment| assignment.crew.clone());
     if let Some(crew) = params.crew.as_deref()
-        && !rt.is_human_crew(Some(crew))
+        && !rt.host().is_human_crew(Some(crew))
     {
         // An explicit crew is kept, including one this host cannot run: it
         // waits for a host that can. An empty intersection with the task's
         // `os:` tags is refused here, before the task is stored.
         task::refuse_unsatisfiable_os_crew(rt.host(), &normalized_tags, crew)?;
     }
-    let orchestrator = rt.canonical_crew(params.orchestrator.as_deref())?;
+    let orchestrator = rt.host().canonical_crew(params.orchestrator.as_deref())?;
     params.orchestrator = orchestrator.as_ref().map(|crew| crew.name.clone());
     if params.orchestrator.is_some()
         && !matches!(initial_status, TaskStatus::Proposed | TaskStatus::Backlog)
@@ -340,8 +342,10 @@ pub fn add_task_with_options(
     // Context selectors are stored relative to the repository root. The
     // former `--workspace-path` hint changed validation roots without
     // being persisted, leaving every reader with a different root.
-    let context_files =
-        normalize_context_files_for_write(params.context_files.clone(), &rt.paths().repo_root)?;
+    let context_files = normalize_context_files_for_write(
+        params.context_files.clone(),
+        &rt.base().paths().repo_root,
+    )?;
     if let Some(outside) = params
         .context_creation
         .authorize
@@ -353,12 +357,12 @@ pub fn add_task_with_options(
         )));
     }
 
-    let (task, replayed) = rt.stores().task_records().create_guarded(
+    let (task, replayed) = rt.stored().stores().task_records().create_guarded(
         StoreTaskCreateParams {
             write_provenance: Some({
                 let mut provenance = task::record_actor::write_provenance(&create_label);
                 if record_actor.is_none() {
-                    let actor = rt.local_record_actor();
+                    let actor = rt.host().local_record_actor();
                     if actor.job_run_id.is_some() {
                         provenance.actor = Some(Box::new(actor));
                     }
@@ -466,7 +470,7 @@ fn record_creation_crew_provenance(
 /// from the action key, which makes the retry reproduce the first draw; an
 /// ordinary create draws from the system RNG.
 fn creation_crew_ticket<'a>(
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     action_key: Option<&str>,
 ) -> impl FnMut() -> Result<u64, OrbitError> + use<'a> {
     let mut keyed = action_key.map(|key| {

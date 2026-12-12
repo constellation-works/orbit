@@ -32,8 +32,8 @@ use super::control::{
 };
 use super::mandate::ResidentMandateState;
 use super::read::check_resident_mandate;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::workspace::catalog::WorkspaceScope;
 use decision::SeatControlWriter;
 
@@ -262,7 +262,7 @@ pub(crate) struct SeatUnfilledStall {
 }
 
 /// Seat operations bound to one workspace runtime.
-pub(crate) struct ResidentSeats<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct ResidentSeats<'a>(pub(crate) &'a Run);
 
 impl ResidentSeats<'_> {
     /// Verify every workspace key in `seats` is owned by this host.
@@ -287,7 +287,7 @@ impl ResidentSeats<'_> {
         if seat.is_empty() {
             return Ok(false);
         }
-        let registry_path = registry_path_for(&self.0.global_root());
+        let registry_path = registry_path_for(&self.0.base().global_root());
         if registry_path.exists() {
             let loaded = load_registry_from_read_only(&registry_path)?;
             if let Some(workspace) = find_workspace(&loaded.registry, seat)? {
@@ -297,9 +297,9 @@ impl ResidentSeats<'_> {
             }
         }
         if self.matches_current_workspace(seat)? {
-            return Ok(!self.0.role().is_replica());
+            return Ok(!self.0.base().role().is_replica());
         }
-        if let Some(catalog) = self.0.workspace_catalog()
+        if let Some(catalog) = self.0.stored().workspace_catalog()
             && let Ok(targets) =
                 catalog.resolve_scope(&WorkspaceScope::Selectors(vec![seat.to_string()]))
             && targets.len() == 1
@@ -339,12 +339,12 @@ impl ResidentSeats<'_> {
     pub(crate) fn resolve_seat_target(
         &self,
         target: &str,
-    ) -> Result<Option<(OrbitRuntime, ConfiguredSeat, ResidentSeatSettings)>, OrbitError> {
+    ) -> Result<Option<(Run, ConfiguredSeat, ResidentSeatSettings)>, OrbitError> {
         let target = target.trim();
         if target.is_empty() {
             return Ok(None);
         }
-        let settings = self.0.current_resident_seats();
+        let settings = self.0.host().current_resident_seats();
         if !settings.seats.contains_key(target) {
             return Ok(None);
         }
@@ -353,7 +353,7 @@ impl ResidentSeats<'_> {
         {
             return Ok(Some((self.0.clone(), seat, settings)));
         }
-        let Some(catalog) = self.0.workspace_catalog() else {
+        let Some(catalog) = self.0.stored().workspace_catalog() else {
             return Ok(None);
         };
         let targets =
@@ -361,13 +361,13 @@ impl ResidentSeats<'_> {
         let Some(resolved) = targets.into_iter().next() else {
             return Ok(None);
         };
-        let opened = crate::runtime::from_kernel(catalog.open(&resolved)?);
-        if opened.role().is_replica() {
+        let opened = catalog.open(&resolved)?.into_run();
+        if opened.base().role().is_replica() {
             return Err(OrbitError::PolicyDenied(format!(
                 "seat `{target}` is a replica checkout; run seat commands on its owner host"
             )));
         }
-        let opened_settings = opened.current_resident_seats();
+        let opened_settings = opened.host().current_resident_seats();
         let Some(seat) = ResidentSeats(&opened).seat_for_workspace(&opened_settings)? else {
             return Ok(None);
         };
@@ -414,7 +414,7 @@ impl ResidentSeats<'_> {
         }
         Err(format!(
             "mandate `seat` `{seat}` belongs to workspace `{seat}`; open it there, not in `{}`",
-            self.0.workspace_label()
+            self.0.base().workspace_label()
         ))
     }
 
@@ -453,7 +453,7 @@ impl ResidentSeats<'_> {
         &self,
         now: DateTime<Utc>,
     ) -> Result<Option<SeatStatus>, OrbitError> {
-        let settings = self.0.current_resident_seats();
+        let settings = self.0.host().current_resident_seats();
         let Some(seat) = self.seat_for_workspace(&settings)? else {
             return Ok(None);
         };
@@ -667,10 +667,10 @@ impl ResidentSeats<'_> {
         &self,
         now: DateTime<Utc>,
     ) -> Result<Option<SeatUnfilledStall>, OrbitError> {
-        if self.0.role().is_replica() {
+        if self.0.base().role().is_replica() {
             return Ok(None);
         }
-        let settings = self.0.current_resident_seats();
+        let settings = self.0.host().current_resident_seats();
         if !settings.keeper_enabled {
             return Ok(None);
         }
@@ -757,9 +757,10 @@ impl ResidentSeats<'_> {
         reason: &str,
         by_session: Option<&str>,
     ) -> Result<Value, OrbitError> {
-        self.0.ensure_coordination_task_write_permitted()?;
+        self.0.stored().ensure_coordination_task_write_permitted()?;
         let writer = self
             .0
+            .base()
             .actor()
             .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
         let now = Utc::now();
@@ -838,9 +839,10 @@ impl ResidentSeats<'_> {
         reason: &str,
         by_session: Option<&str>,
     ) -> Result<Value, OrbitError> {
-        self.0.ensure_coordination_task_write_permitted()?;
+        self.0.stored().ensure_coordination_task_write_permitted()?;
         let writer = self
             .0
+            .base()
             .actor()
             .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
         let now = Utc::now();
@@ -991,7 +993,11 @@ impl ResidentSeats<'_> {
     }
 
     pub(super) fn state_path(&self) -> PathBuf {
-        self.0.shared_root().join("state").join(SEAT_STATE_FILE)
+        self.0
+            .base()
+            .shared_root()
+            .join("state")
+            .join(SEAT_STATE_FILE)
     }
 
     /// Run `op` as the one admission boundary for live mandates of this
@@ -1138,7 +1144,7 @@ impl ResidentSeats<'_> {
     ) -> SeatControlWriter<'a> {
         SeatControlWriter {
             by: writer,
-            human_actor: self.0.actor().kind == crate::runtime::context::ActorKind::Human
+            human_actor: self.0.base().actor().kind == crate::runtime::context::ActorKind::Human
                 && !orbit_types::identity::is_automation_actor(writer),
             by_session,
         }
@@ -1150,13 +1156,13 @@ impl ResidentSeats<'_> {
 
     fn current_workspace_aliases(&self) -> Result<BTreeSet<String>, OrbitError> {
         let mut aliases = BTreeSet::new();
-        let label = self.0.workspace_label();
+        let label = self.0.base().workspace_label();
         if !label.is_empty() {
             aliases.insert(label);
         }
-        if let Ok(id) = self.0.workspace_id() {
+        if let Ok(id) = self.0.base().workspace_id() {
             aliases.insert(id.clone());
-            let registry_path = registry_path_for(&self.0.global_root());
+            let registry_path = registry_path_for(&self.0.base().global_root());
             if registry_path.exists()
                 && let Ok(loaded) = load_registry_from_read_only(&registry_path)
                 && let Some(workspace) = find_workspace_by_id(&loaded.registry, &id)
@@ -1346,7 +1352,7 @@ pub fn resident_seat_status_in_tz_for_test<Tz: TimeZone>(
     tz: &Tz,
 ) -> Result<Option<Value>, OrbitError> {
     let seats = ResidentSeats(core.runtime());
-    let settings = core.runtime().current_resident_seats();
+    let settings = core.runtime().host().current_resident_seats();
     let Some(seat) = seats.seat_for_workspace(&settings)? else {
         return Ok(None);
     };

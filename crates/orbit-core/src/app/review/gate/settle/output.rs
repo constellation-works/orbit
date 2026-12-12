@@ -11,12 +11,12 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::model::Settled;
-use crate::OrbitRuntime;
 use crate::app::review::gate::context::GateContext;
 use crate::app::review::gate::judgement::review_fixes_section;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The settlement of a gate that did not apply, for `reason`.
@@ -66,7 +66,7 @@ pub(super) fn candidate_standing(
 }
 
 pub(super) fn settled_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
     certificate: ReviewCertificate,
 ) -> Result<Settled, OrbitError> {
@@ -142,7 +142,7 @@ pub(super) fn settled_outcome(
 /// receipt covers. A claimed leaf applies nothing: its review read none, and
 /// a live change is never made from a follower.
 fn apply_mutation_proposals(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
     certificate: &ReviewCertificate,
 ) -> Result<(), OrbitError> {

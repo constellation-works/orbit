@@ -58,7 +58,7 @@ fn create_task(
 /// Mirror `worktree_setup`'s coupling-in: stamp the run's `job_run_id` and move
 /// the task to `status`.
 fn couple_task(runtime: &OrbitRuntime, task_id: &str, run_id: &str, status: TaskStatus) {
-    EngineHost::new(runtime)
+    EngineHost::new(runtime.run())
         .apply_task_automation_update(
             task_id,
             TaskAutomationUpdate {
@@ -86,7 +86,7 @@ fn insert_running_pipeline_run(runtime: &OrbitRuntime) -> JobRun {
 
 fn finalize_failed(runtime: &OrbitRuntime, run_id: &str) -> bool {
     crate::app::run::finalize_job_run_with_reservation_cleanup(
-        runtime,
+        runtime.run(),
         run_id,
         JobRunState::Failed,
         Utc::now(),
@@ -123,7 +123,7 @@ fn terminal_run_publication_precedes_coupled_task_cleanup() {
                 finalize_failed(&worker_runtime, &run_id);
             }));
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while EngineHost::new(&runtime)
+            while EngineHost::new(runtime.run())
                 .get_job_run(&run.run_id)?
                 .unwrap()
                 .state

@@ -3,6 +3,7 @@
 //! unadmittable on this host.
 
 use crate::app::doctor::*;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// `running`/`pending` job runs with no live worker process — dead recorded
@@ -89,7 +90,7 @@ pub(in crate::app::doctor) fn doctor_check_job_runs(runtime: &Stored) -> Workspa
 /// settles it, so one still reported means no evaluation reaches it, and it
 /// admits nothing new until one does or an operator recovers or resets it.
 pub(in crate::app::doctor) fn doctor_check_stalled_automation(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
 ) -> WorkspaceDoctorResult {
     let stalled = match crate::app::automation::stalled_consumers(runtime.stored()) {
         Ok(stalled) => stalled,
@@ -214,7 +215,7 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
             })
             .collect::<Vec<_>>()
             .join("; ");
-        let base_branch = runtime.workspace_base_branch();
+        let base_branch = runtime.base().workspace_base_branch();
         segments.push(format!(
             "{} enabled delivery definition(s) name a branch that does not exist in this \
              repository and can never baseline: {detail}",

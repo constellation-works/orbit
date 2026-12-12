@@ -113,7 +113,7 @@ fn audit_insert_held_out_by_a_sqlite_writer_lock_is_retried() {
         });
         let added = tracing::subscriber::with_default(subscriber, || {
             orbit_core::adapter::command::execute_tool_command(
-                &runtime,
+                runtime.run(),
                 "orbit.task.add",
                 add_input(&repo_root, FAILED_AUDIT_TITLE),
                 None,
@@ -174,7 +174,7 @@ fn add_unless_the_call_reports_failure(
 ) -> Value {
     let input = add_input(repo_root, title);
     match orbit_core::adapter::command::execute_tool_command(
-        runtime,
+        runtime.run(),
         "orbit.task.add",
         input.clone(),
         None,
@@ -183,7 +183,7 @@ fn add_unless_the_call_reports_failure(
         Ok(value) => value,
         Err(error) => {
             let retry = orbit_core::adapter::command::execute_tool_command(
-                runtime,
+                runtime.run(),
                 "orbit.task.add",
                 input,
                 None,

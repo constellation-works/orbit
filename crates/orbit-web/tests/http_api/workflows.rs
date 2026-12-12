@@ -160,7 +160,7 @@ wf_test!(
         fixture.save_run(&resume);
         let server = fixture.server(false);
         let before =
-            orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
+            orbit_core::app::run::list_job_runs(fixture.runtime.run(), JobRunListParams::default())
                 .unwrap();
         // Repeated clicks must continue naming the incumbent, without another receipt.
         for _ in 0..2 {
@@ -170,7 +170,7 @@ wf_test!(
             check!(payload, "/run_id": resume.run_id, "/source_run_id": source.run_id);
         }
         let after =
-            orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
+            orbit_core::app::run::list_job_runs(fixture.runtime.run(), JobRunListParams::default())
                 .unwrap();
         eq!(after => before, "refused ship/resume clicks must not persist or change any run");
     }
@@ -448,7 +448,7 @@ fn saved_state(fixture: &Fixture, run_id: &str) -> Option<PipelineState> {
 }
 
 fn show_run(fixture: &Fixture, run_id: &str) -> JobRun {
-    orbit_core::app::run::show_job_run(&fixture.runtime, run_id).unwrap()
+    orbit_core::app::run::show_job_run(fixture.runtime.run(), run_id).unwrap()
 }
 
 fn fixture_task(
@@ -461,7 +461,7 @@ fn fixture_task(
 ) -> Task {
     std::fs::write(fixture.runtime.paths().repo_root.join(file), "fixture\n").unwrap();
     task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: format!("Readiness fixture: {title}"),
@@ -490,7 +490,7 @@ fn run_ids(fixture: &Fixture) -> BTreeSet<String> {
 }
 
 fn listed_runs(fixture: &Fixture) -> Vec<JobRun> {
-    orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default()).unwrap()
+    orbit_core::app::run::list_job_runs(fixture.runtime.run(), JobRunListParams::default()).unwrap()
 }
 
 wf_test!(
@@ -1327,7 +1327,7 @@ wf_test!(
         let file = "no-drain.rs";
         std::fs::write(fixture.runtime.paths().repo_root.join(file), "fixture\n").unwrap();
         let task = task::add_task(
-            &fixture.runtime,
+            fixture.runtime.run(),
             TaskAddParams {
                 title: "no-drain wording fixture".into(),
                 description: "A no-drain task with a recorded hold.".into(),
@@ -1492,7 +1492,7 @@ fn held_worker_credential() -> orbit_common::test_env::ScopedEnv {
 
 fn backlog_task(fixture: &Fixture, title: &str, tags: &[&str]) -> Task {
     task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: "submission notice fixture".into(),

@@ -14,11 +14,11 @@ use serde_json::{Map, Value, json};
 use super::backstop::{
     apply_blocked_task_recovery, prepare_blocked_task_recovery, remove_recovery_checkout,
 };
-use crate::OrbitRuntime;
 use crate::app::task::{
     BACKSTOP_DECISIONS, BACKSTOP_LANE_CONTRACT, BlockedRecoveryInput, BlockedRecoveryPreparation,
     FinalRecoveryOutcome,
 };
+use crate::runtime::Run;
 
 /// `prepare_blocked_task_recovery`: `proceed: false` with a `reason` when the
 /// episode moved on, otherwise the agent's input under `recovery` and the
@@ -26,7 +26,7 @@ use crate::app::task::{
 /// agent to the decisions this lane applies and names the failed run's
 /// retained candidate.
 pub(crate) fn prepare(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     recovery_run_id: Option<&str>,
@@ -78,7 +78,7 @@ pub(crate) fn prepare(
 /// `apply_blocked_task_recovery`: apply the agent's decision and report what
 /// the applier did.
 pub(crate) fn apply(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     recovery_run_id: Option<&str>,

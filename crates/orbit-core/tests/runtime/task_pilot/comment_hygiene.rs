@@ -47,7 +47,7 @@ fn commit_dated(
 
 fn add_comment_hygiene_task(workspace: &Workspace, title: &str, status: TaskStatus) -> Task {
     task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: "Check the oldest code comments for staleness.".into(),
@@ -64,7 +64,7 @@ fn add_comment_hygiene_task(workspace: &Workspace, title: &str, status: TaskStat
 fn attach_ledger(workspace: &Workspace, task_id: &str, content: &str) {
     let artifact = TaskArtifact::from_text("comment-hygiene-ledger.json", content);
     task::update_task_as_human(
-        &workspace.runtime,
+        workspace.runtime.run(),
         task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![artifact],
@@ -78,7 +78,7 @@ fn attach_ledger(workspace: &Workspace, task_id: &str, content: &str) {
 fn mark_done(workspace: &Workspace, task_id: &str) {
     for status in [TaskStatus::InProgress, TaskStatus::Review, TaskStatus::Done] {
         task::update_task_as_human(
-            &workspace.runtime,
+            workspace.runtime.run(),
             task_id,
             TaskUpdateParams {
                 status: Some(status),
@@ -367,7 +367,7 @@ fn comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch
 
     // Completed escalation task (no ledger) must not trigger a missing-ledger hold.
     let escalation = task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "Check comments in src/repeat_skip.rs range by range".into(),
             description: "Dedicated escalation task.".into(),
@@ -387,7 +387,7 @@ fn comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch
 
     // Open tasks holding footprints that must be excluded.
     let open_file = task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "Open file holder".into(),
             description: "Owns src/held_by_file.rs".into(),
@@ -399,7 +399,7 @@ fn comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch
     )
     .unwrap();
     let open_dir = task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "Open dir holder".into(),
             description: "Owns owned_dir".into(),
@@ -411,7 +411,7 @@ fn comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch
     )
     .unwrap();
     let open_symbol = task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "Open symbol holder".into(),
             description: "Owns src/held_by_symbol.rs#run:function".into(),

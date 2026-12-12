@@ -94,7 +94,7 @@ fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
     };
     let accept = || {
         orbit_core::app::review::accept_task_handoff(
-            owner,
+            owner.run(),
             &context,
             "accept-flaky",
             delivered.clone(),
@@ -128,7 +128,7 @@ fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
     // reuse the accepted friction.
     let local_task = backlog_task(owner, &pair.owner_repo, "src/local.rs", None);
     ReviewGate::record_flaky_validation(
-        &orbit_core::test_support::EngineHost::new(owner),
+        &orbit_core::test_support::EngineHost::new(owner.run()),
         &local_task,
         &flaky,
     )

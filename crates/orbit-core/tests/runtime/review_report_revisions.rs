@@ -254,7 +254,7 @@ fn a_replacement_report_cannot_drop_a_required_check_an_earlier_revision_failed(
         "the current report is still the replacement; nothing was rewritten"
     );
     let refused = orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.task.artifact.put",
         json!({
             "id": fixture.task_id, "model": "codex",

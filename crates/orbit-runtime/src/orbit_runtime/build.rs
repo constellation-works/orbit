@@ -4,8 +4,6 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::ShipMode;
 use std::path::Path;
 use std::sync::Arc;
-#[cfg(any(test, feature = "test-support"))]
-use std::sync::Mutex;
 
 use super::{OrbitRuntimeRoots, RuntimeConfigLoader, RuntimeKernel};
 use crate::base::Base;
@@ -227,13 +225,7 @@ impl RuntimeKernel {
             task_pr_forge,
             browser_kit_home,
         );
-        Self {
-            run: Run::new(host),
-            #[cfg(any(test, feature = "test-support"))]
-            orphan_reconcile_hook: Arc::new(Mutex::new(None)),
-            #[cfg(any(test, feature = "test-support"))]
-            transition_run_hook: Arc::new(Mutex::new(None)),
-        }
+        Self::from(Run::new(host))
     }
 
     /// Inject a caller's environment snapshot into a test fixture, rebinding
@@ -267,6 +259,62 @@ impl RuntimeKernel {
         self
     }
 
+    pub fn artifact_origin(
+        &self,
+        session: &orbit_types::tool::ToolSessionContext,
+    ) -> Option<orbit_types::task::ExecutionLocation> {
+        self.stored().artifact_origin(session)
+    }
+
+    /// Install a one-shot hook run at the start of the next orphaned-leaf
+    /// reconciliation on this runtime, before that call reads admissions.
+    ///
+    /// The pull-refill boundary test uses it to persist a graceful cancel
+    /// while reconciliation is in progress. Production never installs a hook.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_orphan_reconcile_hook(&self, hook: impl FnOnce() + Send + 'static) {
+        self.run().install_orphan_reconcile_hook(hook);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn run_orphan_reconcile_hook(&self) {
+        self.run().run_orphan_reconcile_hook();
+    }
+
+    pub fn layout_upgrade_report(&self) -> &orbit_store::migrate::layout::LayoutUpgradeReport {
+        self.stored().layout_upgrade_report()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_transition_read_hook_status(
+        &self,
+        id: Option<&str>,
+        status: Option<orbit_types::task::TaskStatus>,
+    ) {
+        self.stored().set_transition_read_hook_status(id, status);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn transition_read_hook_status(&self) -> Option<(String, orbit_types::task::TaskStatus)> {
+        self.stored().transition_read_hook_status()
+    }
+
+    /// Arm the dashboard-archive race seam for `id` (`None` disarms it).
+    /// While armed, the archive path inserts a non-terminal local run owning
+    /// `id` after its outer ownership pre-check, so the under-lock recheck
+    /// observes the lost race. Production never arms it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_transition_run_hook_task(&self, id: Option<&str>) {
+        self.stored().set_transition_run_hook_task(id);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn transition_run_hook_task(&self) -> Option<String> {
+        self.stored().transition_run_hook_task()
+    }
+}
+
+impl Stored {
     /// Only the accepting transport's authenticated facts may label artifact bytes.
     pub fn artifact_origin(
         &self,
@@ -293,68 +341,9 @@ impl RuntimeKernel {
             })
     }
 
-    /// Install a one-shot hook run at the start of the next orphaned-leaf
-    /// reconciliation on this runtime, before that call reads admissions.
-    ///
-    /// The pull-refill boundary test uses it to persist a graceful cancel
-    /// while reconciliation is in progress. Production never installs a hook.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_orphan_reconcile_hook(&self, hook: impl FnOnce() + Send + 'static) {
-        *self
-            .orphan_reconcile_hook
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn run_orphan_reconcile_hook(&self) {
-        let hook = self
-            .orphan_reconcile_hook
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some(hook) = hook {
-            hook();
-        }
-    }
-
     /// Outcome of the workspace-layout pre-flight that ran when this runtime
     /// opened: which layout migrations (if any) were auto-applied.
     pub fn layout_upgrade_report(&self) -> &orbit_store::migrate::layout::LayoutUpgradeReport {
-        &self.stored().layout_report
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_transition_read_hook_status(
-        &self,
-        id: Option<&str>,
-        status: Option<orbit_types::task::TaskStatus>,
-    ) {
-        self.stored().set_transition_read_hook_status(id, status);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn transition_read_hook_status(&self) -> Option<(String, orbit_types::task::TaskStatus)> {
-        self.stored().transition_read_hook_status()
-    }
-
-    /// Arm the dashboard-archive race seam for `id` (`None` disarms it).
-    /// While armed, the archive path inserts a non-terminal local run owning
-    /// `id` after its outer ownership pre-check, so the under-lock recheck
-    /// observes the lost race. Production never arms it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_transition_run_hook_task(&self, id: Option<&str>) {
-        *self
-            .transition_run_hook
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = id.map(str::to_string);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn transition_run_hook_task(&self) -> Option<String> {
-        self.transition_run_hook
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        &self.layout_report
     }
 }

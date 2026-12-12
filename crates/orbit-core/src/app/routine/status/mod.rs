@@ -30,7 +30,6 @@ use super::loader::{
     DiscoveredWorkspaces, LoadedRoutine, OwnerOnlyRoutine, RetiredRoutine, RoutineLoadError,
     RoutineWorkspaceProvider, apply_peer_name_collisions, collect_host_routines,
 };
-use crate::OrbitRuntime;
 use crate::app::auto_task::ScheduleDisplayState;
 use crate::unit::store_opener::StoreOpener;
 use display::RoutineFailureStreak;

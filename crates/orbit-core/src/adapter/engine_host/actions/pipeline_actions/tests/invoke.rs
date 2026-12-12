@@ -87,7 +87,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
         .map(|entry| {
             assert!(entry["pipeline"].is_object(), "recorded entry: {entry}");
             invoke_and_wait_with(
-                &runtime,
+                runtime.run(),
                 "invoke_and_wait",
                 &json!({
                     "job_name": "task_pilot_pipeline",
@@ -122,7 +122,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
 
     // The fan-in checkpoint and the terminal write, as the engine makes them.
     let collected = Value::Array(summaries);
-    crate::adapter::engine_host::EngineHost::new(&runtime)
+    crate::adapter::engine_host::EngineHost::new(runtime.run())
         .checkpoint_step(
             &parent.run_id,
             2,
@@ -242,13 +242,13 @@ fn dispatch_child(
         on_sleep,
     };
     let summary = invoke_and_wait_with(
-        runtime,
+        runtime.run(),
         "invoke_and_wait",
         &input,
         |_| Ok(json!({"run_id": child, "queued": false})),
         |_| {
             let result = crate::app::run::wait_pipeline_runs_readout(
-                runtime,
+                runtime.run(),
                 &[child.to_string()],
                 GATE_TIMEOUT_SECONDS,
                 GATE_POLL_SECONDS,
@@ -303,7 +303,7 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "base"]);
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Deliver past the gate deadline".into(),
             description: "A delivery still validating when its gate stops waiting.".into(),
@@ -364,7 +364,7 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
                 .put(&runtime.workspace_id().unwrap(), &child_run, None)
         })
         .unwrap();
-    crate::adapter::engine_host::EngineHost::new(&runtime)
+    crate::adapter::engine_host::EngineHost::new(runtime.run())
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {

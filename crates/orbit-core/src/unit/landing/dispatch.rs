@@ -9,7 +9,7 @@ use super::LANDING_JOB;
 use super::attempt;
 use super::attempt::missing_attempt;
 use super::waiting;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// One handoff's landing job, as this dispatch left it.
@@ -30,20 +30,20 @@ pub struct LandingDispatch {
 /// Called when authority is recorded and by explicit owner recovery. It is
 /// idempotent: merged handoffs and live jobs are skipped. A stopped waiting
 /// gate may resume through the guarded retry path once it clears.
-pub fn dispatch_landing_requests(rt: &OrbitRuntime) -> Result<Vec<LandingDispatch>, OrbitError> {
+pub fn dispatch_landing_requests(rt: &Run) -> Result<Vec<LandingDispatch>, OrbitError> {
     dispatch_landing_requests_at(rt, chrono::Utc::now())
 }
 
 /// Dispatch at an explicit owner-clock instant. Backoff is measured from
 /// each durable stop, so restarts and overlapping passes cannot reset it.
 pub fn dispatch_landing_requests_at(
-    rt: &OrbitRuntime,
+    rt: &Run,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Vec<LandingDispatch>, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
-    let attempts = rt.stores().tasks().landing_attempts()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let attempts = rt.stored().stores().tasks().landing_attempts()?;
     let mut dispatched = Vec::new();
-    for request in rt.stores().tasks().landing_start_requests()? {
+    for request in rt.stored().stores().tasks().landing_start_requests()? {
         if request.state != LandingStartState::Pending {
             continue;
         }
@@ -86,8 +86,8 @@ pub fn dispatch_landing_requests_at(
 ///
 /// A handoff a live owner job already carries is returned as it stands
 /// rather than dispatched twice.
-pub fn land_handoff(rt: &OrbitRuntime, handoff_id: &str) -> Result<LandingDispatch, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+pub fn land_handoff(rt: &Run, handoff_id: &str) -> Result<LandingDispatch, OrbitError> {
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let existing = attempt::landing_attempt(rt.stored(), handoff_id)?;
     let open_new_attempt = match &existing {
         Some(attempt) if attempt.state == LandingAttemptState::Dispatched => {
@@ -168,7 +168,7 @@ pub(super) fn landing_job_is_live(
 /// A handoff whose landing job could not be submitted keeps its pending request;
 /// the next dispatch pass — explicit recovery or the next authorized handoff —
 /// picks it up, which is exactly the crash path.
-pub(crate) fn dispatch_recorded_authority(runtime: &OrbitRuntime) {
+pub(crate) fn dispatch_recorded_authority(runtime: &Run) {
     match dispatch_landing_requests(runtime) {
         Ok(dispatched) => {
             for dispatch in dispatched.iter().filter(|dispatch| dispatch.submitted) {

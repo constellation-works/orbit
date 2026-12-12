@@ -105,7 +105,7 @@ fn a_cancelled_review_keeps_its_repair_and_findings_for_the_next_claim() {
     reviewer_edits(&repo);
 
     let cancel = orbit_core::app::run::cancel_job_run_with_options_and_policy(
-        &pair.follower,
+        pair.follower.run(),
         &leaf,
         "operator",
         "cli",
@@ -308,7 +308,7 @@ fn a_forced_drain_cancel_keeps_a_landing_reviewers_repair_on_the_published_candi
     assert!(drain_worker.stopped());
 
     let cancel = orbit_core::app::run::cancel_job_run_with_options(
-        &pair.follower,
+        pair.follower.run(),
         &drain,
         "operator",
         "cli",

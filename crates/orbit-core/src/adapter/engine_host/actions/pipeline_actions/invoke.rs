@@ -7,12 +7,12 @@ use orbit_types::task::PipelineChildAdmissionMeta;
 use orbit_types::workflow::{CHILD_TIMEOUT_ERROR_CODE, ChildDispatchPhase};
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::adapter::engine_host::actions::child_dispatch;
 use crate::app::run::JobRunCancelOutcome;
 use crate::app::run::{PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus};
 use crate::app::run::{gate_admission_stop, wait_success_status};
 use crate::app::run::{kept_candidate, kept_clause};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// A child the wait's expiry cancelled, with the candidate it kept.
@@ -39,7 +39,7 @@ struct CancelledChild {
 /// child: a wait that expires on an unfinished child cancels it, keeping its
 /// candidate, and reports `timeout` with a `child_timeout` error.
 pub(in crate::adapter::engine_host::actions) fn invoke_and_wait(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     tool_context: ToolContext,
@@ -81,7 +81,7 @@ pub(in crate::adapter::engine_host::actions) fn invoke_and_wait(
 /// ordering — checkpoint before wait, prompt failure without one — without
 /// spawning real detached workers.
 pub(super) fn invoke_and_wait_with<Invoke, Wait>(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     invoke: Invoke,
@@ -184,7 +184,7 @@ where
 /// than as a child status the parent never saw, so a reader is never told the
 /// child failed on this evidence.
 fn close_child_wait(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     parent_run_id: Option<&str>,
@@ -309,7 +309,7 @@ fn child_is_live(runtime: &Stored, child_run_id: &str) -> bool {
 /// names what was kept. A child that finished after the wait's last look, or
 /// while it was being cancelled, reports its real outcome instead.
 fn stop_unfinished_child(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     parent_run_id: Option<&str>,
     child_run_id: &str,
@@ -361,7 +361,7 @@ fn stop_unfinished_child(
 }
 
 /// The settled child's own wait entry, read without waiting.
-fn observe_settled_child(runtime: &OrbitRuntime, child_run_id: &str) -> Option<PipelineWaitEntry> {
+fn observe_settled_child(runtime: &Run, child_run_id: &str) -> Option<PipelineWaitEntry> {
     crate::app::run::wait_pipeline_runs(runtime, &[child_run_id.to_string()], 0, 1, None)
         .ok()
         .and_then(|result| result.results.into_iter().next())
@@ -433,7 +433,7 @@ fn wait_args(child_run_id: &str, input: &Value) -> Value {
 /// submitted run as `pending` would invite a `pipeline_success_guard` that
 /// cannot mean anything here.
 pub(in crate::adapter::engine_host::actions) fn invoke_detached(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     tool_context: ToolContext,

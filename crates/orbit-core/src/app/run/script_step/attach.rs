@@ -21,8 +21,8 @@ use orbit_types::workflow::{JobRunState, JobV2StepBody};
 use serde_json::{Value, json};
 
 use super::output::{read_verified_script_output, verify_script_output_set};
-use crate::OrbitRuntime;
 use crate::app::task::TaskUpdateParams;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const ACTION: &str = "attach_script_files";
@@ -34,7 +34,7 @@ fn refused(detail: impl std::fmt::Display) -> OrbitError {
 /// Attach the named step's output files to `task_id`. `consumer_run_id`
 /// is the host-attested run dispatching this step.
 pub(crate) fn attach_script_files(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     consumer_run_id: Option<&str>,
 ) -> Result<Value, OrbitError> {

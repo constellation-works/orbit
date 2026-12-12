@@ -11,8 +11,48 @@ use super::command::{workspace_orbit_dir, workspace_task_reservation_id};
 use super::index::{canonical_lock_surface, holds_context_lock, task_lock_status_rank};
 use crate::RuntimeKernel;
 use crate::base::path::declared_context::declared_context_files;
+use crate::stored::Stored;
 
 impl RuntimeKernel {
+    pub fn task_locks_snapshot(&self) -> Result<Value, OrbitError> {
+        self.stored().task_locks_snapshot()
+    }
+}
+
+impl RuntimeKernel {
+    pub fn active_task_reservation_keys(&self) -> Result<Vec<String>, OrbitError> {
+        self.stored().active_task_reservation_keys()
+    }
+}
+
+impl Stored {
+    /// One sorted key per active task reservation in this workspace, naming
+    /// its id, files and expiry, for a change watcher to compare between
+    /// reads. Observational like [`Self::task_locks_snapshot`]: no expiry,
+    /// recovery or audit write.
+    pub fn active_task_reservation_keys(&self) -> Result<Vec<String>, OrbitError> {
+        let workspace_id = workspace_task_reservation_id(self.base())?;
+        let mut keys = self
+            .stores()
+            .task_reservations()
+            .inspect_active_task_reservations(
+                &workspace_orbit_dir(self.base()),
+                workspace_id.as_deref(),
+            )?
+            .into_iter()
+            .map(|reservation| {
+                format!(
+                    "{}|{}|{}",
+                    reservation.reservation_id,
+                    reservation.expires_at,
+                    reservation.files.join(",")
+                )
+            })
+            .collect::<Vec<_>>();
+        keys.sort();
+        Ok(keys)
+    }
+
     /// Observe enforced task holders and active reservations, plus per-selector
     /// contention from in-progress holders. No tool dispatch, mutation boundary,
     /// expiry, recovery, index repair or audit write occurs. This snapshot is
@@ -39,7 +79,7 @@ impl RuntimeKernel {
             },
             usize::MAX,
         )?;
-        let root = &self.paths().repo_root;
+        let root = &self.base().paths().repo_root;
         let surfaces = candidates
             .items
             .iter()
@@ -53,7 +93,7 @@ impl RuntimeKernel {
                     entries
                         .iter()
                         .flat_map(|entry| entry.retained.iter().cloned()),
-                    self.unlocked_context_paths(),
+                    self.base().unlocked_context_paths(),
                 );
                 (task, entries, surface)
             })
@@ -86,7 +126,9 @@ impl RuntimeKernel {
                     // requester does not re-lock its docs one selector at a time.
                     let matches = expanded.retained.iter()
                         .filter(|requested| surface.binary_search(requested).is_ok())
-                        .flat_map(|requested| contenders.overlapping(requested, self.footprint_lock_modes()))
+                        .flat_map(|requested| {
+                            contenders.overlapping(requested, self.base().footprint_lock_modes())
+                        })
                         .filter(|(_, (id, _))| **id != task.id)
                         .map(|(_, (id, held))| json!({"id": id, "status": "in-progress", "selector": held}))
                         .collect::<Vec<_>>();
@@ -97,35 +139,6 @@ impl RuntimeKernel {
         let mut locks = lock_listing_json(&locked_surfaces, &reservations);
         locks["context_contention"] = json!(contention);
         Ok(locks)
-    }
-}
-
-impl RuntimeKernel {
-    /// One sorted key per active task reservation in this workspace, naming
-    /// its id, files and expiry, for a change watcher to compare between
-    /// reads. Observational like [`Self::task_locks_snapshot`]: no expiry,
-    /// recovery or audit write.
-    pub fn active_task_reservation_keys(&self) -> Result<Vec<String>, OrbitError> {
-        let workspace_id = workspace_task_reservation_id(self.base())?;
-        let mut keys = self
-            .stores()
-            .task_reservations()
-            .inspect_active_task_reservations(
-                &workspace_orbit_dir(self.base()),
-                workspace_id.as_deref(),
-            )?
-            .into_iter()
-            .map(|reservation| {
-                format!(
-                    "{}|{}|{}",
-                    reservation.reservation_id,
-                    reservation.expires_at,
-                    reservation.files.join(",")
-                )
-            })
-            .collect::<Vec<_>>();
-        keys.sort();
-        Ok(keys)
     }
 }
 

@@ -17,8 +17,8 @@ use super::pool::{
     DEFAULT_IDLE_SLEEP_SECONDS, DEFAULT_POLL_SLEEP_SECONDS, candidate_pool_limit, templated_u64,
 };
 use super::waiting::{admit_through_section, waiting_excluded, waiting_reason};
-use crate::OrbitRuntime;
 use crate::app::gc;
+use crate::runtime::Run;
 use crate::runtime::host_signal::HOST_SHUTDOWN_SCHEDULED;
 use crate::unit::admission::{
     ClaimHolders, DeferralReason, GapFit, GapFitMode, PassError, ResourceGate,
@@ -113,11 +113,11 @@ impl LocalPass<'_> {
 /// A pass that loses only to a busy task-store lock (`lock_busy`) is deferred
 /// rather than failed: see [`super::lock_busy::defer_lock_busy_pass`].
 pub(crate) fn classify_workspace_auto_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
-    let snapshot = crate::runtime::admission_policy_snapshot(runtime);
+    let snapshot = runtime.admission_policy_snapshot();
     let runtime = &snapshot;
     match admission_pass(runtime, action, input) {
         Ok(output) => Ok(output),
@@ -128,7 +128,7 @@ pub(crate) fn classify_workspace_auto_tasks(
     }
 }
 
-fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result<Value, PassError> {
+fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, PassError> {
     // Before any other work, so a later pass error still leaves a finished
     // leaf's dispatch recorded. The next iteration retries a write that lost.
     if let Some(run_id) = crate::unit::workspace_auto::drains::drain_run_id(input) {
@@ -193,8 +193,8 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // later schedule is reported and does not hold the wave. Live children
     // are not touched, and the next iteration after the horizon lifts admits
     // again.
-    let host_shutdown = runtime.scheduled_host_shutdown();
-    let host_shutdown_holding = runtime.host_shutdown_admission_hold();
+    let host_shutdown = runtime.host().scheduled_host_shutdown();
+    let host_shutdown_holding = runtime.host().host_shutdown_admission_hold();
     if let Some(shutdown) = host_shutdown_holding.as_ref() {
         tracing::warn!(
             target: "orbit.core.host_signal",
@@ -209,14 +209,14 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // touched, and unknown telemetry admits. [ORB-14624] CPU pressure alone
     // still admits CPU-light leaves within their reserved budget, below.
     gc::reclaim_worktrees_on_admission(runtime);
-    let resource = runtime.resource_admission();
+    let resource = runtime.host().resource_admission();
 
     // [ORB-12617] Slots are shared with pull-mode admission, so the occupancy
     // that decides this wave is the store's one reading of both paths — live
     // wrappers, every leaf definition they or a claim bind, and pending
     // admissions no run represents yet — not this classifier's own wrapper
     // count.
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let occupancy = drain_run_id(input)
         .map_or_else(
             || jobs.drain_leaf_occupancy(),
@@ -322,9 +322,9 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         candidate_pool_limit: candidate_pool_limit(action, input)?,
         max_active_leaf_runs,
         occupied: occupancy.occupied,
-        workspace_root: runtime.paths().repo_root.as_path(),
-        unlocked: runtime.unlocked_context_paths(),
-        lock_modes: runtime.footprint_lock_modes(),
+        workspace_root: runtime.base().paths().repo_root.as_path(),
+        unlocked: runtime.base().unlocked_context_paths(),
+        lock_modes: runtime.base().footprint_lock_modes(),
     });
     let pending = &wave.pending;
     let examined = &wave.examined;
@@ -409,7 +409,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
                 check: if checked { "checked" } else { "skipped" }.to_string(),
                 selectors,
             };
-            let workspace_path = Some(runtime.paths().repo_root.display().to_string());
+            let workspace_path = Some(runtime.base().paths().repo_root.display().to_string());
             let event = V2AuditEvent {
                 envelope: V2AuditEnvelope {
                     schema_version: AUDIT_ENVELOPE_SCHEMA_VERSION,

@@ -43,11 +43,11 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{JobRunState, JobRunTrigger, WORKSPACE_AUTO_PIPELINE_JOB};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::run::AutoDrainRequest;
 use crate::app::run::CompletionPolicy;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The keeper's identity: the routine name its drains' trigger records and
@@ -154,16 +154,16 @@ impl StandingDrainKeeperView {
 /// One clock tick of the keeper for this workspace. `None` when the keeper
 /// is off: nothing was read, decided or recorded.
 pub(crate) fn run_standing_drain_keeper_tick(
-    rt: &OrbitRuntime,
+    rt: &Run,
     now: DateTime<Utc>,
 ) -> Result<Option<KeeperDecision>, OrbitError> {
-    let settings = rt.current_standing_drain();
+    let settings = rt.host().current_standing_drain();
     if !settings.enabled {
         return Ok(None);
     }
     // A follower's store is not the workspace's; it neither submits nor
     // records a keeper decision.
-    if rt.is_write_free() || rt.role().is_replica() {
+    if rt.stored().is_write_free() || rt.base().role().is_replica() {
         return Ok(Some(KeeperDecision::Skipped {
             reason: "not_owner",
         }));

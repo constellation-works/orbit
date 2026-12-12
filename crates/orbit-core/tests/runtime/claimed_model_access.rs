@@ -74,7 +74,7 @@ fn leaf(task: &str, crew: &str, source: &str, complexity: &str) -> Value {
 }
 
 fn resolved(runtime: &OrbitRuntime, input: &Value) -> Result<String, OrbitError> {
-    crew_pool::resolve_crew_for_run_input(runtime, input, BundleCrews::Unanimous)
+    crew_pool::resolve_crew_for_run_input(runtime.run(), input, BundleCrews::Unanimous)
         .map(|crew| crew.name)
 }
 
@@ -90,7 +90,7 @@ fn held(runtime: &OrbitRuntime, input: &Value) -> String {
 fn seed_claimed_refusal(runtime: &OrbitRuntime, task: &str, ago: Duration) {
     let at = Utc::now() - ago;
     let input = leaf(task, "wonder", "pool:hard", "hard");
-    let run = orbit_core::test_support::EngineHost::new(runtime)
+    let run = orbit_core::test_support::EngineHost::new(runtime.run())
         .insert_job_run(
             TASK_CLAIMED_LOCAL_PIPELINE_JOB,
             1,
@@ -113,10 +113,10 @@ fn seed_claimed_refusal(runtime: &OrbitRuntime, task: &str, ago: Duration) {
         },
     });
     orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .finalize_job_run(&run.run_id, JobRunState::Failed, at, None)
         .unwrap();
 }
@@ -201,9 +201,9 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
 
     // The first claimed leaf runs the owner's crew and Muse refuses it.
     let first =
-        orbit_core::app::run::run_job_v2_from_yaml(&fx.runtime, &claimed_job, medium.clone())
+        orbit_core::app::run::run_job_v2_from_yaml(fx.runtime.run(), &claimed_job, medium.clone())
             .unwrap();
-    let recorded = orbit_core::app::run::show_job_run(&fx.runtime, &first.run_id).unwrap();
+    let recorded = orbit_core::app::run::show_job_run(fx.runtime.run(), &first.run_id).unwrap();
     assert_eq!(recorded.state, JobRunState::Failed);
     assert_eq!(
         recorded.steps.last().unwrap().error_code.as_deref(),
@@ -241,7 +241,7 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
     // runs the eligible alternative instead of failing a second time.
     assert_eq!(resolved(&fx.runtime, &medium).unwrap(), "spark");
     let second =
-        orbit_core::app::run::run_job_v2_from_yaml(&fx.runtime, &claimed_job, medium.clone())
+        orbit_core::app::run::run_job_v2_from_yaml(fx.runtime.run(), &claimed_job, medium.clone())
             .unwrap();
     assert!(second.success, "{second:?}");
     assert_eq!(launched(), format!("{WONDER}\n{SPARK}\n"));
@@ -250,7 +250,7 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
     let detail = held(&fx.runtime, &hard);
     assert!(detail.contains(WONDER), "{detail}");
     let refused_start =
-        orbit_core::app::run::run_job_v2_from_yaml(&fx.runtime, &claimed_job, hard.clone());
+        orbit_core::app::run::run_job_v2_from_yaml(fx.runtime.run(), &claimed_job, hard.clone());
     match refused_start {
         Err(OrbitError::ProviderModelAccessHold(_)) => {}
         other => panic!("expected the leaf to hold at crew resolution, got {other:?}"),
@@ -312,7 +312,7 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
     let mut pinned_medium = medium.clone();
     pinned_medium["crew"] = json!("wonder");
     let verified =
-        orbit_core::app::run::run_job_v2_from_yaml(&fx.runtime, &claimed_job, pinned_medium)
+        orbit_core::app::run::run_job_v2_from_yaml(fx.runtime.run(), &claimed_job, pinned_medium)
             .unwrap();
     assert!(verified.success, "{verified:?}");
     assert_eq!(launched(), format!("{WONDER}\n{SPARK}\n{WONDER}\n"));

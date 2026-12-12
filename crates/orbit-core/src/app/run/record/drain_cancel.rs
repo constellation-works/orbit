@@ -48,9 +48,9 @@ use super::owner::{
 };
 use super::state_write::RunStateCreation;
 use super::types::{JobRunCancelOutcome, JobRunCancelResult, UnstoppedChild, UnstoppedLeaf};
-use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::{JobDrainPort, JobPullSettlementPort};
+use crate::runtime::Run;
 
 const GRACEFUL_CANCEL_AUDIT: &str = "pipeline.run.cancel.graceful_requested";
 
@@ -63,7 +63,7 @@ const GRACEFUL_CANCEL_AUDIT: &str = "pipeline.run.cancel.graceful_requested";
 /// detached children are cancelled with it. Every other run is cancelled
 /// as [`super::action::cancel_job_run_with_reason`] does, whichever `force` says.
 pub fn cancel_job_run_with_options(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     actor: &str,
     source: &str,
@@ -78,7 +78,7 @@ pub fn cancel_job_run_with_options(
 /// CLI and dashboard requests use backlog unless the operator chooses
 /// `block_task`.
 pub fn cancel_job_run_with_options_and_policy(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     actor: &str,
     source: &str,
@@ -117,7 +117,7 @@ pub fn cancel_job_run_with_options_and_policy(
 /// Keep the parent's stop injectable so deterministic interleavings can
 /// exercise admissions persisted before that stop is confirmed.
 pub(super) fn cancel_job_run_with_options_and_signal<F>(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     request: CancellationRequest<'_>,
     force: bool,
@@ -162,7 +162,7 @@ where
 
 /// Mark a running pull drain `cancelling` and report what it waits for.
 fn request_graceful_drain_cancel(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     request: CancellationRequest<'_>,
 ) -> Result<JobRunCancelResult, OrbitError> {
@@ -243,10 +243,7 @@ fn request_graceful_drain_cancel(
 /// End a gracefully cancelled pull drain `cancelled`, once its own pass
 /// found nothing left unsettled. Recorded like any cancellation, under
 /// the actor and reason the request carried.
-pub(crate) fn complete_graceful_drain_cancel(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<(), OrbitError> {
+pub(crate) fn complete_graceful_drain_cancel(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
     let run = super::query::get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     if run.state.is_terminal() {
@@ -347,7 +344,7 @@ pub(crate) fn complete_graceful_drain_cancel(
 /// confirmed stopped, the request fails before finalizing the drain or
 /// releasing any carried claim.
 fn force_cancel_pull_drain<F>(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     request: CancellationRequest<'_>,
     signal: F,
@@ -374,7 +371,7 @@ where
             run.run_id, request.actor
         ),
     };
-    let jobs = rt.stores().jobs();
+    let jobs = rt.stored().stores().jobs();
     let still_carried = || -> Result<Vec<LocalPullAdmission>, OrbitError> {
         Ok(jobs
             .unsettled_local_pull_admissions()?
@@ -450,7 +447,7 @@ where
 /// (its local task coupling), but never the claim: the release recorded
 /// above sends the owner's task to the backlog whichever way it is set.
 fn stop_released_leaf(
-    rt: &OrbitRuntime,
+    rt: &Run,
     record: &LocalPullAdmission,
     leaf: &JobRun,
     request: CancellationRequest<'_>,
@@ -497,7 +494,7 @@ fn stop_released_leaf(
 /// Cancel a local auto drain and the detached children its cancel would
 /// otherwise leave running.
 fn force_cancel_local_drain<F>(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     request: CancellationRequest<'_>,
     signal: F,

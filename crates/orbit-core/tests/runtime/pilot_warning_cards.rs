@@ -15,8 +15,12 @@ fn triage(fx: &Fixture, input: Value) -> Result<Value, String> {
     let mut input = input;
     input["model"] = json!("claude");
     input["workspace"] = json!(fx.repo.to_string_lossy());
-    orbit_core::adapter::tool_execution::run_tool(&fx.runtime, "orbit.task.block_triage", input)
-        .map_err(|error| error.to_string())
+    orbit_core::adapter::tool_execution::run_tool(
+        fx.runtime.run(),
+        "orbit.task.block_triage",
+        input,
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[test]
@@ -55,7 +59,7 @@ fn a_proposal_opens_a_decision_card_and_a_human_answer_approves_the_task() {
     )
     .unwrap();
     assert_eq!(fx.status(&task), "proposed", "proposing changes no status");
-    let request = task::list_decision_requests(&fx.runtime, None, Some(&task), false)
+    let request = task::list_decision_requests(fx.runtime.run(), None, Some(&task), false)
         .unwrap()
         .pop()
         .expect("the proposal opened a decision request");
@@ -72,7 +76,7 @@ fn a_proposal_opens_a_decision_card_and_a_human_answer_approves_the_task() {
     assert_eq!(request.answers.len(), 2);
 
     task::answer_decision_request_as_human(
-        &fx.human(),
+        fx.human().run(),
         &request.id,
         "1",
         Some("Dashboard only.".to_string()),
@@ -99,7 +103,7 @@ fn a_proposal_opens_a_decision_card_and_a_human_answer_approves_the_task() {
         "the answer comment names the option and the note"
     );
     assert_eq!(
-        task::get_decision_request(&fx.runtime, &request.id)
+        task::get_decision_request(fx.runtime.run(), &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -126,7 +130,7 @@ fn a_report_opens_one_done_card_with_the_exact_human_action() {
         }),
     )
     .unwrap();
-    let request = task::list_decision_requests(&fx.runtime, None, Some(&task), false)
+    let request = task::list_decision_requests(fx.runtime.run(), None, Some(&task), false)
         .unwrap()
         .pop()
         .expect("the report opened a decision request");

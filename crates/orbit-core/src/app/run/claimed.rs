@@ -20,9 +20,9 @@ use orbit_types::workflow::{
     HostValidationGates, JobRunState, ValidationGateSource, ValidationGates,
 };
 
-use crate::OrbitRuntime;
 use crate::app::run::JobExperimentPort;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// One claimed leaf's admission, already checked against the trusted binding.
@@ -71,8 +71,8 @@ pub(crate) fn local_validation_gates(rt: &Base) -> ValidationGates {
 /// captured none, from an older owner, falls back to this replica's
 /// configuration and warns, since that copy may have drifted from the
 /// owner's. Every other run applies this host's configuration.
-pub(crate) fn host_validation_gates(rt: &OrbitRuntime) -> HostValidationGates {
-    if !rt.role().is_worker() {
+pub(crate) fn host_validation_gates(rt: &Run) -> HostValidationGates {
+    if !rt.base().role().is_worker() {
         return HostValidationGates::local(local_validation_gates(rt.base()));
     }
     let owner = current_claimed_leaf(rt).map(|leaf| leaf.owner_gates());
@@ -85,7 +85,7 @@ pub(crate) fn host_validation_gates(rt: &OrbitRuntime) -> HostValidationGates {
 /// for a claimed leaf. A claim that captured none (an older owner)
 /// validates against this replica's copy, which the owner may refuse at
 /// acceptance, so it yields nothing and the implementer keeps every check.
-pub(crate) fn captured_final_validation_commands(rt: &OrbitRuntime) -> Vec<String> {
+pub(crate) fn captured_final_validation_commands(rt: &Run) -> Vec<String> {
     host_validation_gates(rt)
         .captured_required_commands()
         .unwrap_or_default()
@@ -136,7 +136,7 @@ pub(crate) fn claimed_leaf_admission(
 /// a worker bound to somebody else's claim are both "not this claim's
 /// executor", and neither may proceed.
 pub(crate) fn authorize_claimed_leaf(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     admission: LocalPullAdmission,
 ) -> Result<ClaimedLeaf, OrbitError> {
@@ -197,12 +197,12 @@ pub(crate) fn authorize_claimed_leaf(
 }
 
 /// The claim this process is bound to, when it is a claimed worker.
-fn claim_binding(rt: &OrbitRuntime) -> Option<WorkerInvocation> {
-    rt.run().claim_owner().map(|owner| owner.binding().clone())
+fn claim_binding(rt: &Run) -> Option<WorkerInvocation> {
+    rt.claim_owner().map(|owner| owner.binding().clone())
 }
 
 /// The claimed leaf this process is executing, resolved from its binding.
-pub(crate) fn current_claimed_leaf(rt: &OrbitRuntime) -> Result<ClaimedLeaf, OrbitError> {
+pub(crate) fn current_claimed_leaf(rt: &Run) -> Result<ClaimedLeaf, OrbitError> {
     let binding = claim_binding(rt).ok_or_else(|| {
         refused("claimed execution requires a trusted worker binding; none resolved")
     })?;
@@ -224,11 +224,8 @@ pub(crate) fn current_claimed_leaf(rt: &OrbitRuntime) -> Result<ClaimedLeaf, Orb
 ///
 /// Each refusal leads with a reason token: `not_claimed_leaf`,
 /// `claim_unbound` or `claim_not_live`.
-pub(crate) fn live_claimed_leaf(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<ClaimedLeaf, OrbitError> {
-    if rt.role().claimed_run() != Some(run_id) {
+pub(crate) fn live_claimed_leaf(rt: &Run, run_id: &str) -> Result<ClaimedLeaf, OrbitError> {
+    if rt.base().role().claimed_run() != Some(run_id) {
         return Err(refused(
             "not_claimed_leaf: the run is not the claimed leaf bound to this task",
         ));
@@ -258,11 +255,12 @@ pub(crate) fn live_claimed_leaf(
 /// window in which the leaf's final-recovery agent runs. Refuses with
 /// `final_recovery_stale` outside it.
 pub(crate) fn claimed_leaf_in_final_recovery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
 ) -> Result<ClaimedLeaf, OrbitError> {
     let leaf = live_claimed_leaf(rt, run_id)?;
     let running = rt
+        .stored()
         .stores()
         .jobs()
         .get_job_run(run_id)?

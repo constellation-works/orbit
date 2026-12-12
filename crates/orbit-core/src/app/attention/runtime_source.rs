@@ -735,6 +735,7 @@ pub(super) fn read_runtime_attention(
         (|| {
             let mut runs = if filter.selected(AttentionKind::RunFailed) {
                 runtime
+                    .stored()
                     .stores()
                     .jobs()
                     .list_job_runs_filtered(&JobRunQuery {
@@ -755,6 +756,7 @@ pub(super) fn read_runtime_attention(
                     .collect::<BTreeSet<_>>();
                 runs.extend(
                     runtime
+                        .stored()
                         .stores()
                         .jobs()
                         .list_job_runs_filtered(&JobRunQuery {

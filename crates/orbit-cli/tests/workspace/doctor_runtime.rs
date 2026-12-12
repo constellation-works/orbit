@@ -41,7 +41,7 @@ fn allowed_relations() -> Vec<TaskRelation> {
 
 fn add_task(runtime: &OrbitRuntime, title: &str, relations: Vec<TaskRelation>) -> String {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: "Relation audit fixture.".to_string(),
@@ -76,7 +76,7 @@ fn task_relations_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
         .find(|probe| probe.name == "task-relations")
         .expect("task-relations probe")
         .run(
-            runtime,
+            runtime.run(),
             &orbit_common::Env::default(),
             false,
             orbit_cmd::doctor_host().as_ref(),
@@ -127,7 +127,7 @@ fn task_relations_reports_a_canonical_dangling_edge_the_index_lost() {
     assert!(row.remediation.is_some());
 
     task::update_task_as_human(
-        &runtime,
+        runtime.run(),
         &source,
         TaskUpdateParams {
             relations: Some(allowed_relations()),
@@ -179,7 +179,7 @@ fn task_relations_probe_warns_when_a_pending_writer_hides_the_dangling_source() 
                 },
             );
             task::update_task_as_human(
-                runtime,
+                runtime.run(),
                 source,
                 TaskUpdateParams {
                     status: Some(orbit_types::task::TaskStatus::InProgress),
@@ -366,7 +366,7 @@ fn browser_kit_backlog_warns_while_ui_tasks_wait_for_this_hosts_kit() {
         let file = format!("{title}.txt");
         fs::write(runtime.paths().repo_root.join(&file), "fixture\n").expect("context file");
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.to_string(),
                 description: "Browser-kit routing fixture.".to_string(),
@@ -389,7 +389,7 @@ fn browser_kit_backlog_warns_while_ui_tasks_wait_for_this_hosts_kit() {
         .find(|probe| probe.name == "browser-kit")
         .expect("browser-kit probe")
         .run(
-            &runtime,
+            runtime.run(),
             &orbit_common::Env::capture(),
             false,
             orbit_cmd::doctor_host().as_ref(),
@@ -419,7 +419,7 @@ fn standing_drain_probe_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
         .find(|probe| probe.name == "standing-drain")
         .expect("standing-drain probe")
         .run(
-            runtime,
+            runtime.run(),
             &orbit_common::Env::default(),
             false,
             orbit_cmd::doctor_host().as_ref(),

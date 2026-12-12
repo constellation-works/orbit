@@ -202,7 +202,7 @@ pub(super) fn routine_statuses_from_store(
             discovered
                 .entries
                 .iter()
-                .find(|(_, runtime)| runtime.shared_root() == routine.source_orbit_dir)
+                .find(|(_, runtime)| runtime.base().shared_root() == routine.source_orbit_dir)
                 .map_or_else(
                     || serde_json::json!({"reason": "source_unavailable"}),
                     |(_, runtime)| {
@@ -236,7 +236,7 @@ pub(super) fn routine_statuses_from_store(
                 discovered
                     .entries
                     .iter()
-                    .find(|(_, runtime)| runtime.shared_root() == routine.source_orbit_dir)
+                    .find(|(_, runtime)| runtime.base().shared_root() == routine.source_orbit_dir)
                     .map_or_else(
                         || serde_json::json!({"reason": "source_unavailable"}),
                         |(_, runtime)| match crate::app::automation::routine_condition_listing(

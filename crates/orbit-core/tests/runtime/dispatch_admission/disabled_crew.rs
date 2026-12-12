@@ -241,7 +241,7 @@ fn drain_redraws_a_disabled_pool_crew_and_skips_an_outside_pin() {
 
     for retired in ["argon", "gemini-flash"] {
         let error = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: format!("Bare {retired}"),
                 description: "Verify bare retired built-in crew refusal.".to_string(),
@@ -275,7 +275,7 @@ fn filed(
     tags: &[&str],
 ) -> String {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
@@ -329,7 +329,7 @@ fn attention(runtime: &OrbitRuntime) -> Value {
         ..ToolSessionContext::default()
     };
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime,
+        runtime.run(),
         "orbit.attention",
         json!({"kind": ["provider_limit_wait"]}),
         None,
@@ -349,7 +349,7 @@ fn invoke(runtime: &OrbitRuntime, drain: &str, task_id: &str) -> Value {
         }),
         ..ToolContext::default()
     };
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic(
             "invoke_detached",
             &json!({}),

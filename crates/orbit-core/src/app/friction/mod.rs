@@ -41,7 +41,6 @@ use crate::unit::friction as scope;
 
 // What the worker's owner-routed friction write shares with `add`.
 pub(crate) use self::add::{add_params, resolve_applicability, submitted_record_json};
-pub(crate) use stats::TaskSnapshot;
 
 /// What the friction app can be asked to do: one variant per registry verb.
 pub enum Command {
@@ -296,9 +295,11 @@ impl App for FrictionApp {
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         match command {
-            Command::TagTaxonomy => Ok(Outcome::TagTaxonomy(runtime.friction_tag_taxonomy()?)),
+            Command::TagTaxonomy => Ok(Outcome::TagTaxonomy(
+                runtime.stored().friction_tag_taxonomy()?,
+            )),
             Command::DashboardList(Input { fields, .. }) => {
-                if runtime.run().claim_owner().is_some() {
+                if runtime.claim_owner().is_some() {
                     let items = ToolInvocationPort::run_tool_with_context(
                         runtime,
                         FrictionVerb::List.tool_name(),
@@ -331,7 +332,7 @@ impl App for FrictionApp {
                     Command::DashboardFilteredStats(input) => input.fields,
                     _ => Value::Object(Map::new()),
                 };
-                if runtime.run().claim_owner().is_some() {
+                if runtime.claim_owner().is_some() {
                     let value = ToolInvocationPort::run_tool_with_context(
                         runtime,
                         FrictionVerb::Stats.tool_name(),
@@ -358,7 +359,9 @@ impl App for FrictionApp {
                     },
                 )) = command.into_verb_input()
                 else {
-                    return Ok(Outcome::TagTaxonomy(runtime.friction_tag_taxonomy()?));
+                    return Ok(Outcome::TagTaxonomy(
+                        runtime.stored().friction_tag_taxonomy()?,
+                    ));
                 };
                 let value = match core.caller() {
                     // The handler table: exhaustive, so a new verb has no flow until
@@ -371,7 +374,9 @@ impl App for FrictionApp {
                             Reporter::Trusted(label) => Some(label),
                         };
                         if matches!(verb, FrictionVerb::Add | FrictionVerb::Rehome) {
-                            runtime.ensure_coordination_task_write_permitted()?;
+                            runtime
+                                .stored()
+                                .ensure_coordination_task_write_permitted()?;
                         }
                         // Re-wraps the input the tool entry already parsed.
                         let input = verb.spec().parse_input(fields)?;
@@ -445,5 +450,10 @@ pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
 
 /// Revision used by the dashboard's workspace-local aggregate memo.
 pub fn stats_revision(core: &Core) -> Result<i64, crate::Error> {
-    core.runtime().sqlite_store()?.read()?.friction().revision()
+    core.runtime()
+        .stored()
+        .sqlite_store()?
+        .read()?
+        .friction()
+        .revision()
 }

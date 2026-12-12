@@ -12,12 +12,12 @@ use super::fields::{
     require_object_field,
 };
 use super::{Command, Operation};
-use crate::OrbitRuntime;
 use crate::app::run::{
     ChildPipelineAdmission, ChildSubmission, JobCatalogEntry, JobRunCancelResultProfile,
 };
 use crate::app::tool_fields::{parse_task_priority, serialize_error};
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 impl<'a> Command<'a, Value> {
     pub(crate) fn pipeline_invoke(
@@ -69,7 +69,7 @@ impl<'a> Command<'a, Value> {
                     model.as_deref().or(agent.as_deref()),
                     model.as_deref(),
                 )
-                .unwrap_or_else(|| runtime.actor_label().to_string()),
+                .unwrap_or_else(|| runtime.base().actor_label().to_string()),
             )
             .filter(|value| !value.trim().is_empty());
             serde_json::to_value(crate::app::run::wait_pipeline_runs(
@@ -106,11 +106,15 @@ impl<'a> Command<'a, Value> {
         Self::new(Operation::command("pipeline", "cancel"), move |core| {
             let run_id = confirmed_cancel_run_id(&input)?;
             let runtime = core.runtime();
-            runtime.ensure_coordination_task_write_permitted()?;
+            runtime
+                .stored()
+                .ensure_coordination_task_write_permitted()?;
             let result = super::cancel_job_run_with_options_and_policy(
                 runtime,
                 &run_id,
-                actor.as_deref().unwrap_or_else(|| runtime.actor_label()),
+                actor
+                    .as_deref()
+                    .unwrap_or_else(|| runtime.base().actor_label()),
                 "orbit.pipeline.cancel",
                 None,
                 false,
@@ -205,7 +209,7 @@ fn confirmed_cancel_run_id(input: &Value) -> Result<String, OrbitError> {
 }
 
 fn invoke(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -223,7 +227,7 @@ fn invoke(
             model.as_deref().or(agent.as_deref()),
             model.as_deref(),
         )
-        .unwrap_or_else(|| runtime.actor_label().to_string()),
+        .unwrap_or_else(|| runtime.base().actor_label().to_string()),
     )
     .filter(|value| !value.trim().is_empty());
     let result = match child_admission(reservation_owner) {

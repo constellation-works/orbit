@@ -26,7 +26,7 @@ const STEERING: &str = "\n[workflow.mid_run_steering]\nenabled = true\n";
 /// while an execution claim protects the task [ORB-16723].
 fn operator_comment(owner: &OrbitRuntime, task: &str, message: &str) -> CommentLogMark {
     task::update_task_as_human(
-        owner,
+        owner.run(),
         task,
         TaskUpdateParams {
             comment: Some(message.into()),
@@ -116,7 +116,7 @@ impl BoundLeaf {
 
     fn prompt(&self, task: &str) -> Value {
         Dispatch::task_context_for_agent_input(
-            &orbit_core::test_support::EngineHost::new(&self.bound),
+            &orbit_core::test_support::EngineHost::new(self.bound.run()),
             &self.run,
             "implement_one",
             &json!({ "task_id": task }),
@@ -127,7 +127,7 @@ impl BoundLeaf {
 
     fn gate(&self, task: &str) -> Result<SteeringGateReading, OrbitError> {
         Dispatch::steering_gate(
-            &orbit_core::test_support::EngineHost::new(&self.bound),
+            &orbit_core::test_support::EngineHost::new(self.bound.run()),
             &self.run,
             task,
             None,
@@ -182,7 +182,7 @@ fn a_claimed_leaf_records_steering_on_its_owner_and_settlement_keeps_it() {
     let found = outstanding(second.gate(&task).unwrap());
     assert_eq!(found, vec![steer], "the inherited baseline");
     Dispatch::admit_steering_round(
-        &orbit_core::test_support::EngineHost::new(&second.bound),
+        &orbit_core::test_support::EngineHost::new(second.bound.run()),
         &second.run,
         &task,
         &found,
@@ -247,7 +247,7 @@ fn a_claimed_leaf_records_steering_on_its_owner_and_settlement_keeps_it() {
     )
     .unwrap();
     let reading = Dispatch::steering_gate(
-        &orbit_core::test_support::EngineHost::new(&owner),
+        &orbit_core::test_support::EngineHost::new(owner.run()),
         &later.run_id,
         &task,
         None,
@@ -276,7 +276,7 @@ fn an_operator_comment_under_a_live_claim_is_the_leafs_outstanding_steering() {
         "the claimed leaf's outstanding steering"
     );
     Dispatch::admit_steering_round(
-        &orbit_core::test_support::EngineHost::new(&leaf.bound),
+        &orbit_core::test_support::EngineHost::new(leaf.bound.run()),
         &leaf.run,
         &task,
         &found,

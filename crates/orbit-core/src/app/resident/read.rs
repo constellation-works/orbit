@@ -15,11 +15,11 @@ use super::{
     resident_cycle_routine_disabled_reason, resident_mandate_ended, resident_mandate_from_artifact,
     view,
 };
-use crate::OrbitRuntime;
 use crate::app::port::ResidentRoutineStatus;
 use crate::app::task;
 use crate::app::task::decision_request_json;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Judge mandate bytes the way every mandate read does: the
@@ -28,9 +28,10 @@ use crate::runtime::Stored;
 /// workspace, so its one-live-mandate rule is judged there). The error is
 /// the message `orbit resident show` reports as `mandate_error`, so a
 /// form that checks a draft here refuses it with the server's words.
-pub fn check_resident_mandate(rt: &OrbitRuntime, bytes: &[u8]) -> Result<ResidentMandate, String> {
+pub fn check_resident_mandate(rt: &Run, bytes: &[u8]) -> Result<ResidentMandate, String> {
     let mandate = ResidentMandate::parse(bytes).map_err(|error| error.to_string())?;
     if rt
+        .host()
         .canonical_crew_name(Some(&mandate.crew))
         .ok()
         .flatten()
@@ -51,7 +52,7 @@ pub fn check_resident_mandate(rt: &OrbitRuntime, bytes: &[u8]) -> Result<Residen
 /// loaded and its versioned `enabled` is false; `None` when it is
 /// enabled, missing, or its status cannot be read (a failed lookup
 /// never fails the caller's read).
-pub(crate) fn resident_cycle_routine_disabled(rt: &OrbitRuntime) -> Option<String> {
+pub(crate) fn resident_cycle_routine_disabled(rt: &Run) -> Option<String> {
     ResidentRoutineStatus(rt).disabled_resident_cycle_routine_name()
 }
 
@@ -85,7 +86,7 @@ pub(crate) fn resident_stall_of(
 }
 
 pub(crate) fn resident_view(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: Task,
     history: &[TaskHistoryEntry],
 ) -> Result<ResidentView, OrbitError> {
@@ -105,7 +106,7 @@ pub(crate) fn resident_view(
 /// [`resident_view`] over records the caller already loaded, so a
 /// list read does not re-read each mandate's bundle for its decisions.
 pub(crate) fn resident_view_in(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: Task,
     history: &[TaskHistoryEntry],
     comments: &[TaskComment],
@@ -188,7 +189,7 @@ fn resident_status_line_json(rt: &Stored, task_id: &str) -> Value {
 /// authority record with its grant history, open grant requests, live
 /// cycle, latest parsed checkpoint and the mandate's state. Accepts either
 /// a mandate task id or a configured seat name.
-pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, OrbitError> {
+pub fn show_resident_mandate(rt: &Run, task_id: &str) -> Result<Value, OrbitError> {
     super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let target = task_id.trim();
     let now = chrono::Utc::now();
@@ -257,7 +258,7 @@ pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, 
 /// phase. `resident`-tagged tasks without a valid `resident/mandate.json`
 /// artifact are omitted.
 pub fn list_resident_mandate_cards(
-    rt: &OrbitRuntime,
+    rt: &Run,
     include_ended: bool,
 ) -> Result<Vec<Value>, OrbitError> {
     super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
@@ -375,7 +376,7 @@ pub fn list_resident_mandate_cards(
 /// [`list_resident_mandate_cards`], through the same projections.
 /// A failed read degrades only its field to `null` with a warning, so the
 /// card can fall back to the grant requests the show payload already carries.
-pub fn attach_resident_card_fields(rt: &OrbitRuntime, shown: &mut Value) {
+pub fn attach_resident_card_fields(rt: &Run, shown: &mut Value) {
     if !shown.is_object() {
         return;
     }
@@ -396,7 +397,7 @@ pub fn attach_resident_card_fields(rt: &OrbitRuntime, shown: &mut Value) {
 /// The single card's `open_decisions`. A failed read of the mandate's own
 /// decisions is `null`; a failed read of another task's checkpoint decision
 /// drops only that task's entries.
-fn card_open_decisions(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Value {
+fn card_open_decisions(rt: &Run, task_id: &str, shown: &Value) -> Value {
     let own = match task::list_decision_requests(rt, None, Some(task_id), false) {
         Ok(own) => own,
         Err(error) => {
@@ -449,7 +450,7 @@ pub(super) fn list_resident_task_metadata(rt: &Stored) -> Result<Vec<Task>, Orbi
 /// `orbit.resident.list`: every task tagged `resident` with a valid
 /// `resident/mandate.json` artifact, ended ones only with `include_ended`,
 /// plus this workspace's configured seat status when present.
-pub fn list_resident_mandates(rt: &OrbitRuntime, include_ended: bool) -> Result<Value, OrbitError> {
+pub fn list_resident_mandates(rt: &Run, include_ended: bool) -> Result<Value, OrbitError> {
     super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let now = chrono::Utc::now();
     let cycle_routine_disabled = resident_cycle_routine_disabled(rt);

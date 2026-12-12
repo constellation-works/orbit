@@ -46,7 +46,7 @@ fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], labels: &[&str]) -> 
     );
     std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
@@ -64,7 +64,7 @@ fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], labels: &[&str]) -> 
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -92,8 +92,12 @@ fn excluded<'a>(output: &'a Value, task: &str) -> Option<&'a Value> {
 }
 
 fn show(runtime: &OrbitRuntime, task: &str) -> Value {
-    orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.task.show", json!({"id": task}))
-        .expect("show task")
+    orbit_core::adapter::tool_execution::run_tool(
+        runtime.run(),
+        "orbit.task.show",
+        json!({"id": task}),
+    )
+    .expect("show task")
 }
 
 /// A host carrying `gpu` admits a task requiring it, normalized from `GPU`,
@@ -137,7 +141,7 @@ fn a_host_without_the_labels_withholds_the_task_and_names_the_wait() {
     let placement = "waits for a host labelled `gpu` (requires_labels): no registered serving \
                      host carries them";
     let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(&plain, &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(plain.run(), &[], None, 50, &[])
             .unwrap();
     let entry = readiness["tasks"]
         .as_array()
@@ -153,7 +157,7 @@ fn a_host_without_the_labels_withholds_the_task_and_names_the_wait() {
     let shown = show(&plain, &labelled.id);
     assert_eq!(shown["placement_wait"], placement, "{shown}");
     let listed = orbit_core::adapter::tool_execution::run_tool(
-        &plain,
+        plain.run(),
         "orbit.task.list",
         json!({"status": "backlog"}),
     )
@@ -167,7 +171,7 @@ fn a_host_without_the_labels_withholds_the_task_and_names_the_wait() {
     assert_eq!(row["placement_wait"], placement, "{listed}");
 
     let refused = orbit_core::app::run::submit_ship_run(
-        &plain,
+        plain.run(),
         orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
@@ -204,7 +208,7 @@ fn an_unservable_label_requirement_is_refused_on_add_and_update() {
     let (root, runtime) = runtime_on(HostOs::Linux, &["xcode-cli"]);
     let workspace = root.path().join("repo").to_string_lossy().into_owned();
     let add = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.task.add",
         json!({
             "title": "Needs a GPU", "description": "Fixture.", "requires_labels": "gpu,cuda",
@@ -221,7 +225,7 @@ fn an_unservable_label_requirement_is_refused_on_add_and_update() {
         "{add}"
     );
     let combined = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.task.add",
         json!({
             "title": "Xcode on a Mac", "description": "Fixture.", "tags": ["os:macos"],
@@ -242,7 +246,7 @@ fn an_unservable_label_requirement_is_refused_on_add_and_update() {
 
     let valid = task(&runtime, "valid", &[], &[]);
     let update = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.task.update",
         json!({"id": valid.id, "requires_labels": ["gpu"], "model": "codex",
                 "workspace": workspace}),
@@ -264,7 +268,7 @@ fn an_unservable_label_requirement_is_refused_on_add_and_update() {
         (json!([]), vec![]),
     ] {
         orbit_core::adapter::tool_execution::run_tool(
-            &runtime,
+            runtime.run(),
             "orbit.task.update",
             json!({"id": valid.id, "requires_labels": labels, "model": "codex",
                     "workspace": workspace}),
@@ -291,7 +295,7 @@ fn a_tags_only_update_rechecks_the_stored_label_requirement() {
     let labelled = task(&runtime, "labelled", &["os:linux"], &["gpu"]);
 
     let retagged = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.task.update",
         json!({"id": labelled.id, "tags": ["os:macos"], "model": "codex",
                 "workspace": workspace}),
@@ -307,14 +311,14 @@ fn a_tags_only_update_rechecks_the_stored_label_requirement() {
     assert_eq!(stored.requires_labels, vec!["gpu".to_string()]);
 
     orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.task.update",
         json!({"id": labelled.id, "tags": ["os:linux", "triage"], "model": "codex",
                 "workspace": workspace}),
     )
     .expect("a tags edit the requirement survives is stored");
     orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.task.update",
         json!({"id": labelled.id, "tags": ["os:linux"], "requires_labels": ["GPU"],
                 "model": "codex", "workspace": workspace}),
@@ -329,7 +333,7 @@ fn a_tags_only_update_rechecks_the_stored_label_requirement() {
 
     let mac = orbit_core::runtime::with_host_os(runtime.clone(), Some(HostOs::Macos));
     orbit_core::adapter::tool_execution::run_tool(
-        &mac,
+        mac.run(),
         "orbit.task.update",
         json!({"id": labelled.id, "title": "renamed", "model": "codex",
             "workspace": workspace}),
@@ -337,7 +341,7 @@ fn a_tags_only_update_rechecks_the_stored_label_requirement() {
     .expect("bookkeeping does not re-check the fleet");
 
     orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.task.update",
         json!({"id": labelled.id, "tags": ["os:macos"], "requires_labels": [],
                 "model": "codex", "workspace": workspace}),

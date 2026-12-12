@@ -152,7 +152,8 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
 
     let reviewed = ReviewedHandoff::accept(ReviewTiming::BeforeLanding);
     let owner = &reviewed.owner;
-    let claim_id = orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"][0]
+    let claim_id = orbit_core::app::review::distributed_claim_console(owner.run())
+        .unwrap()["claims"][0]
         ["claim_id"]
         .as_str()
         .unwrap()
@@ -164,7 +165,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         base_commit: accepted.handoff.candidate.base.commit.clone(),
     };
     orbit_core::app::review::approve_handoff_as_operator(
-        owner,
+        owner.run(),
         &accepted.handoff_id,
         &expected,
         "operator",
@@ -200,7 +201,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         ),
     ] {
         ReviewGate::record_handoff_landing_history(
-            &orbit_core::test_support::EngineHost::new(owner),
+            &orbit_core::test_support::EngineHost::new(owner.run()),
             &accepted.handoff_id,
             event,
             note,
@@ -229,7 +230,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
     }
 
     let unscoped = RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(owner),
+        &orbit_core::test_support::EngineHost::new(owner.run()),
         &accepted.handoff.task_id,
         orbit_engine::TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {
@@ -257,7 +258,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
     );
     assert!(
         task::update_task_as_human(
-            owner,
+            owner.run(),
             &accepted.handoff.task_id,
             TaskUpdateParams {
                 tags: Some(vec!["operator-change".into()]),
@@ -303,7 +304,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
     );
     assert!(
         ReviewGate::record_handoff_landing_history(
-            &orbit_core::test_support::EngineHost::new(owner),
+            &orbit_core::test_support::EngineHost::new(owner.run()),
             &accepted.handoff_id,
             "other_history_event",
             "must be refused",
@@ -344,7 +345,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         vec!["test -f src/work.rs".into()],
     );
     let owner = &reviewed.owner;
-    let console = orbit_core::app::review::distributed_claim_console(owner).unwrap();
+    let console = orbit_core::app::review::distributed_claim_console(owner.run()).unwrap();
     let claim = &console["claims"][0];
     let claim_id = claim["claim_id"].as_str().unwrap();
     let accepted =
@@ -369,7 +370,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     .unwrap();
     orbit_core::test_support::install_substitute_pipeline_worker(["true".to_string()]);
     orbit_core::app::review::approve_handoff_as_operator(
-        owner,
+        owner.run(),
         &accepted.handoff_id,
         &orbit_core::app::review::ExpectedCandidate {
             candidate_commit: accepted.handoff.candidate.candidate.commit.clone(),
@@ -381,7 +382,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     .unwrap();
     if stop {
         ReviewGate::record_handoff_landing(
-            &orbit_core::test_support::EngineHost::new(owner),
+            &orbit_core::test_support::EngineHost::new(owner.run()),
             &orbit_engine::HandoffLandingUpdate {
                 handoff_id: accepted.handoff_id.clone(),
                 step: orbit_engine::HandoffLandingStep::Stop { repairable: false },
@@ -528,7 +529,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     if base_update {
         assert!(
             orbit_engine::observe_published_candidate(
-                &orbit_core::test_support::EngineHost::new(owner),
+                &orbit_core::test_support::EngineHost::new(owner.run()),
                 &reviewed.repo,
                 &accepted.handoff.candidate
             )
@@ -651,7 +652,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
             changed[field] = value;
             std::fs::write(&response, changed.to_string()).unwrap();
             assert!(
-                orbit_core::test_support::EngineHost::new(owner)
+                orbit_core::test_support::EngineHost::new(owner.run())
                     .run_tool_with_context(
                         "orbit.task.retry_handoff",
                         request.clone(),
@@ -686,7 +687,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
             ],
         );
         assert!(
-            orbit_core::test_support::EngineHost::new(owner)
+            orbit_core::test_support::EngineHost::new(owner.run())
                 .run_tool_with_context(
                     "orbit.task.retry_handoff",
                     request.clone(),
@@ -751,7 +752,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     };
     assert!(
         ReviewGate::admit_handoff_base_update(
-            &orbit_core::test_support::EngineHost::new(owner),
+            &orbit_core::test_support::EngineHost::new(owner.run()),
             &accepted.handoff_id,
             &update_request
         )
@@ -760,7 +761,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     );
 
     assert!(
-        orbit_core::test_support::EngineHost::new(owner)
+        orbit_core::test_support::EngineHost::new(owner.run())
             .run_tool_with_context(
                 "orbit.task.retry_handoff",
                 request.clone(),
@@ -788,7 +789,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     let certified_bytes = std::fs::read(&blob).unwrap();
     std::fs::write(&blob, b"{}").unwrap();
     assert!(
-        orbit_core::test_support::EngineHost::new(owner)
+        orbit_core::test_support::EngineHost::new(owner.run())
             .run_tool_with_context(
                 "orbit.task.retry_handoff",
                 request.clone(),
@@ -808,7 +809,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         landing::landing_attempts(owner.stored()).unwrap()[0],
         stopped
     );
-    let submitted = orbit_core::test_support::EngineHost::new(owner)
+    let submitted = orbit_core::test_support::EngineHost::new(owner.run())
         .run_tool_with_context(
             "orbit.task.retry_handoff",
             request.clone(),
@@ -825,7 +826,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     // history through the handed-off claim, which refuses unscoped writes.
     let wait = r#"{"state":"waiting_for_base","reason":"the base is still red"}"#;
     ReviewGate::record_handoff_landing_wait(
-        &orbit_core::test_support::EngineHost::new(owner),
+        &orbit_core::test_support::EngineHost::new(owner.run()),
         &accepted.handoff_id,
         wait,
     )
@@ -843,7 +844,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     if stop {
         // Model a lost external reply via the normal trusted intent boundary.
         ReviewGate::record_handoff_landing(
-            &orbit_core::test_support::EngineHost::new(owner),
+            &orbit_core::test_support::EngineHost::new(owner.run()),
             &orbit_engine::HandoffLandingUpdate {
                 handoff_id: accepted.handoff_id.clone(),
                 step: orbit_engine::HandoffLandingStep::PublishIntent {
@@ -856,7 +857,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         .unwrap();
     }
     let result = orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(owner),
+        &orbit_core::test_support::EngineHost::new(owner.run()),
         "handoff_land",
         &json!({}),
         &json!({"handoff_id":accepted.handoff_id,"run_id":submitted["run_id"]}),
@@ -896,7 +897,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         );
     }
     let settled = landing::landing_attempts(owner.stored()).unwrap();
-    let replay = orbit_core::test_support::EngineHost::new(owner)
+    let replay = orbit_core::test_support::EngineHost::new(owner.run())
         .run_tool_with_context(
             "orbit.task.retry_handoff",
             request,
@@ -983,18 +984,18 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         vec!["test -f src/work.rs".into()],
     );
     let owner = &reviewed.owner;
-    let claim =
-        orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"][0]["claim_id"]
-            .as_str()
-            .unwrap()
-            .to_string();
+    let claim = orbit_core::app::review::distributed_claim_console(owner.run()).unwrap()["claims"]
+        [0]["claim_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let accepted = orbit_core::app::review::accepted_task_handoff(owner.stored(), &claim).unwrap();
     let expected = orbit_core::app::review::ExpectedCandidate {
         candidate_commit: accepted.handoff.candidate.candidate.commit.clone(),
         base_commit: accepted.handoff.candidate.base.commit.clone(),
     };
     orbit_core::app::review::approve_handoff_as_operator(
-        owner,
+        owner.run(),
         &accepted.handoff_id,
         &expected,
         "operator",
@@ -1014,7 +1015,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
     };
     assert!(matches!(
         ReviewGate::admit_handoff_base_update(
-            &orbit_core::test_support::EngineHost::new(owner),
+            &orbit_core::test_support::EngineHost::new(owner.run()),
             &accepted.handoff_id,
             &request
         )
@@ -1024,7 +1025,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
     assert!(
         matches!(
             ReviewGate::admit_handoff_base_update(
-                &orbit_core::test_support::EngineHost::new(owner),
+                &orbit_core::test_support::EngineHost::new(owner.run()),
                 &accepted.handoff_id,
                 &request
             )
@@ -1074,7 +1075,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         let first = scope.spawn(|| {
             barrier.wait();
             ReviewGate::admit_ci_rerun(
-                &orbit_core::test_support::EngineHost::new(owner),
+                &orbit_core::test_support::EngineHost::new(owner.run()),
                 std::slice::from_ref(&accepted.handoff.task_id),
                 Some(&accepted.handoff_id),
                 &retry,
@@ -1085,7 +1086,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         let second = scope.spawn(|| {
             barrier.wait();
             ReviewGate::admit_ci_rerun(
-                &orbit_core::test_support::EngineHost::new(owner),
+                &orbit_core::test_support::EngineHost::new(owner.run()),
                 std::slice::from_ref(&accepted.handoff.task_id),
                 Some(&accepted.handoff_id),
                 &retry,
@@ -1124,7 +1125,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
     assert!(
         matches!(
             ReviewGate::admit_ci_rerun(
-                &orbit_core::test_support::EngineHost::new(&reopened),
+                &orbit_core::test_support::EngineHost::new(reopened.run()),
                 std::slice::from_ref(&accepted.handoff.task_id),
                 Some(&accepted.handoff_id),
                 &retry,
@@ -1166,7 +1167,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
     assert!(
         matches!(
             ReviewGate::admit_ci_rerun(
-                &orbit_core::test_support::EngineHost::new(&reopened),
+                &orbit_core::test_support::EngineHost::new(reopened.run()),
                 std::slice::from_ref(&accepted.handoff.task_id),
                 Some(&accepted.handoff_id),
                 &next,
@@ -1178,7 +1179,8 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         "a later infrastructure attempt gets its own durable claim receipt"
     );
     assert!(
-        matches!(ReviewGate::admit_ci_rerun(&orbit_core::test_support::EngineHost::new(&reopened),
+        matches!(ReviewGate::admit_ci_rerun(
+        &orbit_core::test_support::EngineHost::new(reopened.run()),
         std::slice::from_ref(&accepted.handoff.task_id), Some(&accepted.handoff_id), &next, later).unwrap(),
         orbit_types::workflow::CiRerunAdmission::Observe(prior) if *prior == next),
         "the second reservation is replayed, never sent twice"
@@ -1204,7 +1206,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
     let history = task::get_task_history(owner.stored(), &accepted.handoff.task_id).unwrap();
     assert!(
         ReviewGate::admit_handoff_base_update(
-            &orbit_core::test_support::EngineHost::new(owner),
+            &orbit_core::test_support::EngineHost::new(owner.run()),
             &accepted.handoff_id,
             &request
         )
@@ -1213,7 +1215,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
     );
     assert!(
         ReviewGate::admit_ci_rerun(
-            &orbit_core::test_support::EngineHost::new(owner),
+            &orbit_core::test_support::EngineHost::new(owner.run()),
             std::slice::from_ref(&accepted.handoff.task_id),
             Some(&accepted.handoff_id),
             &retry,
@@ -1307,7 +1309,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
     std::fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
     let task_id = backlog_task(&owner, &repo, path, None);
     task::update_task_as_human(
-        &owner,
+        owner.run(),
         &task_id,
         orbit_core::app::task::TaskUpdateParams {
             tags: Some(vec![tag.as_str().into()]),
@@ -1476,8 +1478,14 @@ fn light_base_update(tag: LightTag, outside: bool) {
             .expect("the delivered task carries the tag"),
         ],
     };
-    orbit_core::app::review::accept_task_handoff(&owner, &worker, "handoff", handoff, observation)
-        .expect("light handoff accepted without logs or review");
+    orbit_core::app::review::accept_task_handoff(
+        owner.run(),
+        &worker,
+        "handoff",
+        handoff,
+        observation,
+    )
+    .expect("light handoff accepted without logs or review");
     let accepted =
         orbit_core::app::review::accepted_task_handoff(owner.stored(), &claim.claim_id).unwrap();
     assert!(
@@ -1504,7 +1512,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
     if outside {
         let history = task::get_task_history(owner.stored(), &task_id).unwrap();
         let error = ReviewGate::admit_handoff_base_update(
-            &orbit_core::test_support::EngineHost::new(&owner),
+            &orbit_core::test_support::EngineHost::new(owner.run()),
             &accepted.handoff_id,
             &update,
         )
@@ -1531,7 +1539,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
         base_commit: accepted.handoff.candidate.base.commit.clone(),
     };
     orbit_core::app::review::approve_handoff_as_operator(
-        &owner,
+        owner.run(),
         &accepted.handoff_id,
         &expected,
         "operator",
@@ -1540,7 +1548,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
     .expect("operator approves the light handoff");
     assert!(matches!(
         ReviewGate::admit_handoff_base_update(
-            &orbit_core::test_support::EngineHost::new(&owner),
+            &orbit_core::test_support::EngineHost::new(owner.run()),
             &accepted.handoff_id,
             &update
         )
@@ -1550,7 +1558,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
     assert!(
         matches!(
             ReviewGate::admit_handoff_base_update(
-                &orbit_core::test_support::EngineHost::new(&owner),
+                &orbit_core::test_support::EngineHost::new(owner.run()),
                 &accepted.handoff_id,
                 &update
             )
@@ -1572,7 +1580,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
     std::fs::write(&envelope, serde_yaml::to_string(&document).unwrap()).unwrap();
     let history = task::get_task_history(owner.stored(), &task_id).unwrap();
     let error = ReviewGate::admit_handoff_base_update(
-        &orbit_core::test_support::EngineHost::new(&owner),
+        &orbit_core::test_support::EngineHost::new(owner.run()),
         &accepted.handoff_id,
         &update,
     )
@@ -1600,7 +1608,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
     .unwrap();
     let history = task::get_task_history(owner.stored(), &task_id).unwrap();
     let error = ReviewGate::admit_handoff_base_update(
-        &orbit_core::test_support::EngineHost::new(&owner),
+        &orbit_core::test_support::EngineHost::new(owner.run()),
         &accepted.handoff_id,
         &update,
     )

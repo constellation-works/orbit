@@ -385,7 +385,11 @@ impl<'a> App for PluginApp<'a> {
                         "removing plugin '{name}' is irreversible; pass --confirm to proceed"
                     )));
                 }
-                let state_dir = runtime.global_root().join("state/plugins").join(&name);
+                let state_dir = runtime
+                    .base()
+                    .global_root()
+                    .join("state/plugins")
+                    .join(&name);
                 remove_plugin(runtime.host(), &name, &options)?;
                 Outcome::Removed(state_dir)
             }
@@ -444,10 +448,10 @@ impl<'a> App for PluginApp<'a> {
                     runtime.base(),
                     &dir,
                     first_party,
-                    Some(&runtime.paths().repo_root),
+                    Some(&runtime.base().paths().repo_root),
                 )
                         .map_err(|error| {
-                            if runtime.shared_root() == runtime.global_root() {
+                            if runtime.base().shared_root() == runtime.base().global_root() {
                                 OrbitError::InvalidInput(format!(
                                     "{error}; use --workspace <SELECTOR> if rendering needs workspace config"
                                 ))

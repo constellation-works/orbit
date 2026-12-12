@@ -76,7 +76,7 @@ dashboard_reads! {
         = "fleet-readiness",
         |rt| Ok((
             crate::unit::workspace_auto::workspace_fleet_readiness(rt, facts),
-            rt.replica_owner_machine().map(str::to_string),
+            rt.base().replica_owner_machine().map(str::to_string),
         ));
 }
 

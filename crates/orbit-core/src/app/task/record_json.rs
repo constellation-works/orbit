@@ -10,14 +10,14 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 use super::{TaskOsReadout, TaskRow};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::{TaskExperimentPort, TaskReviewPort};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 fn with_task_show_extras(
-    rt: &OrbitRuntime,
+    rt: &Run,
     row: &TaskRow,
     object: Map<String, Value>,
 ) -> Result<Map<String, Value>, OrbitError> {
@@ -25,7 +25,7 @@ fn with_task_show_extras(
 }
 
 fn with_task_show_extras_with_pilot(
-    rt: &OrbitRuntime,
+    rt: &Run,
     row: &TaskRow,
     mut object: Map<String, Value>,
     observational: bool,
@@ -119,7 +119,7 @@ pub fn task_row_with_sidecars(rt: &Stored, task: Task) -> Result<TaskRow, OrbitE
 /// The dashboard's show projection observes pilot evidence from settled
 /// bundles so a warning or admission-hold hint cannot wait on task commits.
 pub(crate) fn observe_task_show_json(
-    rt: &OrbitRuntime,
+    rt: &Run,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
 ) -> Result<Map<String, Value>, OrbitError> {
@@ -130,7 +130,7 @@ pub(crate) fn observe_task_show_json(
 /// The full task record with its pilot evidence read either coordinated
 /// (`observational` false) or from settled bundles (`observational` true).
 fn task_record_json_with_pilot(
-    rt: &OrbitRuntime,
+    rt: &Run,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
     observational: bool,
@@ -244,7 +244,7 @@ fn task_record_json_with_pilot(
     {
         object.insert("review".to_string(), review);
     }
-    rt.task_crew_read(task).insert_into(&mut object);
+    rt.host().task_crew_read(task).insert_into(&mut object);
     Ok(object)
 }
 
@@ -256,7 +256,7 @@ fn task_record_json_with_pilot(
 /// A single-task show serves [`task_show_json`], which is this record plus
 /// `block`, `next_step` and `final_recovery`. Writes and list rows stay on this record.
 pub fn task_record_json(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
 ) -> Result<Map<String, Value>, OrbitError> {
@@ -277,7 +277,7 @@ pub fn task_record_json(
 /// and state. Each key is present only when it applies. `orbit task show`, `orbit.task.show`, `GET /api/tasks/:id` and a
 /// routed remote show all serve this record and add only their own extras.
 pub fn task_show_json(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
 ) -> Result<Map<String, Value>, OrbitError> {
@@ -310,7 +310,7 @@ fn final_recovery_json(record: &task::FinalRecoveryRecord) -> Value {
 /// which a caller may leave out when it selects neither. A record field
 /// answers the value [`task_base_json`] carries for it.
 pub(crate) fn task_show_field_json_with_row(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     row: Option<&TaskRow>,
     field: &str,
@@ -442,20 +442,20 @@ pub(crate) fn task_show_field_json_with_row(
         "workspace" => {
             // An open that loaded the registry carries its answer, a miss
             // included; reloading here would race the binding.
-            let identity = match runtime.opened_registered_workspace() {
+            let identity = match runtime.base().opened_registered_workspace() {
                 Some(opened) => {
                     opened.map(|(id, name)| serde_json::json!({"id": id, "name": name}))
                 }
                 None => {
                     let path = orbit_registry::workspace_registry::registry_path_for(
-                        &runtime.global_root(),
+                        &runtime.base().global_root(),
                     );
                     orbit_registry::workspace_registry::load_registry_from_read_only(&path)
                         .ok()
                         .and_then(|load| {
                             orbit_registry::workspace_registry::find_workspace_by_path(
                                 &load.registry,
-                                &runtime.paths().repo_root,
+                                &runtime.base().paths().repo_root,
                             )
                             .map(|workspace| {
                                 serde_json::json!({"id": workspace.id, "name": workspace.name})
@@ -488,7 +488,7 @@ pub(crate) fn task_show_field_json_with_row(
             Ok(task_show_reference_field_json(task, field, status_by_id).unwrap_or(Value::Null))
         }
         other => task_show_record_field_json(task, other)
-            .or_else(|| runtime.task_crew_field_json(task, other))
+            .or_else(|| runtime.host().task_crew_field_json(task, other))
             .ok_or_else(|| OrbitError::InvalidInput(unknown_task_show_field_message(other))),
     }
 }
@@ -546,7 +546,7 @@ fn comments_json(comments: &[TaskComment]) -> Result<Value, OrbitError> {
 /// the shared index when it contains the prerequisite and fall back to a
 /// runtime status lookup when it does not.
 pub(crate) fn task_listing_field_json(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     field: &str,
     status_by_id: &BTreeMap<String, TaskStatus>,

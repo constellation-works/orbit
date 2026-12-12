@@ -9,6 +9,7 @@ use super::observation::authenticated_checkpoint;
 use super::*;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const LINEAGE_WINDOW: usize = 64;
@@ -21,7 +22,7 @@ const LINEAGE_WINDOW: usize = 64;
 /// checkout because the binding adopts them explicitly as its
 /// `retained_patch`, which is read and checked separately.
 pub(super) fn observe_inline_repair_lineage(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: &JobRun,
     task: &Task,
     admitted: Option<&str>,
@@ -32,6 +33,7 @@ pub(super) fn observe_inline_repair_lineage(
         .as_deref()
         .ok_or_else(|| refuse("task binding missing"))?;
     let runs = rt
+        .stored()
         .stores()
         .jobs()
         .list_job_runs_filtered(&JobRunQuery {
@@ -565,7 +567,7 @@ pub(super) fn retained_patch_unchanged(
 /// The exact bound retained edits for an admitted repair run, after
 /// revalidating its admission. `None` when the admission binds none.
 pub(crate) fn source_repair_retained_patch(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
 ) -> Result<Option<Vec<u8>>, OrbitError> {
     validate_source_repair_admission(rt, run_id)?;

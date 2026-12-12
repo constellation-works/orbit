@@ -5,9 +5,9 @@ use orbit_types::task::{
     ArtifactManifestFileV2, DecisionRequest, Task, TaskComment, TaskHistoryEntry, TaskStatus,
 };
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskResidentPort;
+use crate::runtime::Run;
 
 /// Where a decision read takes artifact manifests from (the manifest it has
 /// already loaded, if any) and whether it derives evidence-dependent answers.
@@ -49,10 +49,7 @@ pub(crate) struct LocalDecisions {
 
 /// Read effective human-decision requests, rechecking the current task,
 /// block episode and pilot admission hold without changing task records.
-pub fn get_task_decision_requests(
-    rt: &OrbitRuntime,
-    id: &str,
-) -> Result<Vec<DecisionRequest>, OrbitError> {
+pub fn get_task_decision_requests(rt: &Run, id: &str) -> Result<Vec<DecisionRequest>, OrbitError> {
     // Owner-routed reads retain their authority and transport contract.
     if rt.stored().task().held_by_owner() {
         let task = task::get_task(rt.stored(), id)?;
@@ -88,7 +85,7 @@ pub fn get_task_decision_requests(
 /// Without `derive` the requests are folded from local records only (see
 /// [`local_task_decision_requests`]).
 pub(crate) fn get_task_decision_requests_for_scan(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     derive: bool,
 ) -> Result<(Vec<DecisionRequest>, chrono::DateTime<chrono::Utc>), OrbitError> {
@@ -107,6 +104,7 @@ pub(crate) fn get_task_decision_requests_for_scan(
     // in-process cache across requests.
     task::in_task_read_section(rt.stored(), || {
         let row = rt
+            .stored()
             .stores()
             .tasks()
             .get_task_row_uncached(id)?
@@ -115,7 +113,8 @@ pub(crate) fn get_task_decision_requests_for_scan(
         // historically warn for any corrupt blob, including unrelated evidence,
         // so authenticate its manifest entries without reopening the bundle.
         for file in &row.artifacts {
-            rt.stores()
+            rt.stored()
+                .stores()
                 .task_artifacts()
                 .read_manifest_artifact(id, file)?;
         }
@@ -137,6 +136,7 @@ pub(crate) fn get_task_decision_requests_for_scan(
                     receipt,
                     &|path| match row.artifacts.iter().find(|file| file.path == path) {
                         Some(file) => rt
+                            .stored()
                             .stores()
                             .task_artifacts()
                             .read_manifest_artifact(id, file)
@@ -154,7 +154,7 @@ pub(crate) fn get_task_decision_requests_for_scan(
 /// `task` must include its requirements: revision-bound requests cannot be
 /// checked against bodyless task-index metadata.
 pub(crate) fn task_decision_requests_in(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     comments: &[TaskComment],
@@ -180,7 +180,7 @@ pub(crate) fn task_decision_requests_in(
 /// candidate, review or forge evidence is derived, so no remote Git or
 /// forge read runs. An answer admission uses it under the task lock.
 pub(crate) fn local_task_decision_requests(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<LocalDecisions, OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
@@ -208,7 +208,7 @@ pub(crate) fn local_task_decision_requests(
 /// Observational [`local_task_decision_requests`] over records a board
 /// read already loaded: the projection behind board decision summaries.
 pub(crate) fn observe_local_task_decision_requests_in(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     comments: &[TaskComment],
@@ -232,7 +232,7 @@ pub(crate) fn observe_local_task_decision_requests_in(
 }
 
 fn task_decision_requests_with_audit(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     comments: &[TaskComment],

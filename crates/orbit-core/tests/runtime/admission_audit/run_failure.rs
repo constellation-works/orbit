@@ -60,7 +60,7 @@ fn create_task(
 /// Mirror `worktree_setup`'s coupling-in: stamp the run's `job_run_id` and move
 /// the task to `status`.
 fn couple_task(runtime: &OrbitRuntime, task_id: &str, run_id: &str, status: TaskStatus) {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .apply_task_automation_update(
             task_id,
             TaskAutomationUpdate {
@@ -112,7 +112,7 @@ fn record_failing_step_with_message(runtime: &OrbitRuntime, run_id: &str, messag
 }
 
 fn finalize_failed(runtime: &OrbitRuntime, run_id: &str) -> bool {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .finalize_job_run(run_id, JobRunState::Failed, Utc::now(), Some(1))
         .expect("finalize failed run")
 }
@@ -289,7 +289,7 @@ fn a_red_base_failure_holds_the_task_until_the_command_passes() {
     assert_eq!(recorded.base_sha, hold.base_sha);
 
     let backlog = |runtime: &OrbitRuntime| {
-        orbit_core::test_support::EngineHost::new(runtime)
+        orbit_core::test_support::EngineHost::new(runtime.run())
             .run_deterministic(
                 "list_backlog_tasks",
                 &serde_json::json!({}),
@@ -316,7 +316,7 @@ fn a_red_base_failure_holds_the_task_until_the_command_passes() {
     .expect("write still-red base command");
     git(&repo_root, &["add", "Makefile"]);
     git(&repo_root, &["commit", "-q", "-m", "still red"]);
-    let refresh = task::refresh_baseline_holds(&runtime, None).expect("refresh holds");
+    let refresh = task::refresh_baseline_holds(runtime.run(), None).expect("refresh holds");
     assert_eq!(refresh.held, vec![task_id.clone()], "{refresh:?}");
     let still_held = backlog(&runtime);
     assert_eq!(
@@ -342,7 +342,7 @@ fn a_red_base_failure_holds_the_task_until_the_command_passes() {
         serde_json::json!([]),
         "the snapshot waits for the tick's verdict"
     );
-    let refresh = task::refresh_baseline_holds(&runtime, None).expect("refresh holds");
+    let refresh = task::refresh_baseline_holds(runtime.run(), None).expect("refresh holds");
     assert_eq!(refresh.lifted, vec![task_id.clone()], "{refresh:?}");
     let lifted = backlog(&runtime);
     assert_eq!(lifted["task_ids"], serde_json::json!([task_id]), "{lifted}");

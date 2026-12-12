@@ -91,7 +91,7 @@ pub(crate) struct HeldPilotWarnings {
 /// Certify the latest assessment while the caller holds the proposal's
 /// write lock and can commit the corresponding approval in that lock.
 pub(crate) fn resident_promotion_assessment(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Run,
     task: &Task,
 ) -> Result<String, OrbitError> {
     let refused = |reason: &str| {

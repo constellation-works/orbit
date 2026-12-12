@@ -20,12 +20,12 @@ use super::consensus_hold::ConsensusHold;
 use super::dispute::{DISPUTE_ANSWER, ELECT_ANSWER};
 use super::guard::refused;
 use super::{ConsensusLeader, ResidentMandateState};
-use crate::OrbitRuntime;
 use crate::app::task::{self, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
 pub(super) struct OwnerWorkspace {
-    pub(super) reader: OrbitRuntime,
+    pub(super) reader: Run,
     target: Option<FederatedWorkspaceTarget>,
 }
 
@@ -56,7 +56,7 @@ impl Agreement {
     }
 }
 
-pub(crate) struct ConsensusReader<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct ConsensusReader<'a>(pub(crate) &'a Run);
 
 impl ConsensusReader<'_> {
     pub(super) fn route(
@@ -71,7 +71,7 @@ impl ConsensusReader<'_> {
         let reader = requester.map(|requester| ConsensusReaderRoute {
             requester,
             requester_family: self.model_family(run_id),
-            shadow: rt.consensus_settings().shadow(),
+            shadow: rt.base().consensus_settings().shadow(),
         });
         self.route_for_reader(list, decided_by, reader, now)
     }
@@ -85,7 +85,7 @@ impl ConsensusReader<'_> {
     ) -> Result<ConsensusCallRoute, OrbitError> {
         let rt = self.0;
         let panel = if let (ConsensusList::QuorumApproval, Some(reader)) = (list, &reader) {
-            let seats = rt.current_resident_seats().seats;
+            let seats = rt.host().current_resident_seats().seats;
             if seats.len() < 3 || !seats.contains_key(&reader.requester) {
                 None
             } else {
@@ -93,7 +93,7 @@ impl ConsensusReader<'_> {
                     .into_keys()
                     .filter(|seat| seat != &reader.requester)
                     .collect();
-                let required = match rt.consensus_settings().quorum() {
+                let required = match rt.base().consensus_settings().quorum() {
                     ConsensusQuorum::Majority => voters.len() / 2 + 1,
                     ConsensusQuorum::All => voters.len(),
                 };
@@ -241,7 +241,7 @@ impl ConsensusReader<'_> {
         let (mandate_id, cycle) = cycle_binding(action_key)?;
         let id = required(input, "id")?;
         let (owner, task_id) = self.locate(id)?;
-        owner.ensure_coordination_task_write_permitted()?;
+        owner.stored().ensure_coordination_task_write_permitted()?;
         let note = input["note"]
             .as_str()
             .map(str::trim)
@@ -466,7 +466,7 @@ impl ConsensusReader<'_> {
             && !checked_ballot(&target.request_for_settlement(&task_id, id)?, input);
         if calling_election {
             #[cfg(feature = "test-support")]
-            super::leader::notify_election_open_arrival(&rt.global_root());
+            super::leader::notify_election_open_arrival(&rt.base().global_root());
             ConsensusLeader(rt).with_naming(lock_and_write)
         } else {
             lock_and_write()
@@ -515,7 +515,7 @@ impl ConsensusReader<'_> {
         task_id: &str,
         entries: Vec<TaskHistoryEntry>,
     ) -> Result<(), OrbitError> {
-        self.0.stores().task_records().update(
+        self.0.stored().stores().task_records().update(
             task_id,
             TaskRecordUpdateParams {
                 actor: CONSENSUS_PEER_ACTOR.to_string(),
@@ -536,7 +536,7 @@ impl ConsensusReader<'_> {
             reader: rt.clone(),
             target: None,
         }];
-        let Some(catalog) = rt.workspace_catalog() else {
+        let Some(catalog) = rt.stored().workspace_catalog() else {
             return Ok(workspaces);
         };
         let home_ids = super::guard::canonical_workspace_ids(rt.base())?;
@@ -547,7 +547,7 @@ impl ConsensusReader<'_> {
             match catalog.open_observational(&target) {
                 Ok(kernel) if !kernel.role().is_replica() => {
                     workspaces.push(OwnerWorkspace {
-                        reader: crate::runtime::from_kernel(kernel),
+                        reader: kernel.into_run(),
                         target: Some(target),
                     });
                 }
@@ -562,7 +562,7 @@ impl ConsensusReader<'_> {
         Ok(workspaces)
     }
 
-    pub(super) fn locate(&self, id: &str) -> Result<(OrbitRuntime, String), OrbitError> {
+    pub(super) fn locate(&self, id: &str) -> Result<(Run, String), OrbitError> {
         let RequestOwner {
             workspace: OwnerWorkspace { reader, target },
             task_id,
@@ -571,10 +571,11 @@ impl ConsensusReader<'_> {
         let owner = match target {
             Some(target) => self
                 .0
+                .stored()
                 .workspace_catalog()
                 .ok_or_else(|| OrbitError::Execution("missing workspace catalog".into()))?
                 .open(&target)
-                .map(crate::runtime::from_kernel)?,
+                .map(crate::runtime::RuntimeKernel::into_run)?,
             None => reader,
         };
         Ok((owner, task_id))

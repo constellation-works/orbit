@@ -128,7 +128,7 @@ fn launch_cycle_step(fx: &Fixture, run: &str, brief: &Value) {
         input,
         run,
         audit,
-        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
         Some(&resume),
     );
     assert!(
@@ -298,7 +298,7 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
                 );
             }
         }
-        resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+        resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     }
 }
 
@@ -322,7 +322,7 @@ fn delivery_broker(
     // Use the production broker and dispatch, with the isolated test process
     // as its peer anchor so the fixture can also run inside a host sandbox.
     orbit_core::test_support::start_test_run_broker(
-        &fx.runtime,
+        fx.runtime.run(),
         PluginBrokerRun {
             run_id: run.into(),
             job_run_id: Some(run.into()),

@@ -18,7 +18,7 @@ fn assess_with(fx: &Fixture, runtime: &OrbitRuntime, task: &str, overrides: Valu
         .unwrap()
         .run_id;
     let action = |name, input| {
-        orbit_core::test_support::EngineHost::new(runtime)
+        orbit_core::test_support::EngineHost::new(runtime.run())
             .run_deterministic(name, &json!({}), &input, ToolContext::default())
             .unwrap()
     };

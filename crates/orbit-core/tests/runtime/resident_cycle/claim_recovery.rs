@@ -62,7 +62,7 @@ fn a_cycle_with_recover_reads_the_claim_inspection_and_no_other_caller_does() {
         let error = claims(&fx, "ws_not_granted").expect_err("an uncovered workspace");
         assert!(error.contains("resident_scope_refused"), "{error}");
     });
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     // A finished cycle is no resident: the operator row holds it.
     fx.as_cycle_agent(&run, || {
         let error = claims(&fx, &workspace).expect_err("a finished cycle");
@@ -218,7 +218,7 @@ fn a_real_recovery_repeated_in_its_cycle_replays_its_receipt() {
     let abandoned = fx.task("Abandoned");
     // A claimed attempt belongs to a task the owner has in progress.
     task::update_task_as_human(
-        &fx.runtime,
+        fx.runtime.run(),
         &abandoned,
         TaskUpdateParams {
             plan: Some("Run the attempt until it is abandoned.".into()),

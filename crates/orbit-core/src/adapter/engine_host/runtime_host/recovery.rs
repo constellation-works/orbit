@@ -5,9 +5,9 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::checkpoints::StepCheckpoint;
-use crate::OrbitRuntime;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub(super) fn source_repair_admission(
@@ -47,7 +47,7 @@ pub(super) fn validate_step_recovery_mutation(
 }
 
 pub(super) fn checkpoint_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     checkpoint: &StepCheckpoint<'_>,
 ) -> Result<(), orbit_engine::DispatchError> {
     super::checkpoints::checkpoint_step(runtime.stored(), checkpoint)?;
@@ -59,7 +59,7 @@ pub(super) fn checkpoint_step(
 /// Checkpoint a completed step with its output and the compound and script
 /// output sets behind it, as the engine hands them over.
 pub(super) fn checkpoint_step_outputs(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     step_index: u32,
     step_id: &str,
@@ -84,7 +84,7 @@ pub(super) fn checkpoint_step_outputs(
 /// Checkpoint a step whose `when:` was false: a null output and the skipped
 /// marker, with no compound or script output sets.
 pub(super) fn checkpoint_skipped_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     step_index: u32,
     step_id: &str,
@@ -104,7 +104,7 @@ pub(super) fn checkpoint_skipped_step(
 }
 
 pub(super) fn acquire_deferred_footprint(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     activity_name: &str,
 ) -> Result<(), orbit_engine::DispatchError> {
@@ -131,7 +131,7 @@ pub(super) fn admit_final_recovery(
 }
 
 pub(super) fn completion_policy_digest(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     task_ids: &[String],
 ) -> Result<Option<String>, OrbitError> {
@@ -139,7 +139,7 @@ pub(super) fn completion_policy_digest(
 }
 
 pub(super) fn completion_observation_admission(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -148,7 +148,7 @@ pub(super) fn completion_observation_admission(
 }
 
 pub(super) fn authenticate_completion_tail(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -157,7 +157,7 @@ pub(super) fn authenticate_completion_tail(
 }
 
 pub(super) fn apply_final_recovery(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     application: &orbit_engine::FinalRecoveryApplication,
 ) -> Result<orbit_engine::FinalRecoveryApplied, OrbitError> {
@@ -179,7 +179,7 @@ pub(super) fn read_step_recovery_decision(
 }
 
 pub(super) fn owner_published_candidate(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     source_run_id: Option<&str>,
 ) -> Result<Option<orbit_types::workflow::SourceRepairBinding>, OrbitError> {
@@ -193,9 +193,6 @@ pub(super) fn owner_publication_binding(
     crate::app::run::owner_publication_binding(runtime, run_id)
 }
 
-pub(super) fn validate_source_repair(
-    runtime: &OrbitRuntime,
-    run_id: &str,
-) -> Result<(), OrbitError> {
+pub(super) fn validate_source_repair(runtime: &Run, run_id: &str) -> Result<(), OrbitError> {
     crate::app::run::validate_source_repair_admission(runtime, run_id)
 }

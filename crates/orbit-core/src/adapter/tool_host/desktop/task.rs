@@ -7,12 +7,12 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::adapter::tool_host::dispatch::MutationOutcome;
 use crate::app::task::audit_status_for_task_mutation_error;
+use crate::runtime::Run;
 
 pub(in crate::adapter::tool_host) fn read(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: Value,
 ) -> Result<Value, OrbitError> {
@@ -20,7 +20,7 @@ pub(in crate::adapter::tool_host) fn read(
 }
 
 pub(in crate::adapter::tool_host) fn snapshot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: Value,
 ) -> Result<Value, OrbitError> {
@@ -40,7 +40,7 @@ pub(in crate::adapter::tool_host) fn snapshot(
 /// task it targeted and, for a revision conflict or pre-mutation refusal that
 /// still answers successfully, the unapplied status to record.
 pub(in crate::adapter::tool_host) fn write(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     mut input: Value,
     agent: Option<String>,

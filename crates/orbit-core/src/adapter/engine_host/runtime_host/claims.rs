@@ -4,17 +4,17 @@ use orbit_common::OrbitError;
 use orbit_engine::TaskActivityUpdate;
 use orbit_types::task::{ContextWideningStep, Task, TaskStatus};
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub(super) fn admit_task_for_workflow(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     workflow: &str,
 ) -> Result<Task, OrbitError> {
-    if let Some(claimed) = runtime.role().claimed_task() {
+    if let Some(claimed) = runtime.base().role().claimed_task() {
         if task_id != claimed {
             return Err(OrbitError::PolicyDenied(format!(
                 "worker task binding mismatch: this leaf is bound to '{claimed}', {workflow} \
@@ -35,11 +35,11 @@ pub(super) fn admit_task_for_workflow(
 }
 
 pub(super) fn update_task_from_activity(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     update: TaskActivityUpdate,
 ) -> Result<Task, OrbitError> {
-    if let Some(owner) = runtime.run().claim_owner() {
+    if let Some(owner) = runtime.claim_owner() {
         if update.status == TaskStatus::Done {
             let task = task::get_task(runtime.stored(), task_id)?;
             crate::app::task::ensure_post_deploy_criteria_met(runtime.stored(), &task)?;
@@ -65,7 +65,7 @@ pub(super) fn update_task_from_activity(
 }
 
 pub(super) fn claim_execution_context(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
 ) -> Result<orbit_engine::ClaimExecutionContext, OrbitError> {
     let leaf = crate::app::run::current_claimed_leaf(runtime)?;
     let ship = &leaf.admission.request.ship;
@@ -93,7 +93,7 @@ pub(super) fn claim_execution_context(
 }
 
 pub(super) fn record_claim_handoff(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     handoff: &orbit_types::workflow::handoff::TaskHandoff,
 ) -> Result<(), OrbitError> {
     let leaf = crate::app::run::current_claimed_leaf(runtime)?;
@@ -109,7 +109,7 @@ pub(super) fn record_claim_handoff(
     }
     // Durable before any owner call: a disconnect here leaves exactly one
     // immutable settlement for the drain to retry idempotently.
-    runtime.stores().jobs().mutate_local_pull(
+    runtime.stored().stores().jobs().mutate_local_pull(
         &leaf.admission.destination,
         &leaf.admission.request.request_id,
         &orbit_store::contract::LocalPullMutation::Settle(Box::new(
@@ -189,7 +189,7 @@ pub(super) fn complete_job_run_step(
 }
 
 pub(super) fn finalize_job_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     state: orbit_types::workflow::JobRunState,
     finished_at: chrono::DateTime<chrono::Utc>,
@@ -206,7 +206,7 @@ pub(super) fn finalize_job_run(
 }
 
 pub(super) fn get_job_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::JobRun>, OrbitError> {
     match crate::app::run::show_job_run(runtime, run_id) {
@@ -235,7 +235,7 @@ pub(super) fn write_run_state(
 }
 
 pub(super) fn record_direct_landing(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &orbit_types::workflow::automation::DirectLandingRequest,
 ) -> Result<(), OrbitError> {
     crate::app::codebase::record_direct_landing_diff_stats(runtime, request);

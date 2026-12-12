@@ -16,8 +16,8 @@ use orbit_types::task::Task;
 use orbit_types::workflow::handoff::{AcceptedHandoff, HandoffDelivery};
 
 use super::validation::invalid;
-use crate::OrbitRuntime;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// A linked run another machine executed, with the owner's evidence for it.
@@ -157,7 +157,7 @@ pub(crate) fn desktop_foreign_execution(
 /// than found in a bounded recent-PR listing. A failed lookup names its
 /// cause.
 pub(crate) fn read_pull_request_status(
-    rt: &OrbitRuntime,
+    rt: &Run,
     selector: &str,
 ) -> Result<PullRequestStatus, OrbitError> {
     let response = rt
@@ -166,7 +166,7 @@ pub(crate) fn read_pull_request_status(
             "pr.status",
             serde_json::json!({
                 "pr": selector,
-                "workspace_path": rt.paths().repo_root.to_string_lossy(),
+                "workspace_path": rt.base().paths().repo_root.to_string_lossy(),
             }),
         )
         .map_err(|error| {
@@ -181,7 +181,7 @@ pub(crate) fn read_pull_request_status(
 /// answer must identify that delivery: its number, repository, source
 /// branch and landing branch.
 pub(crate) fn observe_handoff_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     number: u64,
     accepted: &AcceptedHandoff,
 ) -> Result<HandoffPullRequest, OrbitError> {

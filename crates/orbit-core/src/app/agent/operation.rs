@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use super::api::AgentDetailSurface;
 use super::{AgentQuery, AgentRole, CiFailureQuery, api, ci_failure};
-use crate::OrbitRuntime;
 use crate::app::tool_call::Caller;
+use crate::runtime::Run;
 
 /// The surface a detail read names in its commands, from the caller's session.
 fn agent_detail_surface(session: &ToolSessionContext) -> AgentDetailSurface {
@@ -26,7 +26,7 @@ fn agent_detail_surface(session: &ToolSessionContext) -> AgentDetailSurface {
 /// Run one agents verb. The tool entry checked `input` against the verb's
 /// spec.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     verb: AgentsVerb,
     input: &OperationInput,
     caller: &Caller,

@@ -4,12 +4,12 @@ use orbit_common::OrbitError;
 use orbit_store::contract::{ExecutorCapability, ExecutorCensus};
 use orbit_types::task::TaskStatus;
 
-use crate::OrbitRuntime;
 use crate::app::task::{TaskListFilter, metadata_task};
+use crate::runtime::Run;
 use crate::unit::distributed::DistributedAdmissionPort;
 
 /// Adapter binding the distributed admission port to the admission unit.
-pub(crate) struct DistributedPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct DistributedPort<'a>(pub(crate) &'a Run);
 
 impl DistributedAdmissionPort for DistributedPort<'_> {
     fn reconcile_pull_recovery_context(&self) -> Result<(), OrbitError> {
@@ -24,6 +24,7 @@ impl DistributedAdmissionPort for DistributedPort<'_> {
         };
         let mut tasks = self
             .0
+            .stored()
             .stores()
             .tasks()
             .task_candidates(&open, usize::MAX)?

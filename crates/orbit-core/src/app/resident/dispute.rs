@@ -16,8 +16,8 @@ use serde_json::json;
 use super::ConsensusLeader;
 use super::guard::refused;
 use super::reader::ConsensusReader;
-use crate::OrbitRuntime;
 use crate::app::task::{self, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 
 /// The answer a seat gives to dispute a peer settlement.
 pub(super) const DISPUTE_ANSWER: &str = "dispute";
@@ -117,7 +117,7 @@ impl ConsensusReader<'_> {
                 "an election must cite a disputed request",
             ));
         }
-        let seats = rt.current_resident_seats().seats;
+        let seats = rt.host().current_resident_seats().seats;
         if seats.len() < 3 || !seats.contains_key(seat) {
             return Err(refused(
                 "consensus_election_refused",
@@ -186,7 +186,7 @@ impl ConsensusReader<'_> {
             )
             .with_summary("Which seat should lead?".into(), None)
             .with_topic_and_filer(None, seat.to_string())
-            .with_category(&rt.workspace_id()?);
+            .with_category(&rt.base().workspace_id()?);
             request.consensus_decision = Some(Box::new(ConsensusDecision {
                 tags: vec![CONSENSUS_ELECTION_TAG.to_string()],
                 cycle: cycle.to_string(),
@@ -199,7 +199,7 @@ impl ConsensusReader<'_> {
                     reason: reason.to_string(),
                 }),
             }));
-            rt.stores().task_records().update(
+            rt.stored().stores().task_records().update(
                 mandate,
                 TaskRecordUpdateParams {
                     actor: seat.to_string(),
@@ -307,7 +307,7 @@ impl ConsensusReader<'_> {
 /// An open election and the workspace and task that own it.
 pub(super) struct OpenElection {
     pub(super) id: String,
-    pub(super) owner: OrbitRuntime,
+    pub(super) owner: Run,
     pub(super) task_id: String,
 }
 
@@ -323,7 +323,7 @@ impl OpenElection {
         if !open {
             return Ok(false);
         }
-        self.owner.stores().task_records().update(
+        self.owner.stored().stores().task_records().update(
             &self.task_id,
             TaskRecordUpdateParams {
                 actor: actor.to_string(),

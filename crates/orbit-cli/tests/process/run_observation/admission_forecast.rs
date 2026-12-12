@@ -55,7 +55,7 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
         fs::write(fixture.work.join(&path), "fixture").unwrap();
         ids.push(
             task::add_task(
-                &runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: title.into(),
                     description: "Forecast observation fixture".into(),

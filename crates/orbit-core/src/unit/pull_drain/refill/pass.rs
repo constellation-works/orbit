@@ -8,7 +8,7 @@ use super::cancel::cancelling_pass;
 use super::gate::PassLedger;
 use super::input::RefillInput;
 use super::request::RequestTrail;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::unit::pull_drain::drain::{PullDrain, PullTransportPort, RefusedDelivery};
 use crate::unit::pull_drain::settle::reconcile_orphaned_claimed_leaves;
 
@@ -16,7 +16,7 @@ use crate::unit::pull_drain::settle::reconcile_orphaned_claimed_leaves;
 /// drain's inputs, the owner it talks to and the one clock reading its
 /// breaker checks and records.
 pub(super) struct Pass<'a, 'd> {
-    pub(super) runtime: &'a OrbitRuntime,
+    pub(super) runtime: &'a Run,
     pub(super) action: &'a str,
     pub(super) input: &'a Value,
     pub(super) refill: &'a RefillInput,
@@ -105,11 +105,11 @@ pub(super) fn deterministic_failure(action: &str, message: String) -> DispatchEr
 }
 
 pub(crate) fn pull_refill(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
-    let snapshot = crate::runtime::admission_policy_snapshot(runtime);
+    let snapshot = runtime.admission_policy_snapshot();
     let runtime = &snapshot;
     let refill = RefillInput::parse(action, input)?;
     // One clock reading for the whole pass: the breaker it checks before each
@@ -131,7 +131,7 @@ pub(crate) fn pull_refill(
     let claimed_review =
         |run_id: &str| crate::unit::distributed::claimed_review_carry(runtime.stored(), run_id);
     let drain = PullDrain {
-        jobs: runtime.stores().jobs(),
+        jobs: runtime.stored().stores().jobs(),
         peer: peer.as_ref(),
         launcher: launcher.as_ref(),
         refused_delivery: RefusedDelivery::WhenDue,

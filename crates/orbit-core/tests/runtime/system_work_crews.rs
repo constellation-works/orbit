@@ -101,7 +101,7 @@ impl Fixture {
 
     /// The crew an activity input resolves to, by model.
     fn model_for(&self, input: Value) -> String {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .agent_crew_config_for_input(&input)
             .unwrap()
             .expect("a crew config")
@@ -124,7 +124,7 @@ impl Fixture {
         crew: Option<&str>,
     ) -> orbit_types::task::Task {
         orbit_core::app::auto_task::auto_task_add(
-            &self.runtime,
+            self.runtime.run(),
             AutoTaskAddParams {
                 name: name.into(),
                 description: "System work fixture".into(),
@@ -146,7 +146,7 @@ impl Fixture {
             },
         )
         .unwrap();
-        orbit_core::app::auto_task::auto_task_mint(&self.runtime, name).unwrap()
+        orbit_core::app::auto_task::auto_task_mint(self.runtime.run(), name).unwrap()
     }
 }
 
@@ -444,7 +444,7 @@ fn an_inspecting_draw_falls_through_to_the_next_tier_then_the_default_then_fails
         r#"default_crew = "medium_grok""#,
     ));
     let run = fx.run("task_pilot_pipeline");
-    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
+    let error = orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .agent_crew_config_for_input(&pilot_input(&run, MEDIUM))
         .expect_err("no crew can inspect");
     assert!(

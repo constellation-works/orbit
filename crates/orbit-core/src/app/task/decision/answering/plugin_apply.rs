@@ -11,11 +11,11 @@ use orbit_types::task::{
 use serde_json::{Value, json};
 
 use super::PluginApplyCall;
-use crate::OrbitRuntime;
 use crate::app::task::ApplyToolAllowlist;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::{TaskPluginApplyPort, TaskRecords};
+use crate::runtime::Run;
 
 /// Longest one-line apply outcome summary a `decision_applied` entry keeps.
 const APPLY_SUMMARY_MAX_CHARS: usize = 300;
@@ -26,7 +26,7 @@ const APPLY_SUMMARY_MAX_CHARS: usize = 300;
 /// recorded (§12.5). Any of those failing refuses `plugin_unavailable`
 /// and writes nothing, so the request stays open.
 pub(super) fn admit_plugin_apply(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: &DecisionRequest,
     answer_id: &str,
     note: Option<&str>,
@@ -52,6 +52,7 @@ pub(super) fn admit_plugin_apply(
         ));
     };
     let installed = rt
+        .stored()
         .stores()
         .host_store()
         .read()?
@@ -64,13 +65,14 @@ pub(super) fn admit_plugin_apply(
             "its plugin's installed manifest changed since the request was raised",
         ));
     }
-    if !rt.plugin_load().is_active(&apply.plugin)
+    if !rt.host().plugin_load().is_active(&apply.plugin)
         || !crate::app::port::TaskPluginApply(rt).plugin_enabled_in_workspace(&apply.plugin)?
-        || !rt.tool_registry().is_active(&apply.tool)
+        || !rt.host().tool_registry().is_active(&apply.tool)
     {
         return Err(unavailable("its plugin is not enabled in this workspace"));
     }
-    let allowlist = ApplyToolAllowlist::new(&rt.global_root(), rt.stores().host_store());
+    let allowlist =
+        ApplyToolAllowlist::new(&rt.base().global_root(), rt.stored().stores().host_store());
     allowlist
         .verify_installed(&installed, &apply.tool)
         .and_then(|()| allowlist.require_allowed(&apply.tool, &apply.manifest_digest))
@@ -126,7 +128,7 @@ pub(super) fn admit_plugin_apply(
 /// append its `decision_applied` outcome; a timed-out call records
 /// `unknown`. Returns whether an outcome was recorded. The answer stands
 /// either way, and nothing retries it.
-pub(super) fn run_plugin_decision_apply(rt: &OrbitRuntime, call: PluginApplyCall) -> bool {
+pub(super) fn run_plugin_decision_apply(rt: &Run, call: PluginApplyCall) -> bool {
     let PluginApplyCall {
         task_id,
         request_id,
@@ -176,17 +178,21 @@ pub(super) fn run_plugin_decision_apply(rt: &OrbitRuntime, call: PluginApplyCall
     let entry = TaskHistoryEntry::new(finished_at, SYSTEM_ACTOR_LABEL, DECISION_APPLIED_EVENT)
         .with_note(serde_json::to_string(&applied).ok())
         .with_operation_id(Some(request_id.clone()));
-    let written = rt.stores().tasks().with_task_write_lock(&task_id, &mut || {
-        rt.stores().task_records().update(
-            &task_id,
-            TaskRecordUpdateParams {
-                actor: SYSTEM_ACTOR_LABEL.to_string(),
-                append_history: vec![entry.clone()],
-                ..Default::default()
-            },
-        )?;
-        Ok(())
-    });
+    let written = rt
+        .stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(&task_id, &mut || {
+            rt.stored().stores().task_records().update(
+                &task_id,
+                TaskRecordUpdateParams {
+                    actor: SYSTEM_ACTOR_LABEL.to_string(),
+                    append_history: vec![entry.clone()],
+                    ..Default::default()
+                },
+            )?;
+            Ok(())
+        });
     if let Err(error) = written {
         tracing::warn!(
             request = %request_id,

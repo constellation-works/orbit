@@ -35,8 +35,12 @@ in a kernel method) is read from the source:
   reaches the highest layer any function of that struct reaches through the
   held runtime, so calls through a port binding are followed;
 - a trait method and its implementations share one layer, the highest of them;
-- anything else (a wrapper field, a clone, a closure argument, a generic
-  callee) counts as Whole, so an unknown never reports a layer too low.
+- a method this script cannot name on a layer value (a derived `clone`, a
+  trait method implemented for the layer) reaches that layer: a layer holds
+  nothing above itself;
+- anything else on the wrapper or the kernel (a wrapper field, a clone, a
+  closure argument, a generic callee) counts as Whole, so an unknown never
+  reports a layer too low.
 
 A function that reaches nothing reports Base, the lowest layer there is.
 
@@ -599,10 +603,12 @@ class Graph:
                 yield accessor, f".{name}()", None
                 return
             if level < WHOLE:
+                # A layer holds nothing above itself, so a method this script cannot
+                # name (a derived `clone`, a trait method) still reaches that layer.
                 if name in self.layer_methods[kind]:
                     yield level, f".{name}()", None
                 else:
-                    yield WHOLE, f".{name}() is not a method of {kind}", None
+                    yield level, f".{name}() on {kind}", None
                 return
             if name in ("clone", "to_owned"):
                 yield WHOLE, f".{name}() takes the whole runtime", None

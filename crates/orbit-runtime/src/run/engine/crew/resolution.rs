@@ -8,7 +8,7 @@ use crate::host::Host;
 
 impl RuntimeKernel {
     pub fn validate_crew_name(&self, crew: Option<&str>) -> Result<(), OrbitError> {
-        self.canonical_crew_name(crew).map(|_| ())
+        self.host().validate_crew_name(crew)
     }
 
     pub fn human_crew(&self, crew: Option<&str>) -> Option<HumanCrew> {
@@ -26,12 +26,8 @@ impl RuntimeKernel {
         self.host().canonical_task_crew_name(crew)
     }
 
-    /// The crew a backlog task would actually dispatch as, or the reason it
-    /// cannot be determined on this host. Used by auto-drain admission so an
-    /// excluded task is reported against its *effective* crew rather than the
-    /// raw string on the task.
     pub fn effective_task_crew(&self, task: &Task) -> Result<Crew, OrbitError> {
-        self.resolve_crew_for_task(None, task.crew.as_deref())
+        self.host().effective_task_crew(task)
     }
 
     pub fn canonical_crew_name(&self, crew: Option<&str>) -> Result<Option<String>, OrbitError> {
@@ -68,14 +64,8 @@ impl RuntimeKernel {
         crew_override: Option<&str>,
         task_crew: Option<&str>,
     ) -> Result<Crew, OrbitError> {
-        let crew = self.resolve_crew_for_task(crew_override, task_crew)?;
-        tracing::info!(
-            task_id,
-            resolved_crew = %crew.name,
-            crew_model = %crew.assignment.model,
-            "crew resolved for task start",
-        );
-        Ok(crew)
+        self.host()
+            .resolve_and_log_crew_for_task_start(task_id, crew_override, task_crew)
     }
 }
 
@@ -200,6 +190,34 @@ impl Host {
             }
             other => other,
         }
+    }
+
+    pub fn validate_crew_name(&self, crew: Option<&str>) -> Result<(), OrbitError> {
+        self.canonical_crew_name(crew).map(|_| ())
+    }
+
+    pub fn resolve_and_log_crew_for_task_start(
+        &self,
+        task_id: &str,
+        crew_override: Option<&str>,
+        task_crew: Option<&str>,
+    ) -> Result<Crew, OrbitError> {
+        let crew = self.resolve_crew_for_task(crew_override, task_crew)?;
+        tracing::info!(
+            task_id,
+            resolved_crew = %crew.name,
+            crew_model = %crew.assignment.model,
+            "crew resolved for task start",
+        );
+        Ok(crew)
+    }
+
+    /// The crew a backlog task would actually dispatch as, or the reason it
+    /// cannot be determined on this host. Used by auto-drain admission so an
+    /// excluded task is reported against its *effective* crew rather than the
+    /// raw string on the task.
+    pub fn effective_task_crew(&self, task: &Task) -> Result<Crew, OrbitError> {
+        self.resolve_crew_for_task(None, task.crew.as_deref())
     }
 
     fn select_configured_crew(

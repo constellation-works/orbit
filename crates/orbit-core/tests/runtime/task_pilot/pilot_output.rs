@@ -16,7 +16,7 @@ use super::Workspace;
 impl Workspace {
     fn pilot_task(&self, title: &str) -> Task {
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: format!("Prepare {title}."),
@@ -239,7 +239,7 @@ fn a_ui_finding_adds_the_ui_tag_and_never_removes_one() {
     ];
     for (label, tags, finding, expected) in cases {
         let task = task::add_task(
-            &workspace.runtime,
+            workspace.runtime.run(),
             TaskAddParams {
                 title: label.into(),
                 description: format!("Prepare {label}."),
@@ -287,7 +287,7 @@ fn a_run_prepared_before_the_proof_existed_applies_its_result_without_one() {
     let workspace = Workspace::new();
     // Applied directly: the fixture's `action` fills in a proof.
     let apply = |prepared: &Value, task: &Task| {
-        orbit_core::test_support::EngineHost::new(&workspace.runtime)
+        orbit_core::test_support::EngineHost::new(workspace.runtime.run())
             .run_deterministic(
                 "apply_task_pilot_results",
                 &json!({}),

@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use super::ResidentEffectiveAuthority;
 use super::attention_port::ResidentAttentionPort;
 use super::wake::ResidentWakeObservation;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -38,7 +38,7 @@ struct QualifyingAttention {
 }
 
 /// Evaluates and summarizes `resident.wake.would` events for a mandate runtime.
-pub(crate) struct ResidentWouldWake<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct ResidentWouldWake<'a>(pub(crate) &'a Run);
 
 impl ResidentWouldWake<'_> {
     /// Evaluate qualifying attention items for an active mandate's covered
@@ -51,7 +51,7 @@ impl ResidentWouldWake<'_> {
         effective: &ResidentEffectiveAuthority,
         now: DateTime<Utc>,
     ) {
-        if self.0.is_write_free() {
+        if self.0.stored().is_write_free() {
             return;
         }
         if let Err(error) = self.try_record_if_changed(task_id, effective, now) {
@@ -62,14 +62,14 @@ impl ResidentWouldWake<'_> {
     /// Count and most recent `resident.wake.would` events for `task_id`, for
     /// `orbit resident show --json`.
     pub(crate) fn summary(&self, task_id: &str) -> Result<Value, OrbitError> {
-        let workspace_id = self.0.workspace_id().ok();
+        let workspace_id = self.0.base().workspace_id().ok();
         let base_filter = AuditEventFilter {
             tool_name: Some(RESIDENT_WOULD_WAKE_AUDIT.to_string()),
             target_id: Some(task_id.to_string()),
             workspace_id,
             ..Default::default()
         };
-        let snapshot = self.0.stores().host_store().read()?;
+        let snapshot = self.0.stored().stores().host_store().read()?;
         let audit = snapshot.audit_event();
         let count = audit.count_filtered(&base_filter)?;
         let rows = audit.list(&AuditEventFilter {
@@ -155,9 +155,10 @@ impl ResidentWouldWake<'_> {
         let mut unresolved = false;
         let home = self
             .0
+            .base()
             .workspace_runtime_binding()
             .map(|binding| binding.logical_workspace_id.clone())
-            .or_else(|| self.0.workspace_id().ok());
+            .or_else(|| self.0.base().workspace_id().ok());
         if let Some(home) = home {
             selectors.push(home);
         }
@@ -200,7 +201,7 @@ impl ResidentWouldWake<'_> {
             "kind": kind_names,
             "candidate_read": true,
         });
-        if self.0.workspace_catalog().is_some() && !selectors.is_empty() {
+        if self.0.stored().workspace_catalog().is_some() && !selectors.is_empty() {
             input["workspace"] = json!(selectors);
         }
         let envelope =
@@ -237,7 +238,7 @@ impl ResidentWouldWake<'_> {
         let current_fingerprints: BTreeSet<String> =
             kept.iter().map(|item| item.fingerprint.clone()).collect();
 
-        let workspace_id = self.0.workspace_id().ok();
+        let workspace_id = self.0.base().workspace_id().ok();
         let last_fingerprints =
             self.last_recorded_fingerprints(task_id, workspace_id.as_deref())?;
         if current_fingerprints == last_fingerprints {
@@ -294,7 +295,7 @@ impl ResidentWouldWake<'_> {
         task_id: &str,
         workspace_id: Option<&str>,
     ) -> Result<BTreeSet<String>, OrbitError> {
-        let snapshot = self.0.stores().host_store().read()?;
+        let snapshot = self.0.stored().stores().host_store().read()?;
         let rows = snapshot.audit_event().list(&AuditEventFilter {
             tool_name: Some(RESIDENT_WOULD_WAKE_AUDIT.to_string()),
             target_id: Some(task_id.to_string()),

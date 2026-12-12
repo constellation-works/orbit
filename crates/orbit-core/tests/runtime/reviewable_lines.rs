@@ -66,7 +66,7 @@ fn two_task_landing_counts_only_that_tasks_reviewable_lines() {
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = |title: &str| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 complexity: TaskComplexity::Low,
@@ -103,7 +103,7 @@ fn two_task_landing_counts_only_that_tasks_reviewable_lines() {
     let after = head(&repo);
 
     RunLifecycle::record_direct_landing(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         &DirectLandingRequest {
             run_id: "run-reviewable".into(),
             branch: "main".into(),
@@ -161,7 +161,7 @@ fn single_commit_landing_reviewable(message: fn(&str, &str) -> String) -> Option
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = |title: &str| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 complexity: TaskComplexity::Low,
@@ -184,7 +184,7 @@ fn single_commit_landing_reviewable(message: fn(&str, &str) -> String) -> Option
     git(&repo, &["commit", "-m", &message(&owner, &other)]);
     let landed = head(&repo);
 
-    orbit_core::test_support::EngineHost::new(&runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .apply_task_automation_update(
             &owner,
             TaskAutomationUpdate {
@@ -193,7 +193,7 @@ fn single_commit_landing_reviewable(message: fn(&str, &str) -> String) -> Option
             },
         )
         .unwrap();
-    orbit_core::test_support::EngineHost::new(&runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .apply_task_automation_update(&owner, TaskAutomationUpdate {
             status: Some(TaskStatus::Done),
             expected_status: Some(TaskStatus::Review),

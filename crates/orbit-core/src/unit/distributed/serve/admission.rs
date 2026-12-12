@@ -12,7 +12,6 @@ use orbit_types::workflow::JobRunState;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::run::PublishedResume;
 use crate::app::task;
 use crate::app::task::ci_sweep_resolution::{CiSweepResolution, repair_candidate};
@@ -20,6 +19,7 @@ use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::standing_baseline_hold_from_history;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
@@ -37,7 +37,7 @@ struct AdmissionPrepass {
 }
 
 struct AdmissionContext<'a> {
-    rt: &'a OrbitRuntime,
+    rt: &'a Run,
     identity: &'a AdmissionIdentity,
     request: &'a AdmissionRequest,
 }
@@ -209,8 +209,8 @@ impl AdmissionContext<'_> {
             && !admission_holds.contains_key(&task.id)
             && let Some(hold) = crate::app::task::pilot::explicit_owner_host_claim_hold(
                 &crate::app::task::pilot::OwnerHostClaimContext {
-                    owner_machine_id: rt.automation_machine_identity(),
-                    workspace_owner_machine_id: rt.workspace_owner_machine_id(),
+                    owner_machine_id: rt.stored().automation_machine_identity(),
+                    workspace_owner_machine_id: rt.base().workspace_owner_machine_id(),
                     audit: &|receipt| {
                         crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt)
                     },
@@ -283,7 +283,7 @@ impl AdmissionContext<'_> {
         // [ORB-32026] A task an Orbit upgrade refused waits while
         // that upgrade is still pending on this owner.
         if let Some(hold) =
-            crate::app::task::upgrade_readmission_deferral(&rt.paths().global_dir, history)
+            crate::app::task::upgrade_readmission_deferral(&rt.base().paths().global_dir, history)
         {
             return Ok(Some(hold));
         }
@@ -332,8 +332,8 @@ impl AdmissionContext<'_> {
         }
         crate::app::task::pilot::explicit_owner_host_claim_hold(
             &crate::app::task::pilot::OwnerHostClaimContext {
-                owner_machine_id: rt.automation_machine_identity(),
-                workspace_owner_machine_id: rt.workspace_owner_machine_id(),
+                owner_machine_id: rt.stored().automation_machine_identity(),
+                workspace_owner_machine_id: rt.base().workspace_owner_machine_id(),
                 audit: &|receipt| {
                     crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt)
                 },
@@ -360,7 +360,7 @@ pub fn compact_admission_receipts(
 /// tool above and the owner-local drain adapter, so both reach the same
 /// transaction with the same owner version and repository roots.
 pub(crate) fn admit_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     claims: &TaskCoordination,
     identity: &AdmissionIdentity,
     request: &AdmissionRequest,
@@ -425,8 +425,8 @@ pub(crate) fn admit_pull_request(
                 rt.base(),
                 &request.ship,
             )),
-            executor_host_os: rt.executor_host_os_limits()?,
-            tag_label_requirements: rt.tag_label_requirements().clone(),
+            executor_host_os: rt.host().executor_host_os_limits()?,
+            tag_label_requirements: rt.base().tag_label_requirements().clone(),
             repairs_only,
             crew_pools: crew_pool::dispatch_crew_pools(rt.host()),
             honor_owner_local_perf_lane: requester_honors_owner_local_perf_lane(
@@ -436,7 +436,7 @@ pub(crate) fn admit_pull_request(
             owner_local_carriers,
         },
         owner_version: owner_binary_version(),
-        repo_root: &rt.paths().repo_root,
+        repo_root: &rt.base().paths().repo_root,
         orbit_dir: &crate::runtime::data_root(rt.base()),
         admission_holds: &admission_holds,
         held: &baseline_held_tasks(rt.stored(), &backlog, &history_by_task),

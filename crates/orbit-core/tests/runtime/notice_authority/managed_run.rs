@@ -38,7 +38,7 @@ fn call_with_env(
     session_context: ToolSessionContext,
 ) -> Result<Value, String> {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-        &orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone()),
+        (orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone())).run(),
         env,
         ToolCommandCall {
             name: tool,
@@ -69,7 +69,7 @@ fn managed_pipeline_env(run_id: &str, task_id: Option<&str>) -> Env {
 }
 
 fn insert_run(runtime: &OrbitRuntime, job_id: &str, input: Option<Value>) -> String {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .insert_job_run(job_id, 1, Utc::now(), input, None)
         .unwrap()
         .run_id
@@ -77,7 +77,7 @@ fn insert_run(runtime: &OrbitRuntime, job_id: &str, input: Option<Value>) -> Str
 
 fn add_resident_task(runtime: &OrbitRuntime, title: &str, watched: &str) -> String {
     let id = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.into(),
             tags: vec!["resident".into()],
@@ -97,7 +97,7 @@ fn add_resident_task(runtime: &OrbitRuntime, title: &str, watched: &str) -> Stri
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
     task::update_task_as_human(
-        runtime,
+        runtime.run(),
         &id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -174,7 +174,7 @@ fn dispatched_agent_implement_env(
     )
     .unwrap();
     orbit_engine::activity_job::cli_runner::run_cli_backend(
-        &orbit_core::test_support::EngineHost::new(&launching),
+        &orbit_core::test_support::EngineHost::new(launching.run()),
         &spec,
         "agent_implement",
         run_id,
@@ -245,7 +245,7 @@ pub(super) fn managed_run_notice_authority_preserves_fail_closed_rejections() {
         "resident_cycle_pipeline",
         Some(json!({"task_ids": [mandate_a]})),
     );
-    let cycle = resident::begin_resident_cycle(&home, &resident_run, Utc::now()).unwrap();
+    let cycle = resident::begin_resident_cycle(home.run(), &resident_run, Utc::now()).unwrap();
     assert_eq!(cycle["cycle_count"], 1, "{cycle}");
 
     let post_for = |linked: &str| {
@@ -536,7 +536,7 @@ fn call_with_activity(
     input: Value,
     activity: Option<ActivityBinding>,
 ) -> Result<Value, String> {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .run_tool_with_context(
             tool,
             input,
@@ -724,7 +724,7 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
         Some(json!({"task_ids": [sibling, selected]})),
     );
     let broker = start_test_run_broker(
-        &runtime,
+        runtime.run(),
         broker_run(
             &run,
             &selected,
@@ -787,7 +787,7 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
     drop(broker);
 
     let mandate = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "[orchestration]: broker - sol".into(),
             tags: vec!["resident".into()],
@@ -808,7 +808,7 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
     task::update_task_as_human(
-        &runtime,
+        runtime.run(),
         &mandate,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -821,7 +821,7 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
     )
     .unwrap();
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        &runtime,
+        runtime.run(),
         "orbit.resident.grant",
         json!({"task_id": mandate, "add": ["dispatch"], "workspaces": [workspace]}),
         None,
@@ -838,9 +838,9 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
         "resident_cycle_pipeline",
         Some(json!({"task_ids": [mandate]})),
     );
-    resident::begin_resident_cycle(&runtime, &cycle, Utc::now()).unwrap();
+    resident::begin_resident_cycle(runtime.run(), &cycle, Utc::now()).unwrap();
     let resident_broker = start_test_run_broker(
-        &runtime,
+        runtime.run(),
         broker_run(
             &cycle,
             &mandate,
@@ -885,7 +885,7 @@ pub(super) fn resident_cycle_closes_its_mandates_notices_only() {
     let mandate = add_resident_task(&runtime, "Resident mandate", &watched);
     let workspace = runtime.workspace_id().unwrap();
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        &runtime,
+        runtime.run(),
         "orbit.resident.grant",
         json!({"task_id": mandate, "add": ["dispatch"], "workspaces": [workspace]}),
         None,
@@ -902,9 +902,9 @@ pub(super) fn resident_cycle_closes_its_mandates_notices_only() {
         "resident_cycle_pipeline",
         Some(json!({"task_ids": [mandate]})),
     );
-    resident::begin_resident_cycle(&runtime, &cycle, Utc::now()).unwrap();
+    resident::begin_resident_cycle(runtime.run(), &cycle, Utc::now()).unwrap();
     let broker = start_test_run_broker(
-        &runtime,
+        runtime.run(),
         broker_run(
             &cycle,
             &mandate,

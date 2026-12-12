@@ -22,7 +22,7 @@ fn labelled_claims_go_only_to_a_follower_that_carries_every_label() {
     });
     let (labelled, plain) = (pair.tasks[0].clone(), pair.tasks[1].clone());
     orbit_core::adapter::tool_execution::run_tool(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         "orbit.task.update",
         json!({"id": labelled, "requires_labels": ["gpu"], "model": "codex"}),
     )
@@ -88,7 +88,7 @@ fn a_follower_carrying_one_of_two_required_labels_is_not_handed_the_task() {
     });
     let (labelled, plain) = (pair.tasks[0].clone(), pair.tasks[1].clone());
     orbit_core::adapter::tool_execution::run_tool(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         "orbit.task.update",
         json!({"id": labelled, "requires_labels": ["gpu", "xcode"], "model": "codex"}),
     )
@@ -163,7 +163,7 @@ fn granted_tasks_stay_on_the_owner_before_any_claim_or_leaf() {
     ];
     for (task, granted) in pair.tasks.iter().zip(&grants) {
         task::update_task_as_human(
-            owner,
+            owner.run(),
             task,
             TaskUpdateParams {
                 granted_tools: Some(granted.clone()),
@@ -173,7 +173,7 @@ fn granted_tasks_stay_on_the_owner_before_any_claim_or_leaf() {
         )
         .unwrap();
     }
-    let local = orbit_core::test_support::EngineHost::new(owner)
+    let local = orbit_core::test_support::EngineHost::new(owner.run())
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -214,7 +214,7 @@ fn granted_tasks_stay_on_the_owner_before_any_claim_or_leaf() {
         );
     }
     task::update_task_as_human(
-        owner,
+        owner.run(),
         &pair.tasks[0],
         TaskUpdateParams {
             granted_tools: Some(Vec::new()),
@@ -245,7 +245,7 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
         json!({"requires_labels": ["gpu"]}),
     );
     task::update_task_as_human(
-        owner,
+        owner.run(),
         &task,
         TaskUpdateParams {
             granted_tools: Some(vec!["orbit.auto_task:update".to_string()]),
@@ -256,7 +256,7 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
     .unwrap();
 
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        owner,
+        owner.run(),
         "orbit.task.show",
         json!({"id": task}),
     )
@@ -272,7 +272,7 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
     ] {
         assert!(wait.contains(detail), "{wait}");
     }
-    let local = orbit_core::test_support::EngineHost::new(owner)
+    let local = orbit_core::test_support::EngineHost::new(owner.run())
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -290,7 +290,7 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
     assert_eq!(exclusion["reason"], "host_labels_missing");
     assert_eq!(exclusion["detail"], wait);
     let ready =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner.run(), &[], None, 50, &[])
             .unwrap();
     let row = ready["tasks"]
         .as_array()
@@ -328,7 +328,7 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
         )
         .is_none()
     );
-    let eligible = orbit_core::test_support::EngineHost::new(&matching_owner)
+    let eligible = orbit_core::test_support::EngineHost::new(matching_owner.run())
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -362,7 +362,7 @@ fn a_grant_added_during_admission_is_rechecked_before_claim() {
     let idle = orbit_core::test_support::with_pull_admission_checkpoint(
         move || {
             task::update_task_as_human(
-                &owner,
+                owner.run(),
                 &task,
                 TaskUpdateParams {
                     granted_tools: Some(vec!["proc.spawn".to_string()]),
@@ -407,7 +407,7 @@ fn configured_fixture_labels_gate_ui_claims_and_local_admission() {
     );
     let ui = pair.tasks[0].clone();
     orbit_core::adapter::tool_execution::run_tool(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         "orbit.task.update",
         json!({"id": ui, "tags": ["UI"], "requires_labels": ["image-export"], "model": "codex"}),
     )
@@ -446,7 +446,7 @@ fn configured_fixture_labels_gate_ui_claims_and_local_admission() {
         orbit_core::runtime::with_browser_kit_home(pair.wire.owner.clone(), kit_home.path()),
         vec!["image-export".into()],
     );
-    let discovered = orbit_core::test_support::EngineHost::new(&plain_owner)
+    let discovered = orbit_core::test_support::EngineHost::new(plain_owner.run())
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -460,7 +460,7 @@ fn configured_fixture_labels_gate_ui_claims_and_local_admission() {
     );
     assert_eq!(discovered["excluded"][0]["reason"], "host_labels_missing");
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        &plain_owner,
+        plain_owner.run(),
         "orbit.task.show",
         json!({"id": ui}),
     )
@@ -519,7 +519,7 @@ fn tag_derived_labels_judge_follower_readiness_evidence() {
     );
     for ui in pair.tasks.clone() {
         orbit_core::adapter::tool_execution::run_tool(
-            &pair.wire.owner,
+            pair.wire.owner.run(),
             "orbit.task.update",
             json!({
                 "id": ui,
@@ -546,7 +546,7 @@ fn tag_derived_labels_judge_follower_readiness_evidence() {
     );
     let readiness_row = |task: &str| -> Value {
         let ready = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            &linux_owner,
+            linux_owner.run(),
             &[],
             None,
             50,

@@ -4,6 +4,7 @@ use crate::app::run::{JobAdmissionPort, JobDrainPort, ReviewAdmissionHook};
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
 
@@ -194,7 +195,7 @@ pub fn resolve_ship_mode(
 /// before the run is submitted, and marks the run input so its listing
 /// step skips those gates and its gate does not wait on context locks.
 pub fn submit_ship_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: ShipRunRequest<'_>,
 ) -> Result<PipelineInvokeResult, OrbitError> {
     let ShipRunRequest {
@@ -214,7 +215,8 @@ pub fn submit_ship_run(
     // The override names its own work; a discovery ship is drain policy.
     let operator_override = operator_override && !task_ids.is_empty();
     validate_strict_worker_containment(rt.base(), strict_containment)?;
-    rt.require_workspace_claim("orbit.workflow.ship", claim_token)?;
+    rt.stored()
+        .require_workspace_claim("orbit.workflow.ship", claim_token)?;
     // [ORB-25745] A duplicate of a task a live run already carries is refused
     // as that run, before the claim ledger's entry refusal below can name the
     // task's execution claim instead: a run past admission holds that claim too.
@@ -230,9 +232,9 @@ pub fn submit_ship_run(
     crate::app::port::JobDrain(rt)
         .admit_explicit_drain_entry(crate::app::run::DrainEntryPoint::ExplicitShip, task_ids)?;
     let workflow_job_id = orbit_types::workflow::TASK_AUTO_PIPELINE_JOB;
-    let base = base_branch.unwrap_or_else(|| rt.workspace_base_branch());
+    let base = base_branch.unwrap_or_else(|| rt.base().workspace_base_branch());
     let allowed_crews = canonical_allowed_crews(rt.host(), allowed_crews)?;
-    let allowlist = rt.crew_allowlist(&allowed_crews)?;
+    let allowlist = rt.host().crew_allowlist(&allowed_crews)?;
     let mut input =
         crate::app::run::build_ship_input(mode, base, task_ids, completion, &allowed_crews)?;
     if strict_containment {
@@ -279,7 +281,7 @@ pub fn submit_ship_run(
         // never started here; it would only fail on a platform it cannot
         // run on. Check its tags and assigned crew, and the actual
         // default fallback when its automatic route has no usable pool.
-        let limits = rt.executor_host_os_limits()?;
+        let limits = rt.host().executor_host_os_limits()?;
         let pools = crew_pool::auto_crew_pools_for_input(rt.host(), &input)?;
         let wait = crew_pool::task_host_os_wait(rt, &task, &pools, &limits);
         if let Some(wait) = wait {
@@ -301,7 +303,8 @@ pub fn submit_ship_run(
         }
         // Nor a `ui` task on a host whose browser kit is not verified: its
         // worker could not render the change it must screenshot.
-        if orbit_types::task::requires_browser_kit(&task.tags) && !rt.browser_kit_verified() {
+        if orbit_types::task::requires_browser_kit(&task.tags) && !rt.host().browser_kit_verified()
+        {
             return Err(OrbitError::PolicyDenied(format!(
                 "explicit ship task '{task_id}' {}; this host has no verified kit (a pull-drain \
                  follower with one claims it from the backlog)",
@@ -349,7 +352,7 @@ pub fn submit_ship_run(
     }
     // The worker starts as soon as the run is submitted, so the override
     // is on record before then.
-    let overrider = actor.unwrap_or(&rt.actor().label).to_string();
+    let overrider = actor.unwrap_or(&rt.base().actor().label).to_string();
     for (task_id, not_before, gates) in &overridden {
         if let Some(not_before) = not_before {
             task::record_schedule_override(rt.stored(), task_id, *not_before, &overrider)?;
@@ -409,12 +412,13 @@ pub fn submit_ship_run(
 /// inherits the captured layer. It is refused before submission when the
 /// workspace delivers locally, and as on ship otherwise.
 pub fn submit_workspace_auto_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: AutoDrainRequest<'_>,
 ) -> Result<PipelineInvokeResult, OrbitError> {
     crate::app::run::validate_drain_window(request.for_seconds)?;
     validate_strict_worker_containment(rt.base(), request.strict_containment)?;
-    rt.require_workspace_claim("orbit.workflow.auto", request.claim_token)?;
+    rt.stored()
+        .require_workspace_claim("orbit.workflow.auto", request.claim_token)?;
     // [ORB-12500] An explicit owner drain is owner coordination work; a
     // replica executes through pull instead of running one locally.
     crate::app::port::JobDrain(rt)
@@ -436,7 +440,7 @@ pub fn submit_workspace_auto_run(
     crate::app::port::JobReview(rt.stored()).admit_review_request(
         &mut input,
         request.review,
-        rt.automatic_delivery_ship_mode() == crate::app::run::ShipMode::Local,
+        rt.base().automatic_delivery_ship_mode() == crate::app::run::ShipMode::Local,
     )?;
     let trigger = request.trigger.kind;
     let submitted = super::pipeline_run::submit_pipeline_run_with_trigger(
@@ -502,7 +506,7 @@ pub(crate) fn canonical_allowed_crews(
 /// workspace drain and preparation jobs may list task IDs without holding
 /// it; their dispatched children do.
 pub(crate) fn in_flight_ship_run_for_tasks(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_ids: &[String],
 ) -> Result<Option<OrbitError>, OrbitError> {
     if task_ids.is_empty() {

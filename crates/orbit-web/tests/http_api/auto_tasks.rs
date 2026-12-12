@@ -31,7 +31,7 @@ pub(super) fn seed_auto_task_with_schedule(
     schedule: AutoTaskSchedule,
 ) {
     orbit_core::app::auto_task::auto_task_add(
-        &fixture.runtime,
+        fixture.runtime.run(),
         AutoTaskAddParams {
             name: name.into(),
             description: "HTTP instance projection fixture".into(),
@@ -57,7 +57,7 @@ pub(super) fn seed_auto_task_with_schedule(
 
 fn instance(fixture: &Fixture, tags: Vec<String>, status: TaskStatus) -> Task {
     let task = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: "Instance fixture".into(),
             description: "Task body not needed by the instance projection".repeat(50),
@@ -72,7 +72,7 @@ fn instance(fixture: &Fixture, tags: Vec<String>, status: TaskStatus) -> Task {
     )
     .unwrap();
     if status == TaskStatus::Archived {
-        task::archive_task_as_operator(&fixture.runtime, &task.id, false).unwrap();
+        task::archive_task_as_operator(fixture.runtime.run(), &task.id, false).unwrap();
         task::get_task(fixture.runtime.stored(), &task.id).unwrap()
     } else {
         task
@@ -276,7 +276,7 @@ fn instance_projection_preserves_status_order_cursor_and_scheduler_dedupe() {
                 expected.len()
             );
             let outcome =
-                run_auto_task_scheduler_at(&fixture.runtime, now, SchedulerOptions::default())
+                run_auto_task_scheduler_at(fixture.runtime.run(), now, SchedulerOptions::default())
                     .unwrap();
             assert_eq!(
                 outcome
@@ -327,10 +327,10 @@ fn list_reports_effective_enabled_and_the_ownership_skip() {
                 .unwrap();
                 seed_auto_task_with_schedule(&fixture, name, schedule);
             }
-            orbit_core::app::auto_task::auto_task_toggle(&fixture.runtime, "elsewhere", true)
+            orbit_core::app::auto_task::auto_task_toggle(fixture.runtime.run(), "elsewhere", true)
                 .unwrap();
             orbit_core::app::auto_task::auto_task_toggle(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "delivery-code-review",
                 true,
             )
@@ -420,7 +420,7 @@ fn list_keeps_delivery_schedules_independent_of_corrupt_time_cursors() {
                 ("inactive", Some("hm_elsewhere"), true),
             ] {
                 seed_auto_task_with_schedule(&fixture, name, deliveries(owner));
-                orbit_core::app::auto_task::auto_task_toggle(&fixture.runtime, name, enabled)
+                orbit_core::app::auto_task::auto_task_toggle(fixture.runtime.run(), name, enabled)
                     .unwrap();
             }
             definition(&fixture, "interval");
@@ -979,7 +979,8 @@ fn listing_profile_preserves_http_fields_and_condition_presence() {
                 ),
             ] {
                 definitions.push(
-                    orbit_core::app::auto_task::auto_task_add(&fixture.runtime, AutoTaskAddParams {
+                    orbit_core::app::auto_task::auto_task_add(
+                        fixture.runtime.run(), AutoTaskAddParams {
                             name: name.into(),
                             description: raw.clone(),
                             schedule,

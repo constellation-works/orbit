@@ -88,7 +88,7 @@ fn recover_inspected(
     key: &str,
 ) -> Result<Value, OrbitError> {
     recover_claim_as_operator(
-        owner,
+        owner.run(),
         &inspected.claim.claim_id,
         ObservedClaim::inspected("running", inspected),
         orbit_types::task::TaskStatus::Blocked,

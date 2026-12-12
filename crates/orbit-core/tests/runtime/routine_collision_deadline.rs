@@ -32,7 +32,7 @@ impl RoutineWorkspaceProvider for SlowPeerScan {
             updated_at: Utc::now(),
         };
         Ok(DiscoveredWorkspaces {
-            entries: vec![(workspace, self.runtime.clone())],
+            entries: vec![(workspace, self.runtime.run().clone())],
             ..DiscoveredWorkspaces::default()
         })
     }

@@ -8,9 +8,9 @@ use orbit_types::workflow::automation::*;
 use orbit_types::workflow::{AutoTaskDefinition, RoutineDefinition};
 
 use super::{AutomationReviewPort, SourceCache, consumer_key, direct, ownership, provider, stall};
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::{members, source, task};
+use crate::runtime::Run;
 
 enum Action<'a> {
     Task(&'a AutoTaskDefinition),
@@ -18,7 +18,7 @@ enum Action<'a> {
 }
 
 struct Host<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     action: Action<'a>,
     dry_run: bool,
     source: source::Source<'a>,
@@ -84,6 +84,7 @@ impl DeliveryHost for Host<'_> {
     ) -> Result<delivery::recovery::HistoryReplayInput, AutomationError> {
         let receipts = self
             .runtime
+            .stored()
             .sqlite_store()?
             .read()
             .and_then(|snapshot| snapshot.automation().receipt_count(&state.consumer))?;
@@ -142,7 +143,7 @@ impl DeliveryHost for Host<'_> {
         let mut page = self.source.observe(branch, state)?;
         direct::observe(
             &self.source,
-            &self.runtime.sqlite_store()?,
+            &self.runtime.stored().sqlite_store()?,
             state,
             &mut page,
         )?;
@@ -161,11 +162,14 @@ impl DeliveryHost for Host<'_> {
     }
 
     fn admit(&self, attempt: &BatchAttempt) -> Result<String, AutomationError> {
-        self.runtime.ensure_coordination_task_write_permitted()?;
+        self.runtime
+            .stored()
+            .ensure_coordination_task_write_permitted()?;
 
         // The claim this host was handed must still be the one recorded.
         let state = self
             .runtime
+            .stored()
             .sqlite_store()?
             .read()
             .and_then(|snapshot| snapshot.automation().state(&attempt.batch.consumer))?
@@ -210,6 +214,7 @@ impl DeliveryHost for Host<'_> {
             Action::Task(_) => task::action_id(self.runtime.stored(), attempt).map_err(Into::into),
             Action::Job(_) => self
                 .runtime
+                .stored()
                 .stores()
                 .jobs()
                 .automation_job_for_key(&attempt.action_key)
@@ -219,7 +224,7 @@ impl DeliveryHost for Host<'_> {
 }
 
 pub fn evaluate_auto_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -228,7 +233,7 @@ pub fn evaluate_auto_task(
 }
 
 pub(crate) fn evaluate_auto_task_with_cache(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -255,7 +260,7 @@ pub(crate) fn evaluate_auto_task_with_cache(
 
 #[cfg(feature = "test-support")]
 pub fn evaluate_routine(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -264,7 +269,7 @@ pub fn evaluate_routine(
 }
 
 pub(crate) fn evaluate_routine_with_cache(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -294,7 +299,7 @@ pub(crate) fn evaluate_routine_with_cache(
 }
 
 fn evaluate(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: Action<'_>,
     ownership: DeliveryOwnership,
     cache: Option<&SourceCache>,
@@ -306,22 +311,22 @@ fn evaluate(
     // consumer/baseline.
     request.enabled &= ownership.owned_here;
 
-    let store = runtime.sqlite_store()?;
+    let store = runtime.stored().sqlite_store()?;
     let host = Host {
         runtime,
         action,
         dry_run: request.dry_run,
         source: match cache {
             Some(cache) => source::Source::with_cache(
-                &runtime.paths().repo_root,
+                &runtime.base().paths().repo_root,
                 cache,
                 request.now,
-                runtime.execution_env_policy().process_env(),
+                runtime.base().execution_env_policy().process_env(),
             ),
             None => source::Source::at(
-                &runtime.paths().repo_root,
+                &runtime.base().paths().repo_root,
                 request.now,
-                runtime.execution_env_policy().process_env(),
+                runtime.base().execution_env_policy().process_env(),
             ),
         },
     };
@@ -349,7 +354,7 @@ fn evaluate(
 /// only way past an action whose liveness cannot be proved. Inspection verifies
 /// evidence against existing refs and never fetches from origin.
 pub(super) fn auto_task_action_liveness(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     state: Option<&AutomationState>,
     now: DateTime<Utc>,
@@ -362,8 +367,8 @@ pub(super) fn auto_task_action_liveness(
         action: Action::Task(definition),
         dry_run: true,
         source: source::Source::read_only(
-            &runtime.paths().repo_root,
-            runtime.execution_env_policy().process_env(),
+            &runtime.base().paths().repo_root,
+            runtime.base().execution_env_policy().process_env(),
         ),
     };
 

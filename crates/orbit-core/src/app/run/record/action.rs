@@ -32,8 +32,8 @@ use super::state_write::RunStateCreation;
 #[cfg(test)]
 use super::state_write::run_run_state_write_hook;
 use super::types::{JobRunCancelOutcome, JobRunCancelResult};
-use crate::OrbitRuntime;
 use crate::app::run::{JobPullSettlementPort, log_best_effort};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// `source` recorded on a cancellation a parent propagated to its child.
@@ -76,12 +76,12 @@ struct ActiveCancellation {
     requested_at: Option<DateTime<Utc>>,
 }
 
-pub fn cancel_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<JobRunCancelResult, OrbitError> {
+pub fn cancel_job_run(rt: &Run, run_id: &str) -> Result<JobRunCancelResult, OrbitError> {
     cancel_job_run_with_context(rt, run_id, "system", "runtime")
 }
 
 pub(crate) fn cancel_job_run_with_context(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     actor: &str,
     source: &str,
@@ -100,7 +100,7 @@ pub(crate) fn cancel_job_run_with_context(
 /// `already_terminal` too: cancelling a drain that already ended delivers
 /// whatever it left behind.
 pub fn cancel_job_run_with_reason(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     actor: &str,
     source: &str,
@@ -114,7 +114,7 @@ pub fn cancel_job_run_with_reason(
 /// persisted before signalling the owner so whichever process finalizes
 /// the run applies the same decision.
 pub(crate) fn cancel_job_run_with_reason_and_policy(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     actor: &str,
     source: &str,
@@ -133,7 +133,7 @@ pub(crate) fn cancel_job_run_with_reason_and_policy(
 }
 
 pub(super) fn cancel_job_run_with_reason_and_policy_and_signal<F>(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     actor: &str,
     source: &str,
@@ -160,7 +160,7 @@ where
 /// when a pull drain was cancelled, the leaf's own when a claimed leaf
 /// was. A run that is neither reads nothing from the owner.
 pub(super) fn pull_settlements_after_cancel(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
 ) -> Vec<crate::app::run::PullSettlementEntry> {
     let is_pull_drain = super::query::get_job_run_backend(rt.stored(), run_id)
@@ -177,7 +177,7 @@ pub(super) fn pull_settlements_after_cancel(
 }
 
 pub(super) fn cancel_job_run_cascading<F>(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     request: CancellationRequest<'_>,
     signal: F,
@@ -260,7 +260,7 @@ where
                 // plugin broker socket of the step it was running would
                 // outlive it. Only directories whose owner is gone go.
                 #[cfg(unix)]
-                crate::runtime::plugin::broker::sweep_orphaned(&rt.global_root());
+                crate::runtime::plugin::broker::sweep_orphaned(&rt.base().global_root());
                 Some(outcome)
             }
             Err(error) => {
@@ -622,7 +622,7 @@ pub(super) fn record_cancellation_completion(
     )
 }
 
-pub fn archive_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError> {
+pub fn archive_job_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
     let run = super::query::show_job_run(rt, run_id)?;
     if matches!(run.state, JobRunState::Pending | JobRunState::Running) {
         return Err(OrbitError::JobValidation(format!(
@@ -630,7 +630,7 @@ pub fn archive_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError
             run_id
         )));
     }
-    let job_id = rt.stores().jobs().archive_job_run(run_id)?;
+    let job_id = rt.stored().stores().jobs().archive_job_run(run_id)?;
     crate::runtime::record_event(
         rt.base(),
         OrbitEvent::JobRunArchived {
@@ -640,7 +640,7 @@ pub fn archive_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError
     )
 }
 
-pub fn delete_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError> {
+pub fn delete_job_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
     if let Some(run) = super::query::get_job_run_backend(rt.stored(), run_id)? {
         super::reconcile::reconcile_stale_job_run(rt, &run)?;
     }
@@ -652,7 +652,7 @@ pub fn delete_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError>
             run_id
         )));
     }
-    let job_id = rt.stores().jobs().delete_job_run(run_id)?;
+    let job_id = rt.stored().stores().jobs().delete_job_run(run_id)?;
     crate::runtime::record_event(
         rt.base(),
         OrbitEvent::JobRunDeleted {
@@ -744,7 +744,7 @@ pub fn write_run_state(rt: &Stored, run_id: &str, state: &PipelineState) -> Resu
 /// refuses cancellation, is recorded as such and never blocks the parent's
 /// own cancellation from completing.
 pub(super) fn settle_child_dispatches_on_cancel(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     request: CancellationRequest<'_>,
     depth: usize,
@@ -807,7 +807,7 @@ pub(super) fn settle_child_dispatches_on_cancel(
 /// Cancel one blocking child, reporting what happened rather than failing
 /// the parent's cancellation.
 fn cascade_cancel_child(
-    rt: &OrbitRuntime,
+    rt: &Run,
     child_run_id: &str,
     request: CancellationRequest<'_>,
     depth: usize,

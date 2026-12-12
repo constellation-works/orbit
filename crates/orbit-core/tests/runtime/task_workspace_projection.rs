@@ -24,7 +24,8 @@ fn test_runtime() -> (TempDir, OrbitRuntime) {
 
 fn project(runtime: &OrbitRuntime, tool: &str, mut input: Value) -> Value {
     input["workspace"] = json!(runtime.paths().repo_root.to_string_lossy());
-    orbit_core::adapter::tool_execution::run_tool(runtime, tool, input).expect("project workspace")
+    orbit_core::adapter::tool_execution::run_tool(runtime.run(), tool, input)
+        .expect("project workspace")
 }
 
 fn full_cli_show(runtime: &OrbitRuntime, id: &str) -> Shown {

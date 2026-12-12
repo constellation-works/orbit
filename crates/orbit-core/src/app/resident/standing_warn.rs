@@ -28,8 +28,8 @@ use orbit_types::record::{EffectiveStatus, Notice, NoticeEvidence, NoticeKind};
 use orbit_types::workflow::ResidentCheckpoint;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Action kind of a posted or re-posted warn.
 const WARN_KIND: &str = "warn";
@@ -94,7 +94,7 @@ struct PullRequestRef {
 }
 
 /// Reads the standing asks of a mandate against the workspace.
-pub(super) struct StandingWarns<'a>(pub(super) &'a OrbitRuntime);
+pub(super) struct StandingWarns<'a>(pub(super) &'a Run);
 
 impl StandingWarns<'_> {
     /// The brief's `standing_warns`: every ask the newest checkpoint restates.
@@ -107,7 +107,7 @@ impl StandingWarns<'_> {
         checkpoints: &[&ResidentCheckpoint],
         notices: &[Notice],
     ) -> Result<Vec<Value>, OrbitError> {
-        let home = self.0.workspace_id()?;
+        let home = self.0.base().workspace_id()?;
         let mut entries = Vec::new();
         for mut ask in standing(checkpoints) {
             if ask.kind == WARN_KIND {
@@ -160,7 +160,7 @@ impl StandingWarns<'_> {
         mandate: &str,
         notices: &[Notice],
     ) -> Result<Vec<Value>, OrbitError> {
-        let home = self.0.workspace_id()?;
+        let home = self.0.base().workspace_id()?;
         let prefix = orbit_types::record::resident_notice_key_prefix(mandate);
         Ok(notices
             .iter()
@@ -228,7 +228,7 @@ impl StandingWarns<'_> {
     /// when it has no GitHub remote, so no qualified evidence is local. This is
     /// read apart from the persisted source identity, which hashes SSH URLs.
     fn home_repository(&self) -> Option<String> {
-        task::origin_repository(&self.0.paths().repo_root)
+        task::origin_repository(&self.0.base().paths().repo_root)
     }
 }
 

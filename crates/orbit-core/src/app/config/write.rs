@@ -65,7 +65,7 @@ use crate::app::resident::{
 use crate::runtime::Base;
 use crate::runtime::Host;
 #[cfg(feature = "test-support")]
-use crate::runtime::OrbitRuntime;
+use crate::runtime::Run;
 use crate::{ActorIdentity, Core};
 
 /// How a write initializes a workspace `config.toml` that does not exist yet.
@@ -187,13 +187,13 @@ struct DefaultRightsEditArgs<'a, T> {
 /// set` would.
 #[cfg(feature = "test-support")]
 pub fn set_key(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     key: &str,
     value: &JsonValue,
     scope: ConfigScope,
     init: ConfigWriteInit,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
-    let core = crate::composition::core_for_command(runtime.clone());
+    let core = crate::composition::core_for_command(crate::runtime::from_run(runtime.clone()));
     set_key_for_caller(
         &core,
         &ResidentGrantCaller::default(),
@@ -235,13 +235,13 @@ pub(super) fn set_key_bound_for_caller(
 /// the typed JSON write's admission, transaction, and outcome.
 #[cfg(feature = "test-support")]
 pub fn set_key_literal(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     key: &str,
     literal: &str,
     scope: ConfigScope,
     init: ConfigWriteInit,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
-    let core = crate::composition::core_for_command(runtime.clone());
+    let core = crate::composition::core_for_command(crate::runtime::from_run(runtime.clone()));
     set_key_literal_for_caller(
         &core,
         &ResidentGrantCaller::default(),
@@ -306,11 +306,11 @@ fn set_key_literal_bound_for_caller(
 /// Clear one key from `scope`'s file so the layer below takes over again.
 #[cfg(feature = "test-support")]
 pub fn unset_key(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     key: &str,
     scope: ConfigScope,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
-    let core = crate::composition::core_for_command(runtime.clone());
+    let core = crate::composition::core_for_command(crate::runtime::from_run(runtime.clone()));
     unset_key_for_caller(&core, &ResidentGrantCaller::default(), key, scope)
 }
 
@@ -372,9 +372,9 @@ fn write_scalar_key_for_caller(
             mutate(store, &roots)?;
             finish_default_rights_edit(
                 DefaultRightsEditArgs {
-                    env: runtime.env(),
+                    env: runtime.base().env(),
                     roots: &roots,
-                    actor: runtime.actor(),
+                    actor: runtime.base().actor(),
                     caller,
                     key,
                     scope,
@@ -435,7 +435,7 @@ pub fn unset_key_preserving_effective(
     let runtime = core.runtime();
     admit_config_key(key)?;
     let expected_layer = match scope {
-        ConfigScope::Workspace if runtime.shared_root() != runtime.global_root() => {
+        ConfigScope::Workspace if runtime.base().shared_root() != runtime.base().global_root() => {
             ConfigValueSourceKind::Workspace
         }
         _ => ConfigValueSourceKind::Global,
@@ -453,7 +453,7 @@ pub fn unset_key_preserving_effective(
                 )));
             }
             let effective = load_effective_config(
-                runtime.execution_env_policy().process_env(),
+                runtime.base().execution_env_policy().process_env(),
                 &config_roots(runtime.base()),
             )?;
             let Some(entry) = effective.values().iter().find(|entry| entry.key == key) else {
@@ -525,7 +525,7 @@ pub fn unset_key_preserving_effective(
             validate_store(&roots, scope, store)?;
             if scope == ConfigScope::Workspace {
                 let staged_value =
-                    store.staged_workspace_effective_value(key, &runtime.global_root())?;
+                    store.staged_workspace_effective_value(key, &runtime.base().global_root())?;
                 if staged_value.is_some_and(|value| value != old_value) {
                     return Ok(ConditionalEdit::Abort(effective_change_refusal()));
                 }
@@ -533,9 +533,9 @@ pub fn unset_key_preserving_effective(
             let caller = ResidentGrantCaller::default();
             match finish_default_rights_edit(
                 DefaultRightsEditArgs {
-                    env: runtime.env(),
+                    env: runtime.base().env(),
                     roots: &roots,
-                    actor: runtime.actor(),
+                    actor: runtime.base().actor(),
                     caller: &caller,
                     key,
                     scope,

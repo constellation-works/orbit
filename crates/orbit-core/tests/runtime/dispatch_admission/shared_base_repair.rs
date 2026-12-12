@@ -46,7 +46,7 @@ const RECOVERY_RUN: &str = "jrun-20261117-0951-c3";
 /// A CI-failure sweep repair whose creation recorded `signature`.
 fn sweep_repair(runtime: &OrbitRuntime, title: &str, signature: &str) -> Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: "Repair the red base.".into(),
@@ -142,7 +142,7 @@ fn red_pr(runtime: &OrbitRuntime, proof: Proof) -> Task {
             );
         }
     }
-    let added = orbit_core::test_support::EngineHost::new(runtime)
+    let added = orbit_core::test_support::EngineHost::new(runtime.run())
         .widen_task_context_files(
             &pr.id,
             RECOVERY_RUN,
@@ -183,7 +183,7 @@ fn append(
     note: &str,
     decision: Option<TaskDecision>,
 ) {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .apply_task_automation_update(
             task,
             TaskAutomationUpdate {
@@ -209,7 +209,7 @@ fn recorded_waits(runtime: &OrbitRuntime, task: &str) -> usize {
 
 /// Every open agent-raised decision request in the workspace.
 fn open_requests(runtime: &OrbitRuntime) -> Vec<DecisionRequest> {
-    task::list_decision_requests(runtime, Some(DecisionGate::AgentRequest), None, false)
+    task::list_decision_requests(runtime.run(), Some(DecisionGate::AgentRequest), None, false)
         .unwrap()
         .into_iter()
         .filter(|request| request.state == DecisionRequestState::Open)
@@ -471,7 +471,7 @@ fn the_cycle_ends_with_a_new_head_and_the_repair_admits_once_the_lock_frees() {
     );
     assert!(open_requests(&runtime).is_empty());
     assert_eq!(
-        task::get_task_decision_requests(&runtime, &request.task_id).unwrap()[0].state,
+        task::get_task_decision_requests(runtime.run(), &request.task_id).unwrap()[0].state,
         DecisionRequestState::Superseded,
     );
     assert_eq!(
@@ -493,7 +493,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
     // The owner's filer already holds its cap of five open agent requests.
     for index in 0..5 {
         let held = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: format!("held decision {index}"),
                 crew: Some("dk".into()),
@@ -503,7 +503,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
         )
         .unwrap();
         task::raise_agent_decision_request(
-            &runtime,
+            runtime.run(),
             AgentDecisionRaise {
                 task_id: held.id.clone(),
                 question: format!("Which held slice {index} ships next?"),
@@ -559,7 +559,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
     // added; a replay after that raises nothing more.
     let held = open_requests(&runtime).remove(0);
     task::answer_decision_request_as_human(
-        &runtime,
+        runtime.run(),
         &held.id,
         &held.answers[0].id,
         None,

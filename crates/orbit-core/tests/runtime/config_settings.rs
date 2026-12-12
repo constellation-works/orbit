@@ -154,7 +154,7 @@ fn settings_and_crew_writes_survive_a_fully_malformed_auto_task_listing() {
         "the fixture must trip the fail-closed auto-task listing"
     );
 
-    let view = config::effective_view(&runtime)
+    let view = config::effective_view(runtime.run())
         .expect("the Settings view renders with every auto-task definition malformed");
     let crews = view["crews"].as_array().expect("crew rows");
     // The folded config references survive; only auto-task references drop.
@@ -182,7 +182,7 @@ fn settings_and_crew_writes_survive_a_fully_malformed_auto_task_listing() {
 
     config::delete_crew(runtime.host(), "sol", ConfigScope::Workspace)
         .expect("an unreferenced crew deletes");
-    let view = config::effective_view(&runtime).expect("the Settings view still renders");
+    let view = config::effective_view(runtime.run()).expect("the Settings view still renders");
     assert!(
         view["crews"]
             .as_array()
@@ -227,7 +227,7 @@ fn global_writes_that_break_the_workspace_layered_load_are_refused_unchanged() {
     // The resume value is valid in the global file alone, not beside the
     // workspace's high.
     let error = config::set_key(
-        &runtime,
+        runtime.run(),
         "workflow.resource_throttle.cpu_resume_percent",
         &json!(85),
         ConfigScope::Global,
@@ -261,7 +261,7 @@ fn global_writes_that_break_the_workspace_layered_load_are_refused_unchanged() {
 
     // A write that keeps the layers loadable still lands.
     config::set_key(
-        &runtime,
+        runtime.run(),
         "workflow.resource_throttle.cpu_resume_percent",
         &json!(60),
         ConfigScope::Global,
@@ -298,7 +298,7 @@ fn settings_rows_report_built_in_fallback_equality_and_global_reach() {
     .unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
 
-    let effective = config::effective_view(&runtime).expect("effective view");
+    let effective = config::effective_view(runtime.run()).expect("effective view");
     let built_in_minutes = orbit_config::OperationPolicy::built_in()
         .review_minutes
         .value;
@@ -385,7 +385,7 @@ fn settings_rows_report_built_in_fallback_equality_and_global_reach() {
     assert_eq!(machine_name["global_only"], json!(true));
     assert_eq!(machine_name["read_only_reason"], Value::Null);
     let workspace_write = config::set_key(
-        &runtime,
+        runtime.run(),
         "machine.name",
         &json!("renamed"),
         ConfigScope::Workspace,
@@ -560,7 +560,7 @@ fn settings_fallback_and_equality_use_admitted_global_values() {
         .unwrap();
         let runtime =
             orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
-        let effective = config::effective_view(&runtime).expect("effective view");
+        let effective = config::effective_view(runtime.run()).expect("effective view");
         let effective_row = row(&effective, key);
         let workspace_view =
             config::file_view(runtime.base(), ConfigScope::Workspace).expect("workspace view");
@@ -600,7 +600,7 @@ fn settings_fallback_and_equality_use_admitted_global_values() {
         std::fs::write(workspace.join("config.toml"), remaining_workspace).unwrap();
         let reloaded = orbit_core::composition::from_roots(&global, &workspace)
             .expect("reload after key removal");
-        let after_removal = config::effective_view(&reloaded).expect("view after key removal");
+        let after_removal = config::effective_view(reloaded.run()).expect("view after key removal");
         assert_eq!(
             predicted,
             row(&after_removal, key)["value"],
@@ -631,7 +631,7 @@ fn settings_global_facts_keep_workspace_admission_context() {
     )
     .unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
-    let effective = config::effective_view(&runtime).expect("effective view");
+    let effective = config::effective_view(runtime.run()).expect("effective view");
     let review = row(&effective, "workflow.purpose_crews.review");
     assert_eq!(review["equals"]["global"], json!(true));
     assert_eq!(review["fallback"]["value"], json!(["terra"]));
@@ -649,7 +649,7 @@ fn settings_global_facts_keep_workspace_admission_context() {
     std::fs::write(workspace.join("config.toml"), remaining).unwrap();
     let reloaded = orbit_core::composition::from_roots(&global, &workspace)
         .expect("reload with workspace context retained");
-    let after_removal = config::effective_view(&reloaded).expect("view after key removal");
+    let after_removal = config::effective_view(reloaded.run()).expect("view after key removal");
     assert_eq!(
         review["fallback"]["value"],
         row(&after_removal, "workflow.purpose_crews.review")["value"]
@@ -675,7 +675,7 @@ fn a_plugin_only_workspace_file_leaves_global_security_keys_in_effect() {
     let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
 
     let pass = row(
-        &config::effective_view(&runtime).expect("effective view"),
+        &config::effective_view(runtime.run()).expect("effective view"),
         "execution.env.pass",
     )
     .clone();
@@ -706,7 +706,7 @@ fn literal_and_json_key_writes_preserve_their_input_contracts() {
     std::fs::write(&path, before).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let typed = config::set_key(
-        &runtime,
+        runtime.run(),
         "workflow.base_branch",
         &json!("true"),
         ConfigScope::Workspace,
@@ -716,7 +716,7 @@ fn literal_and_json_key_writes_preserve_their_input_contracts() {
     let bytes = std::fs::read(&path).unwrap();
     std::fs::write(&path, before).unwrap();
     let literal = config::set_key_literal(
-        &runtime,
+        runtime.run(),
         "workflow.base_branch",
         "\"true\"",
         ConfigScope::Workspace,
@@ -729,7 +729,7 @@ fn literal_and_json_key_writes_preserve_their_input_contracts() {
     assert_eq!(literal.rows, typed.rows);
     // A JSON string stays a string; raw CLI syntax infers a boolean.
     config::set_key(
-        &runtime,
+        runtime.run(),
         "decision_channel.enabled",
         &json!("true"),
         ConfigScope::Workspace,
@@ -738,7 +738,7 @@ fn literal_and_json_key_writes_preserve_their_input_contracts() {
     .unwrap_err();
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     let written = config::set_key_literal(
-        &runtime,
+        runtime.run(),
         "decision_channel.enabled",
         "true",
         ConfigScope::Workspace,
@@ -765,7 +765,7 @@ fn shadow_note_names_the_overridden_global_value_even_when_empty() {
         std::fs::write(global.join("config.toml"), global_toml).unwrap();
         let runtime =
             orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
-        let effective = config::effective_view(&runtime).expect("effective view");
+        let effective = config::effective_view(runtime.run()).expect("effective view");
         row(&effective, key).clone()
     };
     let blank_entry = row_for("[workflow]\nunlocked_path_validation_commands = [\"\"]\n");
@@ -810,7 +810,7 @@ fn settings_fallback_and_guarded_removal_preserve_global_act_council_crews() {
     .unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
 
-    let effective = config::effective_view(&runtime).expect("effective view");
+    let effective = config::effective_view(runtime.run()).expect("effective view");
     let branch = row(&effective, "workflow.base_branch");
     assert_eq!(branch["source"]["layer"], json!("workspace"));
     assert_eq!(
@@ -874,15 +874,16 @@ fn settings_fallback_and_guarded_removal_preserve_global_act_council_crews() {
     }
 
     config::unset_key(
-        &orbit_core::composition::from_roots(&global, &workspace)
-            .expect("reload before removing workspace override"),
+        (orbit_core::composition::from_roots(&global, &workspace)
+            .expect("reload before removing workspace override"))
+        .run(),
         "workflow.base_branch",
         ConfigScope::Workspace,
     )
     .expect("remove workspace override");
     let reloaded = orbit_core::composition::from_roots(&global, &workspace)
         .expect("reload after removing workspace override");
-    let after_removal = config::effective_view(&reloaded).expect("view after key removal");
+    let after_removal = config::effective_view(reloaded.run()).expect("view after key removal");
     assert_eq!(
         predicted_branch,
         row(&after_removal, "workflow.base_branch")["value"]

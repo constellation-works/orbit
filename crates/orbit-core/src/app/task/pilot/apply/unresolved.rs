@@ -122,7 +122,7 @@ pub(super) fn record_failed_repilots(
                         {
                             return Ok(());
                         }
-                        runtime.stores().task_records().update(
+                        runtime.stored().stores().task_records().update(
                             task_id,
                             TaskRecordUpdateParams {
                                 actor: SYSTEM_ACTOR_LABEL.to_string(),

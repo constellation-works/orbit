@@ -6,6 +6,7 @@ use super::*;
 use crate::app::gc;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Store file size above which `orbit doctor` warns without store GC: 1 GiB.
@@ -20,9 +21,9 @@ struct StoreGcRoutine {
     name: Option<String>,
 }
 
-pub(super) fn doctor_check_worktree_reclaim(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_worktree_reclaim(runtime: &Run) -> WorkspaceDoctorResult {
     const CHECK: &str = "worktree-reclaim";
-    if !runtime.paths().repo_root.join(".git").exists() {
+    if !runtime.base().paths().repo_root.join(".git").exists() {
         return check(
             CHECK,
             WorkspaceDoctorStatus::Skipped,

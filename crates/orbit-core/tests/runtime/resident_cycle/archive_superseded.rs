@@ -47,7 +47,7 @@ fn commit_on(fx: &Fixture, branch: &str, message: &str) -> String {
 /// A backlog repair task an agent filed, shaped by `params`.
 fn agent_task(fx: &Fixture, params: TaskAddParams) -> String {
     add_task_with_options(
-        &fx.runtime,
+        fx.runtime.run(),
         TaskAddParams {
             title: "Repair the red base build".into(),
             status: Some(TaskStatus::Backlog),

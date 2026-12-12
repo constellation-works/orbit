@@ -4,12 +4,12 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::CapturedExperiments;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::run::JobExperimentPort;
+use crate::runtime::Run;
 use crate::unit::crew_pool::CrewPoolExperimentPort;
 use crate::unit::crew_pool::ExperimentCrewPool;
 
-pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct JobPort<'a>(pub(crate) &'a Run);
 
 impl CrewPoolExperimentPort for JobPort<'_> {
     fn job_experiment_crew_pool(

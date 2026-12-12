@@ -70,7 +70,8 @@ impl TaskDispatchPort for TaskPort<'_> {
         retry_key: Option<RetryKey<'_>>,
         trigger: JobRunTrigger,
     ) -> Result<String, OrbitError> {
-        input[ROUTINE_DISPATCH_ORBIT_DIR_FIELD] = json!(self.0.shared_root().to_string_lossy());
+        input[ROUTINE_DISPATCH_ORBIT_DIR_FIELD] =
+            json!(self.0.base().shared_root().to_string_lossy());
         let submission = PipelineSubmission {
             retry_key,
             trigger,
@@ -206,11 +207,12 @@ impl TaskDispatchPort for TaskPort<'_> {
                 return Err(OrbitError::CapabilityDenied(RESUME_DELIVERY_REFUSAL.into()));
             }
             let authority = runtime
+                .stored()
                 .admit_operator_operation("orbit.task.resume_delivery", caller.session_context)?;
-            let actor = authority
-                .remote_caller_machine_id
-                .clone()
-                .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?;
+            let actor = authority.remote_caller_machine_id.clone().map_or_else(
+                || runtime.base().actor().resolve_write_label(None, None),
+                Ok,
+            )?;
             submit_delivery_recovery(
                 runtime,
                 &id,

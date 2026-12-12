@@ -27,7 +27,7 @@ fn task_starts_admit_artifacts_before_any_persistence() {
     let fixture = Fixture::new();
     for status in [TaskStatus::Proposed, TaskStatus::Backlog] {
         let task = task::add_task(
-            &fixture.runtime,
+            fixture.runtime.run(),
             TaskAddParams {
                 title: "Start artifact admission".into(),
                 description: "Reject forged review records before starting.".into(),
@@ -45,7 +45,7 @@ fn task_starts_admit_artifacts_before_any_persistence() {
             // shared runtime writer its start handler calls, so admission here
             // cannot be satisfied by that transport-only rejection.
             task::start_task_with_identity_and_crew(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 &task.id,
                 TaskStartRequest {
                     note: None,
@@ -161,12 +161,12 @@ fn local_artifact_writers_cannot_forge_or_pin_review_certificates() {
             reserved.to_ascii_uppercase(),
         ] {
             let put = orbit_core::adapter::tool_execution::run_tool(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.task.artifact.put",
                 json!({"id": fixture.task_id, "model": "codex", "path": path, "source_path": source}),
             );
             let update = task::update_task_with_identity(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 &fixture.task_id,
                 TaskUpdateParams {
                     description: Some("Forged document".into()),
@@ -191,7 +191,7 @@ fn local_artifact_writers_cannot_forge_or_pin_review_certificates() {
     // The attributed runtime entry point backs the CLI and dashboard too;
     // a human label cannot grant the deterministic system writer's authority.
     task::update_task_as_human(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(REVIEW_GATE_ARTIFACT, "{}")],
@@ -251,7 +251,7 @@ fn local_artifact_writers_cannot_forge_or_pin_review_certificates() {
     forged.attempt_id = "forged-future-attempt".into();
     forged.issued_at += chrono::Duration::days(36500);
     std::fs::write(&source, serde_json::to_vec(&forged).unwrap()).unwrap();
-    orbit_core::adapter::tool_execution::run_tool(&fixture.runtime,
+    orbit_core::adapter::tool_execution::run_tool(fixture.runtime.run(),
         "orbit.task.artifact.put",
         json!({"id": fixture.task_id, "model": "codex", "path": REVIEW_GATE_ARTIFACT, "source_path": source}),
     ).expect_err("a future-dated agent certificate must not pin the gate");
@@ -267,7 +267,7 @@ fn local_artifact_writers_cannot_forge_or_pin_review_certificates() {
         stored.content
     );
 
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .record_review_landing(&ReviewLandingRequest {
             run_id: fixture.input["job_run_id"].as_str().unwrap().into(),
             task_ids: vec![fixture.task_id.clone()],
@@ -306,7 +306,7 @@ fn reserved_review_prefix_is_refused_before_attachment_and_nonreserved_evidence_
         "review-future.json",
     ] {
         let error = orbit_core::adapter::tool_execution::run_tool(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.task.artifact.put",
             json!({"id": fixture.task_id, "model": "codex", "path": path, "source_path": source}),
         )
@@ -332,7 +332,7 @@ fn reserved_review_prefix_is_refused_before_attachment_and_nonreserved_evidence_
     );
 
     let put = orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.task.artifact.put",
         json!({
             "id": fixture.task_id,
@@ -373,7 +373,7 @@ fn artifact_put_receipt_survives_same_path_replacement_before_projection() {
     let response = orbit_core::test_support::with_artifact_put_after_write_hook(
         move || {
             orbit_core::app::task::update_task_with_identity(
-                &replacement_runtime,
+                replacement_runtime.run(),
                 &replacement_task_id,
                 TaskUpdateParams {
                     upsert_artifacts: vec![TaskArtifact {
@@ -391,7 +391,7 @@ fn artifact_put_receipt_survives_same_path_replacement_before_projection() {
         },
         || {
             orbit_core::adapter::tool_execution::run_tool(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.task.artifact.put",
                 json!({
                     "id": fixture.task_id,
@@ -435,7 +435,7 @@ fn full_review_inventory_is_accepted_through_the_agent_artifact_tool() {
     std::fs::write(&source, content).unwrap();
 
     orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.task.artifact.put",
         json!({
             "id": fixture.task_id,
@@ -469,12 +469,12 @@ fn normalized_reviewer_reports_are_validated_on_put_and_update() {
     ] {
         std::fs::write(&source, report.to_string()).unwrap();
         let put = orbit_core::adapter::tool_execution::run_tool(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.task.artifact.put",
             json!({"id": fixture.task_id, "model": "codex", "path": path, "source_path": source}),
         );
         let update = task::update_task_with_identity(
-            &fixture.runtime,
+            fixture.runtime.run(),
             &fixture.task_id,
             TaskUpdateParams {
                 upsert_artifacts: vec![TaskArtifact::from_text(path, report.to_string())],
@@ -498,7 +498,7 @@ fn normalized_reviewer_reports_are_validated_on_put_and_update() {
     );
     let report = json!({"schema_version": 1, "attempt_id": fixture.input["admission"]["attempt_id"], "verdict": "incomplete"});
     task::update_task_with_identity(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(path, report.to_string())],
@@ -539,7 +539,7 @@ fn artifact_errors_explain_the_source_file_listing_and_size_remedies() {
         let mut input = json!({"id": fixture.task_id, "path": "evidence.txt"});
         input[field] = json!("wrong argument");
         let error = orbit_core::adapter::tool_execution::run_tool(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.task.artifact.put",
             input,
         )
@@ -557,7 +557,7 @@ fn artifact_errors_explain_the_source_file_listing_and_size_remedies() {
         assert!(error.to_string().contains(expected), "{field}: {error}");
     }
     let error = orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.task.artifact.put",
         json!({"id": fixture.task_id, "path": "evidence.txt"}),
     )
@@ -571,7 +571,7 @@ fn artifact_errors_explain_the_source_file_listing_and_size_remedies() {
         json!({"id": fixture.task_id, "path": "."}),
     ] {
         let error = orbit_core::adapter::tool_execution::run_tool(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.task.artifact.get",
             input,
         )
@@ -589,7 +589,7 @@ fn artifact_errors_explain_the_source_file_listing_and_size_remedies() {
 
     let put = || {
         orbit_core::adapter::tool_execution::run_tool(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.task.artifact.put",
             json!({"id": fixture.task_id, "source_path": source, "path": "evidence.txt"}),
         )
@@ -611,7 +611,7 @@ fn artifact_errors_explain_the_source_file_listing_and_size_remedies() {
     std::fs::write(&source, "bounded evidence").unwrap();
     put().expect("a complete source_path call still attaches evidence");
     let read = orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.task.artifact.get",
         json!({"id": fixture.task_id, "path": "evidence.txt"}),
     )
@@ -627,7 +627,7 @@ fn listed_artifact_paths(runtime: &OrbitRuntime, task_id: &str) -> Vec<String> {
         json!({"id": task_id, "field": "artifacts"}),
     );
     let listing = orbit_core::adapter::command::execute_tool_command(
-        runtime,
+        runtime.run(),
         &tool,
         input,
         None,
@@ -669,7 +669,7 @@ fn review_preflight_fetches_only_existing_optional_artifacts() {
         "a fresh review lists no optional artifact, so none is fetched: {listed:?}"
     );
     orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.task.artifact.get",
         json!({"id": task_id, "path": REVIEW_MANIFEST_ARTIFACT}),
     )
@@ -688,7 +688,7 @@ fn review_preflight_fetches_only_existing_optional_artifacts() {
             "{path} is listed after the report is put: {listed:?}"
         );
         orbit_core::adapter::tool_execution::run_tool(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.task.artifact.get",
             json!({"id": task_id, "path": path}),
         )
@@ -707,7 +707,7 @@ fn doc_duties_discovery_fetches_only_listed_ledgers() {
     let runtime = &fixture.runtime;
     let make_task = |title: &str, ledger: Option<String>| {
         let task = task::add_task(
-            runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: "Doc-duties discovery candidate.".into(),
@@ -718,7 +718,7 @@ fn doc_duties_discovery_fetches_only_listed_ledgers() {
         .unwrap();
         if let Some(ledger) = ledger {
             task::update_task_with_identity(
-                runtime,
+                runtime.run(),
                 &task.id,
                 TaskUpdateParams {
                     upsert_artifacts: vec![TaskArtifact::from_text(
@@ -750,7 +750,7 @@ fn doc_duties_discovery_fetches_only_listed_ledgers() {
     assert!(has_ledger(&newest) && has_ledger(&oldest));
     assert!(!has_ledger(&middle), "an unlisted task holds no ledger");
     let read = orbit_core::adapter::tool_execution::run_tool(
-        runtime,
+        runtime.run(),
         "orbit.task.artifact.get",
         json!({"id": newest, "path": "doc-duties-ledger.json"}),
     )
@@ -760,7 +760,7 @@ fn doc_duties_discovery_fetches_only_listed_ledgers() {
     // A direct GET for a well-formed absent artifact stays typed not-found
     // and now explains metadata-only discovery; valid retrieval is unchanged.
     let error = orbit_core::adapter::tool_execution::run_tool(
-        runtime,
+        runtime.run(),
         "orbit.task.artifact.get",
         json!({"id": middle, "path": "doc-duties-ledger.json"}),
     )
@@ -786,7 +786,7 @@ fn doc_duties_discovery_fetches_only_listed_ledgers() {
     // The MCP surface keeps its own tool-call spelling for the same refusal.
     let mcp_error =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            runtime,
+            runtime.run(),
             "orbit.task.artifact",
             json!({"action": "get", "id": middle, "path": "doc-duties-ledger.json"}),
             None,
@@ -805,7 +805,7 @@ fn doc_duties_discovery_fetches_only_listed_ledgers() {
         assert!(mcp_error.to_string().contains(hint), "{mcp_error}");
     }
     let read = orbit_core::adapter::tool_execution::run_tool(
-        runtime,
+        runtime.run(),
         "orbit.task.artifact.get",
         json!({"id": newest, "path": "doc-duties-ledger.json"}),
     )
@@ -823,7 +823,7 @@ fn unknown_task_tools_preserve_audit_classification_and_suppress_disabled_hints(
         for name in ["orbit.task.get", "orbit.task.artifact.list"] {
             let error =
                 orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-                    &fixture.runtime,
+                    fixture.runtime.run(),
                     name,
                     json!({}),
                     None,
@@ -871,7 +871,7 @@ fn unknown_task_tools_preserve_audit_classification_and_suppress_disabled_hints(
     }
     orbit_core::adapter::command::disable_tool(fixture.runtime.host(), "orbit.task.show").unwrap();
     let error = orbit_core::adapter::command::execute_tool_command(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.task.get",
         json!({}),
         None,
@@ -924,7 +924,7 @@ fn refuse_bulk_artifact_symlink() {
     let text = b"notes\n".to_vec();
     let binary = b"\0\xffbinary".to_vec();
     let task = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Artifact containment".into(),
             description: "Seed artifacts, then point one blob outside the root.".into(),
@@ -934,7 +934,7 @@ fn refuse_bulk_artifact_symlink() {
     )
     .expect("seed task");
     task::update_task_with_identity(
-        runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             upsert_artifacts: vec![

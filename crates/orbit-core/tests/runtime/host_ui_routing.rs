@@ -108,7 +108,7 @@ fn task(runtime: &OrbitRuntime, title: &str, crew: Option<&str>, tags: &[&str]) 
     let file = format!("fixture-{title}.txt");
     std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
@@ -126,7 +126,7 @@ fn task(runtime: &OrbitRuntime, title: &str, crew: Option<&str>, tags: &[&str]) 
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -187,7 +187,7 @@ fn running_drain(runtime: &OrbitRuntime) -> String {
 
 fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
     orbit_core::app::run::submit_ship_run(
-        runtime,
+        runtime.run(),
         orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
@@ -232,7 +232,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
     );
 
     let drain = running_drain(&linux);
-    let wave = orbit_core::test_support::EngineHost::new(&linux)
+    let wave = orbit_core::test_support::EngineHost::new(linux.run())
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -257,7 +257,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
     assert_eq!(waiting.detail.as_deref(), Some(wait.as_str()));
 
     let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(&linux, &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(linux.run(), &[], None, 50, &[])
             .unwrap();
     let entry = readiness["tasks"]
         .as_array()
@@ -279,7 +279,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
         "a topical tag ships as before"
     );
     assert_eq!(
-        task::browser_kit_backlog_waits(&linux).unwrap(),
+        task::browser_kit_backlog_waits(linux.run()).unwrap(),
         vec![ui.id.clone()]
     );
 
@@ -328,7 +328,11 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
     }
     let next = backlog(&linux);
     assert_eq!(admitted(&next), vec![ui.id.clone(), topical.id], "{next}");
-    assert!(task::browser_kit_backlog_waits(&linux).unwrap().is_empty());
+    assert!(
+        task::browser_kit_backlog_waits(linux.run())
+            .unwrap()
+            .is_empty()
+    );
     assert!(
         !matches!(ship(&linux, &ui.id), OrbitError::PolicyDenied(_)),
         "a verified kit lets the ui task ship"
@@ -378,7 +382,7 @@ fn ui_combines_with_os_tags_and_the_crew_os_requirement() {
         Some("browser_kit_missing")
     );
     assert_eq!(
-        task::browser_kit_backlog_waits(&linux).unwrap(),
+        task::browser_kit_backlog_waits(linux.run()).unwrap(),
         vec![linux_ui.id.clone()]
     );
 

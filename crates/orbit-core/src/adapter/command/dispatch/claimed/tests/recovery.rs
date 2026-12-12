@@ -313,7 +313,7 @@ impl Leaf {
     }
 
     pub(super) fn serve_run(&self, runtime: &OrbitRuntime, run: PluginBrokerRun) -> PluginBroker {
-        let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run.clone()));
+        let dispatch = Arc::new(RunDispatch::new(runtime.run().clone(), run.clone()));
         let broker = PluginBroker::start(&self.global_root, &run.run_id, dispatch).unwrap();
         broker.bind_anchor(PeerAnchor::Ancestor(
             process_start_key(std::process::id()).unwrap(),
@@ -631,7 +631,7 @@ fn final_recovery_reads_nothing_of_another_task_or_workspace() {
         other => panic!("another workspace is refused before the broker: {other:?}"),
     }
     let serving = RunDispatch::new(
-        fixture.runtime.clone(),
+        fixture.runtime.run().clone(),
         fixture.run(FINAL_RECOVERY_ACTIVITY),
     );
     let refused = serving.call(

@@ -24,10 +24,11 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+use crate::Core;
 use crate::app::exec::{DashboardOrigin, Operation};
 use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Run;
 use crate::runtime::plugin::grants;
-use crate::{Core, OrbitRuntime};
 
 /// An active page's files, held in the plugin load that hashed them, so the
 /// bytes a caller writes out are the bytes that were hashed.
@@ -96,7 +97,7 @@ impl PageSource {
 /// One checked page call. Nothing has run yet: the dashboard runs it on a
 /// miss of its in-flight sharing, so identical calls share one execution.
 pub struct PageCall {
-    runtime: OrbitRuntime,
+    runtime: Run,
     tool: String,
     input: Value,
 }
@@ -198,7 +199,7 @@ pub(super) fn resolve_page(
 ) -> Result<PageSource, OrbitError> {
     let runtime = core.runtime();
     let not_found = |message: String| OrbitError::not_found(NotFoundKind::Tool, message);
-    let load = runtime.plugin_load();
+    let load = runtime.host().plugin_load();
     if load.is_disabled_in_workspace(namespace) {
         return Err(not_found(format!(
             "plugin '{namespace}' is disabled in this workspace, so its pages are not served"
@@ -293,12 +294,13 @@ pub(super) fn check_page_action(
     }
     let runtime = core.runtime();
     let installed = runtime
+        .stored()
         .stores()
         .host_store()
         .read()
         .and_then(|snapshot| snapshot.plugin().get(namespace))?;
     if !installed.as_ref().is_some_and(|installed| {
-        grants::witnessed_page_actions(&runtime.global_root(), installed).allows_action(
+        grants::witnessed_page_actions(&runtime.base().global_root(), installed).allows_action(
             installed,
             &source.plugin,
             source.page(),

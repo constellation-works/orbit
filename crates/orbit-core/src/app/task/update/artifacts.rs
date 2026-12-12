@@ -8,8 +8,8 @@ use orbit_types::workflow::{
     is_reserved_review_artifact,
 };
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Admit only review decisions understood by the merge gate. Keep the caller's
@@ -31,7 +31,7 @@ pub(super) fn validate_pr_status(value: &str) -> Result<Option<String>, OrbitErr
 /// `task`'s granted tools [granted-tools §4], and a reviewer's report must
 /// name the attempt the gate issued for `task`.
 pub(crate) fn admit_task_artifact(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     artifact: &mut TaskArtifact,
 ) -> Result<(), OrbitError> {

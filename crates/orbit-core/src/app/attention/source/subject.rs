@@ -10,13 +10,13 @@ use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewAttemptState, ReviewCert
 use serde_json::{Value, json};
 
 use super::item;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TriageCandidacy;
 use crate::app::task::pilot::{self, PilotAdmissionHold};
+use crate::runtime::Run;
 
 pub(in crate::app::attention) struct Subject<'a> {
-    pub(in crate::app::attention) runtime: &'a OrbitRuntime,
+    pub(in crate::app::attention) runtime: &'a Run,
     pub(in crate::app::attention) task: &'a Task,
     pub(in crate::app::attention) workspace: &'a AttentionWorkspace,
     pub(in crate::app::attention) host: &'a AttentionHost,
@@ -553,11 +553,15 @@ fn derive_settled_review_certificate(
     };
     let certificate: ReviewCertificate = serde_json::from_slice(&artifact.content)
         .map_err(|error| OrbitError::Execution(format!("decode review certificate: {error}")))?;
-    let Some(ledger) = runtime.sqlite_store()?.read().and_then(|snapshot| {
-        snapshot
-            .review()
-            .ledger(&runtime.workspace_id()?, &certificate.lineage_key)
-    })?
+    let Some(ledger) = runtime
+        .stored()
+        .sqlite_store()?
+        .read()
+        .and_then(|snapshot| {
+            snapshot
+                .review()
+                .ledger(&runtime.base().workspace_id()?, &certificate.lineage_key)
+        })?
     else {
         return Err(OrbitError::Execution(
             "review certificate has no lineage ledger; settlement cannot be verified".into(),

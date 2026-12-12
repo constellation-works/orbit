@@ -167,7 +167,7 @@ impl_test_host! {
             required_env_vars: &[&str],
         ) -> Vec<(String, String)> {
             let mut env =
-                EngineHost::new(&self.runtime).agent_subprocess_environment(required_env_vars);
+                EngineHost::new(self.runtime.run()).agent_subprocess_environment(required_env_vars);
             env.retain(|(key, _)| key != "ORBIT_PLUGIN_BROKER");
             env.push(("ORBIT_PLUGIN_BROKER".to_string(), STALE_BROKER.to_string()));
             env
@@ -183,7 +183,7 @@ impl_test_host! {
             &self,
             run: &PluginBrokerRun,
         ) -> Result<Option<Box<dyn PluginBrokerHandle>>, orbit_common::OrbitError> {
-            let started = EngineHost::new(&self.runtime).start_plugin_broker(run)?;
+            let started = EngineHost::new(self.runtime.run()).start_plugin_broker(run)?;
             let Some(inner) = started.filter(|_| self.bind_broker) else {
                 return Ok(None);
             };
@@ -195,15 +195,15 @@ impl_test_host! {
             &self,
             pid: u32,
         ) -> Result<(), orbit_common::OrbitError> {
-            EngineHost::new(&self.runtime).register_worker_pid_namespace(pid)
+            EngineHost::new(self.runtime.run()).register_worker_pid_namespace(pid)
         }
 
         fn register_worker_process(&self, pid: u32) -> Result<(), orbit_common::OrbitError> {
-            EngineHost::new(&self.runtime).register_worker_process(pid)
+            EngineHost::new(self.runtime.run()).register_worker_process(pid)
         }
 
         fn worker_invocation(&self) -> Option<WorkerInvocation> {
-            EngineHost::new(&self.runtime).worker_invocation()
+            EngineHost::new(self.runtime.run()).worker_invocation()
         }
     }
 }

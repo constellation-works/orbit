@@ -17,6 +17,13 @@ use crate::base::Base;
 use crate::host::Host;
 use crate::stored::Stored;
 
+/// One-shot callback for the next orphaned-leaf reconciliation on a runtime.
+#[cfg(any(test, feature = "test-support"))]
+type OrphanReconcileCallback = Box<dyn FnOnce() + Send>;
+
+#[cfg(any(test, feature = "test-support"))]
+type OrphanReconcileHook = Arc<std::sync::Mutex<Option<OrphanReconcileCallback>>>;
+
 /// The layer code inside a drain or a worker runs against.
 #[derive(Clone)]
 pub struct Run {
@@ -25,6 +32,11 @@ pub struct Run {
     /// Absent on a standalone runtime, whose pull drain then refuses rather
     /// than reaching for a local store.
     pub(crate) drain_owner_transport: Option<Arc<dyn orbit_tools::DrainOwnerTransport>>,
+    /// One-shot hook run at the start of the next orphaned-leaf reconciliation.
+    /// The pull-refill boundary test persists a graceful cancel there. Empty
+    /// in production. Instance-scoped so concurrent tests cannot collide.
+    #[cfg(any(test, feature = "test-support"))]
+    orphan_reconcile_hook: OrphanReconcileHook,
     // Declared last so what the run holds is dropped before the host below.
     host: Host,
 }
@@ -34,6 +46,8 @@ impl Run {
     pub(crate) fn new(host: Host) -> Self {
         Self {
             drain_owner_transport: None,
+            #[cfg(any(test, feature = "test-support"))]
+            orphan_reconcile_hook: Arc::new(std::sync::Mutex::new(None)),
             host,
         }
     }
@@ -53,7 +67,48 @@ impl Run {
         self.host.base()
     }
 
+    /// Pin both policies for this pass so all decisions use one config version.
+    pub fn admission_policy_snapshot(&self) -> Self {
+        let mut run = self.clone();
+        run.host_mut().admission_policy_snapshot = Some(self.host().current_admission_policy());
+        run.host_mut().executor_host_os_snapshot = Some(Arc::new(std::sync::OnceLock::new()));
+        run
+    }
+
+    /// Install a one-shot hook run at the start of the next orphaned-leaf
+    /// reconciliation on this runtime, before that call reads admissions.
+    ///
+    /// The pull-refill boundary test uses it to persist a graceful cancel
+    /// while reconciliation is in progress. Production never installs a hook.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_orphan_reconcile_hook(&self, hook: impl FnOnce() + Send + 'static) {
+        *self
+            .orphan_reconcile_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn run_orphan_reconcile_hook(&self) {
+        let hook = self
+            .orphan_reconcile_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
     pub(crate) fn host_mut(&mut self) -> &mut Host {
         &mut self.host
+    }
+
+    /// Layer `defaults` under this run's child environment policy.
+    pub fn apply_child_env_defaults(&mut self, defaults: &[(String, String)]) {
+        self.host_mut()
+            .stored_mut()
+            .base_mut()
+            .apply_child_env_defaults(defaults);
     }
 }

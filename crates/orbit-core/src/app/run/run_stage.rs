@@ -9,13 +9,13 @@ use orbit_types::workflow::{JobRun, JobStage, JobV2};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::run::ClaimedLeafStage;
 use crate::app::run::JobDrainPort;
 use crate::app::run::run_display_steps;
 use crate::app::task::TaskRow;
 use crate::app::task::job_run_is_locally_navigable;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// `job_run_stage` for one task row: the current stage, step and run
 /// state, and the ordered stage list with past/current/future states.
@@ -25,7 +25,7 @@ use crate::runtime::Host;
 /// panel then shows no stage strip rather than a guessed one. A job
 /// with no `stage:` declarations reports the raw step id with an
 /// empty stage list.
-pub fn job_run_stage(rt: &OrbitRuntime, row: &TaskRow) -> Result<Option<Value>, OrbitError> {
+pub fn job_run_stage(rt: &Run, row: &TaskRow) -> Result<Option<Value>, OrbitError> {
     let task = &row.task;
     if !eligible(task.status) {
         return Ok(None);
@@ -33,8 +33,8 @@ pub fn job_run_stage(rt: &OrbitRuntime, row: &TaskRow) -> Result<Option<Value>, 
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(None);
     };
-    let navigable = job_run_is_locally_navigable(rt.automation_machine_identity(), task);
-    let run = rt.stores().jobs().get_job_run(run_id)?;
+    let navigable = job_run_is_locally_navigable(rt.stored().automation_machine_identity(), task);
+    let run = rt.stored().stores().jobs().get_job_run(run_id)?;
     let Some(run) = run.filter(|_| navigable) else {
         // The run lives on another host (or is unreadable here): the
         // claim's leaf stage is the only durable local fact, and only

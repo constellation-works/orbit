@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 
 use super::attempt;
 use super::attempt::missing_attempt;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The owner state one landing attempt runs against.
@@ -76,10 +76,10 @@ pub(crate) fn handoff_landing_context(
 /// of reaching an external merge. The required validation commands are the
 /// owner's own, captured at acceptance — never anything the step supplied.
 pub(crate) fn record_handoff_landing(
-    rt: &OrbitRuntime,
+    rt: &Run,
     update: &HandoffLandingUpdate,
 ) -> Result<(), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let (claim, accepted) = task::landing_claim(rt.stored(), &update.handoff_id)?;
     let mut context = attempt::landing_invocation(rt.base(), &claim);
     let attempt = attempt::landing_attempt(rt.stored(), &update.handoff_id)?
@@ -273,7 +273,7 @@ pub(crate) fn record_handoff_landing_completion_hold(
 }
 
 fn landing_observation(
-    rt: &OrbitRuntime,
+    rt: &Run,
     update: &HandoffLandingUpdate,
     accepted: &AcceptedHandoff,
 ) -> Result<HandoffObservation, OrbitError> {

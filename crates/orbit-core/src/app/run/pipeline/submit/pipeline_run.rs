@@ -2,6 +2,7 @@ use crate::app::run::pipeline::admission::SubmissionAuditOutcome;
 use crate::app::run::pipeline::*;
 use crate::app::task::RetryKey;
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// One durable pipeline submission: what to run, with what input, and how the
 /// detached worker will find the definition again.
@@ -106,7 +107,7 @@ pub(crate) enum SubmittedDefinition<'a> {
 /// exactly the definition that was validated even if the source file is
 /// edited or deleted a moment later.
 pub fn submit_job_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_ref: &str,
     input: Value,
     actor: Option<&str>,
@@ -140,7 +141,7 @@ pub fn submit_job_run(
 
 /// Submit an operator UI's no-input catalog action through the shared dispatcher.
 pub fn submit_no_input_catalog_job_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_id: &str,
     actor: Option<&str>,
     trigger: JobRunTrigger,
@@ -161,7 +162,7 @@ pub fn submit_no_input_catalog_job_run(
 /// same catalog validation and subroutine refusal as the CLI. `trigger` is
 /// the submitting surface's provenance [ORB-13016].
 pub fn submit_catalog_job_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_id: &str,
     input: Value,
     actor: Option<&str>,
@@ -196,7 +197,7 @@ fn load_direct_job_definition(
 /// Submit an automation-admitted run under its idempotency `key`.
 /// `trigger` names what admitted it [ORB-13016].
 pub(crate) fn submit_automation_pipeline_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_name: &str,
     input: Value,
     key: &str,
@@ -226,7 +227,7 @@ pub(crate) fn submit_automation_pipeline_run(
 /// action `key`: a second submission of the same key resolves the run the
 /// first admitted. Returns the run and whether it is that earlier one.
 pub(crate) fn submit_shipped_keyed_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_name: &str,
     input: Value,
     key: &str,
@@ -259,7 +260,7 @@ pub(crate) fn submit_shipped_keyed_run(
 }
 
 pub fn submit_pipeline_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_name: &str,
     input: Value,
     priority: Option<&str>,
@@ -269,7 +270,7 @@ pub fn submit_pipeline_run(
 }
 
 pub(crate) fn submit_pipeline_run_with_trigger(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_name: &str,
     input: Value,
     priority: Option<&str>,
@@ -300,7 +301,7 @@ pub(crate) fn submit_pipeline_run_with_trigger(
 /// has already acknowledged an admissions stop. Direct/non-child callers
 /// continue to use [`submit_pipeline_run`] and are unchanged.
 pub(crate) fn submit_child_pipeline_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_name: &str,
     input: Value,
     priority: Option<&str>,

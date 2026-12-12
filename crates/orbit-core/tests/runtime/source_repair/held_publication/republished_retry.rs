@@ -104,7 +104,7 @@ fn republished_retry_lineage() -> Republished {
         blocker: PrAutoFixBlocker::FailedChecks,
         run_id: retry.run_id.clone(),
     };
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -173,7 +173,7 @@ fn republished_retry_lineage() -> Republished {
         state.record_pipeline_output(id, output);
         // The resumed steps ran in the retry itself, so their records are
         // its own rather than copies inherited from the owner.
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .complete_job_run_step(
                 &retry.run_id,
                 &JobRunStepParams {
@@ -247,7 +247,7 @@ fn owner_landing_accepts_a_held_retry_republication() {
     forge.set_head(&republished);
     f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
 
-    task::land_completion_authorized_tasks(&f.runtime).unwrap();
+    task::land_completion_authorized_tasks(f.runtime.run()).unwrap();
 
     let recorded = follow_ups(&f);
     assert!(
@@ -273,7 +273,7 @@ fn owner_landing_still_refuses_a_foreign_head_after_a_republication() {
     forge.set_head(&foreign);
     f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
 
-    task::land_completion_authorized_tasks(&f.runtime).unwrap();
+    task::land_completion_authorized_tasks(f.runtime.run()).unwrap();
 
     let recorded = follow_ups(&f);
     assert!(
@@ -295,7 +295,7 @@ fn source_repair_admits_a_held_retry_that_republished_its_pull_request() {
         ..
     } = republished_retry_lineage();
     let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         handback_request(&f, &retry.run_id, "inspect"),
     )
@@ -304,7 +304,7 @@ fn source_repair_admits_a_held_retry_that_republished_its_pull_request() {
     assert_eq!(inspected["binding"]["head_sha"], republished);
 
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.resume_delivery",
         json!({
             "id": f.task, "run_id": retry.run_id,
@@ -328,7 +328,7 @@ fn source_repair_admits_a_held_retry_that_republished_its_pull_request() {
 /// the newest held run, which is then admitted with the candidate kept.
 fn a_review_task_whose_runs_are_all_held_names_and_takes_the_keeping_route() {
     let Republished { f, retry, .. } = republished_retry_lineage();
-    let runs = orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline").unwrap();
+    let runs = orbit_core::app::run::job_history(f.runtime.run(), "task_pr_pipeline").unwrap();
     assert!(
         runs.iter().all(|run| run.state == JobRunState::Held),
         "{runs:?}"
@@ -339,7 +339,7 @@ fn a_review_task_whose_runs_are_all_held_names_and_takes_the_keeping_route() {
     );
 
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.update",
         json!({"id": f.task, "status": "backlog"}),
     )
@@ -353,7 +353,7 @@ fn a_review_task_whose_runs_are_all_held_names_and_takes_the_keeping_route() {
     );
 
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.resume_delivery",
         json!({
             "id": f.task, "run_id": retry.run_id,

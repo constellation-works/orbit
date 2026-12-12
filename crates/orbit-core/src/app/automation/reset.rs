@@ -49,8 +49,8 @@ use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule};
 use serde::Serialize;
 
 use super::ownership;
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// What deleting a delivery definition did to its consumer.
@@ -70,7 +70,7 @@ pub struct ConsumerTeardown {
 /// forgotten. A reason commits one audited checkpoint that drops the consumer's
 /// whole position, so the next evaluation re-baselines at the branch head.
 pub fn reset_auto_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     request: &ResetRequest,
     now: DateTime<Utc>,
@@ -85,8 +85,8 @@ pub fn reset_auto_task(
     // Keep its error until needed so a missing local branch cannot prevent a
     // successful remote-first reset.
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().execution_env_policy().process_env(),
     );
     let local = source.local_head(&trigger.branch);
     let baseline = match source.head(&trigger.branch) {
@@ -104,8 +104,8 @@ pub fn reset_auto_task(
     };
 
     let consumer = super::consumer_key(runtime.stored(), "auto-task", &definition.name)?;
-    let by = runtime.actor().resolve_write_label(None, None)?;
-    let store = runtime.sqlite_store()?;
+    let by = runtime.base().actor().resolve_write_label(None, None)?;
+    let store = runtime.stored().sqlite_store()?;
     let inspected_state = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))?;
@@ -134,15 +134,17 @@ pub fn reset_auto_task(
         return reset::preview(&store, &reset_input).map_err(automation_error_to_orbit);
     }
 
-    runtime.ensure_coordination_task_write_permitted()?;
+    runtime
+        .stored()
+        .ensure_coordination_task_write_permitted()?;
 
     // The pins are read before the write so the audit record names them, and
     // released after it: a refused reset must leave the frozen inputs of the
     // debt it did not forget reachable. This local pass gets its own budget:
     // even a successful fetch may have spent the baseline source's deadline.
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().execution_env_policy().process_env(),
     );
     let retained = source
         .retained_refs(&consumer)
@@ -169,7 +171,7 @@ pub fn reset_auto_task(
 /// inherits exactly the refusals a reset preview reports. A definition with
 /// no recorded consumer state has nothing to refuse.
 pub(crate) fn consumer_teardown_refusals(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     force: bool,
     now: DateTime<Utc>,
@@ -178,6 +180,7 @@ pub(crate) fn consumer_teardown_refusals(
         return Ok(vec![]);
     };
     if runtime
+        .stored()
         .sqlite_store()?
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))?
@@ -198,7 +201,7 @@ pub(crate) fn consumer_teardown_refusals(
 ///
 /// Returns `None` for a definition without a delivery trigger.
 pub(crate) fn tear_down_auto_task_consumer(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     reason: &str,
     force: bool,
@@ -208,13 +211,14 @@ pub(crate) fn tear_down_auto_task_consumer(
         return Ok(None);
     };
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().execution_env_policy().process_env(),
     );
     let pinned = source
         .retained_refs(&consumer)
         .map_err(automation_error_to_orbit)?;
     let reset = runtime
+        .stored()
         .sqlite_store()?
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))?
@@ -231,8 +235,8 @@ pub(crate) fn tear_down_auto_task_consumer(
     // without state, or a reset that could not delete them, left behind.
     // Reset may have exhausted a fetch deadline since the initial pin read.
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().execution_env_policy().process_env(),
     );
     let retained = source
         .retained_refs(&consumer)

@@ -235,16 +235,20 @@ impl ResidentSeats<'_> {
     }
 
     fn decision_path(&self) -> PathBuf {
-        self.0.shared_root().join("state").join(DECISION_FILE)
+        self.0
+            .base()
+            .shared_root()
+            .join("state")
+            .join(DECISION_FILE)
     }
 
     /// Whether this runtime may finish a committed decision. A replica or a
     /// write-free handle only reads the files that are already published.
     fn recovery_applies(&self) -> bool {
-        if self.0.role().is_replica() || self.0.is_write_free() {
+        if self.0.base().role().is_replica() || self.0.stored().is_write_free() {
             return false;
         }
-        !self.0.current_resident_seats().seats.is_empty() || self.decision_path().is_file()
+        !self.0.host().current_resident_seats().seats.is_empty() || self.decision_path().is_file()
     }
 
     fn configured_seat_of_task(&self, task_id: &str) -> Result<Option<String>, OrbitError> {
@@ -264,7 +268,7 @@ impl ResidentSeats<'_> {
         else {
             return Ok(None);
         };
-        let settings = self.0.current_resident_seats();
+        let settings = self.0.host().current_resident_seats();
         let Some(configured) = self.seat_for_workspace(&settings)? else {
             return Ok(None);
         };

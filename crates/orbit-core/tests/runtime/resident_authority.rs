@@ -55,7 +55,7 @@ fn call(
     session: &ToolSessionContext,
 ) -> Result<Value, String> {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime,
+        runtime.run(),
         tool,
         input,
         None,
@@ -71,7 +71,7 @@ fn call(
 fn mandate(runtime: &OrbitRuntime, deadline: &str) -> (String, String) {
     let workspace = runtime.workspace_id().unwrap();
     let id = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: "[orchestration]: scribe v2 - opus".into(),
             tags: vec!["resident".into()],
@@ -91,7 +91,7 @@ fn mandate(runtime: &OrbitRuntime, deadline: &str) -> (String, String) {
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
     task::update_task_as_human(
-        runtime,
+        runtime.run(),
         &id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -173,7 +173,7 @@ fn agent_widening_is_a_request_the_human_answers() {
     assert_eq!(shown["open_requests"].as_array().unwrap().len(), 2);
 
     let answered = task::answer_decision_request_as_human(
-        &runtime,
+        runtime.run(),
         &request_id,
         "grant",
         None,
@@ -234,7 +234,7 @@ fn dashboard_grant_splits_a_mixed_form_and_answers_its_request() {
     assert!(error.contains("make two calls"), "{error}");
 
     let error = resident::grant_resident_authority_as_dashboard_operator(
-        &runtime,
+        runtime.run(),
         form(&["dispatch"], None, Some(" ")),
     )
     .expect_err("a dashboard widening needs the operator's words");
@@ -246,7 +246,7 @@ fn dashboard_grant_splits_a_mixed_form_and_answers_its_request() {
     assert_eq!(show(&runtime, &id)["open_requests"], json!([]));
 
     let mixed = resident::grant_resident_authority_as_dashboard_operator(
-        &runtime,
+        runtime.run(),
         form(&["dispatch"], Some("2029-06-01T00:00:00Z"), Some(QUOTE)),
     )
     .unwrap();
@@ -283,7 +283,7 @@ fn dashboard_grant_splits_a_mixed_form_and_answers_its_request() {
     // An already-held widening raises nothing; its refused narrowing is
     // reported, not raised.
     let refused = resident::grant_resident_authority_as_dashboard_operator(
-        &runtime,
+        runtime.run(),
         form(&["dispatch"], Some("2031-01-01T00:00:00Z"), Some(QUOTE)),
     )
     .unwrap();
@@ -315,7 +315,7 @@ fn dashboard_grant_splits_a_mixed_form_and_answers_its_request() {
     let mut narrowing = form(&[], None, None);
     narrowing.remove = vec!["dispatch".into()];
     let narrowed =
-        resident::grant_resident_authority_as_dashboard_operator(&runtime, narrowing).unwrap();
+        resident::grant_resident_authority_as_dashboard_operator(runtime.run(), narrowing).unwrap();
     assert_eq!(narrowed.outcome, ResidentDashboardGrantOutcome::Narrowed);
     let rendered = serde_json::to_value(&narrowed).unwrap();
     assert_eq!(keys(&rendered), ["outcome", "authority"]);
@@ -340,7 +340,7 @@ fn rejected_or_superseded_requests_change_nothing() {
     };
     let rejected = raise("merge");
     task::answer_decision_request_as_human(
-        &runtime,
+        runtime.run(),
         &rejected,
         "reject",
         None,
@@ -361,7 +361,7 @@ fn rejected_or_superseded_requests_change_nothing() {
     assert_eq!(direct["outcome"], "granted");
     assert_eq!(direct["authority"]["granted"][0]["via"], "operator");
     let error = task::answer_decision_request_as_human(
-        &runtime,
+        runtime.run(),
         &stale,
         "grant",
         None,
@@ -444,7 +444,7 @@ fn stopped_mandate_refuses_pending_grant_but_allows_rejection() {
     .unwrap();
     let before = show(&runtime, &id)["authority"].clone();
     let error = task::answer_decision_request_as_human(
-        &runtime,
+        runtime.run(),
         &grant,
         "grant",
         None,
@@ -455,7 +455,7 @@ fn stopped_mandate_refuses_pending_grant_but_allows_rejection() {
     assert!(error.to_string().contains("ended"), "{error}");
     assert_eq!(show(&runtime, &id)["authority"], before);
     task::answer_decision_request_as_human(
-        &runtime,
+        runtime.run(),
         &reject,
         "reject",
         None,
@@ -490,7 +490,7 @@ fn losing_the_resident_tag_clears_effective_authority_but_keeps_history() {
 
     // Remove only the `resident` tag; mandate and authority records stay.
     task::update_task_as_human(
-        &runtime,
+        runtime.run(),
         &id,
         TaskUpdateParams {
             tags: Some(vec![]),
@@ -626,20 +626,20 @@ fn resident_stale_comment_is_refused_without_writes() {
         run_id: "jrun-dead".into(),
         expires_at: Utc::now() + Duration::hours(1),
     };
-    resident::set_resident_live_cycle(&runtime, &id, None, Some(&dead)).unwrap();
+    resident::set_resident_live_cycle(runtime.run(), &id, None, Some(&dead)).unwrap();
     let live = ResidentLiveCycle {
         cycle: "rcy-live".into(),
         run_id: "jrun-live".into(),
         ..dead
     };
-    resident::set_resident_live_cycle(&runtime, &id, Some("rcy-dead"), Some(&live)).unwrap();
+    resident::set_resident_live_cycle(runtime.run(), &id, Some("rcy-dead"), Some(&live)).unwrap();
     refuse(
         "orbit.resident.checkpoint",
         json!({"task_id": id, "record": record, "model": "codex"}),
         "resident_cycle_stale",
     );
     let before = snapshot();
-    assert!(resident::set_resident_live_cycle(&runtime, &id, Some("rcy-dead"), None).is_err());
+    assert!(resident::set_resident_live_cycle(runtime.run(), &id, Some("rcy-dead"), None).is_err());
     assert_eq!(
         snapshot(),
         before,
@@ -759,7 +759,7 @@ fn resident_stale_comment_is_refused_without_writes() {
         json!({"id": id, "comment": record.to_string(), "model": "codex"}),
         "resident_checkpoint_exists",
     );
-    resident::set_resident_live_cycle(&runtime, &id, Some("rcy-live"), None).unwrap();
+    resident::set_resident_live_cycle(runtime.run(), &id, Some("rcy-live"), None).unwrap();
     refuse(
         "orbit.resident.checkpoint",
         json!({"task_id": id, "record": record, "model": "codex"}),
@@ -784,7 +784,7 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
         run_id: "jrun-live".into(),
         expires_at: Utc::now() + Duration::hours(1),
     };
-    resident::set_resident_live_cycle(&runtime, &id, None, Some(&live)).unwrap();
+    resident::set_resident_live_cycle(runtime.run(), &id, None, Some(&live)).unwrap();
     let mut record = json!({"kind": "resident.checkpoint", "schema": 1, "mandate": id,
         "cycle": live.cycle, "run_id": live.run_id, "crew": "sol", "recovery_of": null,
         "wake": {"reasons": ["heartbeat"], "digest": format!("sha256:{}", "0".repeat(64))},
@@ -825,7 +825,7 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
                 )
                 .map(|_| ()),
                 "core-comment" => task::update_task_with_identity(
-                    &runtime,
+                    runtime.run(),
                     &id,
                     TaskUpdateParams {
                         comment: Some(record.to_string()),
@@ -837,7 +837,7 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
                 .map(|_| ())
                 .map_err(|error| error.to_string()),
                 "core-checkpoint" => resident::append_resident_checkpoint(
-                    &runtime,
+                    runtime.run(),
                     &id,
                     record.clone(),
                     None,
@@ -995,7 +995,7 @@ fn resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_l
 
     // A task tagged `resident` with an invalid mandate artifact is also excluded.
     let invalid_artifact_id = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Broken mandate task".into(),
             tags: vec!["resident".into()],
@@ -1005,7 +1005,7 @@ fn resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_l
     .unwrap()
     .id;
     task::update_task_as_human(
-        &runtime,
+        runtime.run(),
         &invalid_artifact_id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -1035,7 +1035,7 @@ fn resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_l
         assert_eq!(listed["mandates"], json!([]));
     }
     assert!(
-        resident::list_resident_mandate_cards(&runtime, true)
+        resident::list_resident_mandate_cards(runtime.run(), true)
             .unwrap()
             .is_empty(),
         "resident cards must exclude tagged tasks without a valid mandate"
@@ -1078,7 +1078,7 @@ fn resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_l
     assert_eq!(listed["mandates"][0]["task_id"], feature_id);
     assert_eq!(listed["mandates"][0]["state"], "active");
 
-    let cards = resident::list_resident_mandate_cards(&runtime, true).unwrap();
+    let cards = resident::list_resident_mandate_cards(runtime.run(), true).unwrap();
     assert_eq!(cards.len(), 1, "{cards:?}");
     assert_eq!(cards[0]["task_id"], feature_id);
     assert_eq!(cards[0]["state"], "active");
@@ -1113,7 +1113,7 @@ fn default_rights_enforces_widening_rule_and_grants_mandates() {
 
     // 1. Refuse unknown enum values and wrong value shapes.
     let invalid_right = config::set_key(
-        &operator_runtime,
+        operator_runtime.run(),
         "resident.default_rights",
         &json!(["invented_right"]),
         ConfigScope::Workspace,
@@ -1127,7 +1127,7 @@ fn default_rights_enforces_widening_rule_and_grants_mandates() {
         "{invalid_right}"
     );
     let wrong_shape = config::set_key(
-        &operator_runtime,
+        operator_runtime.run(),
         "resident.default_rights",
         &json!("dispatch"),
         ConfigScope::Workspace,
@@ -1191,7 +1191,7 @@ fn default_rights_enforces_widening_rule_and_grants_mandates() {
 
     // Rejecting leaves the key unchanged.
     task::answer_decision_request_as_human(
-        &operator_runtime,
+        operator_runtime.run(),
         &first_req.id,
         "reject",
         None,
@@ -1213,7 +1213,7 @@ fn default_rights_enforces_widening_rule_and_grants_mandates() {
 
     // Human answering grant applies the widened key and records the human setter.
     task::answer_decision_request_as_human(
-        &operator_runtime,
+        operator_runtime.run(),
         &second_req.id,
         "grant",
         None,

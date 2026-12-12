@@ -310,7 +310,7 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
     );
     let summary = "rescued work already landed by hand";
     let task_update = |capability, input: Value| {
-        orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
+        orbit_core::test_support::EngineHost::new(runtime.run()).run_tool_with_context(
             "orbit.task.update",
             input,
             ToolContext {
@@ -395,7 +395,7 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
             ..Seed::default()
         },
     );
-    let start_refusal = task::start_task(&runtime, &candidate.id, None, None)
+    let start_refusal = task::start_task(runtime.run(), &candidate.id, None, None)
         .expect_err("start_task must be refused when footprint overlaps an active claim");
     assert_names_claim(&start_refusal, "a drain-side start");
 
@@ -502,7 +502,7 @@ fn proposed_pickup_preserves_typed_store_error_when_start_write_fails_after_appr
         "the fixture checkout binding must exist to unbind it"
     );
 
-    let refusal = task::start_task(&runtime, &proposed.id, None, None)
+    let refusal = task::start_task(runtime.run(), &proposed.id, None, None)
         .expect_err("a start write without a checkout binding is a typed store error");
     assert!(
         matches!(refusal, OrbitError::Store(_)),
@@ -564,7 +564,7 @@ fn deferred_footprint_reservation_outlives_the_resolved_edit_budget() {
         "task_pr_pipeline",
         json!({"task_ids": [task.id], "footprint_deferred": true, "footprint_wait_seconds": 0}),
     );
-    orbit_core::test_support::EngineHost::new(&runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .acquire_deferred_footprint(&run, "agent_implement")
         .expect("the leaf takes its deferred footprint through the dispatch boundary");
     let locks = as_operator(&runtime, "orbit.task.locks", json!({}));

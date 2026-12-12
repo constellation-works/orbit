@@ -12,10 +12,10 @@ use super::FINAL_RECOVERY_REQUEUED_EVENT;
 use super::base_check::BaseCheckCache;
 use super::plan::{Plan, RaisedDecision};
 use super::request::FinalRecoveryRequest;
-use crate::OrbitRuntime;
 use crate::app::task::{
     self, SYSTEM_ACTOR_LABEL, TaskPublicationPort, TaskRecordUpdateParams, TaskRecords,
 };
+use crate::runtime::Run;
 use crate::runtime::run::task_coupling::provider_hold::same_provider;
 
 const WAIT_EVENT: &str = "final_recovery_wait";
@@ -89,7 +89,7 @@ pub(crate) trait RecoveryWaitRead {
     fn provider_outage(&self, name: &str, now: DateTime<Utc>) -> Result<bool, OrbitError>;
 }
 
-impl RecoveryWaitRead for OrbitRuntime {
+impl RecoveryWaitRead for Run {
     fn wait_history_for_task(&self, id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
         task::get_task_history(self.stored(), id)
     }
@@ -107,6 +107,7 @@ impl RecoveryWaitRead for OrbitRuntime {
 
     fn provider_outage(&self, name: &str, now: DateTime<Utc>) -> Result<bool, OrbitError> {
         Ok(self
+            .stored()
             .provider_crew_outages(now)?
             .iter()
             .any(|outage| same_provider(outage.provider.as_deref(), Some(name)))
@@ -122,9 +123,9 @@ pub(in crate::app::task) trait RecoveryWaitMaintenance {
     fn refresh_recovery_base_checks(&self, deadline: Instant) -> Result<(), OrbitError>;
 }
 
-impl RecoveryWaitMaintenance for OrbitRuntime {
+impl RecoveryWaitMaintenance for Run {
     fn expire_recovery_waits(&self, now: DateTime<Utc>) -> Result<(), OrbitError> {
-        self.ensure_coordination_task_write_permitted()?;
+        self.stored().ensure_coordination_task_write_permitted()?;
         for (id, wait) in self.recovery_wait_inventory(None)? {
             if now < wait.expires_at {
                 continue;
@@ -147,7 +148,7 @@ impl RecoveryWaitMaintenance for OrbitRuntime {
                     RaisedDecision::review_wait_decision(publication, &summary, history, &row.task);
                 let request =
                     super::persist::prepare_decision_request(self, &row.task, &raise, now, now)?;
-                self.stores().task_records().update(
+                self.stored().stores().task_records().update(
                     &id,
                     TaskRecordUpdateParams {
                         actor: SYSTEM_ACTOR_LABEL.to_string(),
@@ -180,7 +181,7 @@ impl RecoveryWaitMaintenance for OrbitRuntime {
 
     fn refresh_recovery_base_checks(&self, deadline: Instant) -> Result<(), OrbitError> {
         let cache = self.recovery_base_cache();
-        let forge = self.task_pr_forge();
+        let forge = self.host().task_pr_forge();
         for (branch, since) in self.waiting_base_branches(deadline)? {
             if Instant::now() >= deadline {
                 break;
@@ -218,11 +219,11 @@ trait RecoveryWaitInventory {
     }
 }
 
-impl RecoveryWaitInventory for OrbitRuntime {
+impl RecoveryWaitInventory for Run {
     fn recovery_base_cache(&self) -> BaseCheckCache<'_> {
         BaseCheckCache {
-            repo: &self.paths().repo_root,
-            state_dir: &self.paths().state_dir,
+            repo: &self.base().paths().repo_root,
+            state_dir: &self.base().paths().state_dir,
         }
     }
 

@@ -53,7 +53,7 @@ fn an_agent_session_cannot_delete_a_task_through_any_tool_path() {
     let runtime = orbit_core::composition::in_memory().expect("build runtime");
     let task_id = seed_task(&runtime);
 
-    let error = orbit_core::test_support::EngineHost::new(&runtime)
+    let error = orbit_core::test_support::EngineHost::new(runtime.run())
         .run_tool_with_context(
             "orbit.task.delete",
             json!({ "id": task_id, "force": true }),
@@ -84,14 +84,14 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
     }
     let (_root, runtime, _repo) = crate::admission_audit::tool_support::test_runtime();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         orbit_core::app::task::TaskAddParams {
             title: "Audit grant".into(),
             ..Default::default()
         },
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .run_tool_with_context(
             "orbit.task.update",
             json!({"id": task.id, "granted_tools": ["orbit.auto_task:update"]}),
@@ -119,7 +119,7 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
         orbit_core::adapter::command::ToolEntryPoint::Cli,
         context.session_context.clone(),
         |input| {
-            orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
+            orbit_core::test_support::EngineHost::new(runtime.run()).run_tool_with_context(
                 "orbit.auto_task.update",
                 input,
                 context,
@@ -192,7 +192,7 @@ fn plugin_raise_denial_correlates_even_after_refusal_remapping() {
         orbit_core::adapter::command::ToolEntryPoint::Cli,
         context.session_context.clone(),
         |input| {
-            orbit_core::test_support::EngineHost::new(&runtime)
+            orbit_core::test_support::EngineHost::new(runtime.run())
                 .run_tool_with_context(name, input, context)
         },
     )

@@ -35,7 +35,7 @@ fn task(runtime: &OrbitRuntime, title: &str, status: TaskStatus, files: &[&str])
 
 fn wave(runtime: &OrbitRuntime) -> Value {
     let drain = running_run(runtime, "workspace_auto_pipeline", json!({}));
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -83,9 +83,14 @@ fn shared_markdown_beside_distinct_code_admits_both_and_stays_in_context() {
         json!([first, second]),
         "a shared Markdown file must not serialize the wave: {wave:#}"
     );
-    let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], None, 50, &[])
-            .unwrap();
+    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        runtime.run(),
+        &[],
+        None,
+        50,
+        &[],
+    )
+    .unwrap();
     for id in [&first, &second] {
         let ready = readiness_task(&readiness, id);
         assert_eq!(ready["eligible"], true, "{ready}");
@@ -112,7 +117,7 @@ fn shared_markdown_beside_distinct_code_admits_both_and_stays_in_context() {
     );
 
     let envelope = Dispatch::task_context_for_agent_input(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "jrun-envelope",
         "implement",
         &json!({"task_id": first}),

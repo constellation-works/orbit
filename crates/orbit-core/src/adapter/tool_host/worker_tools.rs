@@ -20,9 +20,9 @@ use orbit_tools::OrbitBuiltinAction;
 use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// How a claimed worker's call crosses the owner boundary. One exhaustive
@@ -160,7 +160,7 @@ fn worker_route(action: OrbitBuiltinAction) -> Option<WorkerRoute> {
 }
 
 pub(crate) fn execute(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     action: OrbitBuiltinAction,
     input: &Value,
@@ -186,9 +186,9 @@ pub(crate) fn execute(
     let machine = session
         .process_machine_id
         .as_deref()
-        .or_else(|| runtime.automation_machine_identity());
+        .or_else(|| runtime.stored().automation_machine_identity());
     if machine != Some(binding.owner_machine_id.as_str())
-        || runtime.workspace_id()? != binding.owner_workspace_id
+        || runtime.base().workspace_id()? != binding.owner_workspace_id
     {
         return Err(OrbitError::PolicyDenied(
             "worker owner destination mismatch".into(),
@@ -229,7 +229,7 @@ pub(crate) fn execute(
 
 /// A claimed worker's friction filing as its owner's claim mutation.
 fn worker_friction_add(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     binding: &WorkerInvocation,
     input: &Value,
@@ -238,7 +238,7 @@ fn worker_friction_add(
     let parsed = FrictionVerb::Add.spec().parse_input(input.clone())?;
     let model = claimed_friction_model(runtime.host(), binding);
     let (mut params, substitutions) = crate::app::friction::add_params(&parsed, Some(model))?;
-    params.actor = task::record_actor::write_provenance(runtime.actor_label()).actor;
+    params.actor = task::record_actor::write_provenance(runtime.base().actor_label()).actor;
     params.during_task = Some(binding.task_id.clone());
     let taxonomy = crate::runtime::stored::friction::store_for(runtime.stored())?.tags()?;
     crate::app::friction::resolve_applicability(runtime.stored(), &mut params, &taxonomy)?;
@@ -479,7 +479,7 @@ fn worker_artifact_read(
 /// A claimed worker's task update, or an artifact put, as its owner's claim
 /// mutation.
 fn worker_update(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     binding: &WorkerInvocation,
     input: &Value,
@@ -653,7 +653,7 @@ fn require_active_claim(runtime: &Stored, session: &ToolSessionContext) -> Resul
 }
 
 fn apply(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     mutation: ClaimMutation,
     friction_tag_substitutions: Vec<(String, String)>,

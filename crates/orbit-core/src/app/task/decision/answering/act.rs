@@ -24,7 +24,6 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use std::cell::Cell;
 
 use super::{DecisionAnswerEffects, decision_comment};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ActFailure;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
@@ -33,6 +32,7 @@ use crate::app::task::TaskRecords;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::decision::act::moved_bindings;
 use crate::app::task::decision::{ActAllows, ActCouncils};
+use crate::runtime::Run;
 use crate::runtime::{Base, Stored};
 
 /// One approved option's acts, admitted under the holder's lock and called
@@ -296,7 +296,7 @@ pub(crate) fn record_act_row(
 /// Complete the task holding `request_id`, as its approver, once every act
 /// of the approved option applied. Whichever write settles the last act
 /// does it: the approval, or the run of its `script` act.
-pub(crate) fn complete_when_every_act_applied(rt: &OrbitRuntime, task_id: &str, request_id: &str) {
+pub(crate) fn complete_when_every_act_applied(rt: &Run, task_id: &str, request_id: &str) {
     let request = match task::get_task_decision_requests(rt, task_id) {
         Ok(requests) => requests
             .into_iter()

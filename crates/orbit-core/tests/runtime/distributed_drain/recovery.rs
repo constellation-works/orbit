@@ -149,7 +149,7 @@ model = "fixture-b"
         .unwrap();
 
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        &owner,
+        owner.run(),
         "orbit.task.show",
         json!({"id": task_id}),
     )
@@ -165,7 +165,7 @@ model = "fixture-b"
         json!({"task_id": task_id, "run_id": leaf}),
     ] {
         assert_eq!(
-            orbit_core::test_support::EngineHost::new(&owner)
+            orbit_core::test_support::EngineHost::new(owner.run())
                 .activity_implementer_identity(&input)
                 .unwrap(),
             (None, None),
@@ -207,7 +207,8 @@ model = "fixture-b"
     let job = orbit_core::app::run::show_job_catalog_entry(owner.host(), BLOCKED_TASK_RECOVERY_JOB)
         .unwrap();
     let recovery =
-        orbit_core::app::run::run_job_v2_from_yaml(&owner, &job.path, input.to_json()).unwrap();
+        orbit_core::app::run::run_job_v2_from_yaml(owner.run(), &job.path, input.to_json())
+            .unwrap();
     assert!(recovery.success, "{recovery:#?}");
     let prepared = &recovery.pipeline["prepare"]["recovery"];
     assert_eq!(prepared["run_id"], leaf);
@@ -242,7 +243,7 @@ model = "fixture-b"
             .collect::<Vec<_>>(),
         [("recovery_a", 7), ("recovery_b", 3)]
     );
-    let config = orbit_core::test_support::EngineHost::new(&owner)
+    let config = orbit_core::test_support::EngineHost::new(owner.run())
         .agent_crew_config_for_input(&json!({
             "run_id": leaf,
             "job_run_id": recovery.run_id,
@@ -252,7 +253,7 @@ model = "fixture-b"
         .unwrap();
     assert_eq!(
         config,
-        orbit_core::test_support::EngineHost::new(&owner)
+        orbit_core::test_support::EngineHost::new(owner.run())
             .agent_crew_config_for_input(&json!({"crew": frozen.crew}))
             .unwrap()
             .unwrap()
@@ -334,7 +335,7 @@ model = "fixture-b"
             .finalize_job_run(&run.run_id, JobRunState::Failed, Utc::now(), None)
             .unwrap();
         let task = task::add_task(
-            &owner,
+            owner.run(),
             orbit_core::app::task::TaskAddParams {
                 title: "Local recovery evidence".into(),
                 plan: "Exercise recorded run evidence".into(),
@@ -344,7 +345,7 @@ model = "fixture-b"
             },
         )
         .unwrap();
-        orbit_core::test_support::EngineHost::new(&owner)
+        orbit_core::test_support::EngineHost::new(owner.run())
             .apply_task_automation_update(
                 &task.id,
                 orbit_engine::TaskAutomationUpdate {
@@ -354,7 +355,7 @@ model = "fixture-b"
                 },
             )
             .unwrap();
-        orbit_core::test_support::EngineHost::new(&owner)
+        orbit_core::test_support::EngineHost::new(owner.run())
             .apply_task_automation_update(
                 &task.id,
                 orbit_engine::TaskAutomationUpdate {
@@ -368,7 +369,7 @@ model = "fixture-b"
         let task = task::get_task(owner.stored(), &task.id).unwrap();
         assert_eq!(task.job_run_machine, location);
         let shown = orbit_core::adapter::tool_execution::run_tool(
-            &owner,
+            owner.run(),
             "orbit.task.show",
             json!({"id": task.id}),
         )
@@ -376,7 +377,7 @@ model = "fixture-b"
         assert_eq!(shown["resolved_crew"], "recorded_local_crew");
         assert_eq!(shown["crew_model"], "gpt-6-sol");
         assert_eq!(
-            orbit_core::test_support::EngineHost::new(&owner)
+            orbit_core::test_support::EngineHost::new(owner.run())
                 .activity_implementer_identity(&json!({"task_id": task.id}))
                 .unwrap(),
             (Some("codex".into()), Some("codex".into()))
@@ -394,7 +395,8 @@ model = "fixture-b"
             observed: task::final_recovery_revision(owner.stored(), &task).unwrap(),
         };
         let recovery =
-            orbit_core::app::run::run_job_v2_from_yaml(&owner, &job.path, input.to_json()).unwrap();
+            orbit_core::app::run::run_job_v2_from_yaml(owner.run(), &job.path, input.to_json())
+                .unwrap();
         assert!(recovery.success, "{recovery:#?}");
         let prepared = &recovery.pipeline["prepare"]["recovery"];
         assert_eq!(prepared["failed_step_id"], "local_failure_step");
@@ -450,7 +452,7 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
         .unwrap();
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
         task::update_task_as_human(
-            owner,
+            owner.run(),
             &task,
             TaskUpdateParams {
                 status: Some(status),
@@ -464,7 +466,7 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
     }
     assert!(
         task::update_task_as_human(
-            owner,
+            owner.run(),
             &task,
             TaskUpdateParams {
                 status: Some(TaskStatus::Done),
@@ -494,7 +496,7 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
         JobRunState::Running
     );
     task::update_task_as_human(
-        owner,
+        owner.run(),
         &task,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -568,7 +570,7 @@ fn a_claimed_leaf_final_recovery_decision_is_applied_by_the_owner_through_settle
     let seen = at_settlement.clone();
     *pair.wire.before_settle.lock().unwrap() = Some(Box::new(move || {
         let task = orbit_core::adapter::tool_execution::run_tool(
-            &owner,
+            owner.run(),
             "orbit.task.show",
             json!({"id": task_id}),
         );
@@ -675,7 +677,7 @@ fn a_friction_the_claimed_recovery_records_leaves_its_requeue_standing() {
     .unwrap();
 
     orbit_core::adapter::tool_execution::run_tool(
-        &bound,
+        bound.run(),
         "orbit.friction.add",
         json!({"body": "The golden fixtures timed out.", "model": "codex"}),
     )
@@ -877,7 +879,7 @@ fn an_exhausted_claimed_review_requeues_onto_a_new_claim() {
 
     // The operator runs the requeue the action names.
     task::requeue_task_as_operator(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &task,
         "requeue after the claimed leaf exhausted its review budget",
         task::OperatorRequeueDisposition::Resume,
@@ -953,7 +955,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     assert_eq!(pair.owner_status(&task), "blocked");
     assert_eq!(kept_records(&task), 0, "no candidate, no record");
     let requeued = task::requeue_task_as_operator(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &task,
         "nothing to keep",
         task::OperatorRequeueDisposition::Resume,
@@ -1006,7 +1008,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
 
     // The operator rewrites the task: the candidate implements the old one.
     task::update_task_as_human(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("A rewritten task the candidate does not implement.".into()),
@@ -1016,7 +1018,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     )
     .expect("the operator edits the task");
     let refused = task::requeue_task_as_operator(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &task,
         "keep the candidate",
         task::OperatorRequeueDisposition::Resume,
@@ -1033,7 +1035,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     assert_eq!(pair.owner_status(&task), "blocked", "nothing was changed");
     let owner = &pair.wire.owner;
     let freshness = || {
-        orbit_core::test_support::EngineHost::new(owner)
+        orbit_core::test_support::EngineHost::new(owner.run())
             .kept_claim_candidate(&task)
             .unwrap()
             .expect("the claim kept a candidate")
@@ -1046,7 +1048,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     );
     assert!(
         task::task_has_discardable_candidate(
-            owner,
+            owner.run(),
             &task::get_task(owner.stored(), &task).unwrap()
         )
         .unwrap(),
@@ -1054,7 +1056,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     );
 
     let discarded = task::requeue_task_as_operator(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &task,
         "start over on the rewritten task",
         task::OperatorRequeueDisposition::DiscardCandidate,
@@ -1070,14 +1072,14 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     );
     assert!(
         !task::task_has_discardable_candidate(
-            owner,
+            owner.run(),
             &task::get_task(owner.stored(), &task).unwrap()
         )
         .unwrap(),
         "a discarded candidate is no longer discardable"
     );
     let repeated = task::requeue_task_as_operator(
-        owner,
+        owner.run(),
         &task,
         "again",
         task::OperatorRequeueDisposition::DiscardCandidate,
@@ -1155,7 +1157,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     assert_eq!(pair.owner_status(&task), "blocked");
 
     let kept = task::requeue_task_as_operator(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &task,
         "keep the pushed candidate",
         task::OperatorRequeueDisposition::Resume,
@@ -1187,7 +1189,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     assert_eq!(pair.owner_status(&task), "blocked");
 
     let again = task::requeue_task_as_operator(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &task,
         "the later claim kept nothing",
         task::OperatorRequeueDisposition::Resume,
@@ -1229,7 +1231,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
     task::update_task_as_human(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("A rewritten task the candidate does not implement.".into()),
@@ -1239,7 +1241,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     )
     .expect("the operator edits the task");
     let refused = task::requeue_task_as_operator(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &task,
         "keep the candidate",
         task::OperatorRequeueDisposition::Resume,
@@ -1256,7 +1258,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     assert_eq!(pair.owner_status(&task), "blocked", "nothing was changed");
 
     let discarded = task::requeue_task_as_operator(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &task,
         "start over on the rewritten task",
         task::OperatorRequeueDisposition::DiscardCandidate,
@@ -1345,7 +1347,7 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
             match intervention {
                 "description" | "criteria" => {
                     task::update_task_as_human(
-                        owner,
+                        owner.run(),
                         &claim.task_id,
                         TaskUpdateParams {
                             description: (intervention == "description")
@@ -1365,7 +1367,7 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
                         TaskStatus::Blocked,
                     ] {
                         task::update_task_as_human(
-                            owner,
+                            owner.run(),
                             &claim.task_id,
                             TaskUpdateParams {
                                 status: Some(status),
@@ -1380,7 +1382,7 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
                     // Run bookkeeping may advance updated_at without granting
                     // a new lifecycle episode or invalidating this recovery.
                     task::update_task_as_human(
-                        owner,
+                        owner.run(),
                         &claim.task_id,
                         TaskUpdateParams {
                             execution_summary: Some("settlement transport retried".into()),
@@ -1701,7 +1703,7 @@ fn a_moved_failure_revision_is_refused_without_a_fetch() {
         orbit_types::task::TaskStatus::Blocked
     );
     task::update_task_as_human(
-        owner,
+        owner.run(),
         &claim.task_id,
         task::TaskUpdateParams {
             description: Some("operator revised request".into()),

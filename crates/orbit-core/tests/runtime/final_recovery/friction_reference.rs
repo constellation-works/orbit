@@ -38,12 +38,17 @@ fn existing(reference: &str) -> Value {
 }
 
 fn apply(fixture: &Fixture, task: &str, decision: &Value) -> FinalRecoveryOutcome {
-    task::apply_final_recovery(&fixture.runtime, &request(fixture, task), Some(decision)).unwrap()
+    task::apply_final_recovery(
+        fixture.runtime.run(),
+        &request(fixture, task),
+        Some(decision),
+    )
+    .unwrap()
 }
 
 fn add_friction(runtime: &OrbitRuntime, body: &str) -> Value {
     orbit_core::adapter::tool_execution::run_tool(
-        runtime,
+        runtime.run(),
         "orbit.friction.add",
         json!({"body": body, "model": "codex"}),
     )
@@ -51,7 +56,7 @@ fn add_friction(runtime: &OrbitRuntime, body: &str) -> Value {
 }
 
 fn friction_count(runtime: &OrbitRuntime) -> usize {
-    orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.friction.list", json!({}))
+    orbit_core::adapter::tool_execution::run_tool(runtime.run(), "orbit.friction.list", json!({}))
         .unwrap()
         .as_array()
         .unwrap()
@@ -157,7 +162,7 @@ fn another_workspaces_canonical_reference_reads_like_a_missing_one() {
     assert_eq!(friction_count(&fixture.runtime), 1);
     assert_eq!(friction_count(&other), 1);
     let after = orbit_core::adapter::tool_execution::run_tool(
-        &other,
+        other.run(),
         "orbit.friction.show",
         json!({"id": foreign["id"]}),
     )
@@ -184,7 +189,7 @@ fn a_new_report_is_still_filed_against_the_task() {
     );
     assert_eq!(fixture.status(&task), "blocked");
     let reports = orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.friction.list",
         json!({}),
     )

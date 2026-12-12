@@ -255,7 +255,7 @@ fn pushed() -> Value {
 
 /// The drain's crew window, as `orbit run show <drain>` reports it.
 fn window(pair: &Pair, drain: &str) -> PullCrewWindow {
-    orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, drain)
+    orbit_core::unit::distributed::pull_drain_crew_window(pair.follower.run(), drain)
         .unwrap()
         .expect("a pull drain has a crew window")
 }
@@ -413,7 +413,7 @@ fn held_entry<'a>(pull: &'a Value, list: &str, task: &str) -> Option<&'a Value> 
 /// Cancel `leaf` as an operator does with `orbit run cancel`.
 fn cancel_leaf(pair: &Pair, leaf: &str, reason: &str, block: bool) {
     let cancel = orbit_core::app::run::cancel_job_run_with_options_and_policy(
-        &pair.follower,
+        pair.follower.run(),
         leaf,
         "operator",
         "cli",
@@ -500,7 +500,7 @@ fn commit_file(repo: &Path, file: &str, content: &str, msg: &str) -> String {
 
 fn det_action(runtime: &OrbitRuntime, name: &str, input: &Value) -> Result<Value, OrbitError> {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         name,
         &json!({}),
         input,
@@ -511,7 +511,7 @@ fn det_action(runtime: &OrbitRuntime, name: &str, input: &Value) -> Result<Value
 }
 
 fn run_det(runtime: &OrbitRuntime, name: &str, input: &Value) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic(name, &json!({}), input, ToolContext::default())
         .unwrap()
 }
@@ -526,7 +526,7 @@ fn observe_run_tool(
     } else {
         BTreeSet::new()
     };
-    orbit_core::test_support::EngineHost::new(runtime).run_tool_with_context(
+    orbit_core::test_support::EngineHost::new(runtime.run()).run_tool_with_context(
         "orbit.workflow.run.observe",
         json!({"id": run_id}),
         ToolContext {
@@ -834,7 +834,7 @@ fn an_upgrade_refused_agent_releases_the_claim_and_the_next_claim_resumes_it() {
 fn an_upgrade_quiesced_leaf_settles_outside_the_failure_count() {
     let ctx = Claimed::sol();
     orbit_core::app::run::record_upgrade_interruption_for_test(
-        &ctx.pair.follower,
+        ctx.pair.follower.run(),
         &ctx.leaf,
         4242,
         orbit_common::fs::generation::ParticipantRole::Drain,
@@ -1013,7 +1013,7 @@ fn the_owner_lists_a_follower_leaf_release_with_its_evidence_class() {
     let run = pair.follower_jobs.get_job_run(&leaf).unwrap().unwrap();
     assert!(
         orbit_core::adapter::tool_execution::run_tool(
-            &pair.wire.owner,
+            pair.wire.owner.run(),
             "orbit.workflow.run.show",
             json!({"id": leaf})
         )
@@ -1515,7 +1515,7 @@ fn host_failures_hold_the_task_and_suppress_the_host_for_the_window() {
         };
         let attention =
             orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-                &ctx.pair.wire.owner,
+                ctx.pair.wire.owner.run(),
                 "orbit.attention",
                 json!({"kind": "blocked"}),
                 None,
@@ -1591,7 +1591,7 @@ fn host_failures_hold_the_task_and_suppress_the_host_for_the_window() {
         );
         assert_eq!(ctx.status(), "blocked");
         task::requeue_task_as_operator(
-            &ctx.pair.wire.owner,
+            ctx.pair.wire.owner.run(),
             &ctx.task,
             "operator resolved the prerequisite",
             task::OperatorRequeueDisposition::Resume,
@@ -1641,7 +1641,7 @@ fn a_leaf_whose_red_base_turned_green_keeps_its_candidate_without_a_hold() {
     // settlement only reads that recorded result.
     assert!(matches!(
         orbit_engine::baseline_hold_status(
-            &orbit_core::test_support::EngineHost::new(&pair.follower),
+            &orbit_core::test_support::EngineHost::new(pair.follower.run()),
             repo,
             &hold
         ),
@@ -1936,7 +1936,7 @@ fn a_failed_leaf_names_its_cause_in_owner_history() {
     // settlement for an entry written before the note existed.
     let run_failures = || {
         let view = orbit_core::adapter::tool_execution::run_tool(
-            &ctx.pair.wire.owner,
+            ctx.pair.wire.owner.run(),
             "orbit.codebase.analytics",
             json!({"window": "all", "min_support": 1}),
         )
@@ -2209,7 +2209,7 @@ fn a_base_conflict_keeps_the_candidate_and_the_next_claim_resumes_it() {
         "[transient_failure] the network dropped",
     );
     orbit_core::adapter::tool_execution::run_tool(
-        &ctx.pair.wire.owner,
+        ctx.pair.wire.owner.run(),
         "orbit.task.update",
         json!({"id": ctx.task, "description": "A different change than the candidate made."}),
     )
@@ -2233,7 +2233,7 @@ fn a_discarded_candidate_is_not_resumed() {
     assert_eq!(ctx.status(), "backlog");
 
     task::update_task_with_identity(
-        &ctx.pair.wire.owner,
+        ctx.pair.wire.owner.run(),
         &ctx.task,
         orbit_core::app::task::TaskUpdateParams {
             discard_candidate: true,
@@ -2269,7 +2269,7 @@ fn a_lost_owner_route_fails_the_step_as_owner_route() {
     let bound = ctx.bound(Arc::new(Unreachable));
 
     let error = orbit_core::adapter::tool_execution::run_tool(
-        &bound,
+        bound.run(),
         "orbit.task.show",
         json!({"id": ctx.task}),
     )
@@ -2312,7 +2312,7 @@ fn a_lost_owner_route_during_envelope_loading_fails_as_owner_route() {
     let bound = ctx.bound(Arc::new(Unreachable));
 
     let error = Dispatch::task_context_for_agent_input(
-        &orbit_core::test_support::EngineHost::new(&bound),
+        &orbit_core::test_support::EngineHost::new(bound.run()),
         &ctx.leaf,
         "implement_one",
         &json!({"task_id": ctx.task}),
@@ -2340,7 +2340,7 @@ fn a_lost_owner_route_during_envelope_loading_fails_as_owner_route() {
 
     let broken = ctx.bound(Arc::new(Broken));
     let untyped = Dispatch::task_context_for_agent_input(
-        &orbit_core::test_support::EngineHost::new(&broken),
+        &orbit_core::test_support::EngineHost::new(broken.run()),
         &ctx.leaf,
         "implement_one",
         &json!({"task_id": ctx.task}),
@@ -2727,11 +2727,11 @@ fn native_metadata_denial_releases_claim_as_environment() {
             panic!("probe native Git metadata write denial: {error}");
         }
     };
-    let result = orbit_core::app::run::execute_pipeline_run_worker(&bound, &leaf);
+    let result = orbit_core::app::run::execute_pipeline_run_worker(bound.run(), &leaf);
     std::fs::set_permissions(&git_dir, original).unwrap();
     assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);
     result.expect_err("metadata denial stops worker setup");
-    let run = orbit_core::app::run::show_job_run(&pair.follower, &leaf).unwrap();
+    let run = orbit_core::app::run::show_job_run(pair.follower.run(), &leaf).unwrap();
     let step = run.steps.last().unwrap();
     assert_eq!(
         step.typed_failure_code(),
@@ -2789,7 +2789,7 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
         assert_acct(row, outcome, counts, reason, task);
     };
     let run_worker = |bound: &OrbitRuntime, leaf: &str| {
-        orbit_core::app::run::execute_pipeline_run_worker(bound, leaf)
+        orbit_core::app::run::execute_pipeline_run_worker(bound.run(), leaf)
     };
 
     // 1. Stale retained branch: leaf holds with `delivery_stale_branch`, keeps
@@ -2821,7 +2821,7 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
         "expected typed StaleBranch delivery refusal: {err:?}"
     );
     assert_eq!(pair.run_state(&leaf_stale), JobRunState::Held);
-    let run = orbit_core::app::run::show_job_run(&pair.follower, &leaf_stale).unwrap();
+    let run = orbit_core::app::run::show_job_run(pair.follower.run(), &leaf_stale).unwrap();
     let step = run.steps.last().expect("diagnostic step");
     assert_eq!(
         step.error_code.as_deref(),

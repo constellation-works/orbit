@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::app::doctor::*;
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// The check name of the row reporting sources this process could not check.
 const ENV_PASS_UNVERIFIED_CHECK: &str = "env-pass-unverified";
@@ -34,12 +35,12 @@ const ENV_PASS_UNVERIFIED_CHECK: &str = "env-pass-unverified";
 /// source verified absent for its launch environment, such as one a managed
 /// service's own environment lacks, stays in the `env-pass` warning.
 pub(in crate::app::doctor) fn doctor_check_env_pass(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     env: &Env,
     host: &dyn Host,
 ) -> Vec<WorkspaceDoctorResult> {
-    let hidden = evaluating_scope_hidden(&runtime.global_root());
-    let unset = runtime.unset_env_pass_names();
+    let hidden = evaluating_scope_hidden(&runtime.base().global_root());
+    let unset = runtime.base().unset_env_pass_names();
     // Judge the environment runs actually receive: names `clock.env` supplies
     // count as held. Names only; values never leave the file.
     let clock_held = clock_held_pass_names(runtime.base(), &unset);
@@ -58,7 +59,7 @@ pub(in crate::app::doctor) fn doctor_check_env_pass(
         .collect();
     let crews = crate::app::run::configured_crew_env_sources(runtime.base());
     let service_warnings =
-        host.crew_source_environment_warnings(&runtime.global_root(), &crews, env);
+        host.crew_source_environment_warnings(&runtime.base().global_root(), &crews, env);
     if effective_unset.is_empty() && crew_unset.is_empty() && service_warnings.is_empty() {
         return vec![check(
             "env-pass",

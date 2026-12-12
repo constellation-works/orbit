@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 use super::{AgentFacts, AgentQuery, AgentRole, WindowBounds, attribution, fact, role, score};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Recovery controls available to the caller of an agent detail request.
 #[derive(Clone, Copy)]
@@ -44,7 +44,7 @@ struct DetailRowSelector<'a> {
 
 /// Scan the workspace once for every agent scorecard. A task whose
 /// history cannot be read keeps its envelope facts.
-pub fn agent_scan(rt: &OrbitRuntime) -> Result<AgentFacts, OrbitError> {
+pub fn agent_scan(rt: &Run) -> Result<AgentFacts, OrbitError> {
     fact::scan(rt)
 }
 
@@ -52,7 +52,7 @@ pub fn agent_scan(rt: &OrbitRuntime) -> Result<AgentFacts, OrbitError> {
 /// (the CLI and the `orbit.agents.*` tools), so the response reports a
 /// cache period of zero.
 pub fn agent_role_scorecard(
-    rt: &OrbitRuntime,
+    rt: &Run,
     role: AgentRole,
     query: &AgentQuery,
 ) -> Result<Value, OrbitError> {
@@ -66,14 +66,11 @@ pub fn agent_role_scorecard(
 
 /// Scan, then report the implementer by-type cell matrix, with a cache
 /// period of zero as on [`agent_role_scorecard`].
-pub(super) fn by_type_scorecard(
-    rt: &OrbitRuntime,
-    query: &AgentQuery,
-) -> Result<Value, OrbitError> {
+pub(super) fn by_type_scorecard(rt: &Run, query: &AgentQuery) -> Result<Value, OrbitError> {
     Ok(agent_by_type_scorecard(
         &agent_scan(rt)?,
         query,
-        rt.task_types(),
+        rt.base().task_types(),
         Duration::ZERO,
     ))
 }
@@ -81,17 +78,17 @@ pub(super) fn by_type_scorecard(
 /// Scan, then export one row per implemented task, with a cache period
 /// of zero as on [`agent_role_scorecard`]. Read-only: it writes no
 /// snapshot and refreshes no cache beyond that scan.
-pub fn per_task_export(rt: &OrbitRuntime, query: &AgentQuery) -> Result<Value, OrbitError> {
+pub fn per_task_export(rt: &Run, query: &AgentQuery) -> Result<Value, OrbitError> {
     Ok(agent_per_task_export(
         &agent_scan(rt)?,
         query,
-        rt.task_types(),
+        rt.base().task_types(),
         Duration::ZERO,
     ))
 }
 
 pub(super) fn agent_role_detail_with_effort(
-    rt: &OrbitRuntime,
+    rt: &Run,
     role: AgentRole,
     query: &AgentQuery,
     crew: &str,

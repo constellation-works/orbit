@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::V2RunFinalizationOptions;
-use crate::OrbitRuntime;
 use crate::app::run::ResumePlan;
 use crate::app::run::SYSTEM_AUDIT_IDENTITY;
 use crate::app::run::{
@@ -22,6 +21,7 @@ use crate::app::run::{
 use crate::app::run::{PipelineInvokeResult, PipelineSubmission};
 use crate::app::run::{delivery, log_best_effort};
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 use crate::unit::crew_pool;
 
 #[derive(Debug, Clone)]
@@ -52,7 +52,7 @@ pub struct V2JobRunResult {
 /// rejected.
 #[cfg(feature = "test-support")]
 pub fn run_job_v2_from_yaml(
-    rt: &OrbitRuntime,
+    rt: &Run,
     yaml_path: &Path,
     input: Value,
 ) -> Result<V2JobRunResult, OrbitError> {
@@ -68,16 +68,13 @@ pub fn run_job_v2_from_yaml(
 /// surface, including agent steps. Use `submit_resume_run`
 /// to continue from the failed step instead.
 #[cfg(feature = "test-support")]
-pub fn replay_job_run(
-    rt: &OrbitRuntime,
-    source_run_id: &str,
-) -> Result<V2JobRunResult, OrbitError> {
+pub fn replay_job_run(rt: &Run, source_run_id: &str) -> Result<V2JobRunResult, OrbitError> {
     replay_job_run_with_claim(rt, source_run_id, None)
 }
 
 /// Foreground replay with the operator's workspace claim token.
 pub fn replay_job_run_with_claim(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source_run_id: &str,
     claim_token: Option<&str>,
 ) -> Result<V2JobRunResult, OrbitError> {
@@ -111,7 +108,7 @@ pub fn replay_job_run_with_claim(
 /// Persist a whole-run replay and submit it to a detached worker.
 /// Uses today's catalog and admission policy, with no source checkpoints.
 pub fn submit_replay_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source_run_id: &str,
     actor: Option<&str>,
     claim_token: Option<&str>,
@@ -129,11 +126,12 @@ pub fn submit_replay_run(
 }
 
 fn admit_job_run_replay(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source_run_id: &str,
     claim_token: Option<&str>,
 ) -> Result<(JobRun, Value), OrbitError> {
-    rt.require_workspace_claim("orbit.job.replay", claim_token)?;
+    rt.stored()
+        .require_workspace_claim("orbit.job.replay", claim_token)?;
     let source = crate::app::run::show_job_run(rt, source_run_id)?;
     let mut input = source.input.clone().unwrap_or_else(|| json!({}));
     let task_ids: Vec<String> = crate::app::run::task_ids_from_input(&input)
@@ -154,7 +152,7 @@ fn admit_job_run_replay(
 }
 
 fn run_job_v2_from_yaml_with_retry_source(
-    rt: &OrbitRuntime,
+    rt: &Run,
     yaml_path: &Path,
     input: Value,
     retry_source_run_id: Option<String>,
@@ -200,10 +198,11 @@ fn run_job_v2_from_yaml_with_retry_source(
         resume.is_some() || retry_source_run_id.is_some(),
     )?;
     let scheduled_at = chrono::Utc::now();
-    rt.ensure_registered_record_workspace()?;
+    rt.base().ensure_registered_record_workspace()?;
     let mut trigger = JobRunTrigger::cli();
-    crate::app::run::stamp_run_starter(&mut trigger, || rt.local_record_actor());
+    crate::app::run::stamp_run_starter(&mut trigger, || rt.host().local_record_actor());
     let run = rt
+        .stored()
         .stores()
         .jobs()
         .with_submission_trigger(trigger.clone())
@@ -225,9 +224,11 @@ fn run_job_v2_from_yaml_with_retry_source(
     let started_at = chrono::Utc::now();
     let start = crate::app::run::seed_v2_pipeline_run(rt.host(), &run, &input, resume, trigger)
         .and_then(|()| {
-            rt.stores()
-                .jobs()
-                .mark_job_run_running(&run.run_id, started_at, std::process::id())
+            rt.stored().stores().jobs().mark_job_run_running(
+                &run.run_id,
+                started_at,
+                std::process::id(),
+            )
         })
         .inspect_err(|error| {
             log_best_effort(
@@ -302,7 +303,7 @@ fn run_job_v2_from_yaml_with_retry_source(
 /// or a run whose earlier worker died after checkpointing — continues from
 /// the first non-successful step instead of replaying completed work.
 pub(crate) fn run_job_v2_from_yaml_with_run_id_and_resume(
-    rt: &OrbitRuntime,
+    rt: &Run,
     yaml_path: &Path,
     input: Value,
     run_id_override: Option<String>,
@@ -320,7 +321,7 @@ pub(crate) fn run_job_v2_from_yaml_with_run_id_and_resume(
 }
 
 fn run_job_v2_from_yaml_with_run_context(
-    rt: &OrbitRuntime,
+    rt: &Run,
     yaml_path: &Path,
     input: Value,
     run_id_override: Option<String>,
@@ -339,9 +340,10 @@ fn run_job_v2_from_yaml_with_run_context(
     // its grant checks out; a missing or invalid manifest fails this
     // load, naming the manifest file.
     let catalog = rt
+        .host()
         .v2_activity_catalog()
         .map_err(|err| OrbitError::InvalidInput(format!("build activity catalog: {err}")))?;
-    let scripts = rt.v2_script_catalog()?;
+    let scripts = rt.base().v2_script_catalog()?;
     resolve_job_catalog_refs_with_scripts_for_execution(&mut asset.spec, &catalog, &scripts)
         .map_err(dispatch_error_to_orbit)?;
 
@@ -357,12 +359,12 @@ fn run_job_v2_from_yaml_with_run_context(
     // script evidence, including foreground runs without submission snapshots.
     crate::app::run::write_run_definition_snapshot(rt.base(), &run_id, &yaml)?;
 
-    let audit_root = rt.paths().audit_dir.clone();
-    let workspace_path = rt.paths().repo_root.clone();
+    let audit_root = rt.base().paths().audit_dir.clone();
+    let workspace_path = rt.base().paths().repo_root.clone();
     let writer = V2AuditWriter::with_disk_sinks(
         &audit_root,
-        rt.stores().host_store().clone(),
-        rt.workspace_id()?,
+        rt.stored().stores().host_store().clone(),
+        rt.base().workspace_id()?,
         &run_id,
         SYSTEM_AUDIT_IDENTITY,
         Some(workspace_path.as_path()),

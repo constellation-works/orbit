@@ -3,6 +3,7 @@ use orbit_types::workflow::RESIDENT_TAG;
 use super::*;
 use crate::app::task;
 use crate::app::task::TaskResidentPort;
+use crate::runtime::Run;
 
 /// What a caller asks of a task start: the status note and comment, the
 /// writing agent and model, the crew and plan, field edits applied with the
@@ -35,7 +36,7 @@ struct StartTaskOptions {
 
 #[cfg(feature = "test-support")]
 pub fn start_task(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     note: Option<String>,
     comment: Option<String>,
@@ -55,7 +56,7 @@ pub fn start_task(
 }
 
 pub fn start_task_with_identity_and_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     request: TaskStartRequest,
 ) -> Result<Task, OrbitError> {
@@ -70,7 +71,7 @@ pub fn start_task_with_identity_and_crew(
 }
 
 pub(crate) fn start_task_as_system(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     note: Option<String>,
     comment: Option<String>,
@@ -90,11 +91,11 @@ pub(crate) fn start_task_as_system(
 }
 
 fn start_task_with_actor_label_override(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     options: StartTaskOptions,
 ) -> Result<Task, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let StartTaskOptions {
         request:
             TaskStartRequest {
@@ -121,9 +122,10 @@ fn start_task_with_actor_label_override(
         ));
     }
     let comment = comment.map(|value| redact_all(&value));
-    let (canonical_agent, canonical_model) =
-        rt.try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
-    let actor = rt.actor().clone();
+    let (canonical_agent, canonical_model) = rt
+        .base()
+        .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
+    let actor = rt.base().actor().clone();
     let effective_label = match actor_label_override.clone() {
         Some(label) => label,
         None => effective_actor_label(
@@ -208,13 +210,14 @@ fn start_task_with_actor_label_override(
             let resolved_crew_override = if start_edits.crew.is_some() {
                 start_edits.crew.clone().flatten()
             } else {
-                rt.canonical_task_crew_name(crew_override.as_deref())?
+                rt.host()
+                    .canonical_task_crew_name(crew_override.as_deref())?
             };
             // An operator starting a human crew's work has no agent crew to
             // resolve; the dispatch refusal is for agents only.
             let starting_crew = resolved_crew_override.as_deref().or(task.crew.as_deref());
-            if !rt.is_human_crew(starting_crew) {
-                rt.resolve_and_log_crew_for_task_start(
+            if !rt.host().is_human_crew(starting_crew) {
+                rt.host().resolve_and_log_crew_for_task_start(
                     id,
                     resolved_crew_override.as_deref(),
                     task.crew.as_deref(),
@@ -288,7 +291,8 @@ fn start_task_with_actor_label_override(
             // The start write can still be refused after approval, for
             // example by a concurrent claim. Report that partial outcome.
             if approved_from_proposed {
-                rt.stores()
+                rt.stored()
+                    .stores()
                     .task_records()
                     .update(
                         id,
@@ -306,6 +310,7 @@ fn start_task_with_actor_label_override(
                     .map_err(start_error)?;
             }
             let task = rt
+                .stored()
                 .stores()
                 .task_records()
                 .update(

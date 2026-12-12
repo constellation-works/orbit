@@ -47,7 +47,7 @@ fn readiness_and_run_show_name_lock_holders_and_unfinished_dependencies() {
                       dependencies: Vec<orbit_types::identity::OrbitId>,
                       tags: &[&str]| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: "Waiting task observation fixture".into(),

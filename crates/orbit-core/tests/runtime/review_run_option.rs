@@ -100,7 +100,7 @@ fn ship(
     review: Option<ReviewLayer>,
 ) -> Result<orbit_core::app::run::PipelineInvokeResult, OrbitError> {
     orbit_core::app::run::submit_ship_run(
-        runtime,
+        runtime.run(),
         orbit_core::app::run::ShipRunRequest {
             mode,
             base_branch: Some("main"),
@@ -123,7 +123,7 @@ fn drain(
     review: Option<ReviewLayer>,
 ) -> Result<orbit_core::app::run::PipelineInvokeResult, OrbitError> {
     orbit_core::app::run::submit_workspace_auto_run(
-        runtime,
+        runtime.run(),
         orbit_core::app::run::AutoDrainRequest {
             for_seconds: Some(600),
             max_active_leaf_runs: Some(1),
@@ -153,7 +153,7 @@ fn refusal(result: Result<orbit_core::app::run::PipelineInvokeResult, OrbitError
 /// start still persisted it.
 fn submitted(runtime: &OrbitRuntime, job: &str) -> String {
     orbit_core::app::run::list_job_runs(
-        runtime,
+        runtime.run(),
         JobRunListParams {
             job_id: Some(job.to_string()),
             limit: Some(1),
@@ -172,7 +172,7 @@ fn layer(runtime: &OrbitRuntime, run_id: &str) -> Value {
 }
 
 fn runs(runtime: &OrbitRuntime) -> usize {
-    orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default())
+    orbit_core::app::run::list_job_runs(runtime.run(), JobRunListParams::default())
         .unwrap()
         .len()
 }
@@ -233,7 +233,8 @@ fn a_run_option_adds_review_that_children_and_resumes_keep() {
     assert_ne!(plain["source"], "run-option", "{plain}");
 
     // A resume carries its persisted admission forward unchanged.
-    let _ = orbit_core::app::run::submit_resume_run(&runtime, &resumed_from, Some("test"), None);
+    let _ =
+        orbit_core::app::run::submit_resume_run(runtime.run(), &resumed_from, Some("test"), None);
     let resumed = submitted(&runtime, "task_auto_pipeline");
     assert_ne!(resumed, resumed_from, "the resume persisted a new run");
     assert_eq!(
@@ -250,7 +251,7 @@ fn a_run_option_adds_review_that_children_and_resumes_keep() {
     // routed to local delivery is held rather than admitted to be refused.
     let live = running_drain(
         &runtime,
-        orbit_core::app::run::show_job_run(&runtime, &window)
+        orbit_core::app::run::show_job_run(runtime.run(), &window)
             .unwrap()
             .input
             .unwrap(),
@@ -276,7 +277,7 @@ fn a_run_option_adds_review_that_children_and_resumes_keep() {
         ..ToolContext::default()
     };
     // The child is admitted, then its worker cannot start.
-    let _ = orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
+    let _ = orbit_core::test_support::EngineHost::new(runtime.run()).run_tool_with_context(
         "orbit.pipeline.invoke",
         json!({"job_name": "task_auto_pipeline", "input": {"task_ids": [], "mode": "pr"}}),
         context,
@@ -286,7 +287,7 @@ fn a_run_option_adds_review_that_children_and_resumes_keep() {
     assert_eq!(layer(&runtime, &child), expected);
 
     let local = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "routed locally".into(),
             description: "Fixture task.".into(),
@@ -303,7 +304,7 @@ fn a_run_option_adds_review_that_children_and_resumes_keep() {
     .unwrap()
     .id
     .to_string();
-    let listed = orbit_core::test_support::EngineHost::new(&runtime)
+    let listed = orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -448,7 +449,7 @@ fn conflicting_or_unrunnable_requests_are_refused_before_any_run() {
 fn requests_outside_a_delivery_run_are_refused() {
     let (_root, runtime) = open(ShipMode::Pr, CREW, false);
     let submit = |job: &str, input: Value| match orbit_core::app::run::submit_pipeline_run(
-        &runtime,
+        runtime.run(),
         job,
         input,
         None,
@@ -502,7 +503,7 @@ fn the_pre_landing_pool_names_the_captured_reviewer() {
         for review in [ReviewLayer::BeforeLanding, ReviewLayer::BeforePr] {
             ship(&runtime, ShipMode::Pr, Some(review)).expect_err("the worker never starts");
             let run = submitted(&runtime, "task_auto_pipeline");
-            let input = orbit_core::app::run::show_job_run(&runtime, &run)
+            let input = orbit_core::app::run::show_job_run(runtime.run(), &run)
                 .unwrap()
                 .input
                 .unwrap();

@@ -88,7 +88,7 @@ fn held_reviewer_push_fixture() -> (Fixture, PathBuf, String) {
     run.finished_at = Some(Utc::now());
     save_run(&f, &run);
     assert!(
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .complete_job_run_step(
                 &run.run_id,
                 &orbit_store::contract::JobRunStepParams {
@@ -231,7 +231,7 @@ fn unattested_or_moved_reviewer_heads_stay_refused() {
 fn a_changed_specification_refuses_the_reviewer_head() {
     let (f, _, _) = held_reviewer_push_fixture();
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             acceptance_criteria: Some(vec!["A different guarantee".into()]),
@@ -322,7 +322,7 @@ fn a_rejected_landing_review_requeue_resumes_the_preserved_fix_commit() {
     run.finished_at = Some(Utc::now());
     save_run(&f, &run);
     assert!(
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .complete_job_run_step(
                 &run.run_id,
                 &orbit_store::contract::JobRunStepParams {
@@ -521,7 +521,7 @@ fn a_failed_landing_source_repair_admits_and_applies_preserved_fix() {
         force_branch(&f.repo, &f.branch, &published, false);
 
         let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             f.request("inspect"),
         )
@@ -541,7 +541,7 @@ fn a_failed_landing_source_repair_admits_and_applies_preserved_fix() {
         submit["source_repair"]["unmet_acceptance"] =
             json!("the settled before-landing repair did not land; carry the preserved repair.");
         let submitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             submit,
         )
@@ -644,7 +644,7 @@ fn failed_landing_refusals(failed: &str) {
         let case = format!("{failed}/{case}");
         let requeue_err = refused(f, false, &case);
         let repair_err = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             f.request("inspect"),
         )
@@ -765,7 +765,7 @@ fn failed_landing_refusals(failed: &str) {
 
     // Confirm the uncorrupted fixture still admits after all refusal checks.
     let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -868,7 +868,7 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
     // 1. Compacted review-less run (`skipped_steps` empty, `landing_push` checkpointed
     //    as `Success` with `Value::Null`) admits `inspect`.
     let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -887,7 +887,7 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
     orbit_core::app::run::write_run_state(f.runtime.stored(), &run.run_id, &uncompacted_null)
         .unwrap();
     let uncompacted_inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -905,7 +905,7 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
         .remove(LANDING_PUSH);
     orbit_core::app::run::write_run_state(f.runtime.stored(), &run.run_id, &not_run).unwrap();
     let not_run_inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -928,7 +928,7 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
     real_push.record_pipeline_output(LANDING_PUSH, push_output);
     orbit_core::app::run::write_run_state(f.runtime.stored(), &run.run_id, &real_push).unwrap();
     let real_push_err = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -950,7 +950,7 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
     orbit_core::app::run::write_run_state(f.runtime.stored(), &run.run_id, &missing_output)
         .unwrap();
     let missing_output_err = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )

@@ -56,7 +56,7 @@ impl Fixture {
     }
 
     fn digest(&self, runtime: &OrbitRuntime) -> serde_json::Value {
-        orbit_core::test_support::EngineHost::new(runtime)
+        orbit_core::test_support::EngineHost::new(runtime.run())
             .run_tool_with_context(
                 "orbit.decision.digest",
                 json!({"channel": "email"}),
@@ -118,7 +118,7 @@ impl Fixture {
 
     fn task(&self) -> String {
         let task = orbit_core::adapter::tool_execution::run_tool(
-            &self.runtime,
+            self.runtime.run(),
             "orbit.task.add",
             json!({
                 "title": "Clear a standing notice",
@@ -231,7 +231,7 @@ fn post_at(fx: &Fixture, caller: &NoticeCaller, posted: Posted) -> Notice {
     let opened = Utc::now() - Duration::minutes(posted.opened_minutes_ago);
     with_notice_post_time(opened, || {
         post_notice(
-            &fx.runtime,
+            fx.runtime.run(),
             caller,
             NoticePostRequest {
                 kind: posted.kind,
@@ -342,14 +342,14 @@ fn fire(fx: &Fixture, notice_id: &str, now: chrono::DateTime<Utc>) -> String {
     use orbit_types::workflow::automation::members::{MemberAttempt, StateTriggerKind};
     let runtime = fx.automation_runtime();
     let routine = notice_routine();
-    let observed = evaluate_routine(&runtime, &routine, false, now).unwrap();
+    let observed = evaluate_routine(runtime.run(), &routine, false, now).unwrap();
     assert_eq!(observed.reason, "debouncing", "{observed:?}");
     assert!(
         fx.members().pending.contains_key(notice_id),
         "{:?}",
         fx.members()
     );
-    let due = evaluate_routine(&runtime, &routine, true, now + Duration::minutes(2)).unwrap();
+    let due = evaluate_routine(runtime.run(), &routine, true, now + Duration::minutes(2)).unwrap();
     assert_eq!(due.reason, "would_fire", "{due:?}");
     assert!(
         due.batch.iter().any(|member| member.key == notice_id),
@@ -525,7 +525,7 @@ fn a_standing_warn_is_one_member_and_other_notices_are_not() {
 
     let now = Utc::now();
     let runtime = fx.automation_runtime();
-    let observed = evaluate_routine(&runtime, &notice_routine(), false, now).unwrap();
+    let observed = evaluate_routine(runtime.run(), &notice_routine(), false, now).unwrap();
     assert_eq!(observed.reason, "debouncing", "{observed:?}");
     let members = fx.members();
     let keys = members.pending.keys().cloned().collect::<BTreeSet<_>>();
@@ -579,7 +579,7 @@ fn a_standing_warn_is_one_member_and_other_notices_are_not() {
     }
 
     let due = evaluate_routine(
-        &runtime,
+        runtime.run(),
         &notice_routine(),
         true,
         now + Duration::minutes(2),
@@ -651,7 +651,7 @@ fn digest_keeps_approvals_and_standing_notices_when_a_record_is_unreadable() {
     assert!(second["raised"].as_array().unwrap().is_empty());
     assert_eq!(second["notices"][0]["id"], standing.id);
     assert_eq!(
-        task::get_task_decision_requests(&fx.runtime, &task)
+        task::get_task_decision_requests(fx.runtime.run(), &task)
             .unwrap()
             .len(),
         1
@@ -711,14 +711,14 @@ fn digest_keeps_approvals_and_standing_notices_when_a_notice_row_fails_hydration
     assert!(second["raised"].as_array().unwrap().is_empty());
     assert_eq!(second["notices"][0]["id"], standing.id);
     assert_eq!(
-        task::get_task_decision_requests(&fx.runtime, &task)
+        task::get_task_decision_requests(fx.runtime.run(), &task)
             .unwrap()
             .len(),
         1
     );
 
     // The ordinary strict listing keeps its error contract.
-    let strict = orbit_core::test_support::EngineHost::new(&fx.runtime).run_tool_with_context(
+    let strict = orbit_core::test_support::EngineHost::new(fx.runtime.run()).run_tool_with_context(
         "orbit.notice.list",
         json!({}),
         orbit_tools::ToolContext {
@@ -790,14 +790,14 @@ fn digest_keeps_approvals_and_standing_notices_when_an_id_is_unreadable() {
     assert!(second["raised"].as_array().unwrap().is_empty());
     assert_eq!(second["notices"][0]["id"], standing.id);
     assert_eq!(
-        task::get_task_decision_requests(&fx.runtime, &task)
+        task::get_task_decision_requests(fx.runtime.run(), &task)
             .unwrap()
             .len(),
         1
     );
 
     // The ordinary strict listing keeps its error contract.
-    let strict = orbit_core::test_support::EngineHost::new(&fx.runtime).run_tool_with_context(
+    let strict = orbit_core::test_support::EngineHost::new(fx.runtime.run()).run_tool_with_context(
         "orbit.notice.list",
         json!({}),
         orbit_tools::ToolContext {
@@ -832,7 +832,7 @@ fn a_repost_or_corroboration_after_notify_does_not_mint_a_member() {
     stop_run(&fx, &run_id, JobRunState::Success);
     let runtime = fx.automation_runtime();
     evaluate_routine(
-        &runtime,
+        runtime.run(),
         &notice_routine(),
         false,
         now + Duration::minutes(3),
@@ -851,7 +851,7 @@ fn a_repost_or_corroboration_after_notify_does_not_mint_a_member() {
 
     let reposted = with_notice_post_time(Utc::now(), || {
         post_notice(
-            &fx.runtime,
+            fx.runtime.run(),
             &orchestrator(),
             NoticePostRequest {
                 kind: NoticeKind::Warn,
@@ -878,7 +878,7 @@ fn a_repost_or_corroboration_after_notify_does_not_mint_a_member() {
     // not a corroboration. Either way the id and opened_at stay, which is
     // what keeps the assessed member from firing again.
     let edited = post_notice(
-        &fx.runtime,
+        fx.runtime.run(),
         &operator(),
         NoticePostRequest {
             kind: NoticeKind::Warn,
@@ -901,7 +901,7 @@ fn a_repost_or_corroboration_after_notify_does_not_mint_a_member() {
     assert!(edited.notice.revision >= reposted.notice.revision);
 
     let again = evaluate_routine(
-        &runtime,
+        runtime.run(),
         &notice_routine(),
         false,
         now + Duration::minutes(4),
@@ -934,17 +934,17 @@ fn a_member_settles_when_the_notice_closes() {
     );
     let now = Utc::now();
     let runtime = fx.automation_runtime();
-    evaluate_routine(&runtime, &notice_routine(), false, now).unwrap();
+    evaluate_routine(runtime.run(), &notice_routine(), false, now).unwrap();
     assert!(fx.members().pending.contains_key(&standing.id));
     close_notice(
-        &fx.runtime,
+        fx.runtime.run(),
         &operator(),
         NoticeSelector::Id(standing.id.clone()),
         "cleared",
     )
     .unwrap();
     evaluate_routine(
-        &runtime,
+        runtime.run(),
         &notice_routine(),
         false,
         now + Duration::minutes(2),
@@ -978,7 +978,7 @@ fn a_member_settles_when_the_notice_expires() {
     fire(&fx, &standing.id, now);
     expire_notice(&fx, &standing.id);
     evaluate_routine(
-        &fx.automation_runtime(),
+        fx.automation_runtime().run(),
         &notice_routine(),
         false,
         now + Duration::minutes(3),
@@ -1009,7 +1009,7 @@ fn notice_after_off_observes_nothing_and_retires_a_pending_member() {
         },
     );
     let now = Utc::now();
-    evaluate_routine(&fx.automation_runtime(), &notice_routine(), false, now).unwrap();
+    evaluate_routine(fx.automation_runtime().run(), &notice_routine(), false, now).unwrap();
     assert!(fx.members().pending.contains_key(&standing.id));
     std::fs::write(
         fx.repo.join(".orbit/config.toml"),
@@ -1022,7 +1022,7 @@ fn notice_after_off_observes_nothing_and_retires_a_pending_member() {
     // A real pass retires the pending member. A dry run would report the
     // same refusal and leave the store unchanged.
     let due = evaluate_routine(
-        &runtime,
+        runtime.run(),
         &notice_routine(),
         false,
         now + Duration::minutes(2),
@@ -1042,7 +1042,7 @@ fn member_state_from_before_the_variant_still_loads_and_runs() {
     fx.install_job();
     let runtime = fx.automation_runtime();
     let now = Utc::now();
-    evaluate_routine(&runtime, &notice_routine(), false, now).unwrap();
+    evaluate_routine(runtime.run(), &notice_routine(), false, now).unwrap();
     let state = fx.routine_state();
     let source = serde_json::to_value(&state.baseline).unwrap();
     let old: MemberState = serde_json::from_value(json!({
@@ -1093,7 +1093,7 @@ fn member_state_from_before_the_variant_still_loads_and_runs() {
             .write(|tx| orbit_automation::checkpoint::commit_state(tx, &state, &next, None))
             .unwrap()
     );
-    let evaluated = evaluate_routine(&runtime, &notice_routine(), false, now).unwrap();
+    let evaluated = evaluate_routine(runtime.run(), &notice_routine(), false, now).unwrap();
     assert!(evaluated.state.is_some(), "{evaluated:?}");
     assert!(
         !fx.members().pending.contains_key("ORB-99999"),
@@ -1122,7 +1122,7 @@ fn a_notification_run_that_does_not_complete_leaves_its_member_to_retry() {
     let run_id = fire(&fx, &standing.id, now);
     stop_run(&fx, &run_id, JobRunState::Failed);
     evaluate_routine(
-        &fx.automation_runtime(),
+        fx.automation_runtime().run(),
         &notice_routine(),
         false,
         now + Duration::minutes(3),

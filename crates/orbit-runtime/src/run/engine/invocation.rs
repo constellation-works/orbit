@@ -263,86 +263,21 @@ impl ActivityMetricBucket {
 }
 
 impl RuntimeKernel {
-    /// Activity aggregates for this runtime's workspace partition, all time.
-    /// The partition is the job-run store's persisted identity, the same one
-    /// invocation writes use, not the logical workspace binding.
     pub fn activity_invocation_metrics(
         &self,
     ) -> Result<Vec<ActivityInvocationMetrics>, OrbitError> {
-        let samples = self
-            .stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .list_model_attributed_samples(self.stores().jobs().workspace_id())?;
-        let mut grouped: BTreeMap<(String, String, Option<String>), ActivityMetricBucket> =
-            BTreeMap::new();
-        for sample in samples {
-            let key = (
-                sample.activity_id.clone(),
-                sample.agent.clone(),
-                sample.model.clone(),
-            );
-            grouped.entry(key).or_default().add(&sample);
-        }
-        let mut rows = grouped
-            .into_iter()
-            .map(|((activity_id, agent, model), bucket)| {
-                let mut totals = bucket.totals;
-                totals.sort_unstable();
-                ActivityInvocationMetrics {
-                    activity_id,
-                    agent,
-                    model,
-                    invocation_count: bucket.invocation_count,
-                    total_input_tokens: bucket.total_input_tokens,
-                    total_cache_read_tokens: bucket.total_cache_read_tokens,
-                    total_cache_create_tokens: bucket.total_cache_create_tokens,
-                    total_output_tokens: bucket.total_output_tokens,
-                    total_tokens: bucket
-                        .total_input_tokens
-                        .saturating_add(bucket.total_output_tokens),
-                    avg_tokens: average_u64(&totals),
-                    p50_tokens: percentile_u64(&totals, 50),
-                    p95_tokens: percentile_u64(&totals, 95),
-                    total_tool_calls: bucket.total_tool_calls,
-                }
-            })
-            .collect::<Vec<_>>();
-        rows.sort_by(|left, right| {
-            right
-                .total_tokens
-                .cmp(&left.total_tokens)
-                .then_with(|| left.activity_id.cmp(&right.activity_id))
-                .then_with(|| left.agent.cmp(&right.agent))
-                .then_with(|| left.model.cmp(&right.model))
-        });
-        Ok(rows)
+        self.stored().activity_invocation_metrics()
     }
 
     pub fn task_invocation_metrics(
         &self,
         task_id: &str,
     ) -> Result<TaskInvocationMetrics, OrbitError> {
-        self.stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .task_metrics(task_id)
+        self.stored().task_invocation_metrics(task_id)
     }
 
-    /// Tool aggregates for this runtime's workspace partition, all time.
-    /// The partition is the job-run store's persisted identity, the same one
-    /// invocation writes use, not the logical workspace binding.
     pub fn tool_invocation_metrics(&self) -> Result<Vec<ToolInvocationMetrics>, OrbitError> {
-        self.stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .tool_metrics(self.stores().jobs().workspace_id())
+        self.stored().tool_invocation_metrics()
     }
 
     pub fn invocation_records(
@@ -384,17 +319,11 @@ impl RuntimeKernel {
         self.stored().provider_limits()
     }
 
-    /// [ORB-16379] Records a crew this host's provider was unavailable for,
-    /// unless a stored outage of the crew lasts at least as long. Returns
-    /// whether it was stored.
     pub fn record_provider_crew_outage(
         &self,
         outage: &ProviderCrewOutage,
     ) -> Result<bool, OrbitError> {
-        self.stored()
-            .stores()
-            .host
-            .write(|tx| tx.provider_limit().put_outage(outage))
+        self.stored().record_provider_crew_outage(outage)
     }
 
     pub fn provider_crew_outages(
@@ -428,71 +357,12 @@ impl RuntimeKernel {
         self.stored().invocation_spend(since)
     }
 
-    /// Aggregates this workspace's managed invocation telemetry by canonical task orchestrator.
-    ///
-    /// The effective window is half-open (`since <= ts < until`). Missing
-    /// tasks take precedence over unattributed tasks, which take precedence
-    /// over named/shared attribution, so incomplete ownership never charges a
-    /// known orchestrator.
     pub fn orchestrator_invocation_metrics(
         &self,
         since: Option<DateTime<Utc>>,
         until: Option<DateTime<Utc>>,
     ) -> Result<OrchestratorInvocationMetrics, OrbitError> {
-        let as_of = Utc::now();
-        if let (Some(since), Some(until)) = (since, until)
-            && since >= until
-        {
-            return Err(OrbitError::InvalidInput(
-                "since must be earlier than until".to_string(),
-            ));
-        }
-        let effective_until = until.map_or(as_of, |until| until.min(as_of));
-        if since.is_some_and(|since| since >= effective_until) {
-            return Err(OrbitError::InvalidInput(
-                "since must be earlier than the effective upper cutoff".to_string(),
-            ));
-        }
-
-        let facts = self
-            .stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .list_accounting_facts(&InvocationAccountingQuery {
-                workspace_id: Some(self.stores().jobs().workspace_id().to_string()),
-                since,
-                until: effective_until,
-            })?;
-        let task_orchestrators = self
-            .stored()
-            .task()
-            .candidates(&TaskListFilter::default(), usize::MAX)?
-            .items
-            .into_iter()
-            .map(|task| (task.id, task.orchestrator))
-            .collect::<HashMap<_, _>>();
-
-        let mut grouped = BTreeMap::<BucketKey, BucketAccumulator>::new();
-        let mut normalized_tokens = TokenAccumulator::default();
-        for fact in &facts {
-            let key = classify_invocation(&fact.task_ids, &task_orchestrators);
-            grouped.entry(key).or_default().add(fact);
-            normalized_tokens.add(fact);
-        }
-        let buckets = grouped
-            .into_iter()
-            .map(|(key, bucket)| bucket.finish(key.kind, key.orchestrator))
-            .collect();
-
-        Ok(OrchestratorInvocationMetrics {
-            as_of,
-            since,
-            until: effective_until,
-            buckets,
-            normalized_tokens: normalized_tokens.finish(),
-        })
+        self.stored().orchestrator_invocation_metrics(since, until)
     }
 }
 
@@ -662,6 +532,162 @@ impl Stored {
             .read()?
             .invocation()
             .list_provider_ledger_entries(provider_names, account, since)
+    }
+
+    /// Activity aggregates for this runtime's workspace partition, all time.
+    /// The partition is the job-run store's persisted identity, the same one
+    /// invocation writes use, not the logical workspace binding.
+    pub fn activity_invocation_metrics(
+        &self,
+    ) -> Result<Vec<ActivityInvocationMetrics>, OrbitError> {
+        let samples = self
+            .stores()
+            .host
+            .read()?
+            .invocation()
+            .list_model_attributed_samples(self.stores().jobs().workspace_id())?;
+        let mut grouped: BTreeMap<(String, String, Option<String>), ActivityMetricBucket> =
+            BTreeMap::new();
+        for sample in samples {
+            let key = (
+                sample.activity_id.clone(),
+                sample.agent.clone(),
+                sample.model.clone(),
+            );
+            grouped.entry(key).or_default().add(&sample);
+        }
+        let mut rows = grouped
+            .into_iter()
+            .map(|((activity_id, agent, model), bucket)| {
+                let mut totals = bucket.totals;
+                totals.sort_unstable();
+                ActivityInvocationMetrics {
+                    activity_id,
+                    agent,
+                    model,
+                    invocation_count: bucket.invocation_count,
+                    total_input_tokens: bucket.total_input_tokens,
+                    total_cache_read_tokens: bucket.total_cache_read_tokens,
+                    total_cache_create_tokens: bucket.total_cache_create_tokens,
+                    total_output_tokens: bucket.total_output_tokens,
+                    total_tokens: bucket
+                        .total_input_tokens
+                        .saturating_add(bucket.total_output_tokens),
+                    avg_tokens: average_u64(&totals),
+                    p50_tokens: percentile_u64(&totals, 50),
+                    p95_tokens: percentile_u64(&totals, 95),
+                    total_tool_calls: bucket.total_tool_calls,
+                }
+            })
+            .collect::<Vec<_>>();
+        rows.sort_by(|left, right| {
+            right
+                .total_tokens
+                .cmp(&left.total_tokens)
+                .then_with(|| left.activity_id.cmp(&right.activity_id))
+                .then_with(|| left.agent.cmp(&right.agent))
+                .then_with(|| left.model.cmp(&right.model))
+        });
+        Ok(rows)
+    }
+
+    /// Tool aggregates for this runtime's workspace partition, all time.
+    /// The partition is the job-run store's persisted identity, the same one
+    /// invocation writes use, not the logical workspace binding.
+    pub fn tool_invocation_metrics(&self) -> Result<Vec<ToolInvocationMetrics>, OrbitError> {
+        self.stores()
+            .host
+            .read()?
+            .invocation()
+            .tool_metrics(self.stores().jobs().workspace_id())
+    }
+
+    pub fn task_invocation_metrics(
+        &self,
+        task_id: &str,
+    ) -> Result<TaskInvocationMetrics, OrbitError> {
+        self.stores()
+            .host
+            .read()?
+            .invocation()
+            .task_metrics(task_id)
+    }
+
+    /// Aggregates this workspace's managed invocation telemetry by canonical task orchestrator.
+    ///
+    /// The effective window is half-open (`since <= ts < until`). Missing
+    /// tasks take precedence over unattributed tasks, which take precedence
+    /// over named/shared attribution, so incomplete ownership never charges a
+    /// known orchestrator.
+    pub fn orchestrator_invocation_metrics(
+        &self,
+        since: Option<DateTime<Utc>>,
+        until: Option<DateTime<Utc>>,
+    ) -> Result<OrchestratorInvocationMetrics, OrbitError> {
+        let as_of = Utc::now();
+        if let (Some(since), Some(until)) = (since, until)
+            && since >= until
+        {
+            return Err(OrbitError::InvalidInput(
+                "since must be earlier than until".to_string(),
+            ));
+        }
+        let effective_until = until.map_or(as_of, |until| until.min(as_of));
+        if since.is_some_and(|since| since >= effective_until) {
+            return Err(OrbitError::InvalidInput(
+                "since must be earlier than the effective upper cutoff".to_string(),
+            ));
+        }
+
+        let facts = self
+            .stores()
+            .host
+            .read()?
+            .invocation()
+            .list_accounting_facts(&InvocationAccountingQuery {
+                workspace_id: Some(self.stores().jobs().workspace_id().to_string()),
+                since,
+                until: effective_until,
+            })?;
+        let task_orchestrators = self
+            .task()
+            .candidates(&TaskListFilter::default(), usize::MAX)?
+            .items
+            .into_iter()
+            .map(|task| (task.id, task.orchestrator))
+            .collect::<HashMap<_, _>>();
+
+        let mut grouped = BTreeMap::<BucketKey, BucketAccumulator>::new();
+        let mut normalized_tokens = TokenAccumulator::default();
+        for fact in &facts {
+            let key = classify_invocation(&fact.task_ids, &task_orchestrators);
+            grouped.entry(key).or_default().add(fact);
+            normalized_tokens.add(fact);
+        }
+        let buckets = grouped
+            .into_iter()
+            .map(|(key, bucket)| bucket.finish(key.kind, key.orchestrator))
+            .collect();
+
+        Ok(OrchestratorInvocationMetrics {
+            as_of,
+            since,
+            until: effective_until,
+            buckets,
+            normalized_tokens: normalized_tokens.finish(),
+        })
+    }
+
+    /// [ORB-16379] Records a crew this host's provider was unavailable for,
+    /// unless a stored outage of the crew lasts at least as long. Returns
+    /// whether it was stored.
+    pub fn record_provider_crew_outage(
+        &self,
+        outage: &ProviderCrewOutage,
+    ) -> Result<bool, OrbitError> {
+        self.stores()
+            .host
+            .write(|tx| tx.provider_limit().put_outage(outage))
     }
 }
 

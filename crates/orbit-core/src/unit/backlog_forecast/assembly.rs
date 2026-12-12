@@ -13,9 +13,9 @@ use super::options::Options;
 use super::review_modes::ReviewEvidenceGap;
 use super::usage::ForecastRun;
 use super::{dependencies, model, outcomes, resource_fit, rework, usage};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::unit::admission::{forecast_admission, no_drain_exclusion};
 use crate::unit::crew_pool;
 
@@ -100,7 +100,7 @@ pub(super) fn arrival_source(task: &Task) -> &'static str {
 }
 
 pub(super) fn assemble_forecast_simulation(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     options: &Options,
     loaded: &LoadedForecastHistory,
     cohorts: &ForecastCohorts,

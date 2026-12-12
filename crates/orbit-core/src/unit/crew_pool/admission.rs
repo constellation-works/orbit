@@ -24,12 +24,12 @@ use super::pool::{
     COMPLEXITIES, CapturedCrewPools, POLICY_PIPELINES, POOLS_KEY, PoolHost, SELECTION_KEY,
 };
 use super::write_back::{AdmittedCrewSource, PendingCrewWriteBack, write_back_admitted_task_crew};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ProviderLimit;
 use crate::app::task::TaskRecords;
 use crate::app::task::{PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
 use crate::runtime::run_input::non_empty;
@@ -144,7 +144,7 @@ pub(crate) fn set_auto_crew_overrides(input: &mut Value, overrides: &ComplexityC
 /// The returned task writes are not applied here: the caller applies them
 /// once the run is durably inserted [ORB-19485].
 pub(crate) fn install_auto_crew_admission(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_name: &str,
     input: &mut Value,
     parent_run_id: Option<&str>,
@@ -162,9 +162,9 @@ pub(crate) fn install_auto_crew_admission(
             "pipeline run input must be a JSON object".to_string(),
         ));
     }
-    let snapshot = crate::runtime::admission_policy_snapshot(rt);
+    let snapshot = rt.admission_policy_snapshot();
     let parent_input = parent_run_id
-        .map(|run_id| snapshot.stores().jobs().get_job_run(run_id))
+        .map(|run_id| snapshot.stored().stores().jobs().get_job_run(run_id))
         .transpose()?
         .flatten()
         .and_then(|run| run.input)
@@ -254,13 +254,13 @@ pub(crate) fn admitted_task_crew_for_input(
 /// the allowlist permits none of the pool's members, which is exactly what
 /// admission will decide; a task with one candidate is named directly.
 pub(crate) fn enforce_admitted_crew_allowlist(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     input: &Value,
     allowlist: &CrewAllowlist,
     origin: &str,
 ) -> Result<(), OrbitError> {
-    let snapshot = crate::runtime::admission_policy_snapshot(rt);
+    let snapshot = rt.admission_policy_snapshot();
     let pools = auto_crew_pools_for_input(snapshot.host(), input)?;
     let explicit = input
         .get("crew")
@@ -277,7 +277,7 @@ pub(crate) fn enforce_admitted_crew_allowlist(
 }
 
 fn capture_auto_task_selection(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &mut Value,
     task_id: &str,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
@@ -295,7 +295,7 @@ fn capture_auto_task_selection(
 /// Draw the crew `task` runs as into `input`, returning the task writes
 /// the draw decided [ORB-19416] [ORB-19485]. Nothing is written here.
 pub(crate) fn capture_task_crew_selection(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &mut Value,
     task: &Task,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
@@ -315,7 +315,7 @@ pub(crate) fn capture_task_crew_selection(
     } else {
         crate::app::port::JobExperiment(rt).job_experiment_crew_pool(task_id)?
     };
-    let allowlist = rt.crew_allowlist_from_input(input)?;
+    let allowlist = rt.host().crew_allowlist_from_input(input)?;
     let explicit = input
         .get("crew")
         .and_then(Value::as_str)
@@ -335,7 +335,7 @@ pub(crate) fn capture_task_crew_selection(
         weighted_candidates(
             &mut members,
             allowlist.as_ref(),
-            &rt.provider_limit_policy().usage_pressure,
+            &rt.host().provider_limit_policy().usage_pressure,
             || task::usage_pressure_read(rt.host(), chrono::Utc::now()),
         );
         let members = permitted_candidates(members, &pool.source, allowlist.as_ref())?;
@@ -363,7 +363,7 @@ pub(crate) fn capture_task_crew_selection(
         weighted_candidates(
             &mut crews,
             allowlist.as_ref(),
-            &rt.provider_limit_policy().usage_pressure,
+            &rt.host().provider_limit_policy().usage_pressure,
             || task::usage_pressure_read(rt.host(), chrono::Utc::now()),
         )
     } else {
@@ -509,10 +509,7 @@ pub(crate) fn capture_task_crew_selection(
 /// auto-task task, not yet running, whose explicit crew is gated by a
 /// live usage-limit reading. A `<provider>:off` override gates nothing
 /// in [`task::provider_limit_gate`], so it plans nothing here either.
-fn provider_limit_reassignment_plan(
-    rt: &OrbitRuntime,
-    task: &Task,
-) -> Option<ProviderLimitReassignment> {
+fn provider_limit_reassignment_plan(rt: &Run, task: &Task) -> Option<ProviderLimitReassignment> {
     if !auto_task_minted(&task.tags)
         || !matches!(task.status, TaskStatus::Backlog | TaskStatus::Proposed)
     {
@@ -531,7 +528,7 @@ fn provider_limit_reassignment_plan(
     }
     let complexity = task.complexity?;
     let original = task.crew.as_deref().and_then(non_empty)?.to_string();
-    let crew = match rt.resolve_crew_for_task(None, Some(&original)) {
+    let crew = match rt.host().resolve_crew_for_task(None, Some(&original)) {
         Ok(crew) => crew,
         Err(error) => {
             tracing::warn!(
@@ -569,7 +566,7 @@ fn provider_limit_reassignment_plan(
 /// no operator crew change may have superseded an earlier warning.
 /// `Ok(false)` when a revalidation refuses the write.
 fn persist_provider_limit_reassignment(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     plan: &ProviderLimitReassignment,
     replacement: &str,
@@ -607,7 +604,7 @@ fn persist_provider_limit_reassignment(
         plan.complexity.as_str(),
     );
     let mut recorded = false;
-    rt.stores().tasks().with_task_write_lock(task_id, &mut || {
+    rt.stored().stores().tasks().with_task_write_lock(task_id, &mut || {
         let current = task::get_task(rt.stored(), task_id)?;
         if current.crew.as_deref() != Some(plan.original.as_str())
             || !matches!(current.status, TaskStatus::Backlog | TaskStatus::Proposed)
@@ -641,7 +638,7 @@ fn persist_provider_limit_reassignment(
             plan.original,
             plan.limit,
         );
-        rt.stores().task_records().update(
+        rt.stored().stores().task_records().update(
             task_id,
             TaskRecordUpdateParams {
                 actor: SYSTEM_ACTOR_LABEL.to_string(),
@@ -684,7 +681,7 @@ fn persist_provider_limit_reassignment(
 /// Apply the task writes one admission decided, once its run is durably
 /// inserted [ORB-19485]. Each write is best effort: the admitted run
 /// stands, and a later admission or the backfill decides the crew again.
-pub(crate) fn apply_admission_task_writes(rt: &OrbitRuntime, writes: AdmissionTaskWrites) {
+pub(crate) fn apply_admission_task_writes(rt: &Run, writes: AdmissionTaskWrites) {
     let task_id = writes.task_id.as_str();
     if let Some(redraw) = writes.usage_pressure
         && let Err(error) = persist_usage_pressure_redraw(

@@ -519,7 +519,7 @@ VALUES (?1, ?2, 'fixture_job', 1, 'failed', '2026-09-20T03:00:00+00:00', \
             params.plan = "Fixture plan.".into();
             params.context_files = files.iter().map(|file| format!("file:{file}")).collect();
         }
-        task::add_task(rt, params).unwrap().id
+        task::add_task(rt.run(), params).unwrap().id
     }
 }
 
@@ -589,7 +589,7 @@ fn dispatch(
 }
 
 fn run_det(rt: &OrbitRuntime, name: &str, input: Value) -> Value {
-    let host = orbit_core::test_support::EngineHost::new(rt);
+    let host = orbit_core::test_support::EngineHost::new(rt.run());
     orbit_core::test_support::fixture_engine::Dispatch::run_deterministic(
         &host,
         name,
@@ -605,7 +605,7 @@ fn submit_run(
     job: &str,
     input: Value,
 ) -> orbit_core::app::run::PipelineInvokeResult {
-    orbit_core::app::run::submit_pipeline_run(rt, job, input, None, Some("fixture")).unwrap()
+    orbit_core::app::run::submit_pipeline_run(rt.run(), job, input, None, Some("fixture")).unwrap()
 }
 
 fn cap(report: &Value) -> &Value {
@@ -738,7 +738,7 @@ fn shipped_security_job_uses_the_fixed_floor_unless_run_input_overrides_it(fx: &
         if src != "built-in" {
             let rt = fx.registered_runtime();
             let ids = [rid.to_string()];
-            let waited = orbit_core::app::run::wait_pipeline_runs(&rt, &ids, 30, 1, None)
+            let waited = orbit_core::app::run::wait_pipeline_runs(rt.run(), &ids, 30, 1, None)
                 .expect("wait for CLI-submitted security sweep");
             let ok = orbit_core::app::run::PipelineWaitStatus::Success;
             assert_eq!((waited.results.len(), &waited.results[0].status), (1, &ok));
@@ -1742,7 +1742,9 @@ fn run_concurrency_updates_persisted_revision_and_refuses_stale_writes(fx: &Fixt
     assert_err(&stale, "revision", "stale concurrency revision");
     assert_eq!(fx.load_state(&rt, id), before);
     assert_eq!(
-        orbit_core::app::run::show_job_run(&rt, id).unwrap().input,
+        orbit_core::app::run::show_job_run(rt.run(), id)
+            .unwrap()
+            .input,
         Some(input)
     );
     assert_eq!(fx.run_state(id), "running");
@@ -1826,7 +1828,9 @@ fn run_concurrency_retunes_a_pull_drain_past_the_former_leaf_ceiling(fx: &Fixtur
     assert_fields(&res, want);
     assert_eq!(fx.load_state(&rt, id).effective_max_active_leaf_runs(5), 24);
     assert_eq!(
-        orbit_core::app::run::show_job_run(&rt, id).unwrap().input,
+        orbit_core::app::run::show_job_run(rt.run(), id)
+            .unwrap()
+            .input,
         Some(input)
     );
     let refused = fx.cmd_fail(&format!("run concurrency {FAILED} --set 24 --json"));
@@ -2151,7 +2155,7 @@ fn run_show_exposes_degraded_pull_pass_health(fx: &Fixture) {
         skew
     ];
     fx.db().execute(INSERT_STEP_SQL, sp).unwrap();
-    let host = orbit_core::test_support::EngineHost::new(&rt);
+    let host = orbit_core::test_support::EngineHost::new(rt.run());
     orbit_core::test_support::fixture_engine::RunLifecycle::finalize_job_run(
         &host,
         id,

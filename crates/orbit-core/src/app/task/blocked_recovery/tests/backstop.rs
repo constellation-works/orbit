@@ -96,7 +96,7 @@ fn commit_on_main(repo: &Path) {
 
 fn in_progress_task(runtime: &OrbitRuntime, title: &str) -> Task {
     let task = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: "Exercise the blocked-task recovery backstop.".to_string(),
@@ -107,7 +107,7 @@ fn in_progress_task(runtime: &OrbitRuntime, title: &str) -> Task {
     )
     .expect("add task");
     task::update_task(
-        runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -133,6 +133,7 @@ fn block_by_failed_run(runtime: &OrbitRuntime, task: &Task) -> String {
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("mark run running");
     runtime
+        .run()
         .engine_host()
         .apply_task_automation_update(
             &task.id,
@@ -167,6 +168,7 @@ fn block_by_failed_run(runtime: &OrbitRuntime, task: &Task) -> String {
 
 fn block_with(runtime: &OrbitRuntime, task: &Task, update: TaskAutomationUpdate) {
     runtime
+        .run()
         .engine_host()
         .apply_task_automation_update(&task.id, update)
         .expect("block task");
@@ -192,7 +194,7 @@ fn finish_run(runtime: &OrbitRuntime, run_id: &str, state: JobRunState) {
             .expect("mark run running");
     }
     crate::app::run::finalize_job_run_with_reservation_cleanup(
-        runtime,
+        runtime.run(),
         run_id,
         state,
         Utc::now(),
@@ -206,7 +208,7 @@ fn finish_run(runtime: &OrbitRuntime, run_id: &str, state: JobRunState) {
 /// spawning workers. Returns the submitted run inputs by run id.
 fn tick(runtime: &OrbitRuntime) -> (BlockedRecoveryTick, Vec<Value>) {
     let mut inputs = Vec::new();
-    let tick = run_blocked_task_recovery_tick_with(runtime, Utc::now(), &mut |input| {
+    let tick = run_blocked_task_recovery_tick_with(runtime.run(), Utc::now(), &mut |input| {
         inputs.push(input.clone());
         runtime
             .stores()
@@ -290,7 +292,7 @@ fn every_owned_block_source_gets_exactly_one_recovery_within_the_concurrency_bou
     // A block a human set by hand is not the backstop's.
     let manual = in_progress_task(&runtime, "Blocked by hand");
     task::update_task(
-        &runtime,
+        runtime.run(),
         &manual.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Blocked),
@@ -367,7 +369,7 @@ fn activity_by_a_human_after_the_block_suppresses_recovery() {
     let automated = in_progress_task(&runtime, "Only automation wrote after the block");
     for task in [&touched, &automated] {
         task::update_task(
-            &runtime,
+            runtime.run(),
             &task.id,
             TaskUpdateParams {
                 comment: Some("before the block".to_string()),
@@ -392,7 +394,7 @@ fn activity_by_a_human_after_the_block_suppresses_recovery() {
         },
     );
     task::update_task(
-        &runtime,
+        runtime.run(),
         &touched.id,
         TaskUpdateParams {
             comment: Some("I'll take this one".to_string()),
@@ -456,7 +458,7 @@ fn a_human_field_edit_after_the_block_is_never_overridden() {
         let history = task::get_task_history(runtime.stored(), &task.id).expect("history");
         let comments = task::get_task_comments(runtime.stored(), &task.id).expect("comments");
         task::update_task_as_human(
-            runtime,
+            runtime.run(),
             &task.id,
             TaskUpdateParams {
                 plan: Some(EDITED_PLAN.to_string()),
@@ -578,11 +580,11 @@ fn field_edit_after_the_block_is_never_overridden(
     let expected = edit_plan(&runtime, &dispatched);
     assert_eq!(disposition(&dispatched), expected);
     assert!(matches!(
-        prepare_blocked_task_recovery(&runtime, &input, &run_id).expect("prepare"),
+        prepare_blocked_task_recovery(runtime.run(), &input, &run_id).expect("prepare"),
         BlockedRecoveryPreparation::Skip { .. }
     ));
     let outcome = apply_blocked_task_recovery(
-        &runtime,
+        runtime.run(),
         &input,
         &run_id,
         "main",
@@ -643,7 +645,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
 
     let (input, run_id) = run_of(&requeued);
     let BlockedRecoveryPreparation::Ready(prepared) =
-        prepare_blocked_task_recovery(&runtime, &input, &run_id).expect("prepare")
+        prepare_blocked_task_recovery(runtime.run(), &input, &run_id).expect("prepare")
     else {
         panic!("a current episode is prepared");
     };
@@ -678,6 +680,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
         };
         crate::composition::tests::fixture::seed_executor(&runtime, "claude", Some(kind));
         let sandbox = runtime
+            .run()
             .engine_host()
             .resolve_executor_sandbox("claude", None, Some(&prepared.checkout))
             .expect("resolve recovery sandbox")
@@ -816,7 +819,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
         }
     }
     let outcome = apply_blocked_task_recovery(
-        &runtime,
+        runtime.run(),
         &input,
         &run_id,
         &prepared.base_ref,
@@ -848,7 +851,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
     // escalated episode is not recovered again.
     let (input, run_id) = run_of(&resumed);
     let outcome = apply_blocked_task_recovery(
-        &runtime,
+        runtime.run(),
         &input,
         &run_id,
         "main",
@@ -884,7 +887,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
     let (moved_tick, moved_inputs) = tick(&runtime);
     let input = BlockedRecoveryInput::from_json(&moved_inputs[0]).expect("run input");
     task::update_task(
-        &runtime,
+        runtime.run(),
         &moved.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -893,7 +896,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
     )
     .expect("operator requeues");
     assert!(matches!(
-        prepare_blocked_task_recovery(&runtime, &input, &moved_tick.dispatched[0].1)
+        prepare_blocked_task_recovery(runtime.run(), &input, &moved_tick.dispatched[0].1)
             .expect("prepare"),
         BlockedRecoveryPreparation::Skip { .. }
     ));
@@ -975,7 +978,7 @@ fn requeues_share_the_final_recovery_bound_across_episodes() {
             != TaskStatus::InProgress
         {
             task::update_task(
-                &runtime,
+                runtime.run(),
                 &task.id,
                 TaskUpdateParams {
                     status: Some(TaskStatus::InProgress),
@@ -990,7 +993,7 @@ fn requeues_share_the_final_recovery_bound_across_episodes() {
         let input = BlockedRecoveryInput::from_json(&inputs[0]).expect("run input");
         outcomes.push(
             apply_blocked_task_recovery(
-                &runtime,
+                runtime.run(),
                 &input,
                 &tick.dispatched[0].1,
                 "main",
@@ -1027,7 +1030,7 @@ fn an_empty_crew_pool_turns_the_backstop_off() {
     let (_root, runtime) = recovery_runtime("[]");
     let task = in_progress_task(&runtime, "Blocked with recovery off");
     block_by_failed_run(&runtime, &task);
-    let tick = run_blocked_task_recovery_tick_with(&runtime, Utc::now(), &mut |_| -> Result<
+    let tick = run_blocked_task_recovery_tick_with(runtime.run(), Utc::now(), &mut |_| -> Result<
         String,
         OrbitError,
     > {
@@ -1180,8 +1183,9 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     assert_eq!(inputs.len(), 1);
     let job = crate::app::run::show_job_catalog_entry(runtime.host(), BLOCKED_TASK_RECOVERY_JOB)
         .expect("shipped recovery job");
-    let recovery = crate::app::run::run_job_v2_from_yaml(&runtime, &job.path, inputs[0].clone())
-        .expect("run the recovery pipeline");
+    let recovery =
+        crate::app::run::run_job_v2_from_yaml(runtime.run(), &job.path, inputs[0].clone())
+            .expect("run the recovery pipeline");
     assert!(recovery.success, "{recovery:#?}");
 
     let candidate = &recovery.pipeline["prepare"]["recovery"]["retained_candidate"];
@@ -1233,7 +1237,7 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     // The ask, with the candidate it names, lives in the decision request.
     let comment = format!(
         "{comment}\n{}",
-        task::list_decision_requests(&runtime, None, Some(&task.id), false)
+        task::list_decision_requests(runtime.run(), None, Some(&task.id), false)
             .expect("decision requests")
             .iter()
             .filter_map(|request| request.human_action.as_deref())
@@ -1311,12 +1315,12 @@ fn complete_no_diff_needs_a_covering_commit_on_the_base() {
         let input = BlockedRecoveryInput::from_json(&inputs[index]).expect("run input");
         let run_id = &tick_result.dispatched[index].1;
         let BlockedRecoveryPreparation::Ready(prepared) =
-            prepare_blocked_task_recovery(&runtime, &input, run_id).expect("prepare")
+            prepare_blocked_task_recovery(runtime.run(), &input, run_id).expect("prepare")
         else {
             panic!("a current episode is prepared");
         };
         let outcome = apply_blocked_task_recovery(
-            &runtime,
+            runtime.run(),
             &input,
             run_id,
             &prepared.base_ref,

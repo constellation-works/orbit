@@ -28,7 +28,11 @@ impl RoutineWorkspaceProvider for BlockedWorkspace {
             deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(20),
         );
         Ok(DiscoveredWorkspaces {
-            entries: self.0.clone(),
+            entries: self
+                .0
+                .iter()
+                .map(|(workspace, runtime)| (workspace.clone(), runtime.run().clone()))
+                .collect(),
             ..DiscoveredWorkspaces::default()
         })
     }
@@ -51,7 +55,7 @@ impl RoutineWorkspaceProvider for OneWorkspace {
             updated_at: chrono::Utc::now(),
         };
         Ok(DiscoveredWorkspaces {
-            entries: vec![(workspace, self.0.clone())],
+            entries: vec![(workspace, self.0.run().clone())],
             ..DiscoveredWorkspaces::default()
         })
     }

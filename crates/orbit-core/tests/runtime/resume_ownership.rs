@@ -115,7 +115,7 @@ impl Fixture {
 
     fn task(&self) -> String {
         orbit_core::app::task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: "Resume binding".into(),
                 description: "A delivery whose binding resume must honor.".into(),
@@ -132,7 +132,7 @@ impl Fixture {
     }
 
     fn bind(&self, task: &str, run: &str) {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .apply_task_automation_update(
                 task,
                 orbit_engine::TaskAutomationUpdate {
@@ -283,7 +283,7 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
             )
             .unwrap();
         assert_eq!(
-            orbit_core::app::run::show_job_run(&fx.runtime, &source.run_id)
+            orbit_core::app::run::show_job_run(fx.runtime.run(), &source.run_id)
                 .unwrap()
                 .state,
             JobRunState::Interrupted,
@@ -303,7 +303,7 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
         );
 
         let resumed = orbit_core::app::run::submit_resume_run(
-            &fx.runtime,
+            fx.runtime.run(),
             &source.run_id,
             Some("operator"),
             None,
@@ -342,7 +342,7 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
         fx.jobs.write_run_state(&resumed.run_id, &seeded).unwrap();
         // The live engine checkpoint merges keys into the resumed pipeline;
         // an inherited record survives this write and must not suppress B.
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .checkpoint_step(
                 &resumed.run_id,
                 1,
@@ -359,7 +359,8 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
         std::fs::write(repo.join("repair.rs"), "// first repair\n// later repair\n").unwrap();
         std::fs::write(repo.join("later.rs"), "// later untracked repair\n").unwrap();
         let status = git(&repo, &["status", "--porcelain"]);
-        let cancel = orbit_core::app::run::cancel_job_run(&fx.runtime, &resumed.run_id).unwrap();
+        let cancel =
+            orbit_core::app::run::cancel_job_run(fx.runtime.run(), &resumed.run_id).unwrap();
         assert_eq!(cancel.final_state, "cancelled", "{stale}: {cancel:?}");
         let second_state = fx.jobs.read_run_state(&resumed.run_id).unwrap().unwrap();
         let second = &second_state.pipeline["interrupted_review"];
@@ -408,7 +409,7 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
         }
         // Repeated stop requests must not mint another repair or comment.
         assert_eq!(
-            orbit_core::app::run::cancel_job_run(&fx.runtime, &resumed.run_id)
+            orbit_core::app::run::cancel_job_run(fx.runtime.run(), &resumed.run_id)
                 .unwrap()
                 .outcome,
             JobRunCancelOutcome::AlreadyTerminal
@@ -474,7 +475,7 @@ fn resume_refuses_a_task_bound_to_another_machines_run_before_any_step() {
     let artifacts_before = task::get_task_artifacts(fx.runtime.stored(), &task).unwrap();
 
     let error =
-        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+        orbit_core::app::run::submit_resume_run(fx.runtime.run(), &source, Some("operator"), None)
             .expect_err("a foreign binding must refuse resume");
 
     let OrbitError::JobValidation(message) = error else {
@@ -573,7 +574,7 @@ fn resume_of_a_lineage_binding_keeps_the_checkpoint_batch_id() {
     fx.jobs.write_run_state(&source, &source_state).unwrap();
     fx.bind(&source_task, &source);
     let admitted =
-        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+        orbit_core::app::run::submit_resume_run(fx.runtime.run(), &source, Some("operator"), None)
             .expect("a task bound to its source run still resumes");
     let seeded = fx.jobs.read_run_state(&admitted.run_id).unwrap().unwrap();
     assert_eq!(
@@ -634,9 +635,13 @@ fn resume_of_a_lineage_binding_keeps_the_checkpoint_batch_id() {
         Some(ancestor.as_str()),
     );
     fx.bind(&batch_task, &descendant);
-    let resumed =
-        orbit_core::app::run::submit_resume_run(&fx.runtime, &descendant, Some("operator"), None)
-            .expect("a lineage restamp still resumes");
+    let resumed = orbit_core::app::run::submit_resume_run(
+        fx.runtime.run(),
+        &descendant,
+        Some("operator"),
+        None,
+    )
+    .expect("a lineage restamp still resumes");
     let seeded = fx.jobs.read_run_state(&resumed.run_id).unwrap().unwrap();
     assert_eq!(
         seeded.step_output(0).unwrap()["job_run_id"],
@@ -699,7 +704,7 @@ fn resume_handoff_admission_cases() {
         state.record_pipeline_output("worktree", worktree);
         fx.bind(&task, &source);
         if promoted {
-            orbit_core::test_support::EngineHost::new(&fx.runtime)
+            orbit_core::test_support::EngineHost::new(fx.runtime.run())
                 .apply_task_automation_update(
                     &task,
                     orbit_engine::TaskAutomationUpdate {
@@ -731,7 +736,7 @@ fn resume_handoff_admission_cases() {
         } else {
             resume_handoff_note(event, note_run)
         };
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .apply_task_automation_update(
                 &task,
                 orbit_engine::TaskAutomationUpdate {
@@ -749,9 +754,13 @@ fn resume_handoff_admission_cases() {
             .unwrap();
         let before = task::get_task(fx.runtime.stored(), &task).unwrap();
         let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
-        let resumed =
-            orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
-                .unwrap();
+        let resumed = orbit_core::app::run::submit_resume_run(
+            fx.runtime.run(),
+            &source,
+            Some("operator"),
+            None,
+        )
+        .unwrap();
         let after = task::get_task(fx.runtime.stored(), &task).unwrap();
         let after_history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
         assert_eq!(
@@ -846,7 +855,7 @@ fn a_run_that_does_not_own_the_task_cannot_attach_validation_evidence() {
     let owner = fx.failed_run(&fx.located(fx.local.clone()), &task, "owner", None);
     fx.bind(&task, &owner);
     let path = "validation-log.json";
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .attach_task_validation_log(&task, &owner, path, br#"{"ok":true}"#.to_vec())
         .expect("the owning run still attaches validation evidence");
     assert_eq!(
@@ -857,7 +866,7 @@ fn a_run_that_does_not_own_the_task_cannot_attach_validation_evidence() {
     );
 
     let other = "jrun-foreign-owner";
-    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
+    let error = orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .attach_task_validation_log(&task, other, path, br#"{"ok":false}"#.to_vec())
         .expect_err("a non-owning run cannot attach validation evidence");
     let OrbitError::PolicyDenied(message) = error else {

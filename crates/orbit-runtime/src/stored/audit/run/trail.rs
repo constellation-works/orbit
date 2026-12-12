@@ -449,62 +449,22 @@ impl RuntimeKernel {
         self.stored().collect_run_audit_view(run_id)
     }
 
-    /// [ORB-11752] The run's live progress: open activity step plus a bounded,
-    /// liveness-probed view of the provider children it spawned.
-    ///
-    /// One audit scan answers both halves, so an observer asking "is my
-    /// implementation agent still there" pays for a single read rather than
-    /// three overlapping ones.
     pub fn collect_run_execution_progress(
         &self,
         run_id: &str,
     ) -> Result<RunExecutionProgress, OrbitError> {
-        self.collect_run_execution_progress_with(run_id, probe_process_liveness)
-    }
-
-    /// Inner, testable form of [`Self::collect_run_execution_progress`] with the
-    /// liveness probe injected. Served from the bounded audit windows in
-    /// [`super::detail`]: at most `512 + 256 + 256 + 256 + 3` rows are loaded
-    /// however long the trail has grown, `truncated` is also set when the
-    /// structural window overflowed, and the active step is reported only
-    /// when the lifecycle prefix is complete. The returned progress carries
-    /// that completeness (`complete`/`steps_complete` from the bounded read)
-    /// so a caller never reads a missing active step or provider child as
-    /// proof that none exists.
-    pub(crate) fn collect_run_execution_progress_with<P>(
-        &self,
-        run_id: &str,
-        probe: P,
-    ) -> Result<RunExecutionProgress, OrbitError>
-    where
-        P: Fn(u32, Option<&str>) -> ProcessLiveness,
-    {
-        Ok(self
-            .collect_bounded_run_progress_with(run_id, probe)?
-            .progress)
+        self.stored().collect_run_execution_progress(run_id)
     }
 
     pub fn collect_run_audit_events(&self, run_id: &str) -> Result<Vec<RunAuditEvent>, OrbitError> {
         self.stored().collect_run_audit_events(run_id)
     }
 
-    /// The newest valid timestamp carried by the newest v2 envelope rows for
-    /// a run. This deliberately reads the envelope payload rather than the
-    /// audit row ordering: imports and delayed writers can persist rows out of
-    /// timestamp order.
     pub fn latest_run_audit_timestamp(
         &self,
         run_id: &str,
     ) -> Result<Option<DateTime<Utc>>, OrbitError> {
-        let rows = self.list_v2_audit_events(V2AuditEventFilter {
-            workspace_id: String::new(),
-            run_id: Some(run_id.to_string()),
-            source: Some("v2_envelope".to_string()),
-            limit: Some(RUN_AUDIT_PAGE_SIZE),
-            ..Default::default()
-        })?;
-
-        Ok(latest_timestamp_from_envelope_rows(rows))
+        self.stored().latest_run_audit_timestamp(run_id)
     }
 
     pub fn collect_run_audit_steps(&self, run_id: &str) -> Result<Vec<RunAuditStep>, OrbitError> {
@@ -518,39 +478,18 @@ impl RuntimeKernel {
         self.stored().collect_latest_audit_step(run_id)
     }
 
-    /// Read every finished step attempt, retaining failures overwritten by a
-    /// later retry in the final-step projection.
     pub fn collect_run_audit_step_attempts(
         &self,
         run_id: &str,
     ) -> Result<Vec<RunAuditStep>, OrbitError> {
-        Ok(audit_step_attempts_from_events(
-            &self.collect_step_lifecycle_events(run_id)?,
-        ))
+        self.stored().collect_run_audit_step_attempts(run_id)
     }
 
-    fn collect_step_lifecycle_events(
-        &self,
-        run_id: &str,
-    ) -> Result<Vec<RunAuditEvent>, OrbitError> {
-        self.stored().collect_step_lifecycle_events(run_id)
-    }
-
-    /// Recover the most recent bounded recovery-attempt evidence for a run.
-    ///
-    /// The event writer independently redacts and bounds its diagnostic, but
-    /// the projection applies the same safety boundary again because durable
-    /// audit rows can predate that writer behavior.
     pub fn collect_run_recovery_attempts(
         &self,
         run_id: &str,
     ) -> Result<RunRecoveryAttempts, OrbitError> {
-        let page = self.collect_run_recovery_attempts_for_runs(&[run_id.to_string()])?;
-        Ok(page
-            .by_run_id
-            .get(run_id)
-            .cloned()
-            .unwrap_or_else(RunRecoveryAttempts::unavailable))
+        self.stored().collect_run_recovery_attempts(run_id)
     }
 
     pub fn collect_run_recovery_attempts_for_runs(
@@ -561,83 +500,24 @@ impl RuntimeKernel {
             .collect_run_recovery_attempts_for_runs(run_ids)
     }
 
-    /// Collect CLI invocation records for a run, optionally stopping after
-    /// `limit` invocations and reading only a preview window of each blob.
-    ///
-    /// Passing `None` for both bounds loads every invocation's full
-    /// stdout/stderr. Callers that only render a truncated preview should
-    /// pass both bounds so a long run is not charged a full multi-MB blob
-    /// read per invocation.
     pub fn collect_run_cli_invocations_bounded(
         &self,
         run_id: &str,
         limit: Option<usize>,
         blob_preview_max_bytes: Option<usize>,
     ) -> Result<Vec<RunCliInvocationRecord>, OrbitError> {
-        self.collect_run_cli_invocations_filtered(
-            run_id,
-            limit,
-            blob_preview_max_bytes,
-            None,
-            &HashSet::new(),
-        )
+        self.stored()
+            .collect_run_cli_invocations_bounded(run_id, limit, blob_preview_max_bytes)
     }
 
-    /// Collect full CLI invocation records for a run that are not in
-    /// `seen_event_ids`, optionally limited to one `step_id`.
-    ///
-    /// The step and seen-set filters apply to event metadata before any blob
-    /// is opened, so a caller that polls a live run and records the returned
-    /// `event_id`s reads each invocation's stdout/stderr at most once.
     pub fn collect_new_run_cli_invocations(
         &self,
         run_id: &str,
         step_id: Option<&str>,
         seen_event_ids: &HashSet<String>,
     ) -> Result<Vec<RunCliInvocationRecord>, OrbitError> {
-        self.collect_run_cli_invocations_filtered(run_id, None, None, step_id, seen_event_ids)
-    }
-
-    fn collect_run_cli_invocations_filtered(
-        &self,
-        run_id: &str,
-        limit: Option<usize>,
-        blob_preview_max_bytes: Option<usize>,
-        step_id: Option<&str>,
-        seen_event_ids: &HashSet<String>,
-    ) -> Result<Vec<RunCliInvocationRecord>, OrbitError> {
-        if limit == Some(0) {
-            return Ok(Vec::new());
-        }
-        let events = self.collect_run_audit_events(run_id)?;
-        let blob_store = BlobStore::new(self.v2_audit_blob_root());
-        let step_index_by_id = step_index_by_id(&audit_steps_from_events(&events));
-        let mut records = Vec::new();
-
-        for event in events {
-            if !matches!(event.body, RunTrailBody::CliInvocationFinished { .. })
-                || seen_event_ids.contains(&event.event_id)
-                || step_id.is_some_and(|step_id| event.step_id.as_deref() != Some(step_id))
-            {
-                continue;
-            }
-            records.extend(cli_invocation_record(
-                run_id,
-                event,
-                &blob_store,
-                blob_preview_max_bytes,
-                &step_index_by_id,
-            ));
-            if limit.is_some_and(|limit| records.len() >= limit) {
-                break;
-            }
-        }
-
-        Ok(records)
-    }
-
-    pub(super) fn v2_audit_blob_root(&self) -> PathBuf {
-        self.base().v2_audit_blob_root()
+        self.stored()
+            .collect_new_run_cli_invocations(run_id, step_id, seen_event_ids)
     }
 }
 
@@ -809,6 +689,71 @@ impl Stored {
         ))
     }
 
+    /// Read every finished step attempt, retaining failures overwritten by a
+    /// later retry in the final-step projection.
+    pub fn collect_run_audit_step_attempts(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<RunAuditStep>, OrbitError> {
+        Ok(audit_step_attempts_from_events(
+            &self.collect_step_lifecycle_events(run_id)?,
+        ))
+    }
+
+    /// The newest valid timestamp carried by the newest v2 envelope rows for
+    /// a run. This deliberately reads the envelope payload rather than the
+    /// audit row ordering: imports and delayed writers can persist rows out of
+    /// timestamp order.
+    pub fn latest_run_audit_timestamp(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<DateTime<Utc>>, OrbitError> {
+        let rows = self.list_v2_audit_events(V2AuditEventFilter {
+            workspace_id: String::new(),
+            run_id: Some(run_id.to_string()),
+            source: Some("v2_envelope".to_string()),
+            limit: Some(RUN_AUDIT_PAGE_SIZE),
+            ..Default::default()
+        })?;
+
+        Ok(latest_timestamp_from_envelope_rows(rows))
+    }
+
+    /// [ORB-11752] The run's live progress: open activity step plus a bounded,
+    /// liveness-probed view of the provider children it spawned.
+    ///
+    /// One audit scan answers both halves, so an observer asking "is my
+    /// implementation agent still there" pays for a single read rather than
+    /// three overlapping ones.
+    pub fn collect_run_execution_progress(
+        &self,
+        run_id: &str,
+    ) -> Result<RunExecutionProgress, OrbitError> {
+        self.collect_run_execution_progress_with(run_id, probe_process_liveness)
+    }
+
+    /// Inner, testable form of [`Self::collect_run_execution_progress`] with the
+    /// liveness probe injected. Served from the bounded audit windows in
+    /// [`super::detail`]: at most `512 + 256 + 256 + 256 + 3` rows are loaded
+    /// however long the trail has grown, `truncated` is also set when the
+    /// structural window overflowed, and the active step is reported only
+    /// when the lifecycle prefix is complete. The returned progress carries
+    /// that completeness (`complete`/`steps_complete` from the bounded read)
+    /// so a caller never reads a missing active step or provider child as
+    /// proof that none exists.
+    pub(crate) fn collect_run_execution_progress_with<P>(
+        &self,
+        run_id: &str,
+        probe: P,
+    ) -> Result<RunExecutionProgress, OrbitError>
+    where
+        P: Fn(u32, Option<&str>) -> ProcessLiveness,
+    {
+        Ok(self
+            .collect_bounded_run_progress_with(run_id, probe)?
+            .progress)
+    }
+
     /// Lifecycle rows for one run, oldest first, paging until the trail ends.
     ///
     /// The store filter keeps the rows the step projections would have kept
@@ -843,6 +788,98 @@ impl Stored {
         }
 
         Ok(run_audit_events_from_rows(rows))
+    }
+
+    /// Recover the most recent bounded recovery-attempt evidence for a run.
+    ///
+    /// The event writer independently redacts and bounds its diagnostic, but
+    /// the projection applies the same safety boundary again because durable
+    /// audit rows can predate that writer behavior.
+    pub fn collect_run_recovery_attempts(
+        &self,
+        run_id: &str,
+    ) -> Result<RunRecoveryAttempts, OrbitError> {
+        let page = self.collect_run_recovery_attempts_for_runs(&[run_id.to_string()])?;
+        Ok(page
+            .by_run_id
+            .get(run_id)
+            .cloned()
+            .unwrap_or_else(RunRecoveryAttempts::unavailable))
+    }
+
+    /// Collect full CLI invocation records for a run that are not in
+    /// `seen_event_ids`, optionally limited to one `step_id`.
+    ///
+    /// The step and seen-set filters apply to event metadata before any blob
+    /// is opened, so a caller that polls a live run and records the returned
+    /// `event_id`s reads each invocation's stdout/stderr at most once.
+    pub fn collect_new_run_cli_invocations(
+        &self,
+        run_id: &str,
+        step_id: Option<&str>,
+        seen_event_ids: &HashSet<String>,
+    ) -> Result<Vec<RunCliInvocationRecord>, OrbitError> {
+        self.collect_run_cli_invocations_filtered(run_id, None, None, step_id, seen_event_ids)
+    }
+
+    fn collect_run_cli_invocations_filtered(
+        &self,
+        run_id: &str,
+        limit: Option<usize>,
+        blob_preview_max_bytes: Option<usize>,
+        step_id: Option<&str>,
+        seen_event_ids: &HashSet<String>,
+    ) -> Result<Vec<RunCliInvocationRecord>, OrbitError> {
+        if limit == Some(0) {
+            return Ok(Vec::new());
+        }
+        let events = self.collect_run_audit_events(run_id)?;
+        let blob_store = BlobStore::new(self.base().v2_audit_blob_root());
+        let step_index_by_id = step_index_by_id(&audit_steps_from_events(&events));
+        let mut records = Vec::new();
+
+        for event in events {
+            if !matches!(event.body, RunTrailBody::CliInvocationFinished { .. })
+                || seen_event_ids.contains(&event.event_id)
+                || step_id.is_some_and(|step_id| event.step_id.as_deref() != Some(step_id))
+            {
+                continue;
+            }
+            records.extend(cli_invocation_record(
+                run_id,
+                event,
+                &blob_store,
+                blob_preview_max_bytes,
+                &step_index_by_id,
+            ));
+            if limit.is_some_and(|limit| records.len() >= limit) {
+                break;
+            }
+        }
+
+        Ok(records)
+    }
+
+    /// Collect CLI invocation records for a run, optionally stopping after
+    /// `limit` invocations and reading only a preview window of each blob.
+    ///
+    /// Passing `None` for both bounds loads every invocation's full
+    /// stdout/stderr. Callers that only render a truncated preview should
+    /// pass both bounds so a long run is not charged a full multi-MB blob
+    /// read per invocation.
+    pub fn collect_run_cli_invocations_bounded(
+        &self,
+        run_id: &str,
+        limit: Option<usize>,
+        blob_preview_max_bytes: Option<usize>,
+    ) -> Result<Vec<RunCliInvocationRecord>, OrbitError> {
+        self.collect_run_cli_invocations_filtered(
+            run_id,
+            limit,
+            blob_preview_max_bytes,
+            None,
+            &HashSet::new(),
+        )
     }
 }
 

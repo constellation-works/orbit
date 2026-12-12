@@ -15,9 +15,9 @@ use super::cluster::FailureCluster;
 use super::evidence::{CapturedFailure, selected_diagnostic};
 use super::fields::text;
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 use crate::unit::sweep_filing::full_revision;
@@ -85,18 +85,18 @@ struct ValidationRecord {
 }
 
 pub(super) struct Assessor<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     source: Source<'a>,
     remaining: usize,
 }
 
 impl<'a> Assessor<'a> {
-    pub(super) fn new(runtime: &'a OrbitRuntime) -> Self {
+    pub(super) fn new(runtime: &'a Run) -> Self {
         Self {
             runtime,
             source: Source::new(
-                &runtime.paths().repo_root,
-                runtime.execution_env_policy().process_env(),
+                &runtime.base().paths().repo_root,
+                runtime.base().execution_env_policy().process_env(),
             ),
             remaining: MAX_ASSESSMENTS,
         }

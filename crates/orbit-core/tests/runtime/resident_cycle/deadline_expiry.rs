@@ -115,7 +115,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
 
     // The sweep clock's tick on the owner: no resident cycle runs.
     let expired =
-        resident::expire_resident_mandates_past_deadline(&fx.runtime, now + Duration::days(2))
+        resident::expire_resident_mandates_past_deadline(fx.runtime.run(), now + Duration::days(2))
             .unwrap();
     assert_eq!(expired, vec![mandate.clone()]);
 
@@ -183,7 +183,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
     );
     assert_eq!(shown(&fx, &ahead)["state"], "active");
     assert!(
-        resident::expire_resident_mandates_past_deadline(&fx.runtime, Utc::now())
+        resident::expire_resident_mandates_past_deadline(fx.runtime.run(), Utc::now())
             .unwrap()
             .is_empty()
     );

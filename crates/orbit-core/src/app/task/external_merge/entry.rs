@@ -12,19 +12,19 @@ use super::model::{
 };
 use super::persistence::{write_settlement, write_settlement_as};
 use super::{candidate, refusal};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
 use crate::app::task::{TaskListFilter, TaskPublicationPort};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Settle every task whose delivery PR is among the forge's most recently
 /// merged ones (the owner pass; see the module docs). One task that cannot
 /// be written is logged and skipped; the others still settle.
 pub fn settle_externally_merged_tasks(
-    rt: &OrbitRuntime,
+    rt: &Run,
 ) -> Result<Vec<ExternalMergeSettlement>, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     let mut candidates = Vec::new();
     let mut claims_cache = None;
@@ -46,8 +46,8 @@ pub fn settle_externally_merged_tasks(
         return Ok(Vec::new());
     }
 
-    let repo_root = rt.paths().repo_root.clone();
-    let forge = rt.task_pr_forge();
+    let repo_root = rt.base().paths().repo_root.clone();
+    let forge = rt.host().task_pr_forge();
     let merged = forge.merged_pull_requests(&repo_root)?;
     let authors = OnceCell::new();
     let mut settled = Vec::new();
@@ -74,7 +74,7 @@ pub fn settle_externally_merged_tasks(
 /// recorded for it (the operator command). Refuses, naming why, a task
 /// that cannot settle.
 pub fn settle_externally_merged_task(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
 ) -> Result<ExternalMergeSettlement, OrbitError> {
     settle_externally_merged_task_as(rt, id, None, None)
@@ -85,12 +85,12 @@ pub fn settle_externally_merged_task(
 /// A landing passes the specific pull request it just merged together with any
 /// head-bound pre-merge evidence; other callers pass `None`.
 pub(crate) fn settle_externally_merged_task_as(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     actor: Option<&str>,
     landed: Option<&LandedPullRequest>,
 ) -> Result<ExternalMergeSettlement, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     let task = task::get_task(rt.stored(), id)?;
     let pre_merge = landed
@@ -104,8 +104,8 @@ pub(crate) fn settle_externally_merged_task_as(
         settlement_candidate(rt, task, &carried, &anticipated, SettlementStage::PostMerge)
             .map_err(|reason| refusal::refused(id, &reason))?;
 
-    let repo_root = rt.paths().repo_root.clone();
-    let forge = rt.task_pr_forge();
+    let repo_root = rt.base().paths().repo_root.clone();
+    let forge = rt.host().task_pr_forge();
     let mut fetched = Vec::new();
     match landed {
         Some(landed) => {
@@ -125,7 +125,7 @@ pub(crate) fn settle_externally_merged_task_as(
     let Some(landing) = delivery_merge(rt, &candidate, &fetched, &OnceCell::new())? else {
         let reason = match (&candidate.revoked, candidate.backlog_delivery) {
             (Some(revoked), _) => candidate::revoked_handoff_unmerged(
-                &rt.settings().pr_settings().conventions.branch_name,
+                &rt.base().settings().pr_settings().conventions.branch_name,
                 revoked,
                 fetched.first(),
                 id,
@@ -152,10 +152,7 @@ pub(crate) fn settle_externally_merged_task_as(
     write_settlement_as(rt, &candidate, &landing, actor, pre_merge)
 }
 
-pub(super) fn backlog_delivery(
-    rt: &OrbitRuntime,
-    task: &Task,
-) -> Result<BacklogDelivery, OrbitError> {
+pub(super) fn backlog_delivery(rt: &Run, task: &Task) -> Result<BacklogDelivery, OrbitError> {
     // The indexed envelope is enough to skip owner runs without a recorded
     // PR. The preservation check hydrates only tasks with a matching record.
     if task.github_pr_number().is_some()

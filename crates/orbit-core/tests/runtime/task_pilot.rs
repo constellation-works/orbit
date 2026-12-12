@@ -314,7 +314,7 @@ impl Workspace {
     /// Settle `attempt` with every member applied, as a later pass does.
     fn settle(&self, attempt: &MemberAttempt, at: chrono::DateTime<Utc>) {
         self.applied(attempt);
-        evaluate_routine(&self.runtime, &pilot_routine(), false, at).unwrap();
+        evaluate_routine(self.runtime.run(), &pilot_routine(), false, at).unwrap();
         let run_id = attempt.action_id.as_deref().unwrap();
         self.jobs
             .mark_job_run_running(run_id, Utc::now(), std::process::id())
@@ -386,7 +386,7 @@ impl Workspace {
 
     fn task(&self, title: &str) -> Task {
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: format!("Prepare {title}."),
@@ -405,7 +405,7 @@ impl Workspace {
         } else {
             input
         };
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .run_deterministic(action, &json!({}), &input, ToolContext::default())
             .unwrap_or_else(|error| panic!("{action}: {error}"))
     }
@@ -496,14 +496,14 @@ fn all_held_pilot_run_succeeds_and_retains_every_holder_skip() {
     let holder = workspace.hold(&ids);
     let job = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_pilot_pipeline.yaml");
     let run = orbit_core::app::run::run_job_v2_from_yaml(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &job,
         json!({"task_ids": ids, "workspace_path": workspace.repo, "base_branch": "main"}),
     )
     .unwrap();
     assert!(run.success, "all-held selections are skips: {run:?}");
     assert_eq!(
-        orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id)
+        orbit_core::app::run::show_job_run(workspace.runtime.run(), &run.run_id)
             .unwrap()
             .state,
         JobRunState::Success
@@ -587,7 +587,7 @@ fn mixed_in_progress_and_proposed_explicit_selection_assesses_proposed_and_recor
     let workspace = Workspace::new();
     let in_progress = workspace.task("already in progress");
     let in_progress = task::force_update_task_with_identity(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &in_progress.id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -665,7 +665,7 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
     let workspace = Workspace::new();
     let active = workspace.task("active task");
     let active = task::force_update_task_with_identity(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &active.id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -678,7 +678,7 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
 
     let job = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_pilot_pipeline.yaml");
     let run = orbit_core::app::run::run_job_v2_from_yaml(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &job,
         json!({
             "task_ids": [active.id],
@@ -689,7 +689,7 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
     .expect("all-in-progress selection should not fail prepare_task_pilot");
     assert!(run.success, "all-in-progress selections skip: {run:?}");
     assert_eq!(
-        orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id)
+        orbit_core::app::run::show_job_run(workspace.runtime.run(), &run.run_id)
             .unwrap()
             .state,
         JobRunState::Success
@@ -803,7 +803,7 @@ fn pending_fingerprint(
 ) -> String {
     // Dry-run still observes the current fingerprint. A due member must not
     // have to admit `task_pilot_pipeline` for this check.
-    let evaluated = evaluate_routine(&workspace.runtime, routine, true, at).unwrap();
+    let evaluated = evaluate_routine(workspace.runtime.run(), routine, true, at).unwrap();
     evaluated
         .state
         .expect("evaluation records member state")
@@ -821,7 +821,7 @@ fn preparation_routine_withholds_active_pilot_tasks_until_the_hold_ends() {
     let task = workspace.task("routine candidate");
     let routine = pilot_routine();
     let now = Utc::now();
-    let pending = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    let pending = evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     assert_eq!(pending.reason, "debouncing");
     assert!(
         pending
@@ -834,7 +834,7 @@ fn preparation_routine_withholds_active_pilot_tasks_until_the_hold_ends() {
     );
     let holder = workspace.hold(&[&task.id]);
     orbit_core::adapter::tool_execution::run_tool(
-        &workspace.runtime,
+        workspace.runtime.run(),
         "orbit.task.update",
         json!({
             "id": task.id, "model": "codex", "plan": "Inspect the changed README.md material.",
@@ -843,7 +843,7 @@ fn preparation_routine_withholds_active_pilot_tasks_until_the_hold_ends() {
     )
     .unwrap();
     let suppressed = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(3),
@@ -863,7 +863,7 @@ fn preparation_routine_withholds_active_pilot_tasks_until_the_hold_ends() {
         .finalize_job_run(&holder, JobRunState::Success, Utc::now(), None)
         .unwrap();
     let released = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(4),
@@ -874,7 +874,7 @@ fn preparation_routine_withholds_active_pilot_tasks_until_the_hold_ends() {
     assert!(members.withheld.is_empty());
     assert!(members.pending.contains_key(&task.id));
     let due = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         true,
         now + Duration::minutes(7),
@@ -900,7 +900,7 @@ fn no_pilot_excludes_automatic_preparation_and_explains_the_tag() {
     let routines = [pilot_routine(), shipped];
     for status in [TaskStatus::Proposed, TaskStatus::Backlog] {
         let task = task::add_task(
-            &workspace.runtime,
+            workspace.runtime.run(),
             TaskAddParams {
                 title: format!("no pilot {status:?}"),
                 status: Some(status),
@@ -910,7 +910,8 @@ fn no_pilot_excludes_automatic_preparation_and_explains_the_tag() {
         )
         .unwrap();
         for routine in &routines {
-            let observed = evaluate_routine(&workspace.runtime, routine, true, Utc::now()).unwrap();
+            let observed =
+                evaluate_routine(workspace.runtime.run(), routine, true, Utc::now()).unwrap();
             let members = observed.state.unwrap().members.unwrap();
             assert!(!members.pending.contains_key(&task.id));
             assert_eq!(members.withheld[&task.id], "excluded_tag: no-pilot");
@@ -924,7 +925,7 @@ fn preparation_routine_admission_withholds_a_held_member_off_the_scan_page() {
     let workspace = Workspace::new();
     for index in 0..50 {
         task::add_task(
-            &workspace.runtime,
+            workspace.runtime.run(),
             TaskAddParams {
                 title: format!("opted out {index}"),
                 tags: vec!["no-diff-expected".into()],
@@ -937,7 +938,7 @@ fn preparation_routine_admission_withholds_a_held_member_off_the_scan_page() {
     let task = workspace.task("newest pending member");
     let routine = pilot_routine();
     let now = Utc::now();
-    let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    let observed = evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     let members = observed.state.unwrap().members.unwrap();
     assert!(members.pending.contains_key(&task.id));
     assert!(
@@ -946,7 +947,7 @@ fn preparation_routine_admission_withholds_a_held_member_off_the_scan_page() {
     );
     let holder = workspace.hold(&[&task.id]);
     let suppressed = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(3),
@@ -974,14 +975,14 @@ fn routine_attempt_pins_are_released_once_the_attempt_settles_or_fails() {
     let settles = workspace.task("settles");
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
 
     let attempt = workspace.admitted(&settles, 2);
     // Pinning again is idempotent and names the same owned ref.
     let pin = pin_attempt_source(workspace.runtime.stored(), &attempt).unwrap();
     assert!(pin.starts_with("refs/orbit/pins/v1/"), "{pin}");
     let pending = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(3),
@@ -996,7 +997,7 @@ fn routine_attempt_pins_are_released_once_the_attempt_settles_or_fails() {
 
     workspace.applied(&attempt);
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(4),
@@ -1010,7 +1011,7 @@ fn routine_attempt_pins_are_released_once_the_attempt_settles_or_fails() {
     // Observed only now, so no pass admits it before the fixture does.
     let fails = workspace.task("fails");
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(5),
@@ -1027,7 +1028,7 @@ fn routine_attempt_pins_are_released_once_the_attempt_settles_or_fails() {
         )
         .unwrap();
     let failed = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(6),
@@ -1210,7 +1211,7 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     let assessed = workspace.task("assessed");
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
 
     // A pin left behind after settlement. Only the accepted assessment names
     // it, so the repair reclaims it.
@@ -1221,7 +1222,7 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
 
     let active = workspace.task("active");
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(4),
@@ -1333,7 +1334,7 @@ fn owned_pins_are_disjoint_across_roots_and_workspaces_sharing_git() {
     let task = workspace.task("shared");
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     let attempt = workspace.admitted(&task, 1);
     let pin = pin_attempt_source(workspace.runtime.stored(), &attempt).unwrap();
 
@@ -1395,7 +1396,7 @@ fn unproven_ownership_and_moved_pins_retain_every_pin() {
     let task = workspace.task("conflicting owner");
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     let attempt = workspace.admitted(&task, 1);
     let pin = pin_attempt_source(workspace.runtime.stored(), &attempt).unwrap();
     let record = owner_record(&pin);
@@ -1448,7 +1449,7 @@ fn unproven_ownership_and_moved_pins_retain_every_pin() {
     // A pin repointed after admission is neither rebound nor released.
     let moved_task = workspace.task("moved pin");
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(4),
@@ -1497,7 +1498,7 @@ fn a_retrying_pilot_run_refuses_a_duplicate_explicit_pilot() {
     assert_eq!(changed, 1);
 
     let error = orbit_core::app::run::submit_explicit_task_pilot(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &task.id,
         Some("operator"),
         JobRunTrigger::cli(),

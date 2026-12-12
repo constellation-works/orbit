@@ -45,7 +45,7 @@ fn git_commit(
     worktree: &Path,
 ) -> Result<Value, orbit_common::OrbitError> {
     orbit_core::test_support::fixture_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "git_commit",
         &json!({}),
         &json!({ "job_run_id": run_id, "workspace_path": worktree }),
@@ -116,7 +116,7 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
 
     // An ordinary task in the same workspace has no coverage to stand on.
     let plain = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Ordinary implementation".into(),
             complexity: TaskComplexity::Low,
@@ -125,7 +125,7 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
     )
     .unwrap();
     let plain_run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "task-pr-pipeline",
         1,
         Utc::now(),
@@ -134,7 +134,7 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
     )
     .unwrap();
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         &plain.id,
         TaskAutomationUpdate {
             job_run_id: Some(plain_run.run_id.clone()),
@@ -209,7 +209,7 @@ fn a_derived_summary_leaves_the_batch_owed() {
             orbit_core::app::auto_task::auto_task_show(runtime.base(), REVIEW_CONSUMER)
                 .unwrap()
                 .unwrap();
-        evaluate_auto_task(&runtime, &definition, false, Utc::now())
+        evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
     })
     .expect("evaluate the open review");
     assert_eq!(
@@ -225,7 +225,7 @@ fn a_derived_summary_leaves_the_batch_owed() {
             orbit_core::app::auto_task::auto_task_show(runtime.base(), REVIEW_CONSUMER)
                 .unwrap()
                 .unwrap();
-        evaluate_auto_task(&runtime, &definition, false, Utc::now())
+        evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
     })
     .expect("evaluate the closed review");
     let state = named_consumer_state(&runtime, REVIEW_CONSUMER);
@@ -294,7 +294,7 @@ fn an_agent_replacement_of_a_derived_summary_settles_the_batch() {
             orbit_core::app::auto_task::auto_task_show(runtime.base(), REVIEW_CONSUMER)
                 .unwrap()
                 .unwrap();
-        evaluate_auto_task(&runtime, &definition, false, Utc::now())
+        evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
     })
     .expect("evaluate the closed review");
 

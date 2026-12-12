@@ -9,14 +9,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use super::{RoutineDispatch, RunOwnerLiveness};
-use crate::OrbitRuntime;
 use crate::app::automation::SourceCache;
 use crate::app::routine::loader;
 use crate::app::run::run_owner_liveness;
+use crate::runtime::Run;
 
 /// Production dispatch over the per-workspace runtimes discovered this pass.
 pub(super) struct RuntimeDispatch<'a> {
-    pub(super) runtimes: BTreeMap<PathBuf, &'a OrbitRuntime>,
+    pub(super) runtimes: BTreeMap<PathBuf, &'a Run>,
     pub(super) shown_runs: RefCell<HashMap<(PathBuf, String), JobRun>>,
     pub(super) source_cache: SourceCache,
 }
@@ -152,6 +152,7 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             return Ok(Vec::new());
         };
         let runs = runtime
+            .stored()
             .stores()
             .jobs()
             .list_job_runs_filtered(&JobRunQuery {
@@ -185,6 +186,7 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
         let run = self
             .runtimes
             .get(source_orbit_dir)?
+            .stored()
             .stores()
             .jobs()
             .get_job_run(run_id)

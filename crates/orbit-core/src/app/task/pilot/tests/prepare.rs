@@ -14,7 +14,7 @@ use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: format!("{title} description"),
@@ -30,6 +30,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
 fn run(workspace: &Workspace, action: &str, input: Value) -> Value {
     workspace
         .runtime
+        .run()
         .engine_host()
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
@@ -40,7 +41,7 @@ fn run(workspace: &Workspace, action: &str, input: Value) -> Value {
 fn prepare_racing(
     workspace: &Workspace,
     task_ids: &[&str],
-    between: impl FnOnce(&OrbitRuntime) + 'static,
+    between: impl FnOnce(&crate::runtime::Run) + 'static,
 ) -> Value {
     hydration_test_hook::install(between);
     let path = workspace.repo.canonicalize().expect("canonicalize repo");
@@ -108,6 +109,7 @@ fn apply(workspace: &Workspace, prepared: &Value) -> Value {
 
 fn admit(runtime: &OrbitRuntime, task_id: &str) {
     runtime
+        .run()
         .engine_host()
         .admit_task_for_workflow(task_id, "worktree_setup")
         .expect("admit task");
@@ -142,7 +144,7 @@ fn automatic_admission_between_selection_and_hydration_settles_superseded() {
     let promoted = add_task(&workspace.runtime, "promoted", TaskStatus::Proposed);
     let (admitted_id, promoted_id) = (admitted.id.clone(), promoted.id.clone());
     let prepared = prepare_racing(&workspace, &[], move |runtime| {
-        admit(runtime, &admitted_id);
+        admit(&crate::runtime::from_run(runtime.clone()), &admitted_id);
         task::update_task(
             runtime,
             &promoted_id,
@@ -189,7 +191,7 @@ fn explicit_admission_between_selection_and_hydration_settles_superseded() {
     let task = add_task(&workspace.runtime, "admitted", TaskStatus::Backlog);
     let task_id = task.id.clone();
     let prepared = prepare_racing(&workspace, &[&task.id], move |runtime| {
-        admit(runtime, &task_id);
+        admit(&crate::runtime::from_run(runtime.clone()), &task_id);
     });
     assert_eq!(prepared["task_ids"], json!([task.id]), "{prepared}");
     assert_eq!(prepared["tasks"][0]["status"], "backlog", "{prepared}");
@@ -357,7 +359,7 @@ fn pilot_checks_named_family_actions_against_partial_grants() {
         ),
     ] {
         let task = task::add_task(
-            &workspace.runtime,
+            workspace.runtime.run(),
             TaskAddParams {
                 title: "family action".to_string(),
                 description: "Check a family action".to_string(),
@@ -459,7 +461,7 @@ fn test_subject_criteria_do_not_hold_the_allowlist_check() {
         ),
     ] {
         let task = task::add_task(
-            &workspace.runtime,
+            workspace.runtime.run(),
             TaskAddParams {
                 title: "test subject".to_string(),
                 description: "Check a test-subject criterion".to_string(),

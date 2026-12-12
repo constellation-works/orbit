@@ -36,11 +36,11 @@ use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
 use crate::app::plugin::plugin_seeded_definitions;
 use crate::app::routine::checkout_edit_report;
 use crate::app::routine::set_routine_enabled;
 use crate::app::run::DEFAULT_JOB_FILES;
+use crate::runtime::Run;
 use crate::unit::store_opener::StoreOpener;
 
 /// Largest preset file Orbit reads.
@@ -519,10 +519,10 @@ pub struct AppliedWorkspacePreset {
 /// operator act. Each must still be one a plugin seeded into this
 /// workspace. Returns the names whose state changed.
 pub(super) fn enable_preset_definitions(
-    rt: &OrbitRuntime,
+    rt: &Run,
     preset: &WorkspacePreset,
 ) -> Result<Vec<String>, OrbitError> {
-    preset.require_plugin_seeded(&rt.shared_root())?;
+    preset.require_plugin_seeded(&rt.base().shared_root())?;
     // Resolve every routine before enabling anything: the status report
     // is where the runtime catalog and plugin skips apply, so a routine
     // that does not load there must not leave an auto-task from the

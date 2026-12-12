@@ -9,9 +9,9 @@ use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub(crate) type IncidentMembers = BTreeMap<String, Vec<String>>;
@@ -63,10 +63,7 @@ impl IncidentSession {
         Self::default()
     }
 
-    pub(crate) fn inventory(
-        &mut self,
-        runtime: &OrbitRuntime,
-    ) -> Result<IncidentMembers, AutomationError> {
+    pub(crate) fn inventory(&mut self, runtime: &Run) -> Result<IncidentMembers, AutomationError> {
         if let Some(cached) = self.cached.clone()
             && self.fresh(runtime.stored())?
         {
@@ -78,7 +75,7 @@ impl IncidentSession {
         Ok(built)
     }
 
-    fn rebuild(&mut self, runtime: &OrbitRuntime) -> Result<IncidentMembers, AutomationError> {
+    fn rebuild(&mut self, runtime: &Run) -> Result<IncidentMembers, AutomationError> {
         self.recording = true;
         self.building = FreshnessSnapshot::default();
 
@@ -273,21 +270,18 @@ fn root(runtime: &Stored, run: &JobRun) -> Result<String, AutomationError> {
     ))
 }
 
-pub(crate) fn observe(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Result<(String, Value), AutomationError> {
+pub(crate) fn observe(runtime: &Run, task: &Task) -> Result<(String, Value), AutomationError> {
     let mut session = IncidentSession::new();
     let diagnosis = diagnose(runtime, task, &mut session)?;
     Ok((incident_key(&diagnosis.facts())?, diagnosis.evidence))
 }
 
 fn diagnose(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     session: &mut IncidentSession,
 ) -> Result<Diagnosis, AutomationError> {
-    if !runtime.task_run_is_local(task) {
+    if !runtime.stored().task_run_is_local(task) {
         return Err(AutomationError::Deferred(DeferredReason::ForeignRun));
     }
 
@@ -417,7 +411,7 @@ fn diagnose(
         .map(|step| format!("{}:{}:{}", episode, step.step_index, step.target_id));
 
     Ok(Diagnosis {
-        workspace: runtime.workspace_id()?,
+        workspace: runtime.base().workspace_id()?,
         episode: episode.clone(),
         cause,
         failure: failed && matches!(run.state, JobRunState::Failed | JobRunState::Timeout),

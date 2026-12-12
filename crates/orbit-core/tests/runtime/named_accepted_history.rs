@@ -26,7 +26,7 @@ const GUARD: &str = "!has(auto_tasks['TARGET'].last_succeeded_at) || \
 
 fn add_auto_task(runtime: &OrbitRuntime, name: &str, contract: bool) {
     orbit_core::app::auto_task::auto_task_add(
-        runtime,
+        runtime.run(),
         AutoTaskAddParams {
             name: name.into(),
             description: "Prepare a release".into(),
@@ -124,7 +124,7 @@ fn record_accepted(runtime: &OrbitRuntime, name: &str, accepted_at: DateTime<Utc
 fn explain(runtime: &OrbitRuntime, routine: &str) -> Value {
     serde_json::to_value(
         orbit_core::app::automation::explain_automation(
-            runtime,
+            runtime.run(),
             &format!("routine:{routine}"),
             None,
         )

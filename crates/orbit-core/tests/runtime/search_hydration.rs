@@ -108,7 +108,7 @@ fn friction_search_and_listing_bound_store_reads() {
     for query in [None, Some(TERM.to_string())] {
         let listing = query.is_none();
         let response = orbit_core::app::search::global_search(
-            &runtime,
+            runtime.run(),
             GlobalSearchParams {
                 query: query.clone(),
                 kind: GlobalSearchKind::Friction,
@@ -137,7 +137,7 @@ fn friction_search_and_listing_bound_store_reads() {
         }
         assert!(
             orbit_core::app::search::global_search(
-                &runtime,
+                runtime.run(),
                 GlobalSearchParams {
                     query,
                     kind: GlobalSearchKind::Friction,
@@ -165,7 +165,7 @@ fn friction_tag_pages_fill_limit_and_check_matching_lookahead() {
     let (store, ids) = seed_frictions(&runtime, &tags);
     let search = |limit, tags| {
         orbit_core::app::search::global_search(
-            &runtime,
+            runtime.run(),
             GlobalSearchParams {
                 kind: GlobalSearchKind::Friction,
                 tags,
@@ -241,7 +241,7 @@ fn cold_search_hits_skip_artifact_payloads() {
             format!("Fixture {index} unrelated")
         };
         let task = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title,
                 description: "Seeded search fixture.".into(),
@@ -254,7 +254,7 @@ fn cold_search_hits_skip_artifact_payloads() {
             let source = scratch.join(format!("payload-{index}.bin"));
             std::fs::write(&source, vec![b'a'; ARTIFACT_BYTES]).unwrap();
             orbit_core::adapter::tool_execution::run_tool(
-                &runtime,
+                runtime.run(),
                 "orbit.task.artifact.put",
                 json!({
                     "id": task.id, "model": "codex",
@@ -284,7 +284,7 @@ fn cold_search_hits_skip_artifact_payloads() {
     progress.phase("search", 1);
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let response = orbit_core::app::search::global_search(
-        &runtime,
+        runtime.run(),
         GlobalSearchParams {
             query: Some(TERM.into()),
             kind: GlobalSearchKind::Task,
@@ -347,7 +347,7 @@ fn covered_search_preserves_unicode_and_raw_whitespace_substrings() {
     )
     .unwrap();
     let unicode = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "CAFÉNOIR".into(),
             description: "Search fixture".into(),
@@ -356,7 +356,7 @@ fn covered_search_preserves_unicode_and_raw_whitespace_substrings() {
     )
     .unwrap();
     let raw = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "unrelated fixture".into(),
             description: "prefixalpha\tbetasuffix".into(),
@@ -366,7 +366,7 @@ fn covered_search_preserves_unicode_and_raw_whitespace_substrings() {
     .unwrap();
     let found = |query: &str| {
         orbit_core::app::search::global_search(
-            &runtime,
+            runtime.run(),
             GlobalSearchParams {
                 query: Some(query.into()),
                 kind: GlobalSearchKind::Task,
@@ -426,7 +426,7 @@ fn full_search_page_skips_any_term_scan() {
         "generation participant",
     ] {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: "Search fixture".into(),
@@ -439,7 +439,7 @@ fn full_search_page_skips_any_term_scan() {
     let subscriber = tracing_subscriber::registry().with(Queries(Arc::clone(&queries)));
     tracing::subscriber::with_default(subscriber, || {
         let response = orbit_core::app::search::global_search(
-            &runtime,
+            runtime.run(),
             GlobalSearchParams {
                 query: Some("generation participant mcp serve pinned deploy".into()),
                 kind: GlobalSearchKind::Task,
@@ -457,7 +457,7 @@ fn full_search_page_skips_any_term_scan() {
         );
 
         let response = orbit_core::app::search::global_search(
-            &runtime,
+            runtime.run(),
             GlobalSearchParams {
                 query: Some("generation participant mcp serve pinned deploy".into()),
                 kind: GlobalSearchKind::Task,
@@ -501,7 +501,7 @@ fn rejecting_filter_does_not_page_the_any_term_match_set() {
             "betaterm"
         };
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: format!("Fixture {index} {term}"),
                 description: "Any-term fixture.".into(),
@@ -515,7 +515,7 @@ fn rejecting_filter_does_not_page_the_any_term_match_set() {
     tracing::subscriber::with_default(subscriber, || {
         let search = |statuses: Vec<String>| {
             orbit_core::app::search::global_search(
-                &runtime,
+                runtime.run(),
                 GlobalSearchParams {
                     query: Some("alphaterm betaterm".into()),
                     kind: GlobalSearchKind::Task,
@@ -587,7 +587,7 @@ fn one_search_takes_the_task_commit_lock_once() {
         .enumerate()
     {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: format!("Fixture {index} {TERM}"),
                 description: "Search fixture".into(),
@@ -605,7 +605,7 @@ fn one_search_takes_the_task_commit_lock_once() {
         tracing_subscriber::registry().with(CommitLockAcquisitions(Arc::clone(&acquisitions)));
     let response = tracing::subscriber::with_default(subscriber, || {
         orbit_core::app::search::global_search(
-            &runtime,
+            runtime.run(),
             GlobalSearchParams {
                 query: Some(TERM.into()),
                 kind: GlobalSearchKind::Task,

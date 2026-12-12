@@ -17,7 +17,7 @@ const NON_REPOSITORY_TOKENS: &[(&str, &str)] = &[
 
 fn lint_description(runtime: &OrbitRuntime, description: &str) -> Vec<TaskLintFinding> {
     let task = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Mentions paths".into(),
             description: description.into(),
@@ -149,7 +149,7 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
 
     // Declaring the context file covers the absolute mention
     let declared_task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Declared context".into(),
             description: format!("Edits {}.", abs_existing.display()),
@@ -176,7 +176,7 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
     std::fs::write(&root_lib, "// root\n").unwrap();
 
     let suffix_task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Same suffix different path".into(),
             description: format!("Edits {}.", nested_source.display()),
@@ -205,7 +205,7 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
     std::fs::write(&nested_docs, "# docs\n").unwrap();
 
     let docs_task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Nested docs directory".into(),
             description: format!("Edits {}.", nested_docs.display()),

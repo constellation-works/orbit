@@ -12,11 +12,11 @@ use serde::Serialize;
 use super::contract::{
     DeclaredCallerContract, is_remote, owner_binary_version, session_machine_id, trusted_identity,
 };
-use crate::OrbitRuntime;
 use crate::app::review::{
     ClaimInspectionProfile, OwnerClaimRead, ReviewSwitches, inspect_owner_claims, raw_claim_json,
     review_switches,
 };
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
 
@@ -151,7 +151,7 @@ pub fn inspect_admission_receipt_storage(
 /// raising, because observing a mismatch before admission is the whole
 /// point of a preflight.
 pub fn drain_probe(
-    rt: &OrbitRuntime,
+    rt: &Run,
     session: &ToolSessionContext,
     declared: &DeclaredCallerContract,
 ) -> Result<DrainProbeReport, OrbitError> {
@@ -176,9 +176,9 @@ pub fn drain_probe(
     )?;
     let protocol_fingerprint = fingerprint.to_string();
     let binary_version = owner_binary_version().to_string();
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     let owner_machine_id = super::contract::distributed_owner_machine_id(rt.stored());
-    let session = probe_session(rt.env(), session);
+    let session = probe_session(rt.base().env(), session);
     let review = review_switches(rt, Utc::now())?;
     let validation_gates = super::contract::owner_validation_gates(rt.base());
 

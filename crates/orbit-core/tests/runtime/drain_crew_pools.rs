@@ -109,7 +109,7 @@ impl LocalDrainFixture {
                 .success()
         );
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: name.into(),
                 description: format!("Ship {name}."),
@@ -131,7 +131,7 @@ impl LocalDrainFixture {
             .into_iter()
             .filter(|child| child.job_name == LEAF_JOB)
             .filter_map(|child| {
-                orbit_core::app::run::show_job_run(&self.runtime, &child.child_run_id).ok()
+                orbit_core::app::run::show_job_run(self.runtime.run(), &child.child_run_id).ok()
             })
             .find(|run| {
                 run.input.as_ref().is_some_and(|input| {
@@ -158,7 +158,7 @@ impl LocalDrainFixture {
     }
 
     fn settle_leaf(&self, leaf_run_id: &str, task: &Task) {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -210,7 +210,7 @@ fn running_local_auto_drain_refreshes_config_tiers_and_keeps_run_overrides() {
     let task_a = fixture.backlog_task("pool-initial", TaskComplexity::Medium);
 
     let drain = orbit_core::app::run::submit_pipeline_run(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "workspace_auto_pipeline",
         json!({
             "for_seconds": 3600,
@@ -230,7 +230,7 @@ fn running_local_auto_drain_refreshes_config_tiers_and_keeps_run_overrides() {
         let runtime = fixture.runtime.clone();
         let drain = drain.clone();
         std::thread::spawn(move || {
-            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &drain)
+            orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), &drain)
         })
     };
 
@@ -300,7 +300,7 @@ fn running_local_auto_drain_refreshes_config_tiers_and_keeps_run_overrides() {
 
     fixture.settle_leaf(&leaf_c.run_id, &task_c);
     orbit_core::app::run::stop_workspace_auto_admissions(
-        &fixture.runtime,
+        fixture.runtime.run(),
         DrainAdmissionsStopRequest {
             actor: "operator",
             source: "fixture",

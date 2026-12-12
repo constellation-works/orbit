@@ -31,14 +31,12 @@ impl RuntimeKernel {
         self.base().persistence()
     }
 
-    /// The in-process session event log.
     pub fn event_log(&self) -> &EventLog {
-        &self.base().event_log
+        self.base().event_log()
     }
 
-    /// The observation clock override for deterministic CI-failure filing.
     pub fn ci_failure_time(&self) -> Option<chrono::DateTime<chrono::Utc>> {
-        self.base().ci_failure_time
+        self.base().ci_failure_time()
     }
 
     /// Layer `defaults` under the child environment policy, formerly called
@@ -71,6 +69,20 @@ impl Base {
     /// caller named explicitly, rather than one discovered from the cwd.
     pub fn workspace_explicitly_selected(&self) -> bool {
         self.workspace_explicitly_selected
+    }
+
+    pub fn data_root_path(&self) -> &Path {
+        self.shared_root_path()
+    }
+
+    /// The observation clock override for deterministic CI-failure filing.
+    pub fn ci_failure_time(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.ci_failure_time
+    }
+
+    /// The in-process session event log.
+    pub fn event_log(&self) -> &EventLog {
+        &self.event_log
     }
 }
 
@@ -105,15 +117,11 @@ impl RuntimeKernel {
     }
 
     pub fn data_root_path(&self) -> &Path {
-        self.shared_root_path()
+        self.base().data_root_path()
     }
 
     pub fn workspace_explicitly_selected(&self) -> bool {
         self.base().workspace_explicitly_selected()
-    }
-
-    pub(crate) fn shared_root_path(&self) -> &Path {
-        self.base().shared_root_path()
     }
 
     pub fn execution_env_policy(&self) -> &orbit_config::ExecutionEnvPolicy {

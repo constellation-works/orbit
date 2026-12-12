@@ -89,9 +89,9 @@ use orbit_types::workflow::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 use crate::runtime::run::task_coupling::provider_hold::{
     held_by_run, provider_failure_hold_update,
 };
@@ -170,7 +170,7 @@ struct LinkedPr {
 /// only after the terminal write wins. Without it the note falls back to
 /// the run's most recent errored step.
 pub(super) fn best_effort_block_tasks_for_terminal_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     state: JobRunState,
     diagnostic: Option<(&str, &str)>,
@@ -185,7 +185,7 @@ pub(super) fn best_effort_block_tasks_for_terminal_run(
 }
 
 fn block_tasks_for_terminal_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     state: JobRunState,
     diagnostic: Option<(&str, &str)>,
@@ -198,7 +198,7 @@ fn block_tasks_for_terminal_run(
     // "Settlement"). A generic blocked update from the worker carries no
     // such evidence and is refused (`failure settlement requires
     // evidence`).
-    if rt.role().claimed_run() == Some(run_id) {
+    if rt.base().role().claimed_run() == Some(run_id) {
         tracing::debug!(
             run_id,
             state = %state,
@@ -206,7 +206,7 @@ fn block_tasks_for_terminal_run(
         );
         return Ok(());
     }
-    let Some(run) = rt.stores().jobs().get_job_run(run_id)? else {
+    let Some(run) = rt.stored().stores().jobs().get_job_run(run_id)? else {
         return Ok(());
     };
     let (error_code, error_message) = match diagnostic {
@@ -282,7 +282,7 @@ fn block_tasks_for_terminal_run(
     let footprint_unavailable = state == JobRunState::Failed
         && is_footprint_unavailable(error_code.as_deref(), error_message.as_deref());
     let (run_state, task_cancellation_policy) = if state == JobRunState::Cancelled {
-        let run_state = rt.stores().jobs().read_run_state(run_id)?;
+        let run_state = rt.stored().stores().jobs().read_run_state(run_id)?;
         let policy = run_state
             .as_ref()
             .and_then(|state| state.task_cancellation_policy.clone());
@@ -338,7 +338,7 @@ fn block_tasks_for_terminal_run(
         // write. Re-read the binding too: another run may have admitted
         // this task since list_run_tasks took its snapshot.
         let cancelled_landing = cancelled_landings.get(&task.id);
-        let result = rt.stores().tasks().with_task_write_lock(&task.id, &mut || {
+        let result = rt.stored().stores().tasks().with_task_write_lock(&task.id, &mut || {
             let current = task::get_task(rt.stored(), &task.id)?;
             let Some(history) = task_coupled_to_run(rt.stored(), &run, &current)? else {
                 return Ok(());
@@ -507,7 +507,7 @@ fn block_tasks_for_terminal_run(
                     (Some(hold), _) => baseline_red_hold_update(&run.job_id, hold),
                     (None, Some(class)) => provider_failure_hold_update(
                         &run.job_id,
-                        &rt.provider_failure_hold(
+                        &rt.host().provider_failure_hold(
                             &current,
                             &run,
                             class,

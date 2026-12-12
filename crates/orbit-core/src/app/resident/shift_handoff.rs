@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 
 pub(super) struct ShiftHandoff {
     pub(super) assignment: Task,
@@ -51,7 +51,7 @@ impl ShiftRequest {
     }
 }
 
-pub(super) struct ShiftHandoffs<'a>(pub(super) &'a OrbitRuntime);
+pub(super) struct ShiftHandoffs<'a>(pub(super) &'a Run);
 
 impl ShiftHandoffs<'_> {
     pub(super) fn previous_shift(

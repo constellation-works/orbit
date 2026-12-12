@@ -8,9 +8,9 @@ use super::execution::{
     desktop_foreign_execution, observe_handoff_pull_request, read_pull_request_status,
 };
 use super::validation::{bounded_text, criteria, invalid};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskPublicationPort, TaskReviewPort};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The pull request a desktop review binds to, read from the provider by its
@@ -96,7 +96,7 @@ pub(super) fn desktop_validate_verdict(
 }
 
 pub(super) fn desktop_observe_pr_head(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     verdict: &DesktopReviewVerdict,
 ) -> Result<Option<DesktopPullRequest>, OrbitError> {
@@ -110,7 +110,7 @@ pub(super) fn desktop_observe_pr_head(
 /// The task's pull request as the provider reports it now, looked up by
 /// its exact identity rather than found in a bounded recent-PR listing.
 pub(super) fn desktop_current_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
 ) -> Result<Option<DesktopPullRequest>, OrbitError> {
     let Some(source) = desktop_pull_request_source(rt, task)? else {
@@ -152,7 +152,7 @@ pub(super) fn desktop_current_pull_request(
 /// Select from authenticated execution evidence when references include
 /// history. An accepted foreign handoff needs no task PR reference.
 fn desktop_pull_request_source(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
 ) -> Result<Option<PullRequestSource>, OrbitError> {
     let refs: Vec<_> = task
@@ -186,7 +186,7 @@ fn desktop_pull_request_source(
                 "native publication has an inexact pull request number",
             ));
         }
-        let remote = git2::Repository::open(&rt.paths().repo_root)
+        let remote = git2::Repository::open(&rt.base().paths().repo_root)
             .and_then(|repository| repository.config()?.get_string("remote.origin.url"))
             .map_err(|_| invalid("native publication repository identity is unavailable"))?;
         let repository = orbit_types::workspace::git_remote_identity(&remote)
@@ -248,7 +248,7 @@ fn desktop_pull_request_source(
 /// inherits none of the run's evidence. A task with no authenticated
 /// stopped publication keeps the plain reference rule.
 fn moved_publication_refusal(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     head: &str,
     status: &orbit_engine::PullRequestStatus,
@@ -286,8 +286,8 @@ fn moved_publication_refusal(
         ));
     }
     orbit_engine::verify_merged_base_refresh(
-        rt.env(),
-        &rt.paths().repo_root,
+        rt.base().env(),
+        &rt.base().paths().repo_root,
         &orbit_engine::MergedBaseRefresh {
             published_head: &proof.head,
             merged_head: head,
@@ -313,7 +313,7 @@ fn moved_publication_refusal(
 /// neither, and completes only on an accepted review reconciliation of
 /// exactly that head.
 fn handoff_completion_refusal(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     accepted: &AcceptedHandoff,
     pull_request: &HandoffPullRequest,

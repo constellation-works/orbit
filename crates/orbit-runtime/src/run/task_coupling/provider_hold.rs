@@ -117,6 +117,59 @@ impl RuntimeKernel {
             .provider_hold_on_from_history(task, history, machine)
     }
 
+    pub fn provider_failure_hold(
+        &self,
+        task: &Task,
+        run: &JobRun,
+        class: ProviderFailureClass,
+        error_message: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<ProviderFailureHold, OrbitError> {
+        self.host()
+            .provider_failure_hold(task, run, class, error_message, now)
+    }
+
+    pub fn claimed_provider_failure_hold(
+        &self,
+        task: &Task,
+        run_id: &str,
+        run_crew: Option<&str>,
+        class: ProviderFailureClass,
+        error_message: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<ProviderFailureHold, OrbitError> {
+        self.host()
+            .claimed_provider_failure_hold(task, run_id, run_crew, class, error_message, now)
+    }
+}
+
+impl Host {
+    /// `Self::provider_failure_hold` for a run this host does not hold: a
+    /// claimed leaf, named by its `run_id` and the crew it ran as. The hold
+    /// names no machine.
+    pub fn claimed_provider_failure_hold(
+        &self,
+        task: &Task,
+        run_id: &str,
+        run_crew: Option<&str>,
+        class: ProviderFailureClass,
+        error_message: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<ProviderFailureHold, OrbitError> {
+        self.failure_hold(
+            task,
+            ProviderFailure {
+                run_id,
+                run_crew,
+                class,
+                error_message,
+                machine: None,
+            },
+            now,
+        )
+        .map(|(hold, _)| hold)
+    }
+
     /// The hold a run that failed with `class` places on `task`.
     ///
     /// The failing provider is the one the failure names, else the run
@@ -154,7 +207,7 @@ impl RuntimeKernel {
             .and_then(|input| input.get("crew"))
             .and_then(serde_json::Value::as_str);
         let machine = (class == ProviderFailureClass::Unavailable)
-            .then(|| self.automation_machine_identity())
+            .then(|| self.stored().automation_machine_identity())
             .flatten();
         let (hold, failure) = self.failure_hold(
             task,
@@ -195,7 +248,7 @@ impl RuntimeKernel {
                     observed_at: now,
                     run_id: run.run_id.clone(),
                 };
-                if let Err(error) = self.record_provider_crew_outage(&outage) {
+                if let Err(error) = self.stored().record_provider_crew_outage(&outage) {
                     tracing::warn!(
                         task_id = %task.id,
                         crew = %outage.crew,
@@ -205,56 +258,6 @@ impl RuntimeKernel {
             }
         }
         Ok(hold)
-    }
-
-    pub fn claimed_provider_failure_hold(
-        &self,
-        task: &Task,
-        run_id: &str,
-        run_crew: Option<&str>,
-        class: ProviderFailureClass,
-        error_message: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<ProviderFailureHold, OrbitError> {
-        self.host()
-            .claimed_provider_failure_hold(task, run_id, run_crew, class, error_message, now)
-    }
-
-    fn failure_hold(
-        &self,
-        task: &Task,
-        failure: ProviderFailure<'_>,
-        now: DateTime<Utc>,
-    ) -> Result<(ProviderFailureHold, ProviderFailureHold), OrbitError> {
-        self.host().failure_hold(task, failure, now)
-    }
-}
-
-impl Host {
-    /// `Self::provider_failure_hold` for a run this host does not hold: a
-    /// claimed leaf, named by its `run_id` and the crew it ran as. The hold
-    /// names no machine.
-    pub fn claimed_provider_failure_hold(
-        &self,
-        task: &Task,
-        run_id: &str,
-        run_crew: Option<&str>,
-        class: ProviderFailureClass,
-        error_message: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<ProviderFailureHold, OrbitError> {
-        self.failure_hold(
-            task,
-            ProviderFailure {
-                run_id,
-                run_crew,
-                class,
-                error_message,
-                machine: None,
-            },
-            now,
-        )
-        .map(|(hold, _)| hold)
     }
 
     /// The hold a failure places, scoped to `machine` when one is given, and

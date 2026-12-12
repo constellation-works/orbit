@@ -41,7 +41,7 @@ impl NoticeOwner {
     ) -> Result<Value, OrbitError> {
         input["workspace"] = json!(self.runtime.workspace_id()?);
         crate::adapter::command::execute_tool_command_with_session_context(
-            &self.runtime,
+            self.runtime.run(),
             tool,
             input,
             None,
@@ -84,8 +84,12 @@ impl NoticeFixture {
     fn new() -> Self {
         let mut fixture = Fixture::new();
         let owner_runtime = crate::runtime::without_worker_routing(
-            &crate::composition::from_roots(&fixture.global_root, &fixture.worktree.join(".orbit"))
-                .unwrap(),
+            (crate::composition::from_roots(
+                &fixture.global_root,
+                &fixture.worktree.join(".orbit"),
+            )
+            .unwrap())
+            .run(),
         );
         let owner = Arc::new(NoticeOwner {
             runtime: owner_runtime,
@@ -109,7 +113,7 @@ impl NoticeFixture {
         fixture.binding.owner_workspace_id = workspace_id.clone();
         fixture.binding.owner_destination = format!("{OWNER}/{workspace_id}");
         fixture.runtime = crate::runtime::with_worker_invocation(
-            crate::runtime::without_worker_routing(&fixture.runtime),
+            crate::runtime::without_worker_routing(fixture.runtime.run()),
             fixture.binding.clone(),
             owner.clone(),
         )
@@ -125,7 +129,10 @@ impl NoticeFixture {
     fn serve(&self) -> crate::runtime::plugin::broker::PluginBroker {
         let mut run = self.fixture.run("agent_implement");
         run.task_id = Some(self.fixture.binding.task_id.clone());
-        let dispatch = Arc::new(RunDispatch::new(self.fixture.runtime.clone(), run.clone()));
+        let dispatch = Arc::new(RunDispatch::new(
+            self.fixture.runtime.run().clone(),
+            run.clone(),
+        ));
         let broker = crate::runtime::plugin::broker::PluginBroker::start(
             &self.fixture.global_root,
             &run.run_id,
@@ -250,7 +257,7 @@ fn claimed_follower_posts_shows_and_closes_its_notice_on_the_owner_through_the_b
     let before = notice.owner.calls();
     let mut other = notice.fixture.run("agent_implement");
     other.task_id = Some("TSO-999".into());
-    let mismatched = RunDispatch::new(notice.fixture.runtime.clone(), other).call(
+    let mismatched = RunDispatch::new(notice.fixture.runtime.run().clone(), other).call(
         BrokerRequest {
             tool: POST.into(),
             input: json!({"kind": "info", "title": "Stale claim", "linked_task": notice.claimed}),

@@ -216,6 +216,7 @@ impl Pass<'_, '_> {
                 job_name: PULL_DRAIN_JOB.to_string(),
                 machine_name: self
                     .runtime
+                    .stored()
                     .automation_execution_location()
                     .and_then(|location| location.machine_name.clone()),
             },
@@ -224,10 +225,10 @@ impl Pass<'_, '_> {
             os: crate::runtime::host_os(self.runtime.base()),
             // Read for each request, so a kit verified
             // mid-window is declared from the next pull.
-            browser_kit: self.runtime.browser_kit_verified(),
+            browser_kit: self.runtime.host().browser_kit_verified(),
             // The owner checks each candidate's
             // `requires_labels` against these plus `os`.
-            labels: self.runtime.machine_labels().to_vec(),
+            labels: self.runtime.base().machine_labels().to_vec(),
             admissible,
         }))
     }

@@ -6,12 +6,12 @@ use orbit_common::governance::operation::OperationInput;
 use serde_json::{Value, json};
 
 use super::{ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentView};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Run one experiment verb for the caller the tool entry resolved. The entry
 /// checked `input` against the verb's spec.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     verb: ExperimentVerb,
     input: &OperationInput,
     agent: Option<&str>,
@@ -21,7 +21,7 @@ pub(super) fn dispatch(
         Ok(ExperimentActor {
             actor: agent
                 .or(model)
-                .unwrap_or_else(|| runtime.actor_label())
+                .unwrap_or_else(|| runtime.base().actor_label())
                 .to_string(),
             reason: input.optional_string("reason")?,
         })

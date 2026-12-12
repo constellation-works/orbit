@@ -20,9 +20,9 @@ use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::{ActivityCrewDraw, CrewPurpose};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task::TaskCrewPoolPort;
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// A partition's representative signal: the filed complexity every task in
 /// it resolves alike from.
@@ -73,14 +73,14 @@ pub(crate) fn pilot_effort_key(rt: &Base, complexity: Option<TaskComplexity>) ->
 /// to its escalation effort, and frozen under the partition's key so a
 /// retried dispatch and the apply step read the same reference.
 pub(crate) fn pilot_partition_draw(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     family: &ActivityCrewDraw,
     choice: &AutoEffortChoice,
 ) -> Option<(String, ActivityCrewDraw)> {
     let (round, index) = input_partition(input)?;
     let base = auto_effort_base(&choice.requested)?;
-    let crew = rt.settings().crews().get(base)?;
+    let crew = rt.base().settings().crews().get(base)?;
     let partition = input.get("partition").unwrap_or(&Value::Null);
     let signal = partition
         .get(AUTO_EFFORT_SIGNAL)

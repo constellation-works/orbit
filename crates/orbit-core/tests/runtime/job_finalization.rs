@@ -90,9 +90,11 @@ fn foreground_replay_setup_failure_finalizes_with_its_original_cause() {
         .finalize_job_run(&source.run_id, JobRunState::Success, Utc::now(), Some(0))
         .unwrap();
 
-    let error = orbit_core::app::run::replay_job_run(&fixture.runtime, &source.run_id).unwrap_err();
+    let error =
+        orbit_core::app::run::replay_job_run(fixture.runtime.run(), &source.run_id).unwrap_err();
     assert!(error.to_string().contains("removed-crew"), "{error}");
-    let runs = orbit_core::app::run::list_job_runs(&fixture.runtime, Default::default()).unwrap();
+    let runs =
+        orbit_core::app::run::list_job_runs(fixture.runtime.run(), Default::default()).unwrap();
     let replay = runs
         .iter()
         .find(|run| run.retry_source_run_id.as_deref() == Some(source.run_id.as_str()))
@@ -158,12 +160,12 @@ fn successful_runs_stay_successful_when_final_summary_writes_fail() {
             .unwrap();
 
         let run_id = if let Some((run, _)) = &queued {
-            orbit_core::app::run::execute_pipeline_run_worker(&fixture.runtime, &run.run_id)
+            orbit_core::app::run::execute_pipeline_run_worker(fixture.runtime.run(), &run.run_id)
                 .unwrap();
             run.run_id.clone()
         } else {
             let result = orbit_core::app::run::run_job_v2_from_yaml(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 &fixture.job,
                 json!({}),
             )
@@ -224,7 +226,7 @@ fn incomplete_step_diagnostics_survive_without_making_resume_skip_the_step() {
         "conflicting_paths": ["file.txt"],
         "conflicting_files": [{"path": "file.txt", "deterministically_resolvable": false}],
     });
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .checkpoint_step_diagnostic(&run.run_id, "sync_base", &diagnostic)
         .unwrap();
     let persisted = fixture.jobs.read_run_state(&run.run_id).unwrap().unwrap();

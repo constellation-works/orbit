@@ -190,7 +190,7 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
     )
     .unwrap();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Provider limit fixture".into(),
             description: "A task whose explicit crew's provider is at its limit.".into(),

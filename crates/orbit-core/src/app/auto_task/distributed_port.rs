@@ -3,10 +3,10 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::unit::distributed::DistributedAutoTaskPort;
 
-pub(crate) struct DistributedPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct DistributedPort<'a>(pub(crate) &'a Run);
 
 impl DistributedAutoTaskPort for DistributedPort<'_> {
     fn step_bound_claim_hold(

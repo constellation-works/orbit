@@ -14,7 +14,7 @@ use super::Workspace;
 
 fn proposed(workspace: &Workspace, title: &str) -> Task {
     task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: format!("Prepare {title}."),
@@ -51,7 +51,7 @@ fn apply(workspace: &Workspace, input: &Value) -> Result<Value, String> {
     // The fixture pilot read its checkout: results that do not carry an
     // observed-revision proof get the real one, as in `Workspace::action`.
     let input = workspace.with_inspection_proof(input.clone());
-    orbit_core::test_support::EngineHost::new(&workspace.runtime)
+    orbit_core::test_support::EngineHost::new(workspace.runtime.run())
         .run_deterministic(
             "apply_task_pilot_results",
             &json!({}),
@@ -403,7 +403,7 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
 
     // All-non-assessable explicit selection succeeds without calling the provider.
     task::force_update_task_with_identity(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &target.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Blocked),
@@ -419,7 +419,7 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     });
     let reservation_before = std::fs::read(&reservations).ok();
     let all_skipped = orbit_core::app::run::run_job_v2_from_yaml(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &assets.join("jobs/task_pilot_pipeline.yaml"),
         json!({
             "task_ids": [target.id],
@@ -456,7 +456,7 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     // only the eligible sibling and records the skip for the non-assessable one.
     let allowed = proposed(&workspace, "allowed sibling");
     task::force_update_task_with_identity(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &target.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -467,7 +467,7 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     )
     .unwrap();
     task::force_update_task_with_identity(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &target.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Blocked),
@@ -504,7 +504,7 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     )
     .unwrap();
     let mixed = orbit_core::app::run::run_job_v2_from_yaml(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &assets.join("jobs/task_pilot_pipeline.yaml"),
         json!({
             "task_ids": [allowed.id, target.id],
@@ -542,7 +542,7 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
         let task = proposed(&workspace, &format!("eligible {status}"));
         if status == TaskStatus::Backlog {
             task::update_task_as_human(
-                &workspace.runtime,
+                workspace.runtime.run(),
                 &task.id,
                 TaskUpdateParams {
                     status: Some(status),
@@ -565,7 +565,7 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
                 "task_ids": [task.id], "tasks": [assessment(&task.id)]}
         }).to_string()).unwrap();
         let outcome = orbit_core::app::run::run_job_v2_from_yaml(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &assets.join("jobs/task_pilot_pipeline.yaml"),
             json!({"task_ids": [task.id], "workspace_path": workspace.repo, "base_branch": "main"}),
         )

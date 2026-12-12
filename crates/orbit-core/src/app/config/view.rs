@@ -17,7 +17,7 @@ use super::row::{
 };
 use crate::runtime::Base;
 use crate::runtime::Host;
-use crate::runtime::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Recent `file_view` resolutions. A dashboard alternates between its two
 /// file scopes, so a few slots keep both warm; the cap bounds a process
@@ -182,14 +182,14 @@ pub fn parse_config_scope(raw: &str) -> Option<ConfigScope> {
 
 /// The layered view: sections with their rows, the layer paths, the workspace
 /// registry binding, resolved paths, and the crew table.
-pub fn effective_view(runtime: &OrbitRuntime) -> Result<JsonValue, OrbitError> {
+pub fn effective_view(runtime: &Run) -> Result<JsonValue, OrbitError> {
     let effective = load_effective_config(
-        runtime.execution_env_policy().process_env(),
+        runtime.base().execution_env_policy().process_env(),
         &config_roots(runtime.base()),
     )?;
     let values = effective.values();
-    let global_file = config_layer_file(&runtime.global_root())?;
-    let workspace_file = config_layer_file(&runtime.shared_root())?;
+    let global_file = config_layer_file(&runtime.base().global_root())?;
+    let workspace_file = config_layer_file(&runtime.base().shared_root())?;
     let workspace_file_exists = workspace_file.exists;
     let execution_not_inherited = execution_not_inherited(runtime.base(), &workspace_file);
 
@@ -220,7 +220,7 @@ pub fn effective_view(runtime: &OrbitRuntime) -> Result<JsonValue, OrbitError> {
         "review": crate::app::review::review_switches_view(
             runtime,
             &orbit_config::ResolvedConfig::load(
-                runtime.execution_env_policy().process_env(),
+                runtime.base().execution_env_policy().process_env(),
                 &config_roots(runtime.base()),
             )?
             .operation,

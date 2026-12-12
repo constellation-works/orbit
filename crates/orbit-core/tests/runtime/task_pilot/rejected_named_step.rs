@@ -28,7 +28,7 @@ fn rejected_named_step_holds_and_done_named_step_does_not() {
     let open = predecessor(&workspace, TaskStatus::Backlog, "Open step");
     let done = predecessor(&workspace, TaskStatus::Done, "Done step");
     let archived = predecessor(&workspace, TaskStatus::Proposed, "Archived step");
-    task::archive_task_as_operator(&workspace.runtime, &archived.id, false)
+    task::archive_task_as_operator(workspace.runtime.run(), &archived.id, false)
         .expect("archive the named step");
 
     let held = consumer(
@@ -109,7 +109,7 @@ fn rejected_named_step_holds_and_done_named_step_does_not() {
 
 fn predecessor(workspace: &Workspace, status: TaskStatus, title: &str) -> Task {
     task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: format!("{title} is a named step."),
@@ -124,7 +124,7 @@ fn predecessor(workspace: &Workspace, status: TaskStatus, title: &str) -> Task {
 
 fn consumer(workspace: &Workspace, description: &str, criterion: &str) -> Task {
     task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "Named step consumer".into(),
             description: description.into(),

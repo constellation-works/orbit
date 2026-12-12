@@ -298,12 +298,12 @@ fn save_probe(
 }
 
 fn evaluate(workspace: &Workspace, at: DateTime<Utc>, dry_run: bool) -> AutomationDiagnostic {
-    evaluate_routine(&workspace.runtime, &pilot_routine(), dry_run, at).unwrap()
+    evaluate_routine(workspace.runtime.run(), &pilot_routine(), dry_run, at).unwrap()
 }
 
 fn pilot_count(workspace: &Workspace) -> usize {
     orbit_core::app::run::list_job_runs(
-        &workspace.runtime,
+        workspace.runtime.run(),
         JobRunListParams {
             job_id: Some("task_pilot_pipeline".into()),
             ..Default::default()
@@ -371,7 +371,7 @@ fn low_draw(workspace: &Workspace) -> (String, ActivityCrewDraw) {
         .unwrap();
     let state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
     workspace.jobs.write_run_state(&run.run_id, &state).unwrap();
-    let model = orbit_core::test_support::EngineHost::new(&workspace.runtime)
+    let model = orbit_core::test_support::EngineHost::new(workspace.runtime.run())
         .agent_crew_config_for_input(&json!({
             "job_run_id": run.run_id,
             "crew_config_key": LOW,
@@ -899,7 +899,7 @@ fn a_pilot_that_fails_on_the_provider_login_withholds_the_next_tick() {
     let job = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets/jobs/task_pilot_pipeline.yaml");
     let outcome = orbit_core::app::run::run_job_v2_from_yaml(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &job,
         json!({"task_ids": [task.id], "workspace_path": workspace.repo, "base_branch": "main"}),
     )

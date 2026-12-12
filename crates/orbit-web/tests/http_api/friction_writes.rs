@@ -184,7 +184,7 @@ fn shared_reads_scope_before_paging_and_counting() {
                 (&other, "Peer completion two"),
             ] {
                 let task = task::add_task(
-                    runtime,
+                    runtime.run(),
                     TaskAddParams {
                         title: title.into(),
                         description: "Shared denominator fixture".into(),
@@ -194,7 +194,7 @@ fn shared_reads_scope_before_paging_and_counting() {
                 )
                 .unwrap();
                 task::force_update_task_with_identity(
-                    runtime,
+                    runtime.run(),
                     &task.id,
                     TaskUpdateParams {
                         status: Some(TaskStatus::Done),
@@ -216,19 +216,19 @@ fn shared_reads_scope_before_paging_and_counting() {
                 "tags": ["checkout-flake", "workspace:reporting-other"]
             });
             let first = orbit_core::adapter::tool_execution::run_tool(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.friction.add",
                 payload.clone(),
             )
             .unwrap();
             let duplicate = orbit_core::adapter::tool_execution::run_tool(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.friction.add",
                 payload,
             )
             .unwrap();
             let remote = orbit_core::adapter::tool_execution::run_tool(
-                &other,
+                other.run(),
                 "orbit.friction.add",
                 json!({
                     "body": "Another report", "model": "codex",
@@ -321,7 +321,7 @@ fn shared_reads_scope_before_paging_and_counting() {
 
             let id = first["canonical_id"].as_str().unwrap();
             orbit_core::adapter::tool_execution::run_tool(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.friction.update",
                 json!({
                     "id": id, "tags": ["tooling"], "status": "triaged"
@@ -334,7 +334,7 @@ fn shared_reads_scope_before_paging_and_counting() {
             assert_eq!(refreshed["triaged"], 1, "{refreshed}");
             let legacy = format!("ws_http_fixture:{}", first["id"].as_str().unwrap());
             orbit_core::adapter::tool_execution::run_tool(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.friction.resolve",
                 json!({"id": legacy}),
             )
@@ -534,7 +534,7 @@ fn origin_filtered_shared_reads_ignore_unrelated_unavailable_checkout() {
                 (&healthy, "Peer completion two"),
             ] {
                 let task = task::add_task(
-                    runtime,
+                    runtime.run(),
                     TaskAddParams {
                         title: title.into(),
                         description: "Origin filter isolation fixture".into(),
@@ -544,7 +544,7 @@ fn origin_filtered_shared_reads_ignore_unrelated_unavailable_checkout() {
                 )
                 .unwrap();
                 task::force_update_task_with_identity(
-                    runtime,
+                    runtime.run(),
                     &task.id,
                     TaskUpdateParams {
                         status: Some(TaskStatus::Done),
@@ -558,19 +558,19 @@ fn origin_filtered_shared_reads_ignore_unrelated_unavailable_checkout() {
             }
 
             let local_friction = orbit_core::adapter::tool_execution::run_tool(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.friction.add",
                 json!({"body": "Local origin report", "model": "codex"}),
             )
             .unwrap();
             let healthy_friction = orbit_core::adapter::tool_execution::run_tool(
-                &healthy,
+                healthy.run(),
                 "orbit.friction.add",
                 json!({"body": "Healthy peer origin report", "model": "codex"}),
             )
             .unwrap();
             let _broken_friction = orbit_core::adapter::tool_execution::run_tool(
-                &broken,
+                broken.run(),
                 "orbit.friction.add",
                 json!({"body": "Broken peer origin report", "model": "codex"}),
             )
@@ -724,7 +724,7 @@ fn date_filtered_stats_observes_settled_history_and_surfaces_pending_coverage() 
 
             let fixture = Fixture::new();
             let done_task = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "HTTP settled completion".into(),
                     description: "Counted in period.".into(),
@@ -734,7 +734,7 @@ fn date_filtered_stats_observes_settled_history_and_surfaces_pending_coverage() 
             )
             .unwrap();
             task::force_update_task_with_identity(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 &done_task.id,
                 TaskUpdateParams {
                     status: Some(TaskStatus::Done),
@@ -747,7 +747,7 @@ fn date_filtered_stats_observes_settled_history_and_surfaces_pending_coverage() 
             .unwrap();
 
             let archived_only = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "HTTP archived without Done".into(),
                     description: "Excluded from period Done count.".into(),
@@ -757,7 +757,7 @@ fn date_filtered_stats_observes_settled_history_and_surfaces_pending_coverage() 
             )
             .unwrap();
             task::force_update_task_with_identity(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 &archived_only.id,
                 TaskUpdateParams {
                     status: Some(TaskStatus::Archived),
@@ -770,7 +770,7 @@ fn date_filtered_stats_observes_settled_history_and_surfaces_pending_coverage() 
             .unwrap();
 
             orbit_core::adapter::tool_execution::run_tool(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.friction.add",
                 json!({"body": "HTTP period report", "model": "codex"}),
             )

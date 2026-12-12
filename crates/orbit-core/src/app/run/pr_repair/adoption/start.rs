@@ -3,15 +3,15 @@ use serde_json::json;
 
 use super::pass_types::Repair;
 use super::{PassReads, RepairAuthority, Verdict};
-use crate::OrbitRuntime;
 use crate::app::run::pr_repair::ledger::OutOfRunStart;
 use crate::app::run::pr_repair::record_out_of_run_start;
 use crate::app::run::{DrainResume, plan_completion_repair_resume, submit_drain_resume};
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Whether checkpoint resume accepts `run` rewound for `repair`.
 pub(in crate::app::run::pr_repair) fn plan_repair(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     repair: Repair,
     reads: &mut PassReads,
@@ -19,7 +19,8 @@ pub(in crate::app::run::pr_repair) fn plan_repair(
     // Resume planning reports an unloadable activity catalog as a
     // validation refusal; load it first so that case reads as one.
     let catalog = reads.catalog.get_or_insert_with(|| {
-        rt.v2_activity_catalog()
+        rt.host()
+            .v2_activity_catalog()
             .map(|_| ())
             .map_err(|error| error.to_string())
     });
@@ -41,7 +42,7 @@ pub(in crate::app::run::pr_repair) fn plan_repair(
 /// Resume `run` to repair `repair`, re-checking first that its task has
 /// not moved and nothing of it started since the verdict.
 pub(in crate::app::run::pr_repair) fn start_repair(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     authority: &RepairAuthority<'_>,
     repair: Repair,

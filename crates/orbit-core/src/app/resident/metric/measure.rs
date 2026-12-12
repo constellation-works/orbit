@@ -11,10 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::report::MetricsReportKind;
 use super::{report, window};
-use crate::OrbitRuntime;
 use crate::app::resident::control::RESIDENT_CONTROL_EVENT;
 use crate::app::resident::due;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Action kinds whose subject is a standing warn's dedupe key: the warn, its
@@ -62,7 +62,7 @@ type TimedCheckpoint = (DateTime<Utc>, ResidentCheckpoint);
 /// `orbit.resident.metrics`: per-mandate measures, workspace totals and
 /// an optional interactive baseline. Read-only.
 pub fn resident_metrics(
-    rt: &OrbitRuntime,
+    rt: &Run,
     mandate: Option<&str>,
     since: Option<&str>,
     baseline: Option<&str>,
@@ -234,7 +234,7 @@ fn metrics_reference(rt: &Stored, id: &str) -> Result<MetricsReference, OrbitErr
 /// The four measures for one assignment task (resident or interactive),
 /// bounded to `[span_start, span_end]` inside the report window ending at `now`.
 fn measure_task(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     span_start: DateTime<Utc>,
     span_end: DateTime<Utc>,
@@ -342,7 +342,7 @@ fn metrics_action_targets_task(kind: &str, subject: &str) -> bool {
 }
 
 fn metrics_watched_tasks(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     task: &Task,
     history: &[TaskHistoryEntry],
@@ -537,7 +537,7 @@ fn measure_interventions(
 }
 
 fn measure_escalations(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     watched: &BTreeSet<String>,
     references: &mut BTreeMap<String, MetricsReference>,

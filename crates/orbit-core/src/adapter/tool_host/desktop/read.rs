@@ -12,7 +12,6 @@ use orbit_types::workflow::JobRun;
 use serde_json::{Value, json};
 use std::str::FromStr;
 
-use crate::OrbitRuntime;
 use crate::app::run::{
     JobRunProjectionEvidence, JobRunProjectionProfile, RunStepSource,
     add_bounded_display_steps_to_json, bound_bounded_agent_invocation_answer, job_run_query,
@@ -20,6 +19,7 @@ use crate::app::run::{
 };
 use crate::app::run::{RunListFilter, RunListProfile};
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run_logs::{
     BOUNDED_EXCERPT_MAX_BYTES, RunCliInvocationProfile, bounded_redacted_text,
@@ -32,7 +32,7 @@ const MAX_RUN_PREFIX: usize = 10_000;
 const MAX_LOG_PREFIX: usize = 200;
 
 pub(super) fn read(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: Value,
 ) -> Result<Value, OrbitError> {
@@ -168,7 +168,7 @@ fn task_list_item(task: &TaskEnvelopeV2, local_machine: Option<&str>) -> Value {
 }
 
 fn task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: &Value,
     limit: usize,

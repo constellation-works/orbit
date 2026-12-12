@@ -8,13 +8,13 @@ use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolic
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::automation::members;
 use crate::app::automation::preparation;
 use crate::app::automation::source::Source;
 use crate::app::task::PilotFingerprints;
 use crate::app::task::PilotTaskReservation;
 use crate::app::task::{SourceGit, TaskAutomationPort};
+use crate::runtime::Run;
 
 impl SourceGit for Source<'_> {
     fn git(&self, args: &[&str]) -> Result<String, AutomationError> {
@@ -32,7 +32,7 @@ impl SourceGit for Source<'_> {
 
 /// The state scheduler's implementation of the task-owned
 /// [`TaskAutomationPort`], bound in `app::port`.
-pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct TaskPort<'a>(pub(crate) &'a Run);
 
 impl TaskAutomationPort for TaskPort<'_> {
     fn task_pilot_state(&self) -> TaskPilotState {
@@ -41,8 +41,8 @@ impl TaskAutomationPort for TaskPort<'_> {
 
     fn bounded_source(&self) -> Box<dyn SourceGit + '_> {
         Box::new(Source::new(
-            &self.0.paths().repo_root,
-            self.0.execution_env_policy().process_env(),
+            &self.0.base().paths().repo_root,
+            self.0.base().execution_env_policy().process_env(),
         ))
     }
 

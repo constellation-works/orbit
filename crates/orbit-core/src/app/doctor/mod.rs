@@ -85,7 +85,6 @@ use std::sync::Arc;
 
 use super::exec::{self, App, Operation};
 use crate::Core;
-use crate::OrbitRuntime;
 use crate::app::DashboardOrigin;
 use automation::*;
 use command::*;
@@ -365,7 +364,7 @@ impl<'a> App for DoctorApp<'a> {
                 Outcome::Probed(probe.run(core.runtime(), &env, false, host.as_ref()))
             }
             Command::StoreWritable => {
-                core.runtime().check_sqlite_store_writable()?;
+                core.runtime().base().check_sqlite_store_writable()?;
                 Outcome::StoreWritable("store database accepts writes".to_string())
             }
             Command::RemediationCard { check, env, host } => {

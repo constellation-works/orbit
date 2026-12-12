@@ -5,7 +5,7 @@ use orbit_engine::RuntimeHost;
 
 /// Engine-host adapter access for application use cases.
 ///
-/// The adapter implements this port on `OrbitRuntime` by returning
+/// The adapter implements this port on `Run` by returning
 /// `EngineHost`, so application modules pass the engine-host adapter to
 /// `orbit-engine` entry points without importing `crate::adapter`.
 pub(crate) trait EngineHostPort {

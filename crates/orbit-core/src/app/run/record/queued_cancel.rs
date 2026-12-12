@@ -17,7 +17,7 @@ use orbit_types::workflow::{JobRunState, RunCancellationProvenance, TaskCancella
 
 use super::action::{CancellationRequest, cancellation_note, cancellation_result};
 use super::types::{JobRunCancelOutcome, JobRunCancelResult};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Cancel `run_id` only if it is still queued (`pending`).
 ///
@@ -28,7 +28,7 @@ use crate::OrbitRuntime;
 /// general cancel's job. `block_task` selects the coupled tasks'
 /// disposition, as it does there.
 pub fn cancel_queued_job_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     actor: &str,
     source: &str,
@@ -44,6 +44,7 @@ pub fn cancel_queued_job_run(
     };
     let finished_at = Utc::now();
     match rt
+        .stored()
         .stores()
         .jobs()
         .cancel_pending_job_run(run_id, finished_at)?
@@ -79,7 +80,7 @@ pub fn cancel_queued_job_run(
 /// signalled; the task policy is persisted before the coupled tasks are
 /// cleaned up, which reads it.
 fn complete_queued_cancel(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     request: CancellationRequest<'_>,
     finished_at: chrono::DateTime<Utc>,

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::OrbitRuntime;
+use crate::runtime::Run;
 
 pub fn with_worker_invocation(
     rt: OrbitRuntime,
@@ -190,10 +191,6 @@ pub fn with_claim_known_red_budget(rt: OrbitRuntime, budget: std::time::Duration
     crate::runtime::from_kernel(rt.kernel.with_claim_known_red_budget(budget))
 }
 
-pub fn without_worker_routing(rt: &OrbitRuntime) -> OrbitRuntime {
-    crate::runtime::from_kernel(rt.kernel.without_worker_routing())
-}
-
-pub fn admission_policy_snapshot(rt: &OrbitRuntime) -> OrbitRuntime {
-    crate::runtime::from_kernel(rt.kernel.admission_policy_snapshot())
+pub fn without_worker_routing(rt: &Run) -> OrbitRuntime {
+    crate::runtime::from_run(rt.without_worker_routing())
 }

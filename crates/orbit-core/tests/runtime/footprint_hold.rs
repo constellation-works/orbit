@@ -77,7 +77,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
     // Both tasks claim `file:feature.txt`; the holder in review keeps it.
     let task = fx.task("fixture");
     let holder = fx.task("fixture");
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &holder,
             TaskAutomationUpdate {
@@ -93,7 +93,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
         "footprint_deferred": true,
         "footprint_wait_seconds": 0,
     });
-    let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
+    let run = orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
@@ -102,7 +102,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -113,8 +113,8 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
         )
         .unwrap();
 
-    let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
-    let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(fx.runtime.run(), &run.run_id);
+    let stored = orbit_core::app::run::show_job_run(fx.runtime.run(), &run.run_id).unwrap();
     assert_eq!(stored.state, JobRunState::Held, "{:?}", stored.steps);
     let diagnostic = stored.steps.last().expect("run diagnostic");
     assert_eq!(
@@ -150,7 +150,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
     let replay_count = task::get_task_history(fx.runtime.stored(), &task)
         .unwrap()
         .len();
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .finalize_job_run(&run.run_id, JobRunState::Held, Utc::now(), Some(1))
         .unwrap();
     assert_eq!(
@@ -162,7 +162,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
     );
 
     // Once the holder releases, a later admission takes the footprint.
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &holder,
             TaskAutomationUpdate {
@@ -171,7 +171,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
             },
         )
         .unwrap();
-    let next = orbit_core::test_support::EngineHost::new(&fx.runtime)
+    let next = orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -185,7 +185,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
         )
         .unwrap();
     Dispatch::acquire_deferred_footprint(
-        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
         &next.run_id,
         "agent_review_repair",
     )
@@ -205,7 +205,7 @@ fn stopped_run_waiting_for_its_footprint_is_not_held() {
     );
     let task = fx.task("fixture");
     let holder = fx.task("fixture");
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &holder,
             TaskAutomationUpdate {
@@ -216,7 +216,7 @@ fn stopped_run_waiting_for_its_footprint_is_not_held() {
         .unwrap();
     // The run is not `Running`, so the wait ends on the stopped-run check
     // before any sleep, even with a long wait bound.
-    let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
+    let run = orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -230,7 +230,7 @@ fn stopped_run_waiting_for_its_footprint_is_not_held() {
         )
         .unwrap();
     let error = Dispatch::acquire_deferred_footprint(
-        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
         &run.run_id,
         "agent_review_repair",
     )
@@ -267,7 +267,7 @@ fn an_exhausted_footprint_wait_keeps_a_stopped_run_permanent() {
     );
     let task = fx.task("fixture");
     let holder = fx.task("fixture");
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &holder,
             TaskAutomationUpdate {
@@ -277,7 +277,7 @@ fn an_exhausted_footprint_wait_keeps_a_stopped_run_permanent() {
         )
         .unwrap();
     let insert = || {
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
@@ -295,7 +295,7 @@ fn an_exhausted_footprint_wait_keeps_a_stopped_run_permanent() {
 
     let stopped = insert();
     let error = Dispatch::acquire_deferred_footprint(
-        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
         &stopped,
         "agent_review_repair",
     )
@@ -315,11 +315,11 @@ fn an_exhausted_footprint_wait_keeps_a_stopped_run_permanent() {
     );
 
     let running = insert();
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .mark_job_run_running(&running, Utc::now(), std::process::id())
         .unwrap();
     let error = Dispatch::acquire_deferred_footprint(
-        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
         &running,
         "agent_review_repair",
     )
@@ -337,7 +337,7 @@ fn an_exhausted_footprint_wait_keeps_a_stopped_run_permanent() {
         Some(HeldFailure::FootprintUnavailable),
     );
 
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &holder,
             TaskAutomationUpdate {
@@ -347,7 +347,7 @@ fn an_exhausted_footprint_wait_keeps_a_stopped_run_permanent() {
         )
         .unwrap();
     Dispatch::acquire_deferred_footprint(
-        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
         &running,
         "agent_review_repair",
     )
@@ -498,7 +498,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
         ));
         let task = fx.task("fixture");
         let holder = fx.task("fixture");
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -510,7 +510,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
                 },
             )
             .unwrap();
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .apply_task_automation_update(
                 &holder,
                 TaskAutomationUpdate {
@@ -585,7 +585,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
             "footprint_deferred": true,
             "footprint_wait_seconds": 0,
         });
-        let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
+        let run = orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
             .unwrap();
         orbit_core::app::run::write_run_state(
@@ -594,7 +594,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
             &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
         )
         .unwrap();
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -605,9 +605,9 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
             )
             .unwrap();
 
-        let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
+        let _ = orbit_core::app::run::execute_pipeline_run_worker(fx.runtime.run(), &run.run_id);
 
-        let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
+        let stored = orbit_core::app::run::show_job_run(fx.runtime.run(), &run.run_id).unwrap();
         assert_eq!(
             stored.state,
             JobRunState::Held,
@@ -799,7 +799,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         "task_ids": [task],
         "crew": "fixture",
     });
-    let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
+    let run = orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
@@ -808,7 +808,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -819,8 +819,8 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         )
         .unwrap();
 
-    let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
-    let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(fx.runtime.run(), &run.run_id);
+    let stored = orbit_core::app::run::show_job_run(fx.runtime.run(), &run.run_id).unwrap();
     assert_eq!(stored.state, JobRunState::Failed, "{:?}", stored.steps);
     let diagnostic = stored.steps.last().expect("run diagnostic");
     assert_ne!(
@@ -868,7 +868,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
     // 2. A run stopped while step recovery waits for its deferred footprint
     //    returns the permanent run-stopped refusal, so the run keeps the
     //    original step failure rather than holding.
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &holder,
             TaskAutomationUpdate {
@@ -883,7 +883,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         "footprint_deferred": true,
         "footprint_wait_seconds": 3600,
     });
-    let stopped_run = orbit_core::test_support::EngineHost::new(&fx.runtime)
+    let stopped_run = orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -902,7 +902,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         ),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &stopped_task,
             TaskAutomationUpdate {
@@ -947,7 +947,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         stopped_input,
         &stopped_run.run_id,
         audit.clone(),
-        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
         None,
     )
     .unwrap_err();

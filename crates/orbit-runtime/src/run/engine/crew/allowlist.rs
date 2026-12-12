@@ -64,12 +64,8 @@ impl RuntimeKernel {
         self.host().crew_allowlist(names)
     }
 
-    /// Whether the configured crew `name` is one `allowlist` permits, by name
-    /// or by the identity it resolves to. A name that no longer resolves is
-    /// not permitted.
     pub fn crew_allowlist_permits(&self, allowlist: &CrewAllowlist, name: &str) -> bool {
-        resolve_crew(name.trim(), &self.admission_crew_settings().crews)
-            .is_ok_and(|crew| allowlist.permits(&crew))
+        self.host().crew_allowlist_permits(allowlist, name)
     }
 
     pub fn crew_allowlist_from_input(
@@ -116,6 +112,14 @@ impl Host {
         input: &Value,
     ) -> Result<Option<CrewAllowlist>, OrbitError> {
         self.crew_allowlist(&crew_allowlist_names_from_input(input)?)
+    }
+
+    /// Whether the configured crew `name` is one `allowlist` permits, by name
+    /// or by the identity it resolves to. A name that no longer resolves is
+    /// not permitted.
+    pub fn crew_allowlist_permits(&self, allowlist: &CrewAllowlist, name: &str) -> bool {
+        resolve_crew(name.trim(), &self.admission_crew_settings().crews)
+            .is_ok_and(|crew| allowlist.permits(&crew))
     }
 }
 

@@ -44,7 +44,7 @@ fn disabled_and_stale_admissions_enroll_once_experiments_run() {
     // enabled below, just like a long-lived drain process.
     let stale_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let disabled_task = task::add_task(
-        &stale_runtime,
+        stale_runtime.run(),
         TaskAddParams {
             title: "Task admitted while experiments are disabled".into(),
             complexity: TaskComplexity::Medium,
@@ -88,7 +88,7 @@ fn disabled_and_stale_admissions_enroll_once_experiments_run() {
     )
     .unwrap();
     experiment::change_experiment(
-        &enabled_runtime,
+        enabled_runtime.run(),
         &experiment.id,
         ExperimentChange::Start,
         actor,
@@ -160,7 +160,7 @@ fn enabled_population_miss_stays_final_across_retries() {
         )
         .unwrap();
         experiment::change_experiment(
-            &runtime,
+            runtime.run(),
             &experiment.id,
             ExperimentChange::Start,
             actor.clone(),
@@ -174,7 +174,7 @@ fn enabled_population_miss_stays_final_across_retries() {
     let second_crew = start("crew-second", "contested", crew_overlay);
     let add = |title: &str, tags: &[&str]| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 complexity: TaskComplexity::Medium,
@@ -197,7 +197,7 @@ fn enabled_population_miss_stays_final_across_retries() {
     let missed_capture = submit_experiment_capture(&runtime, &job_path, &missed);
     assert!(missed_capture["assignments"].as_array().unwrap().is_empty());
     task::update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &missed,
         TaskUpdateParams {
             tags: Some(vec!["eligible".into()]),
@@ -281,14 +281,14 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
     )
     .unwrap();
     experiment::change_experiment(
-        &enabled_runtime,
+        enabled_runtime.run(),
         &experiment.id,
         ExperimentChange::Start,
         actor,
     )
     .unwrap();
     let sticky_task = task::add_task(
-        &enabled_runtime,
+        enabled_runtime.run(),
         TaskAddParams {
             title: "Task enrolled while the experiment runs".into(),
             complexity: TaskComplexity::Medium,
@@ -299,7 +299,7 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
     )
     .unwrap();
     let fresh_task = task::add_task(
-        &enabled_runtime,
+        enabled_runtime.run(),
         TaskAddParams {
             title: "Task admitted after experiments were disabled".into(),
             complexity: TaskComplexity::Medium,
@@ -369,7 +369,7 @@ fn start_refuses_after_experiments_are_disabled_on_an_open_runtime() {
     std::fs::write(&config_path, "[experiments]\nenabled = false\n").unwrap();
 
     let error = experiment::change_experiment(
-        &stale_runtime,
+        stale_runtime.run(),
         &experiment_id,
         ExperimentChange::Start,
         actor,
@@ -415,7 +415,7 @@ fn start_accepts_after_experiments_are_enabled_on_an_open_runtime() {
     std::fs::write(&config_path, "[experiments]\nenabled = true\n").unwrap();
 
     let started = experiment::change_experiment(
-        &stale_runtime,
+        stale_runtime.run(),
         &experiment_id,
         ExperimentChange::Start,
         actor,
@@ -466,9 +466,13 @@ fn start_refuses_legacy_step_local_primary() {
         )
         .unwrap();
 
-    let error =
-        experiment::change_experiment(&runtime, &legacy_id, ExperimentChange::Start, actor.clone())
-            .unwrap_err();
+    let error = experiment::change_experiment(
+        runtime.run(),
+        &legacy_id,
+        ExperimentChange::Start,
+        actor.clone(),
+    )
+    .unwrap_err();
     assert!(
         matches!(&error, OrbitError::InvalidInput(message) if message.contains("implement_tokens") && message.contains("step-local") && message.contains("choose a whole-task metric") && message.contains("total_tokens")),
         "start must refuse a step-local stored primary with the whole-task alternatives, got {error:?}"
@@ -483,7 +487,7 @@ fn start_refuses_legacy_step_local_primary() {
 
     // The refused start enrolls nothing.
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Task admitted after a refused legacy start".into(),
             complexity: TaskComplexity::Medium,
@@ -506,7 +510,7 @@ fn start_refuses_legacy_step_local_primary() {
 
     // A draft with a whole-task primary still starts.
     let started = experiment::change_experiment(
-        &runtime,
+        runtime.run(),
         &draft_experiment(&runtime, "whole-task-primary", actor.clone()),
         ExperimentChange::Start,
         actor,
@@ -538,7 +542,7 @@ fn submit_experiment_capture(
     task_id: &str,
 ) -> serde_json::Value {
     let submitted = orbit_core::app::run::submit_job_run(
-        runtime,
+        runtime.run(),
         job_path.to_str().unwrap(),
         json!({ "task_id": task_id, "crew": "sol" }),
         Some("experiment-lifecycle-test"),
@@ -576,7 +580,7 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
 
     let retire_only_id = started_experiment(&runtime, "retire-only", actor.clone());
     experiment::change_experiment(
-        &runtime,
+        runtime.run(),
         &retire_only_id,
         ExperimentChange::Reweight {
             weights: None,
@@ -596,7 +600,7 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
 
     let weight_only_id = started_experiment(&runtime, "weight-only", actor.clone());
     experiment::change_experiment(
-        &runtime,
+        runtime.run(),
         &weight_only_id,
         ExperimentChange::Reweight {
             weights: Some(json!({"treatment-a": 3})),
@@ -616,7 +620,7 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
 
     let combined_id = started_experiment(&runtime, "combined", actor.clone());
     experiment::change_experiment(
-        &runtime,
+        runtime.run(),
         &combined_id,
         ExperimentChange::Reweight {
             weights: Some(json!({"treatment-b": 4})),
@@ -638,7 +642,13 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
 
 fn started_experiment(runtime: &OrbitRuntime, name: &str, actor: ExperimentActor) -> String {
     let experiment_id = draft_experiment(runtime, name, actor.clone());
-    experiment::change_experiment(runtime, &experiment_id, ExperimentChange::Start, actor).unwrap();
+    experiment::change_experiment(
+        runtime.run(),
+        &experiment_id,
+        ExperimentChange::Start,
+        actor,
+    )
+    .unwrap();
     experiment_id
 }
 

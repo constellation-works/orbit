@@ -22,7 +22,6 @@ use super::holds::{
     HOST_OPERATIONAL_HELD, HostOperationalHold, NativeOsHold, OperatorValidationHold,
     OperatorValidationRequirement, PilotAdmissionHold,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
 use crate::app::task::legacy_decision;
@@ -31,6 +30,7 @@ use crate::app::task::pilot::promotion::{footprint_marker, warning_text};
 use crate::app::task::{TaskUpdateParams, positive_validation_tools};
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The trusted history events an operator decision on a hold records.
@@ -665,7 +665,7 @@ pub fn has_resolvable_pilot_admission_hold(rt: &Host, task_id: &str) -> Result<b
 /// under `actor_label`. A task with no resolvable hold is refused and
 /// nothing is written. The comment is the record's canonical rendering.
 pub fn record_pilot_admission_as_human(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     record: &PilotAdmissionOperatorRecord,
     actor_label: String,

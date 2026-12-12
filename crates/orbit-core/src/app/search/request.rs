@@ -9,7 +9,7 @@
 use orbit_common::OrbitError;
 
 use super::{GlobalSearchKind, GlobalSearchParams, GlobalSearchResponse};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::workspace::catalog::WorkspaceScope;
 
 /// HTTP list ceiling, matching the dashboard's other list endpoints.
@@ -121,7 +121,7 @@ pub struct SearchRequest {
 /// The shared search operation every surface reaches: apply the
 /// profile's request policy, then run the existing search engine.
 pub(crate) fn search_with_profile(
-    rt: &OrbitRuntime,
+    rt: &Run,
     profile: SearchRequestProfile,
     mut request: SearchRequest,
     hub_granted: bool,
@@ -149,7 +149,7 @@ pub(crate) fn search_with_profile(
     }
     if params.workspaces.is_federated() {
         super::federated::ensure_federated_scope_permitted(
-            crate::runtime::run_input::managed_run_context_from_env(rt.env()),
+            crate::runtime::run_input::managed_run_context_from_env(rt.base().env()),
         )?;
         if !hub_granted && params.kind == GlobalSearchKind::Friction {
             let mut current = params;

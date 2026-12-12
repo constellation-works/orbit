@@ -12,8 +12,6 @@ use orbit_types::workspace::WorkspacePaths;
 use std::path::{Path, PathBuf};
 
 use super::base_revision::{TreeEntryKind, tree_entry_kind_at};
-#[cfg(test)]
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::paths::find_linked_worktree_root;
 use crate::runtime::Base;
@@ -177,14 +175,14 @@ pub(crate) fn authorize_missing_context(
 /// unaffected.
 #[cfg(test)]
 pub(crate) fn ensure_context_selectors_exist(
-    rt: &OrbitRuntime,
+    rt: &Base,
     selectors: &[String],
 ) -> Result<(), OrbitError> {
     if selectors.is_empty() {
         return Ok(());
     }
 
-    let roots = context_selector_roots(rt.base())?;
+    let roots = context_selector_roots(rt)?;
 
     selectors.iter().try_for_each(|selector| {
         ensure_selector_resolves(selector, &roots).map_err(SelectorRejection::into_error)

@@ -234,7 +234,7 @@ fn receipt_recovery_does_not_read_or_repair_damaged_sidecars() {
             assert_eq!(std::fs::read(&comments).unwrap(), damaged);
             std::fs::write(&comments, original).unwrap();
             task::update_task_as_human(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 id,
                 TaskUpdateParams {
                     upsert_artifacts: vec![orbit_types::task::TaskArtifact {
@@ -457,7 +457,7 @@ fn proposed_creation_is_atomic_and_receipt_survives_mutation_and_restart() {
             assert_eq!(task["complexity"], "low");
             assert_eq!(task["acceptance_criteria"], body["acceptance_criteria"]);
             task::update_task_as_human(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 id,
                 TaskUpdateParams {
                     title: Some("Changed after original creation".into()),
@@ -478,7 +478,7 @@ fn proposed_creation_is_atomic_and_receipt_survives_mutation_and_restart() {
                 orbit_types::workflow::JobRunState::Success,
             );
             task::force_update_task_with_identity(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 id,
                 TaskUpdateParams {
                     status: Some(orbit_types::task::TaskStatus::Review),

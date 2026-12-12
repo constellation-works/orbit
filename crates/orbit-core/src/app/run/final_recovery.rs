@@ -26,12 +26,12 @@ use orbit_types::workflow::{
     FinalRecoveryKey, FinalRecoveryObservedTask, JobRunState, RunStateUpdate,
 };
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
     FinalRecoveryTaskRevision, TERMINAL_REFUSAL_MARK,
 };
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Admit a failed run's final recovery, recording it in the run's state so
@@ -50,7 +50,7 @@ pub(crate) fn admit_run_final_recovery(
 /// is the engine's, a claimed leaf's decision waits for its failure
 /// settlement, and any other decision goes through the applier.
 pub(crate) fn apply_run_final_recovery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     application: &FinalRecoveryApplication,
 ) -> Result<FinalRecoveryApplied, OrbitError> {
@@ -139,11 +139,12 @@ fn admit(
 }
 
 fn apply(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     application: &FinalRecoveryApplication,
 ) -> Result<FinalRecoveryApplied, OrbitError> {
     let checkpoint = runtime
+        .stored()
         .stores()
         .jobs()
         .read_run_state(run_id)?
@@ -170,7 +171,7 @@ fn apply(
             decision.kind()
         )));
     }
-    if let Some(state) = runtime.stores().jobs().get_job_run_state(run_id)?
+    if let Some(state) = runtime.stored().stores().jobs().get_job_run_state(run_id)?
         && state.is_terminal()
     {
         // Replaying an already-recorded outcome on a terminal run is a pure

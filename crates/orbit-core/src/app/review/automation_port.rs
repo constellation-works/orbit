@@ -10,14 +10,14 @@ use std::collections::BTreeSet;
 
 use super::coverage::exclusions;
 use super::crew::configured_pool_members;
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationReviewPort;
 use crate::app::automation::source::Source;
 use crate::app::task::{CrewCandidate, CrewPoolDraw};
+use crate::runtime::Run;
 
 /// Review's implementation of the automation-owned [`AutomationReviewPort`],
 /// bound in `app::port`.
-pub(crate) struct AutomationPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct AutomationPort<'a>(pub(crate) &'a Run);
 
 impl AutomationReviewPort for AutomationPort<'_> {
     fn certified_review_exclusions(

@@ -277,7 +277,7 @@ impl OwnerLocal {
             input,
             leaf,
             audit,
-            &orbit_core::test_support::EngineHost::new(&bound),
+            &orbit_core::test_support::EngineHost::new(bound.run()),
             Some(&resume),
         )
         .unwrap();
@@ -332,7 +332,7 @@ impl OwnerLocal {
         let job_run_id = job_run_id.expect("acceptance submitted the landing job");
         self.own_landing_worker(&job_run_id);
         orbit_engine::execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(owner),
+            &orbit_core::test_support::EngineHost::new(owner.run()),
             "handoff_land",
             &json!({}),
             &json!({"handoff_id": handoff_id, "task_id": task, "run_id": job_run_id}),
@@ -357,7 +357,7 @@ impl OwnerLocal {
         match terminal {
             JobRunState::Cancelled => {
                 let result = orbit_core::app::run::cancel_job_run_with_options_and_policy(
-                    runtime,
+                    runtime.run(),
                     run,
                     "operator",
                     "fixture",
@@ -397,9 +397,14 @@ impl OwnerLocal {
             );
             std::thread::park_timeout(Duration::from_millis(10));
         }
-        let observed =
-            orbit_core::app::run::wait_pipeline_runs(runtime, &[run.to_string()], 30, 1, None)
-                .unwrap();
+        let observed = orbit_core::app::run::wait_pipeline_runs(
+            runtime.run(),
+            &[run.to_string()],
+            30,
+            1,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             observed.results[0].status,
             orbit_core::app::run::PipelineWaitStatus::from(terminal),
@@ -497,7 +502,7 @@ impl OwnerLocal {
         let handoff_id = attempt.handoff_id.clone();
         self.own_landing_worker(attempt.job_run_id.as_deref().expect("landing job"));
         ReviewGate::record_handoff_landing(
-            &orbit_core::test_support::EngineHost::new(runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &orbit_engine::HandoffLandingUpdate {
                 handoff_id: handoff_id.clone(),
                 step,
@@ -548,7 +553,7 @@ impl Drop for OwnerLocal {
                         .is_some_and(|r| !r.state.is_terminal())
                     {
                         orbit_core::app::run::cancel_job_run_with_options_and_policy(
-                            runtime,
+                            runtime.run(),
                             &run,
                             "operator",
                             "fixture",
@@ -862,7 +867,7 @@ fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_b
     };
     let spent = |owner: &OwnerLocal, task: &str| {
         ReviewGate::handoff_landing_context(
-            &orbit_core::test_support::EngineHost::new(&owner.pair.wire.owner),
+            &orbit_core::test_support::EngineHost::new(owner.pair.wire.owner.run()),
             &owner.dispatched_handoff(task),
         )
         .expect("landing context")
@@ -981,7 +986,7 @@ fn a_ui_repair_waits_for_a_verified_browser_kit() {
     let mut owner = OwnerLocal::new();
     let task = owner.pair.tasks[0].clone();
     orbit_core::adapter::tool_execution::run_tool(
-        &owner.pair.wire.owner,
+        owner.pair.wire.owner.run(),
         "orbit.task.update",
         json!({"id": task, "tags": ["ui"], "model": "codex"}),
     )
@@ -1143,7 +1148,7 @@ fn landing_stopped_notes(task: &Value) -> Vec<String> {
 
 fn engine_action(host: &OrbitRuntime, action: &str, input: &Value) -> Value {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(host),
+        &orbit_core::test_support::EngineHost::new(host.run()),
         action,
         &json!({}),
         input,
@@ -1172,7 +1177,10 @@ impl OwnerCoordinator for ToSelf {
         session.transport = Some(McpTransport::Local);
         session.effective_capabilities = BTreeSet::from([McpCapability::Agent]);
         orbit_core::adapter::tool_execution::execute_owner_coordination(
-            &self.0, name, input, session,
+            self.0.run(),
+            name,
+            input,
+            session,
         )
     }
 }

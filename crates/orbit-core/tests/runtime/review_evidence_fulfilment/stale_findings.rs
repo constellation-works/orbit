@@ -138,7 +138,7 @@ fn apply_findings_change(
     match change {
         "meaning" => {
             task::update_task_as_human(
-                runtime,
+                runtime.run(),
                 task_id,
                 TaskUpdateParams {
                     description: Some("An operator changed the task meaning".into()),
@@ -341,7 +341,7 @@ fn assert_findings_writer_exclusion(change: &'static str, test: &str) {
 }
 
 fn fulfil_findings(fixture: &Fixture, hold: &ReviewEvidenceHold) -> Value {
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .run_deterministic(
             "fulfil_review_evidence",
             &json!({}),

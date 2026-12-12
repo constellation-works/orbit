@@ -8,10 +8,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::admit_agent_artifact;
+use crate::runtime::Run;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,7 +36,7 @@ fn refused(message: impl Into<String>) -> OrbitError {
 }
 
 pub(super) fn persist_final_recovery_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     task_id: &str,
     workspace: &Path,
@@ -59,7 +59,7 @@ pub(super) fn persist_final_recovery_evidence(
             "the run has no undecided final recovery for this task",
         ));
     }
-    if runtime.role().is_worker() {
+    if runtime.base().role().is_worker() {
         let leaf = crate::app::run::claimed_leaf_in_final_recovery(runtime, run_id)?;
         if leaf.claim.task_id != task_id {
             return Err(refused("the task is not the claimed task"));
@@ -122,7 +122,7 @@ pub(super) fn persist_final_recovery_evidence(
         admit_agent_artifact(&mut artifact)?;
         artifacts.push(artifact);
     }
-    if let Some(owner) = runtime.run().claim_owner() {
+    if let Some(owner) = runtime.claim_owner() {
         // Only the trusted host path can carry a worker update. It sends bytes,
         // never executor-local paths; the owner's claim fence rechecks task ID.
         if !artifacts.is_empty() {
@@ -153,6 +153,7 @@ pub(super) fn persist_final_recovery_evidence(
             ..Default::default()
         });
         runtime
+            .stored()
             .stores()
             .tasks()
             .with_task_write_lock(task_id, &mut || {

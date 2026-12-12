@@ -14,11 +14,11 @@ use std::path::Path;
 
 use super::admission::{digest, field, refuse};
 use super::{authenticate_quota_completion, owner_source_identity, source_repair_definition};
-use crate::OrbitRuntime;
 use crate::app::run::resume::{plan_job_run_resume, submit_planned_resume};
 use crate::app::task;
 use crate::app::task::resident_triage_refusal;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 use crate::runtime::run_input::carried_task_ids;
 
@@ -91,13 +91,13 @@ pub(crate) fn record_completion_core_quota_hold(
 /// A resident can continue this exact stopped publication through the
 /// ordinary resume path once the account can read GitHub again.
 pub(super) fn submit_resident_quota_completion(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     source_id: &str,
     actor: &str,
 ) -> Result<Option<Value>, OrbitError> {
     let Some(raw) =
-        RecoveryAuthority::open(&rt.global_root())?.completion_core_quota_hold(source_id)?
+        RecoveryAuthority::open(&rt.base().global_root())?.completion_core_quota_hold(source_id)?
     else {
         return Ok(None);
     };
@@ -107,7 +107,13 @@ pub(super) fn submit_resident_quota_completion(
         return Err(refuse("completion quota hold belongs to a different task"));
     }
     check_resident_quota_decisions(rt, task_id)?;
-    if !rt.stores().jobs().job_run_retries(source_id, 1)?.is_empty() {
+    if !rt
+        .stored()
+        .stores()
+        .jobs()
+        .job_run_retries(source_id, 1)?
+        .is_empty()
+    {
         return Err(refuse("completion quota hold already has a resumed run"));
     }
     let mut plan = plan_job_run_resume(rt, source_id)?;
@@ -137,7 +143,8 @@ pub(super) fn submit_resident_quota_completion(
         return Err(refuse("completion quota hold checkpoints changed"));
     }
     let checkout = Path::new(field(&state.pipeline["worktree"], "workspace_path")?);
-    if !orbit_engine::completion_core_capacity_restored(rt.env(), checkout, &evidence.quota) {
+    if !orbit_engine::completion_core_capacity_restored(rt.base().env(), checkout, &evidence.quota)
+    {
         return Err(refuse(
             "GitHub core quota remains exhausted or cannot be verified for the held account",
         ));
@@ -162,10 +169,7 @@ pub(super) fn submit_resident_quota_completion(
     })))
 }
 
-pub(super) fn check_resident_quota_decisions(
-    rt: &OrbitRuntime,
-    task_id: &str,
-) -> Result<(), OrbitError> {
+pub(super) fn check_resident_quota_decisions(rt: &Run, task_id: &str) -> Result<(), OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
     let history = task::get_task_history(rt.stored(), task_id)?;
     refuse_open_resident_decisions(rt, &task, &history, Utc::now(), |_| false)?;
@@ -183,7 +187,7 @@ pub(super) fn check_resident_quota_decisions(
 }
 
 pub(super) fn check_resident_delivery_recovery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     action_key: &str,
 ) -> Result<(), OrbitError> {
@@ -262,7 +266,7 @@ pub(super) fn require_resident_review_conflict(
 }
 
 fn refuse_open_resident_decisions(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &orbit_types::task::Task,
     history: &[orbit_types::task::TaskHistoryEntry],
     now: chrono::DateTime<Utc>,

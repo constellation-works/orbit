@@ -19,7 +19,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
     std::fs::create_dir_all(&workspace).unwrap();
     let owner = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        &owner,
+        owner.run(),
         TaskAddParams {
             title: "Workflow prerequisite recovery".into(),
             ..Default::default()
@@ -40,7 +40,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
             std::thread::spawn(move || {
                 barrier.wait();
                 ReviewGate::admit_pr_infrastructure(
-                    &orbit_core::test_support::EngineHost::new(&host),
+                    &orbit_core::test_support::EngineHost::new(host.run()),
                     execution,
                     &[id],
                     &evidence,
@@ -68,7 +68,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
     let ids = vec![task.id.to_string()];
     assert!(matches!(
         ReviewGate::admit_pr_infrastructure(
-            &orbit_core::test_support::EngineHost::new(&reopened),
+            &orbit_core::test_support::EngineHost::new(reopened.run()),
             "resumed-run",
             &ids,
             &evidence
@@ -87,7 +87,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
     advanced.run_attempt = 2;
     assert!(matches!(
         ReviewGate::admit_pr_infrastructure(
-            &orbit_core::test_support::EngineHost::new(&reopened),
+            &orbit_core::test_support::EngineHost::new(reopened.run()),
             "later-run",
             &ids,
             &advanced
@@ -99,7 +99,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
     next_head.head_sha = "d".repeat(40);
     assert!(matches!(
         ReviewGate::admit_pr_infrastructure(
-            &orbit_core::test_support::EngineHost::new(&reopened),
+            &orbit_core::test_support::EngineHost::new(reopened.run()),
             "next-head",
             &ids,
             &next_head
@@ -113,7 +113,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
         "observation/refusal never resets or consumes another attempt"
     );
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&owner),
+        &orbit_core::test_support::EngineHost::new(owner.run()),
         &task.id,
         TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {
@@ -136,7 +136,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
     assert!(
         matches!(
             ReviewGate::admit_pr_infrastructure(
-                &orbit_core::test_support::EngineHost::new(&reopened),
+                &orbit_core::test_support::EngineHost::new(reopened.run()),
                 "corrupt-ledger",
                 &ids,
                 &evidence
@@ -160,7 +160,7 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
     std::fs::create_dir_all(&workspace).unwrap();
     let owner = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        &owner,
+        owner.run(),
         TaskAddParams {
             title: "Recover absent workflow emission".into(),
             ..Default::default()
@@ -187,7 +187,7 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
         std::thread::spawn(move || {
             barrier.wait();
             ReviewGate::admit_pr_base_update(
-                &orbit_core::test_support::EngineHost::new(&host),
+                &orbit_core::test_support::EngineHost::new(host.run()),
                 &[id],
                 &request,
             )
@@ -216,7 +216,7 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
     resumed.execution = "resumed-sibling".into();
     resumed.deadline_ms = 99999;
     let PrBaseUpdateAdmission::Observe(recorded) = ReviewGate::admit_pr_base_update(
-        &orbit_core::test_support::EngineHost::new(&reopened),
+        &orbit_core::test_support::EngineHost::new(reopened.run()),
         &ids,
         &resumed,
     )
@@ -237,7 +237,7 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
         assert!(
             matches!(
                 ReviewGate::admit_pr_base_update(
-                    &orbit_core::test_support::EngineHost::new(&reopened),
+                    &orbit_core::test_support::EngineHost::new(reopened.run()),
                     &ids,
                     &changed
                 )
@@ -253,7 +253,7 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
         vec![request]
     );
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&reopened),
+        &orbit_core::test_support::EngineHost::new(reopened.run()),
         &task.id,
         TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {
@@ -276,7 +276,7 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
     assert!(
         matches!(
             ReviewGate::admit_pr_base_update(
-                &orbit_core::test_support::EngineHost::new(&reopened),
+                &orbit_core::test_support::EngineHost::new(reopened.run()),
                 &ids,
                 &resumed
             )

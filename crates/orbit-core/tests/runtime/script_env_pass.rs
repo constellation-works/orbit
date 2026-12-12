@@ -187,7 +187,7 @@ fn a_network_request_beyond_the_grant_refuses_before_spawn() {
         message,
         record,
     } = Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &request(),
     )
     else {
@@ -267,7 +267,7 @@ fn granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_chi
     );
 
     let ran = match Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &request(),
     ) {
         ScriptStepRun::Refused {
@@ -315,7 +315,7 @@ fn granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_chi
     // Through a job run: the step output, the audit entry `orbit run show`
     // lists, and every file the run left in the workspace state.
     let result = orbit_core::app::run::run_job_v2_from_yaml(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.repo.join("envcheck-job.yaml"),
         json!({}),
     )
@@ -391,7 +391,7 @@ fn a_passed_value_an_argv_pattern_splits_is_masked_whole_in_child() {
     };
 
     let ran = match Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &step,
     ) {
         ScriptStepRun::Refused { code, message, .. }

@@ -14,15 +14,16 @@ use super::{
 };
 use crate::app::task::TaskRow;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
-use crate::{JobRun, JobRunState, OrbitError, OrbitRuntime, Task, TaskStatus};
+use crate::{JobRun, JobRunState, OrbitError, Task, TaskStatus};
 
 /// Attach `why_stuck` when this task is blocked or its latest delivery run is held.
 ///
 /// Other tasks are left unchanged, including their forge: the pull-request
 /// read runs only for a card the page will show.
 pub(super) fn attach_why_stuck(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     detail: &mut Map<String, Value>,
 ) -> Result<(), OrbitError> {
@@ -108,7 +109,7 @@ fn landing_review(runtime: &Stored, run: Option<&JobRun>) -> Value {
     landing_review_gate_facts(output, step_error)
 }
 
-fn root_cause(runtime: &OrbitRuntime, run: Option<&JobRun>, landing: &Value) -> Value {
+fn root_cause(runtime: &Run, run: Option<&JobRun>, landing: &Value) -> Value {
     let Some(run) = run else {
         return json!({ "availability": "unavailable" });
     };

@@ -113,7 +113,7 @@ pub(super) fn observe_passed(fx: &Fixture, task: &str) {
     )
     .to_note()
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             task,
             TaskAutomationUpdate {
@@ -356,7 +356,7 @@ fn a_succeeded_authorised_run_with_a_passed_observation_is_merged() {
     let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
     delivery_run(&fx, &task, "done", JobRunState::Success, None);
     observe_passed(&fx, &task);
-    let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+    let landed = task::land_completion_authorized_tasks(fx.runtime.run()).unwrap();
     assert_eq!(landed.len(), 1, "{landed:?}");
     assert_eq!(
         (landed[0].pull_request, landed[0].task_id.as_str()),
@@ -372,7 +372,7 @@ fn a_delivery_without_completion_authority_records_who_merges_it() {
     observe_passed(&fx, &task);
     for _ in 0..2 {
         assert!(
-            task::land_completion_authorized_tasks(&fx.runtime)
+            task::land_completion_authorized_tasks(fx.runtime.run())
                 .unwrap()
                 .is_empty()
         );
@@ -402,7 +402,7 @@ fn a_stopped_authorised_run_is_not_reported_as_unauthorised() {
         delivery_run(&fx, &task, "done", state, code);
         observe_passed(&fx, &task);
         assert!(
-            task::land_completion_authorized_tasks(&fx.runtime)
+            task::land_completion_authorized_tasks(fx.runtime.run())
                 .unwrap()
                 .is_empty()
         );
@@ -420,7 +420,7 @@ fn an_authorised_conflicting_pull_request_records_its_follow_up_once() {
     delivery_run(&fx, &task, "done", JobRunState::Success, None);
     for _ in 0..2 {
         assert!(
-            task::land_completion_authorized_tasks(&fx.runtime)
+            task::land_completion_authorized_tasks(fx.runtime.run())
                 .unwrap()
                 .is_empty()
         );
@@ -452,7 +452,7 @@ fn two_open_delivery_pull_requests_record_one_ambiguity_follow_up() {
     delivery_run(&fx, &task, "done", JobRunState::Success, None);
     for _ in 0..2 {
         assert!(
-            task::land_completion_authorized_tasks(&fx.runtime)
+            task::land_completion_authorized_tasks(fx.runtime.run())
                 .unwrap()
                 .is_empty()
         );
@@ -542,7 +542,7 @@ fn alternating_blockers_on_one_head_record_each_code_once() {
     fx.forge
         .script_land(&task, &fx.base.clone(), &[], MergeabilityAnswer::Mergeable);
     delivery_run(&fx, &task, "done", JobRunState::Success, None);
-    let owner_pass = || task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+    let owner_pass = || task::land_completion_authorized_tasks(fx.runtime.run()).unwrap();
 
     fx.forge.report_failed_checks(&["Check"]);
     assert!(owner_pass().is_empty());
@@ -670,7 +670,7 @@ fn second_read_rerun_or_changed_head_waits_while_forge_refusal_records_reason() 
 /// alone: nothing merged, nothing settled.
 fn assert_not_landed(fx: &Fixture, forge: &FakeForge, task: &str, case: &str) {
     tick(fx, false, false);
-    let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+    let landed = task::land_completion_authorized_tasks(fx.runtime.run()).unwrap();
     assert!(landed.is_empty(), "{case}: {landed:?}");
     assert!(
         forge.merges().is_empty(),
@@ -707,7 +707,7 @@ fn an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared() {
     fx.report_partial_criterion(&task);
     assert_not_landed(&fx, &forge, &task, "active report");
     fx.clear_unmet_criteria(&task);
-    let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+    let landed = task::land_completion_authorized_tasks(fx.runtime.run()).unwrap();
     assert_eq!(landed.len(), 1, "{landed:?}");
     assert_eq!(forge.merges().len(), 1);
     fx.assert_done(&task, "a cleared report lands normally");

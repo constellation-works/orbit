@@ -78,7 +78,7 @@ fn send_raw_json(server: &Server, path: &str, body: &str) -> reqwest::blocking::
 
 fn plain_task(fixture: &Fixture, title: &str) -> String {
     task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: "operator record fixture".into(),
@@ -97,7 +97,7 @@ fn seed_pilot_receipt(fixture: &Fixture, id: &str, mut audit: serde_json::Value)
     audit["pilot_feasibility_rules"] =
         json!(orbit_core::test_support::pilot_feasibility_rules_digest());
     task::update_task_as_human(
-        &fixture.runtime,
+        fixture.runtime.run(),
         id,
         TaskUpdateParams {
             comment: Some(format!("operation_id={}\n{}", "a".repeat(64), audit)),
@@ -110,7 +110,7 @@ fn seed_pilot_receipt(fixture: &Fixture, id: &str, mut audit: serde_json::Value)
 
 fn held_task(fixture: &Fixture) -> String {
     let id = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: "Held validation work".into(),
             description: "Repair the fixture.".into(),
@@ -141,7 +141,7 @@ fn owed_task(fixture: &Fixture) -> String {
         "Measure p95 on the deployed build.".into(),
     ];
     let id = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: "Merged with owed criterion".into(),
             description: "operator record fixture".into(),
@@ -167,7 +167,7 @@ fn owed_task(fixture: &Fixture) -> String {
         }),
     );
     HostEnvironment::admit_owed_criteria(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &id,
         "run-fixture",
         &[OwedCriterion {

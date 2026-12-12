@@ -179,6 +179,7 @@ impl App for AttentionApp {
             } => {
                 let runtime = core.runtime();
                 let token = runtime
+                    .base()
                     .env()
                     .orbit_attention_wait_token()
                     .and_then(std::ffi::OsStr::to_str)

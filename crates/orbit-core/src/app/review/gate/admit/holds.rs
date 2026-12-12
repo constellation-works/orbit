@@ -5,11 +5,11 @@ use orbit_engine::review_gate::candidate_identity;
 use orbit_types::task::SKIP_REVIEW_TAG;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::review::gate::context::GateContext;
 use crate::app::task::{
     carries, light_delivery_decision, record_light_delivery, review_skip_decisions,
 };
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Why a `skip-review` candidate within the light-delivery paths is not
@@ -27,7 +27,7 @@ pub(super) struct CompletionRebase {
 /// record the decision in each task's history, and say whether review is
 /// skipped. A run none of whose tasks carry the tag judges nothing.
 pub(super) fn light_review_skipped(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
 ) -> Result<bool, OrbitError> {
     let gates = crate::app::run::host_validation_gates(runtime);
@@ -47,7 +47,7 @@ pub(super) fn light_review_skipped(
         return Ok(false);
     }
     let base = context.base_sha()?;
-    let head = candidate_identity(runtime.env(), &context.workspace_path, &base)?
+    let head = candidate_identity(runtime.base().env(), &context.workspace_path, &base)?
         .head
         .commit;
     let mut skipped = false;

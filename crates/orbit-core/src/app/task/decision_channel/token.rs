@@ -6,7 +6,7 @@ use orbit_types::task::DecisionRequest;
 use sha2::{Digest, Sha256};
 
 #[cfg(feature = "test-support")]
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 const TOKEN_LEN: usize = 26;
 
@@ -18,7 +18,7 @@ const TOKEN_LEN: usize = 26;
 /// who may read the request it answers.
 #[cfg(feature = "test-support")]
 pub fn mint_decision_token(
-    rt: &OrbitRuntime,
+    rt: &Run,
     channel: &str,
     request_id: &str,
 ) -> Result<String, OrbitError> {

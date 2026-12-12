@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 use super::block_cause::failed_claim_settlements;
 use super::lock_denial::{lock_denial, requester_identities};
 use super::types::{Anchor, Block};
-use crate::OrbitRuntime;
 use crate::app::codebase::regression::{PendingLink, RegressionLink};
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 #[derive(Debug, Clone)]
@@ -139,7 +139,7 @@ pub struct CodebaseFacts {
 /// Each task's [`super::history::HistoryFacts`] are reused from the store while its history
 /// stamp and settlements match, and computed and stored otherwise.
 pub(in crate::app::codebase) fn scan(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     delivery_window: Option<&crate::app::codebase::section::Params>,
     include_landed: bool,
     listed: Option<(Vec<Task>, BTreeMap<String, String>)>,
@@ -163,11 +163,12 @@ pub(in crate::app::codebase) fn scan(
         include_landed.then(|| crate::app::codebase::landed::Scanner::new(runtime.base()));
     let notice_bases: std::collections::BTreeSet<_> = if include_landed {
         runtime
+            .stored()
             .stores()
             .task_reservations()
             .inspect_active_leases(
-                &runtime.paths().orbit_dir.to_string_lossy(),
-                Some(&runtime.workspace_id()?),
+                &runtime.base().paths().orbit_dir.to_string_lossy(),
+                Some(&runtime.base().workspace_id()?),
             )?
             .into_iter()
             .filter_map(|lease| lease.base_branch)
@@ -223,8 +224,9 @@ pub(in crate::app::codebase) fn scan(
             for base in &notice_bases {
                 if scanner.base_contains(base, &landed.commit) {
                     let landing = orbit_store::contract::LeaseLandedNoticeParams {
-                        workspace_id: runtime.workspace_id()?,
+                        workspace_id: runtime.base().workspace_id()?,
                         workspace_orbit_dir: runtime
+                            .base()
                             .paths()
                             .orbit_dir
                             .to_string_lossy()
@@ -240,6 +242,7 @@ pub(in crate::app::codebase) fn scan(
                             .collect(),
                     };
                     runtime
+                        .stored()
                         .sqlite_store()?
                         .write(|tx| tx.lease_notice().put_landed(&landing))?;
                 }
@@ -285,12 +288,13 @@ pub(in crate::app::codebase) fn scan(
         });
     }
     stored.save(runtime.stored(), facts.iter().map(|task| task.id.as_str()));
-    let regression_layers = runtime.regression_layers().to_vec();
+    let regression_layers = runtime.base().regression_layers().to_vec();
     attach_regressions(&mut facts, pending_links, &regression_layers);
 
     let mut admissions: BTreeMap<String, Vec<DateTime<Utc>>> = BTreeMap::new();
     let mut reservation_tasks: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let reservations = runtime
+        .stored()
         .list_task_reservation_history()?
         .into_iter()
         .filter_map(|record| {
@@ -320,10 +324,11 @@ pub(in crate::app::codebase) fn scan(
     // Legacy unscoped denials cannot be attributed safely. The durable
     // workspace-scoped facts survive command-audit retention.
     let lock_denials = runtime
+        .stored()
         .sqlite_store()?
         .read()?
         .retention()
-        .task_lock_denials(&runtime.workspace_id()?)?
+        .task_lock_denials(&runtime.base().workspace_id()?)?
         .iter()
         .filter_map(|event| lock_denial(event, &reservation_tasks))
         .collect();
@@ -333,7 +338,7 @@ pub(in crate::app::codebase) fn scan(
     }
 
     Ok(CodebaseFacts {
-        repo_root: runtime.paths().repo_root.clone(),
+        repo_root: runtime.base().paths().repo_root.clone(),
         computed_at,
         tasks: facts,
         reservations,

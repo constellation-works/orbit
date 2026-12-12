@@ -8,13 +8,13 @@ use orbit_types::workflow::CrewEnvUnset;
 use serde_json::Value;
 
 use super::admission::refuse;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::unit::crew_pool;
 
 /// The crew the repair run will draw for `task`, judged as normal backlog
 /// admission judges it.
 pub(super) struct TaskCrew<'a> {
-    pub(super) rt: &'a OrbitRuntime,
+    pub(super) rt: &'a Run,
     pub(super) task: &'a Task,
     /// The fresh admission input the repair run's crew pools come from.
     pub(super) fresh_input: &'a Value,

@@ -98,7 +98,7 @@ pub(super) fn block_with_final_recovery(
     decision: Option<&Value>,
 ) {
     task::update_task_with_identity(
-        runtime,
+        runtime.run(),
         task_id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -115,7 +115,7 @@ pub(super) fn block_with_final_recovery(
     )
     .unwrap();
     task::apply_final_recovery(
-        runtime,
+        runtime.run(),
         &FinalRecoveryRequest {
             task_id: task_id.to_string(),
             run_id: format!("jrun-would-wake-{task_id}"),
@@ -192,8 +192,8 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
 
     // Initially no qualifying items: live tick records nothing and mandate is not due.
     let tick_1 = now + Duration::minutes(12);
-    evaluate_routine(&fx.automation_runtime(), &routine(), false, tick_1).unwrap();
-    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    evaluate_routine(fx.automation_runtime().run(), &routine(), false, tick_1).unwrap();
+    let shown = resident::show_resident_mandate(fx.runtime.run(), &mandate).unwrap();
     assert_eq!(shown["would_wake"]["count"], 0, "{shown}");
     assert_eq!(shown["would_wake"]["recent"], json!([]), "{shown}");
     assert!(fx.due_mandates(tick_1).is_empty());
@@ -210,8 +210,8 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
 
     let tick_2 = now + Duration::minutes(15);
     // Preview mode must not record anything.
-    evaluate_routine(&fx.automation_runtime(), &routine(), true, tick_2).unwrap();
-    let shown_after_preview = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    evaluate_routine(fx.automation_runtime().run(), &routine(), true, tick_2).unwrap();
+    let shown_after_preview = resident::show_resident_mandate(fx.runtime.run(), &mandate).unwrap();
     assert_eq!(
         shown_after_preview["would_wake"]["count"], 0,
         "{shown_after_preview}"
@@ -219,9 +219,9 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
 
     // Live due check records one `resident.wake.would` event, starts no cycle,
     // and leaves the due decision unchanged (`due_mandates` remains empty).
-    evaluate_routine(&fx.automation_runtime(), &routine(), false, tick_2).unwrap();
+    evaluate_routine(fx.automation_runtime().run(), &routine(), false, tick_2).unwrap();
     assert!(fx.due_mandates(tick_2).is_empty());
-    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    let shown = resident::show_resident_mandate(fx.runtime.run(), &mandate).unwrap();
     assert_eq!(shown["live_cycle"], Value::Null, "{shown}");
     assert_eq!(shown["would_wake"]["count"], 1, "{shown}");
     let recent = shown["would_wake"]["recent"].as_array().unwrap();
@@ -235,8 +235,8 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
 
     // Unchanged fingerprints on the next live tick record no duplicate event.
     let tick_3 = now + Duration::minutes(20);
-    evaluate_routine(&fx.automation_runtime(), &routine(), false, tick_3).unwrap();
-    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    evaluate_routine(fx.automation_runtime().run(), &routine(), false, tick_3).unwrap();
+    let shown = resident::show_resident_mandate(fx.runtime.run(), &mandate).unwrap();
     assert_eq!(shown["would_wake"]["count"], 1, "{shown}");
 
     // When a second qualifying item appears (another blocked task), a second event is recorded.
@@ -248,8 +248,8 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
         Some(&escalate_without_options()),
     );
     let tick_4 = now + Duration::minutes(25);
-    evaluate_routine(&fx.automation_runtime(), &routine(), false, tick_4).unwrap();
-    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    evaluate_routine(fx.automation_runtime().run(), &routine(), false, tick_4).unwrap();
+    let shown = resident::show_resident_mandate(fx.runtime.run(), &mandate).unwrap();
     assert_eq!(shown["would_wake"]["count"], 2, "{shown}");
     assert_eq!(shown["would_wake"]["recent"][0]["item_count"], 2, "{shown}");
 
@@ -288,7 +288,7 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
             .all(|key| !key.starts_with("attention:")),
         "no condition wake item may appear in any brief/grant"
     );
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     fx.stop_run(&run, JobRunState::Success);
 }
 
@@ -360,7 +360,7 @@ fn would_wake_right_to_kind_mapping_and_covered_workspace_scope() {
         },
     );
     orbit_core::adapter::tool_execution::run_tool(
-        &fx.runtime,
+        fx.runtime.run(),
         "orbit.decision.raise",
         json!({
             "task_id": home_agent_req,
@@ -375,7 +375,7 @@ fn would_wake_right_to_kind_mapping_and_covered_workspace_scope() {
     .unwrap();
 
     let other_blocked_id = task::add_task(
-        &other_runtime,
+        other_runtime.run(),
         TaskAddParams {
             title: "Other workspace blocked task".into(),
             description: "Blocked in other workspace.".into(),
@@ -450,12 +450,12 @@ fn would_wake_right_to_kind_mapping_and_covered_workspace_scope() {
         fx.runtime.clone(),
         Some("fixture-machine".into()),
     );
-    evaluate_routine(&auto_rt, &routine(), false, check_at).unwrap();
+    evaluate_routine(auto_rt.run(), &routine(), false, check_at).unwrap();
 
     // Triage mandate recorded only `home_triage` (folded `block_triage` inside
     // `blocked` carrying `refs.decision_id`), ignoring `home_agent_req` and
     // `other_blocked_id`.
-    let triage_shown = resident::show_resident_mandate(&fx.runtime, &triage_mandate).unwrap();
+    let triage_shown = resident::show_resident_mandate(fx.runtime.run(), &triage_mandate).unwrap();
     assert_eq!(triage_shown["would_wake"]["count"], 1, "{triage_shown}");
     let triage_items = triage_shown["would_wake"]["recent"][0]["items"]
         .as_array()
@@ -472,12 +472,12 @@ fn would_wake_right_to_kind_mapping_and_covered_workspace_scope() {
     );
 
     // Promote mandate recorded nothing.
-    let promoter_shown = resident::show_resident_mandate(&fx.runtime, &promoter).unwrap();
+    let promoter_shown = resident::show_resident_mandate(fx.runtime.run(), &promoter).unwrap();
     assert_eq!(promoter_shown["would_wake"]["count"], 0, "{promoter_shown}");
 
     // Multi-workspace `recover` mandate recorded `blocked` from BOTH `home` and `other`,
     // and did NOT record `run_failed` or `decision_open`.
-    let multi_shown = resident::show_resident_mandate(&fx.runtime, &multi_ws_mandate).unwrap();
+    let multi_shown = resident::show_resident_mandate(fx.runtime.run(), &multi_ws_mandate).unwrap();
     assert_eq!(multi_shown["would_wake"]["count"], 1, "{multi_shown}");
     let multi_items = multi_shown["would_wake"]["recent"][0]["items"]
         .as_array()
@@ -584,13 +584,13 @@ fn would_wake_reads_cached_ci_red_without_provider_calls() {
     let covered = BTreeSet::from([fx.runtime.workspace_id().unwrap()]);
 
     // Before attention caches anything, due check and cache-only attention make no provider call.
-    let uncached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
+    let uncached = orbit_core::app::attention::ResidentDueAttention(fx.runtime.run())
         .query(json!({"kind": ["ci_red"]}), &covered)
         .unwrap()
         .items;
     assert!(uncached.is_empty(), "{uncached:?}");
     evaluate_routine(
-        &fx.automation_runtime(),
+        fx.automation_runtime().run(),
         &routine(),
         false,
         now + Duration::minutes(15),
@@ -625,14 +625,14 @@ fn would_wake_reads_cached_ci_red_without_provider_calls() {
     // Clear provider call log; cache-only due attention reads the cached `ci_red`
     // item and the live due check still makes zero provider calls.
     std::fs::write(state.join("calls"), "").unwrap();
-    let cached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
+    let cached = orbit_core::app::attention::ResidentDueAttention(fx.runtime.run())
         .query(json!({"kind": ["ci_red"]}), &covered)
         .unwrap()
         .items;
     assert_eq!(cached.len(), 1, "{cached:?}");
     assert_eq!(cached[0].kind, orbit_types::tool::AttentionKind::CiRed);
     evaluate_routine(
-        &fx.automation_runtime(),
+        fx.automation_runtime().run(),
         &routine(),
         false,
         now + Duration::minutes(20),
@@ -762,13 +762,13 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
     let covered = BTreeSet::from([fx.runtime.workspace_id().unwrap()]);
     let calls = state.join("calls");
 
-    let uncached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
+    let uncached = orbit_core::app::attention::ResidentDueAttention(fx.runtime.run())
         .query(json!({"kind": ["review_delivery_stalled"]}), &covered)
         .unwrap()
         .items;
     assert!(uncached.is_empty(), "{uncached:?}");
     evaluate_routine(
-        &fx.automation_runtime(),
+        fx.automation_runtime().run(),
         &routine(),
         false,
         now + Duration::minutes(15),
@@ -799,7 +799,7 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
     );
 
     std::fs::write(&calls, "").unwrap();
-    let cached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
+    let cached = orbit_core::app::attention::ResidentDueAttention(fx.runtime.run())
         .query(json!({"kind": ["review_delivery_stalled"]}), &covered)
         .unwrap()
         .items;
@@ -811,13 +811,13 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
     assert_eq!(cached[0].detail["blocker"], "failed_checks");
     assert_eq!(cached[0].refs["pr_number"], "42");
     evaluate_routine(
-        &fx.automation_runtime(),
+        fx.automation_runtime().run(),
         &routine(),
         false,
         now + Duration::minutes(20),
     )
     .unwrap();
-    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    let shown = resident::show_resident_mandate(fx.runtime.run(), &mandate).unwrap();
     assert_eq!(shown["would_wake"]["count"], 1, "{shown}");
     assert_eq!(
         shown["would_wake"]["recent"][0]["items"][0]["refs"]["pr_number"], "42",
@@ -841,7 +841,7 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
         orbit_core::composition::from_roots(&fx.global, &other_repo.join(".orbit")).unwrap();
     let other_id = other.workspace_id().unwrap();
     task::add_task(
-        &other,
+        other.run(),
         TaskAddParams {
             title: "Other stalled review".into(),
             description: "Review delivery in another workspace".into(),
@@ -875,7 +875,7 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
     );
     std::fs::write(&calls, "").unwrap();
     let separate = orbit_core::runtime::with_workspace_catalog(fx.automation_runtime(), catalog);
-    let cached_other = orbit_core::app::attention::ResidentDueAttention(&separate)
+    let cached_other = orbit_core::app::attention::ResidentDueAttention(separate.run())
         .query(
             json!({"kind": ["review_delivery_stalled"]}),
             &BTreeSet::from([other_id]),
@@ -1016,7 +1016,7 @@ fn out_of_order_review_delivery_reads_keep_the_newer_observation() {
     // make no provider call.
     std::fs::write(state.join("calls"), "").unwrap();
     for runtime in [&fx.runtime, &second] {
-        let cached = orbit_core::app::attention::ResidentDueAttention(runtime)
+        let cached = orbit_core::app::attention::ResidentDueAttention(runtime.run())
             .query(json!({"kind": ["review_delivery_stalled"]}), &covered)
             .unwrap()
             .items;
@@ -1079,10 +1079,11 @@ fn would_wake_qualifies_eligible_partial_shortfall_holds_only_for_accept_shortfa
     let _unmet = seed_hold("Landed unmet hold", "unmet", true);
 
     let tick = now + Duration::minutes(15);
-    evaluate_routine(&fx.automation_runtime(), &routine(), false, tick).unwrap();
+    evaluate_routine(fx.automation_runtime().run(), &routine(), false, tick).unwrap();
 
     // `accept_shortfall` qualifies only the landed partial hold.
-    let shortfall_shown = resident::show_resident_mandate(&fx.runtime, &shortfall_mandate).unwrap();
+    let shortfall_shown =
+        resident::show_resident_mandate(fx.runtime.run(), &shortfall_mandate).unwrap();
     assert_eq!(
         shortfall_shown["would_wake"]["count"], 1,
         "{shortfall_shown}"
@@ -1095,6 +1096,6 @@ fn would_wake_qualifies_eligible_partial_shortfall_holds_only_for_accept_shortfa
     assert_eq!(items[0]["refs"]["task_id"], eligible, "{shortfall_shown}");
 
     // `merge` without `accept_shortfall` does not qualify unmet-criteria holds.
-    let merge_shown = resident::show_resident_mandate(&fx.runtime, &merge_mandate).unwrap();
+    let merge_shown = resident::show_resident_mandate(fx.runtime.run(), &merge_mandate).unwrap();
     assert_eq!(merge_shown["would_wake"]["count"], 0, "{merge_shown}");
 }

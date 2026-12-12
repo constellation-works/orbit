@@ -60,7 +60,7 @@ fn test_runtime() -> (TempDir, OrbitRuntime, std::path::PathBuf) {
 fn in_progress_task(runtime: &OrbitRuntime, repo_root: &std::path::Path) -> String {
     let workspace = repo_root.to_string_lossy().to_string();
     let task = orbit_core::adapter::command::execute_tool_command(
-        runtime,
+        runtime.run(),
         "orbit.task.add",
         json!({
             "title": "Implementation blocker refusal",
@@ -77,7 +77,7 @@ fn in_progress_task(runtime: &OrbitRuntime, repo_root: &std::path::Path) -> Stri
     .expect("add task");
     let task_id = task["id"].as_str().expect("task id").to_string();
     orbit_core::adapter::command::execute_tool_command(
-        runtime,
+        runtime.run(),
         "orbit.task.update",
         json!({
             "id": task_id,
@@ -89,7 +89,7 @@ fn in_progress_task(runtime: &OrbitRuntime, repo_root: &std::path::Path) -> Stri
     )
     .expect("set plan");
     orbit_core::adapter::command::execute_tool_command(
-        runtime,
+        runtime.run(),
         "orbit.task.update",
         json!({ "id": task_id, "status": "in-progress", "model": "grok" }),
         None,
@@ -101,7 +101,7 @@ fn in_progress_task(runtime: &OrbitRuntime, repo_root: &std::path::Path) -> Stri
 
 fn show(runtime: &OrbitRuntime, task_id: &str) -> Value {
     orbit_core::adapter::command::execute_tool_command(
-        runtime,
+        runtime.run(),
         "orbit.task.show",
         json!({ "id": task_id, "model": "grok" }),
         None,
@@ -143,7 +143,7 @@ fn execute_tool_command_with_current_env(
 ) -> Result<Value, OrbitError> {
     let env = orbit_common::Env::capture();
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-        runtime,
+        runtime.run(),
         &env,
         orbit_core::adapter::command::ToolCommandCall {
             name,
@@ -244,7 +244,7 @@ fn an_implementation_activity_cannot_set_status_blocked() {
     {
         let _env = quiet_env();
         let blocked = orbit_core::adapter::command::execute_tool_command(
-            &runtime,
+            runtime.run(),
             "orbit.task.update",
             json!({
                 "id": task_id,

@@ -8,13 +8,13 @@ use orbit_types::record::{
 
 use super::request::{NoticePostRequest, validate_notice_post};
 use super::transaction::{self, NoticePostPlan, NoticePostSnapshot};
-use crate::OrbitRuntime;
 use crate::app::notice::NoticeResidentPort;
 use crate::app::notice::authority::{
     MandateNoticePoster, NoticeCaller, NoticePoster, resident_control_line_poster,
     resolve_notice_poster,
 };
 use crate::app::notice::{NoticeAudit, limit as limits, parse_notice_row, read, refuse};
+use crate::runtime::Run;
 
 /// What a post did, and the notice it left.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -28,8 +28,8 @@ pub struct NoticePostResult {
     pub narrowed: bool,
 }
 
-/// Mandate-scoped notice writer bound to an [`OrbitRuntime`].
-pub(crate) struct ResidentNoticeClient<'a>(pub(crate) &'a OrbitRuntime);
+/// Mandate-scoped notice writer bound to a [`Run`].
+pub(crate) struct ResidentNoticeClient<'a>(pub(crate) &'a Run);
 
 impl ResidentNoticeClient<'_> {
     /// Post one warn notice on behalf of a resident mandate after repeated
@@ -88,6 +88,7 @@ impl ResidentNoticeClient<'_> {
         audit.detail = audit_detail;
         let result = self
             .0
+            .stored()
             .ensure_coordination_task_write_permitted()
             .and_then(|()| poster())
             .and_then(|poster| post_notice_as(self.0, &poster, request, &mut audit));
@@ -104,7 +105,7 @@ impl ResidentNoticeClient<'_> {
 /// Post a notice for `caller`, recording an audit row for the write or
 /// the refusal.
 pub fn post_notice(
-    rt: &OrbitRuntime,
+    rt: &Run,
     caller: &NoticeCaller,
     request: NoticePostRequest,
 ) -> Result<NoticePostResult, OrbitError> {
@@ -126,12 +127,12 @@ pub fn post_notice(
 }
 
 fn post_notice_unaudited(
-    rt: &OrbitRuntime,
+    rt: &Run,
     caller: &NoticeCaller,
     request: NoticePostRequest,
     audit: &mut NoticeAudit,
 ) -> Result<(NoticePostResult, bool), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let poster = resolve_notice_poster(rt, caller)?;
     if let (Some(task_id), Some(status_key), Some(_)) = (
         poster.task_id.as_deref(),
@@ -144,13 +145,16 @@ fn post_notice_unaudited(
         // or observes it and leaves the final line alone.
         let mut request = Some(request);
         let mut posted = None;
-        rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-            let request = request.take().ok_or_else(|| {
-                OrbitError::Execution("the resident status post was already consumed".into())
+        rt.stored()
+            .stores()
+            .tasks()
+            .with_task_write_lock(task_id, &mut || {
+                let request = request.take().ok_or_else(|| {
+                    OrbitError::Execution("the resident status post was already consumed".into())
+                })?;
+                posted = Some(post_notice_as(rt, &poster, request, audit)?);
+                Ok(())
             })?;
-            posted = Some(post_notice_as(rt, &poster, request, audit)?);
-            Ok(())
-        })?;
         return posted.ok_or_else(|| {
             OrbitError::Execution("the resident status post was not executed".into())
         });
@@ -174,7 +178,7 @@ fn single_line(text: &str, max_chars: usize) -> String {
 /// It is written as the mandate's own assignment: the next cycle's line
 /// replaces it in place once manager control permits cycling again.
 pub(crate) fn post_resident_control_line(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     title: &str,
     body: &str,
@@ -204,7 +208,7 @@ pub(crate) fn post_resident_control_line(
 }
 
 fn post_notice_as(
-    rt: &OrbitRuntime,
+    rt: &Run,
     poster: &NoticePoster,
     request: NoticePostRequest,
     audit: &mut NoticeAudit,
@@ -244,12 +248,12 @@ fn post_notice_as(
             false,
         ));
     }
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     let workspace = NoticeWorkspace {
         name: read::notice_workspace_name(rt.base(), &workspace_id),
         id: workspace_id,
     };
-    let store = rt.sqlite_store()?;
+    let store = rt.stored().sqlite_store()?;
     let existing = store
         .read()?
         .notice()

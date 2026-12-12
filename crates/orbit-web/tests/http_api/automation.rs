@@ -146,7 +146,7 @@ fn automation_lists_bound_inventories_and_full_state_is_explicit_and_scoped() {
             seed(&fixture, &routine);
 
             orbit_core::app::auto_task::auto_task_add(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 AutoTaskAddParams {
                     name: "review".into(),
                     description: "delivery diagnostic fixture".into(),

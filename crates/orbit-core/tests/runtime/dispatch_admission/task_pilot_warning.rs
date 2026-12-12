@@ -35,11 +35,11 @@ pub(crate) fn write_pilot(repo: &Path, owner: &str, enabled: bool) {
 /// The drain-start warning, after asserting that the pass, run show and
 /// readiness of the live drain all carry the same one, or none.
 fn observed(runtime: &OrbitRuntime, drain: &str) -> Option<String> {
-    let start =
-        orbit_core::app::run::submission_notices(runtime, SubmissionKind::Drain).task_pilot_warning;
+    let start = orbit_core::app::run::submission_notices(runtime.run(), SubmissionKind::Drain)
+        .task_pilot_warning;
     if let Some(warning) = &start {
-        let lines =
-            orbit_core::app::run::submission_notices(runtime, SubmissionKind::Drain).warnings();
+        let lines = orbit_core::app::run::submission_notices(runtime.run(), SubmissionKind::Drain)
+            .warnings();
         assert_eq!(
             lines.iter().filter(|line| *line == warning).count(),
             1,
@@ -49,9 +49,14 @@ fn observed(runtime: &OrbitRuntime, drain: &str) -> Option<String> {
     classify(runtime, drain);
     let shown = as_operator(runtime, "orbit.workflow.run.show", json!({"id": drain}));
     let recorded = &shown["drain_last_pass"]["task_pilot_warning"];
-    let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], None, 50, &[])
-            .unwrap();
+    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        runtime.run(),
+        &[],
+        None,
+        50,
+        &[],
+    )
+    .unwrap();
     let expected = start.as_ref().map_or(Value::Null, |warning| json!(warning));
     assert_eq!(*recorded, expected, "the pass records it: {shown:#}");
     assert_eq!(
@@ -86,7 +91,7 @@ fn a_drain_warns_until_a_task_pilot_is_enabled_on_this_machine() {
     names_workspace_and_machine(&missing);
     assert!(missing.contains("orbit workspace sync"), "{missing}");
     assert_eq!(
-        orbit_core::app::run::submission_notices(&runtime, SubmissionKind::PullDrain)
+        orbit_core::app::run::submission_notices(runtime.run(), SubmissionKind::PullDrain)
             .task_pilot_warning,
         None
     );

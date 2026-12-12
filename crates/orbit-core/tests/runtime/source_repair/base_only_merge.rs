@@ -133,7 +133,7 @@ fn snapshot_durable(f: &Fixture, source_id: &str) -> Value {
 fn assert_inspect_refused_without_writes(f: &Fixture, case: &str, expected_substr: &str) {
     let before = snapshot_durable(f, &f.source.run_id);
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -153,7 +153,7 @@ fn assert_inspect_refused_without_writes(f: &Fixture, case: &str, expected_subst
 fn hold_source_run(f: &mut Fixture) {
     f.source.state = JobRunState::Held;
     save_run(f, &f.source);
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .complete_job_run_step(
             &f.source.run_id,
             &JobRunStepParams {
@@ -209,7 +209,7 @@ pub(super) fn verified_base_only_merge_admits_review_only_repair_under_exact_rem
 
     // Non-explicit operator shortcut (`orbit.task.resume_delivery`) must still refuse.
     let shortcut_err = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.resume_delivery",
         json!({
             "id": f.task,
@@ -226,7 +226,7 @@ pub(super) fn verified_base_only_merge_admits_review_only_repair_under_exact_rem
 
     // Explicit inspection authenticates M without moving the local branch.
     let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -262,7 +262,7 @@ pub(super) fn verified_base_only_merge_admits_review_only_repair_under_exact_rem
     // Explicit submission admits a fresh review-only repair run.
     let submit_input = f.submit(binding.clone());
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         submit_input.clone(),
     )
@@ -410,7 +410,7 @@ pub(super) fn verified_base_only_merge_admits_review_only_repair_under_exact_rem
     assert_eq!(opened["pr_reused"], true);
 
     // Configured before-landing review still applies; adoption never merges.
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -730,7 +730,7 @@ pub(super) fn base_only_merge_refusals_block_altered_heads_parents_trees_spec_wr
                 ..Default::default()
             }
         };
-        task::update_task_as_human(&f.runtime, &f.task, params, "operator".into()).unwrap();
+        task::update_task_as_human(f.runtime.run(), &f.task, params, "operator".into()).unwrap();
         assert_inspect_refused_without_writes(
             &f,
             kind,
@@ -747,7 +747,7 @@ pub(super) fn base_only_merge_refusals_block_altered_heads_parents_trees_spec_wr
         let submit = f.submit(binding);
 
         // Insert an active delivery run for the same task.
-        let mut active = orbit_core::test_support::EngineHost::new(&f.runtime)
+        let mut active = orbit_core::test_support::EngineHost::new(f.runtime.run())
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
@@ -763,7 +763,7 @@ pub(super) fn base_only_merge_refusals_block_altered_heads_parents_trees_spec_wr
 
         let before = snapshot_durable(&f, &f.source.run_id);
         let err = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             submit.clone(),
         )
@@ -778,7 +778,7 @@ pub(super) fn base_only_merge_refusals_block_altered_heads_parents_trees_spec_wr
         active.finished_at = Some(Utc::now() + chrono::Duration::seconds(2));
         save_run(&f, &active);
         let err = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             submit,
         )
@@ -823,7 +823,7 @@ pub(super) fn base_only_merge_refusals_block_altered_heads_parents_trees_spec_wr
 
         let before = snapshot_durable(&f, &f.source.run_id);
         let err = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             submit,
         )
@@ -858,7 +858,7 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
 
     // Admit a newer run that stops `Held` at `resume_candidate` without writing
     // source (as `jrun-20261204-1659-c9` did on ORB-31886).
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -895,7 +895,7 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
     held_state.record_step(ADOPTION, JobRunState::Held, None, None);
     orbit_core::app::run::write_run_state(f.runtime.stored(), &held_successor.run_id, &held_state)
         .unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .complete_job_run_step(
             &held_successor.run_id,
             &JobRunStepParams {
@@ -1033,7 +1033,7 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
 
     // Explicit submission admits a fresh review-only repair run.
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.submit(binding),
     )
@@ -1078,7 +1078,7 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
     // Mutating the held successor after admission invalidates the binding.
     // `save_run` derived its stored duration from wall-clock timing, so the
     // edit is made relative to the stored row: a fixed value could match it.
-    let stored_held = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let stored_held = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .get_job_run(&held_successor.run_id)
         .unwrap()
         .unwrap();
@@ -1131,7 +1131,7 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
     publication(&mut f_audit);
     requeue(&mut f_audit);
     remote_clean_base_merge(&f_audit, "audit-base.txt", "base\n");
-    orbit_core::test_support::EngineHost::new(&f_audit.runtime)
+    orbit_core::test_support::EngineHost::new(f_audit.runtime.run())
         .apply_task_automation_update(
             &f_audit.task,
             TaskAutomationUpdate {

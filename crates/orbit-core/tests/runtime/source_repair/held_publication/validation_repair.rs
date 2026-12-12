@@ -20,7 +20,7 @@ fn record(fixture: &mut Fixture, index: u32, id: &str, output: Value) {
 
 fn run_validation(fixture: &Fixture) -> Result<Value, orbit_common::OrbitError> {
     execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         "candidate_validate",
         &json!({}),
         &json!({
@@ -144,7 +144,7 @@ fn stopped_publication_binds_the_validated_repair() {
     assert_eq!(binding["task_id"], fixture.task);
     assert_eq!(binding["source_run_id"], fixture.source.run_id);
     assert_eq!(
-        task::get_decision_request(&fixture.runtime, &decision.id)
+        task::get_decision_request(fixture.runtime.run(), &decision.id)
             .unwrap()
             .unwrap()
             .state,
@@ -294,7 +294,7 @@ fn unauthorized_validation_repairs_refuse_without_writes() {
         .iter()
         .find(|entry| entry.path.starts_with(&archive_prefix))
         .unwrap();
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .attach_task_validation_log(
             &fixture.task,
             &fixture.source.run_id,
@@ -316,7 +316,7 @@ fn assert_refused(fixture: &Fixture, binding: &Value, case: &str, reason: &str) 
     let remote = git(&fixture.repo, &["ls-remote", "origin", &fixture.branch]);
     for request in [fixture.request("inspect"), fixture.submit(binding.clone())] {
         let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.workflow.run.resume",
             request,
         )
@@ -350,7 +350,7 @@ fn run_validation_in(
     base_sha: &str,
 ) -> Result<Value, orbit_common::OrbitError> {
     execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         "candidate_validate",
         &json!({}),
         &json!({
@@ -420,7 +420,7 @@ fn handoff_after_validation_repair(with_review: bool, preservation: bool) -> (Fi
     .unwrap();
     std::fs::write(&definition_path, serde_yaml::to_string(&job).unwrap()).unwrap();
 
-    let mut run = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let mut run = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -447,7 +447,7 @@ fn handoff_after_validation_repair(with_review: bool, preservation: bool) -> (Fi
         ),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -466,7 +466,7 @@ fn handoff_after_validation_repair(with_review: bool, preservation: bool) -> (Fi
     f.branch = setup["head_ref"].as_str().unwrap().into();
     let base_sha = setup["base_sha"].as_str().unwrap().to_string();
     std::fs::write(checkout.join("qa-inventory.txt"), "needs repair\n").unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -553,7 +553,7 @@ fn handoff_after_validation_repair(with_review: bool, preservation: bool) -> (Fi
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, report.to_string()).unwrap();
         orbit_core::adapter::tool_execution::run_tool(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.task.artifact.put",
             json!({
                 "id": f.task,
@@ -570,7 +570,7 @@ fn handoff_after_validation_repair(with_review: bool, preservation: bool) -> (Fi
         assert_eq!(settled["implementation_head_sha"], repaired_head);
         published_owner::checkpoint(&f, &run.run_id, 5, "review_gate_settle", settled.clone());
         let review_validated = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
             "candidate_validate",
             &json!({}),
             &json!({
@@ -619,7 +619,7 @@ fn handoff_after_validation_repair(with_review: bool, preservation: bool) -> (Fi
     )
     .unwrap();
     let error = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
         "pr_open",
         &json!({}),
         &json!({"job_run_id":run.run_id,"completed_task_ids":[f.task],
@@ -764,7 +764,7 @@ fn failure_handoff_refuses_unauthenticated_validation_repair_without_writes() {
         let history = task::get_task_history(fixture.runtime.stored(), &fixture.task).unwrap();
         for request in [fixture.request("inspect"), fixture.submit(binding.clone())] {
             let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.workflow.run.resume",
                 request,
             )
@@ -801,7 +801,7 @@ fn failure_handoff_refuses_unauthenticated_validation_repair_without_writes() {
         .iter()
         .find(|entry| entry.path.starts_with(&archive_prefix))
         .unwrap();
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .attach_task_validation_log(
             &fixture.task,
             &fixture.source.run_id,
@@ -810,7 +810,7 @@ fn failure_handoff_refuses_unauthenticated_validation_repair_without_writes() {
         )
         .unwrap();
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.workflow.run.resume",
         fixture.request("inspect"),
     )

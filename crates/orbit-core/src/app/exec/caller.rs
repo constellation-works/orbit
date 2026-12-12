@@ -67,7 +67,7 @@ impl Caller {
             Self::Session(session) => session.capabilities(),
             Self::CommandLine | Self::Tool => {
                 CallerCapabilities::resolve(&CallerEnvelope::from_process_env(
-                    core.runtime().env(),
+                    core.runtime().base().env(),
                     &ToolSessionContext::default(),
                 ))
             }

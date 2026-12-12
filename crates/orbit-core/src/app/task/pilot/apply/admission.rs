@@ -9,12 +9,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
 use crate::app::task::pilot::drain_promotion::{
     self, Approval, DrainAdmissionDecision, DrainAuthority,
 };
 use crate::app::task::pilot::{NoDiffClosure, PILOT_VERIFIED_NO_DIFF};
 use crate::app::task::{CiSweepAdmissionDecision, CiSweepFilingEvidence, PromotionDecision};
+use crate::runtime::Run;
 
 #[derive(Clone)]
 pub(in crate::app::task::pilot) struct PreparedTaskSnapshot {
@@ -170,7 +170,7 @@ pub(in crate::app::task::pilot) enum CheckedAdmission {
 /// approval boundary turns the decision into a withhold with its own
 /// classification.
 pub(in crate::app::task::pilot) fn approve_promoted(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     validated: &mut ValidatedTask,
     snapshot: &PreparedTaskSnapshot,
     policy: &PreparationPolicy,
@@ -204,7 +204,7 @@ pub(in crate::app::task::pilot) fn approve_promoted(
 /// on which commits, or why it stays proposed. The pilot write already
 /// stands, so a failed close is reported rather than failing the apply.
 pub(in crate::app::task::pilot) fn close_verified_no_diff(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     validated: &mut ValidatedTask,
 ) {
     let closure = match validated.admission.as_mut() {

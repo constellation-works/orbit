@@ -20,8 +20,9 @@ use crate::app::task::{PullRequestLinks, TaskOsReadout, TaskRow};
 use crate::app::task::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessEstimator};
 use crate::app::task::{TaskAgentPort, TaskAutomationPort, TaskRunReadPort};
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
-use crate::{OrbitError, OrbitRuntime, ResolvedCrewProjection, Task, TaskStatus};
+use crate::{OrbitError, ResolvedCrewProjection, Task, TaskStatus};
 
 /// Marker the list rows carry so a client can tell a summary from the full
 /// projection without probing for absent keys.
@@ -123,7 +124,7 @@ impl TaskListProjection {
     /// for pilot evidence, pilot preparation and active triage/recovery bindings.
     pub(super) fn row_to_json(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         row: &TaskRow,
         status_by_id: &BTreeMap<String, TaskStatus>,
     ) -> Result<Value, OrbitError> {
@@ -331,7 +332,7 @@ pub(super) fn task_riskiness_json(
 /// the bundled request does not scan them twice; `GET /api/tasks/:id` passes
 /// the default.
 pub(super) fn task_detail_json(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
     riskiness: Option<&dyn TaskRiskinessEstimator>,

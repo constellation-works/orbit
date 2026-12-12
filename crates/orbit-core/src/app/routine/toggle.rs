@@ -8,8 +8,8 @@ use std::path::Path;
 use super::status::toggle_listed_routine;
 use super::{RoutineEditRefusal, RoutineEnabledOutcome, TaskPilotSwitch};
 use super::{RoutineStatusReport, Statuses};
-use crate::OrbitRuntime;
 use crate::app::automation::FootprintPilots;
+use crate::runtime::Run;
 
 /// Routine names are selected host-wide, but the audit row is recorded under
 /// the workspace the runtime is bound to (the `--workspace` selection, else
@@ -17,12 +17,12 @@ use crate::app::automation::FootprintPilots;
 /// write, so the file that changes and the workspace the audit row names
 /// cannot differ.
 pub(super) fn set_enabled(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     name: &str,
     enabled: bool,
     statuses: Statuses,
 ) -> Result<RoutineEnabledOutcome, OrbitError> {
-    let shared_root = runtime.shared_root();
+    let shared_root = runtime.base().shared_root();
     let report = statuses()?;
     // Observe the definition's current source, state and target, then hand them
     // back as the expectation the atomic edit re-checks against the file it
@@ -65,7 +65,7 @@ pub(super) fn set_enabled(
 
 /// Toggle a selected routine and report any task-pilot transition.
 pub(super) fn toggle_enabled(
-    runtime: OrbitRuntime,
+    runtime: Run,
     report: &RoutineStatusReport,
     name: &str,
     source: Option<(&str, &Path)>,

@@ -6,8 +6,8 @@ use orbit_types::workflow::{DrainAdmissionPass, DrainCancelRequest};
 use serde_json::{Value, json};
 use std::fmt::Display;
 
-use crate::OrbitRuntime;
 use crate::app::run::DrainClaimedLeaf;
+use crate::runtime::Run;
 use crate::unit::distributed::{OwnerAnswer, PullPassRecord};
 use crate::unit::pull_drain::drain::PullDrain;
 use crate::unit::pull_drain::settle::reclaim_settled_leaf_build_output;
@@ -16,7 +16,7 @@ use crate::unit::pull_drain::settle::reclaim_settled_leaf_build_output;
 /// settle what ended, wait for live leaves, and end the drain `cancelled`
 /// once nothing it carries is unsettled.
 pub(super) fn cancelling_pass(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     drain: &PullDrain<'_>,
     run_id: &str,
     destination: &PullDestination,
@@ -39,6 +39,7 @@ pub(super) fn cancelling_pass(
     // releases work may be marked clear. A claim this pass settles stays
     // unmarked until the next one.
     let settled_before_pass = runtime
+        .stored()
         .stores()
         .jobs()
         .settled_leaf_run_ids_pending_build_reclaim()

@@ -508,7 +508,7 @@ impl Fixture {
     /// delivery records them.
     pub(crate) fn add_task(&self, title: &str, status: TaskStatus, prs: &[u64]) -> String {
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: title.to_string(),
                 description: format!("Fixture task: {title}"),
@@ -580,7 +580,7 @@ impl Fixture {
             .unwrap();
         jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
             .unwrap();
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .apply_task_automation_update(
                 task_id,
                 TaskAutomationUpdate {
@@ -986,7 +986,7 @@ impl Fixture {
     /// The implement step's `unmet_criteria_reported` entry on `task`, written
     /// by automation with `note` as its body.
     pub(crate) fn report_unmet_criteria(&self, task: &str, note: &str) {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .apply_task_automation_update(
                 task,
                 TaskAutomationUpdate {
@@ -1018,17 +1018,17 @@ impl Fixture {
     }
 
     pub(crate) fn settle_one(&self, task: &str) -> ExternalMergeSettlement {
-        task::settle_externally_merged_task(&self.runtime, task).expect("task settles")
+        task::settle_externally_merged_task(self.runtime.run(), task).expect("task settles")
     }
 
     pub(crate) fn settle_err(&self, task: &str, case: &str) -> String {
-        task::settle_externally_merged_task(&self.runtime, task)
+        task::settle_externally_merged_task(self.runtime.run(), task)
             .expect_err(case)
             .to_string()
     }
 
     pub(crate) fn settle_all(&self) -> Vec<ExternalMergeSettlement> {
-        task::settle_externally_merged_tasks(&self.runtime).expect("owner pass")
+        task::settle_externally_merged_tasks(self.runtime.run()).expect("owner pass")
     }
 
     pub(crate) fn assert_status(&self, task: &str, want: TaskStatus, case: &str) {
@@ -1102,7 +1102,7 @@ impl Fixture {
     /// The owner console's completion authority for `task`'s handoff.
     pub(crate) fn console_authority(&self, task: &str) -> serde_json::Value {
         let console = orbit_core::app::review::distributed_claim_console_filtered(
-            &self.runtime,
+            self.runtime.run(),
             Some(task),
             DistributedClaimState::All,
             true,
@@ -1131,7 +1131,7 @@ impl RoutineWorkspaceProvider for TickProvider {
             created_at: Utc::now(),
             updated_at: Utc::now(),
         };
-        let pair = (workspace, self.runtime.clone());
+        let pair = (workspace, self.runtime.run().clone());
         if self.replica {
             Ok(DiscoveredWorkspaces {
                 replicas: vec![pair],

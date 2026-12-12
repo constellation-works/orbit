@@ -25,10 +25,10 @@ use orbit_types::workflow::tool_allowed;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
 use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::tool_exec::CapabilityEnforcement;
 
@@ -48,7 +48,7 @@ struct StoredProposal {
 /// and idempotency key. Refused unless the task grants the tool, the tool
 /// is a grantable mutation, and an agent session could make the call.
 pub(crate) fn admit_mutation_proposal(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     artifact: &mut TaskArtifact,
 ) -> Result<(), OrbitError> {
@@ -109,17 +109,13 @@ pub(crate) fn admit_mutation_proposal(
 /// before application: the task still grants the tool, the tool is still
 /// a grantable mutation, and an agent session passes its admission,
 /// capability and input-dependent field gates.
-fn check_granted_mutation(
-    rt: &OrbitRuntime,
-    task: &Task,
-    tool: &str,
-    input: &Value,
-) -> Result<(), String> {
+fn check_granted_mutation(rt: &Run, task: &Task, tool: &str, input: &Value) -> Result<(), String> {
     if !input.is_object() {
         return Err("`input` must be a JSON object of the tool's arguments".into());
     }
     // A family call is granted and gated as the action it names.
     let (operation, operation_input) = rt
+        .host()
         .tool_registry()
         .resolve_tool_call(tool, input.clone())
         .map_err(|error| error.to_string())?;
@@ -229,7 +225,7 @@ pub(crate) fn unapplied_mutation_proposals(
 /// unreviewed or failed proposal fails the whole call after the others
 /// ran, with a task comment naming each.
 pub(crate) fn apply_reviewed_mutation_proposals(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     attempt_id: &str,
     task_ids: &[String],
@@ -305,7 +301,7 @@ pub(crate) fn apply_reviewed_mutation_proposals(
 /// A refused or failed call is a `failed` receipt, not an error; only a
 /// receipt write failure is.
 fn apply_mutation_proposal(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     approved: &ReviewedMutationProposal,
     run_id: &str,
@@ -361,7 +357,7 @@ fn apply_mutation_proposal(
     Ok(receipt)
 }
 
-fn record_mutation_receipt(rt: &OrbitRuntime, receipt: &MutationReceipt) -> Result<(), OrbitError> {
+fn record_mutation_receipt(rt: &Run, receipt: &MutationReceipt) -> Result<(), OrbitError> {
     let content = serde_json::to_vec_pretty(receipt)
         .map_err(|error| OrbitError::Execution(format!("serialize receipt: {error}")))?;
     task::update_task_as_system(

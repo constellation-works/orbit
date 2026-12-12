@@ -303,7 +303,7 @@ fn a_forge_outage_holds_the_claim_and_the_same_head_reaches_pr_open() {
         input,
         &leaf,
         audit,
-        &orbit_core::test_support::EngineHost::new(&bound),
+        &orbit_core::test_support::EngineHost::new(bound.run()),
         Some(&resume),
     )
     .unwrap();

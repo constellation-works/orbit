@@ -132,16 +132,26 @@ fn reset_and_delete_recover_after_fetch_exhausts_source_deadline() {
             &original.observed.commit,
         ],
     );
-    let preview =
-        reset_auto_task(&runtime, &definition, &ResetRequest::default(), Utc::now()).unwrap();
+    let preview = reset_auto_task(
+        runtime.run(),
+        &definition,
+        &ResetRequest::default(),
+        Utc::now(),
+    )
+    .unwrap();
     assert_eq!(preview.baseline.commit, remote);
     assert_ne!(preview.baseline, original.observed);
     git(
         &fixture,
         &["update-ref", "-d", "refs/heads/fixture-delivery"],
     );
-    let preview = reset_auto_task(&runtime, &definition, &ResetRequest::default(), Utc::now())
-        .expect("a missing local fallback must not prevent remote-first success");
+    let preview = reset_auto_task(
+        runtime.run(),
+        &definition,
+        &ResetRequest::default(),
+        Utc::now(),
+    )
+    .expect("a missing local fallback must not prevent remote-first success");
     assert_eq!(preview.baseline.commit, remote);
     git(
         &fixture,
@@ -153,7 +163,12 @@ fn reset_and_delete_recover_after_fetch_exhausts_source_deadline() {
     );
 
     let preview = with_fetch_timeout(&fixture, 1, || {
-        reset_auto_task(&runtime, &definition, &ResetRequest::default(), Utc::now())
+        reset_auto_task(
+            runtime.run(),
+            &definition,
+            &ResetRequest::default(),
+            Utc::now(),
+        )
     })
     .expect("preview must recover from the spent fetch deadline");
     assert!(!preview.applied);
@@ -183,7 +198,7 @@ fn reset_and_delete_recover_after_fetch_exhausts_source_deadline() {
         force: false,
     };
     let reset = with_fetch_timeout(&fixture, 1, || {
-        reset_auto_task(&runtime, &definition, &request, Utc::now())
+        reset_auto_task(runtime.run(), &definition, &request, Utc::now())
     })
     .expect("reset must inspect and release pins after the spent fetch deadline");
     assert!(reset.applied);
@@ -209,11 +224,11 @@ fn reset_and_delete_recover_after_fetch_exhausts_source_deadline() {
 
     // Rebaseline with the real origin, then force deletion through the public
     // API. Delete previews and applies reset, so both fetches must time out.
-    evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
     git(&fixture, &["update-ref", &pin, "HEAD"]);
     let removed = with_fetch_timeout(&fixture, 2, || {
         orbit_core::app::auto_task::auto_task_delete(
-            &runtime,
+            runtime.run(),
             AutoTaskDeleteParams {
                 name: definition.name.clone(),
                 reason: Some("Delete after fetch deadline".into()),

@@ -9,11 +9,11 @@ use orbit_types::workflow::{
 };
 
 use super::{binding, trust};
-use crate::OrbitRuntime;
 use crate::app::auto_task::step_observation::StepContext;
 use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::scripts::ScriptGrantState;
 
@@ -57,7 +57,7 @@ pub(super) fn declared_contract(
 /// resolve, its adapter is not granted, the pinned source moved, or an earlier
 /// proof it relies on no longer stands. `None` for an ordinary step.
 pub(in crate::app::auto_task) fn contract_admission_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     now: DateTime<Utc>,
 ) -> Option<String> {
@@ -128,7 +128,7 @@ fn source_freshness_hold(runtime: &Base, step: &StepContext) -> Option<String> {
 /// skipped or otherwise unaccepted contract step is not evidence. A branch of
 /// this step's own parallel block is left to its existing join rule.
 pub(in crate::app::auto_task) fn prior_proof_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     now: DateTime<Utc>,
     depth: ProofDepth,
@@ -156,7 +156,7 @@ pub(in crate::app::auto_task) fn prior_proof_hold(
 }
 
 fn proof_stands(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     other: &CheckedAutoTaskStep,
     now: DateTime<Utc>,
@@ -258,7 +258,7 @@ fn frozen_contract(
 /// settles on, or why the result does not apply, in which case the step
 /// mints fresh evidence.
 pub(in crate::app::auto_task) fn reused_result(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     record: &AutoTaskStepRecord,
     candidate: &AutoTaskCompletionReceipt,

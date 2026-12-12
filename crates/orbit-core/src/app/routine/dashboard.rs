@@ -67,7 +67,7 @@ pub(super) fn write(
     machine_name: &str,
     write: DashboardWrite,
 ) -> Result<DashboardWritten, OrbitError> {
-    let shared_root = core.runtime().shared_root();
+    let shared_root = core.runtime().base().shared_root();
     Ok(match write {
         DashboardWrite::Toggle {
             routine,

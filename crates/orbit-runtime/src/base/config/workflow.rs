@@ -181,57 +181,51 @@ impl Base {
     pub fn operation_policy(&self) -> &orbit_config::OperationPolicy {
         self.settings().operation()
     }
-}
 
-impl RuntimeKernel {
-    /// Effective host resource throttle policy for this runtime.
-    pub fn resource_throttle_settings(&self) -> &orbit_config::ResourceThrottleSettings {
-        self.base().settings().resource_throttle()
+    /// `[consensus]` as admitted: the operator's overrides of the resident
+    /// consensus lists and their load warnings.
+    pub fn consensus_settings(&self) -> &orbit_config::ConsensusSettings {
+        self.settings().consensus()
     }
 
-    pub fn pr_config(&self) -> &orbit_engine::PrConfig {
-        self.base().pr_config()
+    /// `workflow.task_types` as admitted: the ordered task types type pools
+    /// route by and the implementer scorecard's by-type lens.
+    pub fn task_types(&self) -> &[orbit_config::TaskTypeDefinition] {
+        self.settings().task_types()
     }
 
-    pub fn workflow_base_branch(&self) -> &str {
-        self.base().workflow_base_branch()
+    /// How long a warn notice stands before a `notice_standing` routine
+    /// observes it, in seconds. `None` is `off` and observes nothing.
+    /// Unset configuration is 3600 seconds (60 minutes).
+    pub fn decision_channel_notice_after(&self) -> Option<u64> {
+        self.settings().decision_channel_notice_after()
     }
 
-    pub fn workflow_required_validation_commands(&self) -> &[String] {
-        self.base().workflow_required_validation_commands()
+    /// `[workflow.review_skip_tags]` as admitted.
+    pub fn review_skip_settings(&self) -> &orbit_config::ReviewSkipSettings {
+        self.settings().review_skip_tags()
     }
 
-    pub fn review_baseline_commands(&self) -> &[String] {
-        self.base().review_baseline_commands()
+    /// The operator-added `execution.env.pass` names this runtime has no
+    /// non-empty child-environment value for [ORB-14777], including clock
+    /// credentials supplied as runtime defaults. Names only, never values.
+    /// Agents this runtime starts, directly or through a detached worker,
+    /// do not receive them.
+    pub fn unset_env_pass_names(&self) -> Vec<String> {
+        self.execution_env_policy().unset_pass_names()
     }
 
-    /// The note a drain submission shows when this host declares no required
-    /// validation commands, so "no check" reads as a configured choice rather
-    /// than a silent gap. `None` when commands are configured.
-    pub fn required_validation_note(&self) -> Option<String> {
-        self.workflow_required_validation_commands()
-            .is_empty()
-            .then(|| {
-                "no `workflow.required_validation_commands` configured; delivered candidates \
-                 run no required validation here"
-                    .to_string()
-            })
+    /// `experiments.*` as admitted: whether experiments may start, how many
+    /// may run at once, and the config keys an arm may override.
+    pub fn experiment_settings(&self) -> &orbit_config::ExperimentSettings {
+        self.settings().experiments()
     }
 
-    pub fn validation_env_policy(&self) -> &orbit_exec::ValidationEnvPolicy {
-        self.base().validation_env_policy()
-    }
-
-    pub fn validation_environment(&self) -> orbit_exec::ValidationEnvironment {
-        self.base().validation_environment()
-    }
-
-    pub fn agent_environment(&self, extras: &[&str]) -> Vec<(String, String)> {
-        self.base().agent_environment(extras)
-    }
-
-    pub fn agent_session_environment(&self, extras: &[&str]) -> Vec<(String, String)> {
-        self.base().agent_session_environment(extras)
+    /// The warning for [`Self::unset_env_pass_names`], for drain/ship starts
+    /// and `orbit doctor`. `None` when every pass-listed variable is set.
+    pub fn unset_env_pass_warning(&self) -> Option<String> {
+        let unset = self.unset_env_pass_names();
+        (!unset.is_empty()).then(|| unset_env_pass_message(&unset))
     }
 
     /// [`Self::agent_session_environment`] for an agent of a crew with
@@ -253,6 +247,17 @@ impl RuntimeKernel {
             .extend_agent_environment(self.validation_env_policy().agent_environment(base))
     }
 
+    /// Effective host resource throttle policy for this runtime.
+    pub fn resource_throttle_settings(&self) -> &orbit_config::ResourceThrottleSettings {
+        self.settings().resource_throttle()
+    }
+
+    /// Whether this runtime accepts path lease operations at all; `false`
+    /// outside lease machinery tests [ORB-22808].
+    pub fn leases_enabled(&self) -> bool {
+        self.lease_policy().enabled()
+    }
+
     /// Why required validation may not find the user's toolchain on this
     /// host, for drain submission and `orbit doctor` [ORB-13987]. `None` when
     /// no required commands are configured or the environment resolved
@@ -264,17 +269,33 @@ impl RuntimeKernel {
         self.validation_environment().preflight_warning()
     }
 
-    /// The operator-added `execution.env.pass` names this runtime has no
-    /// non-empty child-environment value for [ORB-14777], including clock
-    /// credentials supplied as runtime defaults. Names only, never values.
-    /// Agents this runtime starts, directly or through a detached worker,
-    /// do not receive them.
-    pub fn unset_env_pass_names(&self) -> Vec<String> {
-        self.execution_env_policy().unset_pass_names()
+    /// The note a drain submission shows when this host declares no required
+    /// validation commands, so "no check" reads as a configured choice rather
+    /// than a silent gap. `None` when commands are configured.
+    pub fn required_validation_note(&self) -> Option<String> {
+        self.workflow_required_validation_commands()
+            .is_empty()
+            .then(|| {
+                "no `workflow.required_validation_commands` configured; delivered candidates \
+                 run no required validation here"
+                    .to_string()
+            })
     }
 
-    pub fn env_pass_names(&self) -> Vec<String> {
-        self.base().env_pass_names()
+    /// `completion.hold`: the admitted rules that keep a
+    /// completion-authorized run's task in `review`, in configured order.
+    pub fn completion_hold_rules(&self) -> &[orbit_types::workflow::CompletionHoldRule] {
+        self.settings().completion_hold()
+    }
+
+    /// Hours a final-recovery wait may stand before requesting a decision.
+    pub fn final_recovery_wait_hours(&self) -> u32 {
+        self.settings().final_recovery_wait_hours()
+    }
+
+    /// Legacy issue-directory mapping for workspace-local corpus audits.
+    pub fn legacy_pilot_corpus_mapping(&self) -> &std::collections::BTreeMap<String, String> {
+        self.settings().legacy_pilot_corpus_mapping()
     }
 
     /// The names a runtime default such as `clock.env` may supply: the
@@ -282,17 +303,79 @@ impl RuntimeKernel {
     pub fn child_env_default_names(&self) -> Vec<String> {
         self.execution_env_policy().default_names()
     }
+}
 
-    /// The warning for [`Self::unset_env_pass_names`], for drain/ship starts
-    /// and `orbit doctor`. `None` when every pass-listed variable is set.
-    pub fn unset_env_pass_warning(&self) -> Option<String> {
-        let unset = self.unset_env_pass_names();
-        (!unset.is_empty()).then(|| unset_env_pass_message(&unset))
+impl RuntimeKernel {
+    pub fn resource_throttle_settings(&self) -> &orbit_config::ResourceThrottleSettings {
+        self.base().resource_throttle_settings()
     }
 
-    /// Hours a final-recovery wait may stand before requesting a decision.
+    pub fn pr_config(&self) -> &orbit_engine::PrConfig {
+        self.base().pr_config()
+    }
+
+    pub fn workflow_base_branch(&self) -> &str {
+        self.base().workflow_base_branch()
+    }
+
+    pub fn workflow_required_validation_commands(&self) -> &[String] {
+        self.base().workflow_required_validation_commands()
+    }
+
+    pub fn review_baseline_commands(&self) -> &[String] {
+        self.base().review_baseline_commands()
+    }
+
+    pub fn required_validation_note(&self) -> Option<String> {
+        self.base().required_validation_note()
+    }
+
+    pub fn validation_env_policy(&self) -> &orbit_exec::ValidationEnvPolicy {
+        self.base().validation_env_policy()
+    }
+
+    pub fn validation_environment(&self) -> orbit_exec::ValidationEnvironment {
+        self.base().validation_environment()
+    }
+
+    pub fn agent_environment(&self, extras: &[&str]) -> Vec<(String, String)> {
+        self.base().agent_environment(extras)
+    }
+
+    pub fn agent_session_environment(&self, extras: &[&str]) -> Vec<(String, String)> {
+        self.base().agent_session_environment(extras)
+    }
+
+    pub fn crew_agent_session_environment(
+        &self,
+        crew_env: &[orbit_types::identity::CrewEnvVar],
+        extras: &[&str],
+    ) -> Vec<(String, String)> {
+        self.base().crew_agent_session_environment(crew_env, extras)
+    }
+
+    pub fn validation_env_preflight_warning(&self) -> Option<String> {
+        self.base().validation_env_preflight_warning()
+    }
+
+    pub fn unset_env_pass_names(&self) -> Vec<String> {
+        self.base().unset_env_pass_names()
+    }
+
+    pub fn env_pass_names(&self) -> Vec<String> {
+        self.base().env_pass_names()
+    }
+
+    pub fn child_env_default_names(&self) -> Vec<String> {
+        self.base().child_env_default_names()
+    }
+
+    pub fn unset_env_pass_warning(&self) -> Option<String> {
+        self.base().unset_env_pass_warning()
+    }
+
     pub fn final_recovery_wait_hours(&self) -> u32 {
-        self.base().settings().final_recovery_wait_hours()
+        self.base().final_recovery_wait_hours()
     }
 
     pub fn workflow_distributed_completion(&self) -> &str {
@@ -313,14 +396,8 @@ impl RuntimeKernel {
         self.base().unlocked_context_paths()
     }
 
-    pub(crate) fn lease_policy(&self) -> &crate::base::config::lease_policy::LeasePolicy {
-        self.base().lease_policy()
-    }
-
-    /// Whether this runtime accepts path lease operations at all; `false`
-    /// outside lease machinery tests [ORB-22808].
     pub fn leases_enabled(&self) -> bool {
-        self.lease_policy().enabled()
+        self.base().leases_enabled()
     }
 
     pub fn footprint_lock_modes(&self) -> &orbit_common::fs::lock_mode::FootprintLockModes {
@@ -331,10 +408,8 @@ impl RuntimeKernel {
         self.base().workflow_light_delivery_paths()
     }
 
-    /// `completion.hold`: the admitted rules that keep a
-    /// completion-authorized run's task in `review`, in configured order.
     pub fn completion_hold_rules(&self) -> &[orbit_types::workflow::CompletionHoldRule] {
-        self.base().settings().completion_hold()
+        self.base().completion_hold_rules()
     }
 
     pub fn diff_test_paths(&self) -> &orbit_common::fs::path_filter::PathFilter {
@@ -353,9 +428,8 @@ impl RuntimeKernel {
         self.base().tag_instruction_settings()
     }
 
-    /// Legacy issue-directory mapping for workspace-local corpus audits.
     pub fn legacy_pilot_corpus_mapping(&self) -> &std::collections::BTreeMap<String, String> {
-        self.base().settings().legacy_pilot_corpus_mapping()
+        self.base().legacy_pilot_corpus_mapping()
     }
 
     pub fn pilot_note_settings(&self) -> &orbit_config::PilotNoteSettings {
@@ -366,15 +440,12 @@ impl RuntimeKernel {
         self.base().tag_label_requirements()
     }
 
-    /// `[workflow.review_skip_tags]` as admitted.
     pub fn review_skip_settings(&self) -> &orbit_config::ReviewSkipSettings {
-        self.base().settings().review_skip_tags()
+        self.base().review_skip_settings()
     }
 
-    /// `[consensus]` as admitted: the operator's overrides of the resident
-    /// consensus lists and their load warnings.
     pub fn consensus_settings(&self) -> &orbit_config::ConsensusSettings {
-        self.base().settings().consensus()
+        self.base().consensus_settings()
     }
 
     pub fn review_skip_profiles(
@@ -383,10 +454,8 @@ impl RuntimeKernel {
         self.base().review_skip_profiles()
     }
 
-    /// `workflow.task_types` as admitted: the ordered task types type pools
-    /// route by and the implementer scorecard's by-type lens.
     pub fn task_types(&self) -> &[orbit_config::TaskTypeDefinition] {
-        self.base().settings().task_types()
+        self.base().task_types()
     }
 
     pub fn regression_layers(&self) -> &[orbit_config::RegressionLayerDefinition] {
@@ -401,17 +470,12 @@ impl RuntimeKernel {
         self.base().decision_channel_enabled()
     }
 
-    /// How long a warn notice stands before a `notice_standing` routine
-    /// observes it, in seconds. `None` is `off` and observes nothing.
-    /// Unset configuration is 3600 seconds (60 minutes).
     pub fn decision_channel_notice_after(&self) -> Option<u64> {
-        self.base().settings().decision_channel_notice_after()
+        self.base().decision_channel_notice_after()
     }
 
-    /// `experiments.*` as admitted: whether experiments may start, how many
-    /// may run at once, and the config keys an arm may override.
     pub fn experiment_settings(&self) -> &orbit_config::ExperimentSettings {
-        self.base().settings().experiments()
+        self.base().experiment_settings()
     }
 }
 

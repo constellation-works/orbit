@@ -2,16 +2,16 @@
 
 use orbit_common::OrbitError;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Runs whose last validated tree one process keeps [ORB-16784].
 const MAX_VALIDATED_TREE_RUNS: usize = 256;
 
 pub(super) fn attach_claim_validation_log(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     path: &str,
     content: Vec<u8>,
 ) -> Result<(), OrbitError> {
@@ -38,7 +38,7 @@ pub(super) fn attach_claim_validation_log(
 }
 
 pub(super) fn attach_task_validation_log(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     run_id: &str,
     path: &str,
@@ -69,13 +69,13 @@ pub(super) fn attach_task_validation_log(
 }
 
 pub(super) fn record_flaky_validation(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     record: &orbit_types::workflow::FlakyValidation,
     bound_run_id: Option<&str>,
 ) -> Result<(), OrbitError> {
     if let Some(run_id) = bound_run_id {
-        crate::app::run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+        crate::app::run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
     }
     crate::app::review::flaky::record_frictions(runtime.host(), task_id, record)?;
     super::task_automation::apply_task_automation_update(

@@ -87,7 +87,7 @@ fn reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller() 
     });
 
     let result = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
-        &runtime,
+        runtime.run(),
         &run.run_id,
         CancellationRequest {
             actor: "dashboard",
@@ -100,7 +100,7 @@ fn reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller() 
         |target| {
             let outcome = signal_run_owner_process(target)?;
             supervisor.join().expect("supervisor thread");
-            let observed = crate::app::run::show_job_run(&runtime, &target.run_id)?;
+            let observed = crate::app::run::show_job_run(runtime.run(), &target.run_id)?;
             assert_eq!(
                 observed.state,
                 JobRunState::Running,
@@ -118,7 +118,7 @@ fn reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller() 
         Some("terminated_process_group")
     );
     assert_eq!(
-        crate::app::run::show_job_run(&runtime, &run.run_id)
+        crate::app::run::show_job_run(runtime.run(), &run.run_id)
             .expect("show run")
             .state,
         JobRunState::Cancelled
@@ -204,7 +204,8 @@ fn reconciliation_interrupts_a_dead_owner_once_its_cancellation_cannot_finish() 
             .expect("record failure");
         }
 
-        let reconciled = crate::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
+        let reconciled =
+            crate::app::run::show_job_run(runtime.run(), &run.run_id).expect("show run");
         assert_eq!(reconciled.state, JobRunState::Interrupted, "{case}");
         assert_eq!(
             reconciled
@@ -347,7 +348,7 @@ fn assert_host_manager_stop_keeps_its_candidate(record_stop: impl FnOnce(&OrbitR
     owner.wait().expect("reap owner");
     record_stop(&runtime, &running);
 
-    let shown = crate::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
+    let shown = crate::app::run::show_job_run(runtime.run(), &run.run_id).expect("show run");
     assert_eq!(shown.state, JobRunState::Held);
     assert_eq!(
         shown
@@ -397,14 +398,14 @@ fn assert_host_manager_stop_keeps_its_candidate(record_stop: impl FnOnce(&OrbitR
     assert!(!worktree.exists());
     assert_eq!(git(&repo, &["rev-parse", &rescue_ref]), commit);
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         crate::app::task::TaskAddParams {
             title: "Stopped worker task".into(),
             ..Default::default()
         },
     )
     .expect("add task");
-    let retained = task::retained_candidate(&runtime, &task, Some(&run.run_id), Some(&shown));
+    let retained = task::retained_candidate(runtime.run(), &task, Some(&run.run_id), Some(&shown));
     assert!(
         retained.summary().contains(&rescue_ref),
         "{}",
@@ -519,7 +520,8 @@ fn reconciliation_holds_a_worker_the_host_manager_stopped() {
         )
         .expect("record worker exit");
 
-        let reconciled = crate::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
+        let reconciled =
+            crate::app::run::show_job_run(runtime.run(), &run.run_id).expect("show run");
         let code = reconciled
             .steps
             .last()
@@ -530,7 +532,7 @@ fn reconciliation_holds_a_worker_the_host_manager_stopped() {
             .and_then(|step| step.error_message.as_deref())
             .unwrap_or("");
         let context = crate::app::run::run_failure_context(
-            &runtime,
+            runtime.run(),
             &reconciled,
             None,
             RunFailureContextProfile::AllFailedLeaves(RunFailureRead::Observe),

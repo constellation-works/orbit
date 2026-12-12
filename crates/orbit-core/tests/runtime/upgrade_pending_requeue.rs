@@ -45,7 +45,7 @@ model = "sol-model"
 
 fn hold_upgrade_refusal(fx: &Fixture, run: &str, message: &str) {
     let now = Utc::now();
-    let host = orbit_core::test_support::EngineHost::new(&fx.runtime);
+    let host = orbit_core::test_support::EngineHost::new(fx.runtime.run());
     host.complete_job_run_step(
         run,
         &JobRunStepParams {
@@ -67,7 +67,7 @@ fn hold_upgrade_refusal(fx: &Fixture, run: &str, message: &str) {
     host.finalize_job_run(run, JobRunState::Held, now, Some(1))
         .unwrap();
     assert_eq!(
-        orbit_core::app::run::show_job_run(&fx.runtime, run)
+        orbit_core::app::run::show_job_run(fx.runtime.run(), run)
             .unwrap()
             .state,
         JobRunState::Held
@@ -211,7 +211,7 @@ fn the_third_upgrade_refusal_blocks_the_task_before_a_fourth_start() {
     assert!(!fx.admitted(&task, &["sol"]), "no fourth start");
 
     // A stale finalization of the exhausting run mints nothing.
-    let _ = orbit_core::test_support::EngineHost::new(&fx.runtime).finalize_job_run(
+    let _ = orbit_core::test_support::EngineHost::new(fx.runtime.run()).finalize_job_run(
         &runs[2],
         JobRunState::Held,
         Utc::now(),
@@ -223,7 +223,7 @@ fn the_third_upgrade_refusal_blocks_the_task_before_a_fourth_start() {
 
     let attention =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            &fx.runtime,
+            fx.runtime.run(),
             "orbit.attention",
             json!({"kind": "blocked"}),
             None,
@@ -289,7 +289,7 @@ fn an_operator_reset_starts_a_new_episode_only_after_the_upgrade_settles() {
 
     let switch = pending_switch(&fx);
     let refused = task::requeue_task_as_operator(
-        &fx.runtime,
+        fx.runtime.run(),
         &task,
         "upgrade finished",
         task::OperatorRequeueDisposition::Resume,
@@ -302,7 +302,7 @@ fn an_operator_reset_starts_a_new_episode_only_after_the_upgrade_settles() {
 
     settle(&fx, switch);
     task::requeue_task_as_operator(
-        &fx.runtime,
+        fx.runtime.run(),
         &task,
         "upgrade finished",
         task::OperatorRequeueDisposition::Resume,
@@ -433,7 +433,7 @@ fn unobservable_or_refusing_compatibility_keeps_a_refused_task_deferred() {
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
     let reset = |fx: &Fixture| {
         task::requeue_task_as_operator(
-            &fx.runtime,
+            fx.runtime.run(),
             &task,
             "upgrade finished",
             task::OperatorRequeueDisposition::Resume,
@@ -679,12 +679,12 @@ fn owner_local_upgrade_pending_run_ends_held_and_passes_parent_guards() {
         .unwrap();
         let task_id = fx.task("sol");
         let outcome = orbit_core::app::run::run_job_v2_from_yaml(
-            &fx.runtime,
+            fx.runtime.run(),
             &job,
             json!({"task_ids": [task_id], "crew": "sol"}),
         )
         .unwrap();
-        let stored = orbit_core::app::run::show_job_run(&fx.runtime, &outcome.run_id).unwrap();
+        let stored = orbit_core::app::run::show_job_run(fx.runtime.run(), &outcome.run_id).unwrap();
         (task_id, stored)
     };
 
@@ -770,7 +770,7 @@ fn owner_local_upgrade_pending_run_ends_held_and_passes_parent_guards() {
         );
 
         let waited = orbit_core::app::run::wait_pipeline_runs(
-            &fx.runtime,
+            fx.runtime.run(),
             std::slice::from_ref(&stored.run_id),
             1,
             1,
@@ -786,14 +786,14 @@ fn owner_local_upgrade_pending_run_ends_held_and_passes_parent_guards() {
 
         let child_wait = serde_json::to_value(&waited.results[0]).unwrap();
         let gate = orbit_core::app::run::run_job_v2_from_yaml(
-            &fx.runtime,
+            fx.runtime.run(),
             &gate_parent,
             json!({"result": child_wait}),
         )
         .unwrap();
         assert!(gate.success, "{label}: {:?}", gate.message);
         assert_eq!(
-            orbit_core::app::run::show_job_run(&fx.runtime, &gate.run_id)
+            orbit_core::app::run::show_job_run(fx.runtime.run(), &gate.run_id)
                 .unwrap()
                 .state,
             JobRunState::Success,
@@ -801,14 +801,14 @@ fn owner_local_upgrade_pending_run_ends_held_and_passes_parent_guards() {
         );
 
         let auto = orbit_core::app::run::run_job_v2_from_yaml(
-            &fx.runtime,
+            fx.runtime.run(),
             &auto_parent,
             json!({"results": [{"status": "success", "run_id": gate.run_id}]}),
         )
         .unwrap();
         assert!(auto.success, "{label}: {:?}", auto.message);
         assert_eq!(
-            orbit_core::app::run::show_job_run(&fx.runtime, &auto.run_id)
+            orbit_core::app::run::show_job_run(fx.runtime.run(), &auto.run_id)
                 .unwrap()
                 .state,
             JobRunState::Success,
@@ -843,7 +843,7 @@ fn owner_local_upgrade_pending_run_ends_held_and_passes_parent_guards() {
     );
     assert_eq!(fx.status(&control_task), TaskStatus::Blocked);
     let waited_control = orbit_core::app::run::wait_pipeline_runs(
-        &fx.runtime,
+        fx.runtime.run(),
         std::slice::from_ref(&control_run.run_id),
         1,
         1,
@@ -855,7 +855,7 @@ fn owner_local_upgrade_pending_run_ends_held_and_passes_parent_guards() {
         orbit_core::app::run::PipelineWaitStatus::Failed
     );
     let failed_gate = orbit_core::app::run::run_job_v2_from_yaml(
-        &fx.runtime,
+        fx.runtime.run(),
         &gate_parent,
         json!({"result": serde_json::to_value(&waited_control.results[0]).unwrap()}),
     )
@@ -867,7 +867,7 @@ fn owner_local_upgrade_pending_run_ends_held_and_passes_parent_guards() {
         "{failed_gate}"
     );
     let failed_gates = orbit_core::app::run::list_job_runs(
-        &fx.runtime,
+        fx.runtime.run(),
         orbit_core::app::run::JobRunListParams {
             job_id: Some("task_gate_pipeline".to_string()),
             state: Some(JobRunState::Failed),

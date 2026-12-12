@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use super::*;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const PIPELINE_WAIT_DEFAULT_TIMEOUT_SECONDS: u64 = 3600;
@@ -257,7 +258,7 @@ impl<'de> Deserialize<'de> for PipelineWaitStatus {
 }
 
 pub fn wait_pipeline_runs(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_ids: &[String],
     timeout_seconds: u64,
     poll_interval_seconds: u64,
@@ -277,7 +278,7 @@ pub fn wait_pipeline_runs(
 /// [`wait_pipeline_runs`], keeping each run's typed failure code. `clock`
 /// replaces the system clock; `None` uses it.
 pub(crate) fn wait_pipeline_runs_readout(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_ids: &[String],
     timeout_seconds: u64,
     poll_interval_seconds: u64,
@@ -288,7 +289,8 @@ pub(crate) fn wait_pipeline_runs_readout(
     let clock = match clock {
         Some(clock) => clock,
         None => {
-            system_clock = system_pipeline_wait_clock(rt.execution_env_policy().process_env());
+            system_clock =
+                system_pipeline_wait_clock(rt.base().execution_env_policy().process_env());
             &system_clock
         }
     };

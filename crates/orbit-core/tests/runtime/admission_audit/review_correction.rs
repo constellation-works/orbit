@@ -279,7 +279,7 @@ fn a_report_naming_another_attempt_is_refused_at_attach_and_the_correction_settl
     let attempt_id = admission["attempt_id"].as_str().expect("attempt");
     let attach = |attempt: &str| {
         task::force_update_task_with_identity(
-            &gated.fixture.runtime,
+            gated.fixture.runtime.run(),
             &gated.task_id,
             TaskUpdateParams {
                 upsert_artifacts: vec![TaskArtifact {

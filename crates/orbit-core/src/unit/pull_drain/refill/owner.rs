@@ -7,7 +7,7 @@ use orbit_store::contract::{AdmissionShipContract, PullDestination};
 use serde_json::Value;
 
 use super::crews::crew_window;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// What the owner's probe said about admitting this executor now.
@@ -22,7 +22,7 @@ pub(super) struct ProbeVerdict {
 /// owner report the first refusal admission would raise, so a mismatch stops
 /// new requests before any is persisted.
 pub(super) fn probe(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     transport: &std::sync::Arc<dyn orbit_tools::DrainOwnerTransport>,
     destination: &PullDestination,
@@ -94,7 +94,7 @@ pub(super) fn probe(
 /// owner or this host changes, or until a capacity backoff on the crew lifts
 /// by itself [ORB-15791].
 fn reviewer_refusal(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     ship: &AdmissionShipContract,
 ) -> Result<Option<String>, OrbitError> {

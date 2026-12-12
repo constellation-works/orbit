@@ -8,7 +8,7 @@ use orbit_engine::Dispatch;
 use super::*;
 
 fn action(pair: &Pair, name: &str, input: Value) -> Value {
-    orbit_core::test_support::EngineHost::new(&pair.wire.owner)
+    orbit_core::test_support::EngineHost::new(pair.wire.owner.run())
         .run_deterministic(name, &json!({}), &input, ToolContext::default())
         .unwrap()
 }
@@ -28,7 +28,7 @@ fn pilot_can_record_a_claimed_prerequisite_without_mutating_it() {
     let pair = Pair::new(2);
     let dependent = &pair.tasks[1];
     task::update_task_as_human(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         dependent,
         task::TaskUpdateParams {
             status: Some(orbit_types::task::TaskStatus::Proposed),
@@ -191,7 +191,7 @@ fn owner_pull_holds_host_operational_until_a_decision_or_newer_assessment() {
             }),
         );
         task::update_task_as_human(
-            &pair.wire.owner,
+            pair.wire.owner.run(),
             held_task,
             task::TaskUpdateParams {
                 tags: Some(vec!["no-pilot".into()]),
@@ -244,7 +244,7 @@ fn owner_pull_holds_host_operational_until_a_decision_or_newer_assessment() {
                 json!({}),
             );
         } else {
-            task::update_task_as_human(&pair.wire.owner, held_task, task::TaskUpdateParams {
+            task::update_task_as_human(pair.wire.owner.run(), held_task, task::TaskUpdateParams {
                 comment: Some("task-pilot-admission: approve-anyway\nThe operator reviewed the handoff and accepts admission.".into()),
                 ..Default::default()
             }, "human:fixture".into()).unwrap();
@@ -276,7 +276,7 @@ fn owner_pull_holds_edited_requirements_until_an_explicit_new_assessment() {
     let task = &pair.tasks[0];
     apply_assessment(&pair, "The original repair is observable.", json!({}));
     task::update_task_as_human(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         task,
         task::TaskUpdateParams {
             acceptance_criteria: Some(vec!["The revised repair is observable.".into()]),
@@ -305,7 +305,7 @@ fn owner_pull_admits_edited_requirements_an_operator_skipped_the_pilot_for() {
     let task = &pair.tasks[0];
     apply_assessment(&pair, "The original repair is observable.", json!({}));
     task::update_task_as_human(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         task,
         task::TaskUpdateParams {
             acceptance_criteria: Some(vec!["The revised repair is observable.".into()]),
@@ -323,7 +323,7 @@ fn owner_pull_admits_edited_requirements_an_operator_skipped_the_pilot_for() {
     let mut tags = task::get_task(pair.wire.owner.stored(), task).unwrap().tags;
     tags.push("no-pilot".into());
     task::update_task_as_human(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         task,
         task::TaskUpdateParams {
             tags: Some(tags),
@@ -368,7 +368,7 @@ fn assessment_input_for_task(
             .expect("assessment task belongs to the pair")
     );
     task::update_task_as_human(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         task_id,
         task::TaskUpdateParams {
             acceptance_criteria: Some(vec![criterion.into()]),
@@ -479,7 +479,7 @@ fn owner_pull_holds_operator_validation_until_the_operator_resolves_it() {
             )];
         }
         task::update_task_as_human(
-            &pair.wire.owner,
+            pair.wire.owner.run(),
             held_task,
             resolution,
             "human:fixture".into(),
@@ -601,7 +601,7 @@ fn a_machine_finding_keeps_the_task_off_every_other_machine() {
 
     // Re-scoping the criterion releases the hold.
     task::update_task_as_human(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         &pair.tasks[0],
         task::TaskUpdateParams {
             acceptance_criteria: Some(vec![
@@ -642,7 +642,7 @@ fn owner_pull_requires_fresh_criteria_and_ignores_advisory_transport_findings() 
         apply_validation_assessment(&pair, criterion);
         if criterion.starts_with("Run") {
             task::update_task_as_human(
-                &pair.wire.owner,
+                pair.wire.owner.run(),
                 &pair.tasks[0],
                 task::TaskUpdateParams {
                     acceptance_criteria: Some(vec![

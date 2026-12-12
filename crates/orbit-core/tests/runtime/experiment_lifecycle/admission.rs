@@ -62,10 +62,10 @@ enabled = true
         )
         .unwrap()
         .id;
-        experiment::change_experiment(&runtime, &experiment, ExperimentChange::Start, actor())
+        experiment::change_experiment(runtime.run(), &experiment, ExperimentChange::Start, actor())
             .unwrap();
         let task = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "Fresh admission after experiment or operator changes".into(),
                 complexity: TaskComplexity::Medium,
@@ -91,14 +91,14 @@ enabled = true
             input["crew"] = json!(crew);
         }
         let submitted = orbit_core::app::run::submit_job_run(
-            &self.runtime,
+            self.runtime.run(),
             self.job.to_str().unwrap(),
             input,
             Some("fixture"),
         )
         .unwrap();
         orbit_core::app::run::wait_pipeline_runs(
-            &self.runtime,
+            self.runtime.run(),
             std::slice::from_ref(&submitted.run_id),
             10,
             1,
@@ -111,7 +111,7 @@ enabled = true
 
     fn pin(&self) {
         task::update_task_as_human(
-            &self.runtime,
+            self.runtime.run(),
             &self.task,
             TaskUpdateParams {
                 crew: Some(Some("normal".into())),
@@ -146,7 +146,7 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
         let frozen = first.input.as_ref().unwrap();
         assert_eq!(frozen["crew_selection"]["crew"], "treated");
         let rows = experiment::task_experiments(f.runtime.stored(), &f.task).unwrap();
-        experiment::change_experiment(&f.runtime, &f.experiment, end, actor()).unwrap();
+        experiment::change_experiment(f.runtime.run(), &f.experiment, end, actor()).unwrap();
         let events = serde_json::to_value(
             experiment::experiment_view(f.runtime.stored(), &f.experiment).unwrap(),
         )
@@ -191,14 +191,14 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
             })
             .unwrap();
         let resumed = orbit_core::app::run::submit_resume_run(
-            &f.runtime,
+            f.runtime.run(),
             &first.run_id,
             Some("fixture"),
             None,
         )
         .unwrap();
         orbit_core::app::run::wait_pipeline_runs(
-            &f.runtime,
+            f.runtime.run(),
             std::slice::from_ref(&resumed.run_id),
             10,
             1,

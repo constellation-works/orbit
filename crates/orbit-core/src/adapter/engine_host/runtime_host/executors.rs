@@ -3,12 +3,12 @@
 use orbit_common::OrbitError;
 use orbit_engine::{PluginBrokerHandle, PluginBrokerRun};
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 #[cfg(target_os = "linux")]
 use crate::runtime::recovery_authority::RecoveryAuthority;
 
 pub(super) fn start_plugin_broker(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &PluginBrokerRun,
 ) -> Result<Option<Box<dyn PluginBrokerHandle>>, OrbitError> {
     #[cfg(unix)]
@@ -18,7 +18,7 @@ pub(super) fn start_plugin_broker(
             run.clone(),
         ));
         let broker = crate::runtime::plugin::broker::PluginBroker::start(
-            &runtime.global_root(),
+            &runtime.base().global_root(),
             &run.run_id,
             dispatch,
         )?;
@@ -31,13 +31,10 @@ pub(super) fn start_plugin_broker(
     }
 }
 
-pub(super) fn register_worker_pid_namespace(
-    runtime: &OrbitRuntime,
-    pid: u32,
-) -> Result<(), OrbitError> {
+pub(super) fn register_worker_pid_namespace(runtime: &Run, pid: u32) -> Result<(), OrbitError> {
     #[cfg(target_os = "linux")]
-    if let Some(owner) = runtime.run().claim_owner() {
-        RecoveryAuthority::open(&runtime.global_root())?
+    if let Some(owner) = runtime.claim_owner() {
+        RecoveryAuthority::open(&runtime.base().global_root())?
             .bind_worker_namespace(pid, owner.binding())?;
     }
     #[cfg(not(target_os = "linux"))]

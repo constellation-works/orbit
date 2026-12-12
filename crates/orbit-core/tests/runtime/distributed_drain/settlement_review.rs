@@ -106,7 +106,7 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
             let before = reset(&pair, ledger);
             if refusal == "replay" {
                 orbit_core::unit::distributed::serve_claim_settle(
-                    &pair.wire.owner,
+                    pair.wire.owner.run(),
                     &session(FOLLOWER),
                     &claim.claim_id,
                     Some(&leaf),
@@ -116,7 +116,7 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
                 .unwrap();
             } else if refusal == "revoked" {
                 orbit_core::app::review::recover_claim_as_operator(
-                    &pair.wire.owner,
+                    pair.wire.owner.run(),
                     &claim.claim_id,
                     "running",
                     orbit_types::task::TaskStatus::Backlog,
@@ -136,7 +136,7 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
             let claims_before = pair.owner_claims();
             let task_before = pair.owner_task(&claim.task_id);
             let error = orbit_core::unit::distributed::serve_claim_settle(
-                &pair.wire.owner,
+                pair.wire.owner.run(),
                 &session(if refusal == "machine" {
                     "hm_other"
                 } else {
@@ -198,7 +198,7 @@ fn settlement_review_scope_and_replay_preserve_operator_reset() {
             }
             carry.ledgers.push(unrelated.clone());
             orbit_core::unit::distributed::serve_claim_settle(
-                &pair.wire.owner,
+                pair.wire.owner.run(),
                 &session(FOLLOWER),
                 &claim.claim_id,
                 Some(&leaf),

@@ -27,7 +27,7 @@ fn precondition(tags: &[&str], legacy_tags: &[&str]) -> SkipIfUnchanged {
 /// One completed sweep chore carrying `tags`, with an optional cursor artifact.
 fn completed_sweep(runtime: &OrbitRuntime, tags: &[&str], cursor: Option<&str>) -> String {
     let task = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Review recently merged changes".to_string(),
             tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
@@ -38,7 +38,7 @@ fn completed_sweep(runtime: &OrbitRuntime, tags: &[&str], cursor: Option<&str>) 
     .expect("add sweep");
     if let Some(content) = cursor {
         task::update_task(
-            runtime,
+            runtime.run(),
             &task.id,
             TaskUpdateParams {
                 upsert_artifacts: vec![TaskArtifact::from_text(
@@ -51,7 +51,7 @@ fn completed_sweep(runtime: &OrbitRuntime, tags: &[&str], cursor: Option<&str>) 
         .expect("attach cursor artifact");
     }
     task::force_update_task_with_identity(
-        runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),

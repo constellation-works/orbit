@@ -6,8 +6,8 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::unit::sweep_filing::bounded_error;
 use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
 use crate::unit::sweep_filing::ci_failure::evidence::{
@@ -35,7 +35,7 @@ pub(super) struct ClusterAssessments {
 }
 
 pub(super) fn assess_clusters<L>(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     lookup: &L,
     clusters: &[FailureCluster],
     audit: &Value,
@@ -60,7 +60,10 @@ where
     if tag_queries >= 16 {
         lookup.list_task_metadata()?;
     }
-    let now = runtime.ci_failure_time().unwrap_or_else(chrono::Utc::now);
+    let now = runtime
+        .base()
+        .ci_failure_time()
+        .unwrap_or_else(chrono::Utc::now);
     let mut operator_covers = OperatorCovers::new(runtime)?;
     let operator_assessments = clusters
         .iter()

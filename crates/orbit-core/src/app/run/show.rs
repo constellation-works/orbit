@@ -16,9 +16,10 @@ use crate::app::run::{
 };
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::audit::run::{RunProviderProcess, RunRecoveryAttempts, RunScriptExecution};
 use crate::runtime::audit::tag_instructions::RunTagInstructions;
-use crate::{CatalogReferenceLayer, JobRun, OrbitError, OrbitRuntime};
+use crate::{CatalogReferenceLayer, JobRun, OrbitError};
 
 pub enum ShownRun {
     Step(Box<(JobRun, RunDisplayStep, Option<Value>)>),
@@ -90,7 +91,7 @@ impl<'a> Command<'a, ShownRun> {
 }
 
 fn inspect_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: Option<&str>,
     step_id: Option<&str>,
     read: RunRead,
@@ -129,17 +130,17 @@ fn inspect_run(
     // of the Worker daemon, so this is the only place it is observable. The
     // same scan carries the step history a pipeline run keeps nowhere else
     // [ORB-12113].
-    let audit = runtime.collect_run_audit_view(&run.run_id)?;
+    let audit = runtime.stored().collect_run_audit_view(&run.run_id)?;
     let provider_processes = audit.provider_processes;
     let script_executions = audit.script_executions;
-    let recovery = runtime.collect_run_recovery_attempts(&run.run_id)
+    let recovery = runtime.stored().collect_run_recovery_attempts(&run.run_id)
             .unwrap_or_else(|error| {
                 tracing::warn!(target: "orbit.cli.run", run_id = %run.run_id, %error, "recovery attempts unreadable");
                 crate::runtime::audit::run::RunRecoveryAttempts::unavailable()
             });
 
     let tag_instructions = runtime
-            .collect_run_tag_instructions(&run.run_id)
+            .stored().collect_run_tag_instructions(&run.run_id)
             .unwrap_or_else(|error| {
                 tracing::warn!(target: "orbit.cli.run", run_id = %run.run_id, %error, "tag instructions unreadable");
                 crate::runtime::audit::tag_instructions::RunTagInstructions::unavailable()
@@ -318,7 +319,7 @@ fn collect_agent_activity_ids(
 /// did. Resuming the wrapper re-checks that same failed child result and fails
 /// the same way, so the operator needs the run that did the work.
 fn resume_leaf(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &JobRun,
     causes: &[RunFailureCause],
     read: RunRead,
@@ -338,7 +339,7 @@ fn resume_leaf(
 /// The run to resume for a failed leaf: the same choice the CLI resume hint makes
 /// for a run of its own, so the drain's advice and the leaf's agree.
 fn leaf_resume_target(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     leaf_run_id: &str,
     read: RunRead,
     warn: &mut impl FnMut(String),
@@ -369,7 +370,7 @@ fn is_resumable_state(state: JobRunState) -> bool {
 /// `orbit run show`'s failed terminal leaves, through the shared failure
 /// query. A wrapper's own error stays in its normal run header/steps.
 fn collect_failed_leaf_causes(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &JobRun,
     state: Option<&PipelineState>,
     read: RunRead,

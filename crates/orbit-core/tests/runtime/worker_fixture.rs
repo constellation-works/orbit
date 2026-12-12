@@ -420,7 +420,7 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
             }
         });
         let run = orbit_core::app::run::submit_pipeline_run(
-            &runtime,
+            runtime.run(),
             "delayed_reap",
             serde_json::json!({}),
             None,
@@ -476,7 +476,7 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
         owned.release_and_wait(std::slice::from_ref(&run));
         assert!(orbit_core::test_support::pipeline_worker_observer_completed(&repo, &run, pid));
         assert_eq!(
-            orbit_core::app::run::show_job_run(&runtime, &run)
+            orbit_core::app::run::show_job_run(runtime.run(), &run)
                 .unwrap()
                 .state,
             JobRunState::Success
@@ -537,7 +537,7 @@ fn a_held_pre_handshake_worker_keeps_its_workspace_through_an_assertion_unwind()
         let mut owned = install_owned_workers_with_identity_gate(&marker, repo.clone(), &gate_addr);
         owned.retain_workspace(root.clone());
         let run = orbit_core::app::run::submit_pipeline_run(
-            &runtime,
+            runtime.run(),
             "held_identity",
             serde_json::json!({}),
             None,
@@ -640,7 +640,7 @@ fn an_unwritable_release_marker_still_settles_and_keeps_the_workspace() {
     let mut owned = install_owned_workers_with_identity_gate(&marker, repo.clone(), &gate_addr);
     owned.retain_workspace(root.clone());
     let run = orbit_core::app::run::submit_pipeline_run(
-        &runtime,
+        runtime.run(),
         "held_marker",
         serde_json::json!({}),
         None,
@@ -774,7 +774,7 @@ fn a_fixture_owned_root_survives_an_unwind_with_a_held_worker() {
             install_owned_workers_with_identity_gate(&marker, fixture.repo.clone(), &gate_addr);
         owned.retain_workspace(fixture.root.clone());
         let run = orbit_core::app::run::submit_pipeline_run(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "held_fixture_root",
             serde_json::json!({}),
             None,
@@ -837,7 +837,7 @@ fn ordinary_teardown_releases_a_fixture_owned_root() {
     let mut owned = install_owned_workers(&marker, fixture.repo.clone());
     owned.retain_workspace(fixture.root.clone());
     let run = orbit_core::app::run::submit_pipeline_run(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "ordinary_fixture_root",
         serde_json::json!({}),
         None,

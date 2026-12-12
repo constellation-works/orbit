@@ -48,10 +48,10 @@ use std::time::Instant;
 use super::baseline_repair::{RepairIndex, RepairLink};
 use super::final_recovery::wait::RecoveryWaitMaintenance;
 use super::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskDispatchPort, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The job a clock tick dispatches to check holds whose base moved to a tip
@@ -143,10 +143,10 @@ pub(crate) fn standing_baseline_hold(
 /// check it, unless one is already live. No new hold is read after
 /// `deadline`; the next tick resumes.
 pub fn run_baseline_hold_tick(
-    rt: &OrbitRuntime,
+    rt: &Run,
     deadline: Instant,
 ) -> Result<BaselineHoldRefresh, OrbitError> {
-    let repo = &rt.paths().repo_root;
+    let repo = &rt.base().paths().repo_root;
     let mut refresh = check_baseline_holds(
         rt,
         Some(deadline),
@@ -182,10 +182,10 @@ pub fn run_baseline_hold_tick(
 /// clock tick. Holds sharing a base and command share that run. No new
 /// hold is started after `deadline`.
 pub fn refresh_baseline_holds(
-    rt: &OrbitRuntime,
+    rt: &Run,
     deadline: Option<Instant>,
 ) -> Result<BaselineHoldRefresh, OrbitError> {
-    let repo = &rt.paths().repo_root;
+    let repo = &rt.base().paths().repo_root;
     let refresh = check_baseline_holds(
         rt,
         deadline,
@@ -206,18 +206,18 @@ pub fn refresh_baseline_holds(
 /// `status` does not lift is linked to its red base failure's repair
 /// task, filed when none is open ([`super::baseline_repair`]).
 fn check_baseline_holds(
-    rt: &OrbitRuntime,
+    rt: &Run,
     deadline: Option<Instant>,
     status: &dyn Fn(&BaselineRedHold) -> Option<BaselineHoldStatus>,
     mut repairs: Option<&mut RepairIndex>,
 ) -> Result<BaselineHoldRefresh, OrbitError> {
     let mut refresh = BaselineHoldRefresh::default();
-    if rt.role().is_worker() {
+    if rt.base().role().is_worker() {
         refresh.skipped =
             Some("a claimed worker never checks baseline holds; its owner does".to_string());
         return Ok(refresh);
     }
-    if let Some(owner) = rt.role().replica_owner() {
+    if let Some(owner) = rt.base().role().replica_owner() {
         refresh.skipped = Some(format!(
             "this replica checkout does not own its task records; machine '{owner}' checks \
              their baseline holds"
@@ -412,7 +412,7 @@ pub(crate) fn standing_baseline_hold_from_history(
 /// Re-checks every standing hold, running a required command where a base
 /// tip has no recorded result.
 pub(crate) fn refresh_baseline_holds_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
 ) -> Result<Value, DispatchError> {
     let refresh = refresh_baseline_holds(runtime, None)

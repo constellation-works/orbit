@@ -61,7 +61,7 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
     };
 
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Landing resolves its frictions".to_string(),
             description: format!("Fix {}; {} is already settled.", described.id, settled.id),
@@ -78,6 +78,7 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
     )
     .expect("add task");
     runtime
+        .run()
         .engine_host()
         .apply_task_automation_update(
             &task.id,
@@ -90,6 +91,7 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
     let commit = "e".repeat(40);
     FAIL_HISTORY_READ.with(|fail| fail.set(true));
     runtime
+        .run()
         .engine_host()
         .apply_task_automation_update(
             &task.id,
@@ -117,7 +119,7 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
 
     let write = |comment: &str| {
         task::update_task_with_identity(
-            &runtime,
+            runtime.run(),
             &task.id,
             TaskUpdateParams {
                 comment: Some(comment.to_string()),
@@ -144,7 +146,7 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
     // Settled: a reopened target stays open, and its body gains nothing twice.
     let resolved_body = show(&described).body;
     crate::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.friction.update",
         json!({"id": described.id, "status": "open"}),
     )

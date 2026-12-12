@@ -9,12 +9,12 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::entry::V2JobRunResult;
-use crate::OrbitRuntime;
 use crate::app::port::JobGc;
 use crate::app::run::JobGcPort;
 use crate::app::run::ResumePlan;
 use crate::app::run::log_best_effort;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run::AuditStepOutcome;
 
@@ -102,7 +102,7 @@ pub(crate) fn seed_v2_pipeline_run(
 /// Persist the common terminal lifecycle for foreground and detached v2
 /// execution without changing their established checkpoint conventions.
 pub(crate) fn finalize_v2_pipeline_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     input: &Value,
     started_at: chrono::DateTime<chrono::Utc>,
@@ -117,15 +117,17 @@ pub(crate) fn finalize_v2_pipeline_run(
     // event. Releasing this run's own reservations and review attempts is
     // idempotent and scoped strictly to `run.run_id`.
     if rt
+        .stored()
         .stores()
         .jobs()
         .get_job_run_state(&run.run_id)?
         .is_some_and(JobRunState::is_terminal)
     {
-        rt.best_effort_release_task_reservations_for_owner_run_id(
-            &run.run_id,
-            TaskReservationReleaseReason::RunTerminal,
-        );
+        rt.stored()
+            .best_effort_release_task_reservations_for_owner_run_id(
+                &run.run_id,
+                TaskReservationReleaseReason::RunTerminal,
+            );
         crate::app::run::ReviewAdmissionHook::release_run_review_attempts(
             &crate::app::port::JobReview(rt.stored()),
             &run.run_id,
@@ -364,7 +366,7 @@ pub(crate) fn finalize_v2_pipeline_run(
 /// is best-effort: a retained report makes a failed Git safety check
 /// visible to `run show`, while the hourly GC routine remains the backstop
 /// for an infrastructure error here.
-fn record_delivered_worktree_cleanup(rt: &OrbitRuntime, run_id: &str) {
+fn record_delivered_worktree_cleanup(rt: &Run, run_id: &str) {
     let cleanup = match JobGc(rt).cleanup_delivered_worktree(run_id) {
         Ok(Some(result)) => serde_json::to_value(result).unwrap_or_else(|error| {
             json!({

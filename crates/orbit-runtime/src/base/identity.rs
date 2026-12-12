@@ -28,6 +28,17 @@ impl Base {
                 .map(|(id, name)| (id.as_str(), name.as_str()))
         })
     }
+
+    /// The shared snapshot [`crate::RuntimeKernel::with_composition_snapshot`] stored, if any.
+    pub fn composition_snapshot_arc(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        self.composition_snapshot.clone()
+    }
+
+    /// The forwarding warning when this runtime was opened from a retired
+    /// workspace name, if any.
+    pub fn workspace_forward_warning(&self) -> Option<&str> {
+        self.workspace_forward_warning.as_deref()
+    }
 }
 
 impl RuntimeKernel {
@@ -86,9 +97,8 @@ impl RuntimeKernel {
         self.base().composition_snapshot.as_deref()
     }
 
-    /// The shared snapshot [`Self::with_composition_snapshot`] stored, if any.
     pub fn composition_snapshot_arc(&self) -> Option<Arc<dyn Any + Send + Sync>> {
-        self.base().composition_snapshot.clone()
+        self.base().composition_snapshot_arc()
     }
 
     pub fn opened_registered_workspace(&self) -> Option<Option<(&str, &str)>> {
@@ -99,10 +109,8 @@ impl RuntimeKernel {
         self.base().ensure_registered_record_workspace()
     }
 
-    /// The forwarding warning when this runtime was opened from a retired
-    /// workspace name, if any.
     pub fn workspace_forward_warning(&self) -> Option<&str> {
-        self.base().workspace_forward_warning.as_deref()
+        self.base().workspace_forward_warning()
     }
 }
 

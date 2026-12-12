@@ -214,7 +214,7 @@ model = "fixture-model"
             runtime.workspace_id().unwrap(),
         );
         let task_id = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "Fence late worker writes".into(),
                 description: "Verify a terminal run cannot mutate tasks or remotes.".into(),
@@ -231,7 +231,7 @@ model = "fixture-model"
         // the live control path pass the durable delivery gate without needing
         // the fake provider to invoke the orbit binary.
         task::update_task_with_identity(
-            &runtime,
+            runtime.run(),
             &task_id,
             TaskUpdateParams {
                 execution_summary: Some("Updated source.txt and verified behavior.".into()),
@@ -453,7 +453,7 @@ fn late_step_result_after_interrupted_requeue_leaves_task_and_remote_unchanged()
         let worker_rt = fx.runtime.clone();
         let worker_run_id = run_id.clone();
         let worker = std::thread::spawn(move || {
-            orbit_core::app::run::execute_pipeline_run_worker(&worker_rt, &worker_run_id)
+            orbit_core::app::run::execute_pipeline_run_worker(worker_rt.run(), &worker_run_id)
         });
 
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -513,7 +513,7 @@ fn late_step_result_after_interrupted_requeue_leaves_task_and_remote_unchanged()
             "{label}: run must finalize to interrupted"
         );
         task::update_task_as_human(
-            &fx.runtime,
+            fx.runtime.run(),
             &fx.task_id,
             TaskUpdateParams {
                 status: Some(TaskStatus::Blocked),
@@ -523,7 +523,7 @@ fn late_step_result_after_interrupted_requeue_leaves_task_and_remote_unchanged()
         )
         .unwrap();
         task::requeue_task_as_operator(
-            &fx.runtime,
+            fx.runtime.run(),
             &fx.task_id,
             "operator requeued interrupted run",
             OperatorRequeueDisposition::Resume,
@@ -605,7 +605,7 @@ fn live_non_terminal_run_keeps_normal_delivery_and_failure_handoff_behavior() {
         let fx = FenceFixture::new(Some(&script));
         let run_id = fx.queue_pipeline_run();
 
-        orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run_id).unwrap();
+        orbit_core::app::run::execute_pipeline_run_worker(fx.runtime.run(), &run_id).unwrap();
 
         let run = fx.jobs.get_job_run(&run_id).unwrap().unwrap();
         assert_eq!(run.state, JobRunState::Success);
@@ -639,7 +639,7 @@ fn live_non_terminal_run_keeps_normal_delivery_and_failure_handoff_behavior() {
         let fx = FenceFixture::new(Some(&script));
         let run_id = fx.queue_pipeline_run();
 
-        orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run_id).unwrap();
+        orbit_core::app::run::execute_pipeline_run_worker(fx.runtime.run(), &run_id).unwrap();
 
         let run = fx.jobs.get_job_run(&run_id).unwrap().unwrap();
         assert_eq!(run.state, JobRunState::Failed);
@@ -686,7 +686,7 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
         fx.jobs.write_run_state(&run.run_id, &state).unwrap();
 
         // Bind task to the running run and create a local commit on a feature branch.
-        let live_host = EngineHost::new(&fx.runtime).with_run_id(&run.run_id);
+        let live_host = EngineHost::new(fx.runtime.run()).with_run_id(&run.run_id);
         live_host
             .apply_task_automation_update(
                 &fx.task_id,
@@ -755,7 +755,7 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
             managed_env,
         );
         orbit_core::adapter::tool_execution::run_tool(
-            &managed_rt,
+            managed_rt.run(),
             "orbit.task.update",
             json!({
                 "id": fx.task_id,
@@ -771,7 +771,7 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
                 .unwrap()
         );
         task::update_task_as_human(
-            &fx.runtime,
+            fx.runtime.run(),
             &fx.task_id,
             TaskUpdateParams {
                 status: Some(TaskStatus::Blocked),
@@ -781,7 +781,7 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
         )
         .unwrap();
         task::requeue_task_as_operator(
-            &fx.runtime,
+            fx.runtime.run(),
             &fx.task_id,
             "operator requeued terminal run",
             OperatorRequeueDisposition::Resume,
@@ -793,7 +793,7 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
             .unwrap()
             .job_run_id;
 
-        let bound_host = EngineHost::new(&fx.runtime).with_run_id(&run.run_id);
+        let bound_host = EngineHost::new(fx.runtime.run()).with_run_id(&run.run_id);
         let assert_fenced = |label: &str, result: Result<Value, orbit_common::OrbitError>| {
             let err = result.expect_err(&format!("{terminal_state} {label} must be refused"));
             assert!(
@@ -931,7 +931,7 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
 
         // 6. Managed-run `orbit.task.update` tool call scoped to the terminal run is refused.
         let tool_err = orbit_core::adapter::tool_execution::run_tool(
-            &managed_rt,
+            managed_rt.run(),
             "orbit.task.update",
             json!({
                 "id": fx.task_id,
@@ -1061,7 +1061,7 @@ fn terminal_run_fences_review_gate_and_owed_criteria_admissions() {
             .unwrap();
         let state = PipelineState::new(run.run_id.clone(), JOB_NAME.to_string(), json!({}));
         fx.jobs.write_run_state(&run.run_id, &state).unwrap();
-        let host = EngineHost::new(&fx.runtime).with_run_id(&run.run_id);
+        let host = EngineHost::new(fx.runtime.run()).with_run_id(&run.run_id);
         let ids = [fx.task_id.clone()];
 
         // Live control: a non-terminal bound run keeps reserving.

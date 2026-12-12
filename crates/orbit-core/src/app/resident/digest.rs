@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::ResidentMandateState;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Days the digest covers when the caller names no window.
 const DIGEST_WINDOW_DAYS: u32 = 14;
@@ -23,7 +23,7 @@ struct MandateDigest {
     decisions: Vec<Value>,
 }
 
-struct ResidentDigest<'a>(&'a OrbitRuntime);
+struct ResidentDigest<'a>(&'a Run);
 
 impl ResidentDigest<'_> {
     fn mandate(
@@ -241,7 +241,7 @@ impl ResidentDigest<'_> {
 
 /// Assemble resident state, escalations, vetoable decisions and the metrics
 /// headline in this workspace.
-pub fn resident_digest(rt: &OrbitRuntime, since: Option<&str>) -> Result<Value, OrbitError> {
+pub fn resident_digest(rt: &Run, since: Option<&str>) -> Result<Value, OrbitError> {
     let default_window = format!("{DIGEST_WINDOW_DAYS}d");
     let since = since.unwrap_or(&default_window);
     let now = Utc::now();
@@ -297,7 +297,7 @@ pub fn resident_digest(rt: &OrbitRuntime, since: Option<&str>) -> Result<Value, 
         .flat_map(|mandate| mandate.decisions)
         .collect();
     Ok(json!({
-        "workspace": rt.workspace_id()?,
+        "workspace": rt.base().workspace_id()?,
         "since": start,
         "residents": residents,
         "shift_handoffs": shift_handoffs,

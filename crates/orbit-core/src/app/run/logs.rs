@@ -3,9 +3,10 @@ use std::collections::HashSet;
 use super::read::{resolve_run, resolve_step_filter};
 use super::{Command, Operation, RunRead};
 use crate::app::run::PipelineWorkerLogSnapshot;
+use crate::runtime::Run;
 use crate::runtime::audit::run::{RunAuditEvent, RunCliInvocationRecord};
 use crate::runtime::audit::run_events::RunEventsSelection;
-use crate::{JobRun, OrbitError, OrbitRuntime};
+use crate::{JobRun, OrbitError};
 
 impl<'a> Command<'a, (JobRun, Vec<RunAuditEvent>)> {
     /// Read the events matching a run and optional step.
@@ -20,9 +21,9 @@ impl<'a> Command<'a, (JobRun, Vec<RunAuditEvent>)> {
             move |core| {
                 let runtime = core.runtime();
                 let run = resolve_run(runtime, run_id, read)?;
-                let audit_steps = runtime.collect_run_audit_steps(&run.run_id)?;
+                let audit_steps = runtime.stored().collect_run_audit_steps(&run.run_id)?;
                 let step_filter = resolve_step_filter(&run, &audit_steps, step_id)?;
-                let events = runtime.run_events_trail(
+                let events = runtime.stored().run_events_trail(
                     &run,
                     RunEventsSelection {
                         step_id: step_filter.as_deref(),
@@ -44,7 +45,7 @@ impl<'a> Command<'a, (JobRun, Vec<RunAuditEvent>)> {
             move |core| {
                 let rt = core.runtime();
                 let run = resolve_run(rt, run_id, RunRead::Reconcile)?;
-                let events = rt.collect_run_audit_events(&run.run_id)?;
+                let events = rt.stored().collect_run_audit_events(&run.run_id)?;
                 Ok((run, events))
             },
         )
@@ -59,7 +60,7 @@ pub struct LogSnapshot {
 
 /// A subscription bound to the single run and step admitted at creation.
 pub struct LogFollower {
-    runtime: OrbitRuntime,
+    runtime: Run,
     run_id: String,
     step: Option<String>,
     read: RunRead,
@@ -82,8 +83,11 @@ impl LogFollower {
         &self,
         completed: &HashSet<String>,
     ) -> Result<Vec<RunCliInvocationRecord>, OrbitError> {
-        self.runtime
-            .collect_new_run_cli_invocations(&self.run_id, self.step.as_deref(), completed)
+        self.runtime.stored().collect_new_run_cli_invocations(
+            &self.run_id,
+            self.step.as_deref(),
+            completed,
+        )
     }
 
     pub fn worker_log(&self) -> Result<Option<PipelineWorkerLogSnapshot>, OrbitError> {
@@ -99,9 +103,9 @@ impl<'a> Command<'a, LogSnapshot> {
             move |core| {
                 let rt = core.runtime();
                 let run = resolve_run(rt, id, read)?;
-                let steps = rt.collect_run_audit_steps(&run.run_id)?;
+                let steps = rt.stored().collect_run_audit_steps(&run.run_id)?;
                 let step = resolve_step_filter(&run, &steps, step)?;
-                let records = rt.collect_new_run_cli_invocations(
+                let records = rt.stored().collect_new_run_cli_invocations(
                     &run.run_id,
                     step.as_deref(),
                     &HashSet::new(),
@@ -129,7 +133,7 @@ impl<'a> Command<'a, LogFollower> {
             move |core| {
                 let rt = core.runtime();
                 let run = resolve_run(rt, id, read)?;
-                let steps = rt.collect_run_audit_steps(&run.run_id)?;
+                let steps = rt.stored().collect_run_audit_steps(&run.run_id)?;
                 let step = resolve_step_filter(&run, &steps, step)?;
                 Ok(LogFollower {
                     runtime: rt.clone(),

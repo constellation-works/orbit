@@ -57,7 +57,6 @@ use super::pilot_coordination::{
     PilotChild, is_decision_neutral, live_pilot_run, pilot_children, read_pilots, record_report,
     reusable_explicit_promotion, unresolved_pilot_failed_independently,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::pilot::{
     DECISION_PENDING, ExplicitAssessmentReuse, FOOTPRINT_UNRESOLVED, NoDiffClosure,
@@ -66,6 +65,7 @@ use crate::app::task::pilot::{
     promote_reusable_assessment, unresolved_pilot_run_id,
 };
 use crate::app::task::{TaskAutomationPort, TaskListFilter, metadata_task};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::normalized_task_crew;
 
@@ -133,7 +133,7 @@ pub(super) fn proposed_tasks(runtime: &Stored) -> Result<Vec<Task>, OrbitError> 
 /// children `pilots`. With `close`, a proven `verified_no_diff` task Orbit
 /// automation filed is archived instead of held.
 pub(super) fn approval_snapshot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     mut proposed: Vec<Task>,
     pilots: &[PilotChild],
     close: bool,
@@ -171,7 +171,7 @@ pub(super) fn approval_snapshot(
         // Operator work. Prepare excludes the same tasks; skipping them here
         // keeps a drain from dispatching a pilot that can only exclude them
         // and then record a hold the pilot must not write.
-        if let Some(human) = runtime.human_crew(task.crew.as_deref()) {
+        if let Some(human) = runtime.host().human_crew(task.crew.as_deref()) {
             snapshot.held.push(held(
                 "human_crew",
                 Some(format!(
@@ -437,7 +437,7 @@ pub(super) fn held_json(snapshot: &ApprovalSnapshot) -> Value {
 /// defined, so the loop can gate its waits on them even when the record step
 /// is skipped.
 pub(crate) fn select_proposed_approvals(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -537,7 +537,7 @@ pub(crate) fn select_proposed_approvals(
 /// rather than paying a second workspace-wide index freshness scan for the
 /// same tasks.
 pub(super) fn readiness_approvals(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     drain_run_id: Option<&str>,
     drain_input: Option<&Value>,
     population: &BTreeMap<String, Task>,
@@ -550,6 +550,7 @@ pub(super) fn readiness_approvals(
         return Ok(json!({ "enabled": false }));
     };
     let report = runtime
+        .stored()
         .stores()
         .jobs()
         .read_run_state(run_id)?

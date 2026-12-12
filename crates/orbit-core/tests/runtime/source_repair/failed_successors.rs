@@ -59,7 +59,7 @@ fn audit_started(f: &Fixture, run: &JobRun, step_id: &str) {
 /// A dispatched run that set up its worktree, failed at candidate adoption
 /// and stopped, with its final recovery settled when `settle` is set.
 fn failed_pre_adoption(f: &Fixture, settle: bool) -> (JobRun, PathBuf) {
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -107,7 +107,7 @@ fn step_row(f: &Fixture, run: &JobRun, index: usize, target: Option<&str>) {
             .unwrap();
         return;
     };
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .complete_job_run_step(
             &run.run_id,
             &orbit_store::contract::JobRunStepParams {
@@ -130,7 +130,7 @@ fn step_row(f: &Fixture, run: &JobRun, index: usize, target: Option<&str>) {
 
 fn refused_inspection(f: &Fixture, case: &str) -> String {
     match orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     ) {
@@ -172,7 +172,7 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
         "the current binding names the acknowledged chain"
     );
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.submit(binding),
     )
@@ -193,14 +193,14 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     assert_eq!(resumed["prior_pull_request"], "17");
 
     // The digest covers the older member too, not only the current binding.
-    let mut changed = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let mut changed = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .get_job_run(&first.run_id)
         .unwrap()
         .unwrap();
     changed.duration_ms = Some(changed.duration_ms.map_or(1, |ms| ms + 1));
     save_run(&f, &changed);
     let refused = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
         "candidate_resume",
         &json!({}),
         &resume_input,

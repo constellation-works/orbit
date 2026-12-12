@@ -54,7 +54,7 @@ fn blocked_on(fx: &Fixture, title: &str, decision: Value) -> (String, String) {
     )
     .unwrap();
     task::apply_final_recovery(
-        &fx.runtime,
+        fx.runtime.run(),
         &FinalRecoveryRequest {
             task_id: task.clone(),
             run_id: format!("jrun-triage-{task}"),
@@ -71,7 +71,7 @@ fn blocked_on(fx: &Fixture, title: &str, decision: Value) -> (String, String) {
         task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Blocked
     );
-    let request = task::list_decision_requests(&fx.runtime, None, Some(&task), false)
+    let request = task::list_decision_requests(fx.runtime.run(), None, Some(&task), false)
         .unwrap()
         .pop()
         .expect("final recovery opened a decision request");
@@ -87,7 +87,7 @@ fn answer(fx: &Fixture, request: &str, answer: &str, workspace: &str) -> Result<
 }
 
 fn state(fx: &Fixture, request: &str) -> DecisionRequestState {
-    task::get_decision_request(&fx.runtime, request)
+    task::get_decision_request(fx.runtime.run(), request)
         .unwrap()
         .unwrap()
         .state
@@ -137,7 +137,7 @@ fn a_resident_answers_a_reversible_final_recovery_request_with_its_recommendatio
             (&escalated, &needs_human, "human action"),
             (&rejectable, &irreversible, "not low risk"),
         ] {
-            let recommended = task::get_decision_request(&fx.runtime, id)
+            let recommended = task::get_decision_request(fx.runtime.run(), id)
                 .unwrap()
                 .unwrap()
                 .recommended
@@ -164,7 +164,7 @@ fn a_resident_answers_a_reversible_final_recovery_request_with_its_recommendatio
         );
     });
 
-    let resolved = task::get_decision_request(&fx.runtime, &request)
+    let resolved = task::get_decision_request(fx.runtime.run(), &request)
         .unwrap()
         .unwrap();
     assert_eq!(resolved.state, DecisionRequestState::Answered);
@@ -240,7 +240,7 @@ fn a_resident_answers_a_requeue_when_only_the_alternative_archives() {
         );
     });
 
-    let resolved = task::get_decision_request(&fx.runtime, &request)
+    let resolved = task::get_decision_request(fx.runtime.run(), &request)
         .unwrap()
         .unwrap();
     assert_eq!(resolved.state, DecisionRequestState::Answered);
@@ -278,7 +278,7 @@ fn a_resident_refuses_a_request_whose_recommended_answer_archives() {
     let fx = fixture();
     let workspace = fx.runtime.workspace_id().unwrap();
     let (task, request) = blocked_on(&fx, "Reconcile the totals", archive_recommended());
-    let recommended = task::get_decision_request(&fx.runtime, &request)
+    let recommended = task::get_decision_request(fx.runtime.run(), &request)
         .unwrap()
         .expect("final recovery opened a decision request")
         .recommended

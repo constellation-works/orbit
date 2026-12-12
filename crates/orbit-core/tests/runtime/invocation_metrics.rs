@@ -62,7 +62,7 @@ fn orchestrator_accounting_excludes_other_workspaces_and_keeps_local_missing_tas
     assert_ne!(a.workspace_id().unwrap(), b.workspace_id().unwrap());
     let task = |runtime: &OrbitRuntime| {
         task::add_task(
-            runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "Accounting fixture".to_string(),
                 ..Default::default()
@@ -181,7 +181,7 @@ fn linked_token_total_excludes_taskless_invocations() {
     let runtime =
         orbit_core::composition::from_roots(&global, &workspace).expect("open workspace runtime");
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Accounting fixture".to_string(),
             ..Default::default()
@@ -230,7 +230,7 @@ fn all_zero_token_invocation_is_unmeasured_not_free() {
     let runtime =
         orbit_core::composition::from_roots(&global, &workspace).expect("open workspace runtime");
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Accounting fixture".to_string(),
             ..Default::default()

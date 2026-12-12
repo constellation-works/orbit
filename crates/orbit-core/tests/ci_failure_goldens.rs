@@ -227,7 +227,7 @@ fn set_status(rt: &OrbitRuntime, id: &str, status: TaskStatus) {
         status: Some(status),
         ..Default::default()
     };
-    orbit_core::test_support::EngineHost::new(rt)
+    orbit_core::test_support::EngineHost::new(rt.run())
         .apply_task_automation_update(id, u)
         .unwrap();
 }
@@ -248,7 +248,7 @@ fn add_task(
         system_created: sys,
         ..Default::default()
     };
-    task::add_task(rt, p).unwrap()
+    task::add_task(rt.run(), p).unwrap()
 }
 
 fn add_titled(rt: &OrbitRuntime, title: &str) -> Task {
@@ -277,7 +277,7 @@ fn add_sweep_task(rt: &OrbitRuntime, title: &str, desc: &str, key: &str) -> Task
 fn patch_task(rt: &OrbitRuntime, id: &str, f: impl FnOnce(&mut TaskUpdateParams)) {
     let mut p = TaskUpdateParams::default();
     f(&mut p);
-    task::update_task_as_human(rt, id, p, "human:fixture".into()).unwrap();
+    task::update_task_as_human(rt.run(), id, p, "human:fixture".into()).unwrap();
 }
 
 fn set_desc(rt: &OrbitRuntime, id: &str, d: &str) {
@@ -324,7 +324,7 @@ fn evidence_input(runs: Vec<Value>, extra: Value) -> Value {
 }
 
 fn file_input(rt: &OrbitRuntime, input: Value) -> Result<Value, DispatchError> {
-    orbit_core::test_support::EngineHost::new(rt).run_deterministic(
+    orbit_core::test_support::EngineHost::new(rt.run()).run_deterministic(
         "file_ci_failure_tasks",
         &json!({}),
         &input,
@@ -1786,7 +1786,7 @@ fn protecting_branch_claim(rt: &OrbitRuntime, owner_id: &str) -> ExecutionClaim 
         status_note: Some(note),
         ..Default::default()
     };
-    orbit_core::test_support::EngineHost::new(rt)
+    orbit_core::test_support::EngineHost::new(rt.run())
         .apply_task_automation_update(owner_id, u)
         .unwrap();
     insert_protecting_claim(rt, owner_id)
@@ -1865,7 +1865,7 @@ fn ci_failure_claimed_branch_defers_attribution_until_the_claim_settles() {
         tags: Some(vec!["operator-note".into()]),
         ..Default::default()
     };
-    let ref_err = task::update_task_as_human(&rt, &owner.id, p, "human:fixture".into())
+    let ref_err = task::update_task_as_human(rt.run(), &owner.id, p, "human:fixture".into())
         .unwrap_err()
         .to_string();
     assert!(
@@ -2198,7 +2198,7 @@ fn record_owner_landing(rt: &OrbitRuntime, task_id: &str, landed: &str) {
         append_history: vec![entry],
         ..Default::default()
     };
-    orbit_core::test_support::EngineHost::new(rt)
+    orbit_core::test_support::EngineHost::new(rt.run())
         .apply_task_automation_update(task_id, u)
         .unwrap();
     let hist = history(rt, task_id);
@@ -2208,7 +2208,7 @@ fn record_owner_landing(rt: &OrbitRuntime, task_id: &str, landed: &str) {
             && e.note.as_deref().is_some_and(|n| n.contains(landed))
     };
     assert!(hist.iter().any(ok), "{hist:?}");
-    assert!(orbit_core::app::run::observe_task_delivery(rt, task_id, None).is_err());
+    assert!(orbit_core::app::run::observe_task_delivery(rt.run(), task_id, None).is_err());
 }
 
 /// Record a successful delivery run that committed and merged `task_id` at `landed`.
@@ -2224,7 +2224,7 @@ fn record_landing(rt: &OrbitRuntime, task_id: &str, base: &str, landed: &str) {
     let job_yaml = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: fixture_delivery\nspec:\n  state: enabled\n  task_delivery: {}\n  steps:\n    - id: commit\n      target: activity:git_commit\n    - id: complete_pr\n      target: activity:pr_complete\n";
     std::fs::write(res.join("jobs/fixture_delivery.yaml"), job_yaml).unwrap();
     let tids = Some(json!({"task_ids": [task_id]}));
-    let mut run = orbit_core::test_support::EngineHost::new(rt)
+    let mut run = orbit_core::test_support::EngineHost::new(rt.run())
         .insert_job_run("fixture_delivery", 1, chrono::Utc::now(), tids, None)
         .unwrap();
     run.state = JobRunState::Success;

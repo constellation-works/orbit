@@ -201,7 +201,7 @@ impl Fixture {
         let orbit_types::workflow::ActivityV2Spec::AgentLoop(spec) = activity.spec.spec else {
             panic!("the cycle is an agent loop");
         };
-        let host = orbit_core::test_support::EngineHost::new(&self.runtime);
+        let host = orbit_core::test_support::EngineHost::new(self.runtime.run());
         orbit_engine::test_support::composed_activity_tool_policy(
             &host,
             &spec,
@@ -343,7 +343,7 @@ impl Fixture {
                     }),
                     ..ToolContext::default()
                 };
-                orbit_core::test_support::EngineHost::new(&self.runtime)
+                orbit_core::test_support::EngineHost::new(self.runtime.run())
                     .run_tool_with_context(tool, input, ctx)
                     .map_err(|error| error.to_string())
             }
@@ -391,14 +391,14 @@ impl Fixture {
     }
 
     fn add_task(&self, params: TaskAddParams) -> String {
-        task::add_task(&self.runtime, params)
+        task::add_task(self.runtime.run(), params)
             .unwrap()
             .id
             .to_string()
     }
 
     fn update_task(&self, id: &str, params: TaskUpdateParams) {
-        task::update_task_as_human(&self.runtime, id, params, "human:daniel".into()).unwrap();
+        task::update_task_as_human(self.runtime.run(), id, params, "human:daniel".into()).unwrap();
     }
 
     #[cfg(unix)]
@@ -436,7 +436,7 @@ impl Fixture {
         let db = orbit_store::Store::open_in_memory().unwrap();
         let sink =
             V2AuditWriter::with_disk_sinks(dir.path(), db, "ws_test", run, "codex:test", None);
-        let host = orbit_core::test_support::EngineHost::new(&self.runtime);
+        let host = orbit_core::test_support::EngineHost::new(self.runtime.run());
         let input = V2DispatchInput {
             activity_name: "resident_cycle",
             spec: &activity.spec.spec,
@@ -458,7 +458,7 @@ impl Fixture {
     }
 
     fn begin_cycle(&self, run: &str, at: DateTime<Utc>) -> Value {
-        resident::begin_resident_cycle(&self.runtime, run, at).unwrap()
+        resident::begin_resident_cycle(self.runtime.run(), run, at).unwrap()
     }
 
     // Seed historical state in the isolated fixture through the coordinated store.
@@ -502,7 +502,7 @@ impl Fixture {
     }
 
     fn finish_cycle(&self, run: &str) {
-        resident::finish_resident_cycle(&self.runtime, run).unwrap();
+        resident::finish_resident_cycle(self.runtime.run(), run).unwrap();
         self.stop_run(run, JobRunState::Success);
     }
 
@@ -539,7 +539,8 @@ impl Fixture {
             .as_object_mut()
             .unwrap()
             .extend(overrides.as_object().unwrap().clone());
-        resident::append_resident_checkpoint(runtime, mandate, checkpoint, agent, None).unwrap()
+        resident::append_resident_checkpoint(runtime.run(), mandate, checkpoint, agent, None)
+            .unwrap()
     }
 
     fn checkpoint(&self, brief: &Value, run: &str) {
@@ -632,7 +633,7 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
     fn complete_cycle_at(&self, mandate: &str, key: &str, at: DateTime<Utc>) -> (Value, Value) {
         let (run, brief) = self.start_cycle(mandate, key, at);
         self.checkpoint(&brief, &run);
-        let finished = resident::finish_resident_cycle(&self.runtime, &run).unwrap();
+        let finished = resident::finish_resident_cycle(self.runtime.run(), &run).unwrap();
         self.stop_run(&run, JobRunState::Success);
         (brief, finished)
     }
@@ -659,7 +660,7 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
     }
 
     fn live_cycle(&self, mandate: &str) -> Value {
-        resident::show_resident_mandate(&self.runtime, mandate).unwrap()["live_cycle"].clone()
+        resident::show_resident_mandate(self.runtime.run(), mandate).unwrap()["live_cycle"].clone()
     }
 
     fn checkpoints(&self, mandate: &str) -> Vec<orbit_types::workflow::ResidentCheckpoint> {
@@ -699,7 +700,7 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
         needles: &[&str],
         label: &str,
     ) {
-        let fin = resident::finish_resident_cycle(&self.runtime, run).unwrap();
+        let fin = resident::finish_resident_cycle(self.runtime.run(), run).unwrap();
         assert_eq!(fin["finalized"], true, "{label}: {fin}");
         for needle in needles {
             assert_err_contains(&fin, "worktree_removal_error", needle, label);
@@ -736,8 +737,12 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
             {"label": alt.0, "consequence": alt.1},
         ]);
         let inp = json!({"task_id": id, "model": "codex", "question": q, "options": opts});
-        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.decision.raise", inp)
-            .unwrap()["id"]
+        orbit_core::adapter::tool_execution::run_tool(
+            self.runtime.run(),
+            "orbit.decision.raise",
+            inp,
+        )
+        .unwrap()["id"]
             .as_str()
             .unwrap()
             .to_string()
@@ -745,7 +750,7 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
 
     fn answer_decision(&self, id: &str, choice: &str, note: Option<&str>) {
         task::answer_decision_request_as_human(
-            &self.runtime,
+            self.runtime.run(),
             id,
             choice,
             note.map(str::to_string),
@@ -809,7 +814,7 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
 
     /// The mandates a clock tick at `now` would admit or hold as due.
     fn due_mandates(&self, now: DateTime<Utc>) -> Vec<String> {
-        let due = evaluate_routine(&self.automation_runtime(), &routine(), true, now).unwrap();
+        let due = evaluate_routine(self.automation_runtime().run(), &routine(), true, now).unwrap();
         due.state
             .and_then(|s| s.members)
             .map(|m| m.pending.into_keys().collect())
@@ -817,7 +822,7 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
     }
 
     fn would_fire(&self, now: DateTime<Utc>) -> bool {
-        let due = evaluate_routine(&self.automation_runtime(), &routine(), true, now).unwrap();
+        let due = evaluate_routine(self.automation_runtime().run(), &routine(), true, now).unwrap();
         due.reason == "would_fire"
     }
 }
@@ -919,7 +924,9 @@ fn dispatch_tool(
         session_context,
     };
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-        &rt, &env, tc,
+        rt.run(),
+        &env,
+        tc,
     )
     .map(|outcome| outcome.value)
     .map_err(|error| error.to_string())
@@ -1025,7 +1032,7 @@ fn resident_broker_under(
             proc_disallowed_programs: None,
         },
     };
-    orbit_core::test_support::start_test_run_broker(runtime, run).unwrap()
+    orbit_core::test_support::start_test_run_broker(runtime.run(), run).unwrap()
 }
 
 fn routine() -> RoutineDefinition {
@@ -1181,7 +1188,7 @@ fn managed_worktree_launch_scenarios() {
     assert!(resumed["worktree_sha"] == integration && head() == old_head);
 
     fx.checkpoint(&brief, &run);
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     assert!(!wt.exists(), "finalize removes managed worktree");
     drop(fx);
 
@@ -1341,7 +1348,7 @@ fn a_mandate_fires_only_on_change_after_its_floor_and_never_beside_a_live_cycle(
     fx.update_task(&watched, narrow);
     assert!(!fx.would_fire(t(5)), "the floor holds it");
     let later = t(11);
-    let due = evaluate_routine(&fx.automation_runtime(), &routine(), true, later).unwrap();
+    let due = evaluate_routine(fx.automation_runtime().run(), &routine(), true, later).unwrap();
     assert_eq!(
         due.reason, "would_fire",
         "due once the floor allows: {due:?}"
@@ -1433,7 +1440,7 @@ fn a_cycle_reaches_only_its_granted_rights_and_workspaces() {
         );
     });
 
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     let late = json!({"id": watched, "comment": "Late.", "model": "codex"});
     let err = fx.update_in_cycle(&run, late).expect_err("stale");
     assert!(err.contains("resident_cycle_stale"), "{err}");
@@ -1518,7 +1525,7 @@ fn a_cycle_with_dispatch_ships_a_leaf_run_and_every_other_caller_is_refused() {
         )
     };
     let leaf_runs = || -> Vec<String> {
-        orbit_core::app::run::list_job_runs(&fx.runtime, Default::default())
+        orbit_core::app::run::list_job_runs(fx.runtime.run(), Default::default())
             .unwrap()
             .into_iter()
             .filter(|r| r.job_id != "resident_cycle_pipeline")
@@ -1570,7 +1577,7 @@ fn a_cycle_with_dispatch_ships_a_leaf_run_and_every_other_caller_is_refused() {
     assert!(!has_pfx("ORBIT_MANAGED_RUN_CONTEXT=") && !has_pfx("ORBIT_RUN_ID="));
 
     let later = backlog("After the cycle");
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     refuse(&mandate, &run, &later, &ws, "resident_cycle_stale");
     let promote_only = fx.mandate(&later);
     fx.grant(&promote_only, &["promote"]);
@@ -1612,7 +1619,7 @@ fn restoring_lint_refuses_resident_cycles_without_partial_context_writes() {
     let lint = |input| {
         let env = orbit_common::Env::capture();
         let rt = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env);
-        orbit_core::adapter::tool_execution::run_tool(&rt, "orbit.task.lint", input)
+        orbit_core::adapter::tool_execution::run_tool(rt.run(), "orbit.task.lint", input)
             .map_err(|e| e.to_string())
     };
     let ctx_of = |id: &str| {
@@ -1633,7 +1640,7 @@ fn restoring_lint_refuses_resident_cycles_without_partial_context_writes() {
         if state == "expired" {
             fx.expire_cycle(&mandate, &run, &brief);
         } else if state == "finished" {
-            resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+            resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
         }
         let before: Vec<_> = [&named, &swept, &mandate].into_iter().map(snap).collect();
         fx.as_cycle_agent(&run, || {
@@ -1743,7 +1750,7 @@ fn a_killed_cycle_is_recovered_without_repeating_its_completed_actions() {
         "killed-cycle",
     );
     fx.checkpoint(&brief, &run);
-    let fin = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    let fin = resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     assert_eq!(fin["synthesized"], false, "{fin}");
     fx.stop_run(&run, JobRunState::Success);
 }
@@ -1945,7 +1952,7 @@ fn resident_control_wake_and_stop_scenarios() {
     fx.stop_run(&run, JobRunState::Failed);
 
     let recovery_at = Utc::now() + Duration::minutes(11);
-    evaluate_routine(&fx.automation_runtime(), &routine(), true, recovery_at).unwrap();
+    evaluate_routine(fx.automation_runtime().run(), &routine(), true, recovery_at).unwrap();
     let no_synth = !fx
         .checkpoints(&mandate)
         .iter()
@@ -1999,7 +2006,7 @@ fn run_lookup_error_scenarios() {
 
     let t1 = now + Duration::minutes(11);
     let takeover = fx.cycle_run(&mandate, "resident-cycle-takeover");
-    resident::begin_resident_cycle(&fx.runtime, &takeover, t1)
+    resident::begin_resident_cycle(fx.runtime.run(), &takeover, t1)
         .expect_err("lookup error is not dead");
     fx.set_run_state(&run, &saved);
 

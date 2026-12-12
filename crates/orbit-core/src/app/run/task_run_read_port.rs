@@ -67,6 +67,7 @@ impl TaskRunReadPort for TaskPort<'_> {
             workflow::JobRunState::Held => {
                 let refusal = self
                     .0
+                    .stored()
                     .stores()
                     .jobs()
                     .get_job_run(&run.run_id)?
@@ -133,7 +134,7 @@ impl TaskRunReadPort for TaskPort<'_> {
         let Some(run_id) = task.job_run_id.as_deref() else {
             return Ok(None);
         };
-        let jobs = self.0.stores().jobs();
+        let jobs = self.0.stored().stores().jobs();
         let Some(run) = jobs.get_job_run(run_id)? else {
             return Ok(None);
         };

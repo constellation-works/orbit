@@ -77,20 +77,20 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
             let mut parent_run_id = None;
             let result = fixture.capture(|| match entry {
                 "catalog" => crate::app::run::submit_pipeline_run(
-                    runtime,
+                    runtime.run(),
                     "audit_fixture",
                     json!({}),
                     None,
                     Some("operator"),
                 ),
                 "direct" => crate::app::run::submit_job_run(
-                    runtime,
+                    runtime.run(),
                     fixture.job_path.to_str().unwrap(),
                     json!({}),
                     Some("operator"),
                 ),
                 "automation" => crate::app::run::submit_automation_pipeline_run(
-                    runtime,
+                    runtime.run(),
                     "audit_fixture",
                     json!({}),
                     "audit-retry",
@@ -121,7 +121,7 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                     .unwrap();
                     parent_run_id = Some(parent.run_id.clone());
                     crate::app::run::submit_child_pipeline_run(
-                        runtime,
+                        runtime.run(),
                         "audit_fixture",
                         json!({}),
                         None,
@@ -155,7 +155,7 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                         .finalize_job_run(&source.run_id, JobRunState::Failed, Utc::now(), Some(0))
                         .unwrap();
                     crate::app::run::submit_resume_run(
-                        runtime,
+                        runtime.run(),
                         &source.run_id,
                         Some("operator"),
                         None,
@@ -334,7 +334,7 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
     crate::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
     let routine_trigger = JobRunTrigger::routine("snapshot", "2026-11-01T00:00:00Z");
     let admitted = crate::app::run::submit_automation_pipeline_run(
-        &runtime,
+        runtime.run(),
         "snapshot_fixture",
         json!({}),
         "action",
@@ -405,7 +405,7 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
             )
             .unwrap();
         let repeated = crate::app::run::submit_automation_pipeline_run(
-            &runtime,
+            runtime.run(),
             "snapshot_fixture",
             json!({"guard": true}),
             "repeat-action",
@@ -508,7 +508,7 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
 
     // Seed failure on the plain detached insert.
     let error = crate::app::run::submit_pipeline_run(
-        &runtime,
+        runtime.run(),
         "snapshot_fixture",
         input.clone(),
         None,
@@ -519,7 +519,7 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
 
     // Trigger-recording failure on a freshly admitted automation run.
     let error = crate::app::run::submit_automation_pipeline_run(
-        &runtime,
+        runtime.run(),
         "snapshot_fixture",
         input.clone(),
         "fail-action",
@@ -529,7 +529,7 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
     assert_terminalized("automation", error);
 
     // The foreground path inserts and seeds in this process, with no worker.
-    let error = crate::app::run::run_job_v2_from_yaml(&runtime, &job_path, input)
+    let error = crate::app::run::run_job_v2_from_yaml(runtime.run(), &job_path, input)
         .expect_err("seed failure must fail the foreground run");
     assert_terminalized("foreground", error);
 }
@@ -580,7 +580,7 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
     write_pool("medium_complexity_crews = [\"luna\"]");
     let runtime = crate::composition::from_roots(&global, &workspace).expect("build runtime");
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Keyed delivery crew fixture".into(),
             complexity: TaskComplexity::Medium,
@@ -592,7 +592,7 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
     .id;
     let keyed = |runtime: &OrbitRuntime| {
         crate::app::run::submit_automation_pipeline_run(
-            runtime,
+            runtime.run(),
             "task_local_pipeline",
             json!({ "task_id": task }),
             "delivery-key",

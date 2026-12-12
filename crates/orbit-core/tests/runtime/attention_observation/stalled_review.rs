@@ -61,7 +61,7 @@ fn fixture(
     let forge = Arc::new(ReviewForge(Mutex::new(ReviewDelivery::Open(head))));
     let runtime = orbit_core::runtime::with_task_pr_forge(runtime, forge.clone());
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Review delivery fixture".into(),
             description: "Observe the state of a delivered pull request.".into(),
@@ -112,7 +112,7 @@ fn projection(runtime: &OrbitRuntime, id: &str) -> Option<Value> {
 
 fn record(runtime: &OrbitRuntime, id: &str, event: &str, note: String) {
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         id,
         TaskAutomationUpdate {
             append_history: vec![
@@ -238,7 +238,7 @@ fn current_head_must_age_before_a_failing_check_or_conflict_is_reported() {
     assert_eq!(projection(&runtime, &id), None);
 
     task::force_update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &id,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),

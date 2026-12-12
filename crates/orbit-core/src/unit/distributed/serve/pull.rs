@@ -3,7 +3,7 @@ use orbit_store::contract::{AdmissionLookup, AdmissionRequest};
 use orbit_types::tool::ToolSessionContext;
 
 use super::model::TaskPullResponse;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::unit::distributed::ensure_distributed_mutation_available;
 
 /// Serve one pull admission for a caller this session speaks for.
@@ -15,7 +15,7 @@ use crate::unit::distributed::ensure_distributed_mutation_available;
 /// one the probe reported — because the receipt freezes it; a replay keeps
 /// whatever its original request carried and is compared byte-for-byte.
 pub fn serve_task_pull(
-    rt: &OrbitRuntime,
+    rt: &Run,
     session: &ToolSessionContext,
     request: &AdmissionRequest,
 ) -> Result<TaskPullResponse, OrbitError> {

@@ -261,8 +261,8 @@ pub mod test_support {
     }
 
     /// The workspace handle beneath `core`, for a fixture's assertions.
-    pub fn fixture_runtime(core: &crate::Core) -> &FixtureRuntime {
-        core.runtime()
+    pub fn fixture_runtime(core: &crate::Core) -> FixtureRuntime {
+        crate::runtime::from_run(core.runtime().clone())
     }
 
     /// Open a runtime over `global_root` and the workspace `.orbit` directory
@@ -285,7 +285,7 @@ pub mod test_support {
     /// Serve the production broker dispatch in an isolated test whose peer is the test process.
     #[cfg(unix)]
     pub fn start_test_run_broker(
-        runtime: &crate::OrbitRuntime,
+        runtime: &crate::runtime::Run,
         run: orbit_engine::PluginBrokerRun,
     ) -> Result<crate::runtime::plugin::broker::PluginBroker, orbit_common::OrbitError> {
         use crate::runtime::plugin::broker::{PeerAnchor, PluginBroker};
@@ -294,7 +294,7 @@ pub mod test_support {
         let run_id = run.run_id.clone();
         let dispatch = crate::adapter::command::RunDispatch::new(runtime.clone(), run);
         let broker = PluginBroker::start(
-            &runtime.global_root(),
+            &runtime.base().global_root(),
             &run_id,
             std::sync::Arc::new(dispatch),
         )?;
@@ -308,7 +308,7 @@ pub mod test_support {
     /// the gate must cross here and keep the agent's writes on the agent
     /// route.
     pub fn route_worker_host_tool(
-        runtime: &crate::OrbitRuntime,
+        runtime: &crate::runtime::Run,
         name: &str,
         input: serde_json::Value,
     ) -> Result<serde_json::Value, crate::OrbitError> {

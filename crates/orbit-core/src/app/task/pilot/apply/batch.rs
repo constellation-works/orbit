@@ -8,17 +8,13 @@ use super::input::{self, ApplyInput};
 use super::partition::settle_partition;
 use super::report::Report;
 use super::{Applied, ApplyContext, selection, unresolved};
-use crate::OrbitRuntime;
 use crate::app::task::pilot::feasibility::feasibility_rules_current;
 use crate::app::task::pilot::requested_workspace_root;
 use crate::app::task::pilot::source::SourceSnapshot;
 use crate::app::task::{TaskAutomationPort, TaskRunReadPort};
+use crate::runtime::Run;
 
-pub(crate) fn apply(
-    runtime: &OrbitRuntime,
-    action: &str,
-    input: &Value,
-) -> Result<Value, DispatchError> {
+pub(crate) fn apply(runtime: &Run, action: &str, input: &Value) -> Result<Value, DispatchError> {
     let workspace_root = requested_workspace_root(runtime.base(), action, input)?;
     let mut envelope = ApplyInput::parse(action, input)?.envelope(action, &workspace_root)?;
     if !feasibility_rules_current(&envelope.prepared) {
@@ -120,8 +116,8 @@ pub(crate) fn apply(
         .as_ref()
         .map(|source| {
             crate::app::task::admitted_pilot_notes_at(
-                &runtime.paths().repo_root,
-                runtime.pilot_note_settings(),
+                &runtime.base().paths().repo_root,
+                runtime.base().pilot_note_settings(),
                 &source.source_revision,
             )
         })

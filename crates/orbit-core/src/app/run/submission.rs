@@ -135,7 +135,7 @@ impl<'a> Command<'a, ShipSubmissionReceipt> {
 }
 
 pub(super) fn submit_auto(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Run,
     request: AutoDrainRequest<'_>,
     profile: AutoDrainSubmissionProfile,
 ) -> Result<AutoDrainSubmissionReceipt, OrbitError> {
@@ -149,7 +149,7 @@ pub(super) fn submit_auto(
 }
 
 pub(super) fn submit_ship(
-    runtime: &crate::OrbitRuntime,
+    runtime: &crate::runtime::Run,
     request: ShipRunRequest<'_>,
     profile: ShipSubmissionProfile,
 ) -> Result<ShipSubmissionReceipt, OrbitError> {

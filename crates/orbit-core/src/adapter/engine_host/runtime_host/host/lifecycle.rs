@@ -18,7 +18,10 @@ use crate::app::task;
 
 impl EngineHost<'_> {
     fn with_task_run_provenance<T>(&self, write: impl FnOnce() -> T) -> T {
-        let actor = self.runtime.automated_record_actor(self.bound_run_id());
+        let actor = self
+            .runtime
+            .host()
+            .automated_record_actor(self.bound_run_id());
         if actor.job_run_id.is_none() {
             return write();
         }
@@ -49,7 +52,7 @@ impl RunLifecycle for EngineHost<'_> {
     }
 
     fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError> {
-        crate::runtime::RuntimeKernel::register_worker_process(self.runtime, pid)
+        self.runtime.base().register_worker_process(pid)
     }
 
     fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation> {
@@ -129,7 +132,11 @@ impl RunLifecycle for EngineHost<'_> {
     }
 
     fn job_run_state(&self, run_id: &str) -> Result<Option<JobRunState>, OrbitError> {
-        self.runtime.stores().jobs().get_job_run_state(run_id)
+        self.runtime
+            .stored()
+            .stores()
+            .jobs()
+            .get_job_run_state(run_id)
     }
 
     fn read_run_state(

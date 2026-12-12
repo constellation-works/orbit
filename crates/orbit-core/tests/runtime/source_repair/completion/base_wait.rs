@@ -40,7 +40,7 @@ impl RoutineWorkspaceProvider for FixtureWorkspace {
                     created_at: Utc::now(),
                     updated_at: Utc::now(),
                 },
-                self.0.clone(),
+                self.0.run().clone(),
             )],
             ..Default::default()
         })
@@ -117,13 +117,13 @@ fn base_wait(f: &Fixture) {
         TaskStatus::Backlog
     );
     assert!(
-        task::get_task_decision_requests(&f.runtime, &f.task)
+        task::get_task_decision_requests(f.runtime.run(), &f.task)
             .unwrap()
             .is_empty()
     );
     assert!(
         RunLifecycle::admit_task_for_workflow(
-            &EngineHost::new(&f.runtime),
+            &EngineHost::new(f.runtime.run()),
             &f.task,
             "worktree_setup",
         )
@@ -155,7 +155,7 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
     base_wait(&f);
     // The executor ends the run failed without its failure activity, since
     // final recovery settled it.
-    let mut run = EngineHost::new(&f.runtime)
+    let mut run = EngineHost::new(f.runtime.run())
         .get_job_run(&f.source.run_id)
         .unwrap()
         .unwrap();
@@ -181,7 +181,7 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
         task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Blocked
     );
-    let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
+    let requests = task::get_task_decision_requests(f.runtime.run(), &f.task).unwrap();
     let [request] = requests.as_slice() else {
         panic!("expected one request after expiry, got {requests:?}");
     };
@@ -196,7 +196,7 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
         orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:operator"));
     let answer = |id: &str| {
         task::answer_decision_request_as_human(
-            &human,
+            human.run(),
             &request.id,
             id,
             None,
@@ -261,7 +261,7 @@ pub(crate) fn published_base_wait_past_the_requeue_bound_offers_a_settleable_ans
         },
     };
     let outcome = task::apply_final_recovery(
-        &f.runtime,
+        f.runtime.run(),
         &request,
         Some(&json!({
             "decision": "requeue",
@@ -274,7 +274,7 @@ pub(crate) fn published_base_wait_past_the_requeue_bound_offers_a_settleable_ans
         matches!(outcome, FinalRecoveryOutcome::Escalated { .. }),
         "{outcome:?}"
     );
-    let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
+    let requests = task::get_task_decision_requests(f.runtime.run(), &f.task).unwrap();
     let [raised] = requests.as_slice() else {
         panic!("expected one request past the bound, got {requests:?}");
     };
@@ -293,7 +293,7 @@ pub(crate) fn published_base_wait_past_the_requeue_bound_offers_a_settleable_ans
     let human =
         orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:operator"));
     let answered = task::answer_decision_request_as_human(
-        &human,
+        human.run(),
         &raised.id,
         "dismiss",
         None,
@@ -357,7 +357,7 @@ pub(crate) fn push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidanc
         },
     };
     let outcome = task::apply_final_recovery(
-        &f.runtime,
+        f.runtime.run(),
         &request,
         Some(&json!({
             "decision": "requeue",
@@ -374,7 +374,7 @@ pub(crate) fn push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidanc
         task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Blocked
     );
-    let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
+    let requests = task::get_task_decision_requests(f.runtime.run(), &f.task).unwrap();
     let [raised] = requests.as_slice() else {
         panic!("expected one request past the bound, got {requests:?}");
     };
@@ -398,7 +398,7 @@ pub(crate) fn push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidanc
     let human =
         orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:operator"));
     let answered = task::answer_decision_request_as_human(
-        &human,
+        human.run(),
         &raised.id,
         "dismiss",
         None,

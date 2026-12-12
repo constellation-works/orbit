@@ -16,7 +16,7 @@ use super::guarded_edit::guarded_routine_edit;
 use super::loader::LoadedRoutine;
 use super::status::{RoutineStatusReport, checkout_edit_report, select_listed_routine_for_target};
 use super::template::is_seeded_routine_file;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Every state-trigger kind; [`trigger_options`] filters it per definition.
 const STATE_TRIGGER_KINDS: [StateTriggerKind; 6] = [
@@ -93,7 +93,7 @@ pub fn edit_listed_routine_trigger(
 /// Replace one routine's trigger in a selected checkout, under the same role
 /// guard and selection as the toggle.
 pub(crate) fn edit_checkout_routine_trigger(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     name: &str,
     target: &str,
     expected: &RoutineTrigger,

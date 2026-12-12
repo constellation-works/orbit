@@ -15,10 +15,10 @@ use orbit_store::contract::{
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::exec::Operation;
 use crate::app::run::Command;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::distributed::DeclaredCallerContract;
 
@@ -36,7 +36,7 @@ pub(crate) fn tool<'a>(
 /// Run a drain operation. Compatibility precedes validation, including for
 /// in-process host callers that did not enter through the generic tool.
 fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     verb: DrainVerb,
     mut input: Value,
@@ -86,7 +86,7 @@ pub(crate) fn prepare_input(verb: DrainVerb, input: &mut Value) -> Result<(), Or
 }
 
 fn probe(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
@@ -127,7 +127,7 @@ fn receipt_lookup(
 /// `orbit.task.pull`. The request is the caller's durable admission request,
 /// parsed whole so the owner's replay comparison sees exactly what was sent.
 fn pull(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
@@ -163,7 +163,7 @@ fn claim_bind(
 
 /// `orbit.drain.claim.settle`.
 fn claim_settle(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {

@@ -20,7 +20,7 @@ fn as_follower(f: &Fixture, name: &str, input: Value) -> Value {
         effective_capabilities: BTreeSet::from([McpCapability::Agent]),
         ..ToolSessionContext::default()
     };
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .run_tool_with_context(
             name,
             input,

@@ -18,7 +18,7 @@ fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Utc> {
 }
 
 fn fire(runtime: &OrbitRuntime, now: DateTime<Utc>) -> Vec<(String, Option<String>)> {
-    let outcome = run_auto_task_scheduler_at(runtime, now, SchedulerOptions::default())
+    let outcome = run_auto_task_scheduler_at(runtime.run(), now, SchedulerOptions::default())
         .expect("scheduler pass");
     outcome
         .reports
@@ -34,7 +34,8 @@ fn catch_up_collapses_downtime_to_one_task() {
     }
 
     let runtime = runtime();
-    orbit_core::app::auto_task::auto_task_add(&runtime, interval_params("chore", 60)).expect("add");
+    orbit_core::app::auto_task::auto_task_add(runtime.run(), interval_params("chore", 60))
+        .expect("add");
     let t0 = at(2026, 1, 1, 0, 0);
 
     fire(&runtime, t0); // baseline

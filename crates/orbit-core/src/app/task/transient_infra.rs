@@ -51,11 +51,11 @@ use orbit_types::workflow::{
 
 use super::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use super::helpers::{self, SYSTEM_ACTOR_LABEL, is_automation_actor};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::CandidateRequeue;
 use crate::app::task::INFRA_BLOCK_CLEARED_EVENT;
 use crate::app::task::{TaskPublicationPort, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Transient authentication errors one block may take before it waits for an
@@ -103,7 +103,7 @@ pub struct TransientInfraBlockedTask {
 /// Blocked tasks in this workspace whose block is transient
 /// infrastructure, each with whether its probe passes now.
 pub fn transient_infra_blocked_tasks(
-    rt: &OrbitRuntime,
+    rt: &Run,
 ) -> Result<Vec<TransientInfraBlockedTask>, OrbitError> {
     let blocked = task::list_tasks_filtered(
         rt.stored(),
@@ -124,7 +124,7 @@ pub fn transient_infra_blocked_tasks(
 }
 
 fn transient_infra_block_of(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<Option<TransientInfraBlockedTask>, OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
@@ -263,9 +263,9 @@ fn transient_infrastructure_clear_for(rt: &Stored, class: TransientInfrastructur
 ///
 /// Stands down off the coordination owner, like every task write.
 pub fn requeue_cleared_transient_infra_blocks(
-    rt: &OrbitRuntime,
+    rt: &Run,
 ) -> Result<Vec<TransientInfraBlockedTask>, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let mut requeued = Vec::new();
     for scanned in transient_infra_blocked_tasks(rt)? {
         if !scanned.cleared || scanned.exhausted || scanned.held.is_some() {
@@ -285,7 +285,7 @@ pub fn requeue_cleared_transient_infra_blocks(
 }
 
 fn requeue_transient_infra_block(
-    rt: &OrbitRuntime,
+    rt: &Run,
     scanned: &TransientInfraBlockedTask,
 ) -> Result<Option<TransientInfraBlockedTask>, OrbitError> {
     let task = task::get_task(rt.stored(), &scanned.task_id)?;
@@ -330,7 +330,8 @@ fn requeue_transient_infra_block(
         None => None,
     };
     let mut cleared = None;
-    rt.stores()
+    rt.stored()
+        .stores()
         .tasks()
         .with_task_write_lock(&scanned.task_id, &mut || {
             let Some(current) = transient_infra_block_of(rt, &scanned.task_id)? else {
@@ -392,7 +393,7 @@ fn requeue_transient_infra_block(
 /// publication does not authenticate, so later ticks leave it to an
 /// operator.
 fn refuse_transient_infra_requeue(
-    rt: &OrbitRuntime,
+    rt: &Run,
     scanned: &TransientInfraBlockedTask,
     reason: &str,
 ) -> Result<(), OrbitError> {
@@ -402,7 +403,7 @@ fn refuse_transient_infra_requeue(
 /// The failure-handoff preservation record, or the test fault standing in
 /// for an unreadable forge response.
 fn failure_handoff_for_requeue(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &orbit_types::task::Task,
 ) -> Result<
     (
@@ -421,7 +422,7 @@ fn failure_handoff_for_requeue(
 /// Append `event` (a refusal or a deferral) to `scanned`'s block, while
 /// it is still the block that was scanned and nothing holds it.
 fn record_transient_infra_attempt(
-    rt: &OrbitRuntime,
+    rt: &Run,
     scanned: &TransientInfraBlockedTask,
     event: &'static str,
     reason: &str,
@@ -437,7 +438,8 @@ fn record_transient_infra_attempt(
         reason,
         "a transient-infrastructure block's publication was not authenticated"
     );
-    rt.stores()
+    rt.stored()
+        .stores()
         .tasks()
         .with_task_write_lock(&scanned.task_id, &mut || {
             let Some(current) = transient_infra_block_of(rt, &scanned.task_id)? else {
@@ -446,7 +448,7 @@ fn record_transient_infra_attempt(
             if current.blocked_at != scanned.blocked_at || current.held.is_some() {
                 return Ok(());
             }
-            rt.stores().task_records().update(
+            rt.stored().stores().task_records().update(
                 &scanned.task_id,
                 StoreTaskUpdateParams {
                     actor: SYSTEM_ACTOR_LABEL.to_string(),

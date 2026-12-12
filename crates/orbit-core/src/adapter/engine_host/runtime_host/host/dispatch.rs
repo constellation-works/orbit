@@ -67,7 +67,13 @@ impl Dispatch for EngineHost<'_> {
         tool_context: ToolContext,
     ) -> Result<Value, DispatchError> {
         if let Some(run_id) = self.bound_run_id() {
-            match self.runtime.stores().jobs().get_job_run_state(run_id) {
+            match self
+                .runtime
+                .stored()
+                .stores()
+                .jobs()
+                .get_job_run_state(run_id)
+            {
                 Ok(Some(state)) if state.is_terminal() => {
                     return Err(DispatchError::RunTerminal {
                         run_id: run_id.to_string(),
@@ -117,7 +123,7 @@ impl Dispatch for EngineHost<'_> {
     ) -> Result<Option<ResolvedSandbox>, DispatchError> {
         sandbox::resolve_executor_sandbox(
             self.runtime.stored(),
-            self.runtime.env(),
+            self.runtime.base().env(),
             provider,
             #[cfg(target_os = "macos")]
             fs_profile,
@@ -188,7 +194,7 @@ impl Dispatch for EngineHost<'_> {
     }
 
     fn mid_run_steering_enabled(&self) -> bool {
-        self.runtime.mid_run_steering().enabled
+        self.runtime.host().mid_run_steering().enabled
     }
 
     fn record_resident_continuity_rebuilt(

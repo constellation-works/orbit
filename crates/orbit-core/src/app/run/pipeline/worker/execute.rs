@@ -2,26 +2,27 @@
 
 use super::*;
 use crate::app::run::{JobAutomationPort, JobExperimentPort, JobPullSettlementPort};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
-pub fn execute_pipeline_run_worker(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError> {
+pub fn execute_pipeline_run_worker(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
     // [ORB-18166] Before anything can be killed mid-run, so a terminating
     // signal's sender reaches the supervisor's exit record.
-    super::exit::capture_terminating_signal_senders(&rt.paths().logs_dir, run_id);
+    super::exit::capture_terminating_signal_senders(&rt.base().paths().logs_dir, run_id);
     let lifetime = crate::app::run::WorkerLifetime::enter(run_id);
     let outcome = execute_pipeline_worker_body(rt, run_id);
     lifetime.record_return(outcome.as_ref().err());
     outcome
 }
 
-fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError> {
+fn execute_pipeline_worker_body(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
     // A detached worker can outlive its submitting fixture or removed
     // checkout even while blocked inside a step, not only while polling.
     let _cwd_guard = super::cwd::WorkerCwdGuard::start(run_id)?;
     super::start::preflight_pipeline_worker_store(rt.base())?;
     upgrade_handover::bind_worker_run(run_id);
-    if upgrade_handover::adopts_run(rt.env(), run_id) {
+    if upgrade_handover::adopts_run(rt.base().env(), run_id) {
         return super::start::adopt_pipeline_run(rt, run_id);
     }
     // [ORB-20158] A parked auto-task run the owner clock woke: adopt it
@@ -57,6 +58,7 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
     // (crash, SIGKILL, host reboot). Best-effort: the run may already be
     // running/terminal, and a claim failure must never block execution.
     if let Err(error) = rt
+        .stored()
         .stores()
         .jobs()
         .claim_pending_job_run_owner(run_id, std::process::id())
@@ -113,6 +115,7 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
 
         crate::app::run::reconcile_stale_job_runs(rt, Some(&run.job_id))?;
         let active_runs = rt
+            .stored()
             .stores()
             .jobs()
             .list_pending_or_running_job_runs(&run.job_id)?;
@@ -125,33 +128,28 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
     }
 }
 
-fn execute_pipeline_run_now(
-    rt: &OrbitRuntime,
-    run: &JobRun,
-    yaml_path: &Path,
-) -> Result<(), OrbitError> {
+fn execute_pipeline_run_now(rt: &Run, run: &JobRun, yaml_path: &Path) -> Result<(), OrbitError> {
     let started_at = Utc::now();
     // [ORB-10965] The state read in `execute_pipeline_run_worker` and this
     // Start are separate transactions, so a second worker handed the same
     // queued run can arrive here having also seen `pending`. The store
     // arbitrates atomically; whoever does not win execution authority
     // yields here, before any agent work.
-    let outcome =
-        match rt
-            .stores()
-            .jobs()
-            .mark_job_run_running(&run.run_id, started_at, std::process::id())
-        {
-            Ok(outcome) => outcome,
-            Err(OrbitError::JobRunStartConflict(diagnostic)) => {
-                return crate::app::run::pipeline::admission::record_deduplicated_start(
-                    rt.base(),
-                    run,
-                    &diagnostic,
-                );
-            }
-            Err(error) => return Err(error),
-        };
+    let outcome = match rt.stored().stores().jobs().mark_job_run_running(
+        &run.run_id,
+        started_at,
+        std::process::id(),
+    ) {
+        Ok(outcome) => outcome,
+        Err(OrbitError::JobRunStartConflict(diagnostic)) => {
+            return crate::app::run::pipeline::admission::record_deduplicated_start(
+                rt.base(),
+                run,
+                &diagnostic,
+            );
+        }
+        Err(error) => return Err(error),
+    };
     match outcome {
         JobRunStartOutcome::Started => {}
         JobRunStartOutcome::AlreadyStarted => {
@@ -167,7 +165,7 @@ fn execute_pipeline_run_now(
 }
 
 pub(super) fn execute_started_pipeline_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     yaml_path: &Path,
     started_at: chrono::DateTime<Utc>,
@@ -204,12 +202,13 @@ pub(super) fn execute_started_pipeline_run(
                 crate::app::port::JobExperiment(rt)
                     .install_job_claimed_experiment_crew(&mut input)?;
                 if let Some(selection) = input.get("crew_selection") {
-                    rt.stores()
-                        .jobs()
-                        .update_run_state(&run.run_id, &mut |_, state| {
+                    rt.stored().stores().jobs().update_run_state(
+                        &run.run_id,
+                        &mut |_, state| {
                             state.crew_selection = Some(selection.clone());
                             Ok(())
-                        })?;
+                        },
+                    )?;
                 }
             }
         }
@@ -301,11 +300,12 @@ fn due_parked_run(rt: &Stored, run_id: &str) -> Result<Option<chrono::DateTime<U
 /// governs: a job disabled or removed while its run was parked cancels the
 /// run, as a disabled job's queued run is.
 fn resume_parked_pipeline_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     parked_at: chrono::DateTime<Utc>,
 ) -> Result<(), OrbitError> {
     if !rt
+        .stored()
         .stores()
         .jobs()
         .adopt_parked_job_run(run_id, parked_at, std::process::id())?

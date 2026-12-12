@@ -3,13 +3,14 @@
 use serde_json::Value;
 
 use super::Intake;
+use crate::runtime::Run;
 use crate::runtime::stored::locks::lease;
-use crate::{Core, OrbitError, OrbitRuntime};
+use crate::{Core, OrbitError};
 
 /// A live notice feed for one admitted workspace and query filter.
 #[derive(Clone)]
 pub struct LeaseNoticeFeed {
-    runtime: OrbitRuntime,
+    runtime: Run,
     input: Value,
 }
 

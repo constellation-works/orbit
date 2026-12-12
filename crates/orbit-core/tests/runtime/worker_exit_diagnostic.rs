@@ -184,7 +184,7 @@ fn killed_worker_reconciled_at(phase: WorkerReapPhase) -> String {
         ),
     ]);
     let run_id =
-        orbit_core::app::run::submit_job_run(&fixture.runtime, JOB, json!({}), Some("test"))
+        orbit_core::app::run::submit_job_run(fixture.runtime.run(), JOB, json!({}), Some("test"))
             .unwrap()
             .run_id;
     let pid: u32 = wait_for("the worker's pid", || {
@@ -208,7 +208,7 @@ fn killed_worker_reconciled_at(phase: WorkerReapPhase) -> String {
     assert_eq!(at_phase.recv_timeout(DEADLINE).unwrap(), run_id);
 
     // Reconciliation, as any reader of the run performs it, wins the race.
-    let reconciled = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+    let reconciled = orbit_core::app::run::show_job_run(fixture.runtime.run(), &run_id).unwrap();
     assert_eq!(reconciled.state, JobRunState::Interrupted, "{reconciled:?}");
     settled.send(()).unwrap();
 
@@ -216,7 +216,7 @@ fn killed_worker_reconciled_at(phase: WorkerReapPhase) -> String {
     wait_for("the supervisor's settlement", || {
         pipeline_worker_observer_completed(workspace, &run_id, pid).then_some(())
     });
-    let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run(fixture.runtime.run(), &run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     let diagnostic = fixture.diagnostic(&run);
     assert!(
@@ -286,7 +286,7 @@ fn a_reconciled_run_whose_worker_exit_nobody_observed_says_so() {
     worker.kill().unwrap();
     worker.wait().unwrap();
 
-    let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run.run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run(fixture.runtime.run(), &run.run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     let diagnostic = fixture.diagnostic(&run);
     assert!(
@@ -385,7 +385,7 @@ fn reconciliation_without_an_exit_row_holds_only_on_valid_stop_evidence() {
             }
         }
 
-        let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(fixture.runtime.run(), &run_id).unwrap();
         let diagnostic = fixture.diagnostic(&run);
         let code = run
             .steps
@@ -424,7 +424,7 @@ fn reconciliation_without_an_exit_row_holds_only_on_valid_stop_evidence() {
             );
             // Valid evidence that arrives after settlement rewrites nothing.
             private(&path, &header(&running, &run_id));
-            let again = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+            let again = orbit_core::app::run::show_job_run(fixture.runtime.run(), &run_id).unwrap();
             assert_eq!(again.state, JobRunState::Interrupted);
             assert_eq!(fixture.diagnostic(&again), diagnostic);
         }
@@ -443,8 +443,10 @@ fn signalled_worker() {
     ) else {
         return;
     };
-    let _ =
-        orbit_core::app::run::execute_pipeline_run_worker(&runtime_at(Path::new(&root)), &run_id);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(
+        (runtime_at(Path::new(&root))).run(),
+        &run_id,
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -469,7 +471,7 @@ fn a_terminated_run_names_who_sent_the_signal() {
         "--test-threads=1".to_string(),
     ]);
     let run_id =
-        orbit_core::app::run::submit_job_run(&fixture.runtime, JOB, json!({}), Some("test"))
+        orbit_core::app::run::submit_job_run(fixture.runtime.run(), JOB, json!({}), Some("test"))
             .unwrap()
             .run_id;
     let pid = fixture.running_pid(&run_id);
@@ -487,7 +489,7 @@ fn a_terminated_run_names_who_sent_the_signal() {
     let uid = unsafe { libc::getuid() };
     let command = std::fs::read_to_string("/proc/self/comm").unwrap();
     let command = command.trim();
-    let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run(fixture.runtime.run(), &run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     let step = run
         .steps
@@ -575,7 +577,7 @@ fn reconciliation_keeps_worker_provenance_without_a_supervisor_exit_row() {
     assert!(!status.success());
     worker.mark_reaped();
     let run = wait_for("orphan reconciliation after startup grace", || {
-        let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(fixture.runtime.run(), &run_id).unwrap();
         run.state.is_terminal().then_some(run)
     });
     assert_eq!(run.state, JobRunState::Interrupted);
@@ -709,7 +711,7 @@ fn reconciliation_holds_a_host_stopped_worker_whose_exit_audit_was_lost() {
     }
 
     let run = wait_for("orphan reconciliation after startup grace", || {
-        let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(fixture.runtime.run(), &run_id).unwrap();
         run.state.is_terminal().then_some(run)
     });
     let diagnostic = fixture.diagnostic(&run);
@@ -761,7 +763,7 @@ fn reconciliation_recovers_a_reaped_status_when_the_exit_audit_is_missing() {
         at_reap.send(()).unwrap();
         let _ = continue_observer.recv_timeout(DEADLINE);
     });
-    let run_id = orbit_core::app::run::submit_job_run(&fixture.runtime, JOB, json!({}), None)
+    let run_id = orbit_core::app::run::submit_job_run(fixture.runtime.run(), JOB, json!({}), None)
         .unwrap()
         .run_id;
     let pid = fixture.running_pid(&run_id);
@@ -780,7 +782,7 @@ fn reconciliation_recovers_a_reaped_status_when_the_exit_audit_is_missing() {
             > 0
     );
     let reconciled = wait_for("reconciliation with a missing exit audit", || {
-        let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(fixture.runtime.run(), &run_id).unwrap();
         run.state.is_terminal().then_some(run)
     });
     resume.send(()).unwrap();

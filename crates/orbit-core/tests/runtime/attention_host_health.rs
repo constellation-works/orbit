@@ -103,7 +103,7 @@ impl WorkspaceCatalog for DoctoredWorkspace {
     ) -> Result<Option<Vec<AttentionHealthCheck>>, OrbitError> {
         self.doctor_reads.fetch_add(1, Ordering::Relaxed);
         let rows = attention_workspace_doctor(
-            runtime,
+            runtime.run(),
             &Env::from_vars(Vec::<(String, String)>::new()),
             self.host.as_ref(),
         )?;
@@ -164,7 +164,7 @@ fn store_retention_scans(runtime: &OrbitRuntime) -> u64 {
         .expect("the doctor reports store retention");
     let before = orbit_core::test_support::retention_payload_scans();
     let env = Env::from_vars(Vec::<(String, String)>::new());
-    let rows = probe.run(runtime, &env, false, &NoHost);
+    let rows = probe.run(runtime.run(), &env, false, &NoHost);
     assert_eq!(rows.len(), 1, "{}", rows[0].message);
     orbit_core::test_support::retention_payload_scans() - before
 }
@@ -177,7 +177,7 @@ pub(super) fn attention_host_health(runtime: &OrbitRuntime) -> (Value, u64) {
     let before = orbit_core::test_support::retention_payload_scans();
     let response =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            runtime,
+            runtime.run(),
             "orbit.attention",
             json!({"kind": "host_unhealthy", "all": true}),
             None,

@@ -57,7 +57,7 @@ impl RoutineWorkspaceProvider for SingleWorkspace {
             updated_at: Utc::now(),
         };
         Ok(DiscoveredWorkspaces {
-            entries: vec![(workspace, self.0.clone())],
+            entries: vec![(workspace, self.0.run().clone())],
             ..DiscoveredWorkspaces::default()
         })
     }
@@ -892,7 +892,7 @@ fn upgrade_quiesced_runs_stay_resumable_outside_the_failure_count() {
         )
         .unwrap();
     orbit_core::app::run::record_upgrade_interruption_for_test(
-        &ctx.runtime,
+        ctx.runtime.run(),
         &paused,
         4242,
         ParticipantRole::Drain,

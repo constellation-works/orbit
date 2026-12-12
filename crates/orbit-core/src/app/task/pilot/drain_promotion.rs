@@ -36,13 +36,13 @@ use super::promotion::{
     DECISION_PENDING, FOOTPRINT_UNRESOLVED, PromotionFindings, auto_approval_hold_classification,
     auto_approval_opted_out, footprint_hold, promotion_findings, promotion_task_ids, warning_text,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::legacy_decision;
 use crate::app::task::pilot::{PILOT_VERIFIED_NO_DIFF, VerifiedNoDiff};
 use crate::app::task::{
     AdmissionClosure, PromotionDecision, TaskAutomationPort, TaskDispatchPort, TaskRunReadPort,
 };
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const DRAIN_JOB: &str = "workspace_auto_pipeline";
@@ -233,7 +233,7 @@ pub(crate) fn approval_note(run_id: &str) -> String {
 /// (and the reused pilot receipt's `operation_id`) as a typed decision on the
 /// `proposal_approved` event. The note text history views show is unchanged.
 fn approve_as_drain(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     drain_run_id: &str,
     operation_id: Option<&str>,
@@ -473,7 +473,7 @@ fn dependency_is_done(runtime: &Stored, target: &Task) -> bool {
 /// done under their own locks; an unlocked earlier completion read cannot
 /// authorize approval.
 pub(super) fn approve(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     validated: &ValidatedTask,
     snapshot: &PreparedTaskSnapshot,
     policy: &PreparationPolicy,
@@ -497,7 +497,7 @@ pub(super) fn approve(
         // found` [ORB-21172].
         let mut external_done = BTreeSet::new();
         for id in task::get_task(runtime.stored(), task_id)?.dependencies() {
-            if runtime.stores().tasks().get_task(&id)?.is_some() {
+            if runtime.stored().stores().tasks().get_task(&id)?.is_some() {
                 lock_ids.push(id);
             } else if let Some(target) = task::get_dependency_task(runtime.stored(), &id)? {
                 if dependency_is_done(runtime.stored(), &target) {
@@ -510,7 +510,7 @@ pub(super) fn approve(
         // A prerequisite that was done at the pilot write has no stored edge.
         // Lock those named local tasks too before checking completion again.
         for id in &named {
-            if runtime.stores().tasks().get_task(id)?.is_some() {
+            if runtime.stored().stores().tasks().get_task(id)?.is_some() {
                 lock_ids.push(id.clone());
             } else if let Ok(Some(target)) = task::get_dependency_task(runtime.stored(), id)
                 && dependency_is_done(runtime.stored(), &target)
@@ -544,6 +544,7 @@ pub(super) fn approve(
                 // reading a newly appeared task outside the sorted lock set.
                 if lock_ids.contains(id)
                     && runtime
+                        .stored()
                         .stores()
                         .tasks()
                         .get_task(id)?
@@ -615,7 +616,7 @@ pub(super) fn approve(
 /// `promotion_authorized` on the run input are not authority. A child is
 /// never an operator request, whether or not its parent is still live.
 pub(crate) fn dispatched_child_pilot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     pilot_run_id: Option<&str>,
 ) -> Result<bool, OrbitError> {
     let Some(pilot_run_id) = pilot_run_id
@@ -650,7 +651,7 @@ pub(crate) fn live_execution_claim_tasks(
 /// receipt stays on the ordinary prepare path, so a material change found at
 /// that child's own approval can still be piloted again.
 pub(crate) fn reused_assessment_exclusion(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
 ) -> Result<Option<&'static str>, OrbitError> {
     Ok(
@@ -680,7 +681,7 @@ pub(crate) fn reused_assessment_exclusion(
 /// edit that makes the receipt stale, or a pilot that started since the
 /// snapshot, leaves the task proposed.
 pub(crate) fn promote_reusable_assessment(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     drain_run_id: &str,
     task_id: &str,
 ) -> Result<bool, OrbitError> {
@@ -693,7 +694,7 @@ pub(crate) fn promote_reusable_assessment(
         &mut || {
             // The selection input is not promotion authority. Verify the live
             // host-owned drain record again at the write boundary.
-            let Some(drain) = runtime.stores().jobs().get_job_run(drain_run_id)? else {
+            let Some(drain) = runtime.stored().stores().jobs().get_job_run(drain_run_id)? else {
                 return Ok(());
             };
             if drain.job_id != DRAIN_JOB
@@ -731,7 +732,7 @@ pub(crate) fn promote_reusable_assessment(
 /// be consumed. A `child` trigger, or a run with no trigger, is not an
 /// operator or routine request.
 pub(crate) fn classify_explicit_assessment_reuse(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
 ) -> Result<ExplicitAssessmentReuse, OrbitError> {
     classify_reuse(runtime, task, true, PromotionPolicy::Drain)
@@ -740,7 +741,7 @@ pub(crate) fn classify_explicit_assessment_reuse(
 /// Classify the latest pilot for reuse, optionally without the live-pilot
 /// hold for a drain child preparing its own batch.
 pub(super) fn classify_reuse(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     hold_live_pilot: bool,
     promotion_policy: PromotionPolicy,
@@ -1030,9 +1031,9 @@ fn promotable_reuse(
 pub(super) mod approval_hook {
     use std::cell::RefCell;
 
-    use crate::OrbitRuntime;
+    use crate::runtime::Run;
 
-    pub(in crate::app::task::pilot) type Hook = Box<dyn FnMut(&OrbitRuntime, &str)>;
+    pub(in crate::app::task::pilot) type Hook = Box<dyn FnMut(&Run, &str)>;
 
     thread_local! {
         static BEFORE_LOCK: RefCell<Option<Hook>> = RefCell::new(None);
@@ -1042,7 +1043,7 @@ pub(super) mod approval_hook {
         BEFORE_LOCK.with(|slot| *slot.borrow_mut() = hook);
     }
 
-    pub(super) fn before_lock(runtime: &OrbitRuntime, task_id: &str) {
+    pub(super) fn before_lock(runtime: &Run, task_id: &str) {
         BEFORE_LOCK.with(|slot| {
             if let Some(hook) = slot.borrow_mut().as_mut() {
                 hook(runtime, task_id);

@@ -62,7 +62,7 @@ fn tasks_done(stats: &serde_json::Value, family: &str) -> u64 {
 fn friction_stats_reads_a_decided_commit_without_waiting_for_its_bundle_writer() {
     let (runtime, _root) = runtime();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Friction stats observation fixture".into(),
             description: "Fixture task.".into(),
@@ -74,7 +74,7 @@ fn friction_stats_reads_a_decided_commit_without_waiting_for_its_bundle_writer()
     .unwrap();
     // Attribute the backlog task, so only its status keeps it out of the count.
     task::update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             implemented_by: Some(Some("grok".into())),
@@ -84,9 +84,12 @@ fn friction_stats_reads_a_decided_commit_without_waiting_for_its_bundle_writer()
         None,
     )
     .unwrap();
-    let before =
-        orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.friction.stats", json!({}))
-            .expect("settled stats");
+    let before = orbit_core::adapter::tool_execution::run_tool(
+        runtime.run(),
+        "orbit.friction.stats",
+        json!({}),
+    )
+    .expect("settled stats");
     assert_eq!(
         tasks_done(&before, "grok"),
         0,
@@ -151,9 +154,12 @@ fn friction_stats_reads_a_decided_commit_without_waiting_for_its_bundle_writer()
     ready_rx
         .recv_timeout(Duration::from_secs(5))
         .expect("writer publishes the decided envelope");
-    let during =
-        orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.friction.stats", json!({}))
-            .expect("stats during apply");
+    let during = orbit_core::adapter::tool_execution::run_tool(
+        runtime.run(),
+        "orbit.friction.stats",
+        json!({}),
+    )
+    .expect("stats during apply");
     let released = release_tx.send(());
     writer
         .join()
@@ -174,7 +180,7 @@ fn friction_stats_reads_a_decided_commit_without_waiting_for_its_bundle_writer()
 fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_others() {
     let (runtime, _root) = runtime();
     let done_task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Done in period".into(),
             description: "Counts in period.".into(),
@@ -185,7 +191,7 @@ fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_other
     )
     .unwrap();
     task::force_update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &done_task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -198,7 +204,7 @@ fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_other
     .unwrap();
     // Archiving a completed task still preserves its Done transition.
     let done_then_archived = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Done then archived in period".into(),
             description: "Counts from Done transition.".into(),
@@ -209,7 +215,7 @@ fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_other
     )
     .unwrap();
     task::force_update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &done_then_archived.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -221,7 +227,7 @@ fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_other
     )
     .unwrap();
     task::force_update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &done_then_archived.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Archived),
@@ -234,7 +240,7 @@ fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_other
 
     // Archived directly without any Done transition must be excluded.
     let archived_without_done = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Archived without Done".into(),
             description: "Excluded from period Done count.".into(),
@@ -245,7 +251,7 @@ fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_other
     )
     .unwrap();
     task::force_update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &archived_without_done.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Archived),
@@ -258,7 +264,7 @@ fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_other
     .unwrap();
 
     orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.friction.add",
         json!({"body": "Period filter parity", "model": "grok"}),
     )
@@ -266,7 +272,7 @@ fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_other
 
     let month = chrono::Utc::now().format("%Y-%m").to_string();
     let in_period = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.friction.stats",
         json!({"month": month}),
     )
@@ -281,7 +287,7 @@ fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_other
     let future_from = (chrono::Utc::now() + chrono::Duration::hours(1))
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let after_period = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.friction.stats",
         json!({"from": future_from}),
     )
@@ -322,7 +328,7 @@ fn date_filtered_friction_stats_leaves_pending_commit_untouched_and_surfaces_inc
 
     let (runtime, _root) = runtime();
     let done_task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Pending history stats fixture".into(),
             description: "Fixture task.".into(),
@@ -333,7 +339,7 @@ fn date_filtered_friction_stats_leaves_pending_commit_untouched_and_surfaces_inc
     )
     .unwrap();
     task::force_update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &done_task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -345,7 +351,7 @@ fn date_filtered_friction_stats_leaves_pending_commit_untouched_and_surfaces_inc
     )
     .unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.friction.add",
         json!({"body": "Pending commit report", "model": "grok"}),
     )
@@ -395,7 +401,7 @@ fn date_filtered_friction_stats_leaves_pending_commit_untouched_and_surfaces_inc
 
     let pending_stats = tracing::subscriber::with_default(subscriber, || {
         orbit_core::adapter::tool_execution::run_tool(
-            &runtime,
+            runtime.run(),
             "orbit.friction.stats",
             json!({"month": month}),
         )
@@ -447,7 +453,7 @@ fn date_filtered_friction_stats_leaves_pending_commit_untouched_and_surfaces_inc
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&database, std::fs::Permissions::from_mode(0o400)).unwrap();
         let ro_stats = orbit_core::adapter::tool_execution::run_tool(
-            &runtime,
+            runtime.run(),
             "orbit.friction.stats",
             json!({"month": month}),
         )
@@ -474,7 +480,7 @@ fn date_filtered_friction_stats_leaves_pending_commit_untouched_and_surfaces_inc
     assert_eq!(journal_state().as_deref(), Some("aborted"));
     assert!(!lease.exists());
     let settled_stats = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.friction.stats",
         json!({"month": month}),
     )

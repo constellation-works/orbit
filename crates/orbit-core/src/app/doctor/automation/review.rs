@@ -2,6 +2,7 @@
 //! after-landing review in one row [ORB-20099].
 
 use crate::app::doctor::*;
+use crate::runtime::Run;
 
 /// Every automatic-review switch in one row [ORB-13992] [ORB-20099]:
 /// before-PR review (deprecated `review.timing = before_pr`, its minutes and
@@ -21,7 +22,7 @@ use crate::app::doctor::*;
 /// that does not, or trailing `origin/<branch>` past the batch's
 /// `max_wait_minutes`. The trail is the remote-tracking ref already in the
 /// checkout; this check does not fetch.
-pub(in crate::app::doctor) fn doctor_check_review(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(in crate::app::doctor) fn doctor_check_review(runtime: &Run) -> WorkspaceDoctorResult {
     const CHECK: &str = "review";
     let switches = match crate::app::review::review_switches(runtime, chrono::Utc::now()) {
         Ok(switches) => switches,

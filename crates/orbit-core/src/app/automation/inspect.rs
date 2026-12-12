@@ -12,12 +12,12 @@ use orbit_types::workflow::{
 };
 
 use super::{SourceCache, ownership};
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// An enabled delivery definition this host owns whose configured branch does
@@ -223,13 +223,13 @@ pub fn unadmittable_delivery_definitions(
 /// Every delivery auto-task here holding a stopped claimed or admitted action, in
 /// definition order, by the same rule reset and recovery accept.
 pub fn wedged_delivery_consumers(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     now: DateTime<Utc>,
 ) -> Result<Vec<WedgedConsumer>, OrbitError> {
-    if runtime.automation_machine_identity().is_none() {
+    if runtime.stored().automation_machine_identity().is_none() {
         return Ok(vec![]);
     }
-    let store = runtime.sqlite_store()?;
+    let store = runtime.stored().sqlite_store()?;
     let mut wedged = Vec::new();
     for definition in
         crate::app::port::AutomationAutoTask(runtime.host()).listed_auto_task_definitions()?
@@ -285,7 +285,7 @@ pub(super) fn branch_unavailable(source: &Source<'_>, branch: &str) -> Option<St
 }
 
 pub(crate) fn inspect_auto_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     now: DateTime<Utc>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
@@ -298,7 +298,7 @@ pub(crate) fn inspect_auto_task(
 /// computed result. Batch dashboard inspection reuses its request's metadata
 /// listing rather than querying task state again for every definition.
 pub(crate) fn inspect_auto_task_with_open_instance(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     now: DateTime<Utc>,
     has_open_instance: bool,
@@ -307,7 +307,7 @@ pub(crate) fn inspect_auto_task_with_open_instance(
 }
 
 fn inspect_auto_task_inner(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     now: DateTime<Utc>,
     has_open_instance: impl FnOnce() -> Result<bool, OrbitError>,
@@ -336,7 +336,7 @@ fn inspect_auto_task_inner(
 
 #[cfg(feature = "test-support")]
 pub fn inspect_routine(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     now: DateTime<Utc>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
@@ -344,7 +344,7 @@ pub fn inspect_routine(
 }
 
 pub(crate) fn inspect_routine_with_cache(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     now: DateTime<Utc>,
     cache: &SourceCache,
@@ -357,7 +357,7 @@ pub(crate) fn inspect_routine_with_cache(
 }
 
 fn inspect_routine_status(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     now: DateTime<Utc>,
     cache: &SourceCache,
@@ -394,7 +394,7 @@ fn inspect_routine_status(
 }
 
 fn inspect(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: Inspection<'_>,
     now: DateTime<Utc>,
     cache: Option<&SourceCache>,
@@ -412,7 +412,7 @@ fn inspect(
     } = request;
 
     let consumer = super::consumer_key(runtime.stored(), kind, name)?;
-    let store = runtime.sqlite_store()?;
+    let store = runtime.stored().sqlite_store()?;
     let state = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))?;
@@ -464,13 +464,13 @@ fn inspect(
             None => branch_unavailable(
                 &match cache {
                     Some(cache) => Source::read_only_with_cache(
-                        &runtime.paths().repo_root,
+                        &runtime.base().paths().repo_root,
                         cache,
-                        runtime.execution_env_policy().process_env(),
+                        runtime.base().execution_env_policy().process_env(),
                     ),
                     None => Source::new(
-                        &runtime.paths().repo_root,
-                        runtime.execution_env_policy().process_env(),
+                        &runtime.base().paths().repo_root,
+                        runtime.base().execution_env_policy().process_env(),
                     ),
                 },
                 &trigger.branch,

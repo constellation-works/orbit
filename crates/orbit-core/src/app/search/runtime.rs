@@ -4,8 +4,8 @@ use orbit_store::contract::TaskListFilter;
 use super::candidate::BranchContext;
 use super::filter::{SearchStatusFilters, resolve_decision_states};
 use super::{GlobalSearchParams, GlobalSearchResponse, merge_round_robin, whitespace_query_note};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Rebuild the lexical task corpus, including previously unindexed tasks.
@@ -92,7 +92,7 @@ pub(crate) fn search_index_coverage(
 /// unchanged. Anything wider fans out through the workspace catalog and
 /// fuses the per-workspace result sets [ORB-11027].
 pub fn global_search(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: GlobalSearchParams,
 ) -> Result<GlobalSearchResponse, OrbitError> {
     if params.workspaces.is_federated() {
@@ -103,7 +103,7 @@ pub fn global_search(
 
 /// Search one checkout, optionally with an authorized shared friction branch.
 pub(super) fn workspace_search(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: GlobalSearchParams,
     scope: Option<(&crate::unit::friction::ReadScope, usize)>,
     include_frictions: bool,

@@ -7,9 +7,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::SweepOptions;
-use crate::OrbitRuntime;
 use crate::app::routine::loader::{DiscoveredWorkspaces, RoutineLoadError};
 use crate::app::run::PullSettlementOutcome;
+use crate::runtime::Run;
 use crate::runtime::host_signal::{HostSignalProbe, ScheduledShutdown};
 
 /// Load the `clock.env` values any discovered workspace's effective
@@ -26,7 +26,7 @@ pub(super) fn load_clock_env_for(
         .entries
         .iter()
         .chain(&discovered.replicas)
-        .flat_map(|(_, runtime)| runtime.child_env_default_names())
+        .flat_map(|(_, runtime)| runtime.base().child_env_default_names())
         .collect();
     let pass: Vec<String> = pass.into_iter().collect();
     match orbit_common::security::operator_env::load_clock_env(
@@ -72,11 +72,11 @@ pub(super) fn tick_allows_workspace(
 /// Run one sweep phase for each workspace while enforcing its deadline and
 /// standardizing failures into the phase's existing warning event.
 pub(super) fn each_workspace_in_tick<'a, T>(
-    workspaces: impl Iterator<Item = &'a (Workspace, OrbitRuntime)>,
+    workspaces: impl Iterator<Item = &'a (Workspace, Run)>,
     deadline: Instant,
     skipped: &mut BTreeSet<String>,
     failed_event: Option<&'static str>,
-    mut phase: impl FnMut(&Workspace, &OrbitRuntime) -> Result<T, OrbitError>,
+    mut phase: impl FnMut(&Workspace, &Run) -> Result<T, OrbitError>,
 ) {
     for (workspace, runtime) in workspaces {
         if !tick_allows_workspace(deadline, workspace, skipped) {
@@ -99,7 +99,7 @@ pub(super) fn each_workspace_in_tick<'a, T>(
 
 /// Deliver one checkout's recorded pull settlements, logging what is still
 /// pending; the next tick retries it.
-pub(super) fn deliver_recorded_pull_settlements(workspace: &Workspace, runtime: &OrbitRuntime) {
+pub(super) fn deliver_recorded_pull_settlements(workspace: &Workspace, runtime: &Run) {
     for entry in crate::unit::pull_drain::deliver_recorded_pull_settlements(runtime) {
         match entry.outcome {
             PullSettlementOutcome::Settled | PullSettlementOutcome::ClosedObsolete => {

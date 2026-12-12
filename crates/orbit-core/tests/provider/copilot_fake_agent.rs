@@ -151,7 +151,9 @@ fn dispatch(harness: &Harness, spec: AgentLoopSpec) -> DispatchOutcome {
         }),
         audit,
         run_id: "copilot-fake",
-        host: Some(&orbit_core::test_support::EngineHost::new(&harness.runtime)),
+        host: Some(&orbit_core::test_support::EngineHost::new(
+            harness.runtime.run(),
+        )),
     })
     .expect("dispatch copilot cli backend")
 }

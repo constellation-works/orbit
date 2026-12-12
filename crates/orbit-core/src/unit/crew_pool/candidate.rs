@@ -28,10 +28,10 @@ use super::purpose::{
     purpose_assignment_candidates, purpose_pool_candidates_on, task_crew_purpose,
 };
 use super::task_type::{task_type_pool_route, type_assignment_candidates, type_pool_candidates};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{CrewCandidate, InspectionPool};
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
 use crate::unit::executor::can_inspect;
@@ -240,7 +240,7 @@ pub(crate) fn auto_crew_pools_for_input(
 /// A `<crew>@auto` member resolves against the task here
 /// ([`task_auto_effort_subject`]), whichever fallback produced it.
 pub(crate) fn auto_task_crew_candidates(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CapturedCrewPools,
     explicit: Option<&str>,
@@ -260,6 +260,7 @@ pub(crate) fn auto_task_crew_candidates(
     }
     let crew_source = task_crew_source(rt.stored(), task)?;
     let assigned = rt
+        .host()
         .crew_unless_retired(task.crew.as_deref())
         .and_then(non_empty)
         .is_some();
@@ -303,7 +304,7 @@ pub(crate) fn auto_task_crew_candidates(
 }
 
 pub(super) fn auto_task_crew_candidates_before_model_access(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CapturedCrewPools,
     explicit: Option<&str>,
@@ -317,7 +318,7 @@ pub(super) fn auto_task_crew_candidates_before_model_access(
 }
 
 fn auto_task_crew_candidates_unresolved(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CapturedCrewPools,
     explicit: Option<&str>,
@@ -326,7 +327,8 @@ fn auto_task_crew_candidates_unresolved(
     if explicit.and_then(non_empty).is_some() {
         return Ok((
             vec![sole_candidate(
-                rt.resolve_crew_for_task(explicit, task.crew.as_deref())?,
+                rt.host()
+                    .resolve_crew_for_task(explicit, task.crew.as_deref())?,
             )],
             "explicit".to_string(),
             Some(RedrawReason::RunCrew),
@@ -350,9 +352,9 @@ fn auto_task_crew_candidates_unresolved(
         return Ok(result);
     };
     let pool = if source == CrewSource::Other(orbit_config::REVIEW_CREW_KEY.to_string()) {
-        let policy = rt.operation_policy();
+        let policy = rt.base().operation_policy();
         let source_key = source.to_string();
-        let crew_settings = rt.admission_crew_settings();
+        let crew_settings = rt.host().admission_crew_settings();
         let pool =
             canonical_crew_pool(&policy.review_crew.value, &crew_settings.crews, &source_key)?;
         pool_member_candidates(rt.host(), &pool.entries, &source_key, PoolHost::Executing)?
@@ -451,14 +453,14 @@ pub(crate) fn usage_pressure_redraw_view(
 /// owner's store — and the ticket is seeded from the claim, so every
 /// resolution of the leaf's crew in this run draws the same member.
 pub(crate) fn claimed_leaf_redrawn_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     task_id: &str,
     crew: Option<&str>,
     crew_source: Option<&CrewSource>,
     complexity: Option<TaskComplexity>,
 ) -> Result<Option<String>, OrbitError> {
-    let Some(original) = rt.crew_unless_retired(crew).and_then(non_empty) else {
+    let Some(original) = rt.host().crew_unless_retired(crew).and_then(non_empty) else {
         return Ok(None);
     };
     let Some(source) = crew_source.filter(|source| source.is_automatic()) else {
@@ -497,7 +499,7 @@ pub(crate) fn claimed_leaf_redrawn_crew(
 }
 
 fn claimed_leaf_redraw(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     task_id: &str,
     original: &str,
@@ -505,8 +507,9 @@ fn claimed_leaf_redraw(
     complexity: Option<TaskComplexity>,
     refusals: &MuseModelRefusals,
 ) -> Result<Option<String>, OrbitError> {
-    let pressure = rt.provider_limit_policy().usage_pressure.applies();
+    let pressure = rt.host().provider_limit_policy().usage_pressure.applies();
     let refused = rt
+        .host()
         .resolve_crew_for_task(Some(original), None)
         .ok()
         .filter(|crew| refusals.rejects_crew_model(crew))
@@ -591,7 +594,7 @@ fn claimed_leaf_redraw(
             }) && gate.limit_for(&candidate.crew).is_none()
         });
     }
-    let allowlist = rt.crew_allowlist_from_input(input)?;
+    let allowlist = rt.host().crew_allowlist_from_input(input)?;
     let drawable = |candidate: &CrewCandidate| {
         candidate.weight > 0
             && allowlist
@@ -618,7 +621,7 @@ fn claimed_leaf_redraw(
     let weighting = weighted_candidates(
         &mut crews,
         allowlist.as_ref(),
-        &rt.provider_limit_policy().usage_pressure,
+        &rt.host().provider_limit_policy().usage_pressure,
         || task::usage_pressure_read(rt.host(), chrono::Utc::now()),
     );
     if weighting.is_none() && excluded.is_empty() {
@@ -652,7 +655,7 @@ fn claimed_leaf_redraw(
 /// admission, or a pulling executor's OS when the owner redraws a pulled
 /// task's crew for it.
 pub(crate) fn unheld_task_crew_candidates(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CapturedCrewPools,
     host: PoolHost<'_>,
@@ -664,7 +667,7 @@ pub(crate) fn unheld_task_crew_candidates(
 /// automatic pool against this host's current policy without asking this
 /// host's experiment store for an owner-side assignment.
 pub(crate) fn unheld_claimed_leaf_crew_candidates(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CapturedCrewPools,
 ) -> Result<(Vec<CrewCandidate>, String), OrbitError> {
@@ -672,7 +675,7 @@ pub(crate) fn unheld_claimed_leaf_crew_candidates(
 }
 
 fn unheld_task_crew_candidates_for(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CapturedCrewPools,
     include_experiment: bool,
@@ -723,6 +726,7 @@ fn unheld_task_crew_candidates_for(
             .as_ref()
             .is_some_and(|source| source.is_admission_writeback());
     let unassigned = rt
+        .host()
         .crew_unless_retired(task.crew.as_deref())
         .and_then(non_empty)
         .is_none();
@@ -795,7 +799,7 @@ fn unheld_task_crew_candidates_for(
             return Ok((candidates, pool_source));
         }
         return Ok((
-            vec![sole_candidate(rt.resolve_crew_for_task(None, None)?)],
+            vec![sole_candidate(rt.host().resolve_crew_for_task(None, None)?)],
             "default".to_string(),
         ));
     }
@@ -806,6 +810,7 @@ fn unheld_task_crew_candidates_for(
     // A pin of a crew outside those pools stays the caller's decision
     // and is resolved below, with no substitution.
     if let Some(crew) = rt
+        .host()
         .crew_unless_retired(task.crew.as_deref())
         .and_then(non_empty)
     {
@@ -813,7 +818,9 @@ fn unheld_task_crew_candidates_for(
             return Ok(redrawn);
         }
         return Ok((
-            vec![sole_candidate(rt.resolve_crew_for_task(None, Some(crew))?)],
+            vec![sole_candidate(
+                rt.host().resolve_crew_for_task(None, Some(crew))?,
+            )],
             "task.crew".to_string(),
         ));
     }
@@ -826,7 +833,7 @@ fn unheld_task_crew_candidates_for(
         return Ok(drawn);
     }
     Ok((
-        vec![sole_candidate(rt.effective_task_crew(task)?)],
+        vec![sole_candidate(rt.host().effective_task_crew(task)?)],
         "default".to_string(),
     ))
 }

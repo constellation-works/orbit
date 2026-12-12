@@ -23,7 +23,7 @@ fn task_add_redacts_secrets_in_stored_fields() {
     let sk_key = "sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd";
     let bearer_token = "abc123def456ghi789SECRETTOKEN";
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: format!("Fix auth using {sk_key}"),
             description: format!("Header pasted: Authorization: Bearer {bearer_token}"),

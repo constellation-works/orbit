@@ -7,13 +7,13 @@ use orbit_common::protocol::tool_input::required_string;
 use orbit_types::workflow::{JobRunTrigger, RoutineTrigger};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::auto_task::AutoTaskToggleProfile;
 use crate::app::routine::{
     FireField, RoutineField, checkout_routine_statuses, edit_checkout_routine_trigger,
     toggle_checkout_routine,
 };
 use crate::app::run::JobCatalogFilter;
+use crate::runtime::Run;
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 
 /// A routine list item's status columns; `description` is bounded on render.
@@ -54,7 +54,7 @@ fn text(value: &str) -> String {
 }
 
 pub(super) fn read(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     scope: &str,
     offset: usize,
     limit: usize,
@@ -66,6 +66,7 @@ pub(super) fn read(
     // Auto-task and job controls keep the general coordination guard, so a
     // replica projects them unavailable with the owner named.
     let coordination_refusal = runtime
+        .stored()
         .ensure_coordination_task_write_permitted()
         .err()
         .map(|error| text(&error.to_string()));
@@ -139,7 +140,7 @@ pub(super) fn read(
 
 /// The shared listing's rows and bounded diagnostics.
 fn auto_task_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     coordination_refusal: Option<&str>,
 ) -> Result<AutoTaskProjection, OrbitError> {
     use crate::app::auto_task::AutoTaskListingProfile;
@@ -194,7 +195,7 @@ fn trigger_field(input: &Value, key: &str) -> Result<RoutineTrigger, OrbitError>
 }
 
 pub(in crate::adapter::tool_host) fn control(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     trigger: JobRunTrigger,
 ) -> Result<Value, OrbitError> {
@@ -204,7 +205,9 @@ pub(in crate::adapter::tool_host) fn control(
     // A routine edit carries its own checkout-role authority; every other
     // control is a coordination write.
     if kind != "routine" {
-        runtime.ensure_coordination_task_write_permitted()?;
+        runtime
+            .stored()
+            .ensure_coordination_task_write_permitted()?;
     }
     let allowed = match (kind.as_str(), action.as_str()) {
         ("routine", "toggle") => vec!["expected_enabled", "enabled", "target"],

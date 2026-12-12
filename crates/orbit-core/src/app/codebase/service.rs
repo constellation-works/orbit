@@ -33,7 +33,7 @@ use super::fact::CodebaseFacts;
 use super::regression::RegressionFilter;
 use super::section::{Params, ROW_LIMIT, Rollup};
 use super::{detail, fact, related, section};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 const DEFAULT_WINDOW: &str = "90d";
 
@@ -194,7 +194,7 @@ enum CheckoutPresence {
 /// task whose history cannot be read keeps its envelope facts. Landed paths
 /// and pilot receipts use task-history receipts only, without delivery
 /// observation.
-pub fn codebase_scan(rt: &OrbitRuntime) -> Result<CodebaseFacts, OrbitError> {
+pub fn codebase_scan(rt: &Run) -> Result<CodebaseFacts, OrbitError> {
     fact::scan(rt, None, true, None)
 }
 
@@ -203,7 +203,7 @@ pub fn codebase_scan(rt: &OrbitRuntime) -> Result<CodebaseFacts, OrbitError> {
 /// scorecards list and stamp every task for their own facts first),
 /// so the combined scan lists and stamps once, not twice.
 pub(crate) fn codebase_scan_with_tasks(
-    rt: &OrbitRuntime,
+    rt: &Run,
     tasks: Vec<orbit_types::task::Task>,
     stamps: std::collections::BTreeMap<String, String>,
 ) -> Result<CodebaseFacts, OrbitError> {
@@ -213,16 +213,13 @@ pub(crate) fn codebase_scan_with_tasks(
 /// Scan facts for related-file queries in this window. Delivery fallback
 /// is restricted to done tasks in the window; cache separately from the
 /// history-only analytics scan and from other windows.
-pub fn codebase_related_scan(
-    rt: &OrbitRuntime,
-    query: &CodebaseQuery,
-) -> Result<CodebaseFacts, OrbitError> {
+pub fn codebase_related_scan(rt: &Run, query: &CodebaseQuery) -> Result<CodebaseFacts, OrbitError> {
     fact::scan(rt, Some(&query.params()), true, None)
 }
 
 /// Scan, then rank for `query`. For callers that keep no scan, so the
 /// response reports a cache period of zero.
-pub fn scan_analytics(rt: &OrbitRuntime, query: &CodebaseQuery) -> Result<Value, OrbitError> {
+pub fn scan_analytics(rt: &Run, query: &CodebaseQuery) -> Result<Value, OrbitError> {
     Ok(codebase_analytics(
         &codebase_scan(rt)?,
         query,
@@ -232,17 +229,13 @@ pub fn scan_analytics(rt: &OrbitRuntime, query: &CodebaseQuery) -> Result<Value,
 
 /// Scan history-only facts, including landed receipts, then report one
 /// path's standing in every ranking without observing delivery runs.
-pub fn scan_path_detail(
-    rt: &OrbitRuntime,
-    query: &CodebaseQuery,
-    path: &str,
-) -> Result<Value, OrbitError> {
+pub fn scan_path_detail(rt: &Run, query: &CodebaseQuery, path: &str) -> Result<Value, OrbitError> {
     codebase_path_detail(&codebase_scan(rt)?, query, path)
 }
 
 /// Scan and rank files that changed alongside one repository file.
 pub fn scan_related(
-    rt: &OrbitRuntime,
+    rt: &Run,
     query: &CodebaseQuery,
     path: &str,
     top: usize,

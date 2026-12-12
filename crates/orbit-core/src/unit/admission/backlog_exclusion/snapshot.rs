@@ -25,12 +25,12 @@ use super::{
     BacklogSnapshot, BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason,
     sort_tasks_for_automatic_dispatch,
 };
-use crate::OrbitRuntime;
 use crate::app::run::PublishedResume;
 use crate::app::task;
 use crate::app::task::ci_sweep_resolution::{CiSweepResolution, repair_candidate};
 use crate::app::task::{AdmissionProviderPass, standing_baseline_hold_from_history};
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::{
@@ -77,7 +77,7 @@ pub(crate) fn workspace_ship_mode(runtime: &Base) -> ShipMode {
 /// while recording pilot handoffs; the snapshot does not read those bundles
 /// again.
 pub(crate) fn backlog_snapshot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     allowlist: Option<&CrewAllowlist>,
     pools: &CapturedCrewPools,
@@ -105,7 +105,7 @@ pub(crate) fn backlog_snapshot(
 /// `shared_status` lets one aggregate read reuse the registry-global status
 /// index across its workspaces instead of reading it once for each.
 pub(crate) fn backlog_snapshot_observed(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     allowlist: Option<&CrewAllowlist>,
     pools: &CapturedCrewPools,
@@ -130,7 +130,7 @@ pub(crate) fn backlog_snapshot_observed(
 /// `mode` is the ship mode the admitted work will be delivered in; a task's
 /// `delivery:<job>` selection is checked against it.
 pub(super) fn backlog_snapshot_in_mode(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     allowlist: Option<&CrewAllowlist>,
     pools: &CapturedCrewPools,
@@ -153,7 +153,7 @@ pub(super) fn backlog_snapshot_in_mode(
     // lookup. Everything below borrows from it: the backlog is a vector of
     // references and the snapshot hands back IDs.
     let mut task_lookup = admission_population(
-        runtime.stores().tasks(),
+        runtime.stored().stores().tasks(),
         matches!(read_mode, BacklogReadMode::Observation { .. }),
     )
     .map_err(|error| PassError::store(action, "list tasks", error))?;
@@ -219,12 +219,12 @@ pub(super) fn backlog_snapshot_in_mode(
         }
     };
     let reference_index = TaskReferenceIndex::from_status_index(&status_by_id);
-    let workspace_root = runtime.paths().repo_root.as_path();
+    let workspace_root = runtime.base().paths().repo_root.as_path();
     // Status-based holders omit `no-diff-expected` and apply the workspace's
     // unlocked-path policy. Ordinary claims retain the surface their admission
     // froze; known no-diff holders remain exempt from context locks.
-    let unlocked = runtime.unlocked_context_paths();
-    let lock_modes = runtime.footprint_lock_modes();
+    let unlocked = runtime.base().unlocked_context_paths();
+    let lock_modes = runtime.base().footprint_lock_modes();
     let mut lock_holders = active_task_lock_holders(task_lookup.values(), workspace_root, unlocked);
     // A follower has no local leaf run, and the task population need not show
     // its frozen surface. Reservation expiry does not release that surface.
@@ -252,6 +252,7 @@ pub(super) fn backlog_snapshot_in_mode(
     // be read leaves the ordinary order, never a failed pass.
     let expiring_batches = expiring_backlog_batches(runtime.stored(), &backlog);
     let executor_host_os = runtime
+        .host()
         .executor_host_os_limits()
         .map_err(|error| PassError::store(action, "read executor host operating systems", error))?;
     // [ORB-17304] Within a band, work only the owner can run among the live
@@ -420,7 +421,7 @@ pub(super) fn backlog_snapshot_in_mode(
     });
     // A `ui` task is left for a host with a verified browser kit. The kit is
     // read once per pass, so one installed mid-window counts at the next.
-    let kit_verified = runtime.browser_kit_verified();
+    let kit_verified = runtime.host().browser_kit_verified();
     backlog.retain(|task| {
         let Some(exclusion) = browser_kit_exclusion(task, kit_verified) else {
             return true;
@@ -467,7 +468,10 @@ pub(super) fn backlog_snapshot_in_mode(
         };
         match history {
             Ok(history) => {
-                match task::upgrade_readmission_deferral(&runtime.paths().global_dir, &history) {
+                match task::upgrade_readmission_deferral(
+                    &runtime.base().paths().global_dir,
+                    &history,
+                ) {
                     None => true,
                     Some(why) => {
                         excluded.push(BacklogTaskExclusion {
@@ -538,12 +542,12 @@ pub(super) fn backlog_snapshot_in_mode(
     // A done dependency whose commits have not reached the base would fail
     // worktree setup on every pass. Only admission refreshes a stale
     // tracking ref; an observation never touches the network.
-    let dependency_repo_root = runtime.paths().repo_root.as_path();
-    let dependency_base = runtime.workspace_base_branch().to_string();
+    let dependency_repo_root = runtime.base().paths().repo_root.as_path();
+    let dependency_base = runtime.base().workspace_base_branch().to_string();
     super::dependency_delivery::withhold_undelivered_dependencies(
         runtime,
         super::dependency_delivery::DependencyDeliveryContext {
-            env: runtime.env(),
+            env: runtime.base().env(),
             repo_root: dependency_repo_root,
             base: &dependency_base,
             statuses: &status_by_id,
@@ -562,7 +566,7 @@ pub(super) fn backlog_snapshot_in_mode(
     // to local delivery would fail at local-route admission.
     // [ORB-16572] A layer the admitting run added with `--review` holds them
     // too: its children inherit it whatever the policy says.
-    let policy = runtime.operation_policy();
+    let policy = runtime.base().operation_policy();
     let run_option_layer = review
         .filter(|admission| admission.timing_source == REVIEW_RUN_OPTION_SOURCE)
         .and_then(|admission| ReviewLayer::from_timing(admission.timing));
@@ -627,6 +631,7 @@ pub(super) fn backlog_snapshot_in_mode(
     };
     let has_muse = LazyCell::new(|| {
         runtime
+            .host()
             .admission_crew_settings()
             .crews
             .values()
@@ -905,8 +910,9 @@ pub(super) fn backlog_snapshot_in_mode(
         lock_holders,
         remote_claims: claims.remote_claim_tasks(
             runtime
+                .stored()
                 .automation_machine_identity()
-                .or(runtime.workspace_owner_machine_id()),
+                .or(runtime.base().workspace_owner_machine_id()),
         ),
         expiring_batches,
         dispatch_order,

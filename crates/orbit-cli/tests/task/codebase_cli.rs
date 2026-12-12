@@ -44,7 +44,7 @@ fn codebase_cli_ranks_paths_and_lists_the_tasks_behind_a_count() {
         );
         let add = |title: &str, status: TaskStatus, relations: Vec<TaskRelation>| {
             orbit_core::app::task::add_task(
-                &runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: title.into(),
                     description: "codebase analytics fixture".into(),
@@ -268,7 +268,7 @@ fn codebase_cli_marks_the_absent_partner_in_a_path_show() {
             ActorIdentity::human("codebase-fixture"),
         );
         let task = orbit_core::app::task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "coupled paths".into(),
                 description: "codebase analytics fixture".into(),
@@ -279,7 +279,7 @@ fn codebase_cli_marks_the_absent_partner_in_a_path_show() {
         )
         .unwrap();
         let reservation = orbit_core::app::run::reserve_task_locks(
-            &runtime,
+            runtime.run(),
             json!({"task_ids": [task.id.to_string()], "ttl_seconds": 600}),
             None,
             None,
@@ -563,7 +563,7 @@ fn run_coupling_pairs_analytics(
         );
         for (index, (first, second, _, _)) in pairs.iter().enumerate() {
             let task = orbit_core::app::task::add_task(
-                &runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: format!("coupled paths {index}"),
                     description: "codebase analytics fixture".into(),
@@ -575,7 +575,7 @@ fn run_coupling_pairs_analytics(
             .unwrap();
             let id = task.id.to_string();
             let reservation = orbit_core::app::run::reserve_task_locks(
-                &runtime,
+                runtime.run(),
                 json!({"task_ids": [id], "ttl_seconds": 600}),
                 None,
                 None,
@@ -731,7 +731,7 @@ fn codebase_related_cli_reports_landed_markdown_partner() {
             ActorIdentity::human("codebase-fixture"),
         );
         orbit_core::app::task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "landed fixture".into(),
                 context_files: vec!["file:src/lib.rs".into()],
@@ -947,7 +947,7 @@ fn pilot_cli_ranks_task_pilot_crews_against_the_landed_diff() {
             )
             .unwrap();
         orbit_core::app::task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "piloted fixture".into(),
                 status: Some(TaskStatus::Done),
@@ -1103,7 +1103,7 @@ fn codebase_delivery_reads_are_lazy_and_window_bounded() {
             ActorIdentity::human("codebase-fixture"),
         );
         let task = orbit_core::app::task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 status: Some(status),
@@ -1116,7 +1116,7 @@ fn codebase_delivery_reads_are_lazy_and_window_bounded() {
         .to_string();
         // No host checkpoint is present: observing the run must still resolve
         // its repository and report unavailable delivery rather than a landing.
-        orbit_core::test_support::EngineHost::new(&runtime)
+        orbit_core::test_support::EngineHost::new(runtime.run())
             .insert_job_run(
                 "codebase_fixture",
                 1,

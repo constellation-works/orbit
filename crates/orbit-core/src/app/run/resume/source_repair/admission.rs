@@ -30,7 +30,6 @@ use super::{
     source_repair_reservation_digests, source_successor_unchanged,
     submit_resident_quota_completion,
 };
-use crate::OrbitRuntime;
 use crate::app::run::PipelineSubmission;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::resume::plan::ResumePlan;
@@ -39,6 +38,7 @@ use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::{ConflictSourceRepairRoute, EngineHostPort};
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
@@ -138,7 +138,7 @@ enum AuthorizedRepair {
 }
 
 struct SourceRepairSubmission<'a> {
-    rt: &'a OrbitRuntime,
+    rt: &'a Run,
     request: NormalizedSubmitRequest<'a>,
 }
 
@@ -578,21 +578,22 @@ impl SourceRepairSubmission<'_> {
 /// publication needs: its diagnosis as the evidence and the policy digest
 /// inspected now. A claimed delivery is still refused.
 pub(crate) fn submit_delivery_recovery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     source_id: &str,
     diagnosis: &str,
     authority: DeliveryRecoveryAuthority<'_>,
 ) -> Result<Value, OrbitError> {
-    rt.require_workspace_claim("orbit.task.resume_delivery", None)?;
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored()
+        .require_workspace_claim("orbit.task.resume_delivery", None)?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let mut response = None;
     // A refusal of a blocked task whose stopped run never published, or whose
     // failure handoff published an adoptable `[BLOCKED]` PR, names the requeue
     // route. Naming it asks git and the forge, so an observation refusal is
     // parked here and named only after the task write lock is released.
     let mut observation_refusal = None;
-    rt.stores().tasks().with_task_write_lock(task_id, &mut || {
+    rt.stored().stores().tasks().with_task_write_lock(task_id, &mut || {
         let (key, actor, provenance, binding, rework) = match authority {
             DeliveryRecoveryAuthority::Resident { action_key, actor } => {
                 if let Some(resumed) =
@@ -729,7 +730,7 @@ fn operator_rework_evidence(diagnosis: &str) -> String {
 /// How explicit source repair can resolve a conflicting pipeline
 /// publication given `task`'s current status and bound source run.
 pub(crate) fn pipeline_conflict_source_repair_route(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
 ) -> Result<ConflictSourceRepairRoute, OrbitError> {
     let Some(bound_id) = task.job_run_id.as_deref() else {
@@ -796,16 +797,13 @@ pub(crate) fn pipeline_conflict_source_repair_route(
 // Task meaning and the immutable publication are bound separately. Keeping
 // policy independent of task selectors allows the host's recorded delivery
 // widening while still refusing configuration changes before source effects.
-fn source_rework_policy(
-    rt: &OrbitRuntime,
-    actor: &str,
-    provenance: &str,
-) -> Result<String, OrbitError> {
+fn source_rework_policy(rt: &Run, actor: &str, provenance: &str) -> Result<String, OrbitError> {
     let mut definition =
         crate::app::run::load_v2_job_asset_by_name(rt.host(), workflow::TASK_PR_PIPELINE_JOB)?.1;
     orbit_engine::resolve_job_catalog_refs_for_execution(
         &mut definition,
-        &rt.v2_activity_catalog()
+        &rt.host()
+            .v2_activity_catalog()
             .map_err(|e| refuse(e.to_string()))?,
     )
     .map_err(|e| refuse(e.to_string()))?;
@@ -823,21 +821,18 @@ fn source_rework_policy(
         .remove("captured_at");
     let environment = rt.engine_host().validation_subprocess_environment();
     digest(&json!({
-        "schema_version":1, "workspace":rt.workspace_id()?,
-        "machine":rt.automation_machine_identity(), "actor":actor, "provenance":provenance,
+        "schema_version":1, "workspace":rt.base().workspace_id()?,
+        "machine":rt.stored().automation_machine_identity(), "actor":actor, "provenance":provenance,
         "definition":definition, "review":fresh,
         "gates":crate::app::run::host_validation_gates(rt).gates,
-        "operation":rt.operation_policy(), "crews":rt.settings().crews(),
-        "validation_policy":format!("{:?}",rt.settings().validation_env()),
+        "operation":rt.base().operation_policy(), "crews":rt.base().settings().crews(),
+        "validation_policy":format!("{:?}",rt.base().settings().validation_env()),
         "environment":format!("{environment:?}"),
     }))
 }
 
-pub(crate) fn validate_source_repair_admission(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<(), OrbitError> {
-    if rt.role().is_worker() {
+pub(crate) fn validate_source_repair_admission(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
+    if rt.base().role().is_worker() {
         return Err(refuse(
             "claimed executions cannot apply operator source repair",
         ));
@@ -883,13 +878,13 @@ pub(crate) fn validate_source_repair_admission(
         ));
     }
     retained_patch_unchanged(rt.host(), binding)?;
-    super::base_only_merge::verify_bound_base_only_merge(&rt.paths().repo_root, binding)?;
+    super::base_only_merge::verify_bound_base_only_merge(&rt.base().paths().repo_root, binding)?;
     if !source_successor_unchanged(rt, binding, run_id)? {
         return Err(refuse_authority(
             SourceRepairAuthorityRefusal::SuccessorChanged,
         ));
     }
-    refuse_active_task_deliveries(rt.stores().jobs(), &task.id, Some(run_id))?;
+    refuse_active_task_deliveries(rt.stored().stores().jobs(), &task.id, Some(run_id))?;
     if !source_owner_unchanged(rt.host(), &source, binding)? {
         return Err(refuse_authority(
             SourceRepairAuthorityRefusal::CheckpointOwnerChanged,
@@ -914,7 +909,7 @@ pub(crate) fn validate_source_repair_admission(
         ));
     }
     if binding.schema_version != 1
-        || binding.workspace_id != rt.workspace_id()?
+        || binding.workspace_id != rt.base().workspace_id()?
         || run
             .executed_on
             .as_ref()
@@ -928,10 +923,15 @@ pub(crate) fn validate_source_repair_admission(
         || run.retry_source_run_id.as_deref() != Some(binding.source_run_id.as_str())
         || task.job_run_id.as_deref() != Some(run_id)
         || task.status != TaskStatus::InProgress
-        || rt.automation_machine_identity() != Some(binding.machine_id.as_str())
+        || rt.stored().automation_machine_identity() != Some(binding.machine_id.as_str())
         || !repairable_published_source(rt.host(), &source, &task.id)?
         || run_owner_liveness(&source) != RunOwnerLiveness::Stopped
-        || rt.stores().jobs().local_pull_for_run(run_id)?.is_some()
+        || rt
+            .stored()
+            .stores()
+            .jobs()
+            .local_pull_for_run(run_id)?
+            .is_some()
         || !task::resolve_task_execution_claims(rt.stored(), &task.id)?.is_empty()
         || !history(rt.stored(), &task.id)?
             .iter()
@@ -946,24 +946,26 @@ pub(crate) fn validate_source_repair_admission(
 }
 
 pub(crate) fn source_repair_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     session: &ToolSessionContext,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    if agent_context_declared(&orbit_common::Env::capture()) || rt.role().is_worker() {
+    if agent_context_declared(&orbit_common::Env::capture()) || rt.base().role().is_worker() {
         return Err(OrbitError::CapabilityDenied(
             "source repair requires an operator on the owning host".into(),
         ));
     }
-    let authority = rt.admit_operator_operation("orbit.workflow.run.resume", session)?;
+    let authority = rt
+        .stored()
+        .admit_operator_operation("orbit.workflow.run.resume", session)?;
     let actor = authority
         .remote_caller_machine_id
         .clone()
-        .map_or_else(|| rt.actor().resolve_write_label(None, None), Ok)?;
+        .map_or_else(|| rt.base().actor().resolve_write_label(None, None), Ok)?;
     let source_id = required_string(input, &["id"], "id")?;
     let request: Request = serde_json::from_value(input["source_repair"].clone())
         .map_err(|error| OrbitError::InvalidInput(format!("invalid source_repair: {error}")))?;
-    rt.require_workspace_claim(
+    rt.stored().require_workspace_claim(
         "orbit.workflow.run.resume",
         input.get("claim_token").and_then(Value::as_str),
     )?;
@@ -1025,9 +1027,10 @@ pub(crate) fn source_repair_request(
             Ok(inspection)
         }
         "submit" | "reconcile" => {
-            rt.ensure_coordination_task_write_permitted()?;
+            rt.stored().ensure_coordination_task_write_permitted()?;
             let mut result = None;
-            rt.stores()
+            rt.stored()
+                .stores()
                 .tasks()
                 .with_task_write_lock(&request.task_id, &mut || {
                     result = Some(submit_source_repair(
@@ -1049,7 +1052,7 @@ pub(crate) fn source_repair_request(
 }
 
 fn submit_source_repair(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source_id: &str,
     request: &Request,
     actor: &str,
@@ -1143,12 +1146,7 @@ fn validate_submit_request<'a>(
     })
 }
 
-fn source_repair_event(
-    rt: &OrbitRuntime,
-    task: &str,
-    event: &str,
-    value: Value,
-) -> Result<(), OrbitError> {
+fn source_repair_event(rt: &Run, task: &str, event: &str, value: Value) -> Result<(), OrbitError> {
     rt.engine_host().apply_task_automation_update(
         task,
         TaskAutomationUpdate {
@@ -1179,7 +1177,7 @@ pub(super) fn source_repair_definition(rt: &Host, source: &JobRun) -> Result<Job
 }
 
 fn observe_source_repair(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source_id: &str,
     task_id: &str,
     reserved: bool,
@@ -1190,6 +1188,7 @@ fn observe_source_repair(
         .ok_or_else(|| refuse("source run missing"))?;
     let task = task::get_task(rt.stored(), task_id)?;
     let local = rt
+        .stored()
         .automation_machine_identity()
         .ok_or_else(|| refuse("local machine identity unavailable"))?;
     if !repairable_published_source(rt.host(), &source, task_id)?
@@ -1209,7 +1208,12 @@ fn observe_source_repair(
             .job_run_machine
             .as_ref()
             .is_none_or(|origin| origin.machine_id != local)
-        || rt.stores().jobs().local_pull_for_run(source_id)?.is_some()
+        || rt
+            .stored()
+            .stores()
+            .jobs()
+            .local_pull_for_run(source_id)?
+            .is_some()
         || !task::resolve_task_execution_claims(rt.stored(), task_id)?.is_empty()
         || source.input.as_ref().is_none_or(|input| {
             input.get("claimed").and_then(Value::as_bool) == Some(true)
@@ -1250,13 +1254,17 @@ fn observe_source_repair(
         // auto-fix hold) follows the bound publisher, that held successor owns
         // source repair; refuse the bound run with the same direction
         // `require_current_requeue_source` gives.
-        let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-            job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
-            task_id: Some(task.id.clone()),
-            limit: Some(1),
-            include_steps: false,
-            ..Default::default()
-        })?;
+        let newest = rt
+            .stored()
+            .stores()
+            .jobs()
+            .list_job_runs_filtered(&JobRunQuery {
+                job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
+                task_id: Some(task.id.clone()),
+                limit: Some(1),
+                include_steps: false,
+                ..Default::default()
+            })?;
         if let Some(listed) = newest
             .first()
             .filter(|run| run.run_id != source_id && run.state == JobRunState::Held)
@@ -1304,7 +1312,7 @@ fn observe_source_repair(
     } else {
         None
     };
-    refuse_active_task_deliveries(rt.stores().jobs(), task_id, Some(source_id))?;
+    refuse_active_task_deliveries(rt.stored().stores().jobs(), task_id, Some(source_id))?;
     if task.status != TaskStatus::Review
         && !(reserved && task.status == TaskStatus::InProgress)
         && !(superseded.is_some()
@@ -1343,7 +1351,12 @@ fn observe_source_repair(
         && held_retry_lineage.is_none()
         && !inline
     {
-        refuse_unacknowledged_newer_deliveries(rt.stores().jobs(), &source, task_id, None)?;
+        refuse_unacknowledged_newer_deliveries(
+            rt.stored().stores().jobs(),
+            &source,
+            task_id,
+            None,
+        )?;
     }
     binding.superseded = superseded;
     if adopt_retained {
