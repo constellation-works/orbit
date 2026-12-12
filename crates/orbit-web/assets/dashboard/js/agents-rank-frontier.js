@@ -71,6 +71,8 @@ export function rankFrontierNode(payload, rows) {
   if (!charts.some((chart) => chart.tier === frontierTier)) {
     frontierTier = charts.reduce((best, chart) => (chart.tasks > best.tasks ? chart : best)).tier;
   }
+  const frontierHash = () => JSON.stringify([frontierTier, charts.map((entry) => [entry.tier, entry.plot, entry.skipped])]);
+  let node = null;
   const build = () => {
     const chart = charts.find((entry) => entry.tier === frontierTier) || charts[0];
     const switcher = el("div", { class: "agents-rank-tiers", role: "group", "aria-label": "Tier" }, charts.map((entry) => {
@@ -86,22 +88,23 @@ export function rankFrontierNode(payload, rows) {
         const next = build();
         section.replaceWith(next);
         section = next;
+        if (node) node.dataset.hash = frontierHash();
         const focus = next.querySelector(`.agents-rank-tier[data-tier="${CSS.escape(entry.tier)}"]`);
         if (focus) focus.focus();
       });
       return button;
     }));
-    const node = el("section", { class: "agents-rank-frontier", "aria-label": "Score against cost" }, [
+    const sectionNode = el("section", { class: "agents-rank-frontier", "aria-label": "Score against cost" }, [
       switcher,
       el("div", { class: "agents-rank-frontier-body" }, [
         chartCard(chart, minCoverage),
         tierTable(chart),
       ]),
     ]);
-    return node;
+    return sectionNode;
   };
   let section = build();
-  const node = el("details", { class: "agents-disclosure" }, [
+  node = el("details", { class: "agents-disclosure" }, [
     el("summary", {}, [
       "Score against cost, by tier",
       pinnedInfoHint("Each point is one ranked model's score on this tier's tasks only, 100 + 10 × z before the board's shrinkage, against its recorded list-price cost per task on the tier. The frontier joins models no other priced model beats on both a higher score and a lower cost. A tier is shown when at least 3 ranked models have 10 or more tasks on it."),
@@ -111,7 +114,7 @@ export function rankFrontierNode(payload, rows) {
   node.open = frontierOpen;
   node.addEventListener("toggle", () => { frontierOpen = node.open; });
   node.dataset.key = "frontier";
-  node.dataset.hash = JSON.stringify([frontierTier, charts.map((entry) => [entry.tier, entry.plot, entry.skipped])]);
+  node.dataset.hash = frontierHash();
   return node;
 }
 
