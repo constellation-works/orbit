@@ -249,6 +249,53 @@ fn merge_spends_the_delivery_reserve_that_polling_reads_may_not() {
     );
 }
 
+/// The read that confirms an accepted merge spends the reserve too, with or
+/// without a wait budget, when the merged view carries no check rollup and the
+/// status read must fetch it over REST after GitHub's executor fault. Without
+/// a merge request the same read stays under the reserve.
+#[test]
+fn accepted_merge_is_confirmed_at_the_delivery_reserve_through_the_rest_rollup() {
+    isolated(
+        "merge_quota::accepted_merge_is_confirmed_at_the_delivery_reserve_through_the_rest_rollup",
+        |sandbox| {
+            for max_wait_seconds in [0, 30] {
+                let (fx, host) = fx_host(sandbox);
+                open_for_completion(&fx, &host);
+                fx.script_lines("required-checks-outcomes", &["success"]);
+                fx.write_forge("merged-omit-rollup", String::new());
+                fx.write_forge("rollup-graphql-fault", String::new());
+                let now = u64::try_from(Utc::now().timestamp()).unwrap();
+                quota_capacity(&fx, now + 300, RESERVE_AFTER_POLL, RESERVE_AFTER_POLL);
+                let store = GithubQuotaStore::new(fx.forge.join("quota-confirm"));
+                let mut input = fx.complete_input();
+                input["max_wait_seconds"] = json!(max_wait_seconds);
+
+                let result = complete_at(&host, &input, now, store.clone())
+                    .unwrap_or_else(|error| panic!("wait {max_wait_seconds}s: {error}"));
+
+                assert_eq!(result["merge"]["merged"], true, "{result}");
+                assert_eq!(fx.merge_requests(), squash(&fx.candidate), "merged once");
+                assert!(
+                    fx.forge_calls()
+                        .iter()
+                        .any(|call| call.contains("/check-runs?")),
+                    "the confirmation took the REST rollup fallback"
+                );
+                assert_eq!(host.status(TASK_ID), TaskStatus::Done);
+                let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+                let core = store
+                    .status(&GithubQuotaPolicy::default(), &account, now)
+                    .resources
+                    .into_iter()
+                    .find(|resource| resource.resource == github_quota::RESOURCE_CORE)
+                    .unwrap();
+                assert_eq!(core.refused.delivery_mutation, 0, "{core:?}");
+                assert!(core.calls.delivery_mutation >= 2, "{core:?}");
+            }
+        },
+    );
+}
+
 #[test]
 fn local_quota_refusal_of_auto_merge_names_graphql() {
     isolated(

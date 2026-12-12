@@ -464,7 +464,7 @@ A *sweep* is a scheduled repository-wide check, such as for CI failures or secur
 
 | Class | Callers | Reserve |
 |---|---|---|
-| Delivery mutation | Merge and auto-merge requests, the PR view, required-checks and merge-capability reads completion makes for its final pass, and CI rerun requests with the workflow listing that selects the run to rerun | None; delivery mutations never observe a reserve |
+| Delivery mutation | Merge and auto-merge requests, the PR view, required-checks and merge-capability reads completion makes for its final pass, the status reads that confirm a merge GitHub accepted (completion and owner landing, with or without a wait budget), and CI rerun requests with the workflow listing that selects the run to rerun | None; delivery mutations never observe a reserve |
 | Delivery | Every other private VCS call for PR open, completion polling, landing and task PR forge | `delivery_reserve_percent` on `core`; none on `graphql` |
 | Background | CI and security-alert sweeps, auto-task sources and deterministic job-step `github.*` calls | `background_reserve_percent` (at least `delivery_reserve_percent` on `core`; `0` disables refusal, delivery floor included) |
 | Agent | Agent `github.*` tool calls and any other `github.*` call, including attention's CI read | `agent_reserve_percent` (at least `delivery_reserve_percent` on `core`; `0` disables refusal, delivery floor included) |

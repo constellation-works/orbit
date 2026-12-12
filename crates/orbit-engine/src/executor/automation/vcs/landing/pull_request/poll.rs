@@ -28,7 +28,8 @@ use crate::executor::automation::vcs::pr::{
     OwedHostedChecks, UnreportedChecks, owed_hosted_checks,
 };
 use crate::executor::automation::vcs::pr_answers::answers::{
-    PullRequestStatus, read_pr_status, read_pr_status_before,
+    PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final,
+    read_pr_status_final_before,
 };
 use crate::executor::automation::vcs::pr_answers::check_run::CommitCheckRuns;
 use crate::executor::automation::vcs::pr_answers::{
@@ -76,6 +77,10 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     // Merge requests the provider refused because the base moved, against the
     // same ceiling pr_complete uses.
     pub(super) base_modified_refusals: u32,
+    // The provider accepted this landing's merge: the reads that follow only
+    // confirm it, the last reads of the delivery, so they may spend the
+    // delivery reserve.
+    pub(super) merge_accepted: bool,
     pub(super) preflight_bubblewrap: Option<PreflightBubblewrap>,
     pending_check_wait: Option<(PendingCheckTarget, OwedHostedChecks)>,
     pub(super) diagnostic: Value,
@@ -123,6 +128,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             waiting_for_checks: false,
             completion_hold_checked: false,
             base_modified_refusals: 0,
+            merge_accepted: false,
             preflight_bubblewrap: None,
             pending_check_wait: None,
             diagnostic: json!({"pr":{"state":"not_collected"},
@@ -162,10 +168,29 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     }
 
     pub(super) fn read_status(&self) -> Result<PullRequestStatus, OrbitError> {
+        if self.merge_accepted {
+            return self.read_confirming_status();
+        }
         if self.max_wait_seconds == 0 {
             read_pr_status(self.host, &self.workspace, &self.pr_number)
         } else {
             read_pr_status_before(
+                self.host,
+                &self.workspace,
+                &self.pr_number,
+                self.deadline_ms,
+            )
+        }
+    }
+
+    /// A read that confirms a merge the provider accepted or has in flight.
+    /// It is the last read of the delivery, so it spends the delivery reserve
+    /// that ordinary polling reads may not.
+    pub(super) fn read_confirming_status(&self) -> Result<PullRequestStatus, OrbitError> {
+        if self.max_wait_seconds == 0 {
+            read_pr_status_final(self.host, &self.workspace, &self.pr_number)
+        } else {
+            read_pr_status_final_before(
                 self.host,
                 &self.workspace,
                 &self.pr_number,

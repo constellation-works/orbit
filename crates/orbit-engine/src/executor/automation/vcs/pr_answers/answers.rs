@@ -773,6 +773,17 @@ pub(in crate::executor::automation::vcs) fn read_pr_status_before<H: HostEnviron
     read_pr_status_with_deadline(host, workspace_path, pr_number, Some(deadline_ms), false)
 }
 
+/// [`read_pr_status`] for the read that confirms an accepted merge with no
+/// wait budget: the last read of the delivery, so it spends the delivery
+/// reserve ([`operations::FINAL_PASS_FIELD`]).
+pub(in crate::executor::automation::vcs) fn read_pr_status_final<H: HostEnvironment + ?Sized>(
+    host: &H,
+    workspace_path: &Path,
+    pr_number: &str,
+) -> Result<PullRequestStatus, OrbitError> {
+    read_pr_status_with_deadline(host, workspace_path, pr_number, None, true)
+}
+
 /// [`read_pr_status_before`] for a read of completion's final pass, which
 /// spends the delivery reserve that its polling reads may not
 /// ([`operations::FINAL_PASS_FIELD`]).

@@ -75,8 +75,12 @@ status() {
         if [ -f "$forge/merged-head" ]; then
             merged_head=$(cat "$forge/merged-head")
         fi
-        printf '{"number":42,"state":"MERGED","isDraft":false,"mergedAt":"2026-10-03T00:00:00Z","mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN","reviewDecision":"","statusCheckRollup":[%s],"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":{"oid":"%s"},"url":"%s"}\n' \
-            "$(check success)" "$pr_head" "$merged_head" "$pr_base" "$(cat "$forge/merged")" "$url"
+        # `merged-omit-rollup`: the view carries no check rollup, as when
+        # GitHub's executor drops it, so the status read fetches it apart.
+        merged_rollup="\"statusCheckRollup\":[$(check success)],"
+        if [ -f "$forge/merged-omit-rollup" ]; then merged_rollup=''; fi
+        printf '{"number":42,"state":"MERGED","isDraft":false,"mergedAt":"2026-10-03T00:00:00Z","mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN","reviewDecision":"",%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":{"oid":"%s"},"url":"%s"}\n' \
+            "$merged_rollup" "$pr_head" "$merged_head" "$pr_base" "$(cat "$forge/merged")" "$url"
         return
     fi
     # `status-hang` stalls the status read until the caller's deadline kills it.
@@ -773,6 +777,14 @@ PYVIEW
     "repo view") echo '{"nameWithOwner":"orbit/test","url":"https://github.com/orbit/test"}' ;;
     "api graphql")
         case "$*" in
+            # `rollup-graphql-fault`: GitHub's executor fails the rollup query,
+            # so the status read answers it from the REST check endpoints.
+            *prStatusRollup*)
+                if [ -f "$forge/rollup-graphql-fault" ]; then
+                    echo 'GraphQL: Something went wrong while executing your query. Please include `ABCD:1234` when reporting this issue.' >&2
+                    exit 1
+                fi
+                echo "fake gh: unsupported rollup query" >&2; exit 2 ;;
             *statusCheckRollup*)
                 observed=$(sed -n "$(cat "$forge/reads")p" "$forge/checks")
                 [ -n "$observed" ] || observed=$(tail -n 1 "$forge/checks")
@@ -866,6 +878,9 @@ PYVIEW
             *)
                 printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$reported_head" ;;
         esac ;;
+    "api repos/{owner}/{repo}/commits/"*"/status"*)
+        printf '{"sha":"%s","total_count":0,"statuses":[]}\n' "$(head_sha)" ;;
+    "api repos/{owner}/{repo}/actions/runs"*) echo '{"total_count":0,"workflow_runs":[]}' ;;
     "api repos/{owner}/{repo}/pulls/42/merge") merge "$@" ;;
     "api --method") commit_ci_api "$@" ;;
     "run view") commit_ci_log "$@" ;;
