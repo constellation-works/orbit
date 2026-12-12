@@ -1076,15 +1076,21 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
     assert_eq!(resumed["prior_pull_request"], "17");
 
     // Mutating the held successor after admission invalidates the binding.
-    let mut mutated_held = held_successor.clone();
-    mutated_held.duration_ms = Some(99);
+    // `save_run` derived its stored duration from wall-clock timing, so the
+    // edit is made relative to the stored row: a fixed value could match it.
+    let stored_held = orbit_core::test_support::EngineHost::new(&f.runtime)
+        .get_job_run(&held_successor.run_id)
+        .unwrap()
+        .unwrap();
+    let mut mutated_held = stored_held.clone();
+    mutated_held.duration_ms = Some(stored_held.duration_ms.map_or(1, |ms| ms + 1));
     save_run(&f, &mutated_held);
     let stale_err = f.action_error("candidate_resume", resume_input);
     assert!(
         stale_err.contains("newer execution changed"),
         "mutating a bound held successor must invalidate admission: {stale_err}"
     );
-    save_run(&f, &held_successor);
+    save_run(&f, &stored_held);
 
     // Confirm both historical runs and receipts stayed completely untouched.
     assert_eq!(
