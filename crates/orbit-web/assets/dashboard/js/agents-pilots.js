@@ -10,7 +10,7 @@
 
 import { el, pinnedInfoHint } from './common.js';
 
-const TIER_LABELS = { low: "Low", medium: "Medium", hard: "Hard", xhard: "X-hard" };
+const TIER_LABELS = { low: "Low", medium: "Medium", hard: "Hard", xhard: "Xhard" };
 
 function matrixOf(row) {
   const stat = (Array.isArray(row.stats) ? row.stats : []).find((entry) => entry.key === "tier_matrix");

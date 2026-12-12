@@ -11,7 +11,7 @@
 
 import { el, fetchJson, getWorkspaceRevision, onWorkspaceChange } from './common.js';
 
-const TIER_LABELS = { low: "Low", medium: "Medium", hard: "Hard", xhard: "X-hard", unassessed: "Unassessed" };
+const TIER_LABELS = { low: "Low", medium: "Medium", hard: "Hard", xhard: "Xhard", unassessed: "Unassessed" };
 // Series colours by position in the window's series list, so toggling a
 // crew never recolours another. Twenty slots cover the window's series
 // without reuse; CSS defines .agents-curve-s0..s19 to match.

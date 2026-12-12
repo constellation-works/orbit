@@ -19,7 +19,7 @@ const NOT_SCORED_REASONS = {
   infrastructure: "rework caused by infrastructure",
   no_cause: "rework with no recorded cause",
   spec: "problems caused by the task's spec",
-  unattributed: "no attribution",
+  no_implementer: "no implementer to charge",
   no_run: "no implementation run to charge",
   no_review: "no settled review to charge",
   no_diff_expected: "no diff expected",

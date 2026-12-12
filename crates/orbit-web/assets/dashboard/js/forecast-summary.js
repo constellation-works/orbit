@@ -844,7 +844,7 @@ export function drainBacklogForecastLink(summary) {
   if (unavailable) {
     const reason = summary?.reason || "Backlog forecast unavailable";
     const freshness = summary?.freshness && `${summary.freshness}.`;
-    const detail = [reason, summary?.detail, freshness, summary?.baselineText, summary?.counts, ...(summary?.scope?.lines || [])].filter(Boolean).join(" ");
+    const detail = [reason, summary?.detail, freshness, summary?.baselineText, summary?.counts, summary?.scope?.compact].filter(Boolean).join(" ");
     link.title = `${detail}\nAnalytics › Forecast`;
     if (summary) link.dataset.forecastReason = summary.reasonKind || "unknown";
     const bars = backlogBarList(summary?.baselineBars, null, summary?.baselineCaveat);
@@ -861,7 +861,7 @@ export function drainBacklogForecastLink(summary) {
     return link;
   }
   const detail = [
-    summary.freshness, summary.counts, ...(summary.scope?.lines || []),
+    summary.freshness, summary.counts, summary.scope?.compact,
     summary.boundedGap?.detail,
     summary.drain && `Time to drain ${summary.drain}`, summary.cost && `Cost ${summary.cost}`,
     summary.tokens && `Tokens ${summary.tokens}`,
