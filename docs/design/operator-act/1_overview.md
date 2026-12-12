@@ -2,11 +2,11 @@
 title: Operator Acts — Overview
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-11
+updated_date: 2026-12-12
 last_validated: 2026-12-11
 status: Accepted
 stage: building
-next: "Fix act input checks (ORB-35478); then attention and guidance for acts (ORB-34928)."
+next: "Pre-approved lines (ORB-34932, ORB-34933); then the attention page (ORB-34941)."
 feature: operator-act
 doc_role: overview
 type: design
@@ -26,7 +26,7 @@ request. Nothing is copied into a terminal. Which approval each kind of act need
 table. It ships with every kind set to the operator's own press, and the operator may hand
 approval to a council of models for the hours nobody is there.
 
-Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built: `orbit` acts in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]); [ORB-35478] is fixing a remaining raise-time input-validation gap. Stage 2 is built: raising acts with no task, single-option `"Leave it"`, `host` routing and `acts.host_workspace` ([ORB-34927]). Stage 3 is built: `script` acts and "Grant and run" ([ORB-34929]). Stage 4 is built: `free_form` acts and `acts.env_pass` in core and on the command line ([ORB-34930]), and the dashboard card, with the human-task copy panel removed ([ORB-34931]). Stage 7's approval table and its floor are built: the `[acts]` keys, read only while `machine_approval` is `shadow` or `on`, and each act's approval on its card ([ORB-34937]); the council that reads them is built, off until its routine is enabled and `machine_approval` is set ([ORB-34938]). Stage 6's "why stuck" buttons ([ORB-34939]) and stage 8's Doctor page buttons ([ORB-34940]) are also built. [2_design.md §9](./2_design.md#9-delivery) says what stands.
+Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built: `orbit` acts in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]); [ORB-35478] fixed the remaining raise-time input-validation gap. Stage 2 is built: raising acts with no task, single-option `"Leave it"`, `host` routing and `acts.host_workspace` ([ORB-34927]). Stage 3 is built: `script` acts and "Grant and run" ([ORB-34929]). Stage 4 is built: `free_form` acts and `acts.env_pass` in core and on the command line ([ORB-34930]), and the dashboard card, with the human-task copy panel removed ([ORB-34931]). Stage 7's approval table and its floor are built: the `[acts]` keys, read only while `machine_approval` is `shadow` or `on`, and each act's approval on its card ([ORB-34937]); the council that reads them is built, off until its routine is enabled and `machine_approval` is set ([ORB-34938]). Stage 6's "why stuck" buttons ([ORB-34939]) and stage 8's Doctor page buttons ([ORB-34940]) are also built. [2_design.md §9](./2_design.md#9-delivery) says what stands. Two questions §9 left open are decided: an approved act passes its input exactly as approved and nothing as `request_id` ([ORB-35161]), and the council's twelve points all stand as built ([ORB-35808]).
 
 [Design](./2_design.md) · [Decisions](./4_decisions.md)
 
@@ -109,6 +109,8 @@ operator as something to press. This design adds that, as one more use of the sa
 - [ORB-34939] — built stage 6 buttons on the "why stuck" panel.
 - [ORB-34940] — built stage 8 Doctor page buttons.
 - [ORB-34927] — built stage 2 no-task raises, single-option `"Leave it"`, `host` routing and `acts.host_workspace`.
-- [ORB-35478] — fixes stage 1 act input validation.
+- [ORB-35478] — fixed stage 1 act input validation.
+- [ORB-35161] — answered what an approved act passes as `request_id`: nothing extra.
+- [ORB-35808] — confirmed the council's twelve points stand as built.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
