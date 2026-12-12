@@ -1,9 +1,9 @@
 use orbit_common::Env;
 use orbit_common::OrbitError;
-use serde_json::Value as JsonValue;
 
 use super::common::{
-    ServerLaunch, mcp_server_json_value, preserve_json_operator, server_id, supply_json_root,
+    ServerLaunch, mcp_server_json_value, preserve_json_operator, remove_json_server, server_id,
+    supply_json_root,
 };
 use crate::mcp_client::dispatch::ConfigTarget;
 use crate::mcp_client::format::*;
@@ -39,14 +39,6 @@ pub(in crate::mcp_client) fn apply_simple_json_remove(
     env: &Env,
 ) -> Result<(), OrbitError> {
     let mut root = load_json_object(&target.mcp_path)?;
-    if let Some(servers) = root
-        .get_mut(top_level_key)
-        .and_then(JsonValue::as_object_mut)
-    {
-        servers.remove(server_id);
-        if servers.is_empty() {
-            root.remove(top_level_key);
-        }
-    }
+    remove_json_server(&mut root, top_level_key, server_id);
     write_or_remove_json_object(&target.mcp_path, &root, env)
 }
