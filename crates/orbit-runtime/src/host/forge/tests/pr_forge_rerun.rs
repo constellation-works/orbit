@@ -27,6 +27,7 @@ struct FakeGh {
     epoch: Instant,
     elapsed: Duration,
     sleeps: Vec<Duration>,
+    callers: Vec<orbit_tools::github_quota::GithubCaller>,
 }
 
 thread_local! {
@@ -44,6 +45,7 @@ impl Fixture {
                 epoch: Instant::now(),
                 elapsed: Duration::ZERO,
                 sleeps: Vec::new(),
+                callers: Vec::new(),
             });
         });
         Self
@@ -55,6 +57,15 @@ impl Fixture {
             assert!(gh.replies.is_empty(), "all expected gh requests were made");
             assert_eq!(gh.elapsed, expected_wait);
             assert_eq!(gh.sleeps.iter().sum::<Duration>(), expected_wait);
+            // Observing the workflow and requesting its rerun share one reserve.
+            assert!(
+                gh.callers
+                    .iter()
+                    .all(|caller| *caller == FORGE_MUTATION_QUOTA_CALLER),
+                "recovery reads and reruns must spend the mutation reserve: {:?}",
+                gh.callers
+            );
+            assert!(!gh.callers.is_empty());
         });
     }
 }
@@ -68,11 +79,17 @@ impl Drop for Fixture {
 // Crate visibility lets the sibling source module bind this test-only double.
 pub(crate) fn task_forge_gh_request_as(
     env: &orbit_common::Env,
-    _caller: orbit_tools::github_quota::GithubCaller,
+    caller: orbit_tools::github_quota::GithubCaller,
     request: ExecRequest,
     repo_root: &Path,
     label: &str,
 ) -> Result<String, OrbitError> {
+    GH.with_borrow_mut(|gh| {
+        gh.as_mut()
+            .expect("real gh is forbidden in forge unit tests")
+            .callers
+            .push(caller);
+    });
     task_forge_gh_request(env, request, repo_root, label)
 }
 
