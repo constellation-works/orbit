@@ -142,17 +142,7 @@ pub fn rebind_checkout_directory(
     })?;
     let registry_path = workspace_registry::registry_path_for(global_root);
     let snapshot = workspace_registry::load_registry_from_read_only(&registry_path)?.registry;
-    let workspace = match workspace_registry::find_workspace(&snapshot, selector)? {
-        Some(workspace) => Some(workspace),
-        None if Path::new(selector).is_absolute() => {
-            workspace_registry::find_checkout_by_path(&snapshot, Path::new(selector)).and_then(
-                |checkout| {
-                    workspace_registry::find_workspace_by_id(&snapshot, &checkout.workspace_id)
-                },
-            )
-        }
-        None => None,
-    }
+    let workspace = workspace_registry::find_workspace_for_selector(&snapshot, selector)?
     .ok_or_else(|| {
         refused(format!(
             "unknown workspace '{selector}'; pass a registered name, ID, or absolute checkout path"
@@ -281,10 +271,7 @@ pub fn rebind_checkout_directory(
         // deduped `path_overrides`, a filled `role`). Record the pending
         // decision from that validated checkout so a torn rebind's saved
         // registry and pending file agree on retry.
-        decision.new = registry
-            .checkouts
-            .iter()
-            .find(|checkout| checkout.workspace_id == decision.workspace_id)
+        decision.new = workspace_registry::find_checkout_by_id(&registry, &decision.workspace_id)
             .ok_or_else(|| refused("registered checkout disappeared; repeat the command"))?
             .clone();
         let result = CheckoutRebindResult {

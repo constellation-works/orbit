@@ -217,3 +217,23 @@ pub fn find_workspace_by_path<'a>(
     let checkout = find_checkout_by_path(registry, cwd)?;
     find_workspace_by_id(registry, &checkout.workspace_id)
 }
+
+/// Finds a workspace by admin selector: a logical name, id, or retired name,
+/// else an absolute checkout path.
+///
+/// The workspace admin verbs share this grammar. A logical match wins over
+/// the path branch; a relative path never matches. The path branch is
+/// [`find_workspace_by_path`], so a path matches only through a
+/// machine-local checkout binding.
+pub fn find_workspace_for_selector<'a>(
+    registry: &'a WorkspaceRegistry,
+    selector: &str,
+) -> Result<Option<&'a Workspace>, OrbitError> {
+    if let Some(workspace) = find_workspace(registry, selector)? {
+        return Ok(Some(workspace));
+    }
+    if Path::new(selector).is_absolute() {
+        return Ok(find_workspace_by_path(registry, Path::new(selector)));
+    }
+    Ok(None)
+}
