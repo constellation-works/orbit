@@ -192,7 +192,7 @@ For example, a task tagged `os:macos` that requires `xcode` runs only on a macOS
 
 **Known serving hosts.** The write-time check names the missing labels and every known label set. Known hosts are this host plus every executor whose census row in this workspace was declared within the last seven days. A pull-drain follower becomes known only after it pulls from this workspace.
 
-**Named wait example.** While no live host (this host or a follower with a live census row) carries `gpu`, Orbit reports ``waits for a host labelled `gpu` (requires_labels): no registered serving host carries them``.
+**Named wait example.** When no registered serving host carries `gpu` together with the task's `os:` tags, Orbit reports ``waits for a host labelled `gpu` (requires_labels): no registered serving host carries them``. When a registered serving host carries them but none is pulling now, it reports ``waits for a host labelled `gpu` (requires_labels): no host carrying them is pulling now (<host> last pulled 12 min ago)`` instead.
 
 **Grants pin ownership.** Any non-empty `granted_tools` pins execution to the task's owner host, even for tools outside coordination. Pull admission withholds the task from every follower and names the granted tools.
 
