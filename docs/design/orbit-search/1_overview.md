@@ -4,9 +4,9 @@ type: design
 title: "Task Search — Overview"
 owner: codex
 created_date: 2026-05-09
-updated_date: 2026-11-15
-last_validated: 2026-11-27
-status: Implemented
+updated_date: 2026-12-12
+last_validated: 2026-12-12
+status: Accepted
 stage: shipped
 next: "—"
 feature: orbit-search
@@ -18,8 +18,8 @@ tags: ["orbit-search"]
 
 Orbit's lexical task search is shipped. [ORB-12742] removed the semantic
 stack while retaining SQLite FTS5 BM25; [ORB-11027] delivered cross-workspace
-search, and [ORB-14596] added the labelled partial-match fill. No committed
-implementation slice remains pending.
+search, [ORB-14596] added the labelled partial-match fill, and [ORB-30030]
+added the decision kind. No committed implementation slice remains pending.
 
 ## 1. Motivation
 
@@ -64,8 +64,10 @@ chunks per requested result; partial matches beyond that window are not offered
 when filters reject the window. Frictions retain case-insensitive substring
 matching, requiring adjacent words. Empty multi-word results and partial results carry one short
 next-step sentence in `notes`; the full matching rules live in the orbit skill's search reference
-(ORB-26665 moved them out of the note).
+([ORB-26665] moved them out of the note).
 Federation interleaves per-workspace rankings and attributes each hit.
+The `decision` kind does not use this index. It scans closed decision-request
+projections, newest first, and matches answered requests by default ([ORB-30030]).
 
 The index retains `semantic.db` for persisted-path compatibility. The first
 writable open migrates earlier FTS layouts and removes the obsolete `embeddings`
@@ -87,6 +89,7 @@ All rows describe landed behavior at the current integration checkout.
 | Workspace-scoped fan-out and interleaving | [search/federated.rs](../../../crates/orbit-core/src/app/search/federated.rs) | [ORB-11027] delivered federated search |
 | Reindex and unified task/friction search entry points | [search/runtime.rs](../../../crates/orbit-core/src/app/search/runtime.rs) | [ORB-12742] retained the lexical query and rebuild surfaces |
 | CLI/MCP operation declaration | [governance/search.rs](../../../crates/orbit-common/src/governance/search.rs) | [ORB-15942] migrated search to the operation registry |
+| Decision-request scan, outside the FTS index | [search/decision.rs](../../../crates/orbit-core/src/app/search/decision.rs) | [ORB-30030] built the decision kind |
 
 ## Task References
 
@@ -97,5 +100,7 @@ All rows describe landed behavior at the current integration checkout.
 - [ORB-15942] — derived the search CLI and tool surfaces from the operation registry.
 - [ORB-24482] — kept task search current after claim-transaction evidence writes.
 - [ORB-24636] — recorded sidecar coverage on unchanged-text writes so the indexed fast path stays sound.
+- [ORB-26665] — moved the full matching rules out of the zero-hit note into the orbit skill's search reference.
+- [ORB-30030] — built the decision search kind over closed decision-request projections.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

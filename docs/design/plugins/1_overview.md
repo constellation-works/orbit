@@ -2,11 +2,11 @@
 title: Plugins — Overview
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-09
+updated_date: 2026-12-12
 last_validated: 2026-12-09
 status: Accepted
 stage: shipped
-next: "—"
+next: "Run-binding tool ceiling, no checkout [ORB-35938]"
 feature: plugins
 doc_role: overview
 type: design
@@ -18,7 +18,7 @@ tags: [plugins, tools, routines, auto-tasks, dashboard, cli]
 
 The plugin standard lets one manifest declare everything an add-on contributes to Orbit (tools, CLI, dashboard panels and links, sandboxed dashboard pages, routines, auto-tasks, activities, jobs, skills and config) and record what it is allowed to do, under one lifecycle and one execution protocol. A plugin is data plus one backend executable. A page it declares is a static bundle that runs in a sandboxed frame, never with the dashboard's authority.
 
-Status: phases 1–4 shipped; provider plugins (phase 5) remain deferred vision.
+Status: phases 1–4 shipped; provider plugins (phase 5) remain deferred vision. A run-binding tool ceiling with no checkout is filed as [ORB-35938] and [ORB-35940] and is outside those phases.
 
 ## 1. Motivation
 
@@ -80,9 +80,9 @@ The full specification and contracts are in [2_design.md](./2_design.md); record
 | Contracts Orbit enforces | [2_design.md §4](./2_design.md#4-contracts-orbit-enforces) | [ORB-12735] |
 | Schema-derived CLI and dashboard panels | [2_design.md §4.6–4.7](./2_design.md#46-cli) | [ORB-12738] |
 | Sandboxed dashboard pages (`spec.web.pages`) | [plugin pages](../plugin-pages/1_overview.md); manifest in [plugin-pages 2_design.md §1](../plugin-pages/2_design.md#1-the-manifest), frame and serving in [§2](../plugin-pages/2_design.md#2-serving) | [ORB-29534], [ORB-29536], [ORB-29537] |
-| Install-time build | [specs/install-time-build.md](./specs/install-time-build.md) | — |
-| Agent call broker | [specs/agent-call-broker.md](./specs/agent-call-broker.md) | — |
-| Phases | [2_design.md §7](./2_design.md#7-phases-each-its-own-pr-into-agent-main) | [ORB-12735], [ORB-12738] |
+| Install-time build | [specs/install-time-build.md](./specs/install-time-build.md) | [ORB-13887] |
+| Agent call broker | [specs/agent-call-broker.md](./specs/agent-call-broker.md) | [ORB-13236] |
+| Phases | [2_design.md §7](./2_design.md#7-phases-each-its-own-pr-into-agent-main) | [ORB-12735], [ORB-12736], [ORB-12737], [ORB-12738] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 
 ## Task References
@@ -90,7 +90,16 @@ The full specification and contracts are in [2_design.md](./2_design.md); record
 - [ORB-12724] — measured the first-party surface cost this standard removes.
 - [ORB-12735] — phase 1: built the `plugin.yaml` v2 manifest, the
   `orbit plugin` lifecycle, and plugin tools reaching MCP `tools/list`.
+- [ORB-12736] — phase 2: built grant enforcement and the sandboxed exec backend.
+- [ORB-12737] — phase 3: built plugin definitions, skills and config.
 - [ORB-12738] — phase 4: built the schema-derived `orbit <ns> <verb>` CLI,
   dashboard plugin panels and links, and `orbit plugin test`/`scaffold`.
+- [ORB-13236] — built the host-side plugin broker server and peer authentication.
+- [ORB-13887] — implemented consented install-time builds.
+- [ORB-29534] — added `spec.web.pages`, its validation, the page bundle digest and the page listings.
+- [ORB-29536] — served plugin pages and their read-only tool calls.
+- [ORB-29537] — drew plugin pages as sub-tabs under Plugins.
+- [ORB-35938] — binds an owner-issued run binding to a run and its plugin calls.
+- [ORB-35940] — limits a bound run to the plugin tools its binding names, with no checkout.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

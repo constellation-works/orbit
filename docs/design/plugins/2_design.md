@@ -2,7 +2,7 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-09
+updated_date: 2026-12-12
 last_validated: 2026-12-09
 status: Accepted
 feature: plugins
@@ -1281,7 +1281,7 @@ Typed definition hashes retain their existing struct field order.
   tool the page declares, with schema-checked input, through the same audited dispatch.
   `GET /api/plugins/<ns>/pages/<page>/parts` returns the same page's markup, scripts,
   styles and kit version as JSON, from which another host's dashboard writes the document
-  under its own policy. All sit behind the unchanged origin guard; the
+  under its own policy [ORB-29538]. All sit behind the unchanged origin guard; the
   [plugin-pages design](../plugin-pages/2_design.md) §2–§3 and §5 hold the contract.
 - A page's `actions` name mutating tools of its own plugin; `validate_structure` refuses
   any other name, a `read_only` tool there and a mutating tool under `tools`. An enabling

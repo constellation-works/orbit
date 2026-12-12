@@ -2,8 +2,8 @@
 title: Task Publication — Design
 owner: codex
 created_date: 2026-08-29
-updated_date: 2026-11-04
-last_validated: 2026-11-04
+updated_date: 2026-12-12
+last_validated: 2026-12-12
 status: Accepted
 feature: task-publication
 doc_role: design
@@ -54,7 +54,8 @@ task-workspace partition when it enumerates or restores bundles.
 ## 2. Publication Repository and Binding
 
 V1 binds exactly one Orbit workspace to one publication lineage: a branch of a
-publication repository, identified by a distinct publication ID. A repository
+publication repository, identified by a distinct publication ID. Owner-local
+bindings and lineage validation landed in [ORB-11072]. A repository
 may hold several lineages, so several workspaces can share it. Each lineage is
 an independent authority stream. Publication reads, validates, initializes, and
 compare-and-swaps only its bound branch, and never reads or writes other
@@ -191,7 +192,7 @@ detached snapshot self-describing during recovery.
 
 ## 4. Snapshot Construction
 
-Publication is an explicit operator operation in v1. It is not part of
+Publication is an explicit operator operation in v1. Deterministic snapshots and the attachment policy landed in [ORB-11073]. It is not part of
 task-write acknowledgement: a task update commits to the canonical local store
 even when the publication repository is unavailable. A routine trigger is
 separately configurable and invokes the same publication boundary: a weekly
@@ -233,6 +234,7 @@ about to push — into `pending-publications/<commit>.yaml` in the same Orbit-ow
 cache. Commit-keyed records keep a losing concurrent attempt from overwriting
 the recovery evidence for a landed push. The legacy `pending-publication.yaml`
 is still read to recover pushes interrupted before this cache change.
+Retiring that read is proposed, and not approved, in [ORB-31851].
 Phase 8's "reconcile by commit ID" reads these records on the next run: an exact
 branch-tip match, including generation and previous publication, is reconciled
 without republishing when the owner has not recorded it. Any other unexpected
@@ -290,7 +292,7 @@ checkout.
 
 ### Read-only inspection
 
-An inspector validates the publication envelope and bundle hashes, then renders
+Labelled read-only inspection landed in [ORB-11075]. An inspector validates the publication envelope and bundle hashes, then renders
 tasks directly from the fetched tree or a disposable index. That tree is
 untrusted: checkout does not materialize symlinks, and a symlink or other
 non-regular entry at the envelope or under `tasks/` is refused before its
@@ -420,10 +422,14 @@ deleting the current tree erased the data.
 - [ORB-18378] — seeded the disabled weekly publication routine.
 
 - [ORB-11068] — specified the proposed dedicated private task-publication repository protocol.
+- [ORB-11072] — implemented owner-local publication bindings and lineage validation.
+- [ORB-11073] — implemented deterministic publication snapshots and attachment policy.
+- [ORB-11075] — implemented labelled read-only publication inspection.
 - [ORB-11074] — implemented the owner-only Git compare-and-swap publication transport.
 - [ORB-11110] — publication push compare-and-swaps the exact observed object, so a deleted or rewound branch is an authority conflict rather than a recreate-or-advance.
 - [ORB-11076] — implemented fail-closed same-authority publication restore with rollback.
 - [ORB-11077] — shipped binding, publish/status, inspect/restore CLI contracts and network-free end-to-end validation.
 - [ORB-18375] — allowed several workspace lineages to share one publication repository; initialization and validation are scoped to the bound branch.
+- [ORB-31851] — proposes retiring the legacy pending-publication reader after a fleet inventory.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

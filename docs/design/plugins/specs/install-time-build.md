@@ -3,15 +3,15 @@ type: design
 title: "Threat model: install-time spec.build for source-built plugins"
 summary: "Threat model and binding decisions for an opt-in spec.build that builds a git+ plugin source at install time: sandbox profile, network, environment, write scope, artifact digest, consent, pin files, doctor and abuse cases"
 owner: claude
-status: Implemented
+status: Accepted
 feature: plugins
 doc_role: spec
 tags: [plugins, security, sandbox, supply-chain, install]
-paths: ["crates/orbit-exec/src/build_sandbox/**", "crates/orbit-tools/src/plugin/build/**", "crates/orbit-core/src/app/plugin/build.rs", "crates/orbit-runtime/src/plugin/build_witness.rs", "crates/orbit-tools/src/plugin/source.rs", "crates/orbit-types/src/plugin/pin.rs", "crates/orbit-core/src/app/plugin/install/**", "crates/orbit-core/src/app/plugin/inspect/doctor.rs", "crates/orbit-exec/src/linux_sandbox/**", "crates/orbit-exec/src/linux_landlock/**", "crates/orbit-exec/src/macos_sandbox/**"]
+paths: ["crates/orbit-exec/src/build_sandbox/**", "crates/orbit-tools/src/plugin/build/**", "crates/orbit-core/src/app/plugin/build.rs", "crates/orbit-runtime/src/host/plugin/build_witness.rs", "crates/orbit-tools/src/plugin/source.rs", "crates/orbit-types/src/plugin/pin.rs", "crates/orbit-core/src/app/plugin/install/**", "crates/orbit-core/src/app/plugin/inspect/doctor.rs", "crates/orbit-exec/src/linux_sandbox/**", "crates/orbit-exec/src/linux_landlock/**", "crates/orbit-exec/src/macos_sandbox/**"]
 related_features: [plugins, policy-sandbox]
 related_artifacts: [ORB-12878, ORB-12843, ORB-12874, ORB-12816]
 created_date: 2026-10-04
-updated_date: 2026-11-15
+updated_date: 2026-12-12
 last_validated: 2026-11-15
 ---
 
@@ -425,7 +425,7 @@ deterministic, matching the archive-digest finding that already exists.
 | Profiles, probes, supervision (§3.2–§3.4) | `orbit-exec` `build_sandbox/` (`linux.rs`, `macos.rs`, `supervise.rs`); goldens `plugin_build_{fetch,offline}` |
 | Plan, environment, build directory, outputs, digest (§3.4–§3.6) | `orbit-tools` `plugin/build/` |
 | Consent, pin `artifact_digest` check at install (§3.7, §3.8) | `orbit-core` `app/plugin/build.rs`, called from `app/plugin/install/flow.rs` |
-| Build record on the row (schema v35 `build_json`) and witness (§3.6) | `orbit-store` `repository/plugin.rs`; `orbit-core` `runtime/plugin/build_witness.rs`, checked in the load pass |
+| Build record on the row (schema v35 `build_json`) and witness (§3.6) | `orbit-store` `repository/plugin.rs`; `orbit-runtime` `host/plugin/build_witness.rs`, checked in the load pass |
 | Sync never builds; pin drift (§3.7) | `orbit-core` `app/plugin/lifecycle/sync.rs` |
 | Doctor and `plugin show` (§3.9) | `orbit-core` `app/plugin/inspect/doctor.rs`; the `plugin-builds` row of `orbit doctor` |
 

@@ -7,11 +7,11 @@ status: Draft
 feature: plugins
 doc_role: spec
 tags: [plugins, security, sandbox, secrets, ipc]
-paths: ["crates/orbit-core/src/adapter/engine_host/actions/sandbox/**", "crates/orbit-exec/src/linux_sandbox/**", "crates/orbit-exec/src/macos_sandbox/**", "crates/orbit-runtime/src/plugin/**", "crates/orbit-engine/src/activity_job/cli_runner/plugin_broker.rs", "crates/orbit-tools/src/plugin/backend/**"]
+paths: ["crates/orbit-core/src/adapter/engine_host/actions/sandbox/**", "crates/orbit-exec/src/linux_sandbox/**", "crates/orbit-exec/src/macos_sandbox/**", "crates/orbit-runtime/src/host/plugin/**", "crates/orbit-engine/src/activity_job/cli_runner/plugin_broker.rs", "crates/orbit-tools/src/plugin/backend/**"]
 related_features: [policy-sandbox, plugins]
 related_artifacts: [ORB-13038, ORB-13008, ORB-13009, ORB-14017, ORB-14194, F2026-09-230]
 created_date: 2026-09-26
-updated_date: 2026-11-23
+updated_date: 2026-12-12
 last_validated: 2026-11-15
 ---
 
@@ -460,7 +460,7 @@ processes too, so a bearer token would authenticate nothing.
 A refused connection is closed with no reply, and the refusal is logged with the peer PID and
 the reason. Nothing reveals whether the socket belongs to a live run.
 
-**As implemented** (`crates/orbit-runtime/src/plugin/broker/`, started from
+**As implemented** (`crates/orbit-runtime/src/host/plugin/broker/`, started from
 `crates/orbit-engine/src/activity_job/cli_runner/plugin_broker.rs`):
 
 - `run_cli_backend` asks the host for a broker through `RuntimeHost::start_plugin_broker`
@@ -537,7 +537,7 @@ deadline plus a fixed grace. If the client disconnects, the broker kills the bac
 group. A rotation the backend already reported is still applied, because it happened on the
 service side regardless.
 
-**As implemented** (`crates/orbit-runtime/src/plugin/broker/` for the server,
+**As implemented** (`crates/orbit-runtime/src/host/plugin/broker/` for the server,
 `crates/orbit-core/src/adapter/command/dispatch/brokered.rs` for execution):
 
 - The step runner hands `RuntimeHost::start_plugin_broker` a `PluginBrokerRun` built from its
@@ -914,5 +914,8 @@ with `orbit.agent.invoke` in [ORB-20383]. It is no longer a broker consumer.
   agent's read exclusions (§6.2).
 - [ORB-20566] — moved managed explorer submissions outside the caller's sandbox.
 - [ORB-20383] — removed `orbit.agent.invoke` and the explorer route.
+- [ORB-25284] — carried the assigned action key on a failed or refused ledgered resident write.
+- [ORB-34696] — gave a resident cycle brokered reads of tags, draft flags and required checks.
+- [ORB-35584] — brokered live review-attention reads and kept resident due checks on the cached observation.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

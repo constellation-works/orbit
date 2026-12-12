@@ -2,7 +2,7 @@
 title: Task Search — Design
 owner: codex
 created_date: 2026-11-28
-updated_date: 2026-11-28
+updated_date: 2026-12-12
 status: Draft
 feature: orbit-search
 doc_role: design
@@ -28,7 +28,7 @@ claim-backed evidence writes and rebuilds are
 Ranked candidates, partial-match labels, workspace fan-out and the CLI/MCP declaration are
 mapped to their sources in [1_overview.md §3](./1_overview.md#3-at-a-glance).
 
-Built ([ORB-30030]): the `decision` kind finds decision requests by a scan of their
+Proposed by [ORB-30021] and built by [ORB-30030]: the `decision` kind finds decision requests by a scan of their
 closed projections, with no rows in the FTS index and nothing for `orbit search reindex` to
 rebuild. It matches answered requests by default and is read-only
 ([decision history §4](../human-decision-channel/specs/decision-history.md#4-search)).
@@ -49,7 +49,7 @@ rebuild. It matches answered requests by default and is read-only
 
 ## Task References
 
-- [ORB-30021] — proposes the `decision` search kind.
-- [ORB-30030] — builds the `decision` search kind.
+- [ORB-30021] — proposed the `decision` search kind.
+- [ORB-30030] — built the `decision` search kind.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
