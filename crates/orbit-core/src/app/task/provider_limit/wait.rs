@@ -245,9 +245,9 @@ enum LimitRead<T> {
     NotALimit,
 }
 
-/// Map a disabled-crew refusal to [`LimitRead::NotALimit`]. Every other
-/// error still fails the read, so a real store or policy failure is not
-/// reported as "this task is not waiting".
+/// Map a disabled-crew or retired built-in crew refusal to
+/// [`LimitRead::NotALimit`]. Every other error still fails the read, so a real
+/// store or policy failure is not reported as "this task is not waiting".
 fn read_limit_or_disabled<T>(result: Result<T, OrbitError>) -> Result<LimitRead<T>, OrbitError> {
     match result {
         Ok(value) => Ok(LimitRead::Value(value)),
@@ -256,6 +256,9 @@ fn read_limit_or_disabled<T>(result: Result<T, OrbitError>) -> Result<LimitRead<
         {
             Ok(LimitRead::NotALimit)
         }
+        Err(
+            OrbitError::InvalidInput(message) | OrbitError::InvalidInputDiagnostic { message, .. },
+        ) if orbit_config::is_retired_builtin_crew_message(&message) => Ok(LimitRead::NotALimit),
         Err(error) => Err(error),
     }
 }

@@ -53,20 +53,14 @@ pub const CODEX_LUNA_MODEL: &str = "gpt-6-luna";
 /// Codex model used by the standard Astra crew and provider default.
 pub const CODEX_ASTRA_MODEL: &str = "gpt-6.3-astra";
 
-/// Default Antigravity (`agy`) model: a slug from `agy models` (verified
-/// against Antigravity CLI 1.1.27). Bare Gemini CLI ids such as
-/// `gemini-3.8-flash` are not remapped. [ORB-11299]
-pub const ANTIGRAVITY_DEFAULT_MODEL: &str = "gemini-3.8-flash-high";
-
-/// Antigravity (`agy`) model for the built-in `argon` crew: a slug from
-/// `agy models`, verified against Antigravity CLI 1.4.7 (`agy --version`),
-/// which lists `gemini-4-argon-high` alongside the Gemini 3.8 Flash slugs.
-pub const ANTIGRAVITY_ARGON_MODEL: &str = "gemini-4-argon-high";
-
 /// Antigravity (`agy`) model for the built-in `neon` crew: a slug from
 /// `agy models`, verified against Antigravity CLI 1.5.13 on 2026-11-20.
 /// High is the model's default thinking level. [ORB-25818]
 pub const ANTIGRAVITY_NEON_MODEL: &str = "gemini-4-neon-high";
+
+/// Default Antigravity (`agy`) model: Neon (`gemini-4-neon-high`). Bare Gemini
+/// CLI ids such as `gemini-3.8-flash` are not remapped. [ORB-11299]
+pub const ANTIGRAVITY_DEFAULT_MODEL: &str = ANTIGRAVITY_NEON_MODEL;
 
 /// Antigravity (`agy`) model for the built-in `hydrogen` crew: a slug from
 /// `agy models`, verified against Antigravity CLI 1.5.13 on 2026-11-20.

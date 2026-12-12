@@ -11,6 +11,14 @@ pub enum IdentityError {
         message: String,
         did_you_mean: Vec<String>,
     },
+    /// A bare reference to a built-in crew removed from Orbit's default
+    /// registry, without a user-defined `[crews.<name>]` table.
+    #[error("{}", super::retired_builtin_crew_message(crew, replacement))]
+    RetiredBuiltinCrew {
+        crew: String,
+        replacement: &'static str,
+        did_you_mean: Vec<String>,
+    },
 }
 
 impl IdentityError {
@@ -61,7 +69,7 @@ pub enum ProviderModelError {
     /// `model` is a Gemini CLI id without the effort suffix `agy` requires.
     #[error(
         "Antigravity CLI does not accept Gemini CLI model id '{model}'. Use a slug from `agy \
-         models` such as gemini-3.8-flash-high; ids are not remapped. Individual Gemini CLI \
+         models` such as gemini-4-neon-high; ids are not remapped. Individual Gemini CLI \
          accounts stopped on 2026-06-18, but enterprise Gemini Code Assist and API-key Gemini \
          CLI remain available on the legacy `gemini` provider."
     )]

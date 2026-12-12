@@ -261,7 +261,8 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 Ok(writes) => writes,
                 // A parent drain must keep admitting the rest of the window
                 // when one backlog task still names a crew that has since
-                // been switched off. A direct submit keeps the refusal.
+                // been switched off or removed from the built-ins. A direct
+                // submit keeps the refusal.
                 Err(OrbitError::InvalidInput(message))
                     if admission.is_some() && orbit_config::is_disabled_crew_message(&message) =>
                 {
@@ -271,6 +272,20 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                     );
                     return Ok(PipelineCrewAdmission::Resolved(ChildSubmission::Skipped(
                         format!("disabled crew: {message}"),
+                    )));
+                }
+                Err(
+                    OrbitError::InvalidInput(message)
+                    | OrbitError::InvalidInputDiagnostic { message, .. },
+                ) if admission.is_some()
+                    && orbit_config::is_retired_builtin_crew_message(&message) =>
+                {
+                    tracing::warn!(
+                        job = job_name,
+                        "drain admission skipped a task whose assigned built-in crew was removed: {message}"
+                    );
+                    return Ok(PipelineCrewAdmission::Resolved(ChildSubmission::Skipped(
+                        format!("retired crew: {message}"),
                     )));
                 }
                 Err(error) => return Err(error),

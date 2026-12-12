@@ -103,7 +103,7 @@ fn default_crew_admission_and_provenance_do_not_depend_on_file_presence() {
         Some("codex") => ("sol", ConfigValueSourceKind::Environment),
         // ORB-18120: the removed antigravity and muse crew names map to their
         // replacement built-in crews.
-        Some("antigravity") => ("gemini-flash", ConfigValueSourceKind::Environment),
+        Some("antigravity") => ("neon", ConfigValueSourceKind::Environment),
         Some("muse") => ("muse-spark", ConfigValueSourceKind::Environment),
         _ => (
             shipped

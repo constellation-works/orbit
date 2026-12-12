@@ -260,15 +260,15 @@ These additions apply on any row, and alone when neither codex nor claude is det
 | Detected | Added to |
 |---|---|
 | `grok` | `medium`: `grok` |
-| `agy` | `low`: `gemini-flash`. `medium`: `hydrogen`. `hard`: `argon` and `neon`. `xhard`: `carbon`. |
+| `agy` | `medium`: `hydrogen`. `hard`: `neon`. `xhard`: `carbon`. (Nothing added to `low`.) |
 | `muse` | `low`: `muse-spark`. `medium`: `muse-wonder`. `hard`: `muse-wonder-full`. |
 
 With codex, claude, grok, `agy` and `muse` all detected, the pools are:
 
 ```toml
-low = ["haiku", "luna", "gemini-flash", "muse-spark"]
+low = ["haiku", "luna", "muse-spark"]
 medium = ["terra", "sonnet", "grok", "hydrogen", "muse-wonder"]
-hard = ["sol", "opus", "argon", "neon", "muse-wonder-full"]
+hard = ["sol", "opus", "neon", "muse-wonder-full"]
 xhard = ["fable", "astra", "carbon"]
 ```
 

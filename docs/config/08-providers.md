@@ -91,7 +91,7 @@ A `task_config` crew is normally set when the task is created. Admission redraws
 |---|---|
 | `claude` | `opus` |
 | `codex` | `sol` |
-| `antigravity` | `gemini-flash` |
+| `antigravity` | `neon` |
 | `muse` | `muse-spark` |
 | Any other provider ID | The crew of the same name |
 

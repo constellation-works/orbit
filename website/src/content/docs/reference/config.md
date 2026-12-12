@@ -61,8 +61,8 @@ Several differ from the built-in defaults listed under
   | Claude only | `haiku` | `sonnet` | `opus` | `fable` |
 
   Other providers add to these pools. Grok appends `grok` to `medium`.
-  Antigravity (`agy`) appends `gemini-flash` to `low`, `hydrogen` to
-  `medium`, `argon` and `neon` to `hard`, and `carbon` to `xhard`.
+  Antigravity (`agy`) appends `hydrogen` to `medium`, `neon` to `hard`, and
+  `carbon` to `xhard` (nothing to `low`).
   Muse appends `muse-spark` to `low`, `muse-wonder` to `medium` and
   `muse-wonder-full` to `hard`. Copilot adds nothing.
 - **Purpose pools.** Init keeps only the members whose crew it seeds enabled
@@ -491,10 +491,10 @@ effort = "high"
 description = "Systems implementation"
 tags = ["implementation", "review"]
 
-[crews.argon]
+[crews.neon]
 enabled = false
 provider = "antigravity"
-model = "gemini-4-argon-high"
+model = "gemini-4-neon-high"
 
 [workflow]
 default_crew = "sol"
@@ -524,7 +524,7 @@ See also [Providers](/concepts/agents/#providers) and
 ### Disabled crews
 
 `orbit init` disables each built-in crew whose provider CLI it does not
-detect. Turn one on with `orbit config set crews.argon.enabled true`. A
+detect. Turn one on with `orbit config set crews.neon.enabled true`. A
 disabled crew stays listed but is never drawn from a pool and is refused when
 named; see
 [Crews and crew selection](https://github.com/constellation-works/orbit/blob/main/docs/config/06-crews.md).

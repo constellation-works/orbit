@@ -17,7 +17,7 @@ use super::*;
 const ENABLED: &str = r#"
 [workflow]
 default_crew = "sol"
-medium_complexity_crews = ["sol", "opus"]
+medium_complexity_crews = ["sol", "opus", "argon"]
 
 [workflow.purpose_crews]
 failure_recovery = ["sol", "opus"]
@@ -36,6 +36,10 @@ model = "fixture-shared"
 [crews.grok]
 provider = "grok"
 model = "fixture-shared"
+
+[crews.argon]
+provider = "antigravity"
+model = "gemini-4-argon-high"
 "#;
 
 const DISABLED: &str = r#"
@@ -69,6 +73,8 @@ const FILES: &[&str] = &[
     "src/purpose.rs",
     "src/explicit.rs",
     "src/outside.rs",
+    "src/retired_pool.rs",
+    "src/retired_explicit.rs",
 ];
 
 #[test]
@@ -104,7 +110,23 @@ fn drain_redraws_a_disabled_pool_crew_and_skips_an_outside_pin() {
         None,
         &[],
     );
+    let retired_pool = filed(
+        &runtime,
+        "Retired pool member",
+        "src/retired_pool.rs",
+        "argon",
+        Some(CrewSource::Pool(TaskComplexity::Medium)),
+        &[],
+    );
     let outside = filed(&runtime, "Outside pin", "src/outside.rs", "grok", None, &[]);
+    let retired_explicit = filed(
+        &runtime,
+        "Retired explicit pin",
+        "src/retired_explicit.rs",
+        "argon",
+        None,
+        &[],
+    );
     drop(runtime);
 
     let global = root.path().join("home/.orbit");
@@ -128,7 +150,7 @@ fn drain_redraws_a_disabled_pool_crew_and_skips_an_outside_pin() {
 
     let drain = auto_drain(&runtime);
     let wave = classify(&runtime, &drain);
-    for id in [&pool, &purpose, &explicit] {
+    for id in [&pool, &purpose, &explicit, &retired_pool] {
         assert!(
             wave["loose_task_ids"]
                 .as_array()
@@ -192,6 +214,56 @@ fn drain_redraws_a_disabled_pool_crew_and_skips_an_outside_pin() {
         Some("grok"),
         "an explicit pin outside the pool is not replaced"
     );
+
+    let (retired_pool_crew, retired_pool_source) = admitted(&runtime, &drain, &retired_pool);
+    assert_eq!(retired_pool_crew, "sol");
+    assert!(
+        retired_pool_source.contains("workflow.medium_complexity_crews"),
+        "{retired_pool_source}"
+    );
+
+    let retired_skipped = invoke(&runtime, &drain, &retired_explicit);
+    assert_eq!(retired_skipped["skipped"], true, "{retired_skipped}");
+    let retired_reason = retired_skipped["reason"].as_str().unwrap();
+    assert!(
+        retired_reason.contains("built-in crew 'argon' was removed")
+            && retired_reason.contains("neon"),
+        "{retired_reason}"
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &retired_explicit)
+            .unwrap()
+            .crew
+            .as_deref(),
+        Some("argon"),
+        "an explicit retired-crew pin is skipped rather than silently replaced"
+    );
+
+    for retired in ["argon", "gemini-flash"] {
+        let error = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: format!("Bare {retired}"),
+                description: "Verify bare retired built-in crew refusal.".to_string(),
+                acceptance_criteria: vec!["Refused.".to_string()],
+                plan: "N/A".to_string(),
+                context_files: vec!["file:src/outside.rs".to_string()],
+                priority: TaskPriority::Medium,
+                complexity: TaskComplexity::Medium,
+                task_type: Some(TaskType::Chore),
+                status: Some(TaskStatus::Backlog),
+                crew: Some(retired.to_string()),
+                ..Default::default()
+            },
+        )
+        .expect_err("bare retired built-in task crew must fail")
+        .to_string();
+        assert!(
+            error.contains(&format!("built-in crew '{retired}' was removed"))
+                && error.contains("neon"),
+            "{error}"
+        );
+    }
 }
 
 fn filed(

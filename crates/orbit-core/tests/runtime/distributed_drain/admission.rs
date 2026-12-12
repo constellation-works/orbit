@@ -1422,18 +1422,18 @@ fn unsatisfiable_claimed_requirements_stay_in_backlog_before_any_leaf() {
     }
 }
 
-/// A follower whose window preflight cannot find crew `gemini-flash`'s CLI is
-/// never handed a `gemini-flash` task [ORB-13941]. The owner admits the next
+/// A follower whose window preflight cannot find crew `neon`'s CLI is
+/// never handed a `neon` task [ORB-13941]. The owner admits the next
 /// task it can run instead and, once only the unrunnable one is left, answers
 /// idle and names it, so the task stays in the backlog for the owner or
 /// another follower rather than being claimed and failed here.
 fn a_follower_never_receives_a_claim_for_a_crew_its_window_cannot_run() {
-    let pair = Pair::with_crews(&[Some("gemini-flash"), Some("sol")]);
+    let pair = Pair::with_crews(&[Some("neon"), Some("sol")]);
     pair.follower_cli("antigravity", "orbit-test-no-such-provider-cli");
     let (unrunnable, runnable) = (&pair.tasks[0], &pair.tasks[1]);
     let (drain, leaf) = drain_with_leaf(&pair, Pair::start_drain);
     let first = pair.pass(&drain);
-    let exclusion = excluded(&first, "gemini-flash");
+    let exclusion = excluded(&first, "neon");
     assert_eq!(exclusion["source"], "preflight", "{first}");
     assert!(
         exclusion["reason"]
@@ -1456,7 +1456,7 @@ fn a_follower_never_receives_a_claim_for_a_crew_its_window_cannot_run() {
             .as_array()
             .expect("declared crews");
         assert!(runnable.iter().any(|crew| crew == "sol"), "{pull}");
-        assert!(runnable.iter().all(|crew| crew != "gemini-flash"), "{pull}");
+        assert!(runnable.iter().all(|crew| crew != "neon"), "{pull}");
     }
     let idle_receipt = pair
         .follower_jobs
@@ -1480,7 +1480,7 @@ fn a_follower_never_receives_a_claim_for_a_crew_its_window_cannot_run() {
         window
             .excluded
             .iter()
-            .any(|exclusion| exclusion.crew == "gemini-flash"),
+            .any(|exclusion| exclusion.crew == "neon"),
         "{window:#?}"
     );
 }

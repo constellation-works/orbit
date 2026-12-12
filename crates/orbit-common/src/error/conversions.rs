@@ -37,6 +37,14 @@ impl From<IdentityError> for OrbitError {
                 message,
                 did_you_mean,
             } => Self::invalid_input_with_suggestions(message, did_you_mean),
+            IdentityError::RetiredBuiltinCrew {
+                crew,
+                replacement,
+                did_you_mean,
+            } => Self::invalid_input_with_suggestions(
+                orbit_types::identity::retired_builtin_crew_message(&crew, replacement),
+                did_you_mean,
+            ),
         }
     }
 }
