@@ -237,7 +237,26 @@ function taskMutationTemplates(sources) {
       if (!args) throw new Error('cannot resolve taskMutationPath arguments');
       const argument = args[1];
       let suffixes = argument ? extractLiterals(argument) : [''];
-      if (argument && suffixes.length === 0) {
+      const leading = argument && argument.startsWith('`')
+        ? argument.slice(1).match(/^\$\{([^}]*)\}/)
+        : null;
+      if (leading) {
+        // A template suffix composed from a local (e.g. `${path}/run` with
+        // `const path = `/next-steps/${...}``) drops the leading substitution
+        // in extractLiterals. Resolve it from the local's literal assignment
+        // in the same source, as bare identifiers already are. Anything else
+        // in the leading position is refused rather than silently dropped.
+        const local = leading[1].trim();
+        const assignments = new RegExp(`\\b([\\w$]+)\\s*=\\s*(${literalPattern})`, 'g');
+        const bases = /^[\w$]+$/.test(local)
+          ? [...source.matchAll(assignments)]
+            .filter((match) => match[1] === local)
+            .flatMap((match) => extractLiterals(match[2]))
+          : [];
+        if (bases.length === 0) throw new Error(`cannot resolve taskMutationPath suffix ${argument}`);
+        const tail = suffixes.length ? suffixes[0] : '';
+        suffixes = bases.map((base) => base + tail);
+      } else if (argument && suffixes.length === 0) {
         if (argument.includes('.')) {
           // Action-spec suffixes (e.g. spec.path from PILOT_SPEC/TRIAGE_SPEC
           // `path: "/pilot"`). Resolve the property's suffix literals and
