@@ -217,3 +217,122 @@ fn an_act_on_a_setting_keeps_the_resident_and_credential_keys_on_the_floor() {
     assert!(act_floor_reason("orbit.task.update", &call(&[("key", "resident.seats")])).is_none());
     assert!(act_floor_reason("orbit.script.grant", &call(&[])).is_some());
 }
+
+#[test]
+fn operator_only_governed_refusals_name_the_act_raise_in_one_line() {
+    let agent_cli = CallerEnvelope {
+        agent_declared: true,
+        local_cli: true,
+        ..CallerEnvelope::default()
+    };
+    let agent_mcp = CallerEnvelope {
+        resolution: orbit_common::governance::authorization::CapabilityResolution::SessionOnly,
+        session_capabilities: BTreeSet::from([McpCapability::Agent]),
+        ..CallerEnvelope::default()
+    };
+
+    let actable_cases = [
+        (
+            governed_tool("orbit.task.requeue").unwrap(),
+            "`orbit.task.recover` (`action: \"requeue\"`)",
+            "`orbit` act",
+        ),
+        (
+            governed_tool("orbit.config.set").unwrap(),
+            "`orbit.config.set`",
+            "`orbit` act",
+        ),
+        (
+            governed_tool("orbit.workflow.ship").unwrap(),
+            "`orbit.workflow` (`action: \"ship\"`)",
+            "`orbit` act",
+        ),
+        (
+            governed_tool("orbit.experiment.create").unwrap(),
+            "`orbit.experiment.create`",
+            "`orbit` act",
+        ),
+        (
+            governed_tool("orbit.task.reject").unwrap(),
+            "`orbit.task.update` (with `status: \"rejected\"`)",
+            "`orbit` act",
+        ),
+        (
+            governed_tool(orbit_common::governance::authorization::TASK_GRANT_TOOLS_OPERATION_ID)
+                .unwrap(),
+            "`orbit.task.update`",
+            "`orbit` act",
+        ),
+        (
+            &orbit_common::governance::authorization::PLUGIN_TOOL_MUTATING,
+            "refused plugin tool",
+            "`orbit` act",
+        ),
+        (
+            governed_command("routine", "enable").unwrap(),
+            "`orbit.routine.control`",
+            "`orbit` act",
+        ),
+        (
+            governed_command("script", "grant").unwrap(),
+            "`script` act",
+            "Grant and run",
+        ),
+    ];
+
+    for (row, expected_tool, expected_kind) in actable_cases {
+        for (label, envelope) in [("agent_cli", &agent_cli), ("agent_mcp", &agent_mcp)] {
+            let caller = CallerCapabilities::resolve_for_operation(envelope, row);
+            let denial = authorize(row, &caller)
+                .expect_err(&format!("{label}: {} must refuse agent", row.id));
+            let message = denial.to_string();
+            assert!(
+                !message.contains('\n'),
+                "{label} refusal for {} must stay one line: {message}",
+                row.id
+            );
+            assert!(
+                message.contains("orbit.decision") && message.contains("`action: \"raise\"`"),
+                "{label} refusal for {} must name `orbit.decision` raise: {message}",
+                row.id
+            );
+            assert!(
+                message.contains(expected_tool) && message.contains(expected_kind),
+                "{label} refusal for {} must name {expected_tool} and {expected_kind}: {message}",
+                row.id
+            );
+            assert!(
+                !message.contains("re-run it with ORBIT_OPERATOR=1"),
+                "{label} refusal for {} must not advise ORBIT_OPERATOR=1: {message}",
+                row.id
+            );
+            if label == "agent_mcp" {
+                assert!(
+                    message.contains("orbit mcp serve --operator"),
+                    "MCP refusal for {} keeps operator-server guidance: {message}",
+                    row.id
+                );
+            }
+        }
+    }
+
+    // Reads, `decision answer` and CLI-only commands without an active write tool never advise
+    // an act raise.
+    for row in [
+        governed_tool("orbit.workflow.run.list").unwrap(),
+        governed_tool("orbit.drain.claims").unwrap(),
+        governed_command("decision", "answer").unwrap(),
+        governed_command("workspace", "teardown").unwrap(),
+    ] {
+        for envelope in [&agent_cli, &agent_mcp] {
+            let caller = CallerCapabilities::resolve_for_operation(envelope, row);
+            let message = authorize(row, &caller).unwrap_err().to_string();
+            assert!(!message.contains('\n'), "{message}");
+            assert!(
+                !message.contains("orbit.decision"),
+                "non-actable operation {} must not advise raising an act: {message}",
+                row.id
+            );
+        }
+    }
+}

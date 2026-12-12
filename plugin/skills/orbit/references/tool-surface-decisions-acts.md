@@ -9,10 +9,18 @@ Contents:
 
 An act is one Orbit tool call, one run of a workspace script, or one command
 line, that an option of a decision request carries. The operator approves the
-option once and Orbit makes its calls. Use one when the answer you need is
-itself a write you may not make, such as rejecting tasks, a script only the
-operator may let run, or a command you would otherwise ask the operator to
-paste.
+option once and Orbit makes its calls. Use one whenever you need an Orbit write
+you may not make, a script only the operator may let run, or a command line,
+rather than asking the operator to copy and run a command.
+
+When the denied tool and targets are already known at first escalation (such as
+rejecting `pilot_already_landed` proposals with `orbit.task.update`, or
+requeuing/repiloting a task), attach concrete `acts` on the **first**
+`orbit.decision` action `raise` request rather than opening a plain question
+first and a second act request later.
+
+Orbit binds each target's revision, previews the exact call, and preserves the
+human approval gate.
 
 ## Raising
 
@@ -90,6 +98,10 @@ whatever tier you declare, so no precedent rule and no resident answers it. It
 counts toward the per-workspace, per-filer and per-MCP-session caps, and needs
 an identified filer. The same acts raised again by the same filer return the
 open request.
+
+Open act requests appear in `orbit attention` as `act_open` across every
+registered host, naming the request id and linking to `orbit decision show
+<id>`, and drop once answered.
 
 The raise is refused, naming the act, when:
 

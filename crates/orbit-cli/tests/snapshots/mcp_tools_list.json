@@ -49,7 +49,8 @@
               "held_ready",
               "provider_limit_wait",
               "final_recovery_wait",
-              "parked_lock"
+              "parked_lock",
+              "act_open"
             ]
           },
           "description": "Include kinds."
@@ -80,7 +81,8 @@
               "held_ready",
               "provider_limit_wait",
               "final_recovery_wait",
-              "parked_lock"
+              "parked_lock",
+              "act_open"
             ]
           },
           "description": "Exclude kinds."

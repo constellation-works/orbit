@@ -1,7 +1,11 @@
+use orbit_types::tool::{McpCapability, tool_family_of_operation};
 use std::fmt::{Display, Formatter};
 
 use super::caller::{CallerCapabilities, CallerProvenance, CapabilityResolution};
-use super::catalog::{GovernedOperation, PLUGIN_TOOL_READ_ONLY, RESIDENT_GRANT_OPERATION_ID};
+use super::catalog::{
+    DESKTOP_TASK_COMPLETE, GovernedOperation, OperationSurface, PLUGIN_TOOL_MUTATING,
+    PLUGIN_TOOL_READ_ONLY, RESIDENT_GRANT_OPERATION_ID, TASK_GRANT_TOOLS_OPERATION_ID,
+};
 use super::env::OPERATOR_OVERRIDE_ENV;
 
 /// A refused governed operation.
@@ -41,6 +45,87 @@ impl AuthorizationDenial {
     /// local one, and it is reachable: the destination honors the authority in
     /// the argv the caller's federated server composed, so serving the
     /// *calling* side with `--operator` raises it [ORB-12564].
+    /// Imperative act-raise guidance (no trailing period) when an operator-only
+    /// governed operation can be raised as an `orbit` or `script` act.
+    ///
+    /// Returns `None` for reads, decision-channel callbacks, `decision answer`,
+    /// dashboard actions and operations with no active write tool, so refusals
+    /// never advise a raise that `orbit.decision` action `raise` would reject.
+    fn act_raise_clause(&self) -> Option<String> {
+        if self.operation.allowed.contains(&McpCapability::Agent)
+            || self.operation.surface == OperationSurface::Dashboard
+        {
+            return None;
+        }
+        match (self.operation.surface, self.operation.id) {
+            (
+                OperationSurface::Tool,
+                "orbit.workflow.run.observe"
+                | "orbit.workflow.run.show"
+                | "orbit.workflow.run.list"
+                | "orbit.drain.claims"
+                | "orbit.decision.submit"
+                | "orbit.decision.digest"
+                | "orbit.decision.plugin_raise"
+                | "orbit.script.revoke"
+                | "orbit.task.delete"
+                | "orbit.auto_task.delete"
+                | "orbit.auto_task.reset"
+                | "orbit.automation.clear_stall"
+                | "orbit.experiment.delete"
+                | "orbit.task.locks.release"
+                | "orbit.task.locks.reserve"
+                | "orbit.workspace.claim.release",
+            ) => None,
+            (OperationSurface::Tool, "orbit.script.grant")
+            | (OperationSurface::CliCommand, "script grant") => Some(
+                "Raise a `script` act with `orbit.decision` (`action: \"raise\"`) so the \
+                 operator can approve \"Grant and run\""
+                    .to_string(),
+            ),
+            (OperationSurface::Tool, "orbit.task.reject") => Some(
+                "Raise `orbit.task.update` (with `status: \"rejected\"`) as an `orbit` act with \
+                 `orbit.decision` (`action: \"raise\"`) for the operator to approve"
+                    .to_string(),
+            ),
+            (OperationSurface::Tool, id) if id == DESKTOP_TASK_COMPLETE.id => Some(
+                "Raise `orbit.task.update` (with `status: \"done\"`) as an `orbit` act with \
+                 `orbit.decision` (`action: \"raise\"`) for the operator to approve"
+                    .to_string(),
+            ),
+            (OperationSurface::Tool, id) if id == TASK_GRANT_TOOLS_OPERATION_ID => Some(
+                "Raise the refused write (`orbit.task.update`, `orbit.task.add`, or \
+                 `orbit.auto_task`) as an `orbit` act with `orbit.decision` (`action: \"raise\"`) \
+                 for the operator to approve"
+                    .to_string(),
+            ),
+            (OperationSurface::Tool, id) if id == PLUGIN_TOOL_MUTATING.id => Some(
+                "Raise the refused plugin tool as an `orbit` act with `orbit.decision` \
+                 (`action: \"raise\"`) for the operator to approve"
+                    .to_string(),
+            ),
+            (OperationSurface::CliCommand, "routine enable" | "routine disable") => Some(
+                "Raise `orbit.routine.control` as an `orbit` act with `orbit.decision` \
+                 (`action: \"raise\"`) for the operator to approve"
+                    .to_string(),
+            ),
+            (OperationSurface::CliCommand, _) => None,
+            (OperationSurface::Tool, id) => {
+                let tool = match tool_family_of_operation(id) {
+                    Some((family, action)) => {
+                        format!("`{}` (`action: \"{}\"`)", family.name, action.action)
+                    }
+                    None => format!("`{id}`"),
+                };
+                Some(format!(
+                    "Raise {tool} as an `orbit` act with `orbit.decision` (`action: \"raise\"`) \
+                     for the operator to approve"
+                ))
+            }
+            (OperationSurface::Dashboard, _) => None,
+        }
+    }
+
     fn remedy(&self) -> String {
         if self.operation.id == PLUGIN_TOOL_READ_ONLY.id {
             return "This read-only tool needs a named caller. Use the local CLI or an MCP session granted the agent capability.".to_string();
@@ -59,25 +144,45 @@ impl AuthorizationDenial {
             CapabilityResolution::ProcessEnvelope
                 if self.provenance == CallerProvenance::AgentEnvelope =>
             {
-                format!(
-                    "This process declares an agent or a managed run, so it holds agent \
-                     authority only and {OPERATOR_OVERRIDE_ENV} is deliberately ignored. \
-                     Operator actions belong to a person: leave it to the operator, who runs \
-                     it from their own shell."
-                )
+                if let Some(raise) = self.act_raise_clause() {
+                    format!(
+                        "This process declares an agent or a managed run, so it holds agent \
+                         authority only and {OPERATOR_OVERRIDE_ENV} is deliberately ignored. \
+                         {raise}."
+                    )
+                } else {
+                    format!(
+                        "This process declares an agent or a managed run, so it holds agent \
+                         authority only and {OPERATOR_OVERRIDE_ENV} is deliberately ignored. \
+                         Operator actions belong to a person: leave it to the operator, who runs \
+                         it from their own shell."
+                    )
+                }
             }
             CapabilityResolution::ProcessEnvelope => format!(
                 "If this is a deliberate operator action, re-run it with {OPERATOR_OVERRIDE_ENV}=1 \
                  set — the override is recorded in the audit trail."
             ),
-            CapabilityResolution::SessionOnly => format!(
-                "This MCP session's capabilities come from the server process it was served by, \
-                 and {OPERATOR_OVERRIDE_ENV} in that process's environment is deliberately \
-                 ignored. To perform this as an operator, serve the session from a server \
-                 started as `orbit mcp serve --operator` — including a federated or remote-proxy \
-                 server on the calling machine, whose `--operator` propagates into the argv every \
-                 SSH destination is started with — or run the operation from the CLI."
-            ),
+            CapabilityResolution::SessionOnly => {
+                if let Some(raise) = self.act_raise_clause() {
+                    format!(
+                        "This MCP session's capabilities come from the server process it was \
+                         served by, and {OPERATOR_OVERRIDE_ENV} in that process's environment is \
+                         deliberately ignored. {raise}, or serve an operator session with \
+                         `orbit mcp serve --operator`."
+                    )
+                } else {
+                    format!(
+                        "This MCP session's capabilities come from the server process it was \
+                         served by, and {OPERATOR_OVERRIDE_ENV} in that process's environment is \
+                         deliberately ignored. To perform this as an operator, serve the session \
+                         from a server started as `orbit mcp serve --operator` — including a \
+                         federated or remote-proxy server on the calling machine, whose \
+                         `--operator` propagates into the argv every SSH destination is started \
+                         with — or run the operation from the CLI."
+                    )
+                }
+            }
             CapabilityResolution::DashboardSession => format!(
                 "This dashboard's capabilities come from how its server was started; the \
                  server's terminal and {OPERATOR_OVERRIDE_ENV} in its environment are \

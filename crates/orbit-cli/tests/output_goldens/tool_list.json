@@ -533,7 +533,8 @@
           "held_ready",
           "provider_limit_wait",
           "final_recovery_wait",
-          "parked_lock"
+          "parked_lock",
+          "act_open"
         ]
       },
       {
@@ -563,7 +564,8 @@
           "held_ready",
           "provider_limit_wait",
           "final_recovery_wait",
-          "parked_lock"
+          "parked_lock",
+          "act_open"
         ]
       },
       {

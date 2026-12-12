@@ -41,16 +41,23 @@ tags. A seated cycle may answer its addressed peer requests. See
 [Resident consensus requests](tool-surface-decisions.md#resident-consensus-requests).
 
 Use a separate human-crew task for an ordinary operator escalation outside
-consensus policy, including a security choice on a machine-owned repair. Leave
-a machine-owned repair on its assigned crew. Raising an ordinary operator
-request on that repair is refused.
+consensus policy, including a security choice on a machine-owned repair (leave
+that repair on its assigned crew; raising on it is refused).
 
-A warning posted afterwards, with no returned id, is
-not an open decision: do not store it in `requests[]`, do not cite it as
-decision evidence, and do not set outcome `waiting` for it. The next wake
-uses the route below, or records a named capability failure. It does not repeat
-the refused repair as the target,
-and it does not keep waking as if the warning were pending.
+When the denied tool and targets are already known at first escalation (e.g.,
+disposing of `pilot_already_landed` proposals with `orbit.task.update`, or
+discarding a candidate), attach concrete `acts` (`orbit` or `script`) on the
+**first** `orbit.decision` action `raise` (omit `task_id` for an `act-request`
+holder; [Acts](tool-surface-decisions-acts.md)).
+
+Do not open a plain question first only to raise a second act request after the
+operator answers, and do not relay a raw `orbit` command an act can carry; the
+human approval gate stays intact.
+
+A warning posted afterwards with no returned id is not an open decision: do not
+store it in `requests[]`, cite it as decision evidence, or set outcome `waiting`.
+On the next wake, use the route below or record a capability failure; do not
+repeat the refused repair target.
 
 To escalate, in this order:
 
@@ -86,13 +93,12 @@ To escalate, in this order:
    entry in `relations` represent the same admission-holding prerequisite
    edge: supply each prerequisite once, in one of the two fields, not both.
    Link anything else that does not gate admission with `related_to`.
-5. Raise on that human-crew task: a question of one or two sentences, and two
-   to four options. Each option is `{label, consequence, recommended, risk_tier}`.
-   `label` and `consequence` are one line each. Exactly one option has
-   `recommended: true`, and it is listed first. `risk_tier` is `routine`,
-   `reversible`, `irreversible`, `authority` or `spend`. Pass the same `topic`
-   on every retry when you set one. The filer is the session, not an input
-   `model`.
+5. Raise on that human-crew task (or omit `task_id` for concrete `acts`): a
+   1–2 sentence question and 2–4 options (or one option with `acts`, which gains
+   `"Leave it"`). Each option has `{label, consequence, recommended, risk_tier}`
+   (one-line label/consequence, one `recommended: true` listed first; `acts`
+   options are `authority`-tiered). Keep `topic` stable on retries; filer is the
+   session, not `model`.
 6. Only an `id` the raise returns is an answerable decision. Cite it even
    when `deduplicated` is true. Write a `resident.request` comment on the
    assignment (an `orbit.task.update` comment carrying that JSON record, shaped
@@ -160,13 +166,12 @@ On `escalate`, in this order:
    for example a requeue under `dispatch`, see
    [resident-cycle-authority.md](resident-cycle-authority.md)), do it rather
    than escalate, record it in `actions[]` and close the warn.
-2. Otherwise raise one `orbit.decision` as in the steps above. Name the act and
-   who can do it, and cite the returned id in the warn's `evidence`. Where no
-   decision fits (the act is a plain operator step with no options), re-post
-   the notice at `incident` severity under the dedupe key
-   `resident:<mandate id, lowercase>:escalated:<blocker>`, titled with the
-   same ask. A blocked reason has nobody to ask yet: raise the decision to
-   whoever can clear it, or comment on the blocking task.
+2. Otherwise raise one `orbit.decision` above; for a known Orbit write or script
+   outside your grant, attach concrete `acts` on that first raise instead of
+   relaying a command or opening a plain ask, and cite its id in warn `evidence`.
+   Where no decision or act fits, re-post the notice at `incident` under
+   `resident:<mandate id, lowercase>:escalated:<blocker>`. For a blocked reason
+   with nobody to ask yet, raise to whoever can clear it or comment on the blocker.
 3. Record it in this cycle's checkpoint as an `actions[]` entry of kind
    `warn-escalation`, `subject` the same key (or task id) as the `warn` or
    `blocked` entry, `ref` the decision id or the escalated notice's key. Keep
@@ -210,15 +215,11 @@ twelve keys are required, and an unknown key is refused.
   - Never reuse a bare cycle label such as `q1` for another question: answers
     are matched to requests by this `id` across the assignment's history, so a
     reused `id` attaches a prior human quote to the new question.
-- Build the comment from the decision object returned by `orbit.decision` raise,
-  including when `deduplicated` is true. Set `decision_request` to its `id`, and
-  copy its `summary` into `question`. Set `recommended` to the `label` in its
-  `answers[]` entry whose `id` matches the returned `recommended` answer id.
-  - Do not use the retry's submitted question or option label for these fields:
-    a deduplicated raise returns the original decision unchanged. Never invent
-    an id. A relay that answers this question can pass `decision_request` as its
-    `request_id`, which names exactly one request. Prefer it to the short `id`,
-    which another request may share.
+- Build the comment from the returned decision object, including when
+  `deduplicated` is true: set `decision_request` to `id`, `question` to
+  `summary`, and `recommended` to the `label` matching `recommended` in
+  `answers[]` (never the retry's submitted text or an invented id). A relay
+  answering it should pass `decision_request` as `request_id`.
 - `task` is the human-crew task that holds the decision, not the repair.
 - `class` is one of the eight values below.
 - `blocking` is `true` only when the question must stop work the checkpoint

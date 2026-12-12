@@ -782,6 +782,48 @@ fn authorization_matrix_matches_live_registry() {
                  buys nothing and hides the entries that do refuse",
                 operation.id
             );
+            let is_callback = matches!(
+                operation.id,
+                "orbit.decision.submit" | "orbit.decision.digest" | "orbit.decision.plugin_raise"
+            );
+            let is_read = registry.execution_kind(operation.id)
+                == Some(orbit_tools::ToolExecutionKind::ReadOnly);
+            let agent_caller = CallerCapabilities::resolve(&CallerEnvelope {
+                agent_declared: true,
+                local_cli: true,
+                ..CallerEnvelope::default()
+            });
+            let message = authorize(operation, &agent_caller)
+                .expect_err("advertised operator-only governed tool must refuse agent")
+                .to_string();
+            assert!(
+                !message.contains('\n'),
+                "refusal for '{}' must stay one line: {message}",
+                operation.id
+            );
+            if !is_read && !is_callback {
+                let expected_tool = match orbit_types::tool::tool_family_of_operation(operation.id)
+                {
+                    Some((family, action)) => {
+                        format!("`{}` (`action: \"{}\"`)", family.name, action.action)
+                    }
+                    None => format!("`{}`", operation.id),
+                };
+                assert!(
+                    message.contains(&expected_tool)
+                        && message.contains("orbit.decision")
+                        && message.contains("`orbit` act"),
+                    "refusal for active operator-only write '{}' must name {expected_tool} as an \
+                     `orbit` act raise: {message}",
+                    operation.id
+                );
+            } else {
+                assert!(
+                    !message.contains("`orbit` act"),
+                    "read-only or callback operation '{}' must not advise an `orbit` act raise: {message}",
+                    operation.id
+                );
+            }
         }
     }
     let mut operations = std::collections::BTreeMap::new();

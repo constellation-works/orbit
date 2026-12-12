@@ -3,6 +3,7 @@
 Contents:
 
 - [Final-recovery wait](#final-recovery-wait)
+- [Open act requests](#open-act-requests)
 - [Review waits](#review-waits)
 - [Red CI](#red-ci)
 - [Untriaged friction](#untriaged-friction)
@@ -193,3 +194,16 @@ pass, or for a `provider: <name>` wait, both any provider hold or outage has
 ended and no live gating usage limit holds that provider (a limit clears when
 its reset passes or a below-limit reading replaces it). A standing wait
 contributes no decision request.
+
+## Open act requests
+
+`act_open` reports one item per open `act_request` decision on every registered
+host (derived on each workspace owner like the other task-level kinds, and never
+duplicated as `decision_open`). Each item carries `refs.decision_id` (the
+request id) alongside its holder `refs.task_id`, `detail.gate` (`act_request`),
+`detail.act_count` and optional `detail.filer`.
+
+Severity is high (`authority` tier). `next` links to `orbit.decision` action
+`show` (`orbit --workspace '<ws>' decision show <id>`) so the operator inspects
+Orbit's card before answering, with allowed answers in `also`. The item clears
+as soon as the request is answered, superseded or expired.

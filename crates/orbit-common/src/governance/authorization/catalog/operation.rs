@@ -175,7 +175,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         surface: OperationSurface::Tool,
         consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
-        rationale: "a source-repair leaf needs the operator override or a resident recover grant",
+        rationale: "a source-repair leaf requires an operator or a resident recover grant",
     },
     // Field-level, not a tool: `orbit.task.add`, `orbit.task.update`,
     // `orbit.auto_task.add` and `orbit.auto_task.update` additionally require

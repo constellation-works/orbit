@@ -4,9 +4,11 @@
 
 Held work that waits for human judgment rather than a retry gets a
 **decision request** on the task: a task-history entry naming its gate
-(`block_triage`, `pilot_admission`, `proposed_approval` or `review_approval`),
+(`block_triage`, `pilot_admission`, `proposed_approval`, `review_approval` or
+`act_request`),
 the allowed answers and each one's consequence, the binding it was raised
-against, and an expiry.
+against, and an expiry. Open `act_request` items appear in `orbit attention` as
+`act_open` across every registered host, linking to `orbit decision show <id>`.
 
 Its effective state is one of:
 

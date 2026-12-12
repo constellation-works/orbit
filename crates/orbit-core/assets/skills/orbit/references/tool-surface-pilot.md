@@ -23,13 +23,15 @@ or acceptance-criteria edit, a person's or agent session's `context_files` edit,
 or an explicit repilot request, can retry; provider outages and missing
 inspection crews do not create this task-dependent hold.
 
-A person's or agent
-session's `context_files` edit on a proposed or backlog task whose latest
-assessment holds a warning or an admission hold also queues a fresh automatic
-pilot through the task-pilot routine, so an operator repilot is not needed for
-that hold while the routine picks the task up. When automatic reassessment does
-not run, request one with `orbit.task.recover` action `repilot` or
-`orbit task repilot <id>`.
+A person's or agent session's `context_files` edit on a proposed or backlog task
+whose latest assessment holds a warning or an admission hold also queues a fresh
+automatic pilot through the task-pilot routine, so an operator repilot is not
+needed while the routine picks the task up.
+
+When automatic reassessment does not run, request one with `orbit.task.recover`
+action `repilot` (from an agent session, raise it as an `orbit` act via
+`orbit.decision` action `raise` instead of relaying `orbit task repilot <id>`)
+or `orbit task repilot <id>` from an operator shell.
 
 ## Pilot-warning triage
 
