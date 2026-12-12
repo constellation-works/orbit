@@ -810,7 +810,7 @@ pub(crate) fn decision_request_json(request: &DecisionRequest) -> Value {
             .and_then(Value::as_object_mut)
     {
         panel.remove("ballots");
-        if council.shadow || council.state == ActCouncilState::Open {
+        if council.shadow || council.state != ActCouncilState::ToOperator {
             panel.remove("tally");
         }
         panel.insert("votes_cast".into(), json!(council.panel.ballots.len()));

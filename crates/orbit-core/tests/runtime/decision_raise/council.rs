@@ -1033,6 +1033,16 @@ fn a_council_approved_act_on_a_floor_operation_is_refused() {
     assert!(refused.get("request_state").is_none(), "{refused}");
     assert_eq!(council.request(&holder).state, DecisionRequestState::Open);
     assert_eq!(council.status(&target), TaskStatus::Backlog);
+    // The refused approval is not a hand-off: the open request shows a count
+    // of ballots and no tally.
+    let shown = council.shown(&request);
+    assert_eq!(shown["act_council"]["state"], "approved", "{shown}");
+    assert_eq!(shown["act_council"]["panel"]["votes_cast"], 1, "{shown}");
+    assert!(shown["act_council"]["panel"].get("ballots").is_none());
+    assert!(
+        shown["act_council"]["panel"].get("tally").is_none(),
+        "{shown}"
+    );
 
     // A table edited after the council sat withdraws its approval too.
     let other_target = council.fx.task("Another part", "sol");
