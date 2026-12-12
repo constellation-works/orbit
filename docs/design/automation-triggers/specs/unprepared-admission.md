@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "When no task pilot is enabled, automatic admission waives missing context files and unassessed complexity for backlog work"
-last_validated: 2026-11-29
+last_validated: 2026-12-12
 title: Spec — Unprepared admission when the task pilot is off
 owner: claude
 status: Draft
