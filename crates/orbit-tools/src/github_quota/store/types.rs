@@ -68,24 +68,32 @@ pub struct GithubQuotaPolicy {
     pub agent_reserve_percent: u8,
     /// Share of the limit background reads may not spend; 0 disables their refusal.
     pub background_reserve_percent: u8,
-    /// Share of the limit only delivery mutations may spend; every other
-    /// caller, delivery polling included, is refused at or below it. 0 keeps
-    /// no reserve.
+    /// Share of the core limit only delivery mutations may spend; every other
+    /// caller, delivery polling included, is refused at or below it. The
+    /// GraphQL bucket keeps no such reserve. 0 keeps no reserve.
     pub delivery_reserve_percent: u8,
     /// Shortest interval between two rate-limit endpoint reads on the host.
     pub refresh_interval: Duration,
 }
 
 impl GithubQuotaPolicy {
-    /// The number of calls `caller` must leave in a bucket of `limit`. Delivery
-    /// reads leave the delivery reserve; agent and background reads leave the
-    /// larger of their own and the delivery reserve, or none when their own
-    /// reserve is 0 (that disables their refusal). A delivery mutation leaves
-    /// none.
-    pub fn reserve_calls(&self, caller: GithubCaller, limit: u64) -> u64 {
+    /// The number of calls `caller` must leave in a bucket of `limit` for
+    /// `resource`. The delivery reserve protects the core bucket only: delivery
+    /// merge requests spend it, and the GraphQL reads completion depends on
+    /// keep their own policy (delivery keeps none; agent and background keep
+    /// their own reserve). On core, delivery reads leave the delivery reserve;
+    /// agent and background reads leave the larger of their own and the
+    /// delivery reserve, or none when their own reserve is 0 (that disables
+    /// their refusal). A delivery mutation leaves none.
+    pub fn reserve_calls(&self, caller: GithubCaller, resource: &str, limit: u64) -> u64 {
+        let delivery_reserve = if resource == RESOURCE_CORE {
+            self.delivery_reserve_percent
+        } else {
+            0
+        };
         let percent = match caller {
             GithubCaller::DeliveryMutation => 0,
-            GithubCaller::Delivery => self.delivery_reserve_percent,
+            GithubCaller::Delivery => delivery_reserve,
             GithubCaller::Background | GithubCaller::Agent => {
                 let own = if caller == GithubCaller::Agent {
                     self.agent_reserve_percent
@@ -95,7 +103,7 @@ impl GithubQuotaPolicy {
                 if own == 0 {
                     0
                 } else {
-                    own.max(self.delivery_reserve_percent)
+                    own.max(delivery_reserve)
                 }
             }
         };

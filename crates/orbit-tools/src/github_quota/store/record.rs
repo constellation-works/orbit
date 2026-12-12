@@ -252,7 +252,7 @@ impl ResourceRecord {
             });
         }
         let (limit, remaining, reset) = self.current(now)?;
-        let reserve = policy.reserve_calls(caller, limit);
+        let reserve = policy.reserve_calls(caller, resource, limit);
         (reserve > 0 && remaining <= reserve).then(|| QuotaRefusal {
             caller,
             resource: resource.to_string(),

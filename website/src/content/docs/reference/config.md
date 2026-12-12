@@ -300,7 +300,7 @@ These keys live only in the global file. The rules for them are in
 | `machine.auto_concurrency.min_profile_deliveries` | integer · **Default:** `10`<br>Completed deliveries needed before a profile is used without fallback. |
 | `machine.github_quota.agent_reserve_percent` | integer · **Default:** `20`<br>Share of the host's GitHub API quota (0–100) that agents' `github.*` reads may not spend (`0` disables refusal, the delivery floor included). |
 | `machine.github_quota.background_reserve_percent` | integer · **Default:** `10`<br>The same for background reads, such as sweeps and auto-task sources (0–100; `0` disables refusal, the delivery floor included). |
-| `machine.github_quota.delivery_reserve_percent` | integer · **Default:** `2`<br>Share of the host's GitHub API quota (0–100) kept for delivery merges, auto-merges and CI reruns; every other read, delivery polling included, is refused at or below it unless that class's own reserve is `0` (which disables its refusal). |
+| `machine.github_quota.delivery_reserve_percent` | integer · **Default:** `2`<br>Share of the host's GitHub API `core` quota (0–100) kept for delivery merges, auto-merges and CI reruns; every other `core` read, delivery polling included, is refused at or below it unless that class's own reserve is `0` (which disables its refusal). `graphql` keeps no such reserve. |
 | `machine.github_quota.refresh_interval_seconds` | **Advanced.** integer · **Default:** `60`<br>Shortest interval between two reads of GitHub's rate-limit endpoint on the host (10–3600). |
 
 ### Task IDs, decisions, seeding and housekeeping

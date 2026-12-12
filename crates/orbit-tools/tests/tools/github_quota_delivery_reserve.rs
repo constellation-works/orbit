@@ -85,32 +85,57 @@ fn request(gh: &FixtureGh, args: &[&str]) -> ExecRequest {
 #[test]
 fn the_default_reserve_is_100_calls_of_a_5000_call_bucket() {
     let policy = GithubQuotaPolicy::default();
-    assert_eq!(policy.reserve_calls(Delivery, 5000), 100);
-    assert_eq!(policy.reserve_calls(DeliveryMutation, 5000), 0);
+    let core = RESOURCE_CORE;
+    assert_eq!(policy.reserve_calls(Delivery, core, 5000), 100);
+    assert_eq!(policy.reserve_calls(DeliveryMutation, core, 5000), 0);
     // Scaled by the limit, and never below the class's own larger reserve.
-    assert_eq!(policy.reserve_calls(Delivery, 15_000), 300);
-    assert_eq!(policy.reserve_calls(Background, 5000), 500);
-    assert_eq!(policy.reserve_calls(Agent, 5000), 1000);
+    assert_eq!(policy.reserve_calls(Delivery, core, 15_000), 300);
+    assert_eq!(policy.reserve_calls(Background, core, 5000), 500);
+    assert_eq!(policy.reserve_calls(Agent, core, 5000), 1000);
     let off = GithubQuotaPolicy {
         delivery_reserve_percent: 0,
         ..policy
     };
-    assert_eq!(off.reserve_calls(Delivery, 5000), 0);
-    assert_eq!(off.reserve_calls(Agent, 5000), 1000);
+    assert_eq!(off.reserve_calls(Delivery, core, 5000), 0);
+    assert_eq!(off.reserve_calls(Agent, core, 5000), 1000);
 }
 
-/// At the reserve boundary only the mutation class is admitted; one call above
-/// it, polling is admitted again.
+/// The GraphQL bucket keeps its prior policy: delivery reads keep no reserve
+/// and agent and background reads keep only their own, however large the
+/// delivery reserve is.
 #[test]
-fn reads_stop_at_the_reserve_and_the_mutation_class_spends_it() {
+fn the_graphql_bucket_has_no_delivery_reserve() {
+    let policy = GithubQuotaPolicy::default();
+    let graphql = RESOURCE_GRAPHQL;
+    assert_eq!(policy.reserve_calls(Delivery, graphql, 5000), 0);
+    assert_eq!(policy.reserve_calls(DeliveryMutation, graphql, 5000), 0);
+    assert_eq!(policy.reserve_calls(Background, graphql, 5000), 500);
+    assert_eq!(policy.reserve_calls(Agent, graphql, 5000), 1000);
+    let wide = GithubQuotaPolicy {
+        delivery_reserve_percent: 50,
+        ..policy
+    };
+    assert_eq!(wide.reserve_calls(Delivery, graphql, 5000), 0);
+    assert_eq!(wide.reserve_calls(Agent, graphql, 5000), 1000);
+}
+
+/// At the core reserve boundary only the mutation class is admitted; one call
+/// above it, polling is admitted again. The GraphQL bucket at the same balance
+/// still admits delivery's reads, so completion's status read reaches dispatch.
+#[test]
+fn core_reads_stop_at_the_reserve_and_the_mutation_class_spends_it() {
     let reset = now() + 1800;
     let at_reserve = Fixture::seeded(100, reset);
-    for resource in [RESOURCE_CORE, RESOURCE_GRAPHQL] {
-        for caller in [Delivery, Background, Agent] {
-            assert!(!at_reserve.admit(caller, resource), "{caller:?} {resource}");
-        }
-        assert!(at_reserve.admit(DeliveryMutation, resource), "{resource}");
+    for caller in [Delivery, Background, Agent] {
+        assert!(!at_reserve.admit(caller, RESOURCE_CORE), "{caller:?}");
     }
+    assert!(at_reserve.admit(DeliveryMutation, RESOURCE_CORE));
+
+    assert!(at_reserve.admit(Delivery, RESOURCE_GRAPHQL));
+    assert!(at_reserve.admit(DeliveryMutation, RESOURCE_GRAPHQL));
+    // Background and agent keep their own, larger GraphQL reserves.
+    assert!(!at_reserve.admit(Background, RESOURCE_GRAPHQL));
+    assert!(!at_reserve.admit(Agent, RESOURCE_GRAPHQL));
 
     let above = Fixture::seeded(101, reset);
     assert!(above.admit(Delivery, RESOURCE_CORE));
