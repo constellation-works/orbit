@@ -342,6 +342,12 @@ fn fleet_drains_preserves_hosts_health_for_ten_workspaces() {
             assert_eq!(broken["phase"], "unavailable");
             assert!(broken["error"].is_string());
             assert!(broken["drain_phase"].is_null());
+            // Index on a missing key also yields null, so check presence too.
+            assert!(
+                broken
+                    .get("owner_admissions_stopped")
+                    .is_some_and(serde_json::Value::is_null)
+            );
             assert!(broken["pull_active"].is_null());
             assert!(broken["pull_admissions_stopped"].is_null());
             assert_eq!(
