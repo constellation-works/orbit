@@ -22,6 +22,7 @@ super::gh_tool! {
     );
     parameters: [
         super::tool_param("number", "Pull-request number", "string", true),
+        super::tool_param("hostname", "Host for the read (only github.com)", "string", false),
         super::tool_param("deadline_ms", "Read deadline as Unix milliseconds", "integer", false),
         super::tool_param(
             "repo",
@@ -33,7 +34,7 @@ super::gh_tool! {
     execute: |ctx, input| {
         orbit_common::protocol::tool_input::reject_unknown_tool_fields(
             &input,
-            &["number", "repo", "deadline_ms"],
+            &["number", "repo", "deadline_ms", "hostname"],
         )?;
         let number = pull_request_number(&input)?;
         let (owner, name) = super::owner_and_name(&input)?;
@@ -45,6 +46,7 @@ super::gh_tool! {
             super::task_prs::review_delivery(number, &owner, &name),
             ctx,
         );
+        bind_hostname(&mut request, &input)?;
         bound_request(&mut request, deadline)?;
         let result = crate::github_quota::run_gh_request(&ctx.env, caller, &request)?;
         check_exec_result(&result, "gh api graphql")?;
@@ -55,6 +57,7 @@ super::gh_tool! {
         let head_push = head_push_request(&pull)
             .map(|request| super::in_tool_workspace(request, ctx))
             .and_then(|mut request| {
+                bind_hostname(&mut request, &input).ok()?;
                 bound_request(&mut request, deadline).ok()?;
                 crate::github_quota::run_gh_request(&ctx.env, caller, &request).ok()
             })
@@ -63,6 +66,7 @@ super::gh_tool! {
             .map_or(Value::Null, |activity| activity[0].clone());
         Ok(json!({
             "number": number,
+            "repository": answer["data"]["repository"]["nameWithOwner"],
             "pull_request": pull,
             "head_push": head_push,
         }))
@@ -103,6 +107,21 @@ fn bound_request(
             ));
         }
         request.timeout_ms = Some(request.timeout_ms.unwrap_or(remaining).min(remaining));
+    }
+    Ok(())
+}
+
+/// Bind both reads to the explicitly selected public GitHub host.
+fn bind_hostname(request: &mut orbit_exec::ExecRequest, input: &Value) -> Result<(), OrbitError> {
+    if let Some(host) = input.get("hostname") {
+        if host.as_str() != Some("github.com") {
+            return Err(OrbitError::InvalidInput(
+                "Unsupported GitHub hostname".into(),
+            ));
+        }
+        request
+            .args
+            .extend(["--hostname".into(), "github.com".into()]);
     }
     Ok(())
 }

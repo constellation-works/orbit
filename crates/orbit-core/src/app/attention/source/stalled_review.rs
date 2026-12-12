@@ -118,18 +118,18 @@ fn read_through_broker(
             "Review delivery read budget exhausted".into(),
         ));
     }
-    // The broker runs in the caller's checkout, which may be another
-    // workspace's: name this workspace's repository when its origin does.
+    // Never let the broker infer a repository from its own checkout.
+    let repository = task::origin_repository(repo).ok_or_else(|| {
+        OrbitError::Execution("Cannot identify the workspace GitHub repository".into())
+    })?;
     let remaining = deadline.saturating_duration_since(Instant::now());
     let deadline_ms = std::time::SystemTime::now()
         .checked_add(remaining)
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
         .ok_or_else(|| OrbitError::Execution("Review delivery read budget unavailable".into()))?;
-    let mut input = json!({"number": number.to_string(), "deadline_ms": deadline_ms});
-    if let Some(repository) = task::origin_repository(repo) {
-        input["repo"] = json!(repository);
-    }
+    let input = json!({"number": number.to_string(), "deadline_ms": deadline_ms,
+        "repo": repository, "hostname": "github.com"});
     let read_started = Instant::now();
     let answer = tools.run_tool_command_with_session(
         PULL_REQUEST_DELIVERY_TOOL,
@@ -138,6 +138,14 @@ fn read_through_broker(
         None,
         session.clone(),
     )?;
+    if !answer["repository"]
+        .as_str()
+        .is_some_and(|actual| actual.eq_ignore_ascii_case(&repository))
+    {
+        return Err(OrbitError::Execution(
+            "Review delivery repository mismatch or unavailable".into(),
+        ));
+    }
     store_review_delivery_answer(repo, number, read_started, &answer).map(Some)
 }
 

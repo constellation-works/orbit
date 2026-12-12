@@ -17,6 +17,51 @@ const HOST_TOKEN: &str = "ghp_hostonlyfixturecredential0000000000";
 
 const PR: &str = "42";
 
+// Opening a selected workspace captures the caller's current broker environment.
+struct ReviewWorkspaces {
+    targets: Vec<orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget>,
+    runtimes: Vec<OrbitRuntime>,
+}
+
+impl orbit_core::runtime::workspace::catalog::WorkspaceCatalog for ReviewWorkspaces {
+    fn resolve_scope(
+        &self,
+        scope: &orbit_core::runtime::workspace::catalog::WorkspaceScope,
+    ) -> Result<
+        Vec<orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget>,
+        orbit_common::OrbitError,
+    > {
+        use orbit_core::runtime::workspace::catalog::WorkspaceScope;
+        Ok(match scope {
+            WorkspaceScope::Selectors(selectors) => self
+                .targets
+                .iter()
+                .filter(|target| {
+                    selectors.contains(&target.workspace_id) || selectors.contains(&target.name)
+                })
+                .cloned()
+                .collect(),
+            _ => self.targets.clone(),
+        })
+    }
+
+    fn open(
+        &self,
+        target: &orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget,
+    ) -> Result<orbit_runtime::RuntimeKernel, orbit_common::OrbitError> {
+        let index = self
+            .targets
+            .iter()
+            .position(|item| item.workspace_id == target.workspace_id)
+            .unwrap();
+        let runtime = orbit_core::test_support::with_runtime_env(
+            self.runtimes[index].clone(),
+            orbit_common::Env::capture(),
+        );
+        Ok(orbit_core::runtime::into_kernel(runtime))
+    }
+}
+
 /// A `gh` that logs each call to `calls` and answers only with `$GH_TOKEN`
 /// set to [`HOST_TOKEN`]; otherwise it fails the way an unauthenticated `gh`
 /// does.
@@ -170,11 +215,9 @@ fn a_sandboxed_cycle_reads_review_delivery_through_its_host_broker() {
     let (host_calls, local_calls) = (state.join("host-calls"), state.join("local-calls"));
     let head = "a".repeat(40);
     let idle = (Utc::now() - Duration::minutes(45)).to_rfc3339();
-    std::fs::write(
-        state.join("pull.json"),
-        super::would_wake::failed_review_pull(&head, &idle).to_string(),
-    )
-    .unwrap();
+    let mut pull = super::would_wake::failed_review_pull(&head, &idle);
+    pull["data"]["repository"]["nameWithOwner"] = json!("acme/orbit");
+    std::fs::write(state.join("pull.json"), pull.to_string()).unwrap();
     std::fs::write(
         state.join("activity.json"),
         json!([{"after": head, "ref": "refs/heads/agent/review-delivery", "timestamp": idle}])
@@ -360,5 +403,144 @@ fn stalled_broker_read_preserves_other_attention() {
             .any(|item| item["kind"] == "run_failed"),
         "{response}"
     );
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+}
+
+#[test]
+fn brokered_review_is_bound_to_the_selected_workspace() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::brokered_review_attention::brokered_review_is_bound_to_the_selected_workspace",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    git_in(
+        &fx.repo,
+        &["remote", "add", "origin", "git@github.com:home/repo.git"],
+    );
+    let (other_id, other, _root) = super::drain_status_read::add_host_workspace(&mut fx);
+    let other_repo = other.paths().repo_root.clone();
+    use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
+    let catalog = ReviewWorkspaces {
+        targets: vec![
+            FederatedWorkspaceTarget {
+                workspace_id: fx.runtime.workspace_id().unwrap(),
+                name: fx.runtime.workspace_label(),
+                repo_root: fx.repo.clone(),
+            },
+            FederatedWorkspaceTarget {
+                workspace_id: other_id.clone(),
+                name: "other".into(),
+                repo_root: other_repo.clone(),
+            },
+        ],
+        runtimes: vec![fx.runtime.clone(), other.clone()],
+    };
+    fx.runtime = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), Arc::new(catalog));
+    git_in(&other_repo, &["init"]);
+    git_in(
+        &other_repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "git@enterprise.example:target/repo.git",
+        ],
+    );
+    let review = task::add_task(
+        &other,
+        TaskAddParams {
+            title: "Target review".into(),
+            description: "Review in the other workspace".into(),
+            acceptance_criteria: vec!["Observe its own PR".into()],
+            status: Some(TaskStatus::Review),
+            external_refs: vec![orbit_types::task::ExternalRef::github_pr(PR).unwrap()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    fx.add_task(TaskAddParams {
+        title: "Home review with same number".into(),
+        status: Some(TaskStatus::Review),
+        external_refs: vec![orbit_types::task::ExternalRef::github_pr(PR).unwrap()],
+        ..Default::default()
+    });
+    let watched = fx.task("Watched");
+    let mandate = fx.mandate(&watched);
+    let home = fx.runtime.workspace_id().unwrap();
+    let body = json!({"schema":"resident.mandate/v1", "goal":"Observe both",
+        "exit_criteria":["Done"],
+        "workspaces":[home, other_id], "watch":{"tasks":[watched],"tags":[]}, "crew":"sol",
+        "cadence":{"floor_minutes":10,"heartbeat_minutes":120}});
+    fx.update_task(
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+    );
+    fx.operator_call(
+        "orbit.resident.grant",
+        json!({"task_id":mandate,"add":["recover"],"workspaces":[home,other_id]}),
+    );
+    let run = fx.cycle_run(&mandate, "cross-workspace-review");
+    fx.begin_cycle(&run, Utc::now());
+    let state = fx._root.path().join("cross-state");
+    std::fs::create_dir_all(&state).unwrap();
+    let bin = fx._root.path().join("cross-bin");
+    fake_gh(&bin, &state, "calls");
+    let path = path_with(&bin);
+    let wrong = json!({"data":{"repository":{
+        "nameWithOwner":"home/repo", "pullRequest":{"state":"CLOSED"}
+    }}});
+    std::fs::write(state.join("pull.json"), wrong.to_string()).unwrap();
+    let policy = ActivityToolDenyPolicy {
+        activity: "resident_cycle".into(),
+        disallow_list: fx.shipped_cycle_policy(&run).disallow_list.unwrap(),
+    };
+    let broker = host_broker(&fx, &mandate, &run, &path, Some(HOST_TOKEN), Some(policy));
+    let input = json!({"kind":"review_delivery_stalled", "workspace":other_id});
+    let response = cycle_attention_with_input(&fx, &run, &broker, &path, input.clone());
+    assert_source_unavailable(&response, &review, "Cannot identify");
+    assert!(read_calls(&state.join("calls")).is_empty());
+    git_in(
+        &other_repo,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:target/repo.git",
+        ],
+    );
+    let response = cycle_attention_with_input(&fx, &run, &broker, &path, input);
+    assert_source_unavailable(&response, &review, "repository mismatch");
+    let calls = read_calls(&state.join("calls"));
+    assert!(
+        calls.contains("owner=target") && calls.contains("--hostname github.com"),
+        "{calls}"
+    );
+    // A second read must reach the broker again; a cached closed reply would
+    // otherwise silently clear the review condition.
+    let response = cycle_attention_with_input(
+        &fx,
+        &run,
+        &broker,
+        &path,
+        json!({"kind":"review_delivery_stalled", "workspace":other_id}),
+    );
+    assert_source_unavailable(&response, &review, "repository mismatch");
+    assert_eq!(read_calls(&state.join("calls")).lines().count(), 2);
+    let cached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
+        .query(
+            json!({"kind":["review_delivery_stalled"],"workspace":other_id}),
+            &BTreeSet::from([other_id]),
+        )
+        .unwrap();
+    assert!(cached.items.is_empty());
+    drop(broker);
     resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 }
