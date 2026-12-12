@@ -47,9 +47,10 @@ the merge commit, as a best-effort write bound to that exact PR, head and
 merge commit.
 
 A retry of a merge Orbit's own landing made, after its first post-merge read
-failed (manual land or sweep), reuses that persisted `required_checks` proof
-only when it names that exact PR, head and merge commit, and
-records a `required_checks`-owed partial met. `base_ci` is never observed.
+failed (manual land or sweep), reuses that persisted `required_checks` and
+Bubblewrap proof only when it names that exact PR, head and merge commit, and
+records a `required_checks`- or `bubblewrap_tests`-owed partial met.
+`base_ci` is never observed.
 
 When that post-merge persistence write failed or never ran (the process died
 or the store write failed), no durable proof exists and the
@@ -68,8 +69,8 @@ unmet-criteria hold (unreadable history and outstanding post-deploy criteria
 still hold).
 
 While any `unmet` criterion, `partial` without `owed_to`, or `partial` owed to
-unobserved evidence (`base_ci`, or `required_checks` with no recorded proof bound
-to the merge) remains, settlement
+unobserved evidence (`base_ci`, or `required_checks` or `bubblewrap_tests`
+with no recorded proof bound to the merge) remains, settlement
 refuses with a reason naming only the remaining shortfalls (for example,
 `criterion 2 partial`). While the newest report cannot be read, settlement
 refuses with an unreadability reason instead, naming the report — not the
@@ -79,10 +80,18 @@ Run `orbit task settle-merged <task-id>` to see the reason on a held task.
 
 Owner auto-landing and `orbit.workflow` action `land` (operator authority, or
 a resident cycle holding `merge`; MCP and `orbit tool run` only) anticipate
-`required_checks` and `merged` before merging — so a task whose only partials
-are owed to them is not skipped — then settle after merge using only the
-evidence actually observed; a task with any other criterion, unobserved
-evidence or an unreadable report is skipped without recording a new
+`required_checks`, `merged` and reported `bubblewrap_tests` before merging —
+so a task whose only partials are owed to them is not skipped — then settle
+after merge using only the evidence actually observed.
+
+Before merging they verify any owed Bubblewrap tests through hosted Linux
+evidence and all required checks on the current head. A claimed PR landing
+records a `bubblewrap_tests`-owed partial met when hosted Linux evidence
+proves the named tests on the exact merged head with all required checks
+explicitly passed.
+
+A task with any other criterion, unobserved evidence (`base_ci` is never
+observed) or an unreadable report is skipped without recording a new
 `landing_follow_up`.
 
 Approving an unclaimed `review` task (`orbit task update <task-id> --approve`)
