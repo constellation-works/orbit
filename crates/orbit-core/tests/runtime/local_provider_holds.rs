@@ -1359,13 +1359,16 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
     assert_eq!(handoff.output["worktree"], json!(retained_worktree));
     assert_eq!(handoff.output["blocker_kind"], CODE);
     let recovery = handoff.output["recovery"].as_str().unwrap();
+    let retained_text = retained_worktree.to_str().unwrap();
     for expected in [
-        retained_worktree.to_str().unwrap(),
-        "orbit task artifact put",
-        "orbit task requeue",
+        retained_text.to_string(),
+        "orbit task artifact put".to_string(),
+        "orbit task requeue".to_string(),
+        format!("git -C {retained_text} add -A -- <paths>"),
+        format!("git -C {retained_text} diff --cached --binary HEAD"),
     ] {
         assert!(
-            recovery.contains(expected),
+            recovery.contains(&expected),
             "{expected} missing: {recovery}"
         );
     }
@@ -1408,16 +1411,17 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         other => panic!("{other:?}"),
     };
     for expected in [
-        stored.run_id.as_str(),
-        worktree_text.as_str(),
-        branch.as_str(),
-        "agent's blocker",
-        "orbit task artifact put",
-        "orbit task requeue",
-        "add -A -- <paths>",
-        "--discard-candidate",
+        stored.run_id.clone(),
+        worktree_text.clone(),
+        branch.clone(),
+        "agent's blocker".to_string(),
+        "orbit task artifact put".to_string(),
+        "orbit task requeue".to_string(),
+        format!("git -C {worktree_text} add -A -- <paths>"),
+        format!("git -C {worktree_text} diff --cached --binary HEAD"),
+        "--discard-candidate".to_string(),
     ] {
-        assert!(message.contains(expected), "{expected} missing: {message}");
+        assert!(message.contains(&expected), "{expected} missing: {message}");
     }
     assert_eq!(
         orbit_core::app::run::show_job_run(&fx.runtime, &stored.run_id)
@@ -1438,20 +1442,20 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         "?? candidate.txt"
     );
 
-    // The salvage command the comment and refusal name captures the untracked
-    // candidate in the worktree's diff.
-    git(worktree, &["add", "-A"]);
+    // The recovery and refusal name `git -C <worktree> add -A -- <paths>` and
+    // `git -C <worktree> diff --cached --binary HEAD`: run that staged-diff
+    // shape with the concrete candidate path and check it captures the file.
+    git(worktree, &["add", "-A", "--", "candidate.txt"]);
     let patch = git(worktree, &["diff", "--cached", "--binary", "HEAD"]);
     assert!(
         patch.contains("+++ b/candidate.txt") && patch.contains("+partial candidate"),
         "{patch}"
     );
 
-    // The salvage route ends with a requeue. Requeue waits until the held
-    // run's owner has stopped; this test process is that owner and is still
+    // The salvage route ends with a requeue. This test only checks the
+    // refused half: the held run's owner (this test process) is still
     // running, so the requeue is refused and the task stays blocked with the
-    // candidate in place. The owner is the per-run worker, which exits once
-    // the run stops, so the requeue succeeds after that.
+    // candidate in place.
     task::update_task_as_human(
         &fx.runtime,
         &task,

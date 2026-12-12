@@ -188,7 +188,15 @@ fn admit_dashboard_edit_enforces_operator_and_audits_only_denials() {
 fn admit_dashboard_edit_denies_without_an_audit_root_and_writes_no_row() {
     let temp = tempfile::tempdir().expect("tempdir");
     let global_root = temp.path();
-    let env = Env::default();
+    let fallback_home = tempfile::tempdir().expect("fallback home");
+    // Isolate HOME so a fallback root derived from env/HOME lands here,
+    // where the assertions below can observe it.
+    let fallback_home_str = fallback_home.path().to_string_lossy().into_owned();
+    let _home = orbit_common::test_env::scoped([
+        ("HOME", Some(fallback_home_str.as_str())),
+        ("USERPROFILE", Some(fallback_home_str.as_str())),
+    ]);
+    let env = Env::capture();
 
     let err = admit_dashboard_edit(
         None,
@@ -201,6 +209,18 @@ fn admit_dashboard_edit_denies_without_an_audit_root_and_writes_no_row() {
     .expect_err("non-operator session must be denied");
     assert!(matches!(err, OrbitError::AuthorizationDenied(_)), "{err:?}");
     assert!(host_edit_audits(global_root, &env).is_empty());
+    // The unused temp root was never passed in, so also check the
+    // env/HOME-derived fallback: a denial with no root must not write there.
+    assert!(host_edit_audits(fallback_home.path(), &env).is_empty());
+    assert!(
+        !fallback_home.path().join("orbit.db").exists()
+            && !fallback_home
+                .path()
+                .join(".orbit")
+                .join("orbit.db")
+                .exists(),
+        "denial with no root must not write a fallback audit row"
+    );
 
     admit_dashboard_edit(
         None,
