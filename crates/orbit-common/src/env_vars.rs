@@ -114,10 +114,6 @@ env_vars! {
         "Session bus address forwarded to GitHub CLI for access to the login keyring.",
         "Unset.",
     );
-    const FORMATION_HOME: formation_home = (
-        "Formation state directory used to look up a local session seat.",
-        "The user’s ~/.formation directory.",
-    );
     const GH_CONFIG_DIR: gh_config_dir = (
         "GitHub CLI configuration directory forwarded to governed GitHub CLI processes.",
         "GitHub CLI uses its own defaults. Quota accounting tries `XDG_CONFIG_HOME` then `HOME`.",

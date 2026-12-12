@@ -124,30 +124,14 @@ fn operator_federation_records_agent_session_on_new_records() {
 }
 
 #[test]
-fn native_session_resolves_its_formation_seat() {
+fn native_session_records_provider_session_and_model_without_room_or_seat() {
     if crate::isolated_test::run_in_child(
-        "mcp_roundtrip::provenance::native_session_resolves_its_formation_seat",
+        "mcp_roundtrip::provenance::native_session_records_provider_session_and_model_without_room_or_seat",
     ) {
         return;
     }
     let workspace = McpWorkspace::init();
-    let formation = workspace.home.join(".formation");
-    let session_id = "formation-conversation-17";
-    let sessions = formation.join("sessions");
-    let room = formation.join("rooms/planning");
-    std::fs::create_dir_all(&sessions).expect("Formation session pointers");
-    std::fs::create_dir_all(&room).expect("Formation room");
-    std::fs::write(sessions.join(session_id), "planning\n").expect("native session pointer");
-    let room_store = rusqlite::Connection::open(room.join("inbox.sqlite3")).expect("room store");
-    room_store
-        .execute("CREATE TABLE seats(name TEXT, session_id TEXT)", [])
-        .expect("seat table");
-    room_store
-        .execute(
-            "INSERT INTO seats VALUES (?1, ?2)",
-            ["release-owner", session_id],
-        )
-        .expect("bind seat");
+    let session_id = "native-conversation-17";
 
     let mut client = workspace.serve_with_args_and_env(
         &[],
@@ -162,10 +146,10 @@ fn native_session_resolves_its_formation_seat() {
     let actor = &shown["actor"];
     assert_eq!(actor["actor_kind"], "agent_session");
     assert_eq!(actor["session_id"], session_id);
-    assert_eq!(actor["formation_room"], "planning");
-    assert_eq!(actor["seat"], "release-owner");
     assert_eq!(actor["provider"], "anthropic");
     assert_eq!(actor["model"], "claude-sonnet-5-5");
+    assert!(actor.get("formation_room").is_none());
+    assert!(actor.get("seat").is_none());
 
     let file_via_cli = |title| {
         let output = workspace
@@ -196,15 +180,14 @@ fn native_session_resolves_its_formation_seat() {
     let cli_id = file_via_cli("Review the release notes");
     assert_eq!(&client.show_task(&cli_id)["actor"], actor);
 
-    room_store
-        .execute("DELETE FROM seats", [])
-        .expect("make the seat lookup unavailable");
     let next = client.add_task_with("Publish the release notes", json!({}));
     assert_eq!(&client.show_task(&id_of(&next))["actor"], actor);
 
     let cli_id = file_via_cli("Archive the release notes");
     let shown = client.show_task(&cli_id);
     assert_eq!(shown["actor"]["session_id"], session_id);
+    assert_eq!(shown["actor"]["provider"], "anthropic");
+    assert_eq!(shown["actor"]["model"], "claude-sonnet-5-5");
     assert!(shown["actor"].get("formation_room").is_none());
     assert!(shown["actor"].get("seat").is_none());
 }

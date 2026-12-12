@@ -173,10 +173,13 @@ run's persisted crew identify the executor. The metadata has no authorization
 effect.
 
 Composition recognizes native Claude Code, Codex and Antigravity conversation
-IDs. At native CLI startup or MCP stdio session setup, composition reads the
-local Formation session's room pointer and checks its seat in the room once.
-It supplies the result as metadata for the lifetime of that invocation or
-connection. If the lookup is unavailable, the room and seat stay unset.
+IDs. At native CLI startup or MCP stdio session setup, composition records
+the provider, origin session ID and model as metadata for the lifetime of
+that invocation or connection. New records no longer carry automatic
+Formation room or seat attribution: Orbit reads no local Formation state, so
+`formation_room` and `seat` stay unset on new records unless a client
+supplies them. Stored records that already carry a room or seat keep
+rendering it.
 An MCP client can send `formation_room`, `seat`, `provider` and `model` in
 `initialize.params._meta.orbit`. Orbit forwards the session's attribution
 metadata and originating session ID to the accepting workspace. A CLI command

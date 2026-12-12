@@ -1648,19 +1648,9 @@ fn routed_tool_run_carries_the_declared_model_to_the_owner() {
     );
 
     // The owner receives the launcher's native session metadata over SSH.
+    // New records carry no automatic room or seat: only provider, session,
+    // and model attribution crosses the route.
     let session_id = "native-session-on-launching-host";
-    let formation = routed.fleet.local.home.join(".formation");
-    let room = formation.join("rooms/planning");
-    fs::create_dir_all(formation.join("sessions")).expect("Formation sessions");
-    fs::create_dir_all(&room).expect("Formation room");
-    fs::write(formation.join("sessions").join(session_id), "planning\n").expect("room pointer");
-    let inbox = rusqlite::Connection::open(room.join("inbox.sqlite3")).expect("room inbox");
-    inbox
-        .execute("CREATE TABLE seats(name TEXT, session_id TEXT)", [])
-        .expect("seat table");
-    inbox
-        .execute("INSERT INTO seats VALUES (?1, ?2)", ["planner", session_id])
-        .expect("bind launcher seat");
     let (added, _) = run_add(
         "routed model env",
         &[],
@@ -1678,8 +1668,8 @@ fn routed_tool_run_carries_the_declared_model_to_the_owner() {
     );
     let shown = routed.json(&["task", "show", &task.id, "--json"]);
     assert_eq!(shown["actor"]["session_id"], session_id);
-    assert_eq!(shown["actor"]["formation_room"], "planning");
-    assert_eq!(shown["actor"]["seat"], "planner");
+    assert!(shown["actor"].get("formation_room").is_none());
+    assert!(shown["actor"].get("seat").is_none());
     assert_eq!(shown["actor"]["provider"], "anthropic");
 
     // An input `model` keeps its precedence over the flag: only it is sent.

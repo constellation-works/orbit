@@ -119,3 +119,26 @@ fn delivery_decisions_are_expected_but_faults_remain_unexpected() {
         }
     }
 }
+
+#[test]
+fn historical_room_and_seat_still_deserialize_and_render() {
+    let stored = json!({
+        "actor_kind": "agent_session",
+        "label": "claude",
+        "session_id": "historical-session-1",
+        "formation_room": "planning",
+        "seat": "release-owner",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+    });
+    let actor: orbit_types::identity::RecordActor =
+        serde_json::from_value(stored).expect("historical record stays readable");
+    assert_eq!(actor.formation_room.as_deref(), Some("planning"));
+    assert_eq!(actor.seat.as_deref(), Some("release-owner"));
+    assert_eq!(actor.provider.as_deref(), Some("anthropic"));
+    let rendered = actor.to_string();
+    assert!(
+        rendered.starts_with("planning / release-owner"),
+        "historical room and seat render as `room / seat`: {rendered}"
+    );
+}
