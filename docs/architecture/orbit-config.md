@@ -9,7 +9,7 @@ tags: [architecture, orbit-config]
 
 ## What it owns
 
-Owner of `config.toml`: key registry, workspace-over-global layering, provenance, resolved views, comment-preserving atomic edits via `ConfigStore`. Ordinary keys inherit per key: a workspace value overrides the matching global value, and global fills omissions. Three replace-only security keys (`execution.codex.sandbox`, `execution.codex.approval_policy`, `execution.env.pass`) never inherit from global once a workspace policy layer exists, so an omitted one takes its built-in default. A workspace file holding only `[plugin_enablement]` is not a policy layer. `[machine]` is global-only: a workspace file that supplies it is refused. Callers pass explicit roots, so the crate never discovers the cwd or `$HOME`.
+Owner of `config.toml`: key registry, workspace-over-global layering, provenance, resolved views, comment-preserving atomic edits via `ConfigStore`. Ordinary keys inherit per key: a workspace value overrides the matching global value, and global fills omissions. Three replace-only security keys (`execution.codex.sandbox`, `execution.codex.approval_policy`, `execution.env.pass`) never inherit from global once a workspace policy layer exists, so an omitted one takes its built-in default. A workspace file holding only `[plugin_enablement]` is not a policy layer. `[machine]` and `[acts]` are global-only: a workspace file that supplies either is refused. Callers pass explicit roots, so the crate never discovers the cwd or `$HOME`.
 
 ## Main modules and types
 
