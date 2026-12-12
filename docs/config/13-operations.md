@@ -491,7 +491,7 @@ Operational logs (`orbit.jsonl`) and agent relay output (`orbit-agent.jsonl`) us
 - Archives older than 7 days are deleted from both feeds; each feed prunes by its own size and age limits.
 - A full agent queue blocks the relay instead of dropping lines. The operational feed can still drop a line when its queue is full.
 - The dashboard and `orbit log tail` merge both active feeds.
-- Full rotation runs in long-lived processes (`orbit mcp serve`, `orbit clock tick` / `orbit sweep`, `orbit web serve`). Short-lived commands only roll an oversized active file.
+- Full rotation runs at startup in long-lived processes: `orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, and `orbit clock tick` (compatibility spelling `orbit sweep`). Other commands open the log on the first record they emit and roll the active file only when it exceeds its budget.
 
 ### Commit journal and host store size
 
