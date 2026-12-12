@@ -578,11 +578,9 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 }
 
 /* Score against cost: one chart with a tier switch, and its table beside it. */
+.agents-rank-unscored .agents-rank-box-meta { margin-left: auto; padding-left: var(--space-8); font-weight: 400; }
 .agents-rank-frontier { display: flex; flex-direction: column; gap: var(--space-12); }
-.agents-rank-frontier-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-10) var(--space-16); }
-.agents-rank-frontier-title { display: flex; align-items: center; gap: var(--space-8); }
-.agents-rank-frontier-title h3 { margin: 0; font-size: var(--text-lg); font-weight: 600; }
-.agents-rank-tiers { display: flex; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--text-sm); }
+.agents-rank-tiers { align-self: flex-end; display: flex; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--text-sm); }
 .agents-rank-tier { min-height: 44px; padding: 0 var(--space-16); color: var(--fg-dim); background: transparent; border: 0; font: inherit; cursor: pointer; }
 .agents-rank-tier + .agents-rank-tier { border-left: 1px solid var(--border); }
 .agents-rank-tier.on { color: var(--fg); background: var(--bg-selected); font-weight: 500; }

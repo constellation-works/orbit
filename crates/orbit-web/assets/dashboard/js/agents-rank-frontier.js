@@ -15,6 +15,7 @@ const MIN_TASKS = 10;
 
 // The tier on screen, kept across polls while it still qualifies.
 let frontierTier = null;
+let frontierOpen = false;
 
 // Every qualifying tier with its points: at least MIN_MODELS ranked models of
 // at least MIN_TASKS tasks. A point whose tier cost covers less than
@@ -90,25 +91,28 @@ export function rankFrontierNode(payload, rows) {
       });
       return button;
     }));
-    const node = el("section", { class: "agents-rank-frontier", "aria-label": "Score against cost" }, [
-      el("div", { class: "agents-rank-frontier-head" }, [
-        el("div", { class: "agents-rank-frontier-title" }, [
-          el("h3", { text: "Score against cost, by tier" }),
-          pinnedInfoHint("Each point is one ranked model's score on this tier's tasks only, 100 + 10 × z before the board's shrinkage, against its recorded list-price cost per task on the tier. The frontier joins models no other priced model beats on both a higher score and a lower cost. A tier is shown when at least 3 ranked models have 10 or more tasks on it."),
-        ]),
-        switcher,
-      ]),
+    const node = el("div", { class: "agents-rank-frontier" }, [
+      switcher,
       el("div", { class: "agents-rank-frontier-body" }, [
         chartCard(chart, minCoverage),
         tierTable(chart),
       ]),
     ]);
-    node.dataset.key = "frontier";
-    node.dataset.hash = JSON.stringify([frontierTier, charts.map((entry) => [entry.tier, entry.plot, entry.skipped])]);
     return node;
   };
   let section = build();
-  return section;
+  const node = el("details", { class: "agents-disclosure" }, [
+    el("summary", {}, [
+      "Score against cost, by tier",
+      pinnedInfoHint("Each point is one ranked model's score on this tier's tasks only, 100 + 10 × z before the board's shrinkage, against its recorded list-price cost per task on the tier. The frontier joins models no other priced model beats on both a higher score and a lower cost. A tier is shown when at least 3 ranked models have 10 or more tasks on it."),
+    ]),
+    section,
+  ]);
+  node.open = frontierOpen;
+  node.addEventListener("toggle", () => { frontierOpen = node.open; });
+  node.dataset.key = "frontier";
+  node.dataset.hash = JSON.stringify([frontierTier, charts.map((entry) => [entry.tier, entry.plot, entry.skipped])]);
+  return node;
 }
 
 function chartCard(chart, minCoverage) {

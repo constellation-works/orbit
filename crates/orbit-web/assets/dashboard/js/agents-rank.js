@@ -607,6 +607,8 @@ function pendingNode(payload, pending) {
   return node;
 }
 
+let notScoredOpen = false;
+
 function notScoredNode(payload) {
   const notScored = payload.not_scored || {};
   const unattributed = payload.unattributed || {};
@@ -621,9 +623,9 @@ function notScoredNode(payload) {
       el("span", { class: "agents-num", text: rankFormat.num(count, 0) }),
     ])))
     : el("p", { class: "agents-rank-note", text: "Every problem in this window was charged to a model." });
-  const node = el("section", { class: "card agents-rank-box agents-rank-unscored", "aria-label": "Not scored" }, [
-    el("div", { class: "agents-rank-box-head" }, [
-      el("h3", {}, ["Not scored ", el("span", { class: "agents-rank-box-count", text: rankFormat.plural(notScored.count || 0, "problem") })]),
+  const node = el("details", { class: "agents-disclosure agents-rank-unscored" }, [
+    el("summary", {}, [
+      el("span", {}, ["Not scored ", el("span", { class: "agents-rank-box-count", text: rankFormat.plural(notScored.count || 0, "problem") })]),
       el("span", {
         class: "agents-rank-box-meta",
         text: `${rankFormat.num(unattributed.tasks || 0, 0)} unattributed tasks`,
@@ -632,6 +634,8 @@ function notScoredNode(payload) {
     ]),
     list,
   ]);
+  node.open = notScoredOpen;
+  node.addEventListener("toggle", () => { notScoredOpen = node.open; });
   node.dataset.key = "unscored";
   node.dataset.hash = JSON.stringify([payload.not_scored, payload.unattributed]);
   return node;
