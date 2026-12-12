@@ -26,8 +26,14 @@ const REPLACEMENT: &str = "terra";
 
 struct Admitted {
     id: String,
-    /// The crew the reservation digested; `None` when it was known empty.
+    /// The crew observed on the task after admission. With `unset` this is the
+    /// crew the admission write-back assigned; the reservation digested the
+    /// known-empty before crew asserted in the typed history.
     from: Option<String>,
+    /// The crew source observed on the task after admission. With `unset` this
+    /// is the write-back source (for example `redraw:provider_limit`); the
+    /// reservation digested the known-empty before source asserted in the
+    /// typed history.
     from_source: Option<CrewSource>,
     authorized_at: chrono::DateTime<Utc>,
     not_before: chrono::DateTime<Utc>,
