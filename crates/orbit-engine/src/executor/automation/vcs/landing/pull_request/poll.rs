@@ -15,6 +15,9 @@ use crate::executor::automation::vcs::completion_hold::pull_request_changed_path
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success};
 use crate::executor::automation::vcs::landing::intent::LandingView;
 use crate::executor::automation::vcs::landing::observe::{adopt_base_update, pin_for};
+use crate::executor::automation::vcs::landing::poll_cadence::{
+    PendingPollCadence, PendingPollObservation,
+};
 use crate::executor::automation::vcs::landing::record::{
     completion_hold_stop, describe, hold_pr, stop_pr,
 };
@@ -27,6 +30,7 @@ use crate::executor::automation::vcs::pr::{
 use crate::executor::automation::vcs::pr_answers::answers::{
     PullRequestStatus, read_pr_status, read_pr_status_before,
 };
+use crate::executor::automation::vcs::pr_answers::check_run::CommitCheckRuns;
 use crate::executor::automation::vcs::pr_answers::{
     DeliveryPin, PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
     diagnostics, read_commit_check_runs,
@@ -57,6 +61,7 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     pub(super) workspace_path: String,
     pub(super) max_wait_seconds: u64,
     pub(super) poll_interval_seconds: u64,
+    cadence: PendingPollCadence,
     started_ms: u64,
     pub(super) deadline_ms: u64,
     pub(super) pin: DeliveryPin,
@@ -107,6 +112,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             workspace_path,
             max_wait_seconds,
             poll_interval_seconds,
+            cadence: PendingPollCadence::new(poll_interval_seconds),
             started_ms,
             deadline_ms,
             pin: pin_for(&context.candidate),
@@ -215,16 +221,20 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     }
 
     /// Poll pending required check runs on `target.head_sha` with one cheap
-    /// `ci.commit_check_runs` read. Returns `true` only when at least one
+    /// `ci.commit_check_runs` read. Returns the runs only when at least one
     /// required or owed check is still queued/in progress, none failed, and
     /// every check run carries `target.head_sha`.
-    fn poll_pending_check_runs(&self, target: &PendingCheckTarget) -> Result<bool, OrbitError> {
+    fn poll_pending_check_runs(
+        &self,
+        target: &PendingCheckTarget,
+    ) -> Result<Option<CommitCheckRuns>, OrbitError> {
         let deadline = (self.max_wait_seconds > 0).then_some(self.deadline_ms);
         match read_commit_check_runs(self.host, &self.workspace, &target.head_sha, deadline) {
             Ok(runs) => Ok(matches!(
                 target.assess(&runs),
                 PendingChecksVerdict::Pending
-            )),
+            )
+            .then_some(runs)),
             Err(error)
                 if transport_failure(&error)
                     || quota_failure(&error).is_some()
@@ -245,7 +255,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
                     %error,
                     "handoff_land: pending check-runs read fell back to full PR status"
                 );
-                Ok(false)
+                Ok(None)
             }
         }
     }
@@ -261,6 +271,16 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         Ok(())
     }
 
+    /// Full-read observation for a wait that is still on pending checks.
+    /// The base tip is the one the last required-checks read reported.
+    fn pending_observation(&self, status: &PullRequestStatus) -> PendingPollObservation {
+        PendingPollObservation::from_status(
+            status,
+            self.unreported.observed_base_tip().map(str::to_string),
+            &self.unreported.cached_required_poll_identities(),
+        )
+    }
+
     pub(super) fn note_elapsed(&mut self) -> Result<(), OrbitError> {
         self.waited_seconds = self.waited_seconds.max(
             crate::executor::automation::vcs::completion_deadline::now_ms()?
@@ -270,13 +290,26 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         Ok(())
     }
 
-    /// Sleeps one normal poll, bounded by what remains of the wait budget.
-    pub(super) fn wait_one_poll(&mut self) {
-        let delay = self
-            .poll_interval_seconds
-            .min(self.max_wait_seconds.saturating_sub(self.waited_seconds));
-        sleep(Duration::from_secs(delay));
-        self.waited_seconds = self.waited_seconds.saturating_add(delay);
+    /// Sleeps one configured poll interval and clears pending-check backoff.
+    /// Merge retries, gate waits and transport retries stay on this interval.
+    pub(super) fn wait_one_poll(&mut self) -> Result<(), OrbitError> {
+        self.sleep_for(None)
+    }
+
+    /// Sleep for this poll. `pending` lengthens the next wait while that
+    /// observation is unchanged. The sleep stays inside the accounted wait
+    /// budget. Callers that track provider time call [`Self::note_elapsed`]
+    /// first, so a clock jump shortens the sleep. A merge or gate retry that
+    /// has not noted elapsed time keeps the configured interval.
+    fn sleep_for(&mut self, pending: Option<&PendingPollObservation>) -> Result<(), OrbitError> {
+        let account_remaining_ms = self
+            .max_wait_seconds
+            .saturating_sub(self.waited_seconds)
+            .saturating_mul(1000);
+        let delay_ms = self.cadence.sleep_ms(account_remaining_ms, pending);
+        sleep(Duration::from_millis(delay_ms));
+        self.waited_seconds = self.waited_seconds.saturating_add(delay_ms.div_ceil(1000));
+        Ok(())
     }
 
     /// Records this observation in the diagnostic and classifies it.
@@ -367,7 +400,11 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         }
     }
 
-    fn wait_or_time_out(&mut self, owed: &OwedHostedChecks) -> Result<(), OrbitError> {
+    fn wait_or_time_out(
+        &mut self,
+        owed: &OwedHostedChecks,
+        pending: Option<&PendingPollObservation>,
+    ) -> Result<(), OrbitError> {
         if self.waited_seconds >= self.max_wait_seconds {
             let waiting = match owed {
                 OwedHostedChecks::Waiting(names) if self.intent.is_none() => names.as_slice(),
@@ -375,8 +412,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             };
             return Err(self.timeout(waiting)?);
         }
-        self.wait_one_poll();
-        Ok(())
+        self.sleep_for(pending)
     }
 }
 
@@ -394,9 +430,10 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
     loop {
         poll.ensure_within_deadline()?;
         if let Some((target, owed)) = poll.pending_check_wait.clone() {
-            if poll.poll_pending_check_runs(&target)? {
+            if let Some(runs) = poll.poll_pending_check_runs(&target)? {
+                let observation = PendingPollObservation::from_check_runs(&target.head_sha, &runs);
                 poll.note_elapsed()?;
-                poll.wait_or_time_out(&owed)?;
+                poll.wait_or_time_out(&owed, Some(&observation))?;
                 continue;
             }
             poll.pending_check_wait = None;
@@ -476,6 +513,10 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
             })
             .flatten();
         // Requested already, or still waiting for required or owed checks.
-        poll.wait_or_time_out(&owed)?;
+        // Only an unchanged pending-check wait backs off. A recorded merge
+        // intent, a recovery wait, or any other pause stays on the base interval.
+        let pending = (!waiting_on_recovery && poll.intent.is_none() && poll.waiting_for_checks)
+            .then(|| poll.pending_observation(&status));
+        poll.wait_or_time_out(&owed, pending.as_ref())?;
     }
 }

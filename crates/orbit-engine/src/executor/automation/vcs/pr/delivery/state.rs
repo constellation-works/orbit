@@ -212,6 +212,32 @@ impl UnreportedChecks {
         None
     }
 
+    /// Base tip from the last required-checks read, when that read reported one.
+    /// A cheap check-runs poll does not fetch a new tip.
+    pub(in crate::executor::automation::vcs) fn observed_base_tip(&self) -> Option<&str> {
+        self.cached_required_checks
+            .as_ref()
+            .and_then(|checks| checks.base_sha.as_deref())
+            .filter(|sha| !sha.is_empty())
+    }
+
+    /// Required-check name, status and conclusion from the last full read.
+    /// Empty when that read has not been cached.
+    pub(in crate::executor::automation::vcs) fn cached_required_poll_identities(
+        &self,
+    ) -> Vec<(String, String, String)> {
+        self.cached_required_checks
+            .as_ref()
+            .map(|checks| {
+                checks
+                    .checks
+                    .iter()
+                    .filter_map(StatusCheck::poll_identity)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// The existing branch-policy refinement, if it ran. This retains only
     /// what this wait already parsed; it is not a policy payload or emission proof.
     pub(in crate::executor::automation::vcs) fn diagnostic(&self) -> Value {

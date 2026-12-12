@@ -206,6 +206,12 @@ pub(crate) struct StatusCheck {
     /// conclusion `SUCCESS`, or a StatusContext state `SUCCESS`. A completed
     /// `SKIPPED` or `NEUTRAL` conclusion is pending [ORB-15812].
     pub(crate) owed_state: Option<CheckState>,
+    /// Lowercased provider `status`, or `state` when a StatusContext has no
+    /// status. Empty when neither field was reported. Poll comparison only.
+    status_token: String,
+    /// Lowercased provider `conclusion`. Empty when the check has not
+    /// concluded. Poll comparison only.
+    conclusion_token: String,
 }
 
 impl StatusCheck {
@@ -223,6 +229,8 @@ impl StatusCheck {
             check_identity: check.get("checkSuite").and_then(CheckIdentity::parse),
             state,
             owed_state: Self::classify_owed(check, state),
+            status_token: check_status_token(check),
+            conclusion_token: poll_token(check.get("conclusion").and_then(Value::as_str)),
         }
     }
 
@@ -250,6 +258,23 @@ impl StatusCheck {
             }
             other => other,
         }
+    }
+
+    /// Name plus normalized status and conclusion, for comparing one poll
+    /// with the next. A blank name is not a check this comparison can track.
+    pub(in crate::executor::automation::vcs) fn poll_identity(
+        &self,
+    ) -> Option<(String, String, String)> {
+        let name = self
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())?;
+        Some((
+            name.to_string(),
+            self.status_token.clone(),
+            self.conclusion_token.clone(),
+        ))
     }
 
     /// Whether `name` answers this entry: its own name, or
@@ -943,6 +968,25 @@ fn status_check_rollup(rollup: Option<&Value>) -> Option<Vec<StatusCheck>> {
         Value::Null => Some(Vec::new()),
         Value::Array(checks) => Some(checks.iter().map(StatusCheck::parse).collect()),
         _ => None,
+    }
+}
+
+/// Trimmed, lowercased provider token. Empty when the field is absent or blank.
+pub(super) fn poll_token(value: Option<&str>) -> String {
+    value
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(|token| token.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// A CheckRun reports `status`. A StatusContext reports `state` and no status.
+fn check_status_token(check: &Value) -> String {
+    let status = poll_token(check.get("status").and_then(Value::as_str));
+    if status.is_empty() {
+        poll_token(check.get("state").and_then(Value::as_str))
+    } else {
+        status
     }
 }
 

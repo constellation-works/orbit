@@ -438,6 +438,7 @@ certifies the repaired head as both the original head and publication lease.
 
 ### `handoff_landing::handoff_landing_contracts_3`
 
+- `unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets`
 - `owner_landing_waits_for_exact_required_checks_before_one_verified_merge`
 - `owner_landing_waits_out_pending_only_block_before_checks_pass`
 - `owner_landing_waits_for_required_checks_the_head_has_not_reported`
