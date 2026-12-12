@@ -235,8 +235,14 @@ function list(value) {
   return String(value || "").split(",").map((item) => item.trim()).filter(Boolean);
 }
 
-// A whole number is sent as one; anything else is sent as typed, so the API's
-// JSON extractor refuses non-integers and negative values.
+// A whole number (an optional minus sign, then digits, surrounding space
+// trimmed) is sent as a number; any other text is sent as the trimmed string.
+// The backend then checks each field against its type. The top-level
+// min_sample and max_days are unsigned in the API body, so the API's JSON
+// extractor refuses anything but an unsigned integer, and core then refuses
+// zero. Arm and crew-pool weights sit inside `arms`, which the API forwards
+// untyped, so core's parser refuses anything but an unsigned integer there,
+// and zero.
 function count(raw) {
   const value = String(raw).trim();
   return /^-?\d+$/.test(value) ? Number(value) : value;
