@@ -219,10 +219,15 @@ def _group_has_members(process):
     return True
 
 
-def _process_state(pid):
-    """Return a process state, '?' when probing is inconclusive, or None if gone."""
+def _process_state(pid, opener=open, kill=os.kill, run=subprocess.run):
+    """Return a process state, '?' when probing is inconclusive, or None if gone.
+
+    The probe callables default to the process-global `open`, `os.kill` and
+    `subprocess.run`; tests pass fakes instead so no case patches a global
+    while the concurrent runner shares this process with other cases.
+    """
     try:
-        with open(f"/proc/{pid}/stat", "rb") as stat:
+        with opener(f"/proc/{pid}/stat", "rb") as stat:
             raw = stat.read().decode("utf-8", "replace")
     except OSError:
         raw = ""
@@ -230,13 +235,13 @@ def _process_state(pid):
         # The state follows the parenthesised command name, which may hold ')'.
         return raw[raw.rindex(")") + 2:][:1]
     try:
-        os.kill(pid, 0)
+        kill(pid, 0)
     except ProcessLookupError:
         return None
     except PermissionError:
         pass
     try:
-        listed = subprocess.run(
+        listed = run(
             ["ps", "-o", "stat=", "-p", str(pid)],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
         )
@@ -247,7 +252,9 @@ def _process_state(pid):
     return listed.stdout.strip()[:1] or UNKNOWN_PROCESS_STATE
 
 
-def _wait_until_cannot_execute(pid, timeout_seconds=GROUP_REAP_TIMEOUT_SECONDS):
+def _wait_until_cannot_execute(
+    pid, timeout_seconds=GROUP_REAP_TIMEOUT_SECONDS, process_state=_process_state,
+):
     """Wait until pid is gone or an unreaped zombie; '?' marks an unknown probe.
 
     A killed process whose adopter has not reaped it stays visible to
@@ -255,7 +262,7 @@ def _wait_until_cannot_execute(pid, timeout_seconds=GROUP_REAP_TIMEOUT_SECONDS):
     """
     deadline = time.monotonic() + timeout_seconds
     while True:
-        state = _process_state(pid)
+        state = process_state(pid)
         if state is None or state in ("Z", "X"):
             return state
         if time.monotonic() >= deadline:
@@ -269,8 +276,12 @@ class RelativeImportTests(unittest.TestCase):
     rustc_deadline_seconds = None
     guard_deadline_seconds = None
 
-    def assert_cannot_execute(self, pid, timeout_seconds=GROUP_REAP_TIMEOUT_SECONDS):
-        state = _wait_until_cannot_execute(pid, timeout_seconds)
+    def assert_cannot_execute(
+        self, pid, timeout_seconds=GROUP_REAP_TIMEOUT_SECONDS, process_state=None,
+    ):
+        state = _wait_until_cannot_execute(
+            pid, timeout_seconds, process_state=process_state or _process_state,
+        )
         self.assertIn(state, (None, "Z", "X"), f"pid {pid} can still execute (state {state!r})")
 
     def test_fixture_process_that_exited_unreaped_cannot_execute(self):
@@ -309,30 +320,38 @@ class RelativeImportTests(unittest.TestCase):
         )
         for name, ps_probe, expected, can_execute in cases:
             with self.subTest(process=name):
-                kill_probe = ProcessLookupError() if name == "exited" else None
-                ps_error = ps_probe if isinstance(ps_probe, BaseException) else None
-                with mock.patch("builtins.open", side_effect=FileNotFoundError("/proc is absent")), \
-                        mock.patch.object(os, "kill", side_effect=kill_probe), \
-                        mock.patch.object(
-                            subprocess, "run", side_effect=ps_error, return_value=ps_probe,
-                        ) as ps_run:
-                    self.assertEqual(_process_state(12345), expected)
-                    if can_execute:
-                        with self.assertRaises(AssertionError):
-                            self.assert_cannot_execute(12345, 0)
-                    else:
-                        self.assert_cannot_execute(12345, 0)
-                    if name == "exited":
-                        ps_run.assert_not_called()
-                    else:
-                        ps_run.assert_called()
+                # Local fakes, never process-global patches: the concurrent
+                # runner shares this process, so patching `open`, `os.kill`
+                # or `subprocess.run` here would leak into other cases.
+                ps_calls = []
 
-    def test_unreaped_process_test_skips_without_waitid_or_wnowait(self):
-        for missing in ("waitid", "WNOWAIT"):
-            with self.subTest(missing=missing), mock.patch.dict(os.__dict__):
-                os.__dict__.pop(missing, None)
-                with self.assertRaises(unittest.SkipTest):
-                    RelativeImportTests.test_fixture_process_that_exited_unreaped_cannot_execute(self)
+                def fake_open(path, mode="rb", *args, **kwargs):
+                    raise FileNotFoundError("/proc is absent")
+
+                def fake_kill(pid, sig, _name=name):
+                    if _name == "exited":
+                        raise ProcessLookupError(pid)
+                    return None
+
+                def fake_run(args, *run_args, _probe=ps_probe, **run_kwargs):
+                    ps_calls.append(args)
+                    if isinstance(_probe, BaseException):
+                        raise _probe
+                    return _probe
+
+                def probed_state(pid, _open=fake_open, _kill=fake_kill, _run=fake_run):
+                    return _process_state(pid, opener=_open, kill=_kill, run=_run)
+
+                self.assertEqual(probed_state(12345), expected)
+                if can_execute:
+                    with self.assertRaises(AssertionError):
+                        self.assert_cannot_execute(12345, 0, process_state=probed_state)
+                else:
+                    self.assert_cannot_execute(12345, 0, process_state=probed_state)
+                if name == "exited":
+                    self.assertEqual(ps_calls, [])
+                else:
+                    self.assertTrue(ps_calls)
 
     def setUp(self):
         scratch = SCRIPTS.parents[1] / ".orbit/tmp"
@@ -4496,6 +4515,26 @@ class RelativeImportTests(unittest.TestCase):
 
 
 class RunnerReportingTests(unittest.TestCase):
+    """Runner checks that run serially after the concurrent cases.
+
+    Cases here run one at a time in this process, so process-wide patches
+    (`os`, `subprocess`, `threading`, `time`, module constants) belong here,
+    never in `RelativeImportTests`, whose cases share one process on a
+    `ThreadPoolExecutor`.
+    """
+
+    def test_unreaped_process_test_skips_without_waitid_or_wnowait(self):
+        # `os.__dict__` is process-global, so this runs here, after the
+        # concurrent cases, like the other process-wide patches below.
+        case = RelativeImportTests(
+            "test_fixture_process_that_exited_unreaped_cannot_execute"
+        )
+        for missing in ("waitid", "WNOWAIT"):
+            with self.subTest(missing=missing), mock.patch.dict(os.__dict__):
+                os.__dict__.pop(missing, None)
+                with self.assertRaises(unittest.SkipTest):
+                    RelativeImportTests.test_fixture_process_that_exited_unreaped_cannot_execute(case)
+
     def test_collector_alone_refuses_to_pass_without_batches(self):
         case = RelativeImportTests("test_deferred_batches_report_as_expected")
         result = unittest.TestResult()
