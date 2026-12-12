@@ -562,7 +562,7 @@ function headerCard(experiment, view, primary) {
         ["Health", readout ? healthLink(readout) : pendingFact(view)],
       ].filter(Boolean)),
       concludeMenu(experiment, verdict),
-      lifecycleControl(experiment, experiment.authoring, fetchAndRenderExperiments),
+      lifecycleControl(experiment, experiment.authoring, fetchAndRenderExperiments, renderExperiments),
     ]),
     draftActions(experiment, experiment.authoring),
   ]);

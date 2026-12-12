@@ -235,8 +235,8 @@ function list(value) {
   return String(value || "").split(",").map((item) => item.trim()).filter(Boolean);
 }
 
-// A whole number is sent as one; anything else is sent as typed, so core's
-// parser, not the form, refuses it.
+// A whole number is sent as one; anything else is sent as typed, so the API's
+// JSON extractor refuses non-integers and negative values.
 function count(raw) {
   const value = String(raw).trim();
   return /^-?\d+$/.test(value) ? Number(value) : value;

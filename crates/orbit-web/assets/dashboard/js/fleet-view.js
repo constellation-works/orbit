@@ -186,13 +186,14 @@ export function fleetDrainSection(hosts, health, selectScope) {
   const list = el('div', { class: 'card card-flush fleet-work-list' });
   const { items, pending } = fleetLiveDrains(hosts, health);
   for (const { host, row, drain } of items) {
+    const holds = (row.holds || []).filter(hold => hold !== 'admissions stopped');
     const button = fleetButton('', `Open ${row.name} on ${host.name} for work, drain controls and admission details`, () => selectScope(host.local ? null : host.name, row.id), 'fleet-work-row');
     button.append(
       el('span', { class: 'fleet-primary' }, [el('span', { text: row.name }), el('span', { class: 'muted', text: `${drain.mode}${drain.run ? ` · ${drain.run}` : ''}` })]),
       el('span', { text: host.name }),
-      el('span', { class: `fleet-state ${drain.stopped || row.holds?.length ? 'held' : drain.phase}`, text: drain.phase.replaceAll('_', ' ') }),
+      el('span', { class: `fleet-state ${drain.stopped || holds.length ? 'held' : drain.phase}`, text: drain.phase.replaceAll('_', ' ') }),
     );
-    const detail = [drain.error, drain.stopped ? 'admissions stopped' : null, ...(row.holds || []).filter(hold => hold !== 'admissions stopped'), Number.isFinite(drain.work) ? `${drain.work} working` : null, row.topWait ? `Waiting: ${row.topWait.replaceAll('_', ' ')}` : null].filter(Boolean);
+    const detail = [drain.stopped && drain.phase !== 'Admissions stopped' ? 'admissions stopped' : null, ...holds, Number.isFinite(drain.work) ? `${drain.work} working` : null, row.topWait ? `Waiting: ${row.topWait.replaceAll('_', ' ')}` : null].filter(Boolean);
     if (detail.length) button.append(el('span', { class: 'fleet-work-detail', text: detail.join(' · ') }));
     list.append(button);
   }

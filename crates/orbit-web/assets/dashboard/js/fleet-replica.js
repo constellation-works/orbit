@@ -42,6 +42,7 @@ const PULL_WINDOW = '1h';
 // would queue a second window behind the first (STD-03 §R31).
 const PULL_PREFLIGHT_CODES = new Set(['stale_workspace_visit', 'authorization_denied']);
 function pullOutcomeUnknown(error) {
+  if (error?.accepted) return true;
   const status = typeof error?.status === 'number' ? error.status : null;
   if (status === null) return !PULL_PREFLIGHT_CODES.has(error?.code);
   return status === 408 || status === 429 || status >= 500;

@@ -23,7 +23,7 @@ const MAX_API_PAGES = 25;
 const ACCORDION_QUERY = "(max-width: 1000px)";
 
 // A question with its own options, or a right the operator granted.
-const QUESTION_GATES = ["agent_request", "plugin_request", "resident_authority", "script_grant"];
+const QUESTION_GATES = ["agent_request", "plugin_request", "resident_authority", "script_grant", "act_request", "consensus_call", "consensus_decision"];
 // What to do with one held task.
 const HANDLING_GATES = ["block_triage", "pilot_admission", "proposed_approval", "review_approval", "model_answer_review"];
 const KIND_GATES = { questions: QUESTION_GATES, handling: HANDLING_GATES, all: [] };
@@ -37,6 +37,9 @@ const GATE_LABEL = {
   plugin_request: "Plugin request",
   resident_authority: "Resident grant",
   script_grant: "Script grant",
+  act_request: "Act request",
+  consensus_call: "Consensus call",
+  consensus_decision: "Consensus decision",
   block_triage: "Block triage",
   pilot_admission: "Pilot admission",
   proposed_approval: "Proposed approval",

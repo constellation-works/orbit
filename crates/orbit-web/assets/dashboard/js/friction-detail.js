@@ -274,10 +274,12 @@ async function runFrictionWrite(content, friction, ctx, request, restore) {
   try {
     await request(visit);
     if (!visit.isCurrent()) return;
-    await ctx.onChanged(frictionKey(friction));
   } catch (error) {
     if (!visit.isCurrent()) return;
     content.prepend(el("div", { class: "action-error", text: error.message || "friction update failed" }));
     restore();
+    return;
   }
+  // The panel owns reload errors; the write has already succeeded.
+  try { await ctx.onChanged(frictionKey(friction)); } catch (_) { /* panel reports the reload failure */ }
 }

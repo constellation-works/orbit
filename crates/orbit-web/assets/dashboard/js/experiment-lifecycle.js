@@ -34,7 +34,7 @@ export function lifecycleRenderState() {
 /// The Pause or Resume control for an experiment in a state that offers one,
 /// or null when that state offers none or this session lacks the operator's
 /// authority. `refresh` re-reads the page after the change lands.
-export function lifecycleControl(experiment, payloadAuthoring, refresh) {
+export function lifecycleControl(experiment, payloadAuthoring, refresh, rerender) {
   const action = ACTIONS[experiment.status];
   if (!action || !payloadAuthoring?.[action.key]?.authorized) return null;
   const host = el("div", { class: "exl-lifecycle" });
@@ -47,7 +47,7 @@ export function lifecycleControl(experiment, payloadAuthoring, refresh) {
       current = null;
     }
     host.replaceChildren(current
-      ? confirmation(experiment, action, current, paint, refresh)
+      ? confirmation(experiment, action, current, paint, refresh, rerender)
       : opener(experiment, action, paint, host));
   };
   paint();
@@ -64,7 +64,7 @@ function opener(experiment, action, paint, host) {
   return button;
 }
 
-function confirmation(experiment, action, state, paint, refresh) {
+function confirmation(experiment, action, state, paint, refresh, rerender) {
   const reason = el("textarea", { class: "exf-control", "aria-label": `Reason to ${action.verb}` });
   reason.rows = 2;
   reason.value = state.reason;
@@ -99,7 +99,7 @@ function confirmation(experiment, action, state, paint, refresh) {
       if (!visit.isCurrent() || confirmations.get(experiment.id) !== state) return;
       state.pending = false;
       state.status = error?.message || `Could not ${action.verb} the experiment.`;
-      paint();
+      rerender();
       return;
     }
     if (!visit.isCurrent()) return;
