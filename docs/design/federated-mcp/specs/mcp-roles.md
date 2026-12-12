@@ -95,9 +95,10 @@ filters. `orbit mcp listen` takes the same `--role` and `--toolset`.
 
 - `--mode remote` asks the destination for the same surface:
   `--role <role>` when a role is set, and `--toolset <extra>` for the
-  toolsets beyond the role (or beyond the default tier without one). With no
-  role the argv is the `--toolset` list it always was, so a destination that
-  predates roles is asked for nothing new.
+  toolsets beyond the role (or beyond the default tier without one). A hidden
+  routing flag tells the destination the selection is complete, so its host
+  defaults do not fill omitted components. Older destinations that lack the
+  flag reject the connection; upgrade the destination before using remote mode.
 - `--mode federated` applies the selection at the mux, so every destination
   row, local and remote, is filtered by the same role; each destination's
   own SSH session serves every toolset.
