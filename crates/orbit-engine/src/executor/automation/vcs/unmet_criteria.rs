@@ -402,9 +402,10 @@ pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
             })
             .map(|seen| seen.evidence.clone());
         if owed.contains(&PostHandoffEvidence::RequiredChecks) {
-            let checks = required_checks_evidence(host, workspace_path, pr_number, head, false)
-                .or_else(|| {
-                    matching_preflight.as_ref().map(|_| {
+            let checks =
+                required_checks_evidence(host, workspace_path, pr_number, head, false, false)
+                    .or_else(|| {
+                        matching_preflight.as_ref().map(|_| {
                         ObservedEvidence::new(
                             PostHandoffEvidence::RequiredChecks,
                             format!(
@@ -412,14 +413,14 @@ pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
                             ),
                         )
                     })
-                });
+                    });
             if let Some(checks) = checks {
                 observed.push(checks);
             }
         }
         if owed.contains(&PostHandoffEvidence::BubblewrapTests) {
             let coverage = matching_preflight
-                .or_else(|| bubblewrap_evidence(host, workspace_path, pr_number, head));
+                .or_else(|| bubblewrap_evidence(host, workspace_path, pr_number, head, false));
             if let Some(coverage) = coverage {
                 observed.push(coverage);
             }
@@ -433,8 +434,9 @@ fn bubblewrap_evidence<H: HostEnvironment + ?Sized>(
     workspace: &Path,
     pr: &str,
     head: &str,
+    final_pass: bool,
 ) -> Option<ObservedEvidence> {
-    required_checks_evidence(host, workspace, pr, head, true)?;
+    required_checks_evidence(host, workspace, pr, head, true, final_pass)?;
     match host.hosted_bubblewrap_tests(workspace, pr.parse().ok()?, head) {
         Ok(coverage) => coverage,
         Err(error) => {
@@ -477,7 +479,7 @@ pub(in crate::executor::automation::vcs) fn require_bubblewrap_before_merge<
         ))
     };
     let coverage = head
-        .and_then(|head| bubblewrap_evidence(host, workspace, pr, head))
+        .and_then(|head| bubblewrap_evidence(host, workspace, pr, head, true))
         .ok_or_else(reason)?;
     let anticipated = [
         coverage,
@@ -508,18 +510,20 @@ fn required_checks_evidence<H: HostEnvironment + ?Sized>(
     pr_number: &str,
     head: &str,
     explicitly_passed: bool,
+    final_pass: bool,
 ) -> Option<ObservedEvidence> {
-    let required = match read_required_checks_with_policy(host, workspace_path, pr_number) {
-        Ok(required) => required,
-        Err(error) => {
-            tracing::warn!(
-                pr_number,
-                %error,
-                "unmet criteria: required checks unreadable; an owed criterion keeps holding"
-            );
-            return None;
-        }
-    };
+    let required =
+        match read_required_checks_with_policy(host, workspace_path, pr_number, final_pass) {
+            Ok(required) => required,
+            Err(error) => {
+                tracing::warn!(
+                    pr_number,
+                    %error,
+                    "unmet criteria: required checks unreadable; an owed criterion keeps holding"
+                );
+                return None;
+            }
+        };
     let Some(configured) = required.configured.as_deref() else {
         tracing::warn!(
             pr_number,

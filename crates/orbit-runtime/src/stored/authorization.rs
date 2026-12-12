@@ -121,6 +121,7 @@ impl RuntimeKernel {
         operation: &'static GovernedOperation,
         envelope: CallerEnvelope,
         record_success: bool,
+        act_target: Option<&str>,
     ) -> Result<(), OrbitError> {
         let caller = CallerCapabilities::resolve_for_operation(&envelope, operation);
 
@@ -172,6 +173,7 @@ impl RuntimeKernel {
                     caller_machine_id = denial.remote_caller_machine_id.as_deref(),
                     "governed operation denied"
                 );
+                let denial = denial.display_with_act_target(act_target);
                 let message = if operation.id == TASK_REQUEUE_OPERATION_ID
                     && orbit_common::governance::authorization::agent_context_declared(self.env())
                 {
@@ -201,7 +203,7 @@ impl RuntimeKernel {
         operation: &'static GovernedOperation,
         envelope: CallerEnvelope,
     ) -> Result<(), OrbitError> {
-        self.decide_recording(operation, envelope, true)
+        self.decide_recording(operation, envelope, true, None)
     }
 
     /// Persist the authorization decision.

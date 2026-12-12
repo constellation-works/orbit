@@ -1635,18 +1635,30 @@ fn a_base_modified_merge_refusal_retries_the_same_candidate_on_fresh_evidence(sa
         );
         // Every read after the refusal, up to the one that permits the retry.
         let fresh_reads = checks.len().max(2) - 1;
-        let mut expected = vec![
+        let check_runs_call = format!(
+            "api repos/{{owner}}/{{repo}}/commits/{}/check-runs?filter=latest&per_page=100",
+            fx.candidate
+        );
+        let mut expected: Vec<&str> = vec![
             "pr view",
             "api graphql",
             "repo view",
             "api graphql",
             MERGE_CALL,
         ];
+        let mut pending_armed = false;
         for check in checks.iter().skip(1) {
+            if pending_armed {
+                expected.push(check_runs_call.as_str());
+                if *check == "pending" {
+                    continue;
+                }
+                pending_armed = false;
+            }
             expected.push("pr view");
-            // [ORB-24403] A BLOCKED poll whose rollup still shows the
-            // cached required check pending re-reads no required checks.
-            if *check != "pending" {
+            if *check == "pending" {
+                pending_armed = true;
+            } else {
                 expected.push("api graphql");
             }
         }

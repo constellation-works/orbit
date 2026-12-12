@@ -1,16 +1,16 @@
 use orbit_common::OrbitError;
 use serde_json::Value;
 
-use super::ci::{ci_commit_jobs, ci_job_log, ci_rerun_failed};
+use super::ci::{ci_commit_check_runs, ci_commit_jobs, ci_job_log, ci_rerun_failed};
 use super::pr::{
     pr_close, pr_create, pr_list, pr_list_open, pr_merge, pr_merge_capabilities,
     pr_required_checks, pr_status, pr_update_branch, pr_view,
 };
 use super::push_retry::{push, push_candidate_ref};
 use super::{
-    CANDIDATE_REF_PUSH, CI_COMMIT_JOBS, CI_JOB_LOG, CI_RERUN_FAILED, PR_CLOSE, PR_CREATE, PR_LIST,
-    PR_MERGE, PR_MERGE_CAPABILITIES, PR_REQUIRED_CHECKS, PR_STATUS, PR_UPDATE_BRANCH, PR_VIEW,
-    PUSH,
+    CANDIDATE_REF_PUSH, CI_COMMIT_CHECK_RUNS, CI_COMMIT_JOBS, CI_JOB_LOG, CI_RERUN_FAILED,
+    PR_CLOSE, PR_CREATE, PR_LIST, PR_MERGE, PR_MERGE_CAPABILITIES, PR_REQUIRED_CHECKS, PR_STATUS,
+    PR_UPDATE_BRANCH, PR_VIEW, PUSH,
 };
 use super::{CI_PREREQUISITE_EVIDENCE, CI_PREREQUISITE_OBSERVE};
 
@@ -20,6 +20,16 @@ use super::{CI_PREREQUISITE_EVIDENCE, CI_PREREQUISITE_OBSERVE};
 /// labels are engine-private, are never advertised to agents, and do not pass
 /// through public tool authorization or activity allowlists.
 pub(crate) fn run(
+    process_env: &orbit_common::Env,
+    operation: &str,
+    input: &Value,
+) -> Result<Value, OrbitError> {
+    super::quota_scope::run(operation, input, || {
+        run_operation(process_env, operation, input)
+    })
+}
+
+fn run_operation(
     process_env: &orbit_common::Env,
     operation: &str,
     input: &Value,
@@ -48,6 +58,7 @@ pub(crate) fn run(
         super::PR_RETRIGGER_CHECKS => super::pr::pr_retrigger_checks(process_env, input),
         CI_PREREQUISITE_EVIDENCE => super::prerequisite::evidence(process_env, input),
         CI_PREREQUISITE_OBSERVE => super::prerequisite::observe(process_env, input),
+        CI_COMMIT_CHECK_RUNS => ci_commit_check_runs(process_env, input),
         CI_COMMIT_JOBS => ci_commit_jobs(process_env, input),
         CI_JOB_LOG => serde_json::to_value(ci_job_log(process_env, input)?)
             .map_err(|error| OrbitError::Execution(error.to_string())),

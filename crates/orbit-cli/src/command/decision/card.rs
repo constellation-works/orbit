@@ -48,6 +48,77 @@ pub(super) fn calls_section(out: &mut String, request: &Value) {
     }
 }
 
+/// The act council on `request`, when one was seated: who sits, by name, how
+/// many ballots are in and where the council stands. The record is read as
+/// the decision surfaces serve it: while the request is open it carries a
+/// ballot count and no ballot, and a tally only where the sealing rule
+/// allows one. This section prints the tally only when the record has it and
+/// never prints a ballot.
+pub(super) fn council_section(out: &mut String, request: &Value) {
+    let council = &request["act_council"];
+    if !council.is_object() {
+        return;
+    }
+    let panel = &council["panel"];
+    let members: Vec<&str> = council["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|member| member["member"].as_str())
+        .collect();
+    let cast = panel["votes_cast"]
+        .as_u64()
+        .or_else(|| {
+            panel["ballots"]
+                .as_array()
+                .map(|ballots| ballots.len() as u64)
+        })
+        .unwrap_or(0);
+    let _ = write!(
+        out,
+        "\ncouncil: {} · approval {}{}",
+        text(&council["state"]),
+        text(&council["approval"]),
+        if council["shadow"].as_bool() == Some(true) {
+            " · shadow: ballots are recorded and the operator decides"
+        } else {
+            ""
+        },
+    );
+    let _ = write!(
+        out,
+        "\n  members, by role: {} ({} seated, {} approval(s) needed)",
+        if members.is_empty() {
+            "none".to_string()
+        } else {
+            members.join(", ")
+        },
+        members.len(),
+        panel["required"].as_u64().unwrap_or_default(),
+    );
+    let _ = write!(out, "\n  ballots cast: {cast} of {}", members.len());
+    if let Some(reason) = council["to_operator"].as_str() {
+        let _ = write!(out, "\n  handed to the operator: {reason}");
+    }
+    if let Some(tally) = panel["tally"].as_object() {
+        let counts: Vec<String> = tally
+            .iter()
+            .map(|(verdict, count)| format!("{verdict} {count}"))
+            .collect();
+        let _ = write!(
+            out,
+            "\n  tally: {}",
+            if counts.is_empty() {
+                "no ballots".to_string()
+            } else {
+                counts.join(" · ")
+            }
+        );
+    } else {
+        out.push_str("\n  tally: sealed until the council hands the request to you or you answer");
+    }
+}
+
 /// The raiser's own words for every option of `request`, marked as theirs.
 pub(super) fn raiser_section(out: &mut String, request: &Value) {
     let raiser = request["filer"]

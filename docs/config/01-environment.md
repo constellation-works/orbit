@@ -92,7 +92,6 @@ The table below is generated from the variables Orbit declares in code, and a te
 | `CONSTELLATION_DEFAULT_PROVIDER` | Provider used to resolve the default workflow crew below explicit config. | The built-in default crew. | — |
 | `COPILOT_HOME` | Copilot configuration and state directory. | `~/.copilot` where Orbit derives the directory. | — |
 | `DBUS_SESSION_BUS_ADDRESS` | Session bus address forwarded to GitHub CLI for access to the login keyring. | Unset. | — |
-| `FORMATION_HOME` | Formation state directory used to look up a local session seat. | The user’s ~/.formation directory. | — |
 | `GH_CONFIG_DIR` | GitHub CLI configuration directory forwarded to governed GitHub CLI processes. | GitHub CLI uses its own defaults. Quota accounting tries `XDG_CONFIG_HOME` then `HOME`. | — |
 | `GH_ENTERPRISE_TOKEN` | GitHub Enterprise authentication token forwarded to GitHub CLI. | Unset. | — |
 | `GH_HOST` | GitHub host for quota accounting and GitHub CLI forwarding. | `github.com` for quota accounting. GitHub CLI resolves its own host. | — |

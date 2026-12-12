@@ -7,6 +7,13 @@
     "workspace_exists": true
   },
   "provenance": {
+    "acts.allow": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "acts.council": {
       "scope": "built-in",
       "state": "default",
@@ -246,6 +253,13 @@
       "shadowed_by": []
     },
     "machine.github_quota.background_reserve_percent": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "machine.github_quota.delivery_reserve_percent": {
       "scope": "built-in",
       "state": "default",
       "tier": "standard",

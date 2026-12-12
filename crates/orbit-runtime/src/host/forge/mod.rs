@@ -40,6 +40,11 @@ pub use review_delivery::{ReviewDelivery, ReviewDeliveryHead};
 pub(super) const FORGE_QUOTA_CALLER: orbit_tools::github_quota::GithubCaller =
     orbit_tools::github_quota::GithubCaller::Delivery;
 
+/// The forge's merge request, its merge-method read and CI rerun requests
+/// spend the delivery reserve that its polling reads may not.
+pub(super) const FORGE_MUTATION_QUOTA_CALLER: orbit_tools::github_quota::GithubCaller =
+    orbit_tools::github_quota::GithubCaller::DeliveryMutation;
+
 /// One open pull request as the closure policy matches it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ForgePullRequest {
@@ -638,8 +643,9 @@ impl TaskPrForge for GhTaskPrForge {
                 "merging pull request #{number} requires its exact head commit"
             )));
         }
-        let stdout = task_forge_gh_request(
+        let stdout = task_forge_gh_request_as(
             &self.env,
+            FORGE_MUTATION_QUOTA_CALLER,
             orbit_tools::github_cli::repository_merge_methods_request(),
             repo_root,
             "gh repo view",
@@ -662,8 +668,11 @@ impl TaskPrForge for GhTaskPrForge {
             number, head_sha, method, message,
         );
         request.current_dir = Some(repo_root.to_string_lossy().into_owned());
-        let result =
-            orbit_tools::github_quota::run_gh_request(&self.env, FORGE_QUOTA_CALLER, &request)?;
+        let result = orbit_tools::github_quota::run_gh_request(
+            &self.env,
+            FORGE_MUTATION_QUOTA_CALLER,
+            &request,
+        )?;
         if !result.success {
             // This text is returned to an agent's call.
             let stderr =
@@ -845,12 +854,23 @@ fn has_state(entry: &Value, state: &str) -> bool {
 /// so a caller can wait for the reset; nothing runs on a local refusal.
 pub(super) fn task_forge_gh_request(
     env: &orbit_common::Env,
+    request: ExecRequest,
+    repo_root: &Path,
+    label: &str,
+) -> Result<String, OrbitError> {
+    task_forge_gh_request_as(env, FORGE_QUOTA_CALLER, request, repo_root, label)
+}
+
+/// [`task_forge_gh_request`] spending as `caller`.
+pub(super) fn task_forge_gh_request_as(
+    env: &orbit_common::Env,
+    caller: orbit_tools::github_quota::GithubCaller,
     mut request: ExecRequest,
     repo_root: &Path,
     label: &str,
 ) -> Result<String, OrbitError> {
     request.current_dir = Some(repo_root.to_string_lossy().into_owned());
-    let result = orbit_tools::github_quota::run_gh_request(env, FORGE_QUOTA_CALLER, &request)?;
+    let result = orbit_tools::github_quota::run_gh_request(env, caller, &request)?;
     orbit_tools::github_cli::check_gh_read_result(&result, label)?;
     Ok(result.stdout)
 }

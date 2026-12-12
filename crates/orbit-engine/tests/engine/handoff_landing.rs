@@ -759,6 +759,35 @@ impl_test_host! {
                     });
                     Ok(v)
                 }
+                "ci.commit_check_runs" => {
+                    let commit = input["commit"].as_str().unwrap();
+                    let (status, conclusion) = match s.jobs.get(commit).map(|j| j.conclusion) {
+                        None if s.queued_rerun => ("completed", Some("failure")),
+                        None => ("in_progress", None),
+                        Some(conc) => ("completed", Some(conc)),
+                    };
+                    let mut runs = vec![json!({
+                        "id": 1,
+                        "name": "clippy",
+                        "status": status,
+                        "conclusion": conclusion,
+                        "head_sha": commit,
+                    })];
+                    if s.aggregate.is_some() {
+                        runs.push(json!({
+                            "id": 2,
+                            "name": "CodeQL",
+                            "status": "completed",
+                            "conclusion": "failure",
+                            "head_sha": commit,
+                        }));
+                    }
+                    Ok(json!({
+                        "commit": commit,
+                        "total_count": runs.len(),
+                        "check_runs": runs,
+                    }))
+                }
                 "ci.commit_jobs" => {
                     if s.base_push_provider && input["base_push_tip"].is_string() {
                         return orbit_engine::run_private_vcs_operation(

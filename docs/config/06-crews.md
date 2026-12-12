@@ -354,7 +354,7 @@ enabled. To switch it back on, run `orbit config set crews.<name>.enabled true`.
 |---|---|
 | Listings | `orbit config show` has an `ENABLED` column and counts disabled crews. `orbit config get crews.<name>.enabled` answers `true` or `false`. `orbit.workspace.list` carries `enabled`. The dashboard Config tab marks the row and offers a toggle |
 | Pools | Never drawn. A pool whose members are all disabled acts as empty, so the task falls through to `default_crew`. The crew may stay listed, so switching it on restores its share |
-| Agent dispatch | Refused, never replaced. A task's `crew`, an explicit run or activity crew, or a `default_crew` that resolves to a disabled crew fails with its name and `orbit config set crews.<name>.enabled true` |
+| Agent dispatch | A pool- or purpose-assigned task crew, including one stored as the task's `crew` after that assignment, is drawn again from that pool's remaining enabled members. An explicit crew outside those pools, an explicit run or activity crew, or a `default_crew` that resolves to a disabled crew is refused and not replaced: the error names the crew and `orbit config set crews.<name>.enabled true`. A drain skips only that task and continues |
 | Deterministic jobs | Still run. See below |
 | Config load | Succeeds. See below |
 | Task creation | Does not pin the default. See below |

@@ -472,6 +472,16 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/doctor.js"),
     ),
     (
+        "/static/js/attention.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/attention.js"),
+    ),
+    (
+        "/static/js/attention-actions.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/attention-actions.js"),
+    ),
+    (
         "/static/js/log-tail.js",
         JS,
         include_bytes!("../assets/dashboard/js/log-tail.js"),

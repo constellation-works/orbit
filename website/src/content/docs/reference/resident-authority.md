@@ -378,7 +378,7 @@ see [Decision channels](/how-to/decision-channels/).
 
 With `config`, a cycle sets one configuration key in a covered workspace's `config.toml` with `orbit.config.set`. `key` is a plain dotted string. `value` and `old_value` are each JSON text, and `old_value` is `null` when the key is unset.
 
-Keys under `consensus`, `resident.seats`, `resident.default_rights`, `resident.keeper` and credentials are refused as `resident_config_floor`.
+Keys under `consensus`, `acts`, `resident.seats`, `resident.default_rights`, `resident.keeper` and credentials are refused as `resident_config_floor`.
 
 ### Authorize an auto-task change
 

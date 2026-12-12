@@ -47,7 +47,10 @@ use crate::executor::automation::vcs::freshness::resolve_pr_base;
 use crate::executor::automation::vcs::pr_answers::answers::{
     CheckState, PullRequestStatus, read_pr_status_before,
 };
-use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
+use crate::executor::automation::vcs::pr_answers::{
+    PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
+    read_commit_check_runs,
+};
 use crate::executor::automation::vcs::remote_probe::fixed_wait;
 
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
@@ -111,10 +114,112 @@ pub(in crate::executor::automation) fn pr_checks_watch<
     .max(MIN_POLL_INTERVAL_SECONDS);
     let deadline_ms = now_ms()?.saturating_add(max_wait_seconds.saturating_mul(1000).max(60_000));
     let mut saw_transient_failure = false;
+    let mut pending_check_wait: Option<(PendingCheckTarget, PullRequestStatus)> = None;
 
     loop {
         if !in_review(host, &task_id)? {
             return Ok(ended(&task_id, &pr_number, "task_left_review"));
+        }
+        if let Some((target, last_status)) = pending_check_wait.clone() {
+            match read_commit_check_runs(host, &workspace, &target.head_sha, Some(deadline_ms)) {
+                Ok(runs)
+                    if matches!(
+                        runs.assess_required(&target.required_names, &target.owed_names),
+                        PendingChecksVerdict::Pending
+                    ) =>
+                {
+                    if max_wait_seconds == 0 || now_ms()? >= deadline_ms {
+                        return finish(
+                            host,
+                            &task_id,
+                            &pr_number,
+                            &pending_observation(&last_status, &pr_number, max_wait_seconds),
+                        );
+                    }
+                    match wait_for_next_poll(
+                        host,
+                        &task_id,
+                        &pr_number,
+                        deadline_ms,
+                        poll_interval_seconds,
+                    )? {
+                        NextPoll::Continue => continue,
+                        NextPoll::TaskLeftReview(ended) => return Ok(ended),
+                        NextPoll::Expired => {
+                            return finish(
+                                host,
+                                &task_id,
+                                &pr_number,
+                                &pending_observation(&last_status, &pr_number, max_wait_seconds),
+                            );
+                        }
+                    }
+                }
+                Ok(_) => {
+                    pending_check_wait = None;
+                }
+                Err(error) if transport_failure(&error) => {
+                    saw_transient_failure = true;
+                    tracing::warn!(
+                        pr_number,
+                        "the pull request check-runs read failed transiently; the watch keeps polling"
+                    );
+                    if max_wait_seconds == 0 {
+                        if !in_review(host, &task_id)? {
+                            return Ok(ended(&task_id, &pr_number, "task_left_review"));
+                        }
+                        return finish(
+                            host,
+                            &task_id,
+                            &pr_number,
+                            &unreadable(&pr_number, TRANSIENT_OUTAGE_HOLD),
+                        );
+                    }
+                    match wait_for_next_poll(
+                        host,
+                        &task_id,
+                        &pr_number,
+                        deadline_ms,
+                        poll_interval_seconds,
+                    )? {
+                        NextPoll::Continue => continue,
+                        NextPoll::TaskLeftReview(ended) => return Ok(ended),
+                        NextPoll::Expired => {
+                            return finish(
+                                host,
+                                &task_id,
+                                &pr_number,
+                                &unreadable(&pr_number, TRANSIENT_OUTAGE_HOLD),
+                            );
+                        }
+                    }
+                }
+                Err(error) if deadline_expired(&error) => {
+                    if !in_review(host, &task_id)? {
+                        return Ok(ended(&task_id, &pr_number, "task_left_review"));
+                    }
+                    let hold_reason = if saw_transient_failure {
+                        TRANSIENT_OUTAGE_HOLD
+                    } else {
+                        DEADLINE_EXPIRED_HOLD
+                    };
+                    return finish(
+                        host,
+                        &task_id,
+                        &pr_number,
+                        &unreadable(&pr_number, hold_reason),
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        pr_number,
+                        head = %target.head_sha,
+                        %error,
+                        "pr_checks_watch: pending check-runs read fell back to full PR status"
+                    );
+                    pending_check_wait = None;
+                }
+            }
         }
         let status = match read_pr_status_before(host, &workspace, &pr_number, deadline_ms) {
             Ok(status) => status,
@@ -191,6 +296,8 @@ pub(in crate::executor::automation) fn pr_checks_watch<
                 observation(&status, &pr_number, ObservedState::Passed, None)
             }
             PrMergeState::Pending if !expired => {
+                pending_check_wait =
+                    watch_pending_target(&status).map(|target| (target, status.clone()));
                 match wait_for_next_poll(
                     host,
                     &task_id,
@@ -209,6 +316,11 @@ pub(in crate::executor::automation) fn pr_checks_watch<
                 let running = checks_running(&status);
                 let mut now_expired = expired;
                 if running && !now_expired {
+                    pending_check_wait = failed
+                        .is_empty()
+                        .then(|| watch_pending_target(&status))
+                        .flatten()
+                        .map(|target| (target, status.clone()));
                     match wait_for_next_poll(
                         host,
                         &task_id,
@@ -408,6 +520,27 @@ fn checks_running(status: &PullRequestStatus) -> bool {
         .iter()
         .flatten()
         .any(|check| check.state == Some(CheckState::Pending))
+}
+
+fn watch_pending_target(status: &PullRequestStatus) -> Option<PendingCheckTarget> {
+    let head_sha = status.head_sha.as_deref()?;
+    let checks = status.status_checks.as_deref()?;
+    if checks
+        .iter()
+        .any(|check| check.state == Some(CheckState::Failed))
+    {
+        return None;
+    }
+    let required_names: Vec<String> = checks
+        .iter()
+        .filter(|check| check.is_check_run && check.state == Some(CheckState::Pending))
+        .filter_map(|check| check.name.clone())
+        .collect();
+    (!required_names.is_empty()).then(|| PendingCheckTarget {
+        head_sha: head_sha.to_string(),
+        required_names,
+        owed_names: Vec::new(),
+    })
 }
 
 fn observation(

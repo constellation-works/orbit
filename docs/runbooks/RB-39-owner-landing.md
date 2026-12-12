@@ -54,6 +54,14 @@ From then on, each accepted handoff is authorized in the same transaction that m
 
 ## How owner landing handles retries, locks, and drafts
 
+### Pending check-run polling
+
+Once an initial poll verifies the pull request identity and finds required check runs still queued or in progress on the pinned head, `handoff_land`, `pr_complete`, and the review-left check watch re-poll with a single REST read — `GET repos/{owner}/{repo}/commits/{sha}/check-runs?filter=latest&per_page=100` (paginating only when `total_count` exceeds the returned page) — instead of repeating full pull-request status or `actions/runs` and `/jobs` listings on every interval.
+
+- Every check run in the answer must carry the exact expected `head_sha`; a stale or mismatched answer is never accepted.
+- The single read never authorizes a merge or clears a wait gate on its own. Once all required checks conclude, any required check concludes unsuccessfully, or a stale head is observed, Orbit immediately falls through to the full pull-request status, required-checks, and `actions/runs` + `/jobs` classification reads on the current GitHub-reported head SHA.
+- `BaseChecksPending` wakes in the owner waiting-gate sweep use the same single check-runs read on the exact fetched base tip while base checks are still queued or in progress, falling back to the full push-jobs read only once required base checks conclude or fail.
+
 ### Transport retries and quota holds
 
 A provider transport failure—a TLS or request timeout, a reset connection, or an HTTP 5xx—is retried by the same landing job against the same handoff. This applies only before landing records a merge intent or requests a check rerun or branch update. It makes at most three passes, 20s and then 60s apart, within its check-wait budget.
@@ -162,10 +170,19 @@ A failed required check that no failed job answers—such as a provider app's ag
 - It is **candidate** only when every annotated source file is one the candidate changed from its base.
 - Annotations on other files, or annotations that cannot be read or validated, are **inconclusive**.
 - A failed optional check that no job answers keeps its previous handling.
-- When every failed job's log is unreadable, landing retries after 5, 10 and 20 seconds while its deadline permits. If logs remain unreadable, it holds in `review` as `delivery_forge_observation_unavailable` and records a `job_logs_unavailable` waiting gate. The owner resumes classification through that gate once logs are readable, even if CI stays red; each sweep bounds reads to 60 seconds.
+- When every entry of the combined evidence is `unknown`, landing retries the unreadable logs after 5, 10 and 20 seconds while its deadline permits, then holds in `review` as `delivery_forge_observation_unavailable` with a `job_logs_unavailable` waiting gate. [Unreadable logs and provider throttling](#unreadable-logs-and-provider-throttling) defines that set, the owner's re-observation, and the other paths.
 - `delivery_check_evidence_inconclusive` applies to other unclassified evidence and to readable evidence that still cannot decide the failure. It also covers a transient set that already used its one rerun (`failed again after its one rerun`). These cases keep the candidate in `review`.
 
 After a rerun or branch update, a stale failure for a job already acted on waits while replacement jobs register. That wait does not hide a separately failed required aggregate: it is classified on the next poll, even when every workflow job now passes.
+
+### Unreadable logs and provider throttling
+
+Classification reads one combined evidence set: each failed workflow job, plus each failed required check that no job answers, classified from its own annotations. Each entry has a class, and the decision follows the most decisive one. `unknown` (a log that could not be read) ranks below every readable class, so it never decides a set that has a readable entry.
+
+- **Readable evidence decides.** An unreadable log beside any classified entry does not wait. The unreadable job is named in the evidence, and the readable entries set the class. A failed required aggregate whose annotations name only files the candidate changed is `candidate` even when the only failed workflow job has an unreadable log, so the candidate route applies. If the readable entries do not decide, the set holds on their class (for example `inconclusive`, which holds in `review` as `delivery_check_evidence_inconclusive`).
+- **All unknown waits, then holds.** The 5, 10 and 20-second retry applies only when the combined set is non-empty and every entry is `unknown`: each failed job's log is unreadable, and no aggregate, cancelled or timed-out job, or dependency-handoff job adds classified evidence. Each wait records a landing wait with `state: "job_logs_unavailable"`. If the logs are still unreadable after the third wait, or the next wait would pass the landing deadline, the landing holds in `review` as `delivery_forge_observation_unavailable` and records a `job_logs_unavailable` waiting gate. The owner sweep re-reads the failed-job logs, bounded to 60 seconds per sweep, and resumes classification once they are readable, even if CI stays red. Nothing is rerun, updated or repaired on this path.
+- **An empty set is not this path.** A failed check that no workflow job or aggregate answers depends on whether this landing has already rerun or updated the branch. Before either, the empty set holds in `review` as `delivery_check_evidence_inconclusive` without a wait. After either, the empty set waits, polling, while the replacement jobs register; the rollup can still show an already-handled job's failure meanwhile, as the paragraph above describes. That wait is bounded by the landing deadline and records no landing wait. The 5, 10 and 20-second retry applies to neither: it covers only a non-empty set where every entry is `unknown`.
+- **Provider throttling is a quota wait.** A read the provider rate-limits for the account (the head's job listing, a failed job's log, or a base comparison) is neither an unreadable log nor a class. Whatever the other entries are, the landing waits until the provider's not-before time (or a backoff when the provider names no reset), records a `read_deferred` landing wait, and reads again, at most three waits per landing pass. It does not use the 5, 10 and 20-second retry and does not record `job_logs_unavailable`. A not-before at or past the landing deadline, or a read still throttled after those waits, holds the landing as `delivery_forge_observation_unavailable` with the reset in the reason. Nothing is rerun, updated or repaired either way.
 
 ## How automatic repair and candidate requeue work
 
@@ -279,7 +296,7 @@ An ambiguous provider reply is observed against the remote head and exact clean 
 
 ### Automatic waiting-gate retries
 
-The owner clock sweep resumes stopped waiting gates without an operator once a fresh observation shows the base checks green or the PR's required checks passed and mergeability ready.
+The owner clock sweep resumes stopped waiting gates without an operator once a fresh observation shows the base checks green or the PR's required checks passed and mergeability ready. While base checks on the exact base tip are still pending, a `BaseChecksPending` wake uses the single [pending check-run read](#pending-check-run-polling) and falls back to the full exact-tip push-jobs verification once every required check concludes or fails.
 
 The stop's typed `waiting_gate` field distinguishes these from candidate failures, conflicts, and review refusals; opaque diagnostic text does not authorize retries. The sweep uses the same guarded retry reservation as **Retry landing**, preserves the accepted handoff, and records each retry in `landing_retry_reserved` history.
 

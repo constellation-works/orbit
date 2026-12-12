@@ -739,6 +739,15 @@ elif a[:2] == ['run','view']:
     # The failing job's log. The candidate and the red base fail the same way.
     sys.stdout.write('Test\tRun tests\t2026-11-08T00:00:00.0000000Z error: shutdown test timed out\n')
     sys.exit(0)
+elif any('/check-runs' in x for x in a):
+    if any(f'/commits/{head}/check-runs' in x for x in a):
+        st = check['status'].lower()
+        conc = check['conclusion'].lower() if st == 'completed' else None
+        out = {'total_count':1,'check_runs':[{'id':100,'name':'Test','head_sha':head,'status':st,'conclusion':conc}]}
+    else:
+        red = p == 'base_pending'
+        green = p in ['base_green', 'candidate_failed']
+        out = {'total_count':1,'check_runs':[{'id':2,'name':'Test','head_sha':base,'status':'completed' if green or red else 'in_progress','conclusion':'success' if green else ('failure' if red else None)}]}
 elif any('/actions/runs/10/jobs' in x for x in a):
     out = {'total_count':1,'jobs':[{'id':100,'name':'Test','status':'completed','conclusion':'failure','steps':[{'name':'Run tests','number':1,'status':'completed','conclusion':'failure'}]}]}
 elif any('/actions/runs/1/jobs' in x for x in a):

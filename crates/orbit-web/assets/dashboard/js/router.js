@@ -47,7 +47,7 @@ function markWorkspaceSelectorScope(fleetWide) {
 
 // Retired Drain and auto-drain links are
 // normalized in place so Back never gets trapped on a redirect.
-const TABS = ["tasks", "jobs", "leases", "fleet", "diagnostics", "analytics", "operations", "knowledge", "plugins", "config", "run-detail"];
+const TABS = ["tasks", "attention", "jobs", "leases", "fleet", "diagnostics", "analytics", "operations", "knowledge", "plugins", "config", "run-detail"];
 const DIAG_SUBTABS = ["incidents", "doctor"];
 // Health › Incidents views: `#diagnostics/incidents[/events|/errors]`.
 const INCIDENTS_VIEWS = ["incidents", "events", "errors"];
@@ -80,6 +80,7 @@ const RUN_DETAIL_SUBTABS = ["steps", "events"];
 // underneath keep older names (`diagnostics` is Health).
 const RAIL_LABELS = {
   tasks: "Tasks",
+  attention: "Attention",
   jobs: "Jobs",
   leases: "Leases",
   fleet: "Fleet",
@@ -912,6 +913,9 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     // `#fleet/<tab>` names Fleet's tab; a bare `#fleet` keeps the current one.
     const sub = ctx.setFleetTab ? ctx.setFleetTab(segments[1]) : null;
     hash = sub ? `#fleet/${sub}` : "#fleet";
+  } else if (top === "attention") {
+    ctx.openAttention?.();
+    hash = "#attention";
   } else {
     hash = `#${top}`;
   }

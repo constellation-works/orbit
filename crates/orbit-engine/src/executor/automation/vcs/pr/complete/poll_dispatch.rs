@@ -29,7 +29,7 @@ use crate::executor::automation::vcs::pr::auto_fix::{
 };
 use crate::executor::automation::vcs::pr::merge::PermittedMerge;
 use crate::executor::automation::vcs::pr_answers::answers::{
-    PullRequestStatus, ReviewedMergeOutcome, read_pr_status_before,
+    PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final_before,
 };
 use crate::executor::automation::vcs::pr_answers::merge_state::PrMergeBlock;
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
@@ -573,7 +573,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                  run; the task stays in review"
             ))
         };
-        let fresh = read_pr_status_before(
+        let fresh = read_pr_status_final_before(
             self.scope.host,
             self.scope.workspace(),
             pr_number,

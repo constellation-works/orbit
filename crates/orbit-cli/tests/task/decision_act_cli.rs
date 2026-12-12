@@ -129,6 +129,7 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
         format!("{target} (backlog): Design part one"),
         format!("preview: Rejects {target}"),
         "dry run: would be admitted".to_string(),
+        "approval: operator — ".to_string(),
         "The raiser's words (raised by codex). Orbit did not write or check these:".to_string(),
         format!("label: {LABEL}"),
         "consequence: Nothing is lost.".to_string(),

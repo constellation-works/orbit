@@ -52,13 +52,18 @@ rather than silently dispatching to the wrong model.
 `enabled = false` keeps a crew defined and listed (`orbit config show` has an
 `ENABLED` column; `orbit.workspace.list` with `include: ["crews"]` returns
 `enabled` per crew) but out of execution. Omitted `enabled` means enabled. A
-disabled crew is never drawn from a complexity pool; a pool whose members are
-all disabled routes to `default_crew`, like an empty pool.
+disabled crew is never drawn from a complexity or purpose pool; a pool whose
+members are all disabled routes to `default_crew`, like an empty pool.
 
-A task `crew`, explicit crew or `default_crew` landing on a disabled crew
-refuses dispatch with an error naming the crew, with no substitution. Config
-still loads; `orbit doctor` warns when a lane key names a disabled crew. Enable
-one with:
+A task whose stored crew was assigned from one of those pools, including a
+pool member later recorded as the task's `crew`, is drawn again from the
+pool's remaining enabled members.
+
+An explicit crew outside those pools, an explicit run or activity crew, or
+`default_crew` landing on a disabled crew refuses dispatch with an error
+naming the crew, with no substitution. A drain skips only that task, names
+the crew, and continues. Config still loads; `orbit doctor` warns when a
+lane key names a disabled crew. Enable one with:
 
 ```bash
 orbit config set crews.argon.enabled true

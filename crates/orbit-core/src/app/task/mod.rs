@@ -14,7 +14,8 @@
 //!   same arm.
 //! - A task command that has no registry verb and stays hand-written on the
 //!   command line: archive, locks contention, recheck-blocked,
-//!   settle-merged, export, import, reindex and publication.
+//!   settle-merged, export, import, reindex and publication; and
+//!   `orbit act check`, which reads the host's pre-approved act lines.
 //! - A read model or a record the dashboard takes: [`Command::Read`] and
 //!   [`Command::Record`].
 //!
@@ -860,6 +861,14 @@ pub enum Command<'a> {
     Record(Box<DashboardWrite>),
     /// A read model the dashboard takes.
     Read(Read),
+    /// The host's `[[acts.allow]]` entry a command line would match in a
+    /// directory: `orbit act check`. It changes nothing.
+    ActCheck {
+        /// The command line, as a `free_form` act would carry it.
+        line: String,
+        /// The absolute directory it would run in.
+        cwd: PathBuf,
+    },
 }
 
 impl Command<'static> {
@@ -1307,6 +1316,8 @@ pub enum Outcome {
     ApplyTool(Box<DecisionApplyTool>),
     /// This host's allowed decision apply tools.
     ApplyTools(Vec<DecisionApplyTool>),
+    /// The `[[acts.allow]]` entry a line would match, or why it matches none.
+    ActCheck(Box<orbit_config::ActAllowCheck>),
     /// A dashboard write that answers the task.
     Screened(Box<ScreenedWrite>),
     /// A task after a record was written on it.
@@ -1460,6 +1471,8 @@ outcome_accessors! {
     into_apply_tool => ApplyTool(Box<DecisionApplyTool>),
     /// The decision apply tools.
     into_apply_tools => ApplyTools(Vec<DecisionApplyTool>),
+    /// The pre-approved line check.
+    into_act_check => ActCheck(Box<orbit_config::ActAllowCheck>),
     /// The dashboard write and its record.
     into_screened => Screened(Box<ScreenedWrite>),
     /// The task.
@@ -1553,6 +1566,10 @@ impl<'a> App for TaskApp<'a> {
                 web::write(runtime, *write, core.caller().is_dashboard_operator())
             }
             Command::Read(read) => web::read(runtime, read),
+            Command::ActCheck { line, cwd } => {
+                decision::check_allowed_line(runtime.base(), &line, &cwd)
+                    .map(|check| Outcome::ActCheck(Box::new(check)))
+            }
         }
     }
 

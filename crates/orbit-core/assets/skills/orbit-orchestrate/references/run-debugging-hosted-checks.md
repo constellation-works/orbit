@@ -52,6 +52,7 @@ recovery. A red rollup alone proves neither a code defect nor an abandoned run.
      - A no-edit rerun's refresh uses `evidence.cause: "base_inherited_refresh"`
        with `trigger: "no_edit_rerun_failed"`, `rerun_failure`, `fork_point`,
        `landed_base` and `checks` ([no-edit refresh](run-debugging-no-edit-rerun.md#a-failed-no-edit-rerun-refresh-before-hold)).
+   - A landing wait whose note has `state: "read_deferred"` (provider throttling) or `state: "job_logs_unavailable"` (all-unknown logs): a bounded read wait, not a cue to restart it. See the last section below.
    - `landing_stopped`: stop reason with classification, diagnostic
      signature/log excerpt or the unreadable evidence; the owner claim's
      stopped landing attempt keeps it all. Structured PR refusals have
@@ -91,7 +92,7 @@ recovery. A red rollup alone proves neither a code defect nor an abandoned run.
 | **Base-suspect** | The log cites only files the candidate did not change and the base does not show the same failure. Wait for a successful same-check push run on the accepted base ancestry; even a pass predating the PR failure permits only one unchanged-head PR rerun. A passing rerun clears it; candidate attribution needs the same signature repeated on it. A matching base failure stays inherited. Exhaustion of `max_base_ci_cycles` follows the bounded wait below. |
 | **Candidate** | A real diagnostic and readable base evidence do not explain the failure, or the unchanged-head rerun repeats the base-suspect signature after a same-check base pass. A set with no cause evidence (no aggregate, no changed-file citation, no transient, inherited, unknown or inconclusive job) on a head with no prior rerun first gets one unchanged-head classification rerun, spending the shared once-per-head reservation before sending; a repeat failure requeues. Other candidate failures requeue at once (see the bounded wait below). |
 | **Workflow failed before jobs** | A pinned-head workflow run completed non-success with an empty complete job listing, and a required context from it is absent. Completion stops waiting on that poll. If the candidate diff changes the workflow file, `--auto-fix` admits ordinary candidate repair directly (workflow path, run, attempt, readable provider diagnosis), no classification rerun first; without `--auto-fix`, completion stops in review with that evidence. Otherwise completion uses the PR's single cumulative infrastructure rerun and holds if it fails again, no agent repair. A queued or running workflow with no jobs stays pending. An absent context never passes or authorizes a merge. Final recovery gets the candidate-owned classification, excluding `rerun_ci`; repair or requeue through the candidate's admitted lane. |
-| **Unknown** | One failed job's log was unreadable, including a truncated log without a selected diagnostic. It is named in the evidence and does not void the class readable jobs decide. If none decides, landing stays unclassified and stops in review without spending recovery. A cancelled or timed-out job is transient from its conclusion, log or not. |
+| **Unknown** | One failed job's log was unreadable, including a truncated log without a selected diagnostic. It is named in the evidence and does not void the class readable jobs decide. Only when every entry is unknown (no failed required aggregate or other classified job beside the unreadable logs) does landing wait 5, 10 and 20 seconds within its deadline, then hold in review as `delivery_forge_observation_unavailable` with a `job_logs_unavailable` waiting gate. The owner sweep re-reads those logs (bounded to 60 seconds per sweep) and resumes classification once they are readable, even while CI stays red. Nothing is rerun, updated or repaired on that path. A cancelled or timed-out job is transient from its conclusion, log or not. |
 | **Inconclusive** | A read log has no diagnostic, so its signature is just the step name, or a classification rests on fails, such as the base jobs or a base log. Stop in review; do not rerun, update or repair. |
 
 An unchanged-head rerun must be a verified `pull_request` execution for the same
@@ -155,3 +156,19 @@ operator.
 Unresolved base waits and undecided classification keep the candidate in review
 without ending the claim. Confirm the actual task and latest landing attempt
 state before recommending any action.
+
+Two read waits sit outside the base wait. Neither is a classification, and
+neither reruns, updates or repairs anything:
+
+- **Provider throttling** (`read_deferred`): a rate-limited read of the head's
+  jobs, a failed job's log or a base comparison waits for the provider's
+  not-before time, at most three waits per landing pass. A not-before at or past
+  the landing deadline, or a read still throttled after those waits, holds the
+  landing as `delivery_forge_observation_unavailable` with the reset in its
+  reason. `orbit job resume` continues it once the forge answers.
+- **All-unknown logs** (`job_logs_unavailable`): landing waits 5, 10 and 20
+  seconds only when every entry is unknown, as in the Unknown row above. Each
+  wait leaves a landing wait with that state. After the last one, or when the
+  next wait would pass the deadline, the landing holds with a
+  `job_logs_unavailable` waiting gate. The owner sweep resumes it once the
+  failed-job logs are readable, even while CI stays red.

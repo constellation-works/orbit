@@ -23,7 +23,7 @@ impl DecidedRefusal {
     /// The typed throttle for `request`, counting the refusal first when
     /// `counted`.
     fn deliver(self, request: &ExecRequest) -> OrbitError {
-        let delivery_exhausted = self.refusal.caller == GithubCaller::Delivery
+        let delivery_exhausted = self.refusal.caller.is_delivery()
             && self.refusal.reason == QuotaRefusalReason::Exhausted;
         let merge_unsent = delivery_exhausted && is_merge_request(request);
         let local_core_hold = (delivery_exhausted
@@ -333,12 +333,17 @@ fn refusal_error(
         ),
         QuotaRefusalReason::Reserve => format!(
             "GitHub's `{}` API quota for this host's account is down to {} of {} calls, \
-             within the {} reserve of {} calls kept for delivery",
+             within the {} reserve of {} calls kept for {}",
             refusal.resource,
             refusal.remaining.unwrap_or_default(),
             refusal.limit.unwrap_or_default(),
             refusal.caller.as_str(),
-            refusal.reserve
+            refusal.reserve,
+            if refusal.caller.is_delivery() {
+                "delivery merges"
+            } else {
+                "delivery"
+            }
         ),
     };
     let operation = request
@@ -359,7 +364,7 @@ fn refusal_error(
         operation,
         class: if merge_unsent {
             PrivateVcsFailureClass::LocalMergeQuotaRefused
-        } else if refusal.caller == GithubCaller::Delivery
+        } else if refusal.caller.is_delivery()
             && refusal.reason == QuotaRefusalReason::Exhausted
             && refusal.resource == RESOURCE_GRAPHQL
             && request.args.first().is_some_and(|arg| arg == "pr")

@@ -338,6 +338,12 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 - Page with `--limit` (1 to 200) and `--offset`. With `--json`, the response
   reports `total` and `truncated`.
 
+### Pre-approved act lines
+
+| Command | Purpose |
+|---|---|
+| `orbit act check '<line>' --cwd <dir>` | Print the `[[acts.allow]]` entry a command line would match in a directory and the words it would run, or why it matches none. Reads the global config and changes nothing. |
+
 ### Experiments
 
 | Command | Purpose |

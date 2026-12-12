@@ -139,7 +139,7 @@ pub fn pull_request_blockers(number: u64) -> ExecRequest {
 /// resolves from its working directory.
 pub fn review_delivery(number: u64, owner: &str, name: &str) -> ExecRequest {
     let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
-        pullRequest(number:$pr){state headRefOid headRefName headRepository{nameWithOwner} mergeable \
+        nameWithOwner pullRequest(number:$pr){state headRefOid headRefName headRepository{nameWithOwner} mergeable \
         baseRef{branchProtectionRule{requiredStatusChecks{context}} target{... on Commit{\
         statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename \
         ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$pr)} \

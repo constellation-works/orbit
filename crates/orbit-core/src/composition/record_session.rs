@@ -4,7 +4,6 @@ use orbit_common::Env;
 use orbit_common::security::redaction::redact_all;
 use orbit_types::identity::provider_for_agent_family;
 use orbit_types::tool::{AgentSessionMetadata, ToolSessionContext, record_session_field};
-use std::path::{Path, PathBuf};
 
 /// Attach native agent attribution before accepting MCP stdio calls or
 /// forwarding calls to an owner that cannot inspect the caller's host.
@@ -23,7 +22,7 @@ pub(super) fn native_record_session(env: &Env) -> Option<(String, AgentSessionMe
     ]
     .into_iter()
     .find_map(|(family, value)| Some((family, metadata(value?.to_str()?)?)))?;
-    let mut session = AgentSessionMetadata {
+    let session = AgentSessionMetadata {
         provider: provider_for_agent_family(family).map(ToOwned::to_owned),
         model: env
             .orbit_agent_model()
@@ -31,20 +30,7 @@ pub(super) fn native_record_session(env: &Env) -> Option<(String, AgentSessionMe
             .and_then(metadata),
         ..AgentSessionMetadata::default()
     };
-    if let Some((room, seat)) = formation_seat(env, &id) {
-        session.formation_room = metadata(&room);
-        session.seat = Some(seat);
-    }
     Some((id, session))
-}
-
-fn formation_seat(env: &Env, id: &str) -> Option<(String, String)> {
-    let home = env
-        .formation_home()
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| env.home().map(|home| Path::new(home).join(".formation")))?;
-    orbit_store::formation_session_seat(&home, id)
 }
 
 fn metadata(value: &str) -> Option<String> {

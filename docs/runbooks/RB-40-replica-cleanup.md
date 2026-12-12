@@ -77,7 +77,7 @@ orbit clock status
 
 ### How worktree GC routes tasks
 
-An owner checkout reads task state from its local store. On a replica, GC reads this machine's prefix from the local store. It looks up the owner's prefix through the run's claim route or this replica's registered workspace on the owner. A different prefix registered to another host is looked up there by global task ID; it does not go through the owner's workspace route. A prefix no registered host claims cannot be routed, so GC makes no remote call for it. Existing claim admissions identify the owner even when task mirrors contain other foreign prefixes; without an admission, a single foreign prefix can identify the owner, while multiple foreign prefixes are ambiguous.
+An owner checkout reads task state from its local store. On a replica, GC reads this machine's prefix from the local store. Every other prefix is resolved through the host registry's task-prefix table, which names the prefix's holder: GC never infers the holder from mirrored task prefixes, and no pull is needed first to identify a host. A prefix the registry maps to the owner is asked through the owner's workspace route — the run's claim admission destination first, else this replica's registered workspace on the owner — so the claim admission only chooses the workspace selector after the registry already identified the holder as the owner. A different prefix registered to another host is looked up there by global task ID; it does not go through the owner's workspace route. A prefix no registered host claims cannot be routed, so GC makes no remote call for it, even when a stored mirror carries that prefix.
 
 | Result | Meaning |
 |---|---|

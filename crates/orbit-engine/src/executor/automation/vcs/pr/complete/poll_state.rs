@@ -23,7 +23,7 @@ use crate::executor::automation::vcs::pr::delivery::UnreportedChecks;
 use crate::executor::automation::vcs::pr::head_lag::HeadLag;
 use crate::executor::automation::vcs::pr::merge::PermittedMerge;
 use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
-use crate::executor::automation::vcs::pr_answers::{DeliveryPin, PrMergeState};
+use crate::executor::automation::vcs::pr_answers::{DeliveryPin, PendingCheckTarget, PrMergeState};
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
@@ -166,6 +166,7 @@ pub(super) struct CheckRecovery {
     pub(super) unreported: UnreportedChecks,
     pub(super) ci_rerun_hold: CiRerunHold,
     pub(super) absent_check_runs: AbsentCheckRuns,
+    pub(super) pending_check_wait: Option<PendingCheckTarget>,
 }
 
 impl CheckRecovery {
@@ -176,6 +177,7 @@ impl CheckRecovery {
             unreported: UnreportedChecks::new(),
             ci_rerun_hold: CiRerunHold::default(),
             absent_check_runs: AbsentCheckRuns::default(),
+            pending_check_wait: None,
         }
     }
 }

@@ -192,7 +192,7 @@ For example, a task tagged `os:macos` that requires `xcode` runs only on a macOS
 
 **Known serving hosts.** The write-time check names the missing labels and every known label set. Known hosts are this host plus every executor whose census row in this workspace was declared within the last seven days. A pull-drain follower becomes known only after it pulls from this workspace.
 
-**Named wait example.** While no live host (this host or a follower with a live census row) carries `gpu`, Orbit reports ``waits for a host labelled `gpu` (requires_labels): no registered serving host carries them``.
+**Named wait example.** When no registered serving host carries `gpu` together with the task's `os:` tags, Orbit reports ``waits for a host labelled `gpu` (requires_labels): no registered serving host carries them``. When a registered serving host carries them but none is pulling now, it reports ``waits for a host labelled `gpu` (requires_labels): no host carrying them is pulling now (<host> last pulled 12 min ago)`` instead.
 
 **Grants pin ownership.** Any non-empty `granted_tools` pins execution to the task's owner host, even for tools outside coordination. Pull admission withholds the task from every follower and names the granted tools.
 
@@ -447,6 +447,7 @@ Every `gh` call Orbit makes on a host spends the same GitHub account quota: REST
 [machine.github_quota]
 agent_reserve_percent = 20
 background_reserve_percent = 10
+delivery_reserve_percent = 2
 refresh_interval_seconds = 60
 ```
 
@@ -454,6 +455,7 @@ refresh_interval_seconds = 60
 |---|---|---|---|---|
 | `machine.github_quota.agent_reserve_percent` | `20` | `0..=100` | Standard | Reserve share agent `github.*` reads may not spend (`0` disables refusal) |
 | `machine.github_quota.background_reserve_percent` | `10` | `0..=100` | Standard | Reserve share background reads may not spend (`0` disables refusal) |
+| `machine.github_quota.delivery_reserve_percent` | `2` | `0..=100` | Standard | Reserve share only delivery mutations may spend (`2` is 100 of 5,000 calls; `0` keeps none) |
 | `machine.github_quota.refresh_interval_seconds` | `60` | `10..=3600` | Advanced | Shortest interval between unclipped host rate-limit probes (endpoint costs no quota) |
 
 ### Caller classes and local refusals
@@ -462,13 +464,14 @@ A *sweep* is a scheduled repository-wide check, such as for CI failures or secur
 
 | Class | Callers | Reserve |
 |---|---|---|
-| Delivery | Private VCS calls for PR open, completion, landing, merge and task PR forge | None; may spend down to `0` |
-| Background | CI and security-alert sweeps, auto-task sources and deterministic job-step `github.*` calls | `background_reserve_percent` |
-| Agent | Agent `github.*` tool calls and any other `github.*` call, including attention's CI read | `agent_reserve_percent` |
+| Delivery mutation | Merge and auto-merge requests, the PR view, required-checks and merge-capability reads completion makes for its final pass, and CI rerun requests with the workflow listing that selects the run to rerun | None; the only class that may spend the delivery reserve, down to `0` |
+| Delivery | Every other private VCS call for PR open, completion polling, landing and task PR forge | `delivery_reserve_percent` |
+| Background | CI and security-alert sweeps, auto-task sources and deterministic job-step `github.*` calls | `background_reserve_percent` (at least `delivery_reserve_percent`) |
+| Agent | Agent `github.*` tool calls and any other `github.*` call, including attention's CI read | `agent_reserve_percent` (at least `delivery_reserve_percent`) |
 
-A read is refused locally, without calling GitHub, once the resource's remaining count is at or below its class's reserve. It stays refused until GitHub's reset.
+A read is refused locally, without calling GitHub, once the resource's remaining count is at or below its class's reserve. It stays refused until GitHub's reset. Delivery's own polling reads therefore cannot spend the calls its merge needs. A class whose own reserve is `0` has its refusal disabled, the delivery reserve included.
 
-- **Hold after exhaustion.** After GitHub's authenticated primary rate-limit answer for a resource, or a rate-limit read showing `0` remaining, every read of that resource on the host (delivery included) is refused locally until reset (`Retry-After` if no reset is known, else one refresh interval). The other resource is unaffected.
+- **Hold after exhaustion.** After GitHub's authenticated primary rate-limit answer for a resource, or a rate-limit read showing `0` remaining, every read of that resource on the host (delivery mutations included) is refused locally until reset (`Retry-After` if no reset is known, else one refresh interval). The other resource is unaffected.
 - **Typed refusal.** A local refusal returns the same typed throttle as GitHub's answer, naming the resource and resume time and telling agents not to retry early. Completion and landing wait under their deferral policy, and sweeps defer as usual.
 - **Log fallback refusals.** `github.run.logs` returns the refusal as an error even when refusing the job-log fallback after an empty, not-yet-ready or invalid-zip run log read (scoped or unscoped), never as empty success or a missing-selection error.
 - **Unknown state.** An unreadable or unauthenticated rate-limit answer leaves reads allowed and reports `unknown`, never `0` remaining. Failure to read or write the record never refuses a read, and a read-only process still enforces refusals.

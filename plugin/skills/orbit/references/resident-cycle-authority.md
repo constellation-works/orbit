@@ -254,9 +254,9 @@ workspace when it differs from your own.
   - `old_value` is a binding: read the key first. A call whose key changed is
     refused as `consensus_lapsed`, and a held approval lapses the same way.
   - The write goes to the covered workspace's own `config.toml`.
-  - A resident never sets keys under `consensus`, `resident.seats`,
-    `resident.default_rights`, `resident.keeper` or credentials. They are
-    refused as `resident_config_floor`.
+  - A resident is refused any key under `consensus`, `acts`,
+    `resident.seats`, `resident.default_rights`, `resident.keeper` or
+    credentials as `resident_config_floor`.
 
 For a held call, provide `consensus.reason`, `consensus.evidence` and
 `consensus.undo` so the broker can open the request. Record its ID and wait for

@@ -8,6 +8,9 @@
 // Integration fixtures unwrap setup invariants.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+// The entry's directory is a Unix absolute path.
+#[cfg(unix)]
+mod act_check_cli;
 mod agents_cli;
 #[path = "../support/agents_fixture.rs"]
 mod agents_fixture;

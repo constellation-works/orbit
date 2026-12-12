@@ -146,6 +146,7 @@ fn an_acts_table_in_a_workspace_file_fails_the_load() {
         "[acts]\nmachine_approval = \"off\"\n",
         "[acts]\ncouncil = [\"sol\"]\n",
         "[acts.council_ceiling]\nnetwork = \"any\"\n",
+        "[[acts.allow]]\nline = \"make install\"\ncwd = \"/srv/checkouts/orbit\"\n",
     ] {
         fs::write(workspace_file, section).expect("write workspace config");
         let error = ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
