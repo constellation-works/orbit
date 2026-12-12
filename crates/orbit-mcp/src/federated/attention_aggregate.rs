@@ -25,7 +25,7 @@ use orbit_common::governance::attention::page::{
 use orbit_common::governance::attention::{
     ATTENTION_AGGREGATOR_CLIENT, attention_candidate_read_refusal, attention_wait_grant_refusal,
 };
-use orbit_registry::hosts::load_host_registry;
+use orbit_registry::hosts::{HostRegistry, load_host_registry};
 use orbit_types::identity::AcknowledgedHost;
 use orbit_types::tool::{
     AttentionDegraded, AttentionEnvelope, AttentionHost, AttentionHostStatus, AttentionItem,
@@ -33,7 +33,7 @@ use orbit_types::tool::{
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -64,6 +64,39 @@ pub struct AttentionFanout {
 }
 
 impl AttentionFanout {
+    /// Build fan-out settings from an already-loaded host registry at
+    /// `global_root`, retaining `global_root` to reread active offline
+    /// acknowledgements on each attention call.
+    pub fn from_host_registry(global_root: &Path, registry: &HostRegistry) -> Self {
+        let mut host_names: BTreeMap<String, String> = registry
+            .hosts()
+            .entries()
+            .iter()
+            .map(|host| (host.machine_id.clone(), host.name.clone()))
+            .collect();
+        if let Some(local) = registry.local() {
+            host_names.insert(local.id.clone(), local.name.clone());
+        }
+        Self {
+            host_names,
+            host_registry_root: Some(global_root.to_path_buf()),
+            ..Default::default()
+        }
+    }
+
+    /// Build fan-out settings for `global_root`, loading registered host names
+    /// from the host registry when readable and retaining `global_root` to
+    /// reread active offline acknowledgements on each attention call.
+    pub fn from_global_root(global_root: &Path) -> Self {
+        match load_host_registry(global_root) {
+            Ok(registry) => Self::from_host_registry(global_root, &registry),
+            Err(_) => Self {
+                host_registry_root: Some(global_root.to_path_buf()),
+                ..Default::default()
+            },
+        }
+    }
+
     fn acknowledged_hosts(
         &self,
         now: DateTime<Utc>,

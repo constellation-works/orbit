@@ -201,6 +201,16 @@ fn attention_lists_write_items_shows_card_and_runs_once_as_operator() {
                 409,
                 "attention_next_refused",
             );
+            // An unresolved workspace selector reports that resolve failure.
+            let missing = operator.get("/api/attention?workspace=ws_missing_candidate");
+            assert_eq!(missing.status().as_u16(), 400);
+            let missing_body: Value = missing.json().unwrap();
+            assert!(
+                missing_body["error"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("ws_missing_candidate")),
+                "expected resolve failure naming stale selector, got: {missing_body}"
+            );
         },
     );
 }

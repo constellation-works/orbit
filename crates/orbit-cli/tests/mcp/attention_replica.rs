@@ -644,6 +644,17 @@ fn federated_attention_preserves_healthy_sibling_when_first_checkout_has_pending
             args: &[&str],
             workspace: Option<&str>,
         ) -> Self {
+            Self::spawn_with_client(cwd, home, bin_dir, args, workspace, "attention-rebind-test")
+        }
+
+        fn spawn_with_client(
+            cwd: &Path,
+            home: &Path,
+            bin_dir: &Path,
+            args: &[&str],
+            workspace: Option<&str>,
+            client_name: &str,
+        ) -> Self {
             let mut cmd = orbit_cmd(cwd, home, bin_dir);
             cmd.args(args)
                 .stdin(Stdio::piped())
@@ -661,7 +672,7 @@ fn federated_attention_preserves_healthy_sibling_when_first_checkout_has_pending
             let mut params = json!({
                 "protocolVersion": "2025-06-18",
                 "capabilities": {},
-                "clientInfo": { "name": "attention-rebind-test", "version": "1.0.0" }
+                "clientInfo": { "name": client_name, "version": "1.0.0" }
             });
             if let Some(workspace) = workspace {
                 params["_meta"] = json!({ "orbit": { "workspace": workspace } });
@@ -1050,6 +1061,30 @@ fn federated_attention_preserves_healthy_sibling_when_first_checkout_has_pending
         "{public_stale_err}"
     );
     drop(public_unbound);
+
+    // An aggregator candidate_read whose only selector no longer resolves and
+    // has no active local fallback reports that selector resolve failure.
+    let empty_home = root.path().join("empty-home");
+    std::fs::create_dir_all(empty_home.join(".orbit")).unwrap();
+    let mut candidate_empty = StdioMcp::spawn_with_client(
+        &empty_home,
+        &empty_home,
+        &bin_dir,
+        &["mcp", "serve"],
+        None,
+        "orbit-federated-mux",
+    );
+    let candidate_err = candidate_empty.call_err(
+        "orbit_attention",
+        json!({"workspace": ["ws_missing_candidate"], "candidate_read": true}),
+    );
+    assert_eq!(candidate_err["code"], "invalid_input", "{candidate_err}");
+    let candidate_message = candidate_err["message"].as_str().unwrap_or("");
+    assert!(
+        candidate_message.contains("ws_missing_candidate"),
+        "expected resolve failure naming stale selector, got: {candidate_err}"
+    );
+    drop(candidate_empty);
 
     // 3. Recovery restores normal attention reading on both checkouts.
     std::fs::remove_file(&history_blocker).unwrap();

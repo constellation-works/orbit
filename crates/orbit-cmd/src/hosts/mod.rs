@@ -20,7 +20,7 @@ use std::path::Path;
 
 use crate::registry_runtime::RegisteredRuntimeFactory;
 
-pub use attention::attention_read;
+pub use attention::{LocalAttentionHost, LocalAttentionRead, attention_read, read_local_attention};
 pub use probe::local_host_facts;
 pub use route::{
     HostWorkspaceRoute, TaskIdRoute, checkout_owned_by_local_host, host_ssh_target,
