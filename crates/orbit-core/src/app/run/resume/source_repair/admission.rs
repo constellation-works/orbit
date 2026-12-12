@@ -42,6 +42,9 @@ use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
+/// Longest `unmet_acceptance` evidence a submit accepts, in bytes.
+const MAX_UNMET_ACCEPTANCE_BYTES: usize = 32768;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -654,10 +657,7 @@ pub(crate) fn submit_delivery_recovery(
                                 // and foreign runs above.
                                 let rework = if source.state == JobRunState::Success {
                                     (
-                                        Some(format!(
-                                            "The operator chose to repair the published \
-                                             candidate: {diagnosis}"
-                                        )),
+                                        Some(operator_rework_evidence(diagnosis)),
                                         Some(source_rework_policy(rt, actor, provenance)?),
                                     )
                                 } else {
@@ -704,6 +704,25 @@ pub(crate) fn submit_delivery_recovery(
         return Err(refused.name_requeue_route(refusal));
     }
     response.ok_or_else(|| refuse("admission lock did not execute"))
+}
+
+/// The rework evidence an operator's call on a successful publication carries:
+/// the consent statement followed by their diagnosis, cut at a character
+/// boundary when the pair would pass the evidence limit. The full diagnosis
+/// still travels in the request's own `diagnosis` field, so the limit a caller
+/// can meet stays the diagnosis one.
+fn operator_rework_evidence(diagnosis: &str) -> String {
+    const LEAD: &str = "The operator chose to repair the published candidate: ";
+    const CUT: &str = " [cut; the full diagnosis is recorded with the repair]";
+    let room = MAX_UNMET_ACCEPTANCE_BYTES - LEAD.len();
+    if diagnosis.len() <= room {
+        return format!("{LEAD}{diagnosis}");
+    }
+    let mut end = room - CUT.len();
+    while !diagnosis.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{LEAD}{}{CUT}", &diagnosis[..end])
 }
 
 /// How explicit source repair can resolve a conflicting pipeline
@@ -1095,7 +1114,7 @@ fn validate_submit_request<'a>(
     if request
         .unmet_acceptance
         .as_deref()
-        .is_some_and(|text| text.trim().is_empty() || text.len() > 32768)
+        .is_some_and(|text| text.trim().is_empty() || text.len() > MAX_UNMET_ACCEPTANCE_BYTES)
     {
         return Err(refuse(
             "unmet_acceptance must identify unmet criteria and evidence on this published candidate (1-32768 bytes)",
