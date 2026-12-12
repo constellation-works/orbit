@@ -68,9 +68,11 @@ pub struct GithubQuotaPolicy {
     pub agent_reserve_percent: u8,
     /// Share of the limit background reads may not spend; 0 disables their refusal.
     pub background_reserve_percent: u8,
-    /// Share of the core limit only delivery mutations may spend; every other
-    /// caller, delivery polling included, is refused at or below it. The
-    /// GraphQL bucket keeps no such reserve. 0 keeps no reserve.
+    /// Share of the core limit reserved for delivery mutations; every other
+    /// caller, delivery polling included, is refused at or below it unless an
+    /// agent or background caller's own class reserve is 0. The GraphQL
+    /// bucket keeps no such reserve. 0 keeps no reserve; the exhaustion hold
+    /// still refuses every caller, delivery mutations included.
     pub delivery_reserve_percent: u8,
     /// Shortest interval between two rate-limit endpoint reads on the host.
     pub refresh_interval: Duration,
