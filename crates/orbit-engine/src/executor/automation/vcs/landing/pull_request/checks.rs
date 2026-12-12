@@ -298,7 +298,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         if self.max_wait_seconds == 0 {
             return Err(self.timeout(&self.context.owed_hosted_checks)?);
         }
-        self.wait_one_poll();
+        self.wait_one_poll()?;
         Ok(Step::Continue)
     }
 }

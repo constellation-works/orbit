@@ -447,7 +447,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             )?);
         }
         // Wait one normal poll, then re-read before asking again.
-        self.wait_one_poll();
+        self.wait_one_poll()?;
         Ok(Step::Continue)
     }
 
@@ -481,7 +481,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
                 return self.stop_in_progress_at_deadline();
             }
             if reads < attempts {
-                self.wait_one_poll();
+                self.wait_one_poll()?;
                 if self.in_progress_budget_spent()? {
                     return self.stop_in_progress_at_deadline();
                 }

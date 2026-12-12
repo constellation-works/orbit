@@ -675,7 +675,7 @@ fn unsuccessful_required_check_during_pending_wait_falls_back_to_jobs() {
                     error.to_string().contains("classified `candidate`"),
                     "existing jobs read and candidate classification must run unchanged: {error}"
                 );
-                assert_eq!(waits, [30, 30]);
+                assert_eq!(waits, [30, 60]);
                 let poll2 = calls_for_poll(&all, 2);
                 assert_eq!(
                     poll2.len(),
@@ -833,7 +833,7 @@ fn stale_head_check_runs_answer_is_not_accepted_and_never_merges() {
                     outcome.expect("lands only after real head concludes cleanly")["phase"],
                     "landed"
                 );
-                assert_eq!(waits, [30, 30]);
+                assert_eq!(waits, [30, 60]);
 
                 let all = logged_calls(&fx.forge);
                 let poll2 = calls_for_poll(&all, 2);

@@ -1940,6 +1940,71 @@ fn blocked_aggregate() -> Value {
     json!({"mergeStateStatus":"BLOCKED","statusCheckRollup":[{"__typename":"CheckRun","name":"CodeQL","status":"COMPLETED","conclusion":"NEUTRAL"}]})
 }
 
+fn unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets() {
+    fn drive(observations: Vec<Value>, max_wait: u64) -> (String, Vec<u64>) {
+        let (_sb, forge, _) = pending_forge(observations, |head| {
+            vec![pending_policy(head, "COMPLETED", false)]
+        });
+        let clock = Rc::new(Cell::new(1_000_000_u64));
+        let (now, waited) = (clock.clone(), clock.clone());
+        let waits = Rc::new(RefCell::new(Vec::new()));
+        let recorded = waits.clone();
+        let result = with_prerequisite_clock(
+            move || now.get(),
+            |_, _| {},
+            || {
+                with_vcs_retry_wait(
+                    move |duration| {
+                        let millis = u64::try_from(duration.as_millis()).expect("wait fits u64");
+                        recorded.borrow_mut().push(millis / 1000);
+                        waited.set(waited.get().saturating_add(millis));
+                    },
+                    || {
+                        land_with(
+                            &forge,
+                            json!({
+                                "max_wait_seconds": max_wait,
+                                "poll_interval_seconds": 30
+                            }),
+                        )
+                    },
+                )
+            },
+        );
+        forge.assert_none(&["pr.merge"], "pending checks do not merge");
+        (
+            result
+                .expect_err("the landing budget still ends the wait")
+                .to_string(),
+            waits.borrow().clone(),
+        )
+    }
+
+    let running = json!({
+        "mergeStateStatus": "BLOCKED",
+        "statusCheckRollup": [{
+            "name": "clippy",
+            "workflowName": "CI",
+            "status": "IN_PROGRESS"
+        }]
+    });
+    let (err, waits) = drive(vec![running.clone()], 330);
+    assert_contains(&err, &["within 330s", "CI / clippy"], "backoff budget");
+    assert_eq!(waits, [30, 60, 120, 120]);
+
+    let queued = json!({
+        "mergeStateStatus": "BLOCKED",
+        "statusCheckRollup": [{
+            "name": "clippy",
+            "workflowName": "CI",
+            "status": "QUEUED"
+        }]
+    });
+    let (err, waits) = drive(vec![running.clone(), running, queued], 180);
+    assert_contains(&err, &["within 180s"], "reset budget");
+    assert_eq!(waits, [30, 60, 30, 60]);
+}
+
 fn owner_landing_waits_for_exact_required_checks_before_one_verified_merge() {
     let obs = vec![
         blocked_aggregate(),
@@ -2007,10 +2072,13 @@ fn owner_landing_waits_out_pending_only_block_before_checks_pass() {
             vec![pend],
         );
         let (_sb, forge, _) = pending_forge(obs, |h| vec![pending_policy(h, "COMPLETED", false)]);
-        let (result, waits) = land_poll(&forge, 15, 5);
+        // An unchanged pending rollup doubles 5s to 10s. The passing case needs
+        // room for that second wait and the following clean read.
+        let max_wait = pick(passes, 20, 15);
+        let (result, waits) = land_poll(&forge, max_wait, 5);
         if passes {
             assert_landed(result, "pending-only BLOCKED must keep waiting");
-            assert_eq!(waits, [5, 5]);
+            assert_eq!(waits, [5, 10]);
             forge.assert_sent("pr.merge", 1, "checks passed");
             assert_eq!(forge.steps().last(), Some(&Complete));
         } else {
@@ -2025,7 +2093,7 @@ fn owner_landing_waits_out_pending_only_block_before_checks_pass() {
                 &["within 15s", "CI / clippy", "still running"],
                 "deadline",
             );
-            assert_eq!(waits, [5, 5, 5]);
+            assert_eq!(waits, [5, 10]);
             forge.assert_none(&["pr.merge"], "checks still pending");
             forge.assert_step(STOP, "deadline");
         }
@@ -2071,7 +2139,7 @@ fn owner_landing_waits_for_required_checks_the_head_has_not_reported() {
     };
     let s1 = "within 10s (required checks the head has not reported: clippy)";
     let s2 = "required reviews or checks are not satisfied";
-    run("appears", true, false, 15, 2, None);
+    run("appears", true, false, 20, 2, None);
     run("never", false, false, 10, 2, Some(s1));
     run("unreadable", false, true, 60, 4, Some(s2));
 }
@@ -3546,6 +3614,7 @@ scenario_family! {
 
 scenario_family! {
     handoff_landing_contracts_3:
+        unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets,
         owner_landing_waits_for_exact_required_checks_before_one_verified_merge,
         owner_landing_waits_out_pending_only_block_before_checks_pass,
         owner_landing_waits_for_required_checks_the_head_has_not_reported,

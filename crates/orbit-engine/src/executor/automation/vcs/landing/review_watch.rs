@@ -33,6 +33,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::poll_cadence::{PendingPollCadence, PendingPollObservation};
 use super::run::transport_failure;
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
@@ -115,6 +116,7 @@ pub(in crate::executor::automation) fn pr_checks_watch<
     let deadline_ms = now_ms()?.saturating_add(max_wait_seconds.saturating_mul(1000).max(60_000));
     let mut saw_transient_failure = false;
     let mut pending_check_wait: Option<(PendingCheckTarget, PullRequestStatus)> = None;
+    let mut cadence = PendingPollCadence::new(poll_interval_seconds);
 
     loop {
         if !in_review(host, &task_id)? {
@@ -136,12 +138,15 @@ pub(in crate::executor::automation) fn pr_checks_watch<
                             &pending_observation(&last_status, &pr_number, max_wait_seconds),
                         );
                     }
-                    match wait_for_next_poll(
+                    let observation =
+                        PendingPollObservation::from_check_runs(&target.head_sha, &runs);
+                    match await_next_poll(
                         host,
+                        &mut cadence,
                         &task_id,
                         &pr_number,
                         deadline_ms,
-                        poll_interval_seconds,
+                        Some(&observation),
                     )? {
                         NextPoll::Continue => continue,
                         NextPoll::TaskLeftReview(ended) => return Ok(ended),
@@ -175,12 +180,13 @@ pub(in crate::executor::automation) fn pr_checks_watch<
                             &unreadable(&pr_number, TRANSIENT_OUTAGE_HOLD),
                         );
                     }
-                    match wait_for_next_poll(
+                    match await_next_poll(
                         host,
+                        &mut cadence,
                         &task_id,
                         &pr_number,
                         deadline_ms,
-                        poll_interval_seconds,
+                        None,
                     )? {
                         NextPoll::Continue => continue,
                         NextPoll::TaskLeftReview(ended) => return Ok(ended),
@@ -242,13 +248,8 @@ pub(in crate::executor::automation) fn pr_checks_watch<
                         &unreadable(&pr_number, TRANSIENT_OUTAGE_HOLD),
                     );
                 }
-                match wait_for_next_poll(
-                    host,
-                    &task_id,
-                    &pr_number,
-                    deadline_ms,
-                    poll_interval_seconds,
-                )? {
+                match await_next_poll(host, &mut cadence, &task_id, &pr_number, deadline_ms, None)?
+                {
                     NextPoll::Continue => continue,
                     NextPoll::TaskLeftReview(ended) => return Ok(ended),
                     NextPoll::Expired => {
@@ -298,12 +299,14 @@ pub(in crate::executor::automation) fn pr_checks_watch<
             PrMergeState::Pending if !expired => {
                 pending_check_wait =
                     watch_pending_target(&status).map(|target| (target, status.clone()));
-                match wait_for_next_poll(
+                let observation = PendingPollObservation::from_status(&status, None, &[]);
+                match await_next_poll(
                     host,
+                    &mut cadence,
                     &task_id,
                     &pr_number,
                     deadline_ms,
-                    poll_interval_seconds,
+                    Some(&observation),
                 )? {
                     NextPoll::Continue => continue,
                     NextPoll::TaskLeftReview(ended) => return Ok(ended),
@@ -321,12 +324,14 @@ pub(in crate::executor::automation) fn pr_checks_watch<
                         .then(|| watch_pending_target(&status))
                         .flatten()
                         .map(|target| (target, status.clone()));
-                    match wait_for_next_poll(
+                    let observation = PendingPollObservation::from_status(&status, None, &[]);
+                    match await_next_poll(
                         host,
+                        &mut cadence,
                         &task_id,
                         &pr_number,
                         deadline_ms,
-                        poll_interval_seconds,
+                        Some(&observation),
                     )? {
                         NextPoll::Continue => continue,
                         NextPoll::TaskLeftReview(ended) => return Ok(ended),
@@ -355,12 +360,13 @@ pub(in crate::executor::automation) fn pr_checks_watch<
                             deadline_ms,
                         )? {
                             crate::executor::automation::vcs::pr::ReviewCiRetryStep::PollAgain => {
-                                match wait_for_next_poll(
+                                match await_next_poll(
                                     host,
+                                    &mut cadence,
                                     &task_id,
                                     &pr_number,
                                     deadline_ms,
-                                    poll_interval_seconds,
+                                    None,
                                 )? {
                                     NextPoll::Continue => continue,
                                     NextPoll::TaskLeftReview(ended) => return Ok(ended),
@@ -412,7 +418,22 @@ fn deadline_expired(error: &OrbitError) -> bool {
     )
 }
 
-/// Wait up to one poll interval or the remaining watch budget, whichever ends
+/// Choose this poll's wait, then sleep. `observation` backs off while pending
+/// checks are unchanged. `None` sleeps the configured interval and clears
+/// that backoff. The sleep never runs past the watch deadline.
+fn await_next_poll<H: RunLifecycle + ?Sized>(
+    host: &H,
+    cadence: &mut PendingPollCadence,
+    task_id: &str,
+    pr_number: &str,
+    deadline_ms: u64,
+    observation: Option<&PendingPollObservation>,
+) -> Result<NextPoll, OrbitError> {
+    let interval_ms = cadence.sleep_ms(deadline_ms.saturating_sub(now_ms()?), observation);
+    wait_for_next_poll(host, task_id, pr_number, deadline_ms, interval_ms)
+}
+
+/// Wait up to `interval_ms` or the remaining watch budget, whichever ends
 /// first. If the wait reaches the deadline after the task has left review,
 /// return `TaskLeftReview` so no stale observation is recorded.
 fn wait_for_next_poll<H: RunLifecycle + ?Sized>(
@@ -420,13 +441,11 @@ fn wait_for_next_poll<H: RunLifecycle + ?Sized>(
     task_id: &str,
     pr_number: &str,
     deadline_ms: u64,
-    poll_interval_seconds: u64,
+    interval_ms: u64,
 ) -> Result<NextPoll, OrbitError> {
     let remaining_ms = deadline_ms.saturating_sub(now_ms()?);
     if remaining_ms > 0 {
-        fixed_wait(Duration::from_millis(
-            remaining_ms.min(poll_interval_seconds.saturating_mul(1000)),
-        ));
+        fixed_wait(Duration::from_millis(remaining_ms.min(interval_ms)));
     }
     if now_ms()? >= deadline_ms {
         if !in_review(host, task_id)? {
