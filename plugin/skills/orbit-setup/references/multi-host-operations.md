@@ -174,7 +174,7 @@ selectors and reservations.
 
 Before enabling work there, check machine identity, source remote, workspace
 role/owner, tool capabilities, routine pins and the actual executable/version.
-`orbit sweep --dry-run` and `orbit doctor` give local evidence. From a client,
+`orbit clock tick --dry-run` and `orbit doctor` give local evidence. From a client,
 discover through the authoritative MCP connection and use the returned
 workspace selector, keeping federation's host qualification. See
 [remote-access-mcp.md](remote-access-mcp.md).
