@@ -10,8 +10,9 @@ use orbit_core::app::task::TaskUpdateParams;
 use orbit_store::contract::{TaskDocumentUpdateParams, TaskHistoryUpdateParams};
 use orbit_types::task::{
     CREW_ASSIGNED_EVENT, CrewAssignmentField, CrewAssignmentState, CrewSource,
-    RecordedCrewAssignment, RedrawReason, TaskDecision, TaskHistoryEntry,
+    RecordedCrewAssignment, RedrawReason, TaskComplexity, TaskDecision, TaskHistoryEntry,
 };
+use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED, SOURCE_REPAIR_RESERVED};
 
 use super::*;
@@ -360,6 +361,76 @@ pub(super) fn unset_crew_write_back_passes_candidate_resume() {
     assert_eq!(task.crew.as_deref(), Some("fixture"));
     assert_eq!(task.crew_source, admitted.from_source);
     assert!(task.crew_source.is_some());
+    f.assert_original();
+}
+
+/// A task with no crew or source whose admission draws from a pool narrowed by
+/// a live provider limit is assigned the available member with source
+/// `redraw:provider_limit`. That write-back records known empty before fields
+/// and no cause, so it passes `candidate_resume` and the task keeps the crew
+/// and source.
+pub(super) fn provider_limit_draw_from_unset_crew_passes_candidate_resume() {
+    let f = Fixture::with_medium_pool();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            complexity: Some(TaskComplexity::Medium),
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
+    orbit_core::runtime::record_provider_limit(
+        f.runtime.stored(),
+        &ProviderLimitObservation {
+            provider: "claude".into(),
+            account: None,
+            model: None,
+            window: Some("five_hour".into()),
+            exhausted: true,
+            source: ProviderLimitSource::Event,
+            resets_at: Some(Utc::now() + chrono::Duration::hours(2)),
+            used_percent: Some(100.0),
+            window_minutes: Some(300),
+            gating: true,
+            partial: false,
+            observed_at: Utc::now(),
+            run_id: None,
+            crew: None,
+            detail: String::new(),
+        },
+    )
+    .unwrap();
+    let admitted = admit_with(&f, true);
+    assert_eq!(
+        admitted.from.as_deref(),
+        Some("open"),
+        "the gated member is skipped"
+    );
+    let provider_limit = Some(CrewSource::Redraw(RedrawReason::ProviderLimit));
+    assert_eq!(admitted.from_source, provider_limit);
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let recorded = history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == CREW_ASSIGNED_EVENT)
+        .and_then(RecordedCrewAssignment::from_entry)
+        .expect("admission recorded its crew write-back");
+    assert!(recorded.is_known(CrewAssignmentField::BeforeCrew));
+    assert!(recorded.is_known(CrewAssignmentField::BeforeSource));
+    assert_eq!(recorded.before, CrewAssignmentState::default());
+    assert_eq!(
+        recorded.after,
+        CrewAssignmentState::new(Some("open".into()), provider_limit.clone())
+    );
+    assert_eq!(recorded.cause, None);
+    let setup = prepare(&f, &admitted.id);
+    let resumed = f.action("candidate_resume", resume_input(&f, &admitted.id, &setup));
+    assert_eq!(resumed["implement"], true);
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    assert_eq!(task.crew.as_deref(), Some("open"));
+    assert_eq!(task.crew_source, provider_limit);
     f.assert_original();
 }
 

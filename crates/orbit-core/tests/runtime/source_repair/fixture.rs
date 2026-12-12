@@ -23,6 +23,14 @@ use tempfile::TempDir;
 
 use crate::fixture_template::TreeTemplate;
 
+/// Config a fixture adds: `workflow` lines inside `[workflow]`, and `crews`
+/// tables after the rest.
+#[derive(Default)]
+struct ConfigExtra {
+    workflow: &'static str,
+    crews: &'static str,
+}
+
 /// Gives a terminal run the duration that finalization writes beside
 /// `finished_at`. A run saved with `finished_at` alone is repaired by the next
 /// history read, and that write changes its evidence digest under a binding
@@ -209,7 +217,37 @@ impl Fixture {
         refs: Vec<ExternalRef>,
         command: &str,
     ) -> Self {
-        Self::build_shaped(timing, agent, number, refs, command, false)
+        Self::build_shaped(
+            timing,
+            agent,
+            number,
+            refs,
+            command,
+            false,
+            ConfigExtra::default(),
+        )
+    }
+
+    /// A workspace whose medium complexity pool holds a Claude crew and a
+    /// Codex crew, for a scenario that gates the Claude provider.
+    pub(super) fn with_medium_pool() -> Self {
+        Self::build_shaped(
+            "none",
+            false,
+            "17",
+            Vec::new(),
+            "true",
+            false,
+            ConfigExtra {
+                workflow: "medium_complexity_crews = [\"gated\", \"open\"]\n",
+                crews: concat!(
+                    "[crews.gated]\nprovider = \"claude\"\n",
+                    "model = \"gated-model\"\nbackend = \"cli\"\n",
+                    "[crews.open]\nprovider = \"codex\"\n",
+                    "model = \"open-model\"\nbackend = \"cli\"\n",
+                ),
+            },
+        )
     }
 
     pub(super) fn with_policy(timing: &str) -> Self {
@@ -251,7 +289,15 @@ impl Fixture {
     /// A PR-mode workspace whose task declares `source.txt` as its footprint
     /// and is assessed, so the drain's admission and readiness judge it.
     pub(super) fn drained() -> Self {
-        Self::build_shaped("none", false, "17", Vec::new(), "true", true)
+        Self::build_shaped(
+            "none",
+            false,
+            "17",
+            Vec::new(),
+            "true",
+            true,
+            ConfigExtra::default(),
+        )
     }
 
     pub(super) fn handoff() -> Self {
@@ -271,7 +317,12 @@ impl Fixture {
         refs: Vec<ExternalRef>,
         command: &str,
         drained: bool,
+        extra: ConfigExtra,
     ) -> Self {
+        let ConfigExtra {
+            workflow: workflow_extra,
+            crews: crews_extra,
+        } = extra;
         let command = serde_json::to_string(command).unwrap();
         let root = TempDir::new_in(bulk_root()).unwrap();
         let repo = root.path().join("repo");
@@ -282,7 +333,14 @@ impl Fixture {
             "before-pr" => "before_pr = true",
             _ => "before_pr = false\nbefore_landing = false",
         };
-        std::fs::write(repo.join(".orbit/config.toml"), format!("[crews.fixture]\nprovider = \"codex\"\nmodel = \"fixture-model\"\nbackend = \"cli\"\n[workflow]\ndefault_crew = \"fixture\"\nrequired_validation_commands = [{command}]\n[operation]\nreview_crew = \"fixture\"\n[review]\n{review}\n")).unwrap();
+        let fixture_crew =
+            "[crews.fixture]\nprovider = \"codex\"\nmodel = \"fixture-model\"\nbackend = \"cli\"\n";
+        let config = format!(
+            "{fixture_crew}[workflow]\ndefault_crew = \"fixture\"\n\
+             required_validation_commands = [{command}]\n{workflow_extra}\
+             [operation]\nreview_crew = \"fixture\"\n[review]\n{review}\n{crews_extra}"
+        );
+        std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
         let jobs = global.join("resources/jobs");
         let activities = global.join("resources/activities");
         std::fs::create_dir_all(&jobs).unwrap();
