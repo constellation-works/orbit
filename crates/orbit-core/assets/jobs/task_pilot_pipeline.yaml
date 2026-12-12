@@ -88,9 +88,10 @@
 #   field-level task diff in the partition's `rechecks`. The pilot judges each
 #   holding finding and the fields the diff invalidates; apply keeps every
 #   other prior field and validates the result like a full assessment.
-# - Prepare pilots in full, recording `pilot_mode_reason`, when the run sets
-#   `full_pilot` (`orbit task repilot --full`), the prior assessment is not
-#   held, was itself a re-check, predates the recorded basis or is older than
+# - Prepare pilots in full, recording `pilot_mode_reason`, when the operator
+#   requests `full_pilot` (`orbit task repilot --full`), the prior audit's
+#   feasibility-rule digest is outdated (`feasibility_rules_changed`), the
+#   prior assessment is not held, was itself a re-check, predates the recorded basis or is older than
 #   `recheck_max_age_hours` (0 disables re-checks), its footprint paths
 #   changed since its source revision, or the title or description was
 #   rewritten or new context_files were added.
