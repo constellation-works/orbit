@@ -99,6 +99,9 @@ impl ExecuteCore for AttentionCommand {
         match attention::exec(core, command)? {
             Outcome::Envelope(value) => crate::output::attention::envelope_output(value),
             Outcome::Waited(outcome) => crate::output::attention::wait_output(outcome),
+            Outcome::NextPress(_) => Err(orbit_common::OrbitError::Execution(
+                "attention command answered with a dashboard press outcome".to_string(),
+            )),
         }
     }
 }

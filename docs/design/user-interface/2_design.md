@@ -4,7 +4,7 @@ type: design
 title: "User Interface — Design"
 owner: gemini
 created_date: 2026-04-26
-updated_date: 2026-12-06
+updated_date: 2026-12-12
 last_validated: 2026-11-29
 status: Draft
 feature: user-interface
@@ -642,6 +642,13 @@ The Tasks dock's **Notices** tab, between Drain and Residents, is built around r
 - **A reply belongs to the session that sent it.** Each opening of the post dialog and each close reason is a session in the host and workspace it started in. A reply for a session that has since been dismissed, reopened or left (a workspace switch, including A → B → A) still counts as a write, so the list is re-read, but it never resets, closes, relabels or refocuses the newer dialog or reason, and its refusal is not shown there. After a successful close's re-read, focus returns to a remaining row (or the list tab when empty) only in the same visit, with no newer close reason or intervening focus choice. A failed re-read reports its error without undoing the write. Submit waits while a post from the same visit is in flight.
 - **Writes.** Post and Close appear only with an operator session on a single workspace. Otherwise the rows still open, Close is absent and Post is disabled with its reason; the routes refuse the write regardless.
 
+## 9d. Attention
+
+WORK › **Attention** (`#attention`) lists what `orbit attention` returns for the selected host and workspace scope (`GET /api/attention`), through the same core and federated read (`crates/orbit-core/src/app/attention/` and `crates/orbit-cmd/src/hosts/attention.rs`), including other registered hosts' items [ORB-34941]. The page adds no rules of its own: it shows the server's items in the server's order with their kind, severity, workspace, host, age, reason and next step, and links each item to its task, run or decision request.
+
+- **Direct operator presses and act/decision cards.** Each item whose `next` (or `also`) carries a write tool (`writes: true`, annotated from the core tool catalog) gets a **Run** button that opens the shared §3.1 card dialog (`js/act-press.js`, reading `GET /api/attention/items/{id}/next` and posting `POST /api/attention/items/{id}/next/run` under governed operation `attention.next_run`). Core re-derives the single workspace and kind fresh, refuses any mismatched call with nothing run, and executes the tool once as the operator with no act request. Items owned by another registered host route their card, run and decision requests through `/api/on-id/<machine_id>/...`. Read-only next steps stay links or copyable commands. An open act request (`act_open`) or decision item loads its live decision record (`GET /api/decisions/{id}`) and renders its own card (`buildActAccount` / answer buttons) directly in the detail pane.
+- **Slow, unreachable and degraded hosts.** The attention fan-out can take ~25 s against the 20 s federated budget, so the page reads only on open and on explicit **Refresh** — never on the 30-second poll (the poll updates the visible snapshot age only). While a refresh runs, the last good list stays on screen with its age and a refreshing indicator. Any host or source reported in `degraded` or `acknowledged_offline` is shown explicitly with its reason and never collapsed into an empty state: `"Nothing needs attention"` appears only when every host answered cleanly (`allHostsAnswered` with zero items).
+
 ## 10. Concerns & Honest Limitations
 
 Targeted axe scans cover contrast and scroll-region focus on the affected routes; a broader WCAG audit remains to be done; responsive behavior remains optimized for wide desktop viewports; raw HTML, CSS variables, and dashboard JavaScript keep the runtime simple but leave duplication across project surfaces.
@@ -748,5 +755,6 @@ Targeted axe scans cover contrast and scroll-region focus on the affected routes
 - [ORB-28165] — made one grouped Tasks read validate task-index freshness once for all its sections.
 - [ORB-24281] — kept Notify on the phone top bar's first row and moved Search and New task onto the next row, so the bar no longer scrolls those controls off screen at 375px.
 - [ORB-33419] — stated each queued window's wait from its own wait reason and blocker, so only a window blocked by the live drain names that drain and its window deadline.
+- [ORB-34941] — added WORK › Attention (`#attention`) over the shared core/federated `orbit attention` read, with shared §3.1 operator-press Run buttons on write `next` steps, live decision and `act_open` cards, explicit degraded-host coverage and no short-timer polling.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -11,6 +11,8 @@ mod agents_pilots;
 mod agents_reviewers;
 #[path = "http_api/aggregate_pages.rs"]
 mod aggregate_pages;
+#[path = "http_api/attention.rs"]
+mod attention;
 #[path = "http_api/audit.rs"]
 mod audit;
 #[path = "http_api/audit_contracts.rs"]

@@ -162,12 +162,9 @@ with any tool in place of a plugin's.
    the writing process. The decision is now final. A second press is refused as already
    answered.
 2. **Lock released.** Core calls each act's tool once, in order, through the audited tool
-   dispatch (`crates/orbit-core/src/adapter/command/dispatch/execute/runtime.rs`), with each
-   act's input exactly as approved. Nothing extra is passed as `request_id`: every tool that
-   takes one today gives it another meaning, so injecting the act's digest would change the
-   approved call or get it refused. A re-raise that would create the same thing twice is not
-   stopped by the tool (decided in [ORB-35161], decision request `dr-3aafe5750def1464`,
-   option 1).
+   dispatch (`crates/orbit-core/src/adapter/command/dispatch/execute/runtime.rs`). Where the
+   tool takes a `request_id`, the act's digest is passed, so a later re-raise cannot create the
+   same thing twice.
 3. **Recorded.** `decision_applied` gains one row per act: `applied`, `failed` with the tool's
    code and message verbatim, or `not_run` for every act after the first that did not apply.
 4. **The holder.** It completes when every act applied. Otherwise it stays open with the rows,
@@ -635,7 +632,7 @@ tagged `operator-act`.
 | 3 | **A `script` act, the operator's press.** The act job and its step over the script step's executor, the card with the grant's state, "Grant and run". Built ([ORB-34929]) | A granted script runs with new input on one press, with no new confinement to build |
 | 4 | **A `free_form` act, the operator's press.** The unsaved script, the `host` capability on a one-run grant, `acts.env_pass`, the card. The human-task copy panel goes. Built: core and command line ([ORB-34930]), the dashboard card and the panel's removal ([ORB-34931]) | A command that was pasted is pressed |
 | 5 | **Pre-approved lines.** `[[acts.allow]]`, the word reader and matcher, the run with no shell, `orbit act check`, the settled record. Filed ([ORB-34932], [ORB-34933]) | A resident installs a build and tags a release with no press |
-| 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one. Data and the "why stuck" buttons built ([ORB-34935], [ORB-34939]); the attention page is filed ([ORB-34941]) | `orbit attention` stops being a list of things to type |
+| 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one. Data and the "why stuck" buttons built ([ORB-34935], [ORB-34939]); the Attention page is built on the dashboard ([ORB-34941]) | `orbit attention` stops being a list of things to type |
 | 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report. Table and floor built ([ORB-34937]); council built ([ORB-34938]) | Shadow first: what the council would have approved beside what the operator did |
 | 8 | **Landing stops and doctor remediations** gain acts. Built ([ORB-34936], [ORB-34940]) | Two more surfaces stop handing over commands |
 
@@ -653,9 +650,8 @@ other points stand short of the text above:
   meaning: on `orbit.task.add` and `orbit.task.update` it selects the guarded write, which also
   needs a workspace and an expected revision and refuses a `sha256:v2:` value; elsewhere it
   names the request being answered. Each act's input reaches its tool exactly as approved. A
-  re-raise that would create the same thing twice is not stopped by the tool. The operator
-  decided this in [ORB-35161] (decision request `dr-3aafe5750def1464`, option 1): pass
-  nothing extra.
+  re-raise that would create the same thing twice is not yet stopped by the tool. The operator
+  is asked which way to settle it in [ORB-35161].
 - **`needs` is not built (§2).** An act that names it is refused at the raise.
 - **Only the command line and the operator's dashboard approve.** An answer from any other
   surface, or from a dashboard served without `--operator`, is refused `caller_not_allowed`.
@@ -829,6 +825,8 @@ the step again and refuses a call other than the shown one with nothing run, the
 once as the operator through the entry an act's apply uses, with no act request. The panel
 shows the tool's answer, or its refusal word for word. A press runs under the serving process's
 identity, as stage 1's presses do.
+
+Stage 6 on the Attention page ([ORB-34941]): Work › Attention (`#attention`) reads `GET /api/attention` through the same core and federated `orbit.attention` read (on open and explicit Refresh only, never on a short timer), retaining the last good list and its age while refreshing and surfacing degraded/unreachable hosts explicitly so the page never reads as empty while any host did not answer. Every item whose `next` (or `also`) is a write with a registered tool gets the shared **Run** button and §3.1 card dialog (`GET /api/attention/items/{id}/next`, `POST /api/attention/items/{id}/next/run`, governed dashboard operation `attention.next_run`, operator-only), routing remote-host items through `/api/on-id/<machine_id>/...`; core re-derives the workspace and kind fresh, refuses mismatches with nothing run, and executes once as the operator with no act request. Reads stay links or copyable commands, and open `act_open` and decision items render their own live card and buttons.
 
 Stage 8 on the Doctor page ([ORB-34940]): a doctor row whose remediation is one Orbit write
 with complete input carries that call beside its text, as `call` (`command`, `tool`, `input`)
@@ -1013,7 +1011,7 @@ operator sets `machine_approval` to `on`.
 - [ORB-35808] — confirmed the council's choices on the points §6.2 to §6.4 left open: all twelve stand as built.
 - [ORB-34939] — built stage 6 buttons on the dashboard's "why stuck" panel.
 - [ORB-34940] — built stage 8 buttons on the dashboard's Doctor page.
-- [ORB-34941] — filed stage 6 attention page and buttons on the dashboard.
+- [ORB-34941] — built stage 6 attention page and buttons on the dashboard (`#attention`, `/api/attention`, `/api/attention/items/{id}/next` and `/run`).
 - [ORB-35478] — fixed stage 1 raise-time input validation.
 - [ORB-35161] — answered what an approved act passes as `request_id`: nothing extra; §3.4 amended.
 

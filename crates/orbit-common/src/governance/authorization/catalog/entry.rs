@@ -236,6 +236,16 @@ pub const DASHBOARD_DOCTOR_REMEDIATION_RUN: GovernedOperation = GovernedOperatio
     rationale: "a press makes a doctor remediation's call with the operator's authority",
 };
 
+/// Run an attention item's next-step write call from the dashboard's
+/// Attention page, made at once as the operator (operator acts §9, stage 6).
+pub const DASHBOARD_ATTENTION_NEXT_RUN: GovernedOperation = GovernedOperation {
+    id: "attention.next_run",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "a press makes an attention item's next-step call with the operator's authority",
+};
+
 /// Record an operator decision on a task-pilot admission hold from the dashboard.
 pub const DASHBOARD_TASK_PILOT_ADMISSION: GovernedOperation = GovernedOperation {
     id: "task.pilot_admission",
