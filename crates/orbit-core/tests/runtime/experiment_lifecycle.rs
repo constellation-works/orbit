@@ -1,4 +1,11 @@
-//! Experiment reweight events distinguish weight edits from arm retirement.
+//! Experiment lifecycle: enrollment, start gating, reweight events, and dashboard
+//! authorization.
+//!
+//! Admissions enroll once under stale or disabled config and keep sticky rows
+//! when disabled; a population miss stays final across retries. Start refuses
+//! on disabled config or a legacy step-local primary and accepts once enabled.
+//! Reweight events distinguish weight edits from arm retirement, and dashboard
+//! writes refuse a non-operator session with a denied row.
 
 mod admission;
 

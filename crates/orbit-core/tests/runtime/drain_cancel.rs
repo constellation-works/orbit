@@ -1,4 +1,11 @@
-//! Forced local drain cancellation preserves the operator's task disposition.
+//! Local drain cancellation: forced cancellation preserves the operator's task
+//! disposition, and landing evidence on cancellation moves the task to review.
+//!
+//! Forced cancel and admissions-stop keep the task policy (backlog vs blocked);
+//! a merged delivery PR or a recorded local landing moves the task to review
+//! with merge evidence, while an open, missing, or unreadable PR, a merge off
+//! the target branch or for another task, or a merge by a non-delivery author
+//! returns the task to backlog.
 
 use chrono::Utc;
 use orbit_common::OrbitError;

@@ -126,7 +126,12 @@ fn implementer_env(activity: &str) -> test_env::ScopedEnv {
 
 fn assert_blocked_refused(error: OrbitError) {
     match error {
-        OrbitError::InvalidInput(_) => {}
+        OrbitError::InvalidInput(message) => {
+            assert!(
+                message.contains("an implementation activity cannot set status to blocked"),
+                "expected the implementation gate refusal, got {message}"
+            );
+        }
         other => panic!("expected invalid input, got {other}"),
     }
 }
@@ -213,17 +218,23 @@ fn an_implementation_activity_cannot_set_status_blocked() {
 
     {
         let _env = implementer_env("agent_implement");
-        let refused = execute_tool_command_with_current_env(
-            &runtime,
-            "orbit.task.update",
-            json!({
-                "id": task_id,
-                "status": "Blocked",
-                "model": "grok",
-            }),
-        )
-        .expect_err("agent_implement cannot set blocked");
-        assert_blocked_refused(refused);
+        // Both casings go through the implementation gate: `blocked` is what
+        // the status parser accepts, so dropping `agent_implement` from the
+        // gate lets it through; `Blocked` exercises the gate's case-insensitive
+        // match, so dropping `eq_ignore_ascii_case` lets it fall to the parser.
+        for status in ["blocked", "Blocked"] {
+            let refused = execute_tool_command_with_current_env(
+                &runtime,
+                "orbit.task.update",
+                json!({
+                    "id": task_id,
+                    "status": status,
+                    "model": "grok",
+                }),
+            )
+            .unwrap_err();
+            assert_blocked_refused(refused);
+        }
     }
     {
         let _env = quiet_env();
