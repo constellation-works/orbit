@@ -24,6 +24,12 @@
         "required": true
       },
       {
+        "name": "deadline_ms",
+        "description": "Read deadline as Unix milliseconds",
+        "param_type": "integer",
+        "required": false
+      },
+      {
         "name": "repo",
         "description": "Repository in owner/name format (uses current directory if omitted)",
         "param_type": "string",
