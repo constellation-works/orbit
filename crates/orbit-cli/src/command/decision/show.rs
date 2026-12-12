@@ -121,6 +121,24 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         if let Some(note) = resolution["note"].as_str() {
             let _ = write!(out, "\nnote: {note}");
         }
+        if let Some(allowed) = resolution.get("allowed").filter(|value| !value.is_null()) {
+            let words = allowed["words"]
+                .as_array()
+                .map(|words| {
+                    words
+                        .iter()
+                        .map(|word| format!("`{}`", word.as_str().unwrap_or_default()))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+            let _ = write!(
+                out,
+                "\npre-approved: {} (`{}`), ran with no shell: {words}",
+                text(&allowed["entry"]),
+                text(&allowed["pattern"]),
+            );
+        }
         if let Some(line) = apply_line(value) {
             let _ = write!(out, "\n{line}");
         }

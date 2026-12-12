@@ -8,7 +8,7 @@
 `run_stuck`, `claim_stale`, `delivery_stale_base`, `ci_red`, `friction_untriaged`,
 `final_recovery_wait`,
 `host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
-`drain_breaker_open`, `held_ready`, `provider_limit_wait`, `parked_lock` and `act_open`.
+`drain_breaker_open`, `held_ready`, `provider_limit_wait`, `parked_lock`, `act_open` and `act_failed`.
 
 A `pilot_warning` has `detail.held: true` and stays low severity when the task has `no-auto-approve`, `no-drain`, or a recorded hold. A task assigned to a configured human crew emits no `pilot_warning` item at all; `orbit task list --pilot-warnings` still lists it. Filter the held items out when looking for actionable warnings; other pilot warnings have `detail.held: false` and retain their normal severity and age escalation.
 

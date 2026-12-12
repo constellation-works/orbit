@@ -1,7 +1,7 @@
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
-    DecisionGate, DecisionRequest, DecisionRequestState, NO_DRAIN_TAG, Task, TaskComment,
-    TaskHistoryEntry, TaskStatus,
+    DecisionActState, DecisionGate, DecisionRequest, DecisionRequestState, NO_DRAIN_TAG, Task,
+    TaskComment, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::tool::{AttentionKind, ToolSessionContext};
 use serde_json::json;
@@ -27,6 +27,7 @@ struct PreparedTaskCandidates<'a> {
     dependencies: Option<DependencyReadiness>,
     wants_decisions: bool,
     wants_acts: bool,
+    wants_act_failures: bool,
 }
 
 struct HydratedTaskSubject {
@@ -345,6 +346,7 @@ fn prepare_task_candidates<'a>(
     }
     let wants_decisions = filter.selected(K::DecisionOpen);
     let wants_acts = filter.selected(K::ActOpen);
+    let wants_act_failures = filter.selected(K::ActFailed);
     // `held_ready` reads the dependency projection admission reads, once.
     let dependencies = if filter.selected(K::HeldReady) {
         match task::observe_dependency_status_index(runtime.stored(), tasks)
@@ -369,6 +371,7 @@ fn prepare_task_candidates<'a>(
         dependencies,
         wants_decisions,
         wants_acts,
+        wants_act_failures,
     }))
 }
 
@@ -383,9 +386,10 @@ fn derive_task_attention_items(
         ref dependencies,
         wants_decisions,
         wants_acts,
+        wants_act_failures,
     } = *candidates;
     let dependencies = dependencies.as_ref();
-    let wants_any_decision = wants_decisions || wants_acts;
+    let wants_any_decision = wants_decisions || wants_acts || wants_act_failures;
     let AttentionSourceContext {
         runtime,
         workspace,
@@ -435,6 +439,7 @@ fn derive_task_attention_items(
                     .copied()
                     .chain(wants_decisions.then_some(K::DecisionOpen))
                     .chain(wants_acts.then_some(K::ActOpen))
+                    .chain(wants_act_failures.then_some(K::ActFailed))
                 {
                     result.degraded.push(item::workspace_degraded(
                         workspace,
@@ -577,6 +582,57 @@ fn derive_task_attention_items(
             }
             *elapsed.entry("act_open".into()).or_default() += started.elapsed();
         }
+        if wants_act_failures {
+            let started = Instant::now();
+            for request in requests
+                .iter()
+                .filter(|request| request.allowed_run_failed())
+            {
+                let Some(resolution) = request.resolution.as_ref() else {
+                    continue;
+                };
+                let mut detail = json!({"gate": request.gate});
+                if let Some(allowed) = &resolution.allowed {
+                    detail["entry"] = json!(allowed.entry);
+                    detail["words"] = json!(allowed.words);
+                }
+                if let Some(row) = resolution.act_apply.as_ref().and_then(|apply| {
+                    apply.rows.iter().find(|row| {
+                        matches!(
+                            row.state,
+                            DecisionActState::Failed | DecisionActState::Unknown
+                        )
+                    })
+                }) {
+                    detail["state"] = json!(row.state.as_str());
+                    if let Some(run_id) = &row.run_id {
+                        detail["run_id"] = json!(run_id);
+                    }
+                    if let Some(code) = &row.code {
+                        detail["code"] = json!(code);
+                    }
+                }
+                if let Some(filer) = &request.filer {
+                    detail["filer"] = json!(filer);
+                }
+                let item = subject.item_for(
+                    K::ActFailed,
+                    &json!(request.id),
+                    resolution.answered_at,
+                    request.summary.as_deref().unwrap_or(&task.title),
+                    detail,
+                    subject.show_next(),
+                );
+                result.items.push(item::finalize_attention_item(
+                    item,
+                    json!({"request_id": request.id}),
+                    Some(request),
+                    &subject,
+                    false,
+                ));
+            }
+            *elapsed.entry("act_failed".into()).or_default() += started.elapsed();
+        }
     }
     result.timings.extend(
         elapsed
@@ -641,7 +697,9 @@ fn hydrate_task_subject(
             context.now,
         )?
         .into_iter()
-        .filter(|request| request.state == DecisionRequestState::Open)
+        .filter(|request| {
+            request.state == DecisionRequestState::Open || request.allowed_run_failed()
+        })
         .collect::<Vec<_>>()
     } else {
         Vec::new()

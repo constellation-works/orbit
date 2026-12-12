@@ -1,6 +1,7 @@
 //! Decision request, binding and resolution lifecycle.
 
 mod act;
+mod act_allow;
 mod act_approval;
 mod act_council;
 mod binding;
@@ -11,6 +12,7 @@ mod options;
 mod summary;
 
 pub use act::*;
+pub use act_allow::*;
 pub use act_approval::*;
 pub use act_council::*;
 pub use binding::*;

@@ -23,6 +23,11 @@
 //! authority, session or envelope. It has no stdin and no terminal. Passed
 //! values are redacted from the log and the recorded line.
 //!
+//! A line a pre-approved `[[acts.allow]]` entry settled (operator acts
+//! §5.1) never meets a shell: its words run directly, with the same
+//! environment and supervision. The step reads the entry again before it
+//! spawns, and runs nothing when the entry no longer releases the line.
+//!
 //! A line a council approved never gets the `host` capability on the
 //! council's word: it runs under the script profile at the host's
 //! `[acts.council_ceiling]` ([`super::council_line`]), unless the operator
@@ -37,11 +42,11 @@ use orbit_common::{Env, env_vars};
 use orbit_engine::{
     ScriptStepEnd, ScriptStepLine, ScriptStepOutputs, ScriptStepRan, ScriptStepRun,
 };
-use orbit_exec::{HostLineEnd, HostLineRequest, ScriptRunEnd};
+use orbit_exec::{HostLine, HostLineEnd, HostLineRequest, ScriptRunEnd};
 use orbit_registry::workspace_registry::{
     self, WorkspaceListSelection, WorkspaceValidationMode, workspace_list_rows,
 };
-use orbit_types::task::{ACT_COUNCIL_ACTOR, FreeFormAct};
+use orbit_types::task::{ACT_COUNCIL_ACTOR, ActAllowCitation, FreeFormAct};
 use orbit_types::workflow::activity_job::{
     FREE_FORM_SHELL, SCRIPT_CAPABILITY_HOST, ScriptExecutionRecord, ScriptNetwork, script_refusal,
 };
@@ -175,6 +180,26 @@ fn registered_cwd(rt: &Base, requested: &str) -> Result<RegisteredCwd, String> {
                 physical.display()
             )
         })
+}
+
+/// Whether the physical directory `requested` sits in this runtime's own
+/// checkout or one of its linked worktrees: the innermost registered root
+/// holding it is one of this workspace's, compared by path, so a checkout
+/// nested inside this one belongs to its own workspace.
+pub(crate) fn free_form_cwd_in_own_checkout(rt: &Base, requested: &str) -> Result<bool, String> {
+    let physical = Path::new(requested)
+        .canonicalize()
+        .map_err(|error| format!("`cwd` '{requested}' is not readable: {error}"))?;
+    let paths = rt.paths();
+    let own: Vec<PathBuf> = checkout_roots(&paths.repo_root, &paths.orbit_dir, "")
+        .into_iter()
+        .map(|registered| registered.root)
+        .collect();
+    Ok(registered_roots(rt)
+        .into_iter()
+        .filter(|registered| physical.starts_with(&registered.root))
+        .max_by_key(|registered| registered.root.components().count())
+        .is_some_and(|innermost| own.contains(&innermost.root)))
 }
 
 /// The names the host's operator lets a line ask for: the global
@@ -439,7 +464,11 @@ fn prepare_and_run(
     record.grant_id = Some(key);
     record.grantor = Some(line.grantor.clone());
     record.grant_provenance = Some("act_request".to_string());
-    record.interpreter_paths = vec![PathBuf::from(FREE_FORM_SHELL)];
+    record.interpreter_paths = if line.allowed.is_some() {
+        Vec::new()
+    } else {
+        vec![PathBuf::from(FREE_FORM_SHELL)]
+    };
     record.cwd_mode = Some(SCRIPT_CAPABILITY_HOST.to_string());
     // No profile confines the line's network.
     record.network = ScriptNetwork::Any;
@@ -515,6 +544,10 @@ fn prepare_and_run(
         ));
     }
 
+    if let Some(allowed) = &line.allowed {
+        still_allowed(base, line, allowed)?;
+    }
+
     let timeout = Duration::from_secs(line.timeout_seconds.max(1));
     if let Some(ceiling) = &ceiling {
         let run = run_council_line(
@@ -551,20 +584,35 @@ fn prepare_and_run(
         });
     }
     let run = orbit_exec::run_host_line(HostLineRequest {
-        line: &line.command,
+        line: match &line.allowed {
+            Some(allowed) => HostLine::Words(&allowed.words),
+            None => HostLine::Shell(&line.command),
+        },
         cwd: &cwd.path,
         env: &composed.vars,
         timeout,
     })
     .map_err(|error| {
+        let what = if line.allowed.is_some() {
+            "the line's program"
+        } else {
+            "the line's shell"
+        };
         refuse(
             script_refusal::LINE_START_FAILED,
-            format!("the line's shell could not be started or supervised: {error}"),
+            format!("{what} could not be started or supervised: {error}"),
         )
     })?;
-    // These describe a shell that actually started. A refused attempt keeps
-    // the redacted `entry` above, but has no argv or host capability.
-    record.argv = vec![FREE_FORM_SHELL.to_string(), "-c".to_string(), shown_line];
+    // These describe a process that actually started. A refused attempt
+    // keeps the redacted `entry` above, but has no argv or host capability.
+    record.argv = match &line.allowed {
+        Some(allowed) => allowed
+            .words
+            .iter()
+            .map(|word| redact_secret_values_with_redactor(word, &secrets, argv_redactor()))
+            .collect(),
+        None => vec![FREE_FORM_SHELL.to_string(), "-c".to_string(), shown_line],
+    };
     record.capabilities = vec![SCRIPT_CAPABILITY_HOST.to_string()];
     record.duration_ms = Some(u64::try_from(run.duration.as_millis()).unwrap_or(u64::MAX));
     let log = redacted_log(&run.log, &secrets);
@@ -582,6 +630,37 @@ fn prepare_and_run(
         record: record.clone(),
         outputs: ScriptStepOutputs::None,
     })
+}
+
+/// Refuse, with nothing run, a pre-approved line whose entry no longer
+/// releases it: the host's list or the checkout changed since the raise, or
+/// the first entry the line matches now is another, or names other words.
+fn still_allowed(
+    rt: &Base,
+    line: &ScriptStepLine,
+    allowed: &ActAllowCitation,
+) -> Result<(), Refusal> {
+    let live =
+        crate::app::task::live_allowed_line(rt, &line.command, &line.cwd).map_err(|why| {
+            refuse(
+                script_refusal::ACT_UNAVAILABLE,
+                format!(
+                    "`{}` no longer releases the line: {why}; nothing was run",
+                    allowed.entry
+                ),
+            )
+        })?;
+    if live.entry.name() != allowed.entry || live.words != allowed.words {
+        return Err(refuse(
+            script_refusal::ACT_UNAVAILABLE,
+            format!(
+                "the line now matches `{}`, not `{}` that settled it; nothing was run",
+                live.entry.name(),
+                allowed.entry
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// A line's log with every passed value and credential pattern redacted.

@@ -159,7 +159,10 @@ fn attention_payload(value: Value, note: Option<String>) -> Payload {
     let mut rows = Vec::with_capacity(records.len());
     for item in &records {
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-        let ref_keys: &[&str] = if item["kind"].as_str() == Some("act_open") {
+        // An act request's item names the request first: its holder task
+        // is Orbit's, not work.
+        let ref_keys: &[&str] = if matches!(item["kind"].as_str(), Some("act_open" | "act_failed"))
+        {
             &[
                 "decision_id",
                 "task_id",

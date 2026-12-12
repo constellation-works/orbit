@@ -81,6 +81,9 @@ pub enum AttentionKind {
     ParkedLock,
     /// The `act_open` source condition: an open act request awaiting approval.
     ActOpen,
+    /// The `act_failed` source condition: an act request a pre-approved line
+    /// settled with no press, whose run failed or ended with no outcome.
+    ActFailed,
 }
 
 impl AttentionKind {
@@ -109,6 +112,7 @@ impl AttentionKind {
         "final_recovery_wait",
         "parked_lock",
         "act_open",
+        "act_failed",
     ];
 
     /// Kinds read when a call names none: the kinds this build derives.
@@ -138,6 +142,7 @@ impl AttentionKind {
         "final_recovery_wait",
         "parked_lock",
         "act_open",
+        "act_failed",
     ];
 
     /// Task conditions reported by the workspace's owner host.
@@ -153,6 +158,7 @@ impl AttentionKind {
         "final_recovery_wait",
         "parked_lock",
         "act_open",
+        "act_failed",
     ];
 
     /// Stable wire name.
@@ -181,6 +187,7 @@ impl AttentionKind {
             Self::FinalRecoveryWait => "final_recovery_wait",
             Self::ParkedLock => "parked_lock",
             Self::ActOpen => "act_open",
+            Self::ActFailed => "act_failed",
         }
     }
 }

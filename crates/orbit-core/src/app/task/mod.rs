@@ -207,6 +207,7 @@ pub(crate) use decision::raise::AgentDecisionRaised;
 pub(crate) use decision::{
     ActCouncils, CouncilCaller, act_councils_sit, council_member_read, singular_field,
 };
+pub(crate) use decision::{ActRaiser, live_allowed_line};
 pub(crate) use decision::{
     DecisionHistoryMatches, DecisionRaiseInput, DecisionWakeReads,
     archive_ended_act_request_holders, decision_holder_params, decision_human_crew,
@@ -1514,16 +1515,10 @@ impl<'a> App for TaskApp<'a> {
                 }
             },
             Command::Decision(verb, input) => match input.request {
-                Request::Tool(fields, call) => decision_dispatch::dispatch(
-                    runtime,
-                    verb,
-                    fields,
-                    call.caller.session_context,
-                    call.caller.agent.as_deref(),
-                    call.caller.model.as_deref(),
-                    call.resident_action_key,
-                )
-                .map(|value| Outcome::ToolAnswer(value, None)),
+                Request::Tool(fields, call) => {
+                    decision_dispatch::dispatch(runtime, *call, verb, fields)
+                        .map(|value| Outcome::ToolAnswer(value, None))
+                }
                 Request::Fields(fields) => surface::decision_fields(core, verb, fields),
                 Request::Dashboard(write) => {
                     web::write(runtime, *write, core.caller().is_dashboard_operator())

@@ -140,6 +140,8 @@ pub(crate) struct DecisionRaiseInput<'a> {
     pub(crate) filer: String,
     /// MCP session id (`origin_session_id`), when raised over an MCP session.
     pub(crate) mcp_session: Option<String>,
+    /// Who raised it, as a pre-approved line's `by` reads it.
+    pub(crate) raiser: super::ActRaiser<'a>,
 }
 
 impl DecisionRaiseInput<'_> {
@@ -147,6 +149,7 @@ impl DecisionRaiseInput<'_> {
     /// an `act-request` holder task when `task_id` is omitted on an act request.
     pub(crate) fn raise(self) -> Result<AgentDecisionRaised, OrbitError> {
         let rt = self.runtime;
+        let raiser = self.raiser;
         let params = self;
         if let Some(requested_host) = params
             .host
@@ -466,9 +469,14 @@ impl DecisionRaiseInput<'_> {
                 Ok(())
             },
         )?;
-        let raised = outcome.ok_or_else(|| {
+        let mut raised = outcome.ok_or_else(|| {
             OrbitError::Execution("decision request was not recorded".to_string())
         })?;
+        // With every lock released, a line a live `[[acts.allow]]` entry
+        // releases settles in this call.
+        if gate == DecisionGate::ActRequest {
+            raised.request = super::ActAllows(rt).settle_raise(raised.request, raiser);
+        }
         Ok(raised)
     }
 }
@@ -497,6 +505,7 @@ pub fn raise_agent_decision_request(
         topic: params.topic,
         filer: params.filer,
         mcp_session: None,
+        raiser: super::ActRaiser::default(),
     }
     .raise()
 }

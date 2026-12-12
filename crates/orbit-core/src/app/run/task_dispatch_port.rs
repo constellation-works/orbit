@@ -113,6 +113,10 @@ impl TaskDispatchPort for TaskPort<'_> {
         crate::app::run::check_free_form_act(self.0.base(), cwd, env)
     }
 
+    fn free_form_cwd_in_own_checkout(&self, cwd: &str) -> Result<bool, String> {
+        crate::app::run::free_form_cwd_in_own_checkout(self.0.base(), cwd)
+    }
+
     fn free_form_act_card(&self, act: &orbit_types::task::FreeFormAct) -> Value {
         crate::app::run::free_form_act_card(self.0.base(), act)
     }

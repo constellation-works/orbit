@@ -1314,6 +1314,85 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
     );
 }
 
+/// A pre-approved line whose entry is for residents (`by = "resident"`)
+/// settles at the raise when a resident cycle raises it through its broker:
+/// the broker's ledger key names the cycle's mandate in this workspace.
+/// Admitted as a security invariant the crate-root suites cannot reach:
+/// only an authenticated, granted resident call releases such an entry, and
+/// the broker that sets the key is crate-private.
+#[test]
+fn a_resident_raise_of_a_pre_approved_line_settles_as_act_allow() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &a_resident_raise_of_a_pre_approved_line_settles_as_act_allow,
+    )) {
+        return;
+    }
+    use orbit_types::task::{ACT_ALLOW_ACTOR, DecisionGate, DecisionRequestState};
+
+    const RAISE: &str = "orbit.decision.raise";
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.workspace_root.join("config.toml"),
+        "[crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n",
+    )
+    .expect("human crew");
+    let checkout = fixture.worktree.canonicalize().expect("checkout");
+    std::fs::write(
+        fixture.global_root.join("config.toml"),
+        format!(
+            "[[acts.allow]]\nline = \"true\"\ncwd = {:?}\nby = \"resident\"\n",
+            checkout.display().to_string()
+        ),
+    )
+    .expect("allow list");
+    // The settlement starts the act's run; this worker records nothing.
+    crate::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    let runtime = fixture.runtime();
+    let workspace = runtime.workspace_id().expect("workspace id");
+    let raise = json!({
+        "workspace": workspace,
+        "model": "gemini",
+        "question": "Run the pre-approved line?",
+        "options": [{
+            "label": "Run it",
+            "consequence": "The line runs once.",
+            "acts": [{"kind": "free_form", "command": "true", "cwd": checkout,
+                "reason": "Fixture work."}],
+        }],
+    });
+
+    let mut cycle = resident_cycle_run(&fixture, &runtime, &["promote"]);
+    cycle.workspace = Some(workspace.clone());
+    cycle.allowed_tools = Vec::new();
+    cycle.tool_deny_policy = Some(orbit_types::workflow::ActivityToolDenyPolicy {
+        activity: "resident_cycle".to_string(),
+        disallow_list: vec!["orbit.command.exec".to_string()],
+    });
+    let serving = serve(&fixture, cycle);
+    // The cycle calls from its own worktree, as the step runner starts it.
+    let caller_cwd = std::env::current_dir()
+        .and_then(std::fs::canonicalize)
+        .expect("test cwd");
+    let raised = serving.call(request(RAISE, raise, &caller_cwd));
+    let output = &raised["output"];
+    assert!(output["resident_action_key"].is_string(), "{raised}");
+    assert_eq!(output["state"], "answered", "{raised}");
+    assert_eq!(
+        output["resolution"]["answered_by"], ACT_ALLOW_ACTOR,
+        "{raised}"
+    );
+    assert_eq!(
+        output["resolution"]["allowed"]["words"],
+        json!(["true"]),
+        "{raised}"
+    );
+    let requests =
+        task::list_decision_requests(&runtime, Some(DecisionGate::ActRequest), None, true)
+            .expect("decision requests");
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].state, DecisionRequestState::Answered);
+}
+
 /// ORB-25284: a ledgered write refused after admission (`PolicyDenied`)
 /// and one failing with a non-`RemoteTool` error each carry their stored
 /// key in the broker envelope's `action_key`; a pre-admission denial and

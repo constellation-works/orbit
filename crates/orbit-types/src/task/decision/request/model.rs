@@ -281,6 +281,10 @@ pub struct DecisionResolution {
     /// [`DECISION_APPLIED_EVENT`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub act_apply: Option<super::act::DecisionActApply>,
+    /// Set only when `answered_by` is [`super::act_allow::ACT_ALLOW_ACTOR`]:
+    /// the `[[acts.allow]]` entry and the words it matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<super::act_allow::ActAllowCitation>,
 }
 
 impl DecisionResolution {
@@ -912,6 +916,24 @@ impl DecisionRequest {
             .as_ref()
             .and_then(|resolution| resolution.act_apply.as_ref())
             .is_some_and(super::act::DecisionActApply::is_pending)
+    }
+
+    /// Whether a pre-approved line settled this act request with no press
+    /// and its run failed or ended with no outcome: the operator learns of
+    /// it only from attention.
+    pub fn allowed_run_failed(&self) -> bool {
+        self.resolution.as_ref().is_some_and(|resolution| {
+            resolution.answered_by == super::act_allow::ACT_ALLOW_ACTOR
+                && resolution.act_apply.as_ref().is_some_and(|apply| {
+                    apply.rows.iter().any(|row| {
+                        matches!(
+                            row.state,
+                            super::act::DecisionActState::Failed
+                                | super::act::DecisionActState::Unknown
+                        )
+                    })
+                })
+        })
     }
 
     /// Whether `answer_id` is one of this request's allowed answers.

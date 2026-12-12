@@ -55,7 +55,8 @@ pub(in crate::app::attention) fn finalize_attention_item(
     let plugin_request = request.is_some_and(|request| request.gate == DecisionGate::PluginRequest);
     let base = match item.kind {
         AttentionKind::DecisionOpen if plugin_request => S::Low,
-        AttentionKind::Blocked => S::High,
+        // A line ran unattended and did not finish as approved.
+        AttentionKind::Blocked | AttentionKind::ActFailed => S::High,
         AttentionKind::ReviewWaiting
             if item.detail["waiting_on"] == "approval"
                 || item.detail["waiting_on"] == "completion_hold"
@@ -96,8 +97,14 @@ pub(in crate::app::attention) fn finalize_attention_item(
             item.detail["act"] = json!(act);
             state["act"] = json!(act);
         }
-        item.expires_at = Some(request.expires_at);
         state["decision_id"] = json!(request.id);
+        if item.kind == AttentionKind::ActFailed {
+            // Answered: nothing expires and nothing is left to answer.
+            item.next = decision_show_next(subject, request, "Read what the pre-approved line ran");
+            item.fingerprint = cursor::attention_fingerprint(&item, state);
+            return item;
+        }
+        item.expires_at = Some(request.expires_at);
         let mut answers = subject::decision_answers(subject, request);
         if let Some(apply) = &request.plugin_apply {
             item.detail["plugin"] = json!(apply.plugin);
@@ -109,20 +116,12 @@ pub(in crate::app::attention) fn finalize_attention_item(
             AttentionKind::DecisionOpen | AttentionKind::ActOpen
         ) && !plugin_request
         {
-            let mut next = subject.show_next();
-            next.summary = if item.kind == AttentionKind::ActOpen {
-                "Inspect and answer the act request".into()
+            let summary = if item.kind == AttentionKind::ActOpen {
+                "Inspect and answer the act request"
             } else {
-                "Read the decision options".into()
+                "Read the decision options"
             };
-            next.tool = Some("orbit.decision".into());
-            next.input = Some(
-                json!({"action": "show", "id": request.id, "workspace": subject.workspace.id}),
-            );
-            next.command = format!(
-                "orbit --workspace '{}' decision show {}",
-                subject.workspace.id, request.id
-            );
+            let mut next = decision_show_next(subject, request, summary);
             next.also = answers;
             item.next = next;
         } else if !answers.is_empty() {
@@ -148,6 +147,24 @@ pub(in crate::app::attention) fn finalize_attention_item(
     }
     item.fingerprint = cursor::attention_fingerprint(&item, state);
     item
+}
+
+/// The step that shows `request`: `orbit decision show`, then the task.
+fn decision_show_next(
+    subject: &Subject<'_>,
+    request: &DecisionRequest,
+    summary: &str,
+) -> AttentionNext {
+    let mut next = subject.show_next();
+    next.summary = summary.into();
+    next.tool = Some("orbit.decision".into());
+    next.input =
+        Some(json!({"action": "show", "id": request.id, "workspace": subject.workspace.id}));
+    next.command = format!(
+        "orbit --workspace '{}' decision show {}",
+        subject.workspace.id, request.id
+    );
+    next
 }
 
 pub(super) fn review_hold_attention_item(

@@ -103,6 +103,19 @@ Open act requests appear in `orbit attention` as `act_open` across every
 registered host, naming the request id and linking to `orbit decision show
 <id>`, and drop once answered.
 
+A `free_form` line that matches a live `[[acts.allow]]` entry on the host
+settles at the raise with no press: the raise returns the request `answered`
+by `act:allow`, with `resolution.allowed` naming the entry and the words, and
+the act's run already started. It runs those words directly, with no shell.
+
+Settling needs a lone act on the recommended option, no `ORBIT_*` in the line, an
+entry with `approval = "none"`, a clean checkout on the entry's `branch` when
+it sets one, and the caller its `by` names: `resident` takes only a resident
+cycle's brokered call in that checkout's workspace.
+
+Anything else waits for its approval. `orbit act check '<line>' --cwd <dir>` shows what a line would match.
+A failed run is an `act_failed` attention item.
+
 The raise is refused, naming the act, when:
 
 - the tool is not registered, is a read, or is `orbit.decision.answer`;

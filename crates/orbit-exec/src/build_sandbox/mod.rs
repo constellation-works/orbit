@@ -35,7 +35,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use host_line::{HostLineEnd, HostLineRequest, HostLineRun, run_host_line};
+pub use host_line::{HostLine, HostLineEnd, HostLineRequest, HostLineRun, run_host_line};
 pub use linux::compile_linux_build_argv;
 pub use macos::compile_macos_build_profile;
 pub use script::{

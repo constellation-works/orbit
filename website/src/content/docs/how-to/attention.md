@@ -29,6 +29,7 @@ An open decision may be folded into its hold, block or review. An open act reque
 | `blocked` | An untriaged automation block waiting on operator triage; excludes human-set or already-triaged blocks. |
 | `decision_open` | A decision request is waiting on a human answer. An act request is reported as `act_open`, never here. |
 | `act_open` | An act request is waiting on operator approval. |
+| `act_failed` | A command line pre-approved in `[[acts.allow]]` settled with no approval, and its run failed or ended with no outcome. |
 | `review_waiting` | A `review` task waiting on an operator: human approval of a settled review, an exhausted review budget, a delivery/completion hold, or an unmet-criteria hold. |
 | `review_delivery_stalled` | A review task's PR stopped landing, or its current head conflicts or fails a required check for 30 minutes without a delivery run or repair. |
 | `run_failed` | A recent job run failed. |
