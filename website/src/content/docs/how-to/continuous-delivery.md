@@ -60,8 +60,9 @@ orbit task show "$TASK_ID" --fields status,context_files
 ### If you edit a piloted task
 
 Editing the description or acceptance criteria makes the assessment stale.
-Dispatch holds the task as `pilot_assessment_stale` until a fresh pilot
-completes.
+Dispatch also holds a task as `pilot_assessment_stale` when its latest pilot
+receipt predates Orbit's shipped feasibility rules. A fresh assessment clears
+the stale hold; an authorized operator can also bypass it with `no-pilot`.
 
 Tasks tagged `no-diff-expected` or `no-diff-needed` are exempt. A no-diff
 task's result lies outside the repository, so its pilot assessment no longer
@@ -75,9 +76,16 @@ The routine and the drain queue a fresh pilot when:
 
 - you edit the description or acceptance criteria of a task without a no-diff
   tag; or
+- Orbit's shipped pilot feasibility rules change and the latest receipt lacks
+  the current rules digest; or
 - a person or an agent session edits `context_files` on a `proposed` or
   `backlog` task whose latest assessment holds a warning or an admission hold
   (the usual answer to a scope or footprint finding).
+
+Scheduled discovery and an `--approve-proposed` drain also queue a fresh pilot
+when the feasibility-rule digest is outdated and no live claim holds the task.
+If a requested re-check finds outdated feasibility rules, it runs a full
+assessment with `mode_reason: feasibility_rules_changed`.
 
 Neither the routine nor the drain pilots a no-diff task. A comment, a plan or
 execution-summary update, the pilot's own selector writes, the selectors a run
@@ -187,10 +195,10 @@ whose `context_files` overlap cannot run at once;
 | `surface_reserved` | A critical or high-priority task ahead in the queue is waiting on file locks this task overlaps. | Nothing. It starts once that task starts. |
 | `awaiting_footprint`, `awaiting_exclusive_slot` | The task has no `context_files`, so it holds no lock. With an enabled pilot, the drain waits for the pilot to fill them in, then runs the task alone. | File such tasks as `proposed` so the pilot prepares them first, have an operator [waive readiness](/how-to/dashboard/tasks/#waive-readiness), or disable the preparation routine to let the drain run it beside other work. |
 | `perf_lane_busy` | The task is tagged `performance` or `perf-review`, and another such task holds this host's perf lane. The detail names that task. | Nothing. See [Perf lane holds](#perf-lane-holds). |
-| `pilot_assessment_stale` | The description or criteria changed after the last assessment. | [Wait for the automatic pilot or repilot the task](#if-you-edit-a-piloted-task). |
+| `pilot_assessment_stale` | The description or criteria changed, or the latest receipt predates the shipped feasibility rules. | [Wait for the automatic pilot or repilot the task](#if-you-edit-a-piloted-task). |
 | `pilot_duplicate`, `pilot_already_landed` | The latest pilot assessment found duplicate or already-landed work. | Read the finding in the task comments, then repilot or [record a decision](#override-a-pilot-admission-hold). |
 | `native_os_required` | The criteria need native-host evidence this host cannot produce. | Route the task to a capable host, re-scope the criteria, or [record a decision](#override-a-pilot-admission-hold). |
-| `host_operational_handoff` | The latest pilot disposition is host-operational, and the work still matches that assessment. | Re-scope the acceptance criteria, or [record a decision](#override-a-pilot-admission-hold). Adding `no-pilot` does not release this hold. |
+| `host_operational_handoff` | The latest pilot disposition is host-operational, or its `utility_warnings` include `sandboxed_git_metadata`. That warning can accompany a `selectors` disposition and keeps the hold across plan or `context_files` edits while it remains unresolved. | Re-scope the task or [record a decision](#override-a-pilot-admission-hold). Adding `no-pilot` does not release this hold. |
 | `crew_not_allowed` | A [crew restriction](#restrict-a-window-to-some-crews) excludes the task's crew. | Change the task's crew or widen the restriction. |
 | `human_crew` | The task is assigned to a [human crew](/reference/config/#human-crews), so no drain admits it. | Reassign it to an agent crew. |
 | `no_drain_tag` | The task carries `no-drain`: it ships only when you ship it explicitly, and a drain does not auto-approve it. | Remove the tag. |
