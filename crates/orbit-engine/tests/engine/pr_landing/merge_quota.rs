@@ -8,6 +8,9 @@ use orbit_types::workflow::{
 
 use super::*;
 
+/// Core calls left when the merge is requested: exactly the delivery reserve.
+const RESERVE_AFTER_POLL: u64 = 100;
+
 #[test]
 fn local_graphql_pr_list_refusal_reaches_owner_recovery() {
     isolated(
@@ -211,6 +214,37 @@ fn local_merge_quota_holds_and_reobserves_before_resending() {
                     ));
                 }
             }
+        },
+    );
+}
+
+/// The merge request spends the delivery reserve that completion's polling
+/// reads may not: with the bucket at the reserve, the merge still goes out.
+#[test]
+fn merge_spends_the_delivery_reserve_that_polling_reads_may_not() {
+    isolated(
+        "merge_quota::merge_spends_the_delivery_reserve_that_polling_reads_may_not",
+        |sandbox| {
+            let (fx, host) = fx_host(sandbox);
+            open_for_completion(&fx, &host);
+            fx.script_lines("required-checks-outcomes", &["success"]);
+            let now = u64::try_from(Utc::now().timestamp()).unwrap();
+            let reset = now + 300;
+            quota_capacity(&fx, reset, RESERVE_AFTER_POLL, 4000);
+            let store = GithubQuotaStore::new(fx.forge.join("quota-reserve"));
+            let result = complete_at(&host, &fx.complete_input(), now, store.clone()).unwrap();
+            assert_eq!(result["merge"]["merged"], true, "{result}");
+            assert_eq!(fx.merge_requests(), squash(&fx.candidate));
+            let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+            let core = store
+                .status(&GithubQuotaPolicy::default(), &account, now)
+                .resources
+                .into_iter()
+                .find(|resource| resource.resource == github_quota::RESOURCE_CORE)
+                .unwrap();
+            assert_eq!(core.calls.delivery_mutation, 1, "{core:?}");
+            assert_eq!(core.refused.delivery_mutation, 0, "{core:?}");
+            assert_eq!(core.remaining, Some(RESERVE_AFTER_POLL - 1), "{core:?}");
         },
     );
 }

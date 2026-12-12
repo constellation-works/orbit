@@ -10,7 +10,7 @@ use super::reviewed::ensure_pr_head_is_reviewed;
 use crate::context::HostEnvironment;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::pr_answers::answers::{
-    PullRequestStatus, read_pr_status_before,
+    PullRequestStatus, read_pr_status_final_before,
 };
 use crate::executor::automation::vcs::pr_answers::{DeliveryPin, PrMergeState, classify_pr_state};
 
@@ -116,7 +116,7 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
                 "missing or inconsistent pinned PR identity".into(),
             ));
         }
-        let status = read_pr_status_before(
+        let status = read_pr_status_final_before(
             scope.host,
             scope.workspace(),
             scope.pr_number,

@@ -252,6 +252,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "machine.github_quota.delivery_reserve_percent": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "machine.github_quota.refresh_interval_seconds": {
       "scope": "built-in",
       "state": "default",

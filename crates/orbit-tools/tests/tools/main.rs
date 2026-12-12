@@ -21,6 +21,8 @@ mod github_log_cache;
 mod github_quota;
 #[cfg(unix)]
 mod github_quota_attribution;
+#[cfg(unix)]
+mod github_quota_delivery_reserve;
 mod mcp_definitions;
 mod plugin_admission;
 mod plugin_build;

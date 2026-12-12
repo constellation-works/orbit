@@ -24,6 +24,16 @@ pub(crate) fn run(
     operation: &str,
     input: &Value,
 ) -> Result<Value, OrbitError> {
+    super::quota_scope::run(operation, input, || {
+        run_operation(process_env, operation, input)
+    })
+}
+
+fn run_operation(
+    process_env: &orbit_common::Env,
+    operation: &str,
+    input: &Value,
+) -> Result<Value, OrbitError> {
     match operation {
         super::CI_RERUN_PLAN => super::ci_rerun::ci_rerun_plan(process_env, input),
         super::CI_CURRENT_GATES => super::emission::current_gates(process_env, input),

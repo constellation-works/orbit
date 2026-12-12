@@ -276,7 +276,8 @@ pub fn completion_core_capacity_restored(
 
 /// Run one VCS process and return its outcome, failed or not.
 ///
-/// A `gh` call is delivery's spend of the host's GitHub quota: it is admitted
+/// A `gh` call is delivery's spend of the host's GitHub quota, as polling or as
+/// a delivery mutation (see [`super::quota_scope`]): it is admitted
 /// against the host record first, so a hold after a rate-limit answer refuses
 /// it locally with a typed throttle and nothing runs, and its result is
 /// recorded so a rate-limit answer holds every other reader on the host.
@@ -293,7 +294,7 @@ pub(in crate::executor::automation::vcs) fn run_vcs_process(
     }
     orbit_tools::github_quota::run_gh_request(
         process_env,
-        orbit_tools::github_quota::GithubCaller::Delivery,
+        super::quota_scope::delivery_caller(),
         &request,
     )
 }
@@ -320,7 +321,7 @@ pub(in crate::executor::automation::vcs) fn run_vcs_process_within(
     let deadline = orbit_tools::github_quota::gh_request_deadline(&request, admit_started);
     let admission = orbit_tools::github_quota::admit_gh_request(
         process_env,
-        orbit_tools::github_quota::GithubCaller::Delivery,
+        super::quota_scope::delivery_caller(),
         &request,
     );
     let admit_elapsed_ms = u64::try_from(admit_started.elapsed().as_millis()).unwrap_or(u64::MAX);

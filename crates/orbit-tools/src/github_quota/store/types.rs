@@ -16,6 +16,10 @@ pub const DEFAULT_AGENT_RESERVE_PERCENT: u8 = 20;
 /// Default share of a resource's limit kept back from background reads.
 pub const DEFAULT_BACKGROUND_RESERVE_PERCENT: u8 = 10;
 
+/// Default share of a resource's limit kept back for delivery mutations: 100
+/// calls of a 5,000-call bucket.
+pub const DEFAULT_DELIVERY_RESERVE_PERCENT: u8 = 2;
+
 /// Default shortest interval between two rate-limit endpoint reads on a host.
 pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -24,8 +28,14 @@ pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 #[serde(rename_all = "snake_case")]
 pub enum GithubCaller {
     /// The private VCS operations behind PR open, completion, landing and merge,
-    /// and the task PR forge's delivery operations. Runs the quota to zero.
+    /// and the task PR forge's delivery operations, except the mutation class.
+    /// Its polling reads stop at the delivery reserve.
     Delivery,
+    /// The delivery calls that finish a delivery: merge and auto-merge
+    /// requests, the reads completion's final pass needs just before or after
+    /// them, and CI rerun requests. The only class that spends the delivery
+    /// reserve, down to an exhausted hold.
+    DeliveryMutation,
     /// The CI and security-alert sweeps, auto-task sources, and `github.*`
     /// calls a deterministic job step makes.
     Background,
@@ -35,10 +45,16 @@ pub enum GithubCaller {
 }
 
 impl GithubCaller {
+    /// Whether the class is delivery's, mutations included.
+    pub fn is_delivery(self) -> bool {
+        matches!(self, Self::Delivery | Self::DeliveryMutation)
+    }
+
     /// The caller class as the status surface and refusals name it.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Delivery => "delivery",
+            Self::DeliveryMutation => "delivery_mutation",
             Self::Background => "background",
             Self::Agent => "agent",
         }
@@ -52,18 +68,36 @@ pub struct GithubQuotaPolicy {
     pub agent_reserve_percent: u8,
     /// Share of the limit background reads may not spend; 0 disables their refusal.
     pub background_reserve_percent: u8,
+    /// Share of the limit only delivery mutations may spend; every other
+    /// caller, delivery polling included, is refused at or below it. 0 keeps
+    /// no reserve.
+    pub delivery_reserve_percent: u8,
     /// Shortest interval between two rate-limit endpoint reads on the host.
     pub refresh_interval: Duration,
 }
 
 impl GithubQuotaPolicy {
-    /// The number of calls `caller` must leave in a bucket of `limit`.
-    /// Delivery keeps none; a reserve of 0 keeps none.
+    /// The number of calls `caller` must leave in a bucket of `limit`. Delivery
+    /// reads leave the delivery reserve; agent and background reads leave the
+    /// larger of their own and the delivery reserve, or none when their own
+    /// reserve is 0 (that disables their refusal). A delivery mutation leaves
+    /// none.
     pub fn reserve_calls(&self, caller: GithubCaller, limit: u64) -> u64 {
         let percent = match caller {
-            GithubCaller::Delivery => 0,
-            GithubCaller::Background => self.background_reserve_percent,
-            GithubCaller::Agent => self.agent_reserve_percent,
+            GithubCaller::DeliveryMutation => 0,
+            GithubCaller::Delivery => self.delivery_reserve_percent,
+            GithubCaller::Background | GithubCaller::Agent => {
+                let own = if caller == GithubCaller::Agent {
+                    self.agent_reserve_percent
+                } else {
+                    self.background_reserve_percent
+                };
+                if own == 0 {
+                    0
+                } else {
+                    own.max(self.delivery_reserve_percent)
+                }
+            }
         };
         (limit.saturating_mul(u64::from(percent.min(100)))).div_ceil(100)
     }
@@ -78,6 +112,7 @@ impl Default for GithubQuotaPolicy {
         Self {
             agent_reserve_percent: DEFAULT_AGENT_RESERVE_PERCENT,
             background_reserve_percent: DEFAULT_BACKGROUND_RESERVE_PERCENT,
+            delivery_reserve_percent: DEFAULT_DELIVERY_RESERVE_PERCENT,
             refresh_interval: DEFAULT_REFRESH_INTERVAL,
         }
     }
@@ -113,6 +148,8 @@ pub struct CallCounts {
     #[serde(default)]
     pub delivery: u64,
     #[serde(default)]
+    pub delivery_mutation: u64,
+    #[serde(default)]
     pub background: u64,
     #[serde(default)]
     pub agent: u64,
@@ -122,6 +159,7 @@ impl CallCounts {
     /// Calls across every class.
     pub fn total(&self) -> u64 {
         self.delivery
+            .saturating_add(self.delivery_mutation)
             .saturating_add(self.background)
             .saturating_add(self.agent)
     }
@@ -129,6 +167,7 @@ impl CallCounts {
     pub(super) fn bump(&mut self, caller: GithubCaller) {
         let slot = match caller {
             GithubCaller::Delivery => &mut self.delivery,
+            GithubCaller::DeliveryMutation => &mut self.delivery_mutation,
             GithubCaller::Background => &mut self.background,
             GithubCaller::Agent => &mut self.agent,
         };
@@ -170,6 +209,7 @@ pub struct GithubQuotaStatus {
     pub refresh_error: Option<String>,
     pub agent_reserve_percent: u8,
     pub background_reserve_percent: u8,
+    pub delivery_reserve_percent: u8,
     pub resources: Vec<GithubResourceStatus>,
 }
 
@@ -188,6 +228,7 @@ pub struct GithubResourceStatus {
     pub agent_reads_refused: bool,
     pub background_reads_refused: bool,
     pub delivery_reads_refused: bool,
+    pub delivery_mutations_refused: bool,
     /// Calls each caller class made in the current window.
     pub calls: CallCounts,
     /// Reads refused locally in the current window.

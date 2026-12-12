@@ -78,6 +78,9 @@ pub(crate) fn build_context_from_roots(
             background_reserve_percent: runtime_config
                 .snapshot
                 .machine_github_quota_background_reserve_percent,
+            delivery_reserve_percent: runtime_config
+                .snapshot
+                .machine_github_quota_delivery_reserve_percent,
             refresh_interval: std::time::Duration::from_secs(u64::from(
                 runtime_config
                     .snapshot

@@ -630,7 +630,9 @@ fn zero_reserve_disables_the_class_refusal() {
         QuotaRefusalReason::Reserve
     );
     assert!(admit(&defaults, Background).is_err());
-    assert!(admit(&defaults, Delivery).is_ok());
+    // Delivery polling reads stop at the delivery reserve; its mutations do not.
+    assert!(admit(&defaults, Delivery).is_err());
+    assert!(admit(&defaults, GithubCaller::DeliveryMutation).is_ok());
 }
 
 /// Criterion 5: a refused, unauthenticated or unreadable rate-limit answer
@@ -1004,6 +1006,7 @@ fn refusal_decided_when_budget_expires_is_not_counted_and_returns_timeout() {
             let r = f.core(&acct, now).refused;
             let got = match caller {
                 Delivery => r.delivery,
+                GithubCaller::DeliveryMutation => r.delivery_mutation,
                 Background => r.background,
                 Agent => r.agent,
             };
