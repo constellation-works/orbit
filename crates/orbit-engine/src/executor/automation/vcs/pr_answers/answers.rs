@@ -695,14 +695,16 @@ pub(in crate::executor::automation::vcs) struct RequiredCheckRun {
     pub(in crate::executor::automation::vcs) app_id: Option<u64>,
 }
 
-/// The caller class assigned to required-check reads. These reads use GraphQL,
-/// which has no delivery reserve, so neither variant applies a delivery floor.
+/// The caller class for required-check and hosted Bubblewrap evidence reads.
+/// GraphQL reads have no delivery reserve, but policy and hosted-evidence reads
+/// can also use Core REST. `Ordinary` stops at the Core delivery reserve;
+/// `FinalPass` may spend it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::executor::automation::vcs) enum RequiredChecksQuota {
-    /// Ordinary required-check evidence; GraphQL has no delivery reserve.
+    /// Ordinary evidence reads stop at the Core delivery reserve on Core REST.
     Ordinary,
-    /// Completion's final pass before a merge; GraphQL still has no delivery
-    /// reserve to spend.
+    /// Completion's final-pass evidence reads may spend the Core delivery
+    /// reserve on Core REST.
     FinalPass,
 }
 

@@ -138,9 +138,11 @@ pub(crate) const CI_CURRENT_GATES: &str = "ci.current_gates";
 pub(crate) const CI_RERUN_PLAN: &str = "ci.rerun_plan";
 
 /// Marks a `pr.status`, `pr.view` or `pr.required_checks` read as part of
-/// completion's final pass and assigns it to the delivery mutation caller
-/// class. These PR queries use GraphQL, which has no delivery reserve; Core
-/// requests assigned to the mutation class may spend the Core delivery reserve.
+/// completion's final pass and assigns its Core requests to the delivery
+/// mutation caller class. GraphQL queries have no Core delivery reserve, but
+/// these operations can also make Core REST calls, such as branch-rule reads
+/// for `pr.required_checks` and REST rollup fallbacks for `pr.status`. When
+/// marked as a final pass, those requests may spend the Core delivery reserve.
 pub(crate) const FINAL_PASS_FIELD: &str = "final_pass";
 
 /// Whether `operation` mutates a remote Git branch/ref, pull request, or
