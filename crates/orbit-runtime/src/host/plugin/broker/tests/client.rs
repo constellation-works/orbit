@@ -83,3 +83,39 @@ fn a_response_still_arriving_at_the_deadline_is_refused() {
     let (sent, total) = broker.join().unwrap();
     assert!(sent < total, "the caller gave up before the frame finished");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_listener_queue_expires_the_connect_deadline() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+    let dir = tempfile::Builder::new()
+        .prefix("orbit-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = dir.path().join("broker.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    // SAFETY: listener owns a live listening socket; backlog zero admits one peer on Linux.
+    assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+    let _queued = UnixStream::connect(&socket).unwrap();
+    let deadline_ms = u64::try_from(
+        (SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + Duration::from_millis(250))
+            .as_millis(),
+    )
+    .unwrap();
+    let started = Instant::now();
+    let result = forward_call_with_status(
+        &socket,
+        "github.pr.delivery",
+        json!({"number":"1", "deadline_ms":deadline_ms}),
+        Path::new("/"),
+        None,
+        "cli",
+    );
+    let elapsed = started.elapsed();
+    let Err(ForwardCallError::CallerAudit(error)) = result else {
+        panic!("connect deadline must be caller audited");
+    };
+    assert!(error.to_string().contains("deadline elapsed"), "{error}");
+    assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+}
