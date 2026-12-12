@@ -192,7 +192,7 @@ For example, a task tagged `os:macos` that requires `xcode` runs only on a macOS
 
 **Known serving hosts.** The write-time check names the missing labels and every known label set. Known hosts are this host plus every executor whose census row in this workspace was declared within the last seven days. A pull-drain follower becomes known only after it pulls from this workspace.
 
-**Named wait example.** While no live host (this host or a follower with a live census row) carries `gpu`, Orbit reports ``waits for a host labelled `gpu` (requires_labels): no registered serving host carries them``.
+**Named wait example.** When no registered serving host carries `gpu` together with the task's `os:` tags, Orbit reports ``waits for a host labelled `gpu` (requires_labels): no registered serving host carries them``. When a registered serving host carries them but none is pulling now, it reports ``waits for a host labelled `gpu` (requires_labels): no host carrying them is pulling now (<host> last pulled 12 min ago)`` instead.
 
 **Grants pin ownership.** Any non-empty `granted_tools` pins execution to the task's owner host, even for tools outside coordination. Pull admission withholds the task from every follower and names the granted tools.
 
@@ -210,13 +210,13 @@ ui = ["visual-fixture"]
 ```
 
 - **Effective set.** Orbit takes the sorted, deduplicated union of the task's `requires_labels` and the labels mapped by all its tags.
-- **Normalization and layering.** Tags match after trimming and lowercasing. Blank tags, duplicate normalized keys and invalid labels fail config load. An empty array disables an inherited mapping; workspace entries replace global entries with the same spelling. The default map is empty.
+- **Normalization and layering.** Tags match after trimming and lowercasing. Blank tags, duplicate normalized keys and invalid labels fail config load. A workspace `[workflow.tag_requires_labels]` table replaces the whole global table, not one tag, so restate any inherited entry it keeps. An empty array (`ui = []`) disables the inherited `ui` mapping and drops every other inherited mapping too. The default map is empty.
 - **Evaluation.** Derived labels are evaluated at every admission, even for tasks filed before the mapping existed. They are never stored in `requires_labels`, so clearing the task field leaves tag requirements in force.
 - **Coverage.** Local discovery, explicit ship, readiness, placement waits, creation crew draws, pull admission (including repairs) and executor-census affinity all use the effective set. The owner's mapping applies to pull requests and cannot be weakened by a follower. The built-in `ui` browser-kit requirement stays in force.
 
 Orbit's [workspace policy example](../../config/orbit-workspace.toml) maps `ui` to `visual-fixture`. During rollout, merge that table into the owning workspace and add `visual-fixture` to `machine.labels` only on hosts where `scripts/dashboard/visual-fixture-server.sh busy-workspace` passes inside the managed worker runtime with a disposable home and workspace.
 
-A working browser kit or a host-shell fixture run alone does not establish that capability. Hosts whose worker denies the backend must omit the label. If no serving host carries it, UI tasks wait; Orbit never infers a capability from the OS.
+A working browser kit or a host-shell fixture run alone does not establish that capability. Hosts whose worker denies the backend must omit the label. If no registered serving host carries it, `orbit task add` refuses a UI task; if a carrier is registered but none is live, UI tasks wait; Orbit never infers a capability from the OS.
 
 <a id="worker-containment"></a>
 

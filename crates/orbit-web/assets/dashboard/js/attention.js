@@ -1,0 +1,550 @@
+// Orbit dashboard Work › Attention (operator acts §9, stage 6).
+// Pure vanilla JS, split into ES modules with no build step.
+//
+// Renders `GET /api/attention`: the same items, kinds, severities, reasons and
+// order that `orbit attention` returns for the selected host and workspace
+// scope, including other registered hosts. Adds no rules of its own.
+//
+// The attention read can take ~25 s against a 20 s federated budget, so this
+// page never polls on a short timer: it reads once on open for the current
+// visit and on explicit Refresh, keeping the last good list visible while a
+// refresh runs and showing how old it is. Unreachable, slow or degraded hosts
+// are shown explicitly with their reason, and "Nothing needs attention" appears
+// only when every host answered cleanly.
+
+import {
+  captureWorkspaceVisit,
+  el,
+  formatAge,
+  formatDateTime,
+  getWorkspace,
+  isAggregateView,
+  onWorkspaceChange,
+  pinnedInfoHint,
+  setBadgeDescription,
+  setRailCountText,
+  syncNodes,
+} from './common.js';
+import {
+  buildAttentionDetail,
+  clearDecisionCardCache,
+  isWriteNext,
+  itemAgeText,
+  primaryRef,
+  resetAttentionActionState,
+  severityPill,
+} from './attention-actions.js';
+
+const $ = (id) => document.getElementById(id);
+
+// Leave room for a 25 s owner read, the 20 s federated budget, and a first-hop
+// SSH forward (bounded at 60 s server-side).
+const ATTENTION_TIMEOUT_MS = 75_000;
+
+// Matches the `.attention-triage` breakpoint in health.css.
+const NARROW_LAYOUT = window.matchMedia("(max-width: 900px)");
+
+const PANEL_HINT = "Lists the exact items `orbit attention` returns for this scope, including registered hosts. Reads on open and on Refresh, never on a short timer. Write actions open the call card and run once as the operator.";
+
+// The last good envelope for the current host/workspace visit.
+let current = null;
+// The last read failure for the current visit (kept beside `current` if a
+// refresh fails after an earlier good read).
+let failure = null;
+// In-flight read for the current visit.
+let running = null;
+// Monotonic sequence number for out-of-order response fencing.
+let issued = 0;
+// Currently selected item id, or null for default (first item on desktop,
+// none on narrow screens).
+let selectedId = null;
+// Rendered items by id for the current response.
+let itemsById = new Map();
+
+onWorkspaceChange(() => {
+  current = null;
+  failure = null;
+  running = null;
+  selectedId = null;
+  itemsById = new Map();
+  resetAttentionActionState();
+  setAttentionRailCount(null);
+});
+
+function visitIsCurrent(entry) {
+  return Boolean(entry && entry.visit.isCurrent());
+}
+
+function attentionScopeQuery() {
+  if (isAggregateView()) return "?workspace=all";
+  const ws = getWorkspace();
+  return ws ? `?workspace=${encodeURIComponent(ws)}` : "?workspace=all";
+}
+
+async function requestAttention(visit) {
+  const query = attentionScopeQuery();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), ATTENTION_TIMEOUT_MS);
+  try {
+    const res = await fetch(visit.path(`/api/attention${query}`), {
+      headers: { accept: "application/json" },
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    let body = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch (_) {
+      body = null;
+    }
+    if (res.ok) return { body };
+    const message = body && typeof body.error === "string" ? body.error.trim() : "";
+    if (res.status === 404 && !message) return { unavailable: true };
+    const error = new Error(message || `/api/attention: HTTP ${res.status}`);
+    error.status = res.status;
+    if (body && typeof body.code === "string") error.code = body.code;
+    throw error;
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error(`attention did not answer within ${ATTENTION_TIMEOUT_MS / 1000} seconds`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function supersedes(seq, mode, shown) {
+  if (seq > shown.after) return true;
+  return mode === "refresh" && (shown.mode !== "refresh" || seq > shown.seq);
+}
+
+function adopt(visit, seq, mode, body) {
+  current = { visit, body, seq, mode, after: issued, receivedAt: Date.now() };
+}
+
+async function load(mode) {
+  const visit = captureWorkspaceVisit();
+  if (running && running.visit.isCurrent() && (mode !== "refresh" || running.mode === "refresh")) {
+    return running.promise;
+  }
+  const entry = { visit, mode };
+  const seq = ++issued;
+  const settles = () => visit.isCurrent() && (!visitIsCurrent(current) || supersedes(seq, mode, current));
+  entry.promise = (async () => {
+    try {
+      const result = await requestAttention(visit);
+      if (!settles()) return;
+      if (result.unavailable) {
+        current = null;
+        failure = { visit, unavailable: true };
+      } else if (result.body && Array.isArray(result.body.items)) {
+        if (mode === "refresh") clearDecisionCardCache();
+        adopt(visit, seq, mode, result.body);
+        failure = null;
+      } else {
+        failure = { visit, message: "the server returned no attention envelope" };
+      }
+    } catch (error) {
+      if (!settles()) return;
+      failure = { visit, message: error.message || String(error) };
+    } finally {
+      if (running === entry) running = null;
+      if (visit.isCurrent()) renderAttention();
+    }
+  })();
+  running = entry;
+  renderAttention();
+  return entry.promise;
+}
+
+/// Called when the Attention view opens or on a dashboard tick while it is
+/// open: reads once for this visit, and on subsequent ticks only repaints the
+/// age of the last good read so a 25 s attention read is never polled.
+export function openAttention() {
+  if (visitIsCurrent(current) || (failure && failure.visit.isCurrent())) {
+    renderMeta();
+    return Promise.resolve();
+  }
+  return load("open");
+}
+
+/// Explicit Refresh button (and post-action refresh). Keeps the last good list
+/// visible while the refresh runs.
+export function refreshAttention() {
+  return load("refresh");
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function hostsOf(body) {
+  return Array.isArray(body?.hosts) ? body.hosts : [];
+}
+
+function acknowledgedOf(body) {
+  return Array.isArray(body?.acknowledged) ? body.acknowledged : [];
+}
+
+function unansweredHosts(body) {
+  return hostsOf(body).filter((host) => host && host.reachability !== "reachable");
+}
+
+/// Every degraded host or source reported by the read, combining `degraded[]`
+/// with any non-reachable entry in `hosts[]` that lacks its own degraded row.
+function degradedEntries(body) {
+  const raw = Array.isArray(body?.degraded) ? body.degraded : [];
+  const entries = raw.map((entry) => ({
+    scope: String(entry?.scope || ""),
+    kind: String(entry?.kind || ""),
+    code: String(entry?.code || "degraded"),
+    message: String(entry?.message || "Source could not be read"),
+    subject: entry?.subject ? String(entry.subject) : "",
+  }));
+  for (const host of unansweredHosts(body)) {
+    const scopeName = `host:${host.name || host.machine_id}`;
+    const alreadyListed = entries.some((entry) =>
+      entry.scope === scopeName
+      || entry.scope === `host:${host.machine_id}`
+      || (host.name && entry.scope.toLowerCase() === `host:${host.name.toLowerCase()}`),
+    );
+    if (!alreadyListed) {
+      entries.push({
+        scope: scopeName,
+        kind: "host_unhealthy",
+        code: String(host.reachability || "unreachable"),
+        message: `Host ${host.name || host.machine_id} did not answer (${host.reachability || "unreachable"})`,
+        subject: "",
+      });
+    }
+  }
+  return entries;
+}
+
+function allHostsAnswered(body) {
+  return degradedEntries(body).length === 0
+    && unansweredHosts(body).length === 0
+    && acknowledgedOf(body).length === 0;
+}
+
+function setAttentionRailCount(body) {
+  const node = $("rail-count-attention");
+  if (!node) return;
+  if (!body || !Array.isArray(body.items)) {
+    node.textContent = "";
+    node.classList.remove("alert");
+    setBadgeDescription(node, "");
+    return;
+  }
+  const items = body.items;
+  const degraded = degradedEntries(body);
+  if (items.length === 0 && degraded.length === 0) {
+    node.textContent = "";
+    node.classList.remove("alert");
+    setBadgeDescription(node, "");
+    return;
+  }
+  const urgent = items.some((item) => item.severity === "critical" || item.severity === "high") || degraded.length > 0;
+  const label = items.length > 0 ? String(items.length) : "!";
+  setRailCountText(node, degraded.length > 0 && items.length === 0 ? "degraded" : String(items.length), label);
+  node.classList.toggle("alert", urgent);
+  const parts = [];
+  if (items.length) parts.push(plural(items.length, "attention item"));
+  if (degraded.length) parts.push(plural(degraded.length, "degraded source"));
+  setBadgeDescription(node, parts.join(" · "));
+}
+
+function renderMeta() {
+  const meta = $("attention-meta");
+  const countNode = $("attention-count");
+  const button = $("attention-refresh");
+  const busy = Boolean(running && running.visit.isCurrent());
+  if (button) {
+    button.disabled = busy;
+    button.textContent = busy ? "Refreshing…" : "Refresh";
+  }
+  if (!meta || !countNode) return;
+  if (!visitIsCurrent(current)) {
+    const unavailable = failure && failure.unavailable && failure.visit.isCurrent();
+    meta.textContent = busy
+      ? "Reading attention…"
+      : unavailable
+        ? "Not available on this host"
+        : "Not read yet";
+    meta.title = "";
+    countNode.textContent = "-";
+    return;
+  }
+  const body = current.body;
+  const readAt = new Date(current.receivedAt);
+  const age = formatAge(readAt);
+  const hosts = hostsOf(body);
+  const degraded = degradedEntries(body);
+  const metaParts = [`Read ${age} ago`];
+  if (hosts.length > 0) {
+    const answered = hosts.length - unansweredHosts(body).length;
+    metaParts.push(`${answered} of ${plural(hosts.length, "host")} answered`);
+  }
+  if (degraded.length > 0) metaParts.push(`${degraded.length} degraded`);
+  if (busy) metaParts.push("refreshing…");
+  meta.textContent = metaParts.join(" · ");
+  meta.title = `Read at ${formatDateTime(readAt, { seconds: true })}`;
+
+  const items = Array.isArray(body.items) ? body.items : [];
+  const countParts = [plural(items.length, "item")];
+  if (body.counts?.truncated && Number.isFinite(body.counts?.matching)) {
+    countParts[0] = `${items.length} of ${body.counts.matching} items`;
+  }
+  if (degraded.length > 0) countParts.push(`${degraded.length} degraded`);
+  countNode.textContent = countParts.join(" · ");
+}
+
+function triageNode() {
+  const body = $("attention-body");
+  return body ? body.querySelector(":scope > .attention-triage") : null;
+}
+
+function redrawDetail() {
+  const triage = triageNode();
+  const detail = triage && triage.querySelector(".attention-detail");
+  if (!detail) return;
+  detail.dataset.shown = "";
+  applySelection(triage);
+}
+
+const actionHooks = {
+  redrawDetail,
+  keepSelected: (id) => { selectedId = id; },
+  refresh: () => { void load("refresh"); },
+};
+
+function actionCue(item) {
+  if (item.kind === "act_open") return "Act";
+  if (item.refs?.decision_id) return "Decision";
+  if (isWriteNext(item.next) || (Array.isArray(item.next?.also) && item.next.also.some(isWriteNext))) return "Run";
+  return "";
+}
+
+function queueRowNode(item) {
+  const ref = primaryRef(item);
+  const age = itemAgeText(item);
+  const wsName = item.workspace?.name || item.workspace?.id || "";
+  const hostName = item.host?.name || item.host?.machine_id || "";
+  const scopeLabel = [wsName, hostName].filter(Boolean).join(" · ");
+  const cue = actionCue(item);
+  const ageNode = age ? el("span", { class: "attention-age mono", text: age }) : null;
+  if (ageNode && item.since) ageNode.title = formatDateTime(item.since, { seconds: true });
+
+  const head = el("span", { class: "attention-row-head" }, [
+    severityPill(item.severity),
+    el("span", { class: "attention-kind mono", text: item.kind || "-" }),
+    ref ? el("span", { class: "attention-ref mono", text: ref.value }) : null,
+    ageNode,
+  ]);
+  const reason = el("span", { class: "attention-preview", text: item.reason || "" });
+  const sub = el("span", { class: "attention-row-meta" }, [
+    scopeLabel ? el("span", { class: "attention-scope", text: scopeLabel }) : null,
+    item.task?.title ? el("span", { class: "attention-task-title", text: item.task.title }) : null,
+    cue ? el("span", { class: "attention-cue", text: cue }) : null,
+  ]);
+
+  const button = el("button", { class: `attention-row severity-${item.severity || "low"}`, type: "button" }, [
+    head,
+    reason,
+    sub,
+  ]);
+  button.dataset.item = item.id;
+  button.setAttribute("aria-controls", "attention-detail");
+  button.addEventListener("click", (event) => selectItem(item.id, event.detail === 0));
+  return button;
+}
+
+function applySelection(triage = triageNode()) {
+  if (!triage) return;
+  const detail = triage.querySelector(".attention-detail");
+  const rows = [...triage.querySelectorAll(".attention-row")];
+  let chosen = rows.find((row) => row.dataset.item === selectedId);
+  if (!chosen) {
+    selectedId = null;
+    chosen = NARROW_LAYOUT.matches ? undefined : rows[0];
+  }
+  for (const row of rows) row.setAttribute("aria-expanded", String(row === chosen));
+  const pane = Boolean(chosen) && !NARROW_LAYOUT.matches;
+  triage.classList.toggle("has-detail", pane);
+  detail.hidden = !chosen;
+  detail.tabIndex = pane ? 0 : -1;
+  if (!chosen) {
+    detail.dataset.shown = "";
+    detail.replaceChildren();
+    if (detail.parentNode !== triage) triage.append(detail);
+    return;
+  }
+  if (detail.dataset.shown !== chosen.dataset.item) {
+    detail.dataset.shown = chosen.dataset.item;
+    const item = itemsById.get(chosen.dataset.item);
+    detail.replaceChildren(...(item ? buildAttentionDetail(item, actionHooks).filter(Boolean) : []));
+    detail.scrollTop = 0;
+  }
+  if (pane) {
+    if (detail.parentNode !== triage) triage.append(detail);
+  } else if (chosen.nextElementSibling !== detail) {
+    chosen.after(detail);
+  }
+}
+
+function selectItem(id, fromKeyboard) {
+  const triage = triageNode();
+  if (!triage) return;
+  const open = triage.querySelector('.attention-row[aria-expanded="true"]');
+  selectedId = NARROW_LAYOUT.matches && open && open.dataset.item === id ? null : id;
+  applySelection();
+  if (fromKeyboard && !NARROW_LAYOUT.matches) triage.querySelector(".attention-detail").focus();
+}
+
+function degradedSectionNode(entries) {
+  const rows = entries.map((entry) => {
+    const badge = el("span", { class: "badge mono", text: entry.code });
+    badge.setAttribute("data-tone", "warning");
+    return el("li", { class: "attention-degraded-row" }, [
+      el("span", { class: "attention-degraded-head" }, [
+        el("span", { class: "attention-degraded-scope mono", text: entry.scope || "source" }),
+        badge,
+        entry.kind && entry.kind !== "host_unhealthy"
+          ? el("span", { class: "attention-degraded-kind mono", text: entry.kind })
+          : null,
+      ]),
+      el("span", { class: "attention-degraded-message", text: entry.message }),
+    ]);
+  });
+  const section = el("section", { class: "attention-degraded", role: "region", "aria-label": "Degraded hosts and sources" }, [
+    el("div", { class: "attention-degraded-title" }, [
+      el("span", { text: "Degraded coverage" }),
+      el("span", { class: "attention-degraded-count mono", text: plural(entries.length, "issue") }),
+    ]),
+    el("ul", { class: "attention-degraded-list" }, rows),
+  ]);
+  section.dataset.key = "attention-degraded";
+  section.dataset.hash = JSON.stringify(entries);
+  return section;
+}
+
+function acknowledgedSectionNode(acknowledged) {
+  const text = acknowledged
+    .map((host) => `${host.name || host.machine_id} (offline: ${host.offline?.reason || host.reason || "acknowledged"})`)
+    .join(" · ");
+  const node = el("div", { class: "attention-acknowledged", role: "status" }, [
+    el("span", { class: "attention-acknowledged-label", text: "Acknowledged offline" }),
+    el("span", { text }),
+  ]);
+  node.dataset.key = "attention-acknowledged";
+  node.dataset.hash = text;
+  return node;
+}
+
+function stateNode(key, text, className = "empty-state") {
+  const node = el("div", { class: className }, [el("div", { class: "text", text })]);
+  node.dataset.key = key;
+  node.dataset.hash = text;
+  return node;
+}
+
+function renderBody() {
+  const body = $("attention-body");
+  if (!body) return;
+  body.setAttribute("aria-busy", running && running.visit.isCurrent() ? "true" : "false");
+
+  if (failure && failure.visit.isCurrent() && failure.unavailable) {
+    syncNodes(body, [stateNode(
+      "attention-unavailable",
+      "Attention is not available on this host: its Orbit dashboard predates the Attention page. Run orbit attention on the host, or upgrade Orbit there.",
+    )]);
+    return;
+  }
+
+  const nodes = [];
+  if (failure && failure.visit.isCurrent()) {
+    const prefix = visitIsCurrent(current)
+      ? `Refresh failed; showing the previous list from ${formatAge(new Date(current.receivedAt))} ago`
+      : "Attention read failed";
+    nodes.push(stateNode("attention-error", `${prefix}: ${failure.message}. Use Refresh to try again.`, "panel-placeholder action-error"));
+  }
+
+  if (!visitIsCurrent(current)) {
+    if (!nodes.length) {
+      nodes.push(stateNode(
+        "attention-loading",
+        running ? "Reading orbit attention across registered hosts…" : "Not read yet.",
+        "panel-placeholder",
+      ));
+    }
+    syncNodes(body, nodes);
+    return;
+  }
+
+  const envelope = current.body;
+  const items = Array.isArray(envelope.items) ? envelope.items : [];
+  const degraded = degradedEntries(envelope);
+  const acknowledged = acknowledgedOf(envelope);
+
+  if (degraded.length > 0) {
+    nodes.push(degradedSectionNode(degraded));
+  }
+  if (acknowledged.length > 0) {
+    nodes.push(acknowledgedSectionNode(acknowledged));
+  }
+
+  if (items.length === 0) {
+    if (allHostsAnswered(envelope)) {
+      nodes.push(stateNode(
+        "attention-empty-clean",
+        envelope.message || "Nothing needs attention.",
+      ));
+    } else if (degraded.length > 0 || unansweredHosts(envelope).length > 0) {
+      nodes.push(stateNode(
+        "attention-empty-degraded",
+        envelope.message || "No items returned, but coverage is incomplete — one or more hosts or sources did not answer.",
+        "panel-placeholder attention-incomplete-empty",
+      ));
+    } else {
+      nodes.push(stateNode(
+        "attention-empty-acknowledged",
+        `No items from answering hosts; ${plural(acknowledged.length, "host")} acknowledged offline.`,
+      ));
+    }
+    syncNodes(body, nodes);
+    return;
+  }
+
+  itemsById = new Map(items.map((item) => [item.id, item]));
+  const queue = el("div", { class: "attention-queue" }, items.map(queueRowNode));
+  const detail = el("aside", { class: "attention-detail", id: "attention-detail", "aria-label": "Selected attention item" });
+  detail.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const triage = triageNode();
+    const open = triage && triage.querySelector('.attention-row[aria-expanded="true"]');
+    if (open) open.focus();
+  });
+  const triage = el("div", { class: "attention-triage" }, [queue, detail]);
+  triage.dataset.key = "attention-triage";
+  triage.dataset.hash = JSON.stringify(items);
+  nodes.push(triage);
+
+  applySelection(triage);
+  syncNodes(body, nodes);
+  applySelection();
+}
+
+export function renderAttention() {
+  renderMeta();
+  renderBody();
+  setAttentionRailCount(visitIsCurrent(current) ? current.body : null);
+}
+
+export function wireAttentionPanel() {
+  const button = $("attention-refresh");
+  if (button) button.addEventListener("click", () => { void refreshAttention(); });
+  const meta = $("attention-meta");
+  if (meta) meta.after(pinnedInfoHint(PANEL_HINT));
+  NARROW_LAYOUT.addEventListener("change", () => applySelection());
+}

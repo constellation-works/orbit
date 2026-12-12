@@ -57,12 +57,23 @@ struct RepairLookup {
 
 impl RepairLookup {
     /// The task whose identity names `run_id`, else the first open task whose
-    /// checks failed `workflow` on `branch`.
+    /// checks failed `workflow` on `branch` — except that an OS-stranded
+    /// repair for the workflow outranks a non-stranded `run_id` match, so a
+    /// newer non-stranded repair cannot shadow the stranded alert.
     fn find(&self, run_id: &str, branch: &str, workflow: &str) -> Option<&RepairTask> {
-        self.by_run.get(run_id).or_else(|| {
-            self.by_workflow
-                .get(&(branch.to_string(), workflow.to_string()))
-        })
+        let by_run = self.by_run.get(run_id);
+        let by_workflow = self
+            .by_workflow
+            .get(&(branch.to_string(), workflow.to_string()));
+        match (by_run, by_workflow) {
+            (Some(run), Some(workflow))
+                if run.stranded.is_none() && workflow.stranded.is_some() =>
+            {
+                Some(workflow)
+            }
+            (Some(run), _) => Some(run),
+            (None, workflow) => workflow,
+        }
     }
 }
 
@@ -226,7 +237,8 @@ fn call_provider(
 }
 
 /// The repair-task lookup for one query, in task listing order: the first
-/// open task wins each key. Built once — one event-log read per open task —
+/// open task wins each key, unless a later OS-stranded repair displaces a
+/// non-stranded one. Built once — one event-log read per open task —
 /// and reused for every red workflow, replacing the former per-workflow scan
 /// (R × M history reads). History reads settle a pending task commit, so the
 /// caller never builds this while one is pending; a shared-listing failure
@@ -257,17 +269,27 @@ fn build_repair_lookup(
             meta: attention_task(task),
             stranded: stranded_repair(task, || fleet_label_hosts(runtime), now),
         };
+        // One open task wins each key, in listing (newest-first) order —
+        // except that an OS-stranded repair displaces a non-stranded one,
+        // so a newer non-stranded repair cannot shadow the stranded alert.
         for source in &identity.sources {
-            lookup
-                .by_run
-                .entry(source.run_id.clone())
-                .or_insert_with(|| repair.clone());
+            let displaces = match lookup.by_run.get(&source.run_id) {
+                Some(existing) => existing.stranded.is_none() && repair.stranded.is_some(),
+                None => true,
+            };
+            if displaces {
+                lookup.by_run.insert(source.run_id.clone(), repair.clone());
+            }
         }
         for check in &identity.checks {
-            lookup
-                .by_workflow
-                .entry((check.branch.clone(), check.workflow.clone()))
-                .or_insert_with(|| repair.clone());
+            let key = (check.branch.clone(), check.workflow.clone());
+            let displaces = match lookup.by_workflow.get(&key) {
+                Some(existing) => existing.stranded.is_none() && repair.stranded.is_some(),
+                None => true,
+            };
+            if displaces {
+                lookup.by_workflow.insert(key, repair.clone());
+            }
         }
     }
     lookup

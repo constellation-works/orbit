@@ -98,6 +98,7 @@
           <div class="rail-group">
             <div class="rail-group-label">Work</div>
           <button class="tab" data-tab="tasks" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h9"/></svg><span class="rail-label">Tasks</span><span class="rail-count" id="rail-count-tasks"></span></button>
+          <button class="tab" data-tab="attention" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8.5a5 5 0 0 1 10 0c0 3.5 1.4 5 2 5.5H3c.6-.5 2-2 2-5.5"/><path d="M8.5 16.5a1.5 1.5 0 0 0 3 0"/></svg><span class="rail-label">Attention</span><span class="rail-count" id="rail-count-attention"></span></button>
           <!-- Drain is a place in the Tasks dock, not a destination of its own. Above
                1315px the dock sits beside the list, so this item is hidden there
                (shell.css). At 1315px and below this link routes to the dock, which stands in
@@ -355,6 +356,25 @@
         </div>
       </form>
     </dialog>
+    </section>
+    <section class="tab-pane" data-tab="attention" tabindex="0" role="region" aria-labelledby="topbar-crumb">
+      <!-- Operator acts stage 6: `orbit attention` for the selected host and
+           workspace scope, including other registered hosts. Reads on open and
+           on Refresh; never polls a 25 s read on a short timer. -->
+      <main id="attention-main" style="grid-template-columns: minmax(0, 1fr);">
+        <section class="panel" id="attention-panel">
+          <header>
+            <span>Attention</span>
+            <span class="count" id="attention-count">-</span>
+          </header>
+          <div class="scoreboard-controls" id="attention-controls">
+            <span class="scoreboard-controls-meta attention-meta" id="attention-meta">Not read yet</span>
+            <span class="scoreboard-controls-spacer"></span>
+            <button class="action preview" id="attention-refresh" type="button" aria-description="Read orbit attention again for this scope">Refresh</button>
+          </div>
+          <div class="body attention-body" id="attention-body" tabindex="0" role="region" aria-label="Attention items" aria-live="polite"></div>
+        </section>
+      </main>
     </section>
     <section class="tab-pane" data-tab="run-detail" tabindex="0" role="region" aria-labelledby="topbar-crumb">
       <main style="grid-template-columns: 1fr;">

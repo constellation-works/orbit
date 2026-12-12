@@ -87,8 +87,16 @@ orbit run readiness <id> --json             # inspect task holds
 ```
 
 Description or criteria edits hold dispatch as `pilot_assessment_stale` until a
-new assessment completes (the drain queues one automatically for an unclaimed
-task), unless an authorized operator skips pilot admission with `no-pilot`.
+new assessment completes. A change to Orbit's shipped pilot feasibility rules
+also holds dispatch when the latest receipt lacks the current rules digest.
+
+Routine preparation, scheduled discovery and an `--approve-proposed` drain
+queue a fresh pilot automatically for that stale receipt when no live claim
+holds the task, unless an authorized operator skips pilot admission with
+`no-pilot`.
+
+A requested re-check of an outdated receipt runs a full assessment with
+`mode_reason: feasibility_rules_changed`.
 Other readiness, dependency, lock and delivery gates still apply.
 
 For the operator's explicit `orbit task repilot <id>` procedure, no-pilot

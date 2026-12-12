@@ -2,7 +2,7 @@
 title: Operator Attention — Overview
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-05
+updated_date: 2026-12-12
 last_validated: 2026-12-05
 status: Draft
 stage: shipped
@@ -55,7 +55,7 @@ gives the orchestrator one place to look.
   `delivery_stale_base`, `ci_red`,
   `friction_untriaged`, `host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
   `drain_breaker_open`, `held_ready`,
-  `provider_limit_wait`, `parked_lock`). Each kind has exactly one source of truth that
+  `provider_limit_wait`, `final_recovery_wait`, `parked_lock`, `act_open`). Each kind has exactly one source of truth that
   already exists.
 - **Derived view**: the list is rebuilt from the sources on each call. An item exists
   exactly while its source condition holds; resolving the source removes the item.
