@@ -16,7 +16,9 @@ pub(crate) use admission::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
     admit_pr_infrastructure, pr_auto_fix_spent,
 };
-pub(crate) use adoption::{live_out_of_run_auto_fixes, repair_out_of_run_pull_requests};
+pub(crate) use adoption::{
+    live_out_of_run_auto_fixes, recover_merge_quota_holds, repair_out_of_run_pull_requests,
+};
 pub(crate) use held::{auto_fix_stopped, handed_back_hold, held_refusal, unrepaired_check_repair};
 pub use task_auto_fix::{TaskAutoFixError, TaskAutoFixRefusal};
 pub use task_auto_fix::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};

@@ -274,6 +274,18 @@ pub fn completion_core_capacity_restored(
         .is_ok_and(|request| orbit_tools::github_quota::core_capacity_restored(env, &request, hold))
 }
 
+/// The latest exhausted reset of `resources` in the host's shared GitHub quota
+/// record, read with the same process environment and credential as delivery
+/// from `checkout`. A drain re-checks it before it resumes a merge the local
+/// quota guard held.
+pub fn shared_github_quota_reset(
+    env: &orbit_common::Env,
+    checkout: &Path,
+    resources: &[&str],
+) -> Result<orbit_tools::github_quota::SharedReset, OrbitError> {
+    shared_exhausted_reset(env, checkout, 15_000, resources)
+}
+
 /// Run one VCS process and return its outcome, failed or not.
 ///
 /// A `gh` call is delivery's spend of the host's GitHub quota, as polling or as

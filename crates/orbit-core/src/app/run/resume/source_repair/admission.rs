@@ -512,6 +512,7 @@ impl SourceRepairSubmission<'_> {
             ancestors,
             review_checkpoints: BTreeMap::new(),
             checkpoint_batch_id: None,
+            merge_quota_recovery: None,
             pinned_definition: None,
             completion_repair: false,
         };

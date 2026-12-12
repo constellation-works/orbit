@@ -6,7 +6,7 @@ use super::{PassReads, RepairAuthority, Verdict};
 use crate::OrbitRuntime;
 use crate::app::run::pr_repair::ledger::OutOfRunStart;
 use crate::app::run::pr_repair::record_out_of_run_start;
-use crate::app::run::{plan_completion_repair_resume, submit_completion_repair_run};
+use crate::app::run::{DrainResume, plan_completion_repair_resume, submit_drain_resume};
 use crate::app::task;
 
 /// Whether checkpoint resume accepts `run` rewound for `repair`.
@@ -62,11 +62,15 @@ pub(in crate::app::run::pr_repair) fn start_repair(
             return Verdict::Skip("store_unreadable", format!("read the task: {error}"));
         }
     }
-    let invoke =
-        match submit_completion_repair_run(rt, &run.run_id, &repair.marker, authority.actor) {
-            Ok(invoke) => invoke,
-            Err(error) => return Verdict::Skip("resume_failed", error.to_string()),
-        };
+    let invoke = match submit_drain_resume(
+        rt,
+        &run.run_id,
+        DrainResume::Repair(&repair.marker),
+        authority.actor,
+    ) {
+        Ok(invoke) => invoke,
+        Err(error) => return Verdict::Skip("resume_failed", error.to_string()),
+    };
     tracing::info!(
         target: "orbit.core.drain",
         source_run_id = %run.run_id,

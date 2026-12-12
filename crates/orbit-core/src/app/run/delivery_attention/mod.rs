@@ -6,6 +6,7 @@ mod review_gate;
 mod stalled_review;
 mod value;
 
+pub(super) use query::active_review_deliveries;
 pub(crate) use query::{ReviewDeliverySource, stalled_review_deliveries};
 pub use query::{
     delivery_attention, delivery_attention_map, newest_delivery_run,

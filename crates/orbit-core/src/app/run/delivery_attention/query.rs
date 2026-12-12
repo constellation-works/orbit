@@ -250,7 +250,9 @@ pub(crate) fn stalled_review_deliveries<'a>(
     Ok(read)
 }
 
-fn active_review_deliveries(rt: &Stored) -> Result<BTreeSet<String>, OrbitError> {
+pub(in crate::app::run) fn active_review_deliveries(
+    rt: &Stored,
+) -> Result<BTreeSet<String>, OrbitError> {
     let claims = task::inspect_live_execution_claims(rt)?;
     let mut active = claims
         .into_iter()
