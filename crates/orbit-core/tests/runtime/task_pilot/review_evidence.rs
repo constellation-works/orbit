@@ -6,6 +6,7 @@
 use orbit_core::app::task;
 use orbit_core::app::task::TaskWriteScreen;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
+use orbit_engine::Dispatch;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
@@ -567,6 +568,82 @@ fn verified_no_diff_drop_records_preserve_covering_proof_for_closure() {
                     .unwrap()
                     .contains("not a commit"),
                 "{applied}"
+            );
+            let before = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
+            let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
+            let mut excluded = prepared.clone();
+            excluded["task_count"] = json!(0);
+            excluded["task_ids"] = json!([]);
+            excluded["tasks"] = json!([]);
+            excluded["partitions"] = json!([]);
+            excluded["excluded"] =
+                json!([{"task_id": task.id, "reason": "pilot_verified_no_diff"}]);
+            let replay = json!({
+                "workspace_path": workspace.repo, "prepared": excluded, "results": [],
+                "ci_sweep_filing": {
+                    "task_id": task.id, "failure_key": "fixture-key", "tested_commit": "0123abcd",
+                    "workflow": "ci", "job": "test", "step": "cargo test",
+                    "run_urls": ["https://github.com/example/repo/actions/runs/1"]
+                }, "promotion_authorized": true
+            });
+            for _ in 0..2 {
+                let output = workspace.action("apply_task_pilot_results", replay.clone());
+                assert_eq!(output["status"], "succeeded", "{output}");
+                assert_eq!(
+                    output["task_outcomes"][0]["reason"],
+                    "pilot_verified_no_diff"
+                );
+                assert_eq!(output["applied_count"], 0);
+                assert_eq!(
+                    task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+                    before
+                );
+                assert_eq!(
+                    task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap(),
+                    comments
+                );
+            }
+            for (field, value) in [
+                ("excluded", json!([])),
+                (
+                    "excluded",
+                    json!([{"task_id": "ORB-other", "reason": "pilot_verified_no_diff"}]),
+                ),
+                ("excluded", json!([{"task_id": task.id, "reason": "other"}])),
+                (
+                    "excluded",
+                    json!([
+                        {"task_id": task.id, "reason": "pilot_verified_no_diff"},
+                        {"task_id": task.id, "reason": "pilot_verified_no_diff"}
+                    ]),
+                ),
+                ("task_count", json!(1)),
+                ("task_ids", json!([task.id])),
+                ("partitions", json!([{}])),
+            ] {
+                let mut invalid = replay.clone();
+                invalid["prepared"][field] = value;
+                let result = orbit_core::test_support::EngineHost::new(&workspace.runtime)
+                    .run_deterministic(
+                        "apply_task_pilot_results",
+                        &json!({}),
+                        &invalid,
+                        orbit_tools::ToolContext::default(),
+                    );
+                assert!(result.is_err(), "accepted {field}: {result:?}");
+            }
+            let mut wrong_identity = replay.clone();
+            wrong_identity["ci_sweep_filing"]["failure_key"] = json!("wrong");
+            let result = orbit_core::test_support::EngineHost::new(&workspace.runtime)
+                .run_deterministic(
+                    "apply_task_pilot_results",
+                    &json!({}),
+                    &wrong_identity,
+                    orbit_tools::ToolContext::default(),
+                );
+            assert!(
+                result.is_err(),
+                "accepted a different filing identity: {result:?}"
             );
         }
         assert_eq!(applied["tasks"][0]["context_evidence_dropped"], drops);
