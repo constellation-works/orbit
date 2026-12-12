@@ -86,9 +86,32 @@ pub fn forward_call_with_status(
             "verify plugin broker server uid: {error}"
         )))
     })?;
+    let timeout = if tool == "github.pr.delivery" {
+        input
+            .get("deadline_ms")
+            .and_then(Value::as_u64)
+            .map(|deadline| {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis();
+                Duration::from_millis(
+                    deadline.saturating_sub(u64::try_from(now).unwrap_or(u64::MAX)),
+                )
+            })
+            .unwrap_or(RESPONSE_TIMEOUT)
+            .min(RESPONSE_TIMEOUT)
+    } else {
+        RESPONSE_TIMEOUT
+    };
+    if timeout.is_zero() {
+        return Err(ForwardCallError::CallerAudit(unavailable(
+            "Review delivery read budget exhausted",
+        )));
+    }
     stream
-        .set_read_timeout(Some(RESPONSE_TIMEOUT))
-        .and_then(|()| stream.set_write_timeout(Some(RESPONSE_TIMEOUT)))
+        .set_read_timeout(Some(timeout))
+        .and_then(|()| stream.set_write_timeout(Some(timeout)))
         .map_err(|error| {
             ForwardCallError::CallerAudit(unavailable(format!(
                 "set plugin broker timeout: {error}"

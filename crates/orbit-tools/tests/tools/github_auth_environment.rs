@@ -76,3 +76,52 @@ fn github_tools_run_gh_without_the_parent_environment() {
         gh.calls()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn review_delivery_shares_deadline_between_provider_reads() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    let fixture = TempDir::new().unwrap();
+    let gh = fixture.path().join("gh");
+    let calls = fixture.path().join("calls");
+    std::fs::write(
+        &gh,
+        format!(
+            concat!(
+                "#!/bin/sh\nprintf '%s\\n' \"$2\" >> '{}'\n",
+                "if [ \"$2\" = graphql ]; then\n  sleep 2\n",
+                "  printf '%s' '{{\"data\":{{\"repository\":{{\"pullRequest\":",
+                "{{\"state\":\"OPEN\",\"headRefName\":\"branch\",",
+                "\"headRepository\":{{\"nameWithOwner\":\"acme/orbit\"}}}}}}}}}}'\n",
+                "else\n  exec sleep 30\nfi\n"
+            ),
+            calls.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let context = ToolContext {
+        env: host_env(&fixture),
+        ..ToolContext::default()
+    };
+    let deadline = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        + 3000;
+    let started = Instant::now();
+    let answer = registry
+        .execute(
+            "github.pr.delivery",
+            &context,
+            json!({"repo": "acme/orbit", "number": 7, "deadline_ms": deadline as u64}),
+        )
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(answer["head_push"].is_null(), "{answer}");
+    let log = std::fs::read_to_string(calls).unwrap();
+    assert!(log.contains("graphql") && log.contains("activity"), "{log}");
+}

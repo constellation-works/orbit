@@ -88,6 +88,22 @@ fn host_broker(
 /// The cycle's own direct attention read, as its sandboxed shell makes it:
 /// the local `PATH`, no credential, and the broker's socket.
 fn cycle_attention(fx: &Fixture, run: &str, broker: &PluginBroker, local_path: &str) -> Value {
+    cycle_attention_with_input(
+        fx,
+        run,
+        broker,
+        local_path,
+        json!({"kind": "review_delivery_stalled"}),
+    )
+}
+
+fn cycle_attention_with_input(
+    fx: &Fixture,
+    run: &str,
+    broker: &PluginBroker,
+    local_path: &str,
+    input: Value,
+) -> Value {
     let socket = broker.socket_path().to_str().unwrap().to_string();
     let vars = [
         ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
@@ -100,13 +116,7 @@ fn cycle_attention(fx: &Fixture, run: &str, broker: &PluginBroker, local_path: &
     with_env(fx, &vars, || {
         let env = orbit_common::Env::capture();
         assert!(env.var("GH_TOKEN").is_none() && env.var("GITHUB_TOKEN").is_none());
-        call(
-            &fx.runtime,
-            "orbit.attention",
-            json!({"kind": "review_delivery_stalled"}),
-            McpCapability::Agent,
-        )
-        .unwrap()
+        call(&fx.runtime, "orbit.attention", input, McpCapability::Agent).unwrap()
     })
 }
 
@@ -267,4 +277,88 @@ fn a_sandboxed_cycle_reads_review_delivery_through_its_host_broker() {
     assert_eq!(cached.len(), 1, "{cached:?}");
     assert_eq!(cached[0].refs["pr_number"], PR);
     assert_eq!(cached[0].detail["blocker"], "failed_checks");
+}
+
+#[test]
+fn stalled_broker_read_preserves_other_attention() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::brokered_review_attention::stalled_broker_read_preserves_other_attention",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    git_in(
+        &fx.repo,
+        &["remote", "add", "origin", "git@github.com:acme/orbit.git"],
+    );
+    let bin = fx._root.path().join("slow-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let gh = bin.join("gh");
+    std::fs::write(&gh, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = path_with(&bin);
+    let watched = fx.task("Watched");
+    let mandate = fx.mandate(&watched);
+    fx.grant(&mandate, &["dispatch"]);
+    let review = fx.add_task(TaskAddParams {
+        title: "Stalled review".into(),
+        description: "Review task".into(),
+        acceptance_criteria: vec!["Observe the review".into()],
+        status: Some(TaskStatus::Review),
+        external_refs: vec![orbit_types::task::ExternalRef::github_pr(PR).unwrap()],
+        ..Default::default()
+    });
+    let run = fx.cycle_run(&mandate, "brokered-review-slow");
+    fx.begin_cycle(&run, Utc::now());
+    let KeyedJobRunAdmission::Admitted(failed) = fx
+        .jobs
+        .insert_automation_job_run(
+            "delivery_pipeline",
+            json!({"task_ids": [watched]}),
+            "failed-slow-review",
+        )
+        .unwrap()
+    else {
+        panic!("fresh run");
+    };
+    fx.stop_run(&failed.run_id, JobRunState::Failed);
+    let policy = ActivityToolDenyPolicy {
+        activity: "resident_cycle".into(),
+        disallow_list: fx.shipped_cycle_policy(&run).disallow_list.unwrap(),
+    };
+    let broker = host_broker(&fx, &mandate, &run, &path, Some(HOST_TOKEN), Some(policy));
+    let started = std::time::Instant::now();
+    let response = cycle_attention_with_input(
+        &fx,
+        &run,
+        &broker,
+        &path,
+        json!({"kind": ["review_delivery_stalled", "run_failed"]}),
+    );
+    let elapsed = started.elapsed();
+    drop(broker);
+    assert!(
+        elapsed < std::time::Duration::from_secs(12),
+        "{elapsed:?}: {response}"
+    );
+    assert!(
+        response["degraded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["kind"] == "review_delivery_stalled"
+                && entry["code"] == "source_unavailable"
+                && entry["message"].as_str().unwrap().contains(&review)),
+        "{response}"
+    );
+    assert!(
+        response["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "run_failed"),
+        "{response}"
+    );
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 }

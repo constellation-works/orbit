@@ -22,6 +22,7 @@ super::gh_tool! {
     );
     parameters: [
         super::tool_param("number", "Pull-request number", "string", true),
+        super::tool_param("deadline_ms", "Read deadline as Unix milliseconds", "integer", false),
         super::tool_param(
             "repo",
             "Repository in owner/name format (uses current directory if omitted)",
@@ -32,15 +33,19 @@ super::gh_tool! {
     execute: |ctx, input| {
         orbit_common::protocol::tool_input::reject_unknown_tool_fields(
             &input,
-            &["number", "repo"],
+            &["number", "repo", "deadline_ms"],
         )?;
         let number = pull_request_number(&input)?;
         let (owner, name) = super::owner_and_name(&input)?;
         let caller = super::quota_caller(ctx);
-        let request = super::in_tool_workspace(
+        let deadline = input.get("deadline_ms").map(|value| {
+            value.as_u64().ok_or_else(|| OrbitError::InvalidInput("Invalid read deadline".into()))
+        }).transpose()?;
+        let mut request = super::in_tool_workspace(
             super::task_prs::review_delivery(number, &owner, &name),
             ctx,
         );
+        bound_request(&mut request, deadline)?;
         let result = crate::github_quota::run_gh_request(&ctx.env, caller, &request)?;
         check_exec_result(&result, "gh api graphql")?;
         let answer = super::parse_gh_json(&result.stdout, "gh api graphql")?;
@@ -49,7 +54,8 @@ super::gh_tool! {
         // failed: the reader decides without it.
         let head_push = head_push_request(&pull)
             .map(|request| super::in_tool_workspace(request, ctx))
-            .and_then(|request| {
+            .and_then(|mut request| {
+                bound_request(&mut request, deadline).ok()?;
                 crate::github_quota::run_gh_request(&ctx.env, caller, &request).ok()
             })
             .filter(|result| result.success)
@@ -80,4 +86,23 @@ fn head_push_request(pull: &Value) -> Option<orbit_exec::ExecRequest> {
     let repository = pull["headRepository"]["nameWithOwner"].as_str()?;
     let branch = pull["headRefName"].as_str()?;
     super::task_prs::review_delivery_head_activity(repository, branch).ok()
+}
+
+fn bound_request(
+    request: &mut orbit_exec::ExecRequest,
+    deadline: Option<u64>,
+) -> Result<(), OrbitError> {
+    if let Some(deadline) = deadline {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| OrbitError::Execution(format!("Read clock: {error}")))?;
+        let remaining = deadline.saturating_sub(u64::try_from(now.as_millis()).unwrap_or(u64::MAX));
+        if remaining == 0 {
+            return Err(OrbitError::Execution(
+                "Review delivery read budget exhausted".into(),
+            ));
+        }
+        request.timeout_ms = Some(request.timeout_ms.unwrap_or(remaining).min(remaining));
+    }
+    Ok(())
 }

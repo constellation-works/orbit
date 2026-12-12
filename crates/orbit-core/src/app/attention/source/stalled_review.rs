@@ -120,7 +120,13 @@ fn read_through_broker(
     }
     // The broker runs in the caller's checkout, which may be another
     // workspace's: name this workspace's repository when its origin does.
-    let mut input = json!({"number": number.to_string()});
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let deadline_ms = std::time::SystemTime::now()
+        .checked_add(remaining)
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+        .ok_or_else(|| OrbitError::Execution("Review delivery read budget unavailable".into()))?;
+    let mut input = json!({"number": number.to_string(), "deadline_ms": deadline_ms});
     if let Some(repository) = task::origin_repository(repo) {
         input["repo"] = json!(repository);
     }

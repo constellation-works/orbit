@@ -160,7 +160,9 @@ sandboxed caller's `orbit.attention` reads each review delivery's evidence throu
 `github.pr.delivery` under the caller's own session, so the stall it reports comes from the
 host's credentials; a refused or failed read degrades `review_delivery_stalled` to
 `source_unavailable`. A caller without a broker reads through its own forge, and resident due
-checks read only the cached observation [ORB-35584]. With
+checks read only the cached observation [ORB-35584]. Brokered review reads carry the shared
+source deadline through the socket and both provider requests; the optional `deadline_ms`
+input is a Unix-millisecond deadline. With
 `ORBIT_PLUGIN_BROKER` set, the nested `orbit` forwards these like a plugin
 tool, and the broker runs them on the host with its own `gh` credentials, in the run's
 worktree. Their output is the tool's own bounded, redacted projection; no token, config or
