@@ -79,16 +79,21 @@ criteria.
 Run `orbit task settle-merged <task-id>` to see the reason on a held task.
 
 Owner auto-landing and `orbit.workflow` action `land` (operator authority, or
-a resident cycle holding `merge`; MCP and `orbit tool run` only) anticipate
-`required_checks`, `merged` and reported `bubblewrap_tests` before merging —
-so a task whose only partials are owed to them is not skipped — then settle
-after merge using only the evidence actually observed.
+a resident cycle holding `merge`; MCP and `orbit tool run` only) include a
+task whose partials are owed only to `required_checks`, `merged` and/or
+reported `bubblewrap_tests` in native pre-merge candidate selection. A
+Bubblewrap-only report is eligible there, but that does not mean the PR is
+ready to merge.
 
-Before merging they verify any owed Bubblewrap tests through hosted Linux
-evidence and all required checks on the current head. A claimed PR landing
-records a `bubblewrap_tests`-owed partial met when hosted Linux evidence
-proves the named tests on the exact merged head with all required checks
-explicitly passed.
+Before requesting the merge, Orbit verifies every owed Bubblewrap test through
+hosted Linux evidence and all required checks on the current head. Missing or
+stale hosted evidence, or evidence that omits any named test, prevents the
+merge: direct landing refuses and auto-landing skips the candidate. After
+merge, settlement uses only the evidence actually observed.
+
+A claimed PR landing records a `bubblewrap_tests`-owed partial met when hosted
+Linux evidence proves the named tests on the exact merged head with all
+required checks explicitly passed.
 
 A task with any other criterion, unobserved evidence (`base_ci` is never
 observed) or an unreadable report is skipped without recording a new
