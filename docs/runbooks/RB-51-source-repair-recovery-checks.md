@@ -169,7 +169,7 @@ A new publication after the discard goes through the normal adoption checks.
 
 ## Superseded chains
 
-If the task now names a newer replacement, inspection binds every owner run that bound the task after the publishing run, up to the current binding. It records them in `binding.superseded`. That field names the current binding and digests each run's entire stopped execution and checkpoints.
+If the task now names a newer replacement, inspection binds every owner run that bound the task after the publishing run, up to the current binding. It records them in `binding.superseded`: `run_id` is the current successor binding, and `digest` covers the complete stopped successor chain and its checkpoints.
 
 Each run in a superseded chain must be a single-task `task_pr_pipeline` run of the same task, on the same machine, created after the source. It must be conclusively stopped and unclaimed. It must have no local pull record, no commit, push, PR or landing-push checkpoint, and no step or step-start audit row.
 

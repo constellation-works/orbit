@@ -128,7 +128,7 @@ Use explicit source repair against the original publishing run. Stop any newer a
 
 A refusal that reports no publication evidence for the predecessor does not identify that predecessor as the publisher. Select the older publishing run from `orbit.run` action `list` and inspect it explicitly.
 
-If the task now names a newer replacement, inspection lists every owner run that bound the task after the publishing run, in `binding.superseded`. Each run in that chain is cancelled, failed before producing source, or held before producing source. A failed run that reached implementation is a resume candidate instead. [RB-51](./RB-51-source-repair-recovery-checks.md#superseded-chains) gives the conditions for each kind.
+If the task now names a newer replacement, inspection records the stopped successor chain in `binding.superseded`: `run_id` is the current successor binding (the task's current run), and `digest` covers the complete stopped successor chain and its checkpoints. Every owner run that bound the task after the publishing run contributes to that digest. Each run in that chain is cancelled, failed before producing source, or held before producing source. A failed run that reached implementation is a resume candidate instead. [RB-51](./RB-51-source-repair-recovery-checks.md#superseded-chains) gives the conditions for each kind.
 
 ### A published repair cancelled after it published a new head
 
