@@ -179,7 +179,7 @@ edit the store; use only the inspection and `--compact`.
 ## Logs
 
 The global JSONL trace at `~/.orbit/state/logs/orbit.jsonl` rotates from
-long-lived processes (`orbit mcp serve`, `orbit sweep`, `orbit web serve`) and
+long-lived processes (`orbit mcp serve`, `orbit clock tick`, `orbit web serve`) and
 when the active file exceeds its budget (one `metadata()` check on first write).
 Short-lived commands, including `orbit --help`, neither open the file nor walk
 the log directory.

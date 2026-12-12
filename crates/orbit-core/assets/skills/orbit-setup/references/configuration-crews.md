@@ -261,7 +261,7 @@ every command that loads configuration, including `orbit config show`,
 `orbit config set` and `orbit doctor`. The refusal names the file:
 
 ```
-error: invalid input: [crews]: crew name 'gpt-5:codex' must not contain ':'; ... The crew is defined in '~/.orbit/config.toml'; Orbit refuses to load that config, so `orbit config set` cannot repair it either. Edit '~/.orbit/config.toml' and rename or remove the [crews."gpt-5:codex"] table, then rerun the command
+error: invalid input: [crews]: crew name 'gpt-5:codex' must not contain ':' or '@'; ... The crew is defined in '~/.orbit/config.toml'; Orbit refuses to load that config, so `orbit config set` cannot repair it either. Edit '~/.orbit/config.toml' and rename or remove the [crews."gpt-5:codex"] table, then rerun the command
 ```
 
 Two apparent repairs fail:

@@ -83,7 +83,7 @@ If the service is absent, verify the configuration without firing a routine:
 
 ```bash
 orbit routine list
-orbit sweep --dry-run
+orbit clock tick --dry-run
 ```
 
 ## Global JSONL Tracing
@@ -107,14 +107,13 @@ orbit log tail --target orbit.logging.rotation --since 1h
 
 # Inspect archive files and the raw sink only when filesystem detail is needed.
 find "$orbit_root/state/logs" -maxdepth 1 -type f -exec ls -lh {} \;
-sed -n '/^\[runtime\]/,/^\[/p' "$orbit_root/config.toml"
 ```
 
-Long-lived processes (`orbit mcp serve`, `orbit sweep`, `orbit web serve`)
+Long-lived processes (`orbit mcp serve`, `orbit clock tick`, `orbit web serve`)
 walk archives, and rotation runs when the active file exceeds its budget on
 first JSONL write. Short-lived commands, including `orbit --help`, never open
-the file. Defaults: seven days of archives, 500 MiB archive budget, 100 MiB
-active-file threshold. If the directory or file is absent, first ask whether
+the file. Fixed limits, not configurable: seven days of archives, 500 MiB
+archive budget, 100 MiB active-file threshold. If the directory or file is absent, first ask whether
 any process should have created it; a missing optional log is not lost job
 history.
 
@@ -171,7 +170,7 @@ Identify the process and platform before assuming `orbit.jsonl` is missing.
 | --- | --- | --- |
 | A process cannot open or prune `$orbit_root/state/logs/orbit.jsonl` | `ls -ld "$orbit_root/state" "$orbit_root/state/logs"`; check the process `HOME` | Confirm the same user initialized the global root and the path is readable/writable. Repair permissions or initialization only with explicit approval. |
 | Archive deletion reports permission, read-only filesystem, or I/O errors | `find "$orbit_root/state/logs" -maxdepth 1 -type f -exec ls -l {} \;`; `df -h "$orbit_root"` | Retention may no longer bound disk use. Capture the exact path/error; fix capacity or ownership through normal host operations. |
-| Warning from `orbit mcp serve`, `orbit sweep`, `orbit web serve`, or a process writing JSONL, not a short-lived `--help` | Correlate the process command and run `orbit log tail --level warn --since 1h` | Global JSONL rotation: inspect the active path, archives, limits, and any concurrent removal of the directory. |
+| Warning from `orbit mcp serve`, `orbit clock tick`, `orbit web serve`, or a process writing JSONL, not a short-lived `--help` | Correlate the process command and run `orbit log tail --level warn --since 1h` | Global JSONL rotation: inspect the active path, archives, limits, and any concurrent removal of the directory. |
 
 A missing archive directory is ignored by pruning. Scheduler, job-run records,
 audit events and the journal remain useful evidence when investigating warnings.

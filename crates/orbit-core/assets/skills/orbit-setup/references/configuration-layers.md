@@ -87,8 +87,8 @@ retires nothing; reconcile an existing workspace with workspace sync.
 
 Run from the intended registered checkout. Inspect effective values and
 sources, save the current config and local definition edits before
-narrowing, and review the definitions to keep. This example keeps garbage collection and the crew snapshot
-refresh, plus two auto-tasks whose shipped defaults are disabled:
+narrowing, and review the definitions to keep. This example keeps the worktree and store garbage-collection routines and
+`task_pilot`, plus two auto-tasks whose shipped defaults are disabled:
 
 ```bash
 orbit workspace show
