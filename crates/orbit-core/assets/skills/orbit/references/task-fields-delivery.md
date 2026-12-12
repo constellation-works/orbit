@@ -220,8 +220,7 @@ accepted; `fields`, `field`, `run_id`, and `snapshot` are rejected.
 
 ## Unmet criteria owed to pipeline evidence
 
-A handoff's `unmet_criteria` entry with `status: "partial"` may add `owed_to`
-when only the pipeline can prove the rest of the criterion after the handoff:
+A `partial` entry in `unmet_criteria` may name pipeline evidence in `owed_to`:
 
 ```json
 {"criterion": 2, "status": "partial", "reason": "CI proves it", "owed_to": "required_checks"}
@@ -236,7 +235,10 @@ when only the pipeline can prove the rest of the criterion after the handoff:
   settlement read count them only for that merge.
 - `bubblewrap_tests`: hosted Linux CI passed the verified deferred tests
   listed as `"bubblewrap_tests": ["binary-id module::test"]`. The listed tests
-  and all required checks must pass on the PR head.
+  and all required checks must explicitly pass on the exact merged PR head.
+  Normal PR completion and claimed PR owner landing read hosted evidence; batch
+  PR merge verifies it before merging. Manual and auto-landing anticipate the
+  evidence and verify it before merge.
 - `merged`: the verified PR head merged into its target. Observed by
   `pr_complete`, confirmed batch PR merge (`git_merge` `pr_merge`), claimed
   PR owner landing (ordinary and intent reconciliation), `orbit.workflow`
@@ -245,21 +247,18 @@ when only the pipeline can prove the rest of the criterion after the handoff:
 - `base_ci`: base-branch CI passed after the merge. No step observes it yet,
   so the criterion always holds.
 
-Non-PR and unverified paths observe none of these: local fast-forward delivery
-(`task_complete`), no-diff or already-landed completions, non-PR owner
-landings (`LocalCandidate`, `NoDiff`, `AlreadyLanded`), and external-merge
-settlement of a stopped or revoked `handed_off` claim.
+These paths observe no evidence: local fast-forward (`task_complete`), no-diff
+or already-landed completions, non-PR owner landings (`LocalCandidate`,
+`NoDiff`, `AlreadyLanded`), and settlement of a stopped or revoked
+`handed_off` claim.
 
-Batch PR merge also reads CI for Bubblewrap partials. External-merge settlement
-observes `merged` from the forge.
+Batch preflight also observes `required_checks`.
+External-merge settlement observes `merged` from the forge and can reuse
+required-check and Bubblewrap evidence recorded for a native manual or
+auto-landing merge only when the PR, head and merge commit match.
 
-External settlement can also reuse required-check evidence already recorded
-for a matching native `orbit.workflow` action `land` or auto-landing merge.
-
-`owed_to` is refused on an `unmet` entry. When a completing or landing step
-observes matching evidence, it records each matched partial in an
-`unmet_criteria_met_by_pipeline` history entry naming the run, criterion, kind
-and evidence.
+`owed_to` is refused on `unmet` entries. Matching evidence records each
+partial in `unmet_criteria_met_by_pipeline`, with run, criterion, kind and evidence.
 
 Clearing every reported criterion removes only the unmet-criteria hold (no
 `unmet_criteria_held` entry is written). The task still stays in `review` (or

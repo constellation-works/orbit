@@ -214,8 +214,13 @@ notices. Return only the summary path in this handoff:
 {"deferred_sandbox_validation":{"summary":".orbit/tmp/<file>.json"}}
 ```
 
-Do not add other output keys. Orbit derives and checks the record from the
-summary, including that the command is a required gate, the exit status is 0,
+The deferral field contains only `summary`; do not add other keys inside it.
+For a verified Bubblewrap partial, also return a sibling `unmet_criteria` entry
+with `status: "partial"`, `owed_to: "bubblewrap_tests"` and the exact deferred
+nextest identities in `bubblewrap_tests`. See
+[pipeline evidence](task-fields-delivery.md#unmet-criteria-owed-to-pipeline-evidence).
+
+Orbit derives and checks the record from the summary, including that the command is a required gate, the exit status is 0,
 tests ran, the base matches, and every notice is eligible for this lane. Orbit
 runs one refusal probe for each notice kind; every probe must refuse.
 
