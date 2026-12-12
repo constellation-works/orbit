@@ -85,6 +85,7 @@ entries only for variable `env` sources; it does not check `file:` sources.
 
 `env-pass` separately reports pass-listed names that neither the shell running
 `orbit doctor` nor a non-empty `clock.env` value supplies, and crew `env` sources
-that shell lacks; `clock.env` doesn't clear the crew-source check. A manual drain
-or job start judges only its own launching environment, so it can still warn for
-a name `clock.env` holds.
+that shell lacks; `clock.env` doesn't clear the crew-source check. A drain or
+job started from a shell judges only that shell, so it can still warn for a
+name `clock.env` holds. A dashboard job and an MCP-triggered owner job also
+read `clock.env`, so a name the file holds does not warn on those paths.

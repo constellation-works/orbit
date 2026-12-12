@@ -210,6 +210,48 @@ impl Opening {
         self.map(|runtime| crate::runtime::with_drain_owner_transport(runtime, transport))
     }
 
+    /// Give this writable service core the `clock.env` child defaults an
+    /// owner job needs.
+    ///
+    /// A missing file changes nothing. A refused file is logged (path and
+    /// repair only) and the open keeps the process snapshot. The process
+    /// environment is never mutated, and no credential value is logged.
+    /// Observation and shell command opens do not call this.
+    pub fn with_clock_env(self, origin: orbit_config::OwnerJobOrigin) -> Self {
+        self.map(|mut runtime| {
+            let global_root = runtime.global_root();
+            let current = runtime.execution_env_policy().clone();
+            let before = current.pass_through_names();
+            match current.for_owner_job(origin, &global_root) {
+                Ok(policy) => {
+                    let filled: Vec<String> = policy
+                        .pass_through_names()
+                        .difference(&before)
+                        .cloned()
+                        .collect();
+                    runtime.install_execution_env_policy(policy);
+                    if !filled.is_empty() {
+                        tracing::debug!(
+                            target: "orbit.core.clock_env",
+                            origin = origin.as_str(),
+                            names = %filled.join(","),
+                            "owner job child environment filled from clock.env"
+                        );
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        target: "orbit.core.clock_env",
+                        origin = origin.as_str(),
+                        error = %error,
+                        "clock.env was not applied; owner jobs keep the process environment"
+                    );
+                }
+            }
+            runtime
+        })
+    }
+
     /// The process environment used to open this workspace.
     pub fn env(&self) -> &Env {
         self.runtime.env()

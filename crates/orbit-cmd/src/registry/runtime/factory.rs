@@ -377,6 +377,9 @@ impl RegisteredRuntimeFactory {
     }
 
     /// Open a registered checkout as a long-lived service [`orbit_core::Core`].
+    ///
+    /// This open does not read `clock.env`. `orbit mcp serve` uses
+    /// [`Self::open_mcp_serve_checkout_core_for`].
     pub fn open_registered_checkout_core_for(
         global_root: &Path,
         workspace: &Workspace,
@@ -384,6 +387,23 @@ impl RegisteredRuntimeFactory {
     ) -> Result<orbit_core::Core, OrbitError> {
         Self::open_registered_checkout_for(global_root, workspace, checkout)
             .map(Opening::into_service_core)
+    }
+
+    /// Open a registered checkout as the core `orbit mcp serve` keeps.
+    ///
+    /// Owner jobs this core starts receive the same `clock.env` child
+    /// defaults a clock tick would give them. A missing file changes nothing.
+    /// A refused file is logged and the open still returns the core.
+    pub fn open_mcp_serve_checkout_core_for(
+        global_root: &Path,
+        workspace: &Workspace,
+        checkout: &WorkspaceCheckout,
+    ) -> Result<orbit_core::Core, OrbitError> {
+        Self::open_registered_checkout_for(global_root, workspace, checkout).map(|opened| {
+            opened
+                .with_clock_env(orbit_config::OwnerJobOrigin::Mcp)
+                .into_service_core()
+        })
     }
 
     /// Open an explicitly selected registered checkout for observational
@@ -404,14 +424,23 @@ impl RegisteredRuntimeFactory {
 
     /// Open a resolved checkout as the [`orbit_core::Core`] a long-lived
     /// server keeps for it.
+    ///
+    /// Dashboard jobs this core starts receive the same `clock.env` child
+    /// defaults a clock tick would give them. A missing file changes nothing.
+    /// A refused file is logged and the open still returns the core.
     pub fn open_resolved_checkout_core_for(
         global_root: &Path,
         shared_root: &Path,
         local_root: &Path,
         binding: WorkspaceRuntimeBinding,
     ) -> Result<orbit_core::Core, OrbitError> {
-        Self::open_resolved_checkout_for(global_root, shared_root, local_root, binding)
-            .map(Opening::into_service_core)
+        Self::open_resolved_checkout_for(global_root, shared_root, local_root, binding).map(
+            |opened| {
+                opened
+                    .with_clock_env(orbit_config::OwnerJobOrigin::Service)
+                    .into_service_core()
+            },
+        )
     }
 
     /// Open a resolved checkout write-free, as an inspection report needs it:

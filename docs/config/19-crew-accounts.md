@@ -144,10 +144,14 @@ launcher. A variable source has to be in the environment of whatever starts the 
 
 | Drain started from | Inherits |
 |---|---|
-| The dashboard | `orbit-web.service`, or the web LaunchAgent on macOS |
+| The dashboard | `orbit-web.service`, or the web LaunchAgent on macOS, then admitted names from `~/.orbit/clock.env` that the service process lacks |
+| MCP on the owner | the MCP server process, then the same `clock.env` fill |
 | The clock | `orbit-sweep.service` or `com.orbit.sweep`, plus `~/.orbit/clock.env` |
+| A shell | that shell only |
 
 A variable exported by a login shell does not reach a service that is already running.
+Dashboard and MCP owner jobs can instead take an admitted name from `~/.orbit/clock.env`
+when that process lacks it. A non-empty value already in the process wins.
 
 - **Linux.** Put the sources in an owner-only environment file. Reference it with
   `EnvironmentFile=/absolute/path/to/crew.env` in a `[Service]` drop-in, created with
@@ -168,7 +172,10 @@ unreadable service is reported as unverified, never assumed to inherit the shell
 
 On Linux, the check reads the running unit's process environment. On macOS, it reads
 launchd's service environment. Clock sources in `~/.orbit/clock.env` are checked
-separately, and never assumed to supply the web service.
+separately. The web-service process check does not treat the file as part of that
+process: it can warn that the service process lacks a crew source even when a
+dashboard or MCP owner job will read that source from the file. A non-empty value
+already in the process wins over the file.
 
 ### Where the overlay applies
 
