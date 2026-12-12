@@ -1292,11 +1292,11 @@ fn owned_runner_allows_subreaper_late_reap_and_retains_bounded_escalation() {
         return;
     }
 
-    // SAFETY: this isolated child process runs only this test, so setting
-    // PR_SET_CHILD_SUBREAPER makes this fixture own and reap any descendant
-    // orphaned when SIGKILL escalation kills the Python subreaper runner,
-    // without affecting other tests in the parallel runner.
     assert_eq!(
+        // SAFETY: this isolated child process runs only this test, so setting
+        // PR_SET_CHILD_SUBREAPER makes this fixture own and reap any descendant
+        // orphaned when SIGKILL escalation kills the Python subreaper runner,
+        // without affecting other tests in the parallel runner.
         unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) },
         0,
         "enable fixture subreaper: {}",
