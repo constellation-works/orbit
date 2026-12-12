@@ -1,5 +1,5 @@
 // Orbit dashboard Work › Attention — item detail, direct operator presses,
-// live decision/`act_open` cards, and cross-host endpoint routing.
+// live decision and act cards, and cross-host endpoint routing.
 // Pure vanilla JS, split into ES modules with no build step.
 
 import {
@@ -76,9 +76,15 @@ export function itemAgeText(item) {
   return "";
 }
 
+// An act request (`act_open`, or `act_failed` once its pre-approved line failed)
+// names its request first: the holder task is Orbit's auto-filed container, not work.
+export function isActItem(item) {
+  return item?.kind === "act_open" || item?.kind === "act_failed";
+}
+
 export function primaryRef(item) {
   const refs = item?.refs && typeof item.refs === "object" ? item.refs : {};
-  const keys = item?.kind === "act_open"
+  const keys = isActItem(item)
     ? ["decision_id", "task_id", "notice_id", "friction_id", "run_id", "claim_id", "routine", "seat"]
     : ["task_id", "decision_id", "notice_id", "friction_id", "run_id", "claim_id", "routine", "seat"];
   for (const key of keys) {
@@ -346,7 +352,7 @@ function decisionCardSection(item, decisionId, hooks) {
   const key = decisionKey(item, decisionId);
   const loadState = ensureDecisionLoad(item, decisionId, hooks);
   const outcome = decisionOutcomes.get(key);
-  const section = el("section", { class: "attention-decision", "aria-label": item.kind === "act_open" ? "Act request" : "Decision request" });
+  const section = el("section", { class: "attention-decision", "aria-label": isActItem(item) ? "Act request" : "Decision request" });
 
   if (outcome) {
     section.appendChild(decisionOutcomeNode(key, outcome, hooks));

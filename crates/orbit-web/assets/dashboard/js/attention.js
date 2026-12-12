@@ -28,6 +28,7 @@ import {
 import {
   buildAttentionDetail,
   clearDecisionCardCache,
+  isActItem,
   isWriteNext,
   itemAgeText,
   primaryRef,
@@ -320,7 +321,7 @@ const actionHooks = {
 };
 
 function actionCue(item) {
-  if (item.kind === "act_open") return "Act";
+  if (isActItem(item)) return "Act";
   if (item.refs?.decision_id) return "Decision";
   if (isWriteNext(item.next) || (Array.isArray(item.next?.also) && item.next.also.some(isWriteNext))) return "Run";
   return "";
