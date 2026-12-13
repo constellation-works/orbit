@@ -3,6 +3,7 @@
 
     paired.py --builds <builds-dir> --snapshot <snapshot-dir> --out <results-dir>
               (--cli '<orbit args>' | --http '<GET path>')
+              [--snapshot-clock LIBFAKETIME] [--parity-only]
               [--parity '<orbit args>' --parity-mask <field>...]
               [--parity-mask-row KEY=VALUE:FIELD...]
               [--reset-mode {checksum,cached-checksum} | --keep]
@@ -715,6 +716,7 @@ class Harness:
                 raise common.PerfRefusal(f"{path} does not match provenance.json sha256")
             self.binaries[role] = path
         self.manifest = fixture.verify_snapshot(self.snapshot)
+        self.clock_env, self.clock = fixture.snapshot_clock(self.args.snapshot_clock, self.manifest)
         common.require_absent_or_empty(self.out)
         created.create(self.out, output=True)
         self.work = created.create(self.out / ".work")
@@ -860,7 +862,7 @@ class Harness:
         arms = {}
         for arm in ARMS:
             info = self.restore(f"parity-{arm}")
-            env = fixture.isolated_env(info)
+            env = fixture.isolated_env(info) | self.clock_env
             record: dict = {}
             try:
                 self.prepare_arm(arm, info, env, f"parity-{arm}")
@@ -906,6 +908,9 @@ class Harness:
         return {
             "schemaVersion": SCHEMA_VERSION,
             "kind": "orbit-perf-parity",
+            "clock": self.clock,
+            "parity_only": self.args.parity_only,
+            "binary_sha256": self.binary_sha,
             "command": self.args.parity,
             "http_path": self.http_path,
             "masks": self.masks,
@@ -922,7 +927,7 @@ class Harness:
 
     def sample_round(self, arm: str, round_index: int) -> tuple[list[dict], dict]:
         info = self.restore(f"{arm}-{round_index}")
-        env = fixture.isolated_env(info)
+        env = fixture.isolated_env(info) | self.clock_env
         samples: list[dict] = []
         gap = self.args.gap_ms / 1000
         try:
@@ -998,6 +1003,9 @@ class Harness:
                 "parity mismatch between arms "
                 f"({parity_refusal_detail(parity)}); refusing to sample. "
                 f"See {self.out / 'parity.json'}")
+        if self.args.parity_only:
+            print(json.dumps({"parity": "match", "results": str(self.out)}))
+            return 0
         order = round_order(self.args.rounds)
         seen = {arm: 0 for arm in ARMS}
         raw: list[dict] = []
@@ -1029,6 +1037,7 @@ class Harness:
         summary = {
             "schemaVersion": SCHEMA_VERSION,
             "kind": "orbit-perf-paired-summary",
+            "clock": self.clock,
             "surface": surface,
             "protocol": {"rounds": self.args.rounds, "samples": self.args.samples,
                          "warmup": self.args.warmup, "gap_ms": self.args.gap_ms,
@@ -1157,11 +1166,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--builds", required=True, help="build-pair.sh output directory")
     parser.add_argument("--snapshot", required=True, help="fixture.py snapshot directory")
+    parser.add_argument("--snapshot-clock", metavar="LIBFAKETIME",
+                        help="freeze wall time for restored arm processes at the snapshot epoch using this host library")
     parser.add_argument("--out", required=True, help="new results directory")
     surface = parser.add_mutually_exclusive_group(required=True)
     surface.add_argument("--cli", type=cli_command_value,
                          help="orbit arguments to time, e.g. 'doctor --json'")
     surface.add_argument("--http", help="GET path to time on each arm's own web serve")
+    parser.add_argument("--parity-only", action="store_true",
+                        help="stop after the full parity check without taking any samples")
     parser.add_argument(
         "--parity", type=parity_command_value,
         help="orbit arguments run once per arm before sampling; a CLI match needs "
@@ -1198,6 +1211,11 @@ def main(argv: list[str] | None = None) -> int:
     reset.add_argument("--reset-mode", choices=("checksum", "cached-checksum"),
                        help="fixed-root reset strategy (default: checksum)")
     args = parser.parse_args(argv)
+    if args.parity_only:
+        if args.bound_ms is not None:
+            parser.error("--parity-only cannot produce a verdict for --bound-ms")
+        if args.cli and shlex.split(args.cli) != shlex.split(args.parity or ""):
+            parser.error("--parity-only requires the same command for --cli and --parity")
     if args.lane_wait is None:
         lane_wait = os.environ.get("ORBIT_PERF_LANE_WAIT_SECONDS")
         if lane_wait is None:
@@ -1210,7 +1228,7 @@ def main(argv: list[str] | None = None) -> int:
     count_names = [name for name, _count in args.qualifying_task_count]
     if len(count_names) != len(set(count_names)):
         parser.error("--qualifying-task-count names must be unique")
-    if args.http and not args.http.startswith("/"):
+    if args.http is not None and not args.http.startswith("/"):
         parser.error("--http takes a path starting with /")
     os.umask(0o077)
     created = common.CreatedDirs(args.keep)
