@@ -101,6 +101,10 @@ appear first, showing each seat's status (`filled`, `between shifts`, `paused`,
 `stopped`, or `fill failed`), crew, and live shift (its goal, state, and next
 wake, or why the seat is empty). **Details** opens that shift's dialog, or an
 empty seat's status and **Shift handoffs** list (`#tasks/residents/seat:<name>`).
+A saved empty-seat link opens the live shift once the seat is filled, and the
+address becomes that shift's `#tasks/residents/<task-id>` link in the same
+history entry.
+
 Mandates with no configured seat appear below under **No seat**, followed by
 **Ended**.
 

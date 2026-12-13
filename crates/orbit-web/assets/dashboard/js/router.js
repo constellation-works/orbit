@@ -913,6 +913,14 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     hash = `#${top}`;
   }
   ctx.setResidentDetailId?.(top === "tasks" && residentRoute ? residentId : null);
+  // A cached filled seat rewrites this entry from the empty-seat URL to the
+  // live mandate inside setResidentDetailId. The hash computed above is still
+  // that empty-seat URL; writing it back would leave the address bar on the
+  // seat while the dialog shows the mandate, so a copied link follows the seat.
+  if (residentRoute && ctx.residentDetailHash) {
+    const settled = ctx.residentDetailHash();
+    if (typeof settled === "string") hash = settled;
+  }
   syncDockNavigation();
   fitTopbarFn();
   syncSkipLinkTarget();

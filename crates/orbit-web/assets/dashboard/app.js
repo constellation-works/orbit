@@ -44,7 +44,7 @@ import { fetchAndRenderPlugins, initPlugins, syncPluginTabs } from './js/plugins
 import { getActivePluginPage, initPluginPage, leavePluginPageView, setPluginPageRoute } from './js/plugin-page.js';
 import { fetchAndRenderLeaseLandings, fetchAndRenderLeases, syncLeasesRailItem } from './js/leases.js';
 import { fetchAndRenderNoticeBanner, fetchAndRenderNotices } from './js/notices.js';
-import { fetchAndRenderResidents, setResidentDetailId } from './js/operations-residents.js';
+import { fetchAndRenderResidents, residentDetailHash, setResidentDetailId } from './js/operations-residents.js';
 import { checkHostConnection, chooseHost, hostLevelFailure, initHostSwitcher, showHostFailure } from './js/host-switch.js';
 import {
   RUN_EVENTS_LIMIT,
@@ -352,6 +352,7 @@ function routerContext() {
     setDockRouteShown,
     showDockBesideList,
     setResidentDetailId,
+    residentDetailHash,
 
     // Events and Codebase pass-throughs (re-exported here for router;
     // imported at top of this file)
