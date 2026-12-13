@@ -302,9 +302,14 @@ pub(crate) fn dispatch_cli_invocation(
 }
 
 fn isolated_checkout() -> Result<(tempfile::TempDir, SourceCheckout), DispatchError> {
+    // Managed workers can point TMPDIR inside a checkout. Keep this run outside it.
+    #[cfg(unix)]
+    let root = std::path::Path::new("/tmp");
+    #[cfg(not(unix))]
+    let root = std::env::temp_dir();
     let scratch = tempfile::Builder::new()
         .prefix("orbit-bound-")
-        .tempdir()
+        .tempdir_in(root)
         .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
     let cwd = scratch
         .path()
