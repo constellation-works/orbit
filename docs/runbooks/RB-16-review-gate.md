@@ -758,9 +758,14 @@ The next delivery run resumes the held candidate for its implementer: its `resum
 
 ### When the evidence arrives
 
-Receipt of all matching evidence queues the task in `backlog` with `review_evidence_received` for a fresh review, unless the hold names only owed evidence ([Owed evidence from host-evidence rules](#owed-evidence-from-host-evidence-rules)). It does not approve the candidate or resume the terminal held run.
+Receipt of all matching evidence returns the current evidence-only hold to `backlog` with `review_evidence_received`. It does not approve the candidate or resume the terminal held run: the next run rebuilds the candidate and the gate decides whether a reviewer runs.
 
-The next delivery run resumes the held candidate instead of implementing again: its `resume_candidate` step reports `resumed_held` (see the orchestrate skill's preserved-candidate reference).
+The next run resumes the held candidate by one of two routes:
+
+- **Owner-local run.** Candidate resume recognizes the evidence receipt and reports `resumed_held`: the kept candidate is reapplied onto the current base and, when it applies cleanly, the implementer is skipped (see the orchestrate skill's preserved-candidate reference).
+- **Follower claim.** The claim carries a reference to the kept candidate that is never marked held, so a clean replay is `resumed_repaired` with a `continuation` repair (`crates/orbit-engine/src/executor/automation/vcs/candidate_resume/lookup.rs`, `crates/orbit-engine/src/executor/automation/vcs/candidate_resume/apply.rs`). The leaf reapplies the candidate and still runs `implement_bundle` in continuation mode on the kept candidate, so the implementer can report validation deferrals again (`crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml`). An expected implementer start on a follower is therefore not loss of the kept work.
+
+Neither route decides whether the reviewer runs. Skipping the reviewer needs an `evidence_received` admission, which reuses the held certificate (named in `resumed_hold_attempt`) only when every condition holds: the task has one evidence hold whose held certificate is the same attempt with the same task-meaning digest as the task now, every held requirement was owed by that certificate and the hold is evidence-only, the certificate has no repair commits, the candidate tree equals the held tree and the base tree equals the certificate's base tree, and passing evidence has arrived for the held tree ([Owed evidence from host-evidence rules](#owed-evidence-from-host-evidence-rules); [design](../design/review-gate/2_design.md#4-what-the-validation-records-establish-orb-11528-orb-11545)). Otherwise a fresh `admitted` or `resumed` decision starts the reviewer.
 
 Fresh admission includes verified result/log pairs in `satisfied_external_evidence`. Settlement re-reads them on the final tree and satisfies repeated unavailable checks without another hold. A repair that changes the tree needs new evidence.
 
@@ -1035,7 +1040,7 @@ Orbit adds each owed requirement whatever the reviewer reported: `owed_external_
 
 A claimed before-landing reviewer on a known non-Linux host may also name Linux `host_sandbox_test` requirements without a workspace rule. Settlement records these in `owed_evidence`, adding their required `not_run` records when omitted, so Linux-only gaps hold for the owner. Failed required checks and open findings still block.
 
-A reviewer's claimed pass of an owed check also holds, with an `owed_evidence` escalation. Once the evidence arrives, the owner's next run resumes the held candidate and its admission decides `evidence_received`. Settlement then reuses the held certificate without a reviewer, and the certificate's `resumed_hold_attempt` names it ([design](../design/review-gate/2_design.md#4-what-the-validation-records-establish-orb-11528-orb-11545)).
+A reviewer's claimed pass of an owed check also holds, with an `owed_evidence` escalation. Once the evidence arrives and the task returns to `backlog` with `review_evidence_received`, the next run resumes the held candidate by the same two routes as [above](#when-the-evidence-arrives): an owner-local run reports `resumed_held` and skips the implementer, while a follower claim reports `resumed_repaired` with a `continuation` repair and runs `implement_bundle` on the kept candidate. Its admission decides `evidence_received` only when every held-certificate condition holds — same attempt, same task meaning, evidence-only hold naming only owed checks, no repair commits, same candidate and base trees, passing evidence on the held tree — and settlement then reuses the held certificate without a reviewer, with the certificate's `resumed_hold_attempt` naming it ([design](../design/review-gate/2_design.md#4-what-the-validation-records-establish-orb-11528-orb-11545)). Any other outcome admits fresh and starts the reviewer.
 
 ```bash
 orbit tool run orbit.task.artifact --input '{"action":"get","id":"<task-id>","path":"review-gate.json"}' \
