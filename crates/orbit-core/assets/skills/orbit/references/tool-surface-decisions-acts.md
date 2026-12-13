@@ -248,8 +248,11 @@ recommended option carries only acts the `[acts]` table gives to a council:
   council run.
 - A council-approved `free_form` line runs under the script profile at
   `[acts.council_ceiling]`, not on the host, unless `acts.council_runs` is
-  `host`. A line that asks for an `env` name outside
-  `acts.council_ceiling.env_pass` gets no council.
+  `host`. In sandbox mode, a line that asks for an `env` name outside
+  `acts.council_ceiling.env_pass` gets no council. In host mode this ceiling
+  does not limit eligibility, but each requested name must still be listed in
+  `acts.env_pass`, which is checked when the request is raised and again when
+  the line runs.
 
 Ballots stay sealed until the request closes. You cannot vote on, or read the
 ballots of, a request while it is open.
