@@ -431,6 +431,7 @@ struct ForgeState {
     bubblewrap: VecDeque<Result<Option<orbit_types::workflow::ObservedEvidence>, String>>,
     bubblewrap_calls: Vec<(u64, String)>,
     merge_errors: VecDeque<(bool, String)>,
+    merge_not_sent: bool,
 }
 
 /// PR #42 fake forge with one `CI / clippy` check per commit and real Git updates.
@@ -937,6 +938,14 @@ impl_test_host! {
                 }
                 "pr.merge" => {
                     assert_eq!(input["reviewed_head_sha"], s.head.as_str());
+                    if std::mem::take(&mut s.merge_not_sent) {
+                        assert_eq!(input["report_merge_not_sent"], true);
+                        let diagnostic = concat!(
+                            "Put \"https://api.github.com/repos/a/b/pulls/42/merge\": ",
+                            "net/http: TLS handshake timeout"
+                        );
+                        return Ok(json!({"merge_not_sent": diagnostic}));
+                    }
                     if let Some((merged, message)) = s.merge_errors.pop_front() {
                         if merged {
                             s.merged = true;
@@ -3631,10 +3640,69 @@ scenario_family! {
         owner_landing_waits_for_unknown_then_clean_and_retains_expired_or_blocked_evidence,
         externally_merged_base_chain_lands_after_fetching_the_retained_pull_ref,
         handoff_merge_in_progress_contracts,
+        unsent_merge_holds_and_next_attempt_lands,
         recovered_merge_intent_carries_post_handoff_evidence,
         approved_handoff_with_bubblewrap_partial_lands,
         bubblewrap_partial_lands_when_second_artifact_read_fails,
         uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head,
+}
+
+fn unsent_merge_holds_and_next_attempt_lands() {
+    let (_sb, forge, head, _) = forge_fixture(false, false);
+    forge.job(&head, passed(1, 11));
+    forge.with_state(|s| s.merge_not_sent = true);
+    let error = land_now(&forge).expect_err("unsent merge holds");
+    assert!(
+        matches!(
+            error,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                ..
+            }
+        ),
+        "{error}"
+    );
+    let updates = forge.updates.lock().unwrap().clone();
+    assert!(matches!(updates[0].step, PublishIntent { .. }));
+    assert!(
+        updates
+            .iter()
+            .any(|u| matches!(u.step, ResolveIntent { merged: false, .. }))
+    );
+    assert!(
+        updates
+            .iter()
+            .any(|u| u.step == STOP && u.evidence.contains("forge_observation_unavailable"))
+    );
+    forge.assert_sent("pr.merge", 1, "only the unsent request in first attempt");
+    assert_landed(land_now(&forge), "retry after unsent merge");
+    forge.assert_sent("pr.merge", 2, "one retry after the unsent request");
+
+    let (_sb, mut forge, head, _) = forge_fixture(false, false);
+    forge.job(&head, passed(1, 11));
+    forge.with_state(|s| s.merge_errors = vec![(true, "timeout after send".into())].into());
+    assert!(
+        land_now(&forge)
+            .expect_err("uncertain merge fails")
+            .to_string()
+            .contains("timeout after send")
+    );
+    let updates = forge.updates.lock().unwrap().clone();
+    let intent = updates
+        .iter()
+        .find_map(|u| match &u.step {
+            PublishIntent { intent_id } => Some(intent_id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        !updates
+            .iter()
+            .any(|u| matches!(u.step, ResolveIntent { .. }))
+    );
+    forge.context.unresolved_merge_intent = Some(intent);
+    assert_landed(land_now(&forge), "reconcile uncertain merge");
+    forge.assert_sent("pr.merge", 1, "uncertain merge is never resent");
 }
 
 #[cfg(unix)]
