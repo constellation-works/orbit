@@ -262,7 +262,7 @@
 .orbit-section-heading {
   color: var(--orbit-text);
   font-size: var(--orbit-text-h2);
-  font-weight: 600;
+  font-weight: 550;
   letter-spacing: -0.01em;
   line-height: 1.25;
 }
@@ -343,7 +343,7 @@
 .orbit-landing :is(.orbit-steps, .orbit-fact) h3 {
   color: var(--orbit-text);
   font-size: var(--orbit-text-lede);
-  font-weight: 600;
+  font-weight: 550;
   line-height: 1.5;
 }
 

@@ -103,7 +103,8 @@ site loads no fonts from other domains. One scale:
 | `--orbit-text-h1` | 32px | Page titles. |
 | `--orbit-text-display` | 44px | The homepage headline, and nothing else. |
 
-Elements of the same kind share a size and weight wherever they appear.
+Use Geist at 600 for page titles, 550 for section headings and 400 for body text.
+Use Geist Mono at 400 or 500 for code and compact labels.
 
 ### 3.3 Space and shape
 
