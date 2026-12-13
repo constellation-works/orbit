@@ -1,5 +1,5 @@
 use orbit_types::workflow::{JobRun, PrAutoFixBlocker};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::pass_types::Repair;
 use super::{PassReads, RepairAuthority, Verdict};
@@ -32,8 +32,19 @@ pub(in crate::app::run::pr_repair) fn plan_repair(
     }
     match plan_completion_repair_resume(rt, &run.run_id, &repair.marker) {
         Ok(_) => Verdict::Repair(Box::new(repair)),
+        // Resume never overwrites a binding outside the leaf's lineage, so
+        // a held successor that claimed the task keeps it.
         Err(error) if error.job_validation_message().is_some() => {
-            Verdict::Skip("not_resumable", error.to_string())
+            match repair.marker.get("held_successor").and_then(Value::as_str) {
+                Some(successor) => Verdict::Skip(
+                    "successor_bound",
+                    format!(
+                        "the base turned green, but the conflict needs a delivery repair and \
+                         held run {successor} still holds the task: {error}"
+                    ),
+                ),
+                None => Verdict::Skip("not_resumable", error.to_string()),
+            }
         }
         Err(error) => Verdict::Skip("resume_unplannable", error.to_string()),
     }

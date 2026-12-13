@@ -113,7 +113,8 @@ carries the head that leaf published, or an Orbit-audited clean base refresh of 
 other head is listed as `publication_identity_changed` and left alone.
 
 The task must also wait in `review`, or have been blocked or requeued by that leaf's own
-delivery or final recovery.
+delivery or final recovery. A task left `in-progress` behind a held successor qualifies
+only as described in [Failures the base caused](#failures-the-base-caused).
 
 ### What each pass does
 
@@ -152,6 +153,34 @@ whose leaf lacked `--complete`.
   `step_output`, including `auto_fix.skipped`.
 
 See [a conflicting or red pull request no run is watching](../runbooks/RB-32-unwatched-delivery-prs.md#a-conflicting-or-red-pull-request-no-run-is-watching).
+
+### Failures the base caused
+
+A required check can fail on a pull request's head only because the same check failed
+on its base branch at the time. The leaf records this as a base-red hold
+(`pr_auto_fix_base_red`) or as a base-suspect diagnosis (`ci_base_suspect`). When the
+recorded head is still the pull request's head, and every failed check is one the
+record names (a base-red hold that names none covers the whole head), the pass handles
+the pull request as follows:
+
+- **The base is still red.** The pass skips the task as `base_red` and spends no repair.
+- **The base is green and the pull request is clean.** The pass merges the base into
+  the branch through the same audited refresh delivery uses, so new checks start. This
+  needs no agent and spends no repair. Each head is refreshed at most once per base tip.
+  The pass output, task history (`pr_inherited_refresh`) and the drain log record the
+  seconds from the failure being recorded to the new checks (`seconds_to_new_checks`).
+- **The base is green and the pull request conflicts.** The pass repairs it through the
+  ledger as for any conflict.
+
+A failed check that no record names is repaired as usual.
+
+**Behind a held successor.** Sometimes the task was requeued and its newest delivery
+held before it published, which leaves the task `in-progress` with nothing running. The
+pass then acts through the newest delivery that opened the pull request, but only for a
+failure the base caused, once the base is green. A clean pull request is refreshed. A
+conflicting one is repaired, provided the held delivery never took the task. Otherwise it
+is skipped as `successor_bound`, because resume never takes over another run's claim.
+Every other blocker is skipped as `held_successor`.
 
 ### Held deliveries a fresh read can clear
 

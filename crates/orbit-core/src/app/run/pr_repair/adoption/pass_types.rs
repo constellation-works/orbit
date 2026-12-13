@@ -48,6 +48,8 @@ pub(in crate::app::run::pr_repair) enum Verdict {
     Ignore(&'static str, String),
     Skip(&'static str, String),
     Repair(Box<Repair>),
+    /// Refresh a clean pull request whose inherited base failure cleared.
+    Refresh(Box<super::inherited::InheritedRefresh>),
     Started(Value),
 }
 
@@ -74,6 +76,11 @@ pub(in crate::app::run::pr_repair) struct PassReads {
     pub(super) authors: Option<Result<Vec<String>, String>>,
     /// The activity catalog's load result, once read.
     pub(super) catalog: Option<Result<(), String>>,
+    /// Each base branch's check answer, once read.
+    pub(super) bases: std::collections::BTreeMap<
+        String,
+        Result<Option<crate::runtime::task_pr_forge::BaseBranchChecks>, String>,
+    >,
 }
 
 impl PassReads {

@@ -13,6 +13,7 @@
 //! refresh regression also drives the resumed completion action against its
 //! published checkpoints.
 
+mod inherited_failure;
 #[cfg(unix)]
 mod refreshed_head;
 mod support;

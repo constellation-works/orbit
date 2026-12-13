@@ -305,12 +305,12 @@ fn checks_green(checks: &[Value], required: &BTreeSet<String>) -> bool {
     })
 }
 
-pub(super) fn read_base_branch_green(
+pub(super) fn read_base_branch_checks(
     env: &Env,
     repo: &Path,
     branch: &str,
     deadline: Instant,
-) -> Result<Option<bool>, OrbitError> {
+) -> Result<Option<super::BaseBranchChecks>, OrbitError> {
     let answer = query(
         env,
         repo,
@@ -318,6 +318,13 @@ pub(super) fn read_base_branch_green(
         github_cli::base_check_rollup_request(branch),
     )?;
     let base = &answer["data"]["repository"]["ref"];
+    let Some(tip_sha) = base["target"]["oid"]
+        .as_str()
+        .filter(|oid| orbit_types::plugin::is_full_commit_id(oid))
+        .map(str::to_owned)
+    else {
+        return Ok(None);
+    };
     let Some(checks) = contexts(&base["target"]) else {
         return Ok(None);
     };
@@ -347,7 +354,10 @@ pub(super) fn read_base_branch_green(
         return Ok(None);
     };
     required.extend(configured);
-    Ok(Some(required.is_empty() || checks_green(checks, &required)))
+    Ok(Some(super::BaseBranchChecks {
+        tip_sha,
+        green: required.is_empty() || checks_green(checks, &required),
+    }))
 }
 
 /// When the head branch's newest push published `head`, or `None` when that

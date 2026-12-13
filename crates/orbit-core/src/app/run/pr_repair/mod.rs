@@ -8,7 +8,8 @@ mod ledger;
 mod task_auto_fix;
 
 use adoption::{
-    newest_own_delivery_leaf, plan_repair, repair_verdict, skip_detail_with_budget, start_repair,
+    plan_repair, repair_leaf, repair_verdict, skip_detail_with_budget, start_inherited_refresh,
+    start_repair,
 };
 use ledger::record_out_of_run_start;
 

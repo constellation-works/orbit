@@ -120,6 +120,16 @@ pub struct PullRequestBlockers {
     pub requires_status_checks: Option<bool>,
 }
 
+/// A base branch's tip and whether every required check passed there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseBranchChecks {
+    /// The commit the branch points at, which the answer describes.
+    pub tip_sha: String,
+    /// Every check the branch requires passed on `tip_sha` (any reported
+    /// check, when the branch requires none).
+    pub green: bool,
+}
+
 /// Open pull request state needed for an operator's failure-handoff landing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandoffLandingPullRequest {
@@ -281,13 +291,14 @@ pub trait TaskPrForge: Send + Sync {
         None
     }
 
-    /// Observe whether the branch's required check rollup is green.
-    fn base_branch_green(
+    /// Observe the branch's tip and whether its required check rollup is
+    /// green there. `None` when this forge cannot tell.
+    fn base_branch_checks(
         &self,
         _repo_root: &Path,
         _branch: &str,
         _deadline: std::time::Instant,
-    ) -> Result<Option<bool>, OrbitError> {
+    ) -> Result<Option<BaseBranchChecks>, OrbitError> {
         Ok(None)
     }
 
@@ -445,13 +456,13 @@ impl TaskPrForge for GhTaskPrForge {
         self.review_deliveries.cached(repo_root, number)
     }
 
-    fn base_branch_green(
+    fn base_branch_checks(
         &self,
         repo_root: &Path,
         branch: &str,
         deadline: std::time::Instant,
-    ) -> Result<Option<bool>, OrbitError> {
-        review_delivery::read_base_branch_green(&self.env, repo_root, branch, deadline)
+    ) -> Result<Option<BaseBranchChecks>, OrbitError> {
+        review_delivery::read_base_branch_checks(&self.env, repo_root, branch, deadline)
     }
 
     fn lease_pull_request(

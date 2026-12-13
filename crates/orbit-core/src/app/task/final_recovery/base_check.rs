@@ -64,11 +64,11 @@ impl BaseCheckCache<'_> {
             }
             let observed_at = Utc::now();
             let tracking_head = self.tracking_head(branch);
-            let result = forge.base_branch_green(self.repo, branch, deadline);
+            let result = forge.base_branch_checks(self.repo, branch, deadline);
             let state = BaseObservation {
                 observed_at,
                 tracking_head,
-                green: matches!(result, Ok(Some(true))),
+                green: matches!(&result, Ok(Some(checks)) if checks.green),
             };
             let contents = serde_json::to_string(&state).map_err(|error| {
                 OrbitError::Execution(format!("encode base check observation: {error}"))
