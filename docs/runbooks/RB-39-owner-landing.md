@@ -72,6 +72,8 @@ This retry path includes the required-check evidence read for a blocked pull req
 
 For pull requests, a landing job that still cannot observe the forge (GitHub) records its attempt `stopped` with typed `waiting_gate: forge_observation_unavailable` evidence. It holds the run (`delivery_forge_observation_unavailable`) with the candidate in `review` instead of failing.
 
+If the reviewed merge PUT fails with the exact TLS handshake timeout before a connection is established, the request was not sent. Landing resolves its published intent as unmerged and holds with the same waiting gate; a later attempt rechecks the candidate before sending a merge. Other merge timeouts and uncertain responses retain their existing failure and intent reconciliation behavior.
+
 The owner waiting-gate sweep re-observes the forge and opens the next attempt automatically within its retry budget. You can also retry at once with **Retry landing** or `orbit task retry-handoff`.
 
 Exhausted GitHub quota holds the same way, without in-run retries:

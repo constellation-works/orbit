@@ -6,6 +6,60 @@ use super::test_support::{read_count, shell_quote, with_named_stub_path, write_e
 
 const ROLLUP_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+#[test]
+fn reviewed_merge_reports_only_the_unsent_handshake_when_requested() {
+    with_named_stub_path(
+        "merge handshake",
+        concat!(
+            module_path!(),
+            "::reviewed_merge_reports_only_the_unsent_handshake_when_requested"
+        ),
+        |fixture| {
+            let failure = fixture.join("failure");
+            write_executable(
+                &fixture.join("bin/gh"),
+                &format!("#!/bin/sh\ncat {} >&2\nexit 1\n", shell_quote(&failure)),
+            );
+            let mut input = json!({
+                "pr": "42", "workspace_path": fixture, "strategy": "rebase",
+                "reviewed_head_sha": ROLLUP_HEAD, "report_merge_not_sent": true,
+            });
+            let diagnostic = concat!(
+                "Put \"https://api.github.com/repos/a/b/pulls/42/merge\": ",
+                "net/http: TLS handshake timeout"
+            );
+            fs::write(&failure, diagnostic).unwrap();
+            let response =
+                run_private_operation(&orbit_common::Env::capture(), "pr.merge", &input).unwrap();
+            assert_eq!(response["merge_not_sent"], diagnostic);
+            input["report_merge_not_sent"] = json!(false);
+            assert!(
+                run_private_operation(&orbit_common::Env::capture(), "pr.merge", &input).is_err()
+            );
+            input["report_merge_not_sent"] = json!(true);
+            for message in [
+                "Put \"https://api.github.com/repos/a/b/pulls/42/merge\": context deadline exceeded",
+                "gh: Internal Server Error (HTTP 500)",
+                concat!(
+                    "Put \"https://api.github.com/repos/a/b/pulls/43/merge\": ",
+                    "net/http: TLS handshake timeout"
+                ),
+                concat!(
+                    "Put \"https://api.github.com/repos/a/b/pulls/42/merge\": ",
+                    "net/http: TLS handshake timeout\nextra"
+                ),
+            ] {
+                fs::write(&failure, message).unwrap();
+                assert!(
+                    run_private_operation(&orbit_common::Env::capture(), "pr.merge", &input)
+                        .is_err(),
+                    "{message}"
+                );
+            }
+        },
+    );
+}
+
 // The root's name carries a space and an apostrophe, both valid in a TMPDIR, so
 // each path the stub interpolates must survive shell word splitting and quoting.
 #[test]

@@ -35,6 +35,7 @@ struct ReviewedMergeReports {
     ambiguous: bool,
     conflict: bool,
     throttled: bool,
+    not_sent: bool,
 }
 
 pub(in crate::executor::automation::vcs::operations) fn pr_merge(
@@ -80,6 +81,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_merge(
                 ambiguous: flag("report_ambiguous"),
                 conflict: flag("report_conflict"),
                 throttled: flag("report_merge_throttled"),
+                not_sent: flag("report_merge_not_sent"),
             },
         );
     }
@@ -179,6 +181,9 @@ fn pr_merge_reviewed(
         Some(Path::new(workspace_path)),
         SLOW_TIMEOUT_MS,
     )?;
+    if reports.not_sent && is_unsent_tls_handshake(&result, selector) {
+        return Ok(json!({"merge_not_sent": result.stderr.trim()}));
+    }
     if reports.base_modified && is_base_modified_refusal(&result) {
         return Ok(json!({
             "merged": false,
@@ -243,6 +248,30 @@ fn pr_merge_reviewed(
         "stderr": result.stderr,
         "landed_commit": landed_commit,
     }))
+}
+
+/// Accept only the complete Go HTTP diagnostic for this PUT, with no response
+/// body or additional output. A subprocess timeout or any later timeout is
+/// uncertain and must leave the intent open.
+fn is_unsent_tls_handshake(result: &orbit_exec::ExecutionResult, selector: &str) -> bool {
+    if result.success
+        || result.timed_out
+        || result.exit_code.is_none()
+        || !result.stdout.trim().is_empty()
+    {
+        return false;
+    }
+    let Some(url) = result
+        .stderr
+        .trim()
+        .strip_prefix("Put \"")
+        .and_then(|s| s.strip_suffix("\": net/http: TLS handshake timeout"))
+    else {
+        return false;
+    };
+    url.starts_with("https://")
+        && !url.contains(['\n', '\r', '"', '?', '#'])
+        && url.ends_with(&format!("/pulls/{selector}/merge"))
 }
 
 /// The Orbit-composed `commit_title` and `commit_message` a squash or merge
