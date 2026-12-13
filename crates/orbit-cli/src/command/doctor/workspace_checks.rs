@@ -84,7 +84,12 @@ impl DoctorCommand {
     }
 
     /// The bare `orbit doctor` body: optional repairs, then the workspace report.
-    pub(super) fn workspace_checks(self, core: &Core, env: &Env) -> CommandOut {
+    pub(super) fn workspace_checks(
+        self,
+        core: &Core,
+        env: &Env,
+        root_override: Option<&std::path::Path>,
+    ) -> CommandOut {
         let flags = &self.repairs;
         let repairs = Repairs {
             missing_pr_refs: flags.fix_missing_pr_refs,
@@ -101,7 +106,7 @@ impl DoctorCommand {
         let mut repaired = |repair: Repaired, started: std::time::Instant| {
             crate::output::doctor::push_repaired(&mut repaired_rows, repair, started);
         };
-        let Outcome::Report { cpu_source, rows } = exec(
+        let outcome = match exec(
             core,
             Command::Report {
                 repairs,
@@ -111,8 +116,18 @@ impl DoctorCommand {
                 host: orbit_cmd::doctor_host(),
                 repaired: &mut repaired,
             },
-        )?
-        else {
+        ) {
+            Ok(outcome) => outcome,
+            // The runtime opens observationally and its stores open lazily, so a
+            // registry that needs a writable migration refuses on the report's
+            // first read, not at bootstrap. Name it the same way a refused bootstrap is named.
+            Err(error) => {
+                return self
+                    .degraded_report(root_override, &error)
+                    .unwrap_or(Err(error));
+            }
+        };
+        let Outcome::Report { cpu_source, rows } = outcome else {
             unreachable!("a doctor report command answers with its rows")
         };
         let mut results = vec![WorkspaceDoctorResult {

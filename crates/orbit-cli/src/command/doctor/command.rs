@@ -46,7 +46,12 @@ pub struct DoctorCommand {
 }
 
 impl DoctorCommand {
-    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+    pub(crate) fn execute_with_env(
+        self,
+        core: &Core,
+        env: &Env,
+        root_override: Option<&std::path::Path>,
+    ) -> CommandOut {
         match self.command {
             Some(DoctorSubcommand::AdmissionReceipts(args)) => {
                 return admission_receipts::admission_receipts(core, args.compact);
@@ -59,7 +64,7 @@ impl DoctorCommand {
             }
             None => {}
         }
-        self.workspace_checks(core, env)
+        self.workspace_checks(core, env, root_override)
     }
 }
 

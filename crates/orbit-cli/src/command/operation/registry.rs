@@ -673,7 +673,7 @@ impl Commands {
                         target_id,
                     )),
                     None,
-                    core_env_dispatch!(Doctor),
+                    core_env_root_dispatch!(Doctor),
                 );
                 operation.doctor_degraded = Some(|command, root, error| match command {
                     Commands::Doctor(doctor) => doctor.degraded_report(root, error),

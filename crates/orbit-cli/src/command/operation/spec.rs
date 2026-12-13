@@ -42,6 +42,19 @@ macro_rules! core_env_dispatch {
     }};
 }
 
+/// Like [`core_env_dispatch`], for a command that also re-resolves its roots
+/// from the `--root` override when its core fails to answer.
+macro_rules! core_env_root_dispatch {
+    ($variant:ident) => {{
+        |command, context| match command {
+            Commands::$variant(command) => {
+                command.execute_with_env(context.core()?, context.env, context.root_override())
+            }
+            _ => dispatch_mismatch(stringify!($variant)),
+        }
+    }};
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeNeed {
     Required,
@@ -147,6 +160,11 @@ impl<'a> DispatchContext<'a> {
     /// The process environment the entry captured.
     pub(crate) fn env(&self) -> &'a Env {
         self.env
+    }
+
+    /// The `--root` override the entry was given, if any.
+    pub(crate) fn root_override(&self) -> Option<&'a Path> {
+        self.root_override
     }
 }
 
@@ -260,7 +278,7 @@ macro_rules! boxed_context_dispatch {
 }
 
 // Shared only with the sibling registry; dispatch helpers stay inside operation.
-pub(super) use {boxed_context_dispatch, core_dispatch, core_env_dispatch};
+pub(super) use {boxed_context_dispatch, core_dispatch, core_env_root_dispatch};
 
 pub(super) fn dispatch_mismatch(variant: &str) -> CommandOut {
     Err(OrbitError::Execution(format!(
