@@ -180,7 +180,7 @@ for every pair of models.
 
 So no two models sharing a band have `P(higher > lower) >= 0.95`.
 
-Bands are displayed as shared ranks: `1=`, `1=`, `3`.
+Bands are displayed as shared dense ranks: `1=`, `1=`, `2`.
 
 **Unequal measure coverage.** A model's score is comparable with another's only when both
 were scored on the same measures. A model with no reviewed deliveries (or fewer than
