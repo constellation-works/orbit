@@ -195,6 +195,104 @@ that seat has no live mandate.
 `task_id` and null `mandate`. Its `state` is the empty-seat state, and
 `state_reason` says why.
 
+## Resident consensus
+
+Consensus controls whether a resident's write or tagged decision proceeds
+without a peer, waits for a leader or quorum, or goes to the operator. Orbit
+checks the mandate's rights first; consensus does not grant authority.
+
+### Configure and inspect
+
+An operator edits `[consensus]` directly in `config.toml`; `orbit config set`
+does not write these keys. For example:
+
+```toml
+[consensus]
+quorum = "majority" # or "all"
+leader = []         # preferred seat names, in order
+shadow = true
+
+[consensus.tools]
+quorum_approval = ["orbit.task.update status=done"]
+
+[consensus.decisions]
+quorum_approval = ["irreversible", "spend"]
+operator_only = ["authority"]
+```
+
+`quorum` defaults to `majority` (more than half); `all` requires every
+voter. The choice is recorded when a panel opens. `shadow` defaults to
+`true`: peers record verdicts or ballots, but the operator decides. With
+`shadow = false`, the leader verdict or quorum settles the request. The
+shadow setting is recorded when the request opens, so changing it affects
+new requests. `leader` defaults to an empty list. At cycle start a preferred
+seat may take the lease from a lower-ranked holder, but not an elected holder.
+
+```bash
+orbit consensus show
+orbit consensus explain orbit.task.update status=done
+orbit consensus stats
+orbit resident digest
+```
+
+`show` prints the effective lists, defaults, overrides and floor warnings;
+`explain` reports the list and deciding selector for a call. Reads are never
+classified. `stats` reports agreement with operator answers in shadow mode,
+grouped by model family. The resident digest includes consensus settlements
+and disputes.
+
+### Approval lists
+
+Both tool selectors and decision tags use these lists, in increasing order of
+strictness:
+
+| List | Effect |
+|---|---|
+| `no_approval` | Proceeds without a consensus hold. Checkpoints always proceed without one. |
+| `leader_approval` | Holds the call and requests a peer leader verdict for a seated resident. |
+| `quorum_approval` | Holds the call and requests ballots from every other seat in a group of at least three seats. |
+| `operator_only` | Holds the call and sends the request directly to the operator. |
+
+Held writes return `consensus_held` and open a decision request. Unseated
+requests go directly to the operator. Some sensitive actions, including
+widening resident rights and changing consensus settings, always require the
+operator regardless of the configured list. A resident cannot write protected
+configuration keys, including consensus and resident seat settings.
+
+A tool selector names a catalogued write and optionally its named inputs as
+`name=value`; `*` matches any value that the call sets. `show` lists the
+catalogue. The most specific matching selector wins: more input pairs take
+precedence, then exact values over `*`, then the stricter list. Uncatalogued
+writes require leader approval. Each selector or tag may appear in only one
+list per file. Global and workspace lists combine by entry, with the workspace
+entry winning when both specify the same selector or tag. Invalid operations,
+input names and duplicate entries are refused when configuration loads.
+
+Decision tags use the same lists. Unknown tags are refused, an empty tag list
+uses leader approval, and multiple tags use the strictest list. The `election`
+tag is built in and cannot be put in a consensus list.
+
+### Disputes and elections
+
+A leader has one hour to record a verdict; a quorum panel has two hours. A
+split vote, dissent under `all`, or a panel with no result after two hours goes
+to the operator with its tally. A seat can dispute a peer settlement. Before
+the call runs, a dispute moves the request up one list and extends its expiry
+to at least 72 hours after the latest dispute; moving to leader approval also
+starts a new hour. After the call runs, the dispute appears in the resident
+digest instead.
+
+A seat can call a leader election on a disputed request with `answer = "elect"`.
+The winner holds the lease through the end of its shift, including against a
+preferred seat. An operator can instead name the leader for an active shift:
+
+```bash
+orbit consensus lead <seat>
+```
+
+This ends any open election. A stopped, paused, taken-over or expired shift is
+refused without changing the election or lease.
+
 ## Standing seats
 
 A standing seat is a workspace name in
