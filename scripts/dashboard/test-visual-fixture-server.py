@@ -730,6 +730,72 @@ class VisualFixtureServerTest(unittest.TestCase):
             finally:
                 self._stop(server)
 
+    def test_bare_host_forward_prefix_is_not_probed(self):
+        # ORB-36457: a host-forward prefix completed by a variable suffix at its
+        # call sites is not itself a request; complete forwards stay probed.
+        SCRATCH.mkdir(parents=True, exist_ok=True)
+        probe = "orbit-fixture-probe"
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+            repo = self._mini_checkout(Path(tmp) / "repo")
+            (repo / "crates/orbit-web/assets/dashboard/js/host-forward.js").write_text(
+                'const prefix = `/api/on/${encodeURIComponent(host)}`;\n'
+                'const byId = `/api/on-id/${encodeURIComponent(machine.id)}`;\n'
+                'fetchJson(`${prefix}/${path}`); fetchJson(`${byId}/${path}`);\n'
+                'fetchJson(`/api/on/${encodeURIComponent(host)}/fleet/drains`);\n'
+                'fetchJson(`/api/on-id/${encodeURIComponent(machine.id)}/workspaces`);\n'
+            )
+            (repo / "crates/orbit-web/src/api/forward-routes.rs").write_text(
+                '.route("/on-id/{host}/{*rest}", handler)\n')
+            result = self._front_paths(repo)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            paths = result.stdout.splitlines()
+            self.assertNotIn(f"/api/on/{probe}", paths)
+            self.assertNotIn(f"/api/on-id/{probe}", paths)
+            self.assertIn(f"/api/on/{probe}/fleet/drains", paths)
+            self.assertIn(f"/api/on-id/{probe}/workspaces", paths)
+
+    def test_complete_host_forward_routes_refuse_readiness_when_absent(self):
+        SCRATCH.mkdir(parents=True, exist_ok=True)
+        probe = "orbit-fixture-probe"
+        for missing in (f"/api/on/{probe}/fleet/drains", f"/api/on-id/{probe}/workspaces"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+                repo = self._mini_checkout(Path(tmp) / "repo")
+                (repo / "crates/orbit-web/assets/dashboard/js/host-forward.js").write_text(
+                    'const prefix = `/api/on/${encodeURIComponent(host)}`;\n'
+                    'fetchJson(`${prefix}/${path}`);\n'
+                    'fetchJson(`/api/on/${encodeURIComponent(host)}/fleet/drains`);\n'
+                    'fetchJson(`/api/on-id/${encodeURIComponent(machine.id)}/workspaces`);\n'
+                )
+                mode = "absent:" + missing
+                wrapper, record = self._stale_backend(Path(tmp), mode, fixture_cli=True)
+                server, output, diagnostics = self._start(
+                    repo / "scripts/dashboard/visual-fixture-server.sh", ["experiments:empty"], repo,
+                    self._fixture_env(tmp, wrapper, record, mode))
+                try:
+                    self.assertNotIn("ORBIT_VISUAL_URL=", output)
+                    self.assertIn(missing + " (404)", diagnostics)
+                    self.assertIn("OPTIONS " + missing + "\n", record.read_text())
+                finally:
+                    self._stop(server)
+
+    def test_source_without_api_literals_refuses_readiness(self):
+        SCRATCH.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+            repo = self._mini_checkout(Path(tmp) / "repo")
+            asset_dir = repo / "crates/orbit-web/assets/dashboard"
+            for source in (asset_dir / "js").glob("*.js"):
+                source.unlink()
+            (asset_dir / "app.js").write_text('globalThis.CANDIDATE_JS = "CANDIDATE-JS-MARKER";\n')
+            wrapper, record = self._stale_backend(Path(tmp), "present", fixture_cli=True)
+            server, output, diagnostics = self._start(
+                repo / "scripts/dashboard/visual-fixture-server.sh", ["experiments:empty"], repo,
+                self._fixture_env(tmp, wrapper, record, "present"))
+            try:
+                self.assertNotIn("ORBIT_VISUAL_URL=", output)
+                self.assertIn("no candidate /api literals to probe", diagnostics)
+            finally:
+                self._stop(server)
+
     def test_health_diagnostic_is_recorded_for_complete_and_truncated_responses(self):
         SCRATCH.mkdir(parents=True, exist_ok=True)
         for mode in ("present", "health-truncated"):
