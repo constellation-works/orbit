@@ -162,16 +162,11 @@ may show the decided envelope while its history is still being applied.
 The lease's name is not synced, which keeps every sync out of the section. A host crash can
 therefore lose a lease whose decision survived, so opening a partition's boundary, which every
 process does before it reads, replays any unsettled row whose lease nobody holds. Detection
-never rests on lease files or the pending marker alone: the interrupted check, the sidecar
+never rests on lease files alone: the interrupted check, the sidecar
 fast path's nothing-to-recover check and pending recovery all also consult the unsettled
 journal rows and probe each row's lease. A
 compensation or replay that fails leaves the lease dead and returns the error: the partition
 stays closed until recovery succeeds, rather than opening with unknown commit state.
-
-Older versions held a `.task-commit-pending` marker for a whole commit inside the section.
-Recovery still honors and clears one they left, waiting for the partition as a reader first.
-Their readers and writers do not check leases, so only this version refuses a bundle that a
-dead lease guards.
 
 ## Integration API
 

@@ -78,7 +78,6 @@ impl TaskCoordination {
             ClaimMutation::Update(value) => decide_update(auth, value, decision),
             ClaimMutation::Friction(value) => decide_friction(auth, value, receipt_id, decision),
             ClaimMutation::Bind { run, ship } => self.decide_bind(auth, run, ship, decision),
-            ClaimMutation::Handoff(_) => Err(invalid("typed handoff required")),
             ClaimMutation::AcceptHandoff(handoff) => {
                 self.decide_accept_handoff(auth, handoff, decision)
             }
