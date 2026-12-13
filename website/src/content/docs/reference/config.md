@@ -613,17 +613,186 @@ Its fields, and how to replace a legacy `mcp-destinations.toml`, are in
 ## Other settings
 
 These settings have no key in the tables above. Each row links the page with
-its rules.
+its rules. Host evidence, tag instructions and review-skip tags are written in
+`config.toml`; the sections after the table show how to write each one.
 
 | Setting | What it does | Where the rules are |
 |---|---|---|
 | <a id="unknown-settings"></a><a id="retired-settings"></a>Unknown and retired keys | An unknown or retired key loads with a warning. `orbit doctor --fix-retired-config-keys` removes or rewrites it. | [Validation and errors](https://github.com/constellation-works/orbit/blob/main/docs/config/15-validation.md) |
 | <a id="github-quota-reserve"></a>GitHub quota reserve | Agent and background reads use their own per-resource reserves; the delivery threshold applies only to Core polling and is a Core-only floor for classes with nonzero reserves. | [Machine configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/02-machine.md) |
-| <a id="host-evidence"></a>Host evidence | `[[review.host_evidence]]` declares checks that run on one OS only, so a leaf on another OS owes them. | [Review and completion](https://github.com/constellation-works/orbit/blob/main/docs/config/11-review.md#owed-host-evidence) |
-| <a id="tag-instructions"></a><a id="if-an-instruction-is-refused"></a><a id="inspect-applied-instructions"></a>Tag instructions | `[workflow.tag_instructions.<tag>]` adds a committed file's guidance to every task carrying a tag. | [Workflow tags](https://github.com/constellation-works/orbit/blob/main/docs/config/04-workflow-tags.md) |
-| <a id="review-skip-tags"></a>Review-skip tags | `[workflow.review_skip_tags.<tag>]` lets a tag skip agent review for changes within its paths. | [Workflow tags](https://github.com/constellation-works/orbit/blob/main/docs/config/04-workflow-tags.md) |
+| [Host evidence](#host-evidence) | `[[review.host_evidence]]` declares checks that run on one OS only, so a leaf on another OS owes them. | [Review and completion](https://github.com/constellation-works/orbit/blob/main/docs/config/11-review.md#owed-host-evidence) |
+| [Tag instructions](#tag-instructions) | `[workflow.tag_instructions.<tag>]` adds a committed file's guidance to every task carrying a tag. | [Workflow tags](https://github.com/constellation-works/orbit/blob/main/docs/config/04-workflow-tags.md) |
+| [Review-skip tags](#review-skip-tags) | `[workflow.review_skip_tags.<tag>]` lets a tag skip agent review for changes within its paths. | [Workflow tags](https://github.com/constellation-works/orbit/blob/main/docs/config/04-workflow-tags.md) |
 | <a id="delivery-templates"></a>Delivery templates | The `pr`, `commit` and `branch` templates shape what a single-task delivery publishes. | [Pull requests, commits, and branches](https://github.com/constellation-works/orbit/blob/main/docs/config/12-delivery.md) |
 | <a id="workspace-build-output"></a>Workspace build output | `workflow.validation_env.build_output_env` points your build's output variable at a host-owned directory. | [Workflow validation](https://github.com/constellation-works/orbit/blob/main/docs/config/05-workflow-validation.md#workspace-build-output) |
 | <a id="deprecated-corpus-setting"></a>Corpus mapping | `[workflow.agent_corpus]` still loads, with a deprecation warning, and adds nothing to prompts. | [Workflow configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/03-workflow.md#deprecated-workflowagent_corpus) |
 | <a id="root-override"></a>Root override | The global `--root` option overrides the Orbit root directory. | [Environment variables](https://github.com/constellation-works/orbit/blob/main/docs/config/01-environment.md) |
 | <a id="retired-backend-selection"></a>Backend selection | Agent activities always run through the provider's CLI; the backend setting was removed. | [Crews and crew selection](https://github.com/constellation-works/orbit/blob/main/docs/config/06-crews.md) |
+
+### Host evidence
+
+Use host evidence for a check that only one OS can run, such as CodeQL on Linux
+or a test that needs its own host's sandbox. Orbit then makes the host that can
+run it do so, rather than letting a review pass without the run.
+
+```toml
+[[review.host_evidence]]
+kind = "codeql"
+name = "Linux CodeQL (rust)"
+paths = ["**/*.rs"]
+tags = ["security", "security-review"]
+os = "linux"
+command = "scripts/codeql-rust-local.sh --ram 16384 codeql/rust-queries:codeql-suites/rust-security-extended.qls"
+artifact = "evidence/codeql-rust-linux.json"
+
+[[review.host_evidence]]
+kind = "host_sandbox_test"
+name = "Linux sandbox tests"
+paths = ["src/sandbox/**"]
+os = "linux"
+command = "cargo test -p app --test sandbox"
+artifact = "evidence/sandbox-linux.json"
+```
+
+A rule is owed when the candidate changes a path that matches `paths`, or when
+the task carries one of its `tags`, whatever the candidate changed.
+
+| Kind | Owed by | Run by |
+|---|---|---|
+| `codeql` | A host on any other OS | The owner, on `os` |
+| `host_sandbox_test` | A host on `os` | That host, outside the agent sandbox, when the review settles |
+
+| Field | Required | Meaning |
+|---|---|---|
+| `kind` | Yes | `codeql` or `host_sandbox_test`. Any other kind fails the load. |
+| `name` | Yes | The check's name in review records. |
+| `paths` | Yes | One or more path globs. `*` stays within one path segment and `**` crosses them. |
+| `os` | Yes | `linux` or `macos`, the OS the check needs. |
+| `command` | Yes | The exact command. |
+| `artifact` | Yes | A relative `.json` path for the result. It may not start with `./`, and each rule needs its own. |
+| `tags` | No | Task tags that owe the check whatever the paths. They match ignoring case. |
+| `hosted_check` | No | `codeql` rules on `linux` only. The name of a pull-request check that runs the same command. Set it only when pull requests really run that exact command in that check. |
+
+- The built-in CodeQL fulfilment runs only `scripts/codeql-rust-local.sh`, with
+  optional `--ram` and `--toolchain` and one query selector. A different
+  `codeql` command still loads, but the owner does not run it.
+- A `host_sandbox_test` command must be `cargo test -p <crate> --test <target>
+  [<filter>]` or `cargo test -p <crate> --lib [<filter>]`. It may have one `--`
+  before the filter and no other flags. Words may use only letters, digits and
+  `._/:@+=-`, so quotes, pipes and variables are refused. Any other command,
+  including one of your required validation commands, fails the load.
+- Set rules in the global or the workspace config. A workspace list replaces
+  the global list whole. To clear the rules a global file sets, write
+  `review.host_evidence = []` in the workspace file.
+- A rule with `tags` needs every follower to run a build that reads them. An
+  older follower refuses to claim the task with `protocol_skew`.
+- A rule Orbit could never fulfil fails the load and names its index, such as
+  `review.host_evidence[0]`. Claimed deliveries are checked against these rules;
+  see [Distributed drain](/how-to/distributed-drain/).
+
+### Tag instructions
+
+Use tag instructions to give every activity of a tagged task guidance from a
+file in your repository, such as migration rules for a `data-migration` task.
+The tag only selects the file. Orbit reads the text from the file as committed
+on the base branch, never from the task.
+
+```toml
+[workflow.tag_instructions.data-migration]
+implement = "docs/agents/data-migration-implement.md"
+review = "docs/agents/data-migration-review.md"
+recovery = "docs/agents/data-migration-recovery.md"
+
+[workflow.tag_instructions.ui]
+review = false   # turn off Orbit's shipped reviewer default for ui
+```
+
+| Role | Activities that receive the file |
+|---|---|
+| `implement` | `agent_implement`, which also runs QA sweep tasks |
+| `review` | `agent_review_repair` and `review_reconciliation_review` |
+| `recovery` | `step_failure_recovery`, `final_recovery` and `pr_conflict_recovery` |
+
+- Each value is a path relative to the repository root, with `/` separators. It
+  may not be absolute or contain `..`. `false` turns off Orbit's shipped default
+  for that tag and role.
+- Orbit ships defaults for `no-diff-expected` and `skip-validation` (implement)
+  and for `ui` (implement and review). A file for one of those tags and roles
+  replaces its default.
+- The table merges per tag and role. A workspace `review = false` for `ui`
+  leaves a global `implement` file for `ui` in place.
+- Tags match ignoring case and surrounding spaces. Two tables that differ only
+  by case fail the load. At most 32 tags may be mapped.
+- Each file must be UTF-8, non-empty and at most 8 KiB. A missing, empty or
+  oversized file refuses that activity before its provider starts, and the
+  error names the tag, role and file. The text for one prompt is capped at 16 KiB;
+  a prompt over that cap fails the activity.
+- Commit each file to the base branch before you use the tag. An uncommitted
+  file does not apply.
+- Edit `config.toml` by hand. `orbit config set` does not write these keys.
+- A mapping adds prompt text only. It never lets a task skip review or validation.
+
+<a id="if-an-instruction-is-refused"></a><a id="inspect-applied-instructions"></a>
+
+To see what applied, run `orbit run show`. It prints a `Tag instructions:` line
+for each dispatch that received text, and `--json` lists each tag, role and
+source with a SHA-256 hash. The text is never recorded.
+
+### Review-skip tags
+
+Use a review-skip tag to skip agent review for a low-risk change that a script
+can check, such as a comment-only edit. Validation still runs.
+
+```toml
+[workflow.review_skip_tags.comment-hygiene]
+paths = ["src/**"]
+guard = "scripts/check-comment-only-diff.sh"
+
+[workflow.review_skip_tags."auto-task:doc-duties"]
+paths = ["docs/**", "**/*.md"]
+```
+
+Quote a tag that contains a colon, as in the second table.
+
+A candidate skips every agent review layer (before-PR, before-landing and
+after-landing sampling) only when all three of these hold:
+
+1. Every task it delivers carries the tag.
+2. Every path it changes since its base matches `paths`. The globs use the
+   syntax of `workflow.light_delivery_paths`, and `["**"]` matches every path.
+   A deletion counts, a rename checks both paths, and an empty diff never
+   qualifies.
+3. Its `guard`, if set, exits 0.
+
+Any other candidate gets normal review. Required validation, workspace gates
+and hosted CI run either way.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `paths` | Yes | A non-empty list of path globs. |
+| `guard` | No | A repository path to an executable. Orbit runs it, never a shell command. |
+
+- A guard is relative to the repository root, with no `..` and no absolute
+  path. An empty guard is refused.
+- Orbit reads the guard from the delivery's base revision, so a candidate cannot
+  weaken its own guard. A guard missing at the base, a nonzero exit or a timeout
+  keeps normal review.
+- The guard runs in a detached checkout of the candidate's head, under the same
+  environment and sandbox rules as required validation. Its first two arguments
+  are the base and head commits. It also gets them as `ORBIT_REVIEW_SKIP_BASE`
+  and `ORBIT_REVIEW_SKIP_HEAD`, and the tag as `ORBIT_REVIEW_SKIP_TAG`.
+- `skip-review` and `skip-validation` are built in and cannot be mapped.
+- The table merges field by field per tag. A workspace table's `paths` replaces
+  the global one whole, and a `guard` the workspace leaves out stays in force.
+  A workspace table cannot clear a global guard.
+- Only filing a task, or an operator update, can add a mapped tag to a task. An
+  agent cannot.
+- Do not map the tags that reviews file fixes under, such as `code-review`,
+  `delivery-code-review`, `security-review` or `qa-sweep`. Their fixes need
+  normal review.
+- At most 32 tags may be mapped.
+
+`orbit config show` lists the effective mappings under `Review skip tags:`. In
+`orbit task show`, each decision appears in the history as
+`light_delivery_applied` or `light_delivery_ignored`, with the failed condition
+when the skip did not apply.
