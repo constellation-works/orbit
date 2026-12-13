@@ -15,10 +15,10 @@ pub use kinds::{
     ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
     GithubCoreQuotaHold, HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure,
     PrivateVcsFailureClass, ProviderReadThrottle, RecoverableVcsConflict, RemoteToolCode,
-    ResidentCheckpointRefused, SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal,
-    SqliteContention, StorageLayer, TaskPilotRefusalCode, UnknownWorkspaceSelector,
-    UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind, WorkflowEvidenceUnavailable,
-    WorkspaceClaimHeld,
+    ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
+    SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
+    UnknownWorkspaceSelector, UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind,
+    WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
 pub use orbit_error::{McpErrorSurface, OrbitError, REQUEUE_REASON_REQUIRED_MESSAGE};
 pub use reader::{SourceRepairReaderText, source_repair_reader_text};

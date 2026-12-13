@@ -62,6 +62,11 @@ pub struct RoutineDefinition {
     /// Timeout, retry, and overlap handling applied by the dispatcher.
     #[serde(default)]
     pub policy: RoutinePolicy,
+    /// An owner-declared run binding each fire asks to issue its run. The
+    /// owner's global `[run_bindings.<name>]` must list `routine:<this name>`
+    /// among its dispatchers, or the fire is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
 }
 
 impl RoutineDefinition {
@@ -125,6 +130,16 @@ impl RoutineDefinition {
                 "routine '{}' policy.timeout_minutes must be between 1 and {MAX_DURATION_MINUTES}",
                 self.name
             )));
+        }
+        if let Some(binding) = &self.binding {
+            super::validate_run_binding_id(binding)
+                .map_err(|error| WorkflowError::Invalid(format!("binding: {error}")))?;
+            if !self.trigger.is_cron() {
+                return Err(WorkflowError::Invalid(format!(
+                    "routine '{}' names a run binding, which only a cron routine may issue",
+                    self.name
+                )));
+            }
         }
         if self.policy.retries.backoff_minutes > MAX_DURATION_MINUTES {
             return Err(WorkflowError::Invalid(format!(

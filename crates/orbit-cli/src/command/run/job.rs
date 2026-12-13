@@ -51,6 +51,9 @@ pub struct JobRunArgs {
     /// Example: --input task_id=T123 --input base=main
     #[arg(long)]
     pub input: Vec<String>,
+    /// Issue a global run binding that permits operator dispatch (operator terminal only)
+    #[arg(long, value_name = "NAME")]
+    pub binding: Option<String>,
     #[command(flatten)]
     pub(super) wait: WaitArgs,
 }
@@ -65,9 +68,14 @@ impl JobRunArgs {
         // `--wait`, so the two outcomes never share an exit path.
         let result = exec(
             core,
-            Command::submit_job(entry, &self.job_id, input, timeout_seconds, |message| {
-                eprintln!("warning: {message}")
-            }),
+            Command::submit_job(
+                entry,
+                &self.job_id,
+                input,
+                self.binding.as_deref(),
+                timeout_seconds,
+                |message| eprintln!("warning: {message}"),
+            ),
         )?
         .value;
         match result.waited {

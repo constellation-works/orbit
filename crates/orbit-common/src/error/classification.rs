@@ -4,7 +4,7 @@ use super::{
     ArtifactOrigin, BoundWorkspace, BoundWorkspaceRemedy, ClaimRefusalKind, DecisionRefusalCode,
     ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
     HostRegistryCode, NotFoundKind, NoticeRefusalCode, OrbitError, PrivateVcsFailure,
-    RemoteToolCode, ResidentCheckpointRefused, SourceRepairAuthorityRefusal,
+    RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
     SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
     UnknownWorkspaceSelector, WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
@@ -24,6 +24,14 @@ const UNKNOWN_INTERNAL_DRAIN_OPERATION_RPC_MESSAGE: &str = "unknown internal dra
 pub const LOCK_BUSY_ERROR_CODE: &str = RemoteToolCode::LockBusy.as_str();
 
 impl OrbitError {
+    /// Construct a run-binding refusal with its stable code.
+    pub fn run_binding_refused(code: RunBindingRefusalCode, message: impl Into<String>) -> Self {
+        Self::RunBindingRefused {
+            code,
+            message: message.into(),
+        }
+    }
+
     /// Construct a typed resident checkpoint validation or redaction refusal
     /// carrying its refusal code and optional offending field directly.
     pub fn resident_checkpoint_refused(
@@ -83,6 +91,7 @@ impl OrbitError {
             OrbitError::DecisionRefused { code, .. } => code.as_str(),
             OrbitError::NoticeRefused { code, .. } => code.as_str(),
             OrbitError::TaskPilotRefused { code, .. } => code.as_str(),
+            OrbitError::RunBindingRefused { code, .. } => code.as_str(),
             OrbitError::HostRegistry { code, .. } => code.as_str(),
             OrbitError::PluginDisabledInWorkspace { .. } => "plugin_disabled_in_workspace",
             OrbitError::PluginDisabledOnHost { .. } => "plugin_disabled_on_host",
@@ -390,6 +399,7 @@ impl OrbitError {
             Self::PolicyDenied(_) | Self::GitObjectLinkEscape(_) => true,
             Self::DecisionRefused { code, .. } => code.is_policy_denial(),
             Self::NoticeRefused { code, .. } => code.is_policy_denial(),
+            Self::RunBindingRefused { .. } => true,
             _ => false,
         }
     }

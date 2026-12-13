@@ -108,6 +108,7 @@ pub(crate) fn run_show_payload(
         waiting_tasks,
         worker_limit,
         url,
+        binding,
     } = *detail;
     let steps_source = display_steps.source;
     let rescue_candidate = state
@@ -127,6 +128,12 @@ pub(crate) fn run_show_payload(
         provider_processes.last(),
     ))
     .unwrap_or(Value::Null);
+    // The owner-issued run binding and whether it still admits its plugin's
+    // calls; null for an unbound run.
+    run_projection["binding"] = binding
+        .as_ref()
+        .map(orbit_core::app::run::RunBindingView::to_json)
+        .unwrap_or(Value::Null);
     // Which catalog layer answered for each reference this run's job makes,
     // and what that layer shadowed. A plugin activity a workspace file
     // overrides is otherwise invisible (plugins design §8).
@@ -184,6 +191,10 @@ pub(crate) fn run_show_payload(
         .and_then(|trigger| trigger.actor.as_deref())
     {
         header.push_str(&format!("\nStarted by: {actor}"));
+    }
+    if let Some(view) = &binding {
+        header.push('\n');
+        header.push_str(&binding_line(view));
     }
     if checkpoint_unreadable {
         header.push_str(&format!(
@@ -531,6 +542,29 @@ pub(crate) fn run_show_payload(
 /// what decided it [ORB-16572]. Pull supervisors display their local config
 /// separately because the owner decides each claim's review; legacy claimed
 /// leaves without a persisted `review_layer` fall back to `pull_claim`.
+/// One header line for a bound run: the binding, its state and expiry, and
+/// what it carries for its plugin.
+fn binding_line(view: &orbit_core::app::run::RunBindingView) -> String {
+    let binding = &view.binding;
+    let actor = binding.actor.as_ref().map_or_else(
+        || "unresolved".to_string(),
+        |actor| format!("{} ({}/{})", actor.crew, actor.provider, actor.model),
+    );
+    format!(
+        "{} {} ({}; expires {}) for plugin {}: subject {}, role {}, mandate {}, actor {}, revision {}",
+        crate::output::common::color::bold("Binding:"),
+        binding.id,
+        view.state,
+        binding.expires_at.to_rfc3339(),
+        binding.plugin,
+        binding.subject,
+        binding.role,
+        binding.mandate,
+        actor,
+        binding.revision,
+    )
+}
+
 fn review_layer_line(
     layer: &Value,
     claimed_owner_timing: Option<orbit_types::workflow::ReviewTiming>,

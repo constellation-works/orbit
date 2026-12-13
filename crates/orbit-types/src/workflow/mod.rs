@@ -30,6 +30,7 @@ mod review;
 mod review_evidence;
 mod routine;
 mod run;
+mod run_binding;
 mod ship;
 mod skill;
 mod source_repair;
@@ -83,6 +84,7 @@ pub use routine::{
     RoutineRetries, RoutineTarget, RoutineTrigger,
 };
 pub use run::*;
+pub use run_binding::*;
 pub use ship::*;
 pub use skill::*;
 pub use source_repair::*;

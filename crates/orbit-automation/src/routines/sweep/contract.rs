@@ -67,6 +67,25 @@ pub trait RoutineDispatch {
         slot: &str,
     ) -> Result<String, OrbitError>;
 
+    /// [`Self::submit`] for a routine that names a run binding: the run's
+    /// input names `binding` so admission issues it, or refuses the fire. A
+    /// dispatcher that cannot issue bindings refuses rather than submitting an
+    /// unbound run.
+    fn submit_bound(
+        &self,
+        source_orbit_dir: &Path,
+        job_name: &str,
+        actor: &str,
+        slot: &str,
+        binding: &str,
+    ) -> Result<String, OrbitError> {
+        let _ = (source_orbit_dir, job_name, actor, slot);
+        Err(OrbitError::run_binding_refused(
+            orbit_common::RunBindingRefusalCode::DispatchUnauthorized,
+            format!("this host's routine dispatcher cannot issue run binding '{binding}'"),
+        ))
+    }
+
     /// Current run state for a dispatched fire, when the run is queryable.
     fn run_state(&self, source_orbit_dir: &Path, run_id: &str) -> Option<JobRunState>;
 

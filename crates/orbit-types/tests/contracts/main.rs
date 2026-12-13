@@ -6,6 +6,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod plugin;
+mod run_binding;
 mod task;
 mod tool;
 mod workflow;

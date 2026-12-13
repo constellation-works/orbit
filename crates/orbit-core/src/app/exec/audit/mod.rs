@@ -119,6 +119,7 @@ pub(crate) fn typed_refusal_message(error: &OrbitError) -> Option<String> {
         OrbitError::NoticeRefused { code, .. } if code.is_policy_denial() => {
             Some(error.to_string())
         }
+        OrbitError::RunBindingRefused { .. } => Some(error.to_string()),
         _ => None,
     }
 }

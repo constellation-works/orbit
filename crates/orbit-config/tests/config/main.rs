@@ -87,6 +87,7 @@ mod operation;
 mod plugin_enablement;
 #[path = "regression_layer.rs"]
 mod regression_layer;
+mod run_binding;
 #[path = "default_crew/seed.rs"]
 mod seed;
 
