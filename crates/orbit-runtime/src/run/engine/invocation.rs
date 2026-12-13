@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_common::model::pricing::normalize_token_usage;
+use orbit_common::model::pricing::normalize_provider_token_usage;
 use orbit_store::contract::{
     ActivityInvocationMetrics, InvocationAccountingFact, InvocationAccountingQuery,
     InvocationInsertParams, InvocationQuery, InvocationRecord, InvocationSample,
@@ -774,5 +774,10 @@ fn normalized_usage(fact: &InvocationAccountingFact) -> Option<TokenUsage> {
     if usage.is_unmeasured() {
         return None;
     }
-    normalize_token_usage(fact.model.as_deref()?, fact.ts, &usage)
+    normalize_provider_token_usage(
+        fact.provider.as_deref(),
+        fact.model.as_deref()?,
+        fact.ts,
+        &usage,
+    )
 }
