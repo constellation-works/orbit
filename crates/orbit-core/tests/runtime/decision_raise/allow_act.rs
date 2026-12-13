@@ -9,11 +9,12 @@ use orbit_types::task::{
     TaskStatus,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::workflow::activity_job::script_refusal;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::Fixture;
-use super::script_act::{install_worker, only_row, settled, status};
+use super::script_act::{install_gated_worker, install_worker, only_row, settled, status};
 
 /// The fixture checkout's `src` directory on its physical path: the
 /// directory every entry here names.
@@ -369,6 +370,128 @@ fn a_failed_run_of_a_settled_line_is_an_attention_item() {
     assert!(open["items"].as_array().unwrap().is_empty(), "{open}");
 }
 
+/// Raise `command` against `before`, hold the run's worker at its gate, edit
+/// the host's list to `after`, then release the worker: the step must refuse
+/// with `script_act_unavailable` and run nothing.
+fn assert_edit_between_raise_and_spawn_refuses(
+    fx: &Fixture,
+    gate: &Path,
+    name: &str,
+    before: &[&str],
+    after: &[&str],
+) {
+    let cwd = src(fx);
+    allow(fx, before);
+    let (holder, raised) = raise_line(fx, name, &format!("mkdir {name}"), &cwd);
+    assert_eq!(raised["state"], "answered", "{name}: {raised}");
+    let run_id = raised["resolution"]["act_apply"]["rows"][0]["run_id"]
+        .as_str()
+        .expect("the settlement started the act's run")
+        .to_string();
+    allow(fx, after);
+    // Opening the FIFO waits for the worker to read it; closing releases it.
+    drop(std::fs::OpenOptions::new().write(true).open(gate).unwrap());
+    let row = only_row(&settled(fx, &holder, &run_id));
+    assert_eq!(row.state, DecisionActState::Failed, "{name}: {row:?}");
+    assert_eq!(
+        row.code.as_deref(),
+        Some(script_refusal::ACT_UNAVAILABLE),
+        "{name}: {row:?}"
+    );
+    assert!(!cwd.join(name).exists(), "{name} ran");
+}
+
+fn an_entry_edited_between_the_raise_and_the_spawn_runs_nothing() {
+    let fx = Fixture::new();
+    let gate = fx.global.join("act-worker-gate");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&gate)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo {}", gate.display());
+    install_gated_worker(&fx, &gate);
+
+    // Removed.
+    assert_edit_between_raise_and_spawn_refuses(
+        &fx,
+        &gate,
+        "removed",
+        &[&entry(&fx, "mkdir *", "any")],
+        &[],
+    );
+    // Replaced at the same index by a pattern that still matches the words.
+    assert_edit_between_raise_and_spawn_refuses(
+        &fx,
+        &gate,
+        "replaced",
+        &[&entry(&fx, "mkdir replaced", "any")],
+        &[&entry(&fx, "mkdir *", "any")],
+    );
+    // Tightened from `any` to `resident`.
+    assert_edit_between_raise_and_spawn_refuses(
+        &fx,
+        &gate,
+        "tightened",
+        &[&entry(&fx, "mkdir *", "any")],
+        &[&entry(&fx, "mkdir *", "resident")],
+    );
+    // The entry deleted so a later `resident` entry shifts into its slot.
+    assert_edit_between_raise_and_spawn_refuses(
+        &fx,
+        &gate,
+        "shifted",
+        &[
+            &entry(&fx, "mkdir *", "any"),
+            &entry(&fx, "mkdir *", "resident"),
+        ],
+        &[&entry(&fx, "mkdir *", "resident")],
+    );
+    // A lowered limit, from the act's own to the entry's, and one entry's to another's.
+    assert_edit_between_raise_and_spawn_refuses(
+        &fx,
+        &gate,
+        "limited",
+        &[&entry(&fx, "mkdir *", "any")],
+        &[&format!(
+            "{}\ntimeout_seconds = 5",
+            entry(&fx, "mkdir *", "any")
+        )],
+    );
+    assert_edit_between_raise_and_spawn_refuses(
+        &fx,
+        &gate,
+        "lowered",
+        &[&format!(
+            "{}\ntimeout_seconds = 60",
+            entry(&fx, "mkdir *", "any")
+        )],
+        &[&format!(
+            "{}\ntimeout_seconds = 30",
+            entry(&fx, "mkdir *", "any")
+        )],
+    );
+}
+
+/// A record written before `by_resident` existed still reads, as not raised
+/// by a resident.
+fn a_citation_without_by_resident_still_reads() {
+    let citation: orbit_types::task::ActAllowCitation = serde_json::from_value(json!({
+        "entry": "acts.allow[1]",
+        "pattern": "mkdir *",
+        "line": "mkdir one",
+        "words": ["mkdir", "one"],
+        "timeout_seconds": 120,
+    }))
+    .unwrap();
+    assert!(!citation.by_resident);
+    assert!(
+        serde_json::to_value(&citation)
+            .unwrap()
+            .get("by_resident")
+            .is_none()
+    );
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     a_matching_line_settles_at_its_raise_and_runs_its_words_once_with_no_shell,
@@ -377,4 +500,6 @@ crate::scenario_table!(
     star_entry_with_orbit_words_waits_and_runs_nothing,
     only_the_caller_and_approval_the_entry_names_settle,
     a_failed_run_of_a_settled_line_is_an_attention_item,
+    an_entry_edited_between_the_raise_and_the_spawn_runs_nothing,
+    a_citation_without_by_resident_still_reads,
 );

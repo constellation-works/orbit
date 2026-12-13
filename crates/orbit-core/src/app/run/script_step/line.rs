@@ -39,6 +39,7 @@ use orbit_common::security::redaction::{
     redact_secret_values_with_redactor,
 };
 use orbit_common::{Env, env_vars};
+use orbit_config::AllowBy;
 use orbit_engine::{
     ScriptStepEnd, ScriptStepLine, ScriptStepOutputs, ScriptStepRan, ScriptStepRun,
 };
@@ -656,6 +657,31 @@ fn still_allowed(
             format!(
                 "the line now matches `{}`, not `{}` that settled it; nothing was run",
                 live.entry.name(),
+                allowed.entry
+            ),
+        ));
+    }
+    // The entry's place in the list names it, so an edit in place keeps the
+    // name: compare what settled the line with what the entry says now.
+    let changed = if live.entry.line != allowed.pattern {
+        Some(format!("its pattern is now `{}`", live.entry.line))
+    } else if live
+        .entry
+        .timeout_seconds
+        .unwrap_or(allowed.timeout_seconds)
+        != allowed.timeout_seconds
+    {
+        Some("its `timeout_seconds` changed".to_string())
+    } else if live.entry.by == AllowBy::Resident && !allowed.by_resident {
+        Some("it is now for a resident, and the act was not raised by one".to_string())
+    } else {
+        None
+    };
+    if let Some(changed) = changed {
+        return Err(refuse(
+            script_refusal::ACT_UNAVAILABLE,
+            format!(
+                "`{}` changed since it settled the line: {changed}; nothing was run",
                 allowed.entry
             ),
         ));

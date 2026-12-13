@@ -80,12 +80,14 @@ impl ActAllows<'_> {
                     return request;
                 }
             };
+        let by_resident = self.resident_admits(&allowed.entry, act, raiser).is_ok();
         let citation = ActAllowCitation {
             entry: allowed.entry.name(),
             pattern: allowed.entry.line.clone(),
             line: act.command.clone(),
             words: allowed.words,
             timeout_seconds: allowed.entry.timeout_seconds.unwrap_or(act.timeout_seconds),
+            by_resident,
         };
         let digest = act.digest.clone();
         let answer_id = answer_id.to_string();
@@ -130,22 +132,31 @@ impl ActAllows<'_> {
     ) -> Result<(), String> {
         match entry.by {
             AllowBy::Any => Ok(()),
-            AllowBy::Resident => {
-                if raiser.resident_mandate.is_none() {
-                    return Err(format!(
-                        "`{}` is for a resident of the checkout's workspace, and the act was raised by another caller",
-                        entry.name()
-                    ));
-                }
-                if crate::app::port::TaskJob(self.0).free_form_cwd_in_own_checkout(&act.cwd)? {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "`{}` is for a resident of the checkout's workspace, and the line's directory is in another workspace's checkout",
-                        entry.name()
-                    ))
-                }
-            }
+            AllowBy::Resident => self.resident_admits(entry, act, raiser),
+        }
+    }
+
+    /// Whether `raiser` is a resident of the checkout's workspace for `act`,
+    /// as `by = "resident"` asks of `entry`.
+    fn resident_admits(
+        &self,
+        entry: &ActAllowEntry,
+        act: &FreeFormAct,
+        raiser: ActRaiser<'_>,
+    ) -> Result<(), String> {
+        if raiser.resident_mandate.is_none() {
+            return Err(format!(
+                "`{}` is for a resident of the checkout's workspace, and the act was raised by another caller",
+                entry.name()
+            ));
+        }
+        if crate::app::port::TaskJob(self.0).free_form_cwd_in_own_checkout(&act.cwd)? {
+            Ok(())
+        } else {
+            Err(format!(
+                "`{}` is for a resident of the checkout's workspace, and the line's directory is in another workspace's checkout",
+                entry.name()
+            ))
         }
     }
 }
