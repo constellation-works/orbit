@@ -71,7 +71,12 @@ impl CodexSideRootFixture {
         ];
         #[cfg(target_os = "macos")]
         let root = orbit_common::fs::physical::physical_with_missing_tail(
-            runtime.paths().repo_root.parent().expect("fixture root"),
+            runtime
+                .base()
+                .paths()
+                .repo_root
+                .parent()
+                .expect("fixture root"),
         );
         Self {
             #[cfg(target_os = "macos")]

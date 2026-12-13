@@ -206,6 +206,7 @@ fn assert_registered_checkout_boundaries_unchanged(
         .expect("compile registered checkout profile");
         let authority = orbit_common::fs::physical::physical_with_missing_tail(
             &runtime
+                .base()
                 .paths()
                 .global_dir
                 .join("state/recovery-authority/authority.db"),
@@ -323,6 +324,7 @@ fn macos_reviewer_profile_grants_no_source_or_workspace_writes() {
         .canonicalize()
         .expect("canonical inspection");
     let global = runtime
+        .base()
         .paths()
         .global_dir
         .canonicalize()
