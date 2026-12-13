@@ -204,8 +204,11 @@ The table says who may approve an act while the operator is away. With `machine_
 
 - An `orbit` act on the operator-only floor (see [The operator-only floor](#the-operator-only-floor)), or one that sets a `consensus.*`, `acts.*` or `resident.*` key or a credential key.
 - A `script` act whose approval would first grant the script ("Grant and run").
-- A `free_form` act whose line names an `ORBIT_*` variable, such as the operator override.
+- A `free_form` act whose line names an `ORBIT_*` variable, such as the operator override. The name is checked after the shell removes quotes and backslashes, and a word containing `ORBIT_` anywhere counts: `ORB\IT_OPERATOR=1 true`, `'ORB''IT_OPERATOR=1' true` and `"ORB""IT_OPERATOR=1" true` all name it.
+- A `free_form` act whose shell words cannot be read, so its eligibility is not established. That covers a `$` or backtick the shell would expand outside single quotes, such as `echo "$HOME"` or `echo $HOME`; an unclosed quote; a trailing backslash; and a control character. Single quotes keep `$` literal, so `echo '$HOME'` is read normally. The floor refuses no other character: a redirect, a glob or `&&` alone does not put a line on it.
 - An act with `needs`. Such an act is refused at the raise today.
+
+With `machine_approval = "on"` and `acts.free_form = "quorum"`, `echo "$HOME"` gets no council and stays yours, while an ordinary line such as `echo ready` keeps the quorum threshold, subject to the sandbox limits below.
 
 `council_runs = "host"` is the bypass mode. A council-approved line then runs unconfined, as your own press runs it, and can edit this table, the store and the grants. With `sandbox`, the default, it runs in the script sandbox at `[acts.council_ceiling]`, which by default can write nowhere and reach no network.
 
