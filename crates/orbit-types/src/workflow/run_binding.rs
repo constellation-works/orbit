@@ -77,41 +77,6 @@ impl fmt::Display for RunBindingDispatcher {
     }
 }
 
-/// Refuse a binding id that is not 1–64 ASCII letters, digits, `-`, `_` or
-/// `.` starting with a letter or digit.
-pub fn validate_run_binding_id(id: &str) -> Result<(), String> {
-    let valid = !id.is_empty()
-        && id.len() <= MAX_RUN_BINDING_ID_BYTES
-        && id.as_bytes()[0].is_ascii_alphanumeric()
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
-    if valid {
-        Ok(())
-    } else {
-        Err(format!(
-            "run binding id '{id}' must be 1-{MAX_RUN_BINDING_ID_BYTES} ASCII letters, digits, \
-             '-', '_' or '.', starting with a letter or digit"
-        ))
-    }
-}
-
-/// Refuse an opaque binding string that is empty, padded, longer than 256
-/// bytes or carries a control character. Orbit reads nothing else into it.
-pub fn validate_run_binding_value(field: &str, value: &str) -> Result<(), String> {
-    if value.is_empty()
-        || value.trim() != value
-        || value.len() > MAX_RUN_BINDING_VALUE_BYTES
-        || value.chars().any(char::is_control)
-    {
-        return Err(format!(
-            "{field} must be a non-empty string of at most {MAX_RUN_BINDING_VALUE_BYTES} bytes \
-             without surrounding whitespace or control characters"
-        ));
-    }
-    Ok(())
-}
-
 /// The owner-declared fields of one binding, before its revision is computed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunBindingDeclaration {
@@ -363,6 +328,41 @@ pub struct PluginCallBinding {
     pub id: String,
     /// The revision the run was issued.
     pub revision: String,
+}
+
+/// Refuse a binding id that is not 1–64 ASCII letters, digits, `-`, `_` or
+/// `.` starting with a letter or digit.
+pub fn validate_run_binding_id(id: &str) -> Result<(), String> {
+    let valid = !id.is_empty()
+        && id.len() <= MAX_RUN_BINDING_ID_BYTES
+        && id.as_bytes()[0].is_ascii_alphanumeric()
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+    if valid {
+        Ok(())
+    } else {
+        Err(format!(
+            "run binding id '{id}' must be 1-{MAX_RUN_BINDING_ID_BYTES} ASCII letters, digits, \
+             '-', '_' or '.', starting with a letter or digit"
+        ))
+    }
+}
+
+/// Refuse an opaque binding string that is empty, padded, longer than 256
+/// bytes or carries a control character. Orbit reads nothing else into it.
+pub fn validate_run_binding_value(field: &str, value: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.trim() != value
+        || value.len() > MAX_RUN_BINDING_VALUE_BYTES
+        || value.chars().any(char::is_control)
+    {
+        return Err(format!(
+            "{field} must be a non-empty string of at most {MAX_RUN_BINDING_VALUE_BYTES} bytes \
+             without surrounding whitespace or control characters"
+        ));
+    }
+    Ok(())
 }
 
 /// `seconds` as a duration, when chrono can represent it.

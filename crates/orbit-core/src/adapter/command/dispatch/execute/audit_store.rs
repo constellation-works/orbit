@@ -37,16 +37,6 @@ thread_local! {
     static PLUGIN_CALL_BINDING: RefCell<Option<PluginCallBinding>> = const { RefCell::new(None) };
 }
 
-/// Record the run binding a bound run's call to the binding's plugin serves
-/// under, served or refused, for the enclosing audited dispatch's row.
-pub(crate) fn stamp_plugin_call_binding(binding: PluginCallBinding) {
-    PLUGIN_CALL_BINDING.with(|slot| *slot.borrow_mut() = Some(binding));
-}
-
-fn take_plugin_call_binding() -> Option<PluginCallBinding> {
-    PLUGIN_CALL_BINDING.with(|slot| slot.borrow_mut().take())
-}
-
 /// Outcome of [`crate::OrbitRuntime::execute_tool_command_dispatch`]: the tool's JSON
 /// return value plus a flag indicating whether the runtime persisted an audit
 /// row for this invocation.
@@ -114,6 +104,16 @@ pub(super) struct AuditedToolCall<'a> {
     pub(super) input: Value,
     pub(super) execution_kind: ToolExecutionKind,
     pub(super) plugin: Option<PluginProvenance>,
+}
+
+/// Record the run binding a bound run's call to the binding's plugin serves
+/// under, served or refused, for the enclosing audited dispatch's row.
+pub(crate) fn stamp_plugin_call_binding(binding: PluginCallBinding) {
+    PLUGIN_CALL_BINDING.with(|slot| *slot.borrow_mut() = Some(binding));
+}
+
+fn take_plugin_call_binding() -> Option<PluginCallBinding> {
+    PLUGIN_CALL_BINDING.with(|slot| slot.borrow_mut().take())
 }
 
 /// Record whether the resident-cycle liveness check passed for the denial
