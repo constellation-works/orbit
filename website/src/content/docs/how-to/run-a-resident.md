@@ -213,7 +213,7 @@ Each mandate and `totals` include the five measures below. An interactive baseli
 
 #### Interventions
 
-Times a person changed the course of the work: unprompted relay records, including human direction relayed through an agent session, plus qualifying comments, status changes and requeue, cancel, stop or takeover events a person wrote, on the assignment and its watched tasks. For a watched task in another workspace registered on this machine, qualifying task history can count, but its comments are not read; typed unprompted relays on that task therefore do not count. Answers to escalations and grants do not count.
+Distinct times a person changed the course of the work on the assignment or its watched tasks. The count includes recorded human dashboard writes, explicit human stop and takeover controls, and typed unprompted relays, including direction relayed through an agent session. Escalation answers and grants are tracked separately. A watched task in another workspace registered on this machine contributes only its history.
 
 #### Escalation load
 
@@ -242,11 +242,10 @@ For cycles that ended without a complete checkpoint: the crashed cycles, the act
 
 ### Reading the numbers
 
-- An author is a person when it is `human` or `operator`, or starts with
-  `human:` or `human-`. A `stop` or `takeover` control also counts when Orbit
-  recorded it from a human actor, whatever the actor's label.
-- Other writes under a label that is not a person label do not count, and
-  agent, system and automation writers never count.
+- Orbit uses the recorded actor and write surface for attribution. The owner
+  CLI channel identifies the account that made the write. It may have been used
+  by a person or an agent. With insufficient provenance, the author remains
+  uncertain. A writer label alone cannot establish human attribution.
 - Active days are the mandate's active span inside the window, rounded up, at
   least one. The span starts at the later of the window start and the
   mandate's activation, its earliest resident event (such as attaching the
@@ -274,3 +273,12 @@ For cycles that ended without a complete checkpoint: the crashed cycles, the act
 Each measure appears under two keys: `interventions` and
 `manual_interventions`, `escalations` and `escalation_load`, `reversals` and
 `reversal_rate`, `recovery` and `recovery_cost`.
+
+`interventions.count` and `items` report distinct human interventions.
+`raw_events` and `raw_event_count` include candidate records from the owner
+CLI, agents, automation and uncertain authors, alongside human writes and
+relays. The raw rows preserve the actor, write surface and caller when Orbit
+recorded them. A paired comment's zero-based `related_event` index points to
+the action in the same `raw_events` array. A shared operation ID can link the
+records. Orbit can also link a generated requeue comment to its action when
+one pair shares the same task, writer and exact reason within five seconds.
