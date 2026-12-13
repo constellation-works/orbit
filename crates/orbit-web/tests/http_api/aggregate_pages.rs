@@ -1128,7 +1128,7 @@ fn held_projection_budget_returns_full_rows_and_forced_expiry_degrades_them() {
                 orbit_core::composition::from_roots(&global, &alpha_orbit).expect("runtime"),
                 ActorIdentity::human("human"),
             );
-            task::add_task(
+            let ops_id = task::add_task(
                 &runtime,
                 TaskAddParams {
                     title: "ops backlog".into(),
@@ -1138,7 +1138,8 @@ fn held_projection_budget_returns_full_rows_and_forced_expiry_degrades_them() {
                     ..Default::default()
                 },
             )
-            .expect("add ops task");
+            .expect("add ops task")
+            .id;
             write_registry(&global, &[("alpha", &alpha_repo)]);
             let expire_projection = tmp.path().join("expire-projection");
             let delay_stage = tmp.path().join("delay-stage");
@@ -1164,8 +1165,8 @@ fn held_projection_budget_returns_full_rows_and_forced_expiry_degrades_them() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .find(|item| item["title"] == "ops backlog")
-                    .unwrap_or_else(|| panic!("ops row in {all}"))
+                    .find(|item| item["id"] == ops_id.as_str())
+                    .unwrap_or_else(|| panic!("{ops_id} row in {all}"))
                     .clone()
             };
             for stage in ["hydration", "projection"] {
@@ -1180,10 +1181,21 @@ fn held_projection_budget_returns_full_rows_and_forced_expiry_degrades_them() {
                 assert!(full.get("degraded").is_none(), "held {stage}: {full}");
             }
 
+            // Forced projection expiry with an undelayed hydration read. The
+            // assertions hold whether or not hydration met its deadline.
             std::fs::write(&expire_projection, "expire").unwrap();
+            std::fs::write(&delay_stage, "projection").unwrap();
             let degraded = row();
             assert_eq!(degraded["degraded"], true, "forced expiry: {degraded}");
             assert!(degraded.get("crew").is_none(), "forced expiry: {degraded}");
+
+            // A hydration miss under the same expiry: the 550 ms delay exceeds
+            // the 250 ms hydration deadline, so the summary has no title.
+            std::fs::write(&delay_stage, "hydration").unwrap();
+            let missed = row();
+            assert_eq!(missed["degraded"], true, "hydration miss: {missed}");
+            assert!(missed.get("crew").is_none(), "hydration miss: {missed}");
+            assert!(missed.get("title").is_none(), "hydration miss: {missed}");
             std::fs::remove_file(&expire_projection).unwrap();
 
             let full = row();
