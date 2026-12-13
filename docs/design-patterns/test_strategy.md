@@ -3123,3 +3123,17 @@ routes are unchanged. This narrows PR fixture selection; it retires no coverage.
 After merge, the operator must run `python3 scripts/ci/ci-p90.py --limit 20
 --budget-seconds 400` on the rolling hosted PR cohort. Local replay does not
 establish hosted budget compliance.
+
+### Per-self-test core selection (2026-12-13)
+
+On a pull request, any changed self-test input used to run every core fixture
+suite. A comment-only `.github/workflows/ci.yml` edit and a `plugin/` Markdown
+edit each ran the whole pool and ended `CI guardrails` at 584-587 s. The core
+route now runs only the suites whose `SELF_TEST_INPUTS` declarations match a
+changed input. An unclaimed input, an undeclared suite or an unresolvable base
+still runs every suite. Every suite claims `scripts/*`, and the QA, local and
+push routes are unchanged. This narrows PR fixture selection; it retires no
+coverage. After merge, the operator must report the `CI guardrails` and
+`Check / Clippy / Test` elapsed times of a workflow-comment or `plugin/`
+Markdown PR against that baseline. Local replay does not establish hosted
+budget compliance.

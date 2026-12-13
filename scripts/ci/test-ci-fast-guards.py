@@ -2,6 +2,7 @@
 """Exercise guardrail routing, source registration and dependency policy."""
 
 from concurrent.futures import ThreadPoolExecutor
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -258,6 +259,8 @@ else:
         linkify.touch()
         shutil.copy2(SCRIPTS_ROOT / "ci/ci-guardrails.sh", self.scripts / "ci/ci-guardrails.sh")
         shutil.copy2(SCRIPTS / "ci-self-test-inputs.sh", self.scripts / "ci")
+        # The hosted core route selects self-tests with the real declarations.
+        shutil.copy2(SCRIPTS / "self_test_inventory.py", self.scripts / "ci")
         shutil.copy2(SCRIPTS_ROOT / "ci/check-ci-macos.sh", self.scripts / "ci/check-ci-macos.sh")
         # The lint wrapper is the environment under test, not a guard.
         shutil.copy2(SCRIPTS_ROOT / "ci/with-test-build-lint.sh", self.scripts / "ci/with-test-build-lint.sh")
@@ -326,13 +329,21 @@ jobs:
     # the expected set together with the actual set.
     NON_GUARD_TEST_FILES = self_test_inventory.NON_GUARD_TEST_FILES
 
-    def assert_self_tests(self, ran, mode="--guards"):
-        expected = {path.name for path in SCRIPTS_ROOT.glob("*/test-*")
-                    if path.is_file() and path.suffix in (".py", ".sh")
-                    and path.relative_to(SCRIPTS_ROOT).as_posix() not in self.NON_GUARD_TEST_FILES
-                    and path.name != "test-qa-full-sweep.py"}
-        actual = {path.name for path in self.guard_calls.iterdir()} & expected
-        self.assertEqual(actual, expected if ran and mode != "--guards-qa" else set())
+    def assert_self_tests(self, ran, mode="--guards", changed=None):
+        """Assert which self-tests ran. `changed` names the candidate's self-test
+        inputs; the hosted core route runs only the suites whose declared
+        inputs match them, every other route runs all of them."""
+        everything = {path.name for path in SCRIPTS_ROOT.glob("*/test-*")
+                      if path.is_file() and path.suffix in (".py", ".sh")
+                      and path.relative_to(SCRIPTS_ROOT).as_posix() not in self.NON_GUARD_TEST_FILES
+                      and path.name != "test-qa-full-sweep.py"}
+        expected = everything if ran and mode != "--guards-qa" else set()
+        if ran and mode == "--guards-core" and changed is not None:
+            selected = self_test_inventory.select_self_tests(changed)
+            if selected is not None:
+                expected = {Path(relative).name for relative in selected} & everything
+        actual = {path.name for path in self.guard_calls.iterdir()} & everything
+        self.assertEqual(actual, expected)
         self.assertEqual((self.guard_calls / "test-qa-full-sweep.py").exists(),
                          mode != "--guards-core",
                          "the live inventory runs locally or in the dedicated QA job")
@@ -523,7 +534,7 @@ done
                 self.assertEqual(release_fixture.read_text(), "\n")
                 self.assertEqual((self.guard_counts / "test-release-promotion.py.count")
                                  .read_text().splitlines(), ["call"])
-                self.assert_self_tests(True, mode=mode)
+                self.assert_self_tests(True, mode=mode, changed=["docs/runbooks/RB-15-release.md"])
 
     def test_fast_deleted_and_renamed_inputs_run_self_tests(self):
         self.prepare_ci()
@@ -608,7 +619,7 @@ done
                 with self.subTest(path=path, flag=flag):
                     result = self.run_guard("ci-guardrails.sh", flag, env_overrides=env)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assert_self_tests(True, flag)
+                    self.assert_self_tests(True, flag, changed=[path])
                     if flag != "--guards-qa":
                         self.assertTrue(
                             (self.guard_calls / "test-release-readiness-adapter.py").exists())
@@ -667,7 +678,10 @@ done
             with self.subTest(path="docs/standards/check.sh", flag=flag):
                 result = self.run_guard("ci-guardrails.sh", flag, env_overrides=env)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assert_self_tests(True, flag)
+                self.assert_self_tests(True, flag, changed=["docs/standards/check.sh"])
+                if flag == "--guards-core":
+                    # The vendored-standards fixture lives in this suite.
+                    self.assertTrue((self.guard_calls / "test-ci-fast-guards.py").exists())
         check.write_text(original)
         for path in ("docs/standards/STD-99-test/STD-99.md", "AGENTS.md", "CLAUDE.md"):
             target = self.root / path
@@ -679,16 +693,87 @@ done
                 with self.subTest(path=path, flag=flag):
                     result = self.run_guard("ci-guardrails.sh", flag, env_overrides=env)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assert_self_tests(True, flag)
+                    self.assert_self_tests(True, flag, changed=[path])
+                    if flag == "--guards-core":
+                        self.assertTrue((self.guard_calls / "test-ci-fast-guards.py").exists())
             target.unlink()
 
     def test_unresolvable_base_runs_every_self_test(self):
         self.prepare_ci()
         self.init_ci_git()
         self.env["CI_TEST_BASE"] = "missing-delivery-base"
-        result = self.run_guard("ci-guardrails.sh", "--fast")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assert_self_tests(True)
+        for mode, overrides in (("--fast", {}), ("--guards-core", {"CI_SELF_TESTS": "changed"})):
+            with self.subTest(mode=mode):
+                result = self.run_guard("ci-guardrails.sh", mode, env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_self_tests(True, mode)
+                self.assertIn("cannot resolve changed inputs; running all self-tests", result.stderr)
+
+    def test_core_route_runs_only_self_tests_whose_declared_inputs_changed(self):
+        """The hosted core route narrows to the readers of each changed input;
+        local --guards and --fast still run every self-test for the same change,
+        and repository guards run either way."""
+        self.prepare_ci()
+        self.init_ci_git()
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        changed = {
+            ".github/workflows/ci.yml": ("test-pr-state-workflows.py", "test-ci-download-verified.py"),
+            "plugin/skills/orbit/references/tool-surface-decisions-acts.md":
+                ("test-validate-agent-plugin.sh", "test-validate-codex-plugin.sh"),
+        }
+        for path, readers in changed.items():
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("# comment-only edit\n")
+            with self.subTest(path=path, mode="--guards-core"):
+                result = self.run_guard("ci-guardrails.sh", "--guards-core",
+                                        env_overrides={"CI_SELF_TESTS": "changed"})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assert_self_tests(True, "--guards-core", changed=[path])
+                for reader in (*readers, "test-ci-fast-guards.py"):
+                    self.assertTrue((self.guard_calls / reader).exists(), reader)
+                self.assertFalse((self.guard_calls / "test-check-dependency-direction.py").exists())
+                self.assertIn("ci-guardrails: SKIPPED test-check-dependency-direction.py "
+                              "(declared inputs unchanged)", result.stdout)
+                self.assertNotIn("SKIPPED test-ci-fast-guards.py", result.stdout)
+                # Repository guards are never selected away.
+                for guard in ("check-workflow-yaml.py", "check-self-test-registration.py",
+                              "update-auto-task-body-history.py"):
+                    self.assertTrue((self.guard_calls / guard).exists(), guard)
+            for mode, overrides in (("--guards", {"CI_SELF_TESTS": "changed"}), ("--fast", {})):
+                with self.subTest(path=path, mode=mode):
+                    result = self.run_guard("ci-guardrails.sh", mode, env_overrides=overrides)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assert_self_tests(True, mode)
+                    self.assertNotIn("declared inputs unchanged", result.stdout)
+            target.unlink()
+
+    def test_core_route_runs_every_self_test_for_unclaimed_inputs_and_undeclared_suites(self):
+        """A self-test input no declaration claims, or a guarded suite without
+        a declaration, fails open to every self-test."""
+        self.prepare_ci()
+        self.init_ci_git()
+        unclaimed = self.root / ".github/CODEOWNERS"
+        unclaimed.write_text("* @fixture\n")
+        result = self.run_guard("ci-guardrails.sh", "--guards-core",
+                                env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_self_tests(True, "--guards-core")
+        self.assertIn("has no input declaration; running all self-tests", result.stdout)
+        unclaimed.unlink()
+        # Commit an undeclared suite into the base so the only change is a
+        # workflow edit whose readers are declared.
+        self.write_executable(self.scripts / "qa/test-undeclared.py", "#!/usr/bin/env python3\n")
+        self.git("add", "scripts")
+        self.git("commit", "-qm", "undeclared suite")
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        (self.root / ".github/workflows/ci.yml").write_text("# comment-only edit\n")
+        result = self.run_guard("ci-guardrails.sh", "--guards-core",
+                                env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_self_tests(True, "--guards-core")
+        self.assertIn("has no input declaration; running all self-tests", result.stdout)
+        self.assertNotIn("declared inputs unchanged", result.stdout)
 
     def test_full_ci_runs_every_self_test_on_crates_only_diff(self):
         self.prepare_ci()
@@ -1297,9 +1382,31 @@ qa.main()
             'run_guard "$repo_root/scripts/ci/check-self-test-registration.py"\n'
             '  run_guard "$repo_root/scripts/test-example.py"',
         ))
-        invoked = subprocess.run(["make", "ci-guards"], cwd=self.root,
-                                 env=self.env, text=True, capture_output=True)
-        self.assertEqual(invoked.returncode, 0, invoked.stdout + invoked.stderr)
+        undeclared = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                    env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(undeclared.returncode, 0, undeclared.stdout + undeclared.stderr)
+        self.assertIn("undeclared self-test inputs scripts/test-example.py", undeclared.stderr)
+        self.assertNotIn("unregistered self-test", undeclared.stderr)
+
+        for declaration, accepted in (('("Makefile",)', False), ("()", False),
+                                      ('"scripts/*"', False), ("SCRIPTS", True)):
+            with self.subTest(declaration=declaration):
+                inventory.write_text(original_inventory.replace(
+                    "SELF_TEST_INPUTS = {",
+                    f'SELF_TEST_INPUTS = {{\n    "test-example.py": {declaration},'))
+                invoked = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                         env=self.env, text=True, capture_output=True)
+                self.assertEqual(invoked.returncode == 0, accepted, invoked.stdout + invoked.stderr)
+                if not accepted:
+                    self.assertIn("scripts/test-example.py", invoked.stderr)
+
+        # A declaration outliving its suite is stale.
+        guardrails.write_text(original_guardrails)
+        example.unlink()
+        stale = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                               env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(stale.returncode, 0, stale.stdout + stale.stderr)
+        self.assertIn("stale self-test input declaration test-example.py", stale.stderr)
 
     def test_static_self_test_registration_tracks_same_named_suites_by_path(self):
         """A shared basename in two groups is accounted for per path, for runs and exemptions."""
@@ -1323,7 +1430,9 @@ qa.main()
             inventory.write_text(original_inventory.replace(
                 '"dashboard/test-visual-fixture-server.py",',
                 '"dashboard/test-visual-fixture-server.py",' + "".join(
-                    f'\n    "{group}/test-example.py",' for group in exempt)))
+                    f'\n    "{group}/test-example.py",' for group in exempt)).replace(
+                "SELF_TEST_INPUTS = {", "SELF_TEST_INPUTS = {" + "".join(
+                    f'\n    "{group}/test-example.py": SCRIPTS,' for group in registered)))
             return subprocess.run(["make", "ci-guards"], cwd=self.root,
                                   env=self.env, text=True, capture_output=True)
 
@@ -2554,6 +2663,130 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
         result = self.run_guard("check-terminal-state-guard.sh", env_overrides={"TMPDIR": str(temporary)})
         self.assertEqual(result.returncode, 143, result.stdout + result.stderr)
         self.assertEqual(list(temporary.iterdir()), [])
+
+
+class SelfTestSelectionTests(unittest.TestCase):
+    """Table-driven check of per-self-test selection over the real declarations."""
+
+    EVERY = frozenset(self_test_inventory.SELF_TEST_INPUTS)
+    # (changed path, self-tests it must select, self-tests it must not select).
+    # One row per self-test input class of ci-self-test-inputs.sh. EVERY means
+    # the path selects every declared self-test.
+    TABLE = (
+        ("scripts/ci/ci-await-jobs.py", EVERY, ()),
+        ("scripts/pilot-fixtures/cases.yaml", EVERY, ()),
+        (".github/workflows/ci.yml",
+         {"ci/test-ci-download-verified.py", "ci/test-pr-state-workflows.py",
+          "ci/test-ci-fast-guards.py", "ci/test-ci-test-affected.py",
+          "release/test-release-readiness-adapter.py"},
+         {"architecture/test-check-dependency-direction.py", "plugins/test-validate-agent-plugin.sh",
+          "release/test-release-workflow.py", "ci/test-website-workflow.py"}),
+        (".github/workflows/release.yml", {"release/test-release-workflow.py"},
+         {"ci/test-ci-download-verified.py"}),
+        (".github/workflows/smoke-npm-install.yml", {"release/test-release-workflow.py"}, ()),
+        (".github/workflows/website-check.yml", {"ci/test-website-workflow.py"}, ()),
+        (".github/workflows/publish-mcp-registry.yml",
+         {"release/test-mcp-registry-publish-workflow.sh"}, ()),
+        (".github/codeql/codeql-config.yml",
+         {"codeql/test-codeql-rust-local.py", "codeql/test-codeql-production-paths.py",
+          "codeql/test-codeql-extension-schema.py"},
+         {"ci/test-pr-state-workflows.py"}),
+        ("plugin/skills/orbit/references/tool-surface-decisions-acts.md",
+         {"plugins/test-validate-agent-plugin.sh", "plugins/test-validate-codex-plugin.sh",
+          "ci/test-ci-fast-guards.py"},
+         {"architecture/test-check-dependency-direction.py", "ci/test-pr-state-workflows.py",
+          "ci/test-ci-download-verified.py", "codeql/test-codeql-rust-local.py"}),
+        ("plugin/skills/orbit-setup/references/configuration-review.md",
+         {"codeql/test-codeql-rust-local.py"}, ()),
+        ("npm/package.json",
+         {"plugins/test-validate-agent-plugin.sh", "release/test-check-npm-package.py",
+          "release/test-installer-security.sh", "release/test-release-workflow.py",
+          "qa/test-qa-full-sweep.py"}, ()),
+        (".agents/plugins/marketplace.json", {"plugins/test-validate-codex-plugin.sh"},
+         {"plugins/test-validate-agent-plugin.sh"}),
+        (".claude-plugin/marketplace.json", {"plugins/test-validate-agent-plugin.sh"},
+         {"plugins/test-validate-codex-plugin.sh"}),
+        ("docs/standards/STD-01-cli-surface/STD-01.md",
+         {"ci/test-ci-fast-guards.py", "codeql/test-codeql-production-paths.py"},
+         {"architecture/test-check-dependency-direction.py"}),
+        ("docs/standards/check.sh", {"ci/test-ci-fast-guards.py"}, ()),
+        ("AGENTS.md", {"ci/test-ci-fast-guards.py", "codeql/test-codeql-production-paths.py"}, ()),
+        ("CLAUDE.md", {"ci/test-ci-fast-guards.py"}, ()),
+        ("Cargo.toml",
+         {"architecture/test-check-unused-dependencies.py", "rust-style/test-rust-source-order.py",
+          "build/test-compiler-cache.sh", "ci/test-ci-test-affected.py",
+          "ci/test-ci-lint-affected.py"},
+         {"architecture/test-check-dependency-direction.py", "plugins/test-validate-agent-plugin.sh"}),
+        ("Cargo.lock", {"build/test-compiler-cache.sh", "ci/test-ci-test-affected.py"}, ()),
+        ("rust-toolchain.toml", {"ci/test-pr-state-workflows.py"}, ()),
+        (".cargo/config.toml",
+         {"build/test-compiler-cache.sh", "build/test-compiler-cache-namespaces.sh"}, ()),
+        (".config/nextest.toml", {"build/test-cpu-utilisation.py"}, ()),
+        ("clippy.toml", {"ci/test-ci-lint-affected.py", "rust-style/test-rust-source-order.py"}, ()),
+        ("Makefile",
+         {"build/test-build-budget.sh", "release/test-make-install.py", "ci/test-ci-fast-guards.py"},
+         ()),
+        ("install.sh", {"release/test-installer-security.sh"}, ()),
+        ("RELEASING.md", {"release/test-release-promotion.py"}, ()),
+        ("docs/runbooks/RB-15-release.md", {"release/test-release-promotion.py"}, ()),
+        ("docs/agents/records/qa/path-leases-listener-sudo.md",
+         {"qa/test-path-leases-listener-sudo.py"}, ()),
+        ("crates/orbit-core/assets/activities/task_pilot.yaml",
+         {"pilot-fixtures/test-pilot-fixtures.py"}, ()),
+        ("docs/design/task-pilot/specs/instruction-core.md",
+         {"pilot-fixtures/test-pilot-fixtures.py"}, ()),
+        ("server.json",
+         {"release/test-check-npm-package.py", "release/test-mcp-registry-publish-workflow.sh",
+          "qa/test-qa-full-sweep.py"}, ()),
+        ("docs/development/examples/release-readiness/scripts/release-readiness.yaml",
+         {"release/test-release-readiness-adapter.py"}, ()),
+        ("crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
+         {"ci/test-pr-state-workflows.py"}, ()),
+    )
+
+    def classify(self, paths):
+        """Return which paths ci-self-test-inputs.sh classifies as self-test inputs."""
+        script = 'source "$1"; shift; for path do is_self_test_input "$path" && echo yes || echo no; done'
+        result = subprocess.run(["/bin/bash", "-c", script, "classify",
+                                 str(SCRIPTS / "ci-self-test-inputs.sh"), *paths],
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return dict(zip(paths, (line == "yes" for line in result.stdout.splitlines()), strict=True))
+
+    def test_each_input_class_selects_exactly_its_declared_readers(self):
+        paths = [row[0] for row in self.TABLE]
+        self.assertTrue(all(self.classify(paths).values()), "every row is a self-test input")
+        guarded = self_test_inventory.guarded_self_tests(SCRIPTS_ROOT)
+        for path, required, forbidden in self.TABLE:
+            with self.subTest(path=path):
+                selected = self_test_inventory.select_self_tests([path], self_tests=guarded)
+                self.assertIsNotNone(selected)
+                readers = {name for name, patterns in self_test_inventory.SELF_TEST_INPUTS.items()
+                           if any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)}
+                self.assertEqual(selected, readers)
+                self.assertLessEqual(set(required), selected)
+                self.assertFalse(set(forbidden) & selected)
+        # Several inputs select the union of their readers.
+        union = self_test_inventory.select_self_tests(["install.sh", "AGENTS.md"])
+        self.assertEqual(union, self_test_inventory.select_self_tests(["install.sh"])
+                         | self_test_inventory.select_self_tests(["AGENTS.md"]))
+
+    def test_unclaimed_inputs_and_undeclared_suites_select_everything(self):
+        self.assertTrue(self.classify([".github/CODEOWNERS"])[".github/CODEOWNERS"])
+        self.assertIsNone(self_test_inventory.select_self_tests([".github/CODEOWNERS"]))
+        self.assertIsNone(self_test_inventory.select_self_tests(
+            ["install.sh", ".github/dependabot.yml"]))
+        self.assertIsNone(self_test_inventory.select_self_tests(
+            [".github/workflows/ci.yml"],
+            self_tests={*self_test_inventory.SELF_TEST_INPUTS, "ci/test-new-suite.py"}))
+        # A suite is declared by its exact scripts/-relative path, not its basename.
+        self.assertIsNone(self_test_inventory.select_self_tests(
+            ["install.sh"], inputs={"release/test-installer-security.sh": ("install.sh",)},
+            self_tests={"release/test-installer-security.sh", "qa/test-installer-security.sh"}))
+
+    def test_every_guarded_suite_is_declared(self):
+        guarded = self_test_inventory.guarded_self_tests(SCRIPTS_ROOT)
+        self.assertEqual(set(self_test_inventory.SELF_TEST_INPUTS), guarded)
 
 
 class DocLinkGuardrailTests(unittest.TestCase):

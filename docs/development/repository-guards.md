@@ -86,13 +86,29 @@ Fixture self-tests run only when one of their inputs changes:
 
 Selection uses the same `CI_TEST_BASE` override and merge-base fallback as affected tests. It includes committed, staged, unstaged, deleted and untracked paths. If Git cannot resolve the base or the diff, every self-test runs.
 
+In `make ci-fast` and local `--guards`, any changed input runs every self-test. The hosted core guardrails (`--guards-core` on a pull request) narrow that per self-test, as below.
+
 The QA sweep inventory check still runs for crates-only changes, because it reads live CLI, MCP and web surfaces. Full `make ci` always runs all self-tests.
+
+#### Declared self-test inputs
+
+`SELF_TEST_INPUTS` in `scripts/ci/self_test_inventory.py` declares, for each guarded `scripts/*/test-*` suite, the repository paths it reads as Bash `case` globs (`*` also matches `/`). A declaration covers the suite, its helpers and every script it runs against the checkout. Every suite claims `scripts/*`, so a script change still runs all of them.
+
+On a pull request, `--guards-core` passes the changed self-test inputs to `self_test_inventory.py --select`. It runs the self-tests whose declarations match at least one of them, and prints `ci-guardrails: SKIPPED <suite> (declared inputs unchanged)` for each other suite. Every self-test runs when:
+
+- a changed input matches no declaration, such as `.github/CODEOWNERS`;
+- a guarded suite has no declaration;
+- the selector fails, or Git cannot resolve the changed inputs.
+
+`check-self-test-registration.py` in `make ci-guards` fails when a guarded suite has no declaration, an empty or malformed one, or one whose globs do not match its own path. It also fails on a declaration with no suite. When a self-test starts reading a new path, add that path to its declaration in the same change.
+
+`--guards-qa`, `make ci-fast`, local `--guards` and full `make ci` keep their selection. A push runs every self-test.
 
 #### A change to the removed-labels allowlist alone
 
 A pull request may change only `scripts/docs/removed-dashboard-labels-allowlist.json` among the self-test inputs. Then the core guardrails (`--guards-core`) run its live guard and the `test-ci-fast-guards.py` fixture suite that owns its cases, not every fixture suite.
 
-Other changed self-test inputs still select all suites. In `make ci-fast` and full `make ci` the allowlist selects all suites too. QA and full push selection are unchanged.
+With other changed self-test inputs, the core guardrails add that suite to the suites their declarations select. In `make ci-fast` and full `make ci` the allowlist selects all suites. QA and full push selection are unchanged.
 
 ### Self-tests that run alone
 
