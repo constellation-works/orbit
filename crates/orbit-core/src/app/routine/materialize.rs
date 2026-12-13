@@ -4,7 +4,6 @@
 use orbit_automation::routines::loader::{is_retired_state_trigger, retired_routine_job_reason};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
-use orbit_common::protocol::yaml::parse_routine_yaml;
 use orbit_common::security::release::sha256_hex;
 use orbit_config::SeedingPolicy;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,7 +13,8 @@ use std::path::{Path, PathBuf};
 use super::seed::{DEFAULT_ROUTINE_FILES, RoutineSeedIdentity};
 use super::template::{
     ShippedRoutineTemplate, ShippedShape, adoptable_binding, binding_of,
-    reconcile_lifecycle_variant, render_refresh, render_routine_template, shipped_shape_of,
+    parse_managed_routine_yaml, reconcile_lifecycle_variant, render_refresh,
+    render_routine_template, shipped_shape_of,
 };
 use crate::unit::managed_asset::{
     MANAGED_ASSET_MANIFEST_FILE, ManagedAssetAction, ManagedAssetLayout, ManagedAssetManifest,
@@ -438,7 +438,7 @@ pub(crate) fn reconcile_default_routines_for_policy(
                 catalog.carry(name, legacy_digest, None);
                 continue;
             }
-            let definition = parse_routine_yaml(&existing).map_err(|error| {
+            let definition = parse_managed_routine_yaml(&existing).map_err(|error| {
                 OrbitError::InvalidInput(format!(
                     "legacy managed routine '{}' matches its manifest but cannot be parsed to recover its recorded binding: {error}",
                     path.display()
@@ -501,7 +501,7 @@ pub(crate) fn reconcile_default_routines_for_policy(
                 // user-authored collision forever. The name is the
                 // discriminator: an operator's own routine wearing a bundled
                 // filename declares its own name and is still reported.
-                if parse_routine_yaml(&existing)
+                if parse_managed_routine_yaml(&existing)
                     .is_ok_and(|definition| definition.name == requested_binding.name)
                     && let Some(outcome) = reconcile_lifecycle_variant(
                         identity,
@@ -638,7 +638,7 @@ fn reconcile_untracked_retired_routines(
         let Ok(existing) = fs::read_to_string(&path) else {
             continue;
         };
-        let Ok(definition) = parse_routine_yaml(&existing) else {
+        let Ok(definition) = parse_managed_routine_yaml(&existing) else {
             continue;
         };
         let job = definition.target.job_name();

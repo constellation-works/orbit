@@ -189,9 +189,9 @@ See [Inventory and protect Orbit state](./RB-17-state-and-backup.md) for WAL-saf
 
 3. Run `orbit workspace sync` to apply the provenance-safe managed-artifact actions.
 
-   Operator edits, user-authored name collisions, and existing routine `name`/`hosts` bindings are preserved and reported with their paths.
+   Sync preserves operator-edited files, user-authored name collisions, and recorded routine bindings. It reports preserved files with their paths.
 
-   A routine that differs from a template a prior release shipped only in the settings Orbit's own surfaces change — `enabled`, the retired `hosts:` key — is not an operator edit: it retires or refreshes (keeping its `enabled` setting) so the upgrade converges without moving files by hand.
+   Sync recognizes older Orbit-written routines even if the operator changed `enabled` or the retired top-level `hosts:` key. When refreshing a routine, sync keeps its `enabled` setting. Starting in 0.61.0, live loading rejects `hosts:`. Delete the key from any routine you keep that still carries it after sync.
 
    `orbit workspace sync --check` reviews the same actions read-only and exits nonzero when managed artifacts need convergence.
 

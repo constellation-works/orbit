@@ -257,8 +257,9 @@ Field semantics:
   enabled clock evaluates its cron definitions against its own store;
   delivery/state consumers additionally require their resolved owner machine (§1.1–1.2)
   ([Definitions carry no host pin](./4_decisions.md#definitions-carry-no-host-pin-every-owner-checkout-is-an-independent-schedule)). Effective state also requires no host-local pause (§4).
-  A definition written before [ORB-12236] may still carry `hosts:`; it is ignored with a
-  load warning naming the file for one release, then rejected as an unknown key.
+  Through 0.60.x, the loader accepts and ignores the former top-level `hosts:`
+  key with a warning. Starting in 0.61.0, the loader rejects the key and tells
+  the operator to delete it.
 - **`trigger.cron`** — when the routine is due. `missed_run` governs fires that fall in a
   window when the host was asleep or powered off: `catch_up_once` fires a single make-up run
   on the next sweep (never one per missed slot); `skip` waits for the next natural slot and
@@ -475,14 +476,16 @@ deprecated, or stale, and `orbit doctor --fix-stale-artifacts` performs the reti
 
 The recorded digest alone is too strict across releases [DANI-10392]. A workspace
 seeded by an earlier release and then used as documented — opted in with
-`enabled: true`, or with the retired `hosts:` key deleted as the loader's warning
-instructs — no longer matches that digest, and treating that as a local edit left
+`enabled: true`, or with the retired `hosts:` key deleted as the grace-period
+warning instructed — no longer matches that digest, and treating that as a local edit left
 the upgrade unable to converge: the retired default kept failing to load on every
 tick while `workspace sync` demanded a manual move that changed nothing. So
 provenance is byte-exact first and shape-aware second. A file that differs from a
 template *this or a prior release shipped for that stem* only in fields the
 operator owns — `enabled`, the retired `hosts:` key — or in comments, is still Orbit's. The
-comparison reads the parsed definition's template-owned fields, so comments never reach it. The
+comparison reads the parsed definition's template-owned fields, so comments never reach it.
+Managed-asset reconciliation can read old host pins to recognize those files and
+recover their bindings. Live loading uses the current schema. The
 shipped historical shapes are `assets/routines/retired/` (defaults this Orbit no
 longer ships) and `assets/routines/superseded/` (earlier shapes of defaults it
 still ships); retiring a default or changing a template's fields adds an entry to
@@ -501,7 +504,8 @@ one of them in the same change. The consequences:
   recorded name is kept [ORB-12745].
 - A current-shape default whose only differences are lifecycle settings (`enabled`,
   the retired `hosts:` key) or comments is adopted in place — recorded as Orbit's
-  without being rewritten, so an operator's comment survives.
+  without being rewritten, so an operator's comment survives. Delete any remaining
+  top-level `hosts:` key before loading the adopted file on 0.61.0 or later.
 - A default a prior release wrote without recording it in the manifest is adopted
   the same way when it carries the name this workspace seeds. An operator's own
   routine wearing a bundled filename declares its own name, so it is still
@@ -1145,7 +1149,7 @@ copy the manifest never recorded is deprecated too, but its remediation is
 `orbit workspace sync`: the repair flag deletes only bytes a recorded digest proves
 Orbit wrote, and retiring an untracked file keeps a copy instead [DANI-10502].
 
-Until that sync runs, a definition targeting a retired job is *skipped*, not failed: the
+Until that sync runs, a definition that parses and targets a retired job is *skipped*: the
 loader recognises the retired target (`RETIRED_ROUTINE_JOBS`), so `orbit routine list` shows the routine as retired with the
 step that clears it, the dashboard carries it under `retired`, and a clock tick emits
 one non-noteworthy `retired` row instead of a load error on every pass [DANI-10392]. A
@@ -1159,10 +1163,9 @@ manifest — narrows it: a definition the sync would leave exactly where it is c
 therefore always one that changes something.
 
 A legacy `[routines] role` table is an unknown table: it warns, selects nothing and is
-removed by the doctor repair. Routine `hosts:` fields warn during their compatibility
-window but no longer affect eligibility. Every registered owner checkout with an
-enabled host clock evaluates against its own store. Cron schedules are independent
-on each owner; delivery/state admission still requires the consumer's owner machine.
+removed by the doctor repair. Every registered owner checkout with an enabled host
+clock evaluates against its own store. Cron schedules are independent on each
+owner. Delivery and state admission still require the consumer's owner machine.
 
 ---
 

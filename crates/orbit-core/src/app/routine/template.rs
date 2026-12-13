@@ -103,13 +103,26 @@ pub(crate) fn is_seeded_routine_file(path: &Path) -> bool {
             .is_some_and(|stem| DEFAULT_ROUTINE_FILES.iter().any(|(name, _)| *name == stem))
 }
 
-/// The fields a shipped template owns. `enabled` is the operator's opt-in
-/// knob, `hosts:` is a retired key operators were told to drop, and comments
-/// are not fields at all — none of them counts as a local modification.
+/// Read an on-disk routine for provenance and binding recovery. Older
+/// Orbit-written files can carry a host pin. Validate its former shape, then
+/// pass the remaining document through the current schema.
+pub(super) fn parse_managed_routine_yaml(yaml: &str) -> Result<RoutineDefinition, OrbitError> {
+    parse_routine_yaml(yaml).or_else(|error| parse_historical_routine_yaml(yaml).ok_or(error))
+}
+
+fn parse_historical_routine_yaml(yaml: &str) -> Option<RoutineDefinition> {
+    let mut mapping: serde_yaml::Mapping = serde_yaml::from_str(yaml).ok()?;
+    let hosts = serde_yaml::to_string(&mapping.remove("hosts")?).ok()?;
+    serde_yaml::from_str::<Option<Vec<String>>>(&hosts).ok()?;
+    let unpinned = serde_yaml::to_string(&mapping).ok()?;
+    parse_routine_yaml(&unpinned).ok()
+}
+
+/// The fields a shipped template owns. `enabled` is the operator's opt-in.
+/// The parser already omits comments and the retired `hosts:` key.
 fn template_owned_shape(definition: &RoutineDefinition) -> RoutineDefinition {
     RoutineDefinition {
         enabled: false,
-        legacy_hosts: None,
         ..definition.clone()
     }
 }
@@ -119,7 +132,7 @@ fn template_owned_shape(definition: &RoutineDefinition) -> RoutineDefinition {
 /// the document's own name. `None` means the document does not parse or a
 /// template-owned field changed: a genuine local edit.
 pub(crate) fn shipped_shape_of(file_stem: &str, existing: &str) -> Option<ShippedShape> {
-    let definition = parse_routine_yaml(existing).ok()?;
+    let definition = parse_managed_routine_yaml(existing).ok()?;
     let binding = binding_of(&definition);
     let shape = template_owned_shape(&definition);
     // A template that needs an owner the document does not declare (a cron
@@ -192,7 +205,7 @@ pub(super) fn reconcile_lifecycle_variant(
     };
     // `shipped_shape_of` parsed the document, so this cannot fail. A cron
     // document refreshed onto a state template takes this host as its owner.
-    let definition = parse_routine_yaml(existing)?;
+    let definition = parse_managed_routine_yaml(existing)?;
     let binding = identity.complete(file_stem, template, &binding_of(&definition));
     match shape {
         ShippedShape::Current => {
@@ -245,7 +258,7 @@ pub(super) fn render_refresh(
     existing: &str,
 ) -> Result<String, OrbitError> {
     let rendered = render_routine_template(file_stem, template, binding)?;
-    let Ok(existing) = parse_routine_yaml(existing) else {
+    let Ok(existing) = parse_managed_routine_yaml(existing) else {
         return Ok(rendered);
     };
     let template_enabled = parse_routine_yaml(&rendered)?.enabled;
@@ -284,7 +297,7 @@ pub(super) fn adoptable_binding(
     template: &str,
     existing: &str,
 ) -> Option<RoutineMaterializationBinding> {
-    let definition = parse_routine_yaml(existing).ok()?;
+    let definition = parse_managed_routine_yaml(existing).ok()?;
     if definition.name != identity.binding(file_stem, template).name {
         return None;
     }
