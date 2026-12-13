@@ -267,8 +267,12 @@ segment:
   read on intention-to-treat only.
 - **Verdict.** A treatment arm with a delivered rate below 0.9 gets verdict `withheld` before the horizon, even when its primary comparison
   would otherwise be `winner` or `no difference`. If no delivery or sample-ratio check withholds
-  the verdict, it remains `collecting` until every arm reaches `min_sample` or `max_days` passes
-  (fixed horizon, so repeated looks do not inflate false wins). Then: `winner <arm>` when the primary
+  the verdict, an open experiment remains `collecting` until every arm reaches `min_sample` or `max_days` passes
+  (fixed horizon, so repeated looks do not inflate false wins); conclusion also counts as reaching
+  the horizon. A concluded experiment is judged on its collected sample and never reads `collecting`;
+  when an early conclusion produces a statistical verdict, its reasons name the early conclusion,
+  while a `withheld` verdict keeps its withholding reason.
+  Then: `winner <arm>` when the primary
   metric's interval excludes zero in the better direction and no guardrail's point estimate is
   past its threshold; `no difference`; or `inconclusive` when a guardrail interval straddles
   its threshold or the primary comparison lacks an interval (no settled outcomes,
