@@ -4,7 +4,7 @@
 mod delivery;
 mod per_line;
 
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentReadout,
 };
@@ -1948,4 +1948,250 @@ fn concluded_experiment_is_judged_on_its_collected_sample() {
         "early conclusion must be named: {:?}",
         readout.verdict.reasons
     );
+}
+
+/// Starts `experiment_id` at `started_at` through the store contract, so a
+/// fixture can begin further back than the readout clock.
+fn start_experiment_at(runtime: &Run, experiment_id: &str, started_at: DateTime<Utc>) {
+    let store = runtime.stored().sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let mut record = store
+        .read()
+        .unwrap()
+        .experiment()
+        .get(&workspace_id, experiment_id)
+        .unwrap()
+        .unwrap();
+    let revision = record.experiment.revision;
+    record.experiment.status = "running".into();
+    record.experiment.segment = 1;
+    record.experiment.revision += 1;
+    assert_eq!(
+        store
+            .write(|tx| orbit_core::app::experiment::write_experiment(
+                tx,
+                &ExperimentWrite {
+                    event: ExperimentEventRow {
+                        seq: record.experiment.revision,
+                        kind: "started".into(),
+                        from_status: Some("draft".into()),
+                        to_status: Some("running".into()),
+                        segment: 1,
+                        actor: "readout-test".into(),
+                        at: started_at,
+                        reason: None,
+                        detail_json:
+                            json!({"segment": 1, "weights": {"control": 1, "treatment": 1}})
+                                .to_string(),
+                    },
+                    experiment: record.experiment,
+                    arms: None,
+                    expected_revision: Some(revision),
+                    running_limit: None,
+                }
+            ))
+            .unwrap(),
+        ExperimentWriteOutcome::Written
+    );
+}
+
+/// A concluded experiment's early-conclusion reason reflects what the
+/// conclusion saw, not when a readout is opened: it stays once the ordinary
+/// horizon passes with the sample unchanged. An experiment concluded after its
+/// horizon, or with every arm at `min_sample`, names no early conclusion, and a
+/// withheld verdict keeps its own reason [ORB-36473].
+#[test]
+fn early_conclusion_reason_survives_the_ordinary_horizon() {
+    if !super::dispatch_admission::isolated(
+        "experiment_readout::early_conclusion_reason_survives_the_ordinary_horizon",
+    ) {
+        return;
+    }
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(
+        workspace.join("config.toml"),
+        "[experiments]\nenabled = true\n",
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let actor = ExperimentActor {
+        actor: "readout-test".into(),
+        reason: None,
+    };
+    let create = |name: &str, primary: &str, min_sample: usize| {
+        experiment::create_experiment(
+            runtime.stored(),
+            name,
+            ExperimentDefinitionInput {
+                arms: Some(json!([
+                    { "name": "control", "control": true },
+                    { "name": "treatment" }
+                ])),
+                primary_metric: Some(primary.into()),
+                min_sample: Some(min_sample),
+                max_days: Some(14),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor.clone(),
+        )
+        .unwrap()
+    };
+    let early_named = |readout: &ExperimentReadout| {
+        readout
+            .verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("concluded before"))
+    };
+    let measured = |readout: &ExperimentReadout| -> Vec<(String, usize)> {
+        readout
+            .metrics
+            .iter()
+            .find(|metric| metric.metric == "total_tokens")
+            .unwrap()
+            .arms
+            .iter()
+            .map(|arm| (arm.arm.clone(), arm.estimate.n))
+            .collect()
+    };
+
+    // Concluded on day 0 with one settled outcome per arm: far below
+    // `min_sample`, with the 14-day horizon still ahead.
+    let early = create("early-conclusion", "total_tokens", 40);
+    experiment::change_experiment(&runtime, &early.id, ExperimentChange::Start, actor.clone())
+        .unwrap();
+    enroll_primary_sample(
+        &runtime,
+        &early.id,
+        "control",
+        TaskComplexity::Low,
+        Some(200),
+    );
+    enroll_primary_sample(
+        &runtime,
+        &early.id,
+        "treatment",
+        TaskComplexity::Low,
+        Some(100),
+    );
+    experiment::change_experiment(
+        &runtime,
+        &early.id,
+        ExperimentChange::Conclude { arm: None },
+        actor.clone(),
+    )
+    .unwrap();
+    let concluded = experiment::experiment_readout(runtime.stored(), &early.id, None).unwrap();
+    assert_eq!(concluded.verdict.state, "inconclusive");
+    assert!(early_named(&concluded), "{:?}", concluded.verdict.reasons);
+
+    // Day 15: the ordinary horizon has passed and the sample is unchanged.
+    let horizon = DateTime::parse_from_rfc3339(concluded.experiment.horizon_at.as_deref().unwrap())
+        .unwrap()
+        .with_timezone(&Utc);
+    let later = experiment::experiment_readout_at(
+        runtime.stored(),
+        &early.id,
+        None,
+        horizon + Duration::days(1),
+    )
+    .unwrap();
+    assert_eq!(measured(&later), measured(&concluded));
+    assert_eq!(later.verdict.state, "inconclusive");
+    assert!(early_named(&later), "{:?}", later.verdict.reasons);
+
+    // Every arm already at `min_sample` when it concluded: the conclusion is
+    // not early, however soon after the start it came.
+    let sampled = create("sampled-conclusion", "total_tokens", 1);
+    experiment::change_experiment(
+        &runtime,
+        &sampled.id,
+        ExperimentChange::Start,
+        actor.clone(),
+    )
+    .unwrap();
+    enroll_primary_sample(
+        &runtime,
+        &sampled.id,
+        "control",
+        TaskComplexity::Low,
+        Some(200),
+    );
+    enroll_primary_sample(
+        &runtime,
+        &sampled.id,
+        "treatment",
+        TaskComplexity::Low,
+        Some(100),
+    );
+    experiment::change_experiment(
+        &runtime,
+        &sampled.id,
+        ExperimentChange::Conclude { arm: None },
+        actor.clone(),
+    )
+    .unwrap();
+    let sampled_readout =
+        experiment::experiment_readout(runtime.stored(), &sampled.id, None).unwrap();
+    assert_eq!(sampled_readout.experiment.status, "concluded");
+    assert!(
+        !early_named(&sampled_readout),
+        "{:?}",
+        sampled_readout.verdict.reasons
+    );
+
+    // Started 15 days ago and concluded now: the horizon had passed when the
+    // experiment concluded, so no early conclusion is named.
+    let late = create("late-conclusion", "total_tokens", 40);
+    start_experiment_at(&runtime, &late.id, Utc::now() - Duration::days(15));
+    experiment::change_experiment(
+        &runtime,
+        &late.id,
+        ExperimentChange::Conclude { arm: None },
+        actor.clone(),
+    )
+    .unwrap();
+    let late_readout = experiment::experiment_readout(runtime.stored(), &late.id, None).unwrap();
+    assert_eq!(late_readout.experiment.status, "concluded");
+    assert!(
+        !early_named(&late_readout),
+        "{:?}",
+        late_readout.verdict.reasons
+    );
+
+    // Two control and thirty treatment tasks fail the sample-ratio check, so the
+    // verdict is withheld with that reason rather than an early-conclusion one.
+    let skewed = create("skewed-conclusion", "total_tokens", 40);
+    experiment::change_experiment(&runtime, &skewed.id, ExperimentChange::Start, actor.clone())
+        .unwrap();
+    for _ in 0..2 {
+        enroll_primary_sample(&runtime, &skewed.id, "control", TaskComplexity::Low, None);
+    }
+    for _ in 0..30 {
+        enroll_primary_sample(&runtime, &skewed.id, "treatment", TaskComplexity::Low, None);
+    }
+    experiment::change_experiment(
+        &runtime,
+        &skewed.id,
+        ExperimentChange::Conclude { arm: None },
+        actor,
+    )
+    .unwrap();
+    let withheld = experiment::experiment_readout(runtime.stored(), &skewed.id, None).unwrap();
+    assert_eq!(withheld.verdict.state, "withheld");
+    assert!(
+        withheld
+            .verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("sample-ratio")),
+        "{:?}",
+        withheld.verdict.reasons
+    );
+    assert!(!early_named(&withheld), "{:?}", withheld.verdict.reasons);
 }

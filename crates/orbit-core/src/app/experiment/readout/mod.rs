@@ -14,3 +14,6 @@ mod verdict;
 
 pub use build::experiment_readout;
 pub use model::ExperimentReadout;
+
+#[cfg(feature = "test-support")]
+pub use build::experiment_readout_at;
