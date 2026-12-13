@@ -237,9 +237,11 @@ orbit resident digest
 
 `show` prints the effective lists, defaults, overrides and floor warnings;
 `explain` reports the list and deciding selector for a call. Reads are never
-classified. `stats` reports agreement with operator answers in shadow mode,
-grouped by model family. The resident digest includes consensus settlements
-and disputes.
+classified. `stats` reports agreement with operator answers in shadow mode.
+Each shadow verdict and ballot is grouped as `Same` when the peer's model
+family matches the requester's, `Different` when it does not, and `Unknown`
+when either family cannot be determined. The resident digest includes
+consensus settlements and disputes.
 
 ### Approval lists
 
