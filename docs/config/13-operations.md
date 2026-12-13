@@ -222,6 +222,8 @@ orbit config set --global acts.machine_approval shadow
 orbit routine enable act-council
 ```
 
+The task holding the decision can belong to a human. Its owner does not select the council or run a ballot. Each seated member uses its own crew from `acts.council`.
+
 Admission does not make a crew dispatchable, so a built-in crew admitted at load can still be refused at seating. Each council crew must also be dispatchable in the workspace that holds the request: enabled (`enabled = true`), and, on a provider with a CLI runtime, an executor that declares `inspection_args`. This holds whether or not the workspace is a Git checkout, because members read the source with native tools (a pinned checkout in a Git workspace). Only the shipped `codex` and `claude` executors declare `inspection_args`. A council refuses to seat when a listed crew is unknown or disabled, or when it cannot inspect and the raiser does not run on it. The request then stays yours, and the run's seat step reports the reason.
 
 | Step | What happens |

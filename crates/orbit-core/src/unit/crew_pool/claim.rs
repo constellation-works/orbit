@@ -6,7 +6,7 @@
 use orbit_common::OrbitError;
 use orbit_config::ProviderLimitExplicitCrews;
 use orbit_types::identity::{Crew, same_crew_family};
-use orbit_types::task::{CrewSource, HostOs, Task, is_valid_orb_task_id};
+use orbit_types::task::{ACT_COUNCIL_JOB, CrewSource, HostOs, Task, is_valid_orb_task_id};
 use orbit_types::workflow::CrewExclusionSource;
 use serde_json::Value;
 use std::path::Path;
@@ -275,7 +275,7 @@ pub fn resolve_crew_for_run_input(
 /// Resolve a run's crew at start, persisting it only when the job at
 /// `yaml_path` can dispatch an agent [ORB-13016].
 ///
-/// Every job still resolves, so a crew misconfiguration (an unknown name,
+/// For jobs with a run crew, a crew misconfiguration (an unknown name,
 /// no crew selected) fails the run at start as it always has. A job made
 /// only of deterministic activities records no crew: no model does its
 /// work, and a crew drawn for it would read as an LLM that never ran. For
@@ -288,7 +288,8 @@ pub fn resolve_crew_for_run_input(
 /// A task-pilot job does not take a human task crew as its agent crew.
 /// Prepare excludes those tasks, and the run keeps an agent crew instead
 /// of failing at start. An explicit human crew on the run input is still
-/// refused, and every other job still refuses a human task crew.
+/// refused. The act council has no shared run crew. The holder identifies
+/// the decision and each ballot runs as the crew chosen at seating.
 pub fn record_run_crew_for_job(
     rt: &Run,
     run_id: &str,
@@ -297,7 +298,22 @@ pub fn record_run_crew_for_job(
     bundle: BundleCrews,
 ) -> Result<(), OrbitError> {
     let dispatches_agent = rt.host().job_definition_dispatches_agent(yaml_path);
-    if dispatches_agent && loaded_job_name(yaml_path).as_deref() == Some(TASK_PILOT_JOB) {
+    let job = loaded_job_name(yaml_path);
+    if job.as_deref() == Some(ACT_COUNCIL_JOB)
+        && claimed_task_from_input(input)?.is_none()
+        && rt
+            .stored()
+            .stores()
+            .jobs()
+            .get_job_run(run_id)?
+            .is_some_and(|run| run.job_id == ACT_COUNCIL_JOB)
+    {
+        if let Some(explicit) = run_input_crew_override(input) {
+            rt.host().resolve_crew_for_task(Some(explicit), None)?;
+        }
+        return Ok(());
+    }
+    if dispatches_agent && job.as_deref() == Some(TASK_PILOT_JOB) {
         record_task_pilot_run_crew(rt, run_id, input, bundle)?;
     } else if dispatches_agent {
         record_run_crew_from_input(rt, run_id, input, bundle)?;
