@@ -575,9 +575,12 @@ function updateDetailDialog() {
   detail.removeAttribute("id");
   if (detailDialog.querySelector(".agents-detail")?.dataset.hash === detail.dataset.hash) return;
   const scrollTop = detailDialog.scrollTop;
-  const close = el("button", { class: "agents-detail-close", type: "button", text: "Close" });
-  close.addEventListener("click", closeDetail);
-  detailDialog.replaceChildren(close, detail);
+  const close = common.escCloseButton("Close agent details (Esc)", {
+    className: "agents-detail-close",
+    onClick: closeDetail,
+  });
+  detail.querySelector(".agents-detail-head h3")?.after(close);
+  detailDialog.replaceChildren(detail);
   detailDialog.scrollTop = scrollTop;
 }
 
