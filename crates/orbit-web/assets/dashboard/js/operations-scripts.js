@@ -105,7 +105,9 @@ function grantButton(payload, script) {
     const grantPath = `/api/scripts/${encodeURIComponent(script.name)}/grant`;
     const grantBody = { digest: script.current_digest };
     try {
-      await requestJson(grantPath, "POST", grantBody, visit);
+      // The server records the grant before it constructs HTTP 200, and this panel never
+      // reads the reply: only the status decides, so a dropped reply body is not a refusal.
+      await requestJson(grantPath, "POST", grantBody, visit, { ignoreSuccessBody: true });
     } catch (error) {
       if (visit.isCurrent()) {
         pendingGrants.delete(grantKey);
