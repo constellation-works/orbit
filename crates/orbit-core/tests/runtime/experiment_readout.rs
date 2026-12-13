@@ -1881,3 +1881,107 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
     assert_eq!(control.estimate.mean, Some(0.0));
     assert_eq!(control.unmeasured, 2);
 }
+
+/// A concluded experiment is judged on its collected sample: below
+/// `min_sample` and inside `max_days` it never reports `collecting`, while
+/// running and paused experiments still do [ORB-36419].
+#[test]
+fn concluded_experiment_is_judged_on_its_collected_sample() {
+    if !super::dispatch_admission::isolated(
+        "experiment_readout::concluded_experiment_is_judged_on_its_collected_sample",
+    ) {
+        return;
+    }
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(
+        workspace.join("config.toml"),
+        "[experiments]\nenabled = true\n",
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let actor = ExperimentActor {
+        actor: "readout-test".into(),
+        reason: None,
+    };
+    let experiment = experiment::create_experiment(
+        runtime.stored(),
+        "concluded-early",
+        ExperimentDefinitionInput {
+            arms: Some(json!([
+                { "name": "control", "control": true },
+                { "name": "treatment" }
+            ])),
+            primary_metric: Some("total_tokens".into()),
+            min_sample: Some(40),
+            max_days: Some(42),
+            ..ExperimentDefinitionInput::default()
+        },
+        actor.clone(),
+    )
+    .unwrap();
+    experiment::change_experiment(
+        runtime.run(),
+        &experiment.id,
+        ExperimentChange::Start,
+        actor.clone(),
+    )
+    .unwrap();
+    // One settled outcome per arm: far below `min_sample`, inside `max_days`.
+    enroll_primary_sample(
+        &runtime,
+        &experiment.id,
+        "control",
+        TaskComplexity::Low,
+        Some(200),
+    );
+    enroll_primary_sample(
+        &runtime,
+        &experiment.id,
+        "treatment",
+        TaskComplexity::Low,
+        Some(100),
+    );
+
+    let running = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    assert_eq!(running.experiment.status, "running");
+    assert_eq!(running.verdict.state, "collecting");
+
+    experiment::change_experiment(
+        runtime.run(),
+        &experiment.id,
+        ExperimentChange::Pause,
+        actor.clone(),
+    )
+    .unwrap();
+    let paused = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    assert_eq!(paused.experiment.status, "paused");
+    assert_eq!(paused.verdict.state, "collecting");
+
+    experiment::change_experiment(
+        runtime.run(),
+        &experiment.id,
+        ExperimentChange::Conclude { arm: None },
+        actor,
+    )
+    .unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    assert_eq!(readout.experiment.status, "concluded");
+    assert_ne!(readout.verdict.state, "collecting");
+    assert_eq!(readout.verdict.state, "inconclusive");
+    assert!(readout.verdict.horizon_reached);
+    assert_eq!(readout.verdict.arm, None);
+    assert!(
+        readout
+            .verdict
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("concluded")),
+        "early conclusion must be named: {:?}",
+        readout.verdict.reasons
+    );
+}
