@@ -956,16 +956,22 @@ td .rel-rate { font-size: var(--text-sm); }
   border: 1px solid var(--warn-fg);
   border-radius: var(--radius);
   background: var(--bg-elev);
-  display: flex; flex-direction: column; gap: var(--space-8);
 }
 .attention-degraded-title {
   display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-8);
   color: var(--warn-fg); font: 600 var(--text-sm) var(--font-sans);
+  cursor: pointer; list-style: none;
 }
-.attention-degraded-count { color: var(--fg-dim); font-weight: 400; font-size: var(--text-xs); }
+.attention-degraded-title::-webkit-details-marker { display: none; }
+.attention-degraded-title::before { content: "▸"; margin-right: var(--space-6); }
+.attention-degraded[open] > .attention-degraded-title::before { content: "▾"; }
+.attention-degraded-title > :first-child { flex: 1 1 auto; }
+.attention-degraded-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.attention-degraded-count { color: var(--fg-dim); font-weight: 400; font-size: var(--text-xs); text-align: right; }
 .attention-degraded-list {
-  margin: 0; padding: 0; list-style: none;
+  margin: var(--space-8) 0 0; padding: 0; list-style: none;
   display: flex; flex-direction: column; gap: var(--space-8);
+  max-height: 40vh; overflow-y: auto;
 }
 .attention-degraded-row {
   display: flex; flex-direction: column; gap: var(--space-4);
@@ -975,11 +981,16 @@ td .rel-rate { font-size: var(--text-sm); }
 .attention-degraded-head {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6);
 }
-.attention-degraded-scope { color: var(--fg); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.attention-degraded-scope { color: var(--fg); font: 600 var(--text-sm) var(--font-sans); overflow-wrap: anywhere; }
 .attention-degraded-kind { color: var(--fg-dim); font-size: var(--text-xs); }
 .attention-degraded-message {
   color: var(--fg-soft); font: var(--text-sm)/1.5 var(--font-sans); overflow-wrap: anywhere;
 }
+.attention-degraded-tasks {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-6);
+  color: var(--fg-dim); font: var(--text-xs)/1.4 var(--font-sans);
+}
+.attention-degraded-task { color: var(--fg); font-size: var(--text-xs); }
 
 .attention-acknowledged {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-6) var(--space-10);
