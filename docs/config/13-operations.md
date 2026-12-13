@@ -257,10 +257,10 @@ A council that passed the request up, or had not settled when you answered, coun
 
 ### Let a command line ask for an environment variable
 
-A `free_form` act is one command line the operator approves on its card. Orbit runs it once with `/bin/sh -c`, in the directory the act names, as the OS user the Orbit host process runs as, with no sandbox profile, no stdin and no terminal.
+A `free_form` act is one command line. When you approve it on its card, Orbit runs it once with `/bin/sh -c`, in the directory the act names, as the OS user the Orbit host process runs as, with no sandbox profile, no stdin and no terminal. A council-approved line runs under the script profile at `[acts.council_ceiling]`, unless the host sets `acts.council_runs = "host"`; that setting lets it run as your press does.
 
 - The line's environment is cleared, then given `HOME`, `LANG`, `LC_ALL`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `TMPDIR`, `TZ` and `USER` from the Orbit process. It never gets an `ORBIT_*` variable.
-- An act may list more names in its `env`. Each must be in `acts.env_pass`, or the raise is refused naming it. A name removed from `acts.env_pass` after the raise fails the approved act as `script_act_unavailable` and runs nothing.
+- An act may list more names in its `env`. Each must be in `acts.env_pass`, or the raise is refused naming it. With the default `acts.council_runs = "sandbox"`, every requested name for a council-approved line must also be in `acts.council_ceiling.env_pass`; a name outside that ceiling prevents council approval. If `acts.council_runs = "host"`, only the `acts.env_pass` rule above applies. A name removed from `acts.env_pass` after the raise fails the approved act as `script_act_unavailable` and runs nothing.
 - A listed name the Orbit process does not hold is left unset. The values of passed names are redacted from the run's log and record.
 - The act's directory must be inside a checkout registered on this host (`orbit workspace list`) or one of its linked worktrees, after symlinks are resolved.
 
