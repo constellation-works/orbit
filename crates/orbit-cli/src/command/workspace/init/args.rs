@@ -40,7 +40,8 @@ pub struct WorkspaceInitArgs {
     /// serve` and worker/agent MCP startup remain agent-only.
     #[arg(long)]
     pub mcp: bool,
-    /// Inject (or refresh) an Orbit workflow-rules block in CLAUDE.md and AGENTS.md at the workspace root.
+    /// Inject (or refresh) an Orbit workflow-rules block in CLAUDE.md and AGENTS.md at the
+    /// workspace root.
     #[arg(long)]
     pub inject_agent_rules: bool,
     /// Install the headless browser kit without asking when the repository has a web UI
@@ -51,22 +52,14 @@ pub struct WorkspaceInitArgs {
     pub install_browser_kit: bool,
     /// Reconcile an already registered workspace after validating its binding
     ///
-    /// A missing or malformed identity is restored only
-    /// for that exact binding; malformed bytes are archived first. Also
-    /// replaces a checkout identity that no registration claims. On the declared
-    /// owner's checkout, records a first source identity from a portable Git
-    /// origin. An existing source identity requires `workspace source-remote
-    /// rebind` to change.
+    /// Restore or reconcile the workspace identity. See the installed Orbit skill reference
+    /// `cli-flag-details.md` for details.
     #[arg(long)]
     pub force: bool,
     /// Apply a workspace preset file (TOML) shipped by a distribution
     ///
-    /// The file may set which shipped default routines and auto-tasks this workspace
-    /// seeds (`[seeding]`), enable definitions an enabled plugin already
-    /// seeded here (`[enable]`), and set workspace config keys `orbit config
-    /// set` accepts (`[config]`). It never grants plugin permissions or
-    /// enables a plugin. The whole file is validated before anything is
-    /// written, and its name and digest are recorded.
+    /// Apply a validated preset of workspace settings. See the installed Orbit skill reference
+    /// `cli-flag-details.md` for details.
     #[arg(long, value_name = "FILE")]
     pub preset: Option<std::path::PathBuf>,
 }

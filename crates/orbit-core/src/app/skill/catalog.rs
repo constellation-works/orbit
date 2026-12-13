@@ -174,6 +174,10 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/tool-surface-notices.md"),
     ),
     (
+        "orbit/references/cli-flag-details.md",
+        include_str!("../../../assets/skills/orbit/references/cli-flag-details.md"),
+    ),
+    (
         "orbit/references/cli-command-details.md",
         include_str!("../../../assets/skills/orbit/references/cli-command-details.md"),
     ),

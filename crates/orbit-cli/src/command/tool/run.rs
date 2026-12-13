@@ -63,7 +63,8 @@ pub struct ToolRunArgs {
     /// JSON input for the tool (use --input-file to avoid shell escaping issues with rich content)
     #[arg(long)]
     pub input: Option<String>,
-    /// Path to a JSON file to use as input (bypasses shell escaping; preferred for markdown or multi-line content)
+    /// Path to a JSON file to use as input (bypasses shell escaping; preferred for markdown or
+    /// multi-line content)
     #[arg(long, conflicts_with = "input")]
     pub input_file: Option<String>,
     /// Deprecated explicit agent family for provenance attribution (prefer --model)
@@ -77,14 +78,8 @@ pub struct ToolRunArgs {
     pub dry_run: bool,
     /// Comma-separated top-level fields to keep from object output
     ///
-    /// For `orbit.task.list`, fields project each task row inside the
-    /// `{tasks, total, truncated}` envelope, and the envelope's own keys stay.
-    /// Other object output, such as the `orbit.search` response, keeps the
-    /// named top-level keys of the object itself, so `--fields results` keeps
-    /// the search records. Task writes (add/update/reject) return the record
-    /// without append-heavy `comments` and `history`; naming those fields here
-    /// requests them from the tool. A present `audit_warning` is retained
-    /// because it reports a committed write whose audit row could not be saved.
+    /// Select fields from tool output. See the installed Orbit skill reference
+    /// `cli-flag-details.md` for details.
     #[arg(long, value_delimiter = ',', conflicts_with = "full")]
     pub fields: Vec<String>,
     /// Return the tool's full unfiltered JSON output
