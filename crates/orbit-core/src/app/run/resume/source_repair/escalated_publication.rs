@@ -121,7 +121,8 @@ impl crate::app::run::TaskPort<'_> {
                 format!(
                     "Run `{run_id}` is held{local_repair} and a requeue cannot adopt it ({error}). \
                      Resume it with `orbit job resume {run_id}`, or discard the candidate with \
-                     `orbit task requeue {} --discard-candidate`.",
+                     `orbit task requeue {} --discard-candidate --reason \
+                     '<why the candidate should be discarded>'`.",
                     task.id
                 )
             } else if in_lineage {
@@ -129,13 +130,15 @@ impl crate::app::run::TaskPort<'_> {
                     "Run `{run_id}` is held{local_repair} and cannot be requeued directly ({error}). \
                      Run explicit source repair on `{run_id}` (`orbit.run` action `resume` with \
                      `source_repair`), or discard the candidate with `orbit task requeue {} \
-                     --discard-candidate`.",
+                     --discard-candidate --reason \
+                     '<why the candidate should be discarded>'`.",
                     task.id
                 )
             } else {
                 format!(
                     "Run `{run_id}` is held outside the task's bound publication `{bound_id}` \
-                     ({error}). Discard the candidate with `orbit task requeue {} --discard-candidate` \
+                     ({error}). Discard the candidate with `orbit task requeue {} \
+                     --discard-candidate --reason '<why the candidate should be discarded>'` \
                      so a fresh delivery can start.",
                     task.id
                 )
@@ -157,7 +160,8 @@ impl crate::app::run::TaskPort<'_> {
                     "Run `{run_id}` does not descend from bound publication owner `{bound_id}`, so \
                      a requeue cannot adopt its candidate. Wait for `{run_id}` to stop (or cancel \
                      it with `orbit run cancel {run_id} --confirm`), then discard with `orbit task \
-                     requeue {} --discard-candidate`.",
+                     requeue {} --discard-candidate --reason \
+                     '<why the candidate should be discarded>'`.",
                     task.id
                 )));
             }

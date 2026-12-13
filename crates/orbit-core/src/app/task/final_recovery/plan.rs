@@ -363,27 +363,30 @@ impl RaisedDecision {
                  (`pr_open` did not succeed), so there is no pipeline pull request to \
                  resume or wait on checks for. Answer `dismiss` to keep the task blocked; \
                  once the run stops, discard the candidate with `orbit task requeue {id} \
-                 --discard-candidate` so the next run implements fresh (or run \
-                 `orbit task requeue {id}` only if its failure handoff separately \
-                 published a `[BLOCKED]` pull request). Without inherited source-repair \
-                 input and an authenticated failed `pr_open` attempt, explicit source \
-                 repair cannot adopt this push.",
+                 --discard-candidate --reason '<why the candidate should be discarded>'` \
+                 so the next run implements fresh (or run `orbit task requeue {id} \
+                 --reason '<why the candidate can continue>'` only if its failure handoff \
+                 separately published a `[BLOCKED]` pull request). Without inherited \
+                 source-repair input and an authenticated failed `pr_open` attempt, \
+                 explicit source repair cannot adopt this push.",
                 id = task.id
             ),
             Some(reason) => format!(
                 "{run} published a candidate that a pipeline requeue cannot resume \
                  ({reason}). Answer `dismiss` to keep the task blocked; once the run \
                  stops, discard the candidate with `orbit task requeue {id} \
-                 --discard-candidate` so the next run implements fresh, or repair it \
-                 through explicit source repair.",
+                 --discard-candidate --reason '<why the candidate should be discarded>'` \
+                 so the next run implements fresh, or repair it through explicit source \
+                 repair.",
                 id = task.id
             ),
             None => format!(
                 "{run} pushed or recorded pipeline output outside an owner pull-request \
                  publication, so a pipeline requeue cannot resume a pull request. Answer \
                  `dismiss` to keep the task blocked; once the run stops, discard the \
-                 candidate with `orbit task requeue {id} --discard-candidate` so the \
-                 next run implements fresh.",
+                 candidate with `orbit task requeue {id} --discard-candidate --reason \
+                 '<why the candidate should be discarded>'` so the next run implements \
+                 fresh.",
                 id = task.id
             ),
         };
@@ -446,8 +449,9 @@ impl RaisedDecision {
             "{run} published this task's pull request, and a requeue resumes it only \
              once every required check on its recorded head has passed. Once the base branch \
              is green, rerun the pull request's failed required checks, then answer `done` \
-             (or run `orbit task requeue {id}`). To start over instead, discard the candidate \
-             with `orbit task requeue {id} --discard-candidate`.",
+             (or run `orbit task requeue {id} --reason '<why the candidate can continue>'`). \
+             To start over instead, discard the candidate with `orbit task requeue {id} \
+             --discard-candidate --reason '<why the candidate should be discarded>'`.",
             id = task.id
         ));
         raise
