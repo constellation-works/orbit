@@ -13,8 +13,9 @@ use orbit_store::contract::{
     ClaimInspection, ClaimSettlementKind, ExecutionClaimPhase, LeafRootCause, LeafRunEvidence,
 };
 use orbit_types::workflow::{
-    AgentBlocker, BASELINE_RED_HOLD_EVENT, ClaimFailureClass, DeliveryRefusal, OrbitBuild,
-    PROVIDER_LIMIT_ERROR_CODE, ReviewGateHistoryEvent, TASK_BLOCKED_BY_AGENT_ERROR_CODE,
+    AgentBlocker, BASELINE_RED_HOLD_EVENT, ClaimFailureClass, DeliveryRefusal,
+    GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, OrbitBuild, PROVIDER_LIMIT_ERROR_CODE,
+    ReviewGateHistoryEvent, TASK_BLOCKED_BY_AGENT_ERROR_CODE,
 };
 use serde::Serialize;
 
@@ -193,6 +194,8 @@ pub enum SettlementOutcome {
     DeliveryHold,
     /// A provider usage limit released the claim for a later admission.
     ProviderLimitHold,
+    /// The executor's Git object store has an external hard link.
+    GitObjectLinkHold,
     /// A required check failed on the base as well. The claim is released
     /// and the task waits on the base: a separately counted hold.
     BaselineRed,
@@ -253,6 +256,20 @@ impl SettlementAccounting {
             };
         }
         match settlement.evidence {
+            _ if settlement.kind == Some(ClaimSettlementKind::Release)
+                && class == Some(ClaimFailureClass::Transient)
+                && settlement
+                    .run_evidence
+                    .root_cause
+                    .as_ref()
+                    .and_then(|cause| cause.code.as_deref())
+                    == Some(GIT_OBJECT_LINK_ESCAPE_ERROR_CODE) =>
+            {
+                Self::of(
+                    Outcome::GitObjectLinkHold,
+                    GIT_OBJECT_LINK_ESCAPE_ERROR_CODE,
+                )
+            }
             "evidence_hold" if settlement.kind != Some(ClaimSettlementKind::Fail) => {
                 Self::of(Outcome::EvidenceHold, "evidence_hold")
             }

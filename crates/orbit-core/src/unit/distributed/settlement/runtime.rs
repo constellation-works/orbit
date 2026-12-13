@@ -261,6 +261,13 @@ pub(crate) fn crew_window_from(
         }
         if let Some(failure) = &evidence.failure
             && (claim_failure_suppresses_host(failure)
+                || (failure.class == orbit_types::workflow::ClaimFailureClass::Transient
+                    && evidence
+                        .leaf_run
+                        .as_ref()
+                        .and_then(|run| run.root_cause.as_ref())
+                        .and_then(|cause| cause.code.as_deref())
+                        == Some(orbit_types::workflow::GIT_OBJECT_LINK_ESCAPE_ERROR_CODE))
                 || (failure.os_requirement.is_some()
                     && record.settlement_phase
                         == Some(orbit_store::contract::ExecutionClaimPhase::Failed)
