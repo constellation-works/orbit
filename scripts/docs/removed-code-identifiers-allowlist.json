@@ -758,5 +758,50 @@
     "identifier": "enforce",
     "doc": "website/src/content/docs/reference/config.md",
     "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "transport",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/task-fields-validation.md",
+    "reason": "Names the unrelated runtime/MCP `transport` concept, not the removed pilot validation test helper."
+  },
+  {
+    "identifier": "transport",
+    "doc": "docs/architecture/orbit-runtime.md",
+    "reason": "Names the unrelated runtime/MCP `transport` concept, not the removed pilot validation test helper."
+  },
+  {
+    "identifier": "transport",
+    "doc": "docs/design/architecture-restructure/2_design.md",
+    "reason": "Names the unrelated runtime/MCP `transport` concept, not the removed pilot validation test helper."
+  },
+  {
+    "identifier": "transport",
+    "doc": "docs/design/mcp-bridge/1_overview.md",
+    "reason": "Names the unrelated runtime/MCP `transport` concept, not the removed pilot validation test helper."
+  },
+  {
+    "identifier": "transport",
+    "doc": "docs/design/mcp-bridge/2_design.md",
+    "reason": "Names the unrelated runtime/MCP `transport` concept, not the removed pilot validation test helper."
+  },
+  {
+    "identifier": "transport",
+    "doc": "docs/design/operator-attention/specs/attention-federation.md",
+    "reason": "Names the unrelated runtime/MCP `transport` concept, not the removed pilot validation test helper."
+  },
+  {
+    "identifier": "transport",
+    "doc": "docs/design/terminal-interface/2_design.md",
+    "reason": "Names the unrelated runtime/MCP `transport` concept, not the removed pilot validation test helper."
+  },
+  {
+    "identifier": "transport",
+    "doc": "docs/runbooks/RB-01-audit-trail.md",
+    "reason": "Names the unrelated runtime/MCP `transport` concept, not the removed pilot validation test helper."
+  },
+  {
+    "identifier": "transport",
+    "doc": "plugin/skills/orbit/references/task-fields-validation.md",
+    "reason": "Names the unrelated runtime/MCP `transport` concept, not the removed pilot validation test helper."
   }
 ]

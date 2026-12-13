@@ -491,3 +491,94 @@ fn test_subject_criteria_do_not_hold_the_allowlist_check() {
         );
     }
 }
+
+/// ORB-36273: a slash-delimited transport label (`over MCP/JSON-RPC`) still
+/// names the MCP transport for a registered CLI-only tool, even when the
+/// lane grants the tool. A crate path alone (`crates/orbit-mcp/...`) names
+/// the crate, never the transport [ORB-36026].
+#[test]
+fn slash_delimited_mcp_transport_warns_for_cli_only_tool_even_when_granted() {
+    let workspace = workspace(None);
+    let activities = workspace.runtime.global_root().join("resources/activities");
+    std::fs::create_dir_all(&activities).expect("activity dir");
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/activities/agent_implement.yaml"),
+        activities.join("agent_implement.yaml"),
+    )
+    .expect("seed agent_implement");
+    for (criterion, required_tools, wants_transport) in [
+        // The regression: an explicit public MCP call to a registered
+        // CLI-only tool, granted yet still a transport contradiction.
+        (
+            "Call `orbit.drain.claim.effort` over MCP/JSON-RPC.",
+            vec!["orbit.drain.claim.effort".to_string()],
+            true,
+        ),
+        (
+            "Call `orbit.drain.claim.effort` over MCP/JSON-RPC.",
+            Vec::<String>::new(),
+            true,
+        ),
+        // Preserved positive controls: plain MCP and protocol markers warn.
+        (
+            "Call `orbit.drain.claim.effort` over MCP.",
+            vec!["orbit.drain.claim.effort".to_string()],
+            true,
+        ),
+        (
+            "Call `orbit.drain.claim.effort` through tools/call.",
+            vec!["orbit.drain.claim.effort".to_string()],
+            true,
+        ),
+        // Previously fixed ORB-36026 examples stay silent: a crate path and
+        // provenance prose name no transport.
+        (
+            "The `crates/orbit-mcp/src/internal_drain.rs` module documents `orbit.drain.claim.effort` for operators.",
+            Vec::<String>::new(),
+            false,
+        ),
+        (
+            "The `run` parameter description of `github.run.view` and `github.run.logs` states that it takes the `run_id` value returned by `github.run.list` or `github.run.view`, and that it is passed as `run`.",
+            Vec::<String>::new(),
+            false,
+        ),
+    ] {
+        let task = task::add_task(
+            workspace.runtime.run(),
+            TaskAddParams {
+                title: "mcp transport".to_string(),
+                description: "Check an MCP transport criterion".to_string(),
+                acceptance_criteria: vec![criterion.to_string()],
+                required_tools: required_tools.clone(),
+                plan: "Check the result".to_string(),
+                status: Some(TaskStatus::Proposed),
+                ..Default::default()
+            },
+        )
+        .expect("add task");
+        let path = workspace.repo.canonicalize().expect("canonicalize repo");
+        let prepared = run(
+            &workspace,
+            "prepare_task_pilot",
+            json!({"workspace_path": path, "task_ids": [task.id], "base_branch": "main"}),
+        );
+        let warnings = prepared["tasks"][0]["validation_tool_warnings"]
+            .as_array()
+            .expect("validation findings");
+        let transport = warnings
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|item| item.contains("over MCP"));
+        assert_eq!(transport, wants_transport, "{criterion}: {warnings:?}");
+        if !required_tools.is_empty() {
+            assert!(
+                warnings
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .all(|item| !item.contains("allowlist does not grant")),
+                "granted tool must not warn for the allowlist: {criterion}: {warnings:?}"
+            );
+        }
+    }
+}

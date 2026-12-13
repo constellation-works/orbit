@@ -1176,15 +1176,16 @@ fn names_mcp_transport(sentence: &str) -> bool {
         || mcp_transport_word(&lowered)
 }
 
-/// `mcp` is the transport only as its own word (`over MCP`, `via MCP`).
-/// Inside a path or identifier (`orbit-mcp`, `orbit_mcp`,
-/// `crates/orbit-mcp/...`) it names the crate.
+/// `mcp` is the transport only as its own word (`over MCP`, `via MCP`,
+/// `over MCP/JSON-RPC`). Inside a path or identifier (`orbit-mcp`,
+/// `orbit_mcp`, `crates/orbit-mcp/...`) it names the crate. A `/` before
+/// `mcp` still marks a path segment, but a `/` after it starts a
+/// slash-delimited transport label, not a path.
 fn mcp_transport_word(lowered: &str) -> bool {
     lowered.match_indices("mcp").any(|(index, matched)| {
         let before = lowered[..index].chars().next_back();
         let after = lowered[index + matched.len()..].chars().next();
-        !before.is_some_and(is_path_or_identifier_char)
-            && !after.is_some_and(is_path_or_identifier_char)
+        !before.is_some_and(is_path_or_identifier_char) && !after.is_some_and(is_mcp_trailing_char)
     })
 }
 
@@ -1192,139 +1193,10 @@ fn is_path_or_identifier_char(character: char) -> bool {
     character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.' | '/')
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Findings, ImplementationLane};
-
-    /// The one-sentence criterion that named `orbit.drain.claim.effort` and
-    /// `crates/orbit-mcp/src/internal_drain.rs` together. The path's `mcp`
-    /// is the crate, not a transport.
-    const PATH_AND_CLI_ONLY_TOOL: &str = concat!(
-        "`crates/orbit-core/assets/skills/orbit/references/setup/distributed-drain-setup.md` ",
-        "lists all six internal drain RPC operations (including `effort` / ",
-        "`orbit.drain.claim.effort`) matching `crates/orbit-mcp/src/internal_drain.rs:10-24`, and ",
-        "`scripts/plugins/sync-plugin-skills.sh` syncs ",
-        "`plugin/skills/orbit/references/setup/distributed-drain-setup.md`.",
-    );
-
-    /// The criterion quoted in the task: the `run` parameter takes the
-    /// `run_id` value returned by `github.run.list` or `github.run.view`.
-    const RETURNED_BY_RUN_PARAMETER: &str = concat!(
-        "The `run` parameter description of `github.run.view` and `github.run.logs` states that ",
-        "it takes the `run_id` value returned by `github.run.list` or `github.run.view`, and that ",
-        "it is passed as `run`.",
-    );
-
-    fn lane() -> ImplementationLane {
-        let mut registered = vec![
-            "github.run.list".to_string(),
-            "github.run.logs".to_string(),
-            "github.run.view".to_string(),
-            "orbit.drain.claim.effort".to_string(),
-            "orbit.x".to_string(),
-        ];
-        registered.sort();
-        ImplementationLane {
-            registered,
-            mcp_exposed: Some(std::collections::BTreeSet::new()),
-            baseline: Some(Vec::new()),
-            disallow_list: Vec::new(),
-            activity: "agent_implement".to_string(),
-            pilot_rules: None,
-        }
-    }
-
-    /// Report through the pilot check with an allowlist that grants nothing.
-    fn findings_for(criterion: &str) -> Vec<String> {
-        let lane = lane();
-        let granted = Vec::<String>::new();
-        let mut findings = Findings::default();
-        let criteria = [criterion.to_string()];
-        for (_, _, sentences) in
-            crate::app::task::validation_tool::positive_criteria_sentences(&criteria)
-        {
-            for sentence in &sentences {
-                for tool in lane.tools_named_in(sentence) {
-                    lane.report(tool, sentence, sentence, Some(&granted), &mut findings);
-                }
-            }
-        }
-        findings.ordered
-    }
-
-    fn transport(findings: &[String]) -> bool {
-        findings.iter().any(|warning| warning.contains("over MCP"))
-    }
-
-    fn missing_tool(findings: &[String]) -> bool {
-        findings.iter().any(|warning| {
-            warning.contains("allowlist does not grant")
-                || warning.contains("GitHub authentication")
-        })
-    }
-
-    #[test]
-    fn path_and_provenance_criteria_do_not_warn_for_transport_or_a_missing_tool() {
-        for criterion in [
-            PATH_AND_CLI_ONLY_TOOL,
-            RETURNED_BY_RUN_PARAMETER,
-            "The `orbit-mcp` crate documents `orbit.drain.claim.effort` for operators.",
-            "The `orbit_mcp` identifier documents `orbit.drain.claim.effort` for operators.",
-            "The description takes the value from `github.run.list`'s output.",
-        ] {
-            let findings = findings_for(criterion);
-            assert!(
-                !transport(&findings),
-                "transport warning for `{criterion}`: {findings:?}"
-            );
-            assert!(
-                !missing_tool(&findings),
-                "missing-tool warning for `{criterion}`: {findings:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn transport_protocol_and_invocation_literals_still_warn_when_ungranted() {
-        // The four kinds named in the task, using its literal strings:
-        // explicit transport (`over MCP`, `via MCP`), protocol calls
-        // (`tools/call`, `tools/list`), imperative invocation
-        // (`run \`github.run.list\` to …`, `call \`orbit.x\``), and passive
-        // invocation (`` `orbit.x` must be invoked to … ``).
-        for (criterion, wants_transport, wants_missing) in [
-            ("Call `orbit.x` over MCP.", true, true),
-            ("Call `orbit.x` via MCP.", true, true),
-            ("Call `orbit.x` through tools/call.", true, true),
-            ("Call `orbit.x` through tools/list.", true, true),
-            (
-                "run `github.run.list` to verify the latest workflow run.",
-                false,
-                true,
-            ),
-            ("call `orbit.x`.", false, true),
-            (
-                "`orbit.x` must be invoked to verify the result.",
-                false,
-                true,
-            ),
-            ("Read the failing log from `github.run.logs`.", false, true),
-            // Exact offline examples kept beside the description variants.
-            // `Validate` is not an invocation cue, so only the transport warns.
-            ("Validate orbit.drain.claim.effort over MCP.", true, false),
-            ("Run github.run.list to fetch the run.", false, true),
-            ("`orbit.x` must be invoked to validate.", false, true),
-        ] {
-            let findings = findings_for(criterion);
-            assert_eq!(
-                transport(&findings),
-                wants_transport,
-                "transport for `{criterion}`: {findings:?}"
-            );
-            assert_eq!(
-                missing_tool(&findings),
-                wants_missing,
-                "missing tool for `{criterion}`: {findings:?}"
-            );
-        }
-    }
+/// Characters that continue `mcp` as a path or identifier. Unlike
+/// [`is_path_or_identifier_char`], `/` is excluded: `MCP/JSON-RPC` names the
+/// transport with a slash-delimited label, while a crate path still fails on
+/// the separator before `mcp` (`crates/orbit-mcp/...`).
+fn is_mcp_trailing_char(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
 }

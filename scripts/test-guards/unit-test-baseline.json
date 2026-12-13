@@ -400,6 +400,7 @@
         "app/task/pilot/tests/prepare.rs::automatic_admission_between_selection_and_hydration_settles_superseded",
         "app/task/pilot/tests/prepare.rs::explicit_admission_between_selection_and_hydration_settles_superseded",
         "app/task/pilot/tests/prepare.rs::pilot_checks_named_family_actions_against_partial_grants",
+        "app/task/pilot/tests/prepare.rs::slash_delimited_mcp_transport_warns_for_cli_only_tool_even_when_granted",
         "app/task/pilot/tests/prepare.rs::test_subject_criteria_do_not_hold_the_allowlist_check",
         "app/task/pilot/tests/prepare.rs::unliftable_required_tool_is_a_blocking_pilot_finding",
         "app/task/pilot/validation_tools.rs::path_and_provenance_criteria_do_not_warn_for_transport_or_a_missing_tool",
