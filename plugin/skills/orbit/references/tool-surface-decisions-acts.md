@@ -112,6 +112,12 @@ It counts toward the per-workspace, per-filer and per-MCP-session caps, and need
 an identified filer. The same acts raised again by the same filer return the
 open request.
 
+The acts are compared answer by answer, in answer order, and the question
+wording and `topic` are ignored. With `task_id`, the match is limited
+to that holder, and a supplied `task_id` that already holds a different open
+request refuses the raise until it is answered. Without `task_id`, Orbit files
+a new holder only when no open act request matches.
+
 Open act requests appear in `orbit attention` as `act_open` across every
 registered host, naming the request id and linking to `orbit decision show
 <id>`, and drop once answered.
