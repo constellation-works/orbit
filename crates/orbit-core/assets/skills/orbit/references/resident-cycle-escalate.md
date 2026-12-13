@@ -97,8 +97,11 @@ To escalate, in this order:
    1–2 sentence question and 2–4 options (or one option with `acts`, which gains
    `"Leave it"`). Each option has `{label, consequence, recommended, risk_tier}`
    (one-line label/consequence, one `recommended: true` listed first; `acts`
-   options are `authority`-tiered). Keep `topic` stable on retries; the filer and
-   session caps apply.
+   options are `authority`-tiered).
+
+   Keep `topic` stable on retries. Brokered raises use the 20-per-workspace and
+   5-per-resolved-filer caps. The 5-per-MCP-session cap applies only when a
+   raise carries an MCP origin session; brokered resident raises carry none.
 6. Only an `id` the raise returns is an answerable decision. Cite it even
    when `deduplicated` is true. Write a `resident.request` comment on the
    assignment (an `orbit.task.update` comment carrying that JSON record, shaped
@@ -113,17 +116,15 @@ To escalate, in this order:
      - Every escalation that needs the operator also gets a warn notice ([Status
        line and warns](resident-cycle-checkpoint.md#6-status-line-and-warns)) whose decision evidence is
        that same id.
-7. When an open-request cap refuses the raise after the human task was filed
-   (20 open agent-raised requests per workspace, 5 per filer, or 5 per MCP
-   session; the message says nothing was raised), no new request was created
-   and no request id exists. Keep the filed task.
-   - Record an `actions[]` entry with kind `open-request-cap`, result
-     `refused` and `subject` set to the human-crew task id (no decision
-     request id exists).
-   - Copy that entry forward, with the same task id in `subject` and a new key,
-     on every later checkpoint until a raise on that task returns an id. The next wake uses step 2, including when no request id was recorded.
-     Do not file a second human-crew task for the same question, and do not fold
-     this question into a different open request.
+7. If any applicable open-request cap refuses the raise after a human task is
+   filed (the message says nothing was raised), no request id exists; keep and
+   reuse that task.
+   - Record `actions[]` with kind `open-request-cap`, result `refused` and the
+     human-crew task id as `subject`.
+   - Copy that action forward at each checkpoint with the same subject and a
+     new key until a raise on that task returns an id. Retry step 2 at the next
+     wake, even without an id. Never file a duplicate task or fold the question
+     into another request.
 8. A raise whose message says the target is not assigned to a human crew
    names the supported call: file a human-crew task and raise there. Do not
    retry the refused target. That call is the route the refusal names, not a
