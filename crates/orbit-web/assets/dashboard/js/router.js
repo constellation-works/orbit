@@ -917,6 +917,8 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
   // live mandate inside setResidentDetailId. The hash computed above is still
   // that empty-seat URL; writing it back would leave the address bar on the
   // seat while the dialog shows the mandate, so a copied link follows the seat.
+  // A missing target is cleared inside setResidentDetailId and its address
+  // replaced by the list; the settled hash is that list, so it is not rewritten.
   if (residentRoute && ctx.residentDetailHash) {
     const settled = ctx.residentDetailHash();
     if (typeof settled === "string") hash = settled;
