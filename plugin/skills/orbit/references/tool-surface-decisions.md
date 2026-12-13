@@ -144,10 +144,10 @@ that task
 agent-raised request: a raise on a task holding another is refused until
 answered. A digest approval does not count.
 
-Open agent-raised requests are capped at 20 per workspace, 5 per filer (the
-session, not an input `model`) and 5 per MCP session. Past a cap, or on a task
-that is not a human crew's, the call is refused and nothing is written; answering
-a request frees its slot.
+Open agent-raised requests are capped at 20 per workspace, 5 per resolved writer
+label across sessions, and 5 per MCP session (raises with no session skip it). Past
+a cap, or on a task that is not a human crew's, the call is refused and no new
+request is created; answering a request frees its slot.
 
 Answering stays the operator's (`orbit decision answer`, the dashboard or a
 registered channel), except for a resident cycle granted `answer_triage` on a

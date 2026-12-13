@@ -113,8 +113,13 @@ request — for example, the same question with changed acts — the raise is
 refused until it is answered. An approval request that the
 [digest](#request-an-approval-digest) raised on that holder does not block it.
 
-A workspace holds at most 20 open agent-raised requests, and one filer at most
-5. Past either cap the raise is refused.
+Agent-raised requests have three independent caps, each checked before a new
+request is written. A workspace holds at most 20 open agent-raised requests. One
+filer, the writer label the raise is attributed to (the agent family named by
+`agent` or `model`, otherwise the process actor label), holds at most 5 across
+every session in the workspace. Over MCP, one MCP session holds at most 5 open
+requests; a raise with no MCP session, such as one from the local CLI, skips that
+cap. Past any cap the raise is refused and no new request is created.
 
 By default, only the operator approves an act request, from `orbit decision
 answer` or the dashboard. A configured act council can approve when host
