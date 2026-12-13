@@ -26,7 +26,7 @@ const REMEDY_MARK: &str = "setup-token";
 
 fn submit(runtime: &Run, allowed: &[String]) -> Result<(), OrbitError> {
     orbit_core::app::run::submit_workspace_auto_run(
-        &runtime,
+        runtime,
         orbit_core::app::run::AutoDrainRequest {
             for_seconds: Some(600),
             max_active_leaf_runs: Some(1),
@@ -61,7 +61,7 @@ fn admit(runtime: &Run, allowed: &[String]) {
 /// even though its worker never starts.
 fn drain_input(runtime: &Run) -> Value {
     orbit_core::app::run::list_job_runs(
-        &runtime,
+        runtime,
         JobRunListParams {
             job_id: Some("workspace_auto_pipeline".to_string()),
             limit: Some(1),
@@ -80,7 +80,7 @@ fn drain_input(runtime: &Run) -> Value {
 /// admission added its own run rather than reading back an earlier one.
 fn drain_run_count(runtime: &Run) -> usize {
     orbit_core::app::run::list_job_runs(
-        &runtime,
+        runtime,
         JobRunListParams {
             job_id: Some("workspace_auto_pipeline".to_string()),
             limit: Some(100),
@@ -92,7 +92,7 @@ fn drain_run_count(runtime: &Run) -> usize {
 }
 
 fn remedy_warnings(runtime: &Run) -> usize {
-    orbit_core::app::run::submission_notices(&runtime, SubmissionKind::Drain)
+    orbit_core::app::run::submission_notices(runtime, SubmissionKind::Drain)
         .warnings()
         .iter()
         .filter(|warning| warning.contains(REMEDY_MARK))
