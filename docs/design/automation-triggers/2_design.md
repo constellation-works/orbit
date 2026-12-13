@@ -767,13 +767,17 @@ Exempt and waived tasks use their configured or default crew. Missing
 validation permission still holds admission. The low/medium/hard examples in the activity contract are
 deterministic policy fixtures, not a claim about live-model accuracy.
 
-For the routine example Core supplies a reserved `automation` run input (the
-batch, its input digest, attempt and action key) plus explicit `task_ids`
-members; templates or arbitrary run input cannot override the server-issued
-batch. Auto-task creation attaches the same manifest
-as task input evidence without invoking a job. [ORB-11330] implemented delivery
-batch attachment, and [ORB-11331] implemented
-state preparation input; [ORB-12746] extended it to batches of explicit task IDs.
+For scheduled task-pilot preparation, Core supplies `state_automation` (the
+state-member claim) alongside explicit `task_ids`; `task_pilot_pipeline`
+forwards both to `prepare_task_pilot`. This preparation input is distinct from
+delivery automation: when a routine's delivery action targets a job, Core
+submits its `BatchAttempt` as the `automation` input, with the batch, input
+digest, attempt and action key; templates and arbitrary run input cannot
+override that server-issued batch. When a delivery action targets an auto-task,
+Core mints the task and attaches that same manifest as task-input evidence
+without invoking a job. [ORB-11330] implemented delivery-batch attachment,
+[ORB-11331] implemented state-preparation input, and [ORB-12746] extended
+preparation to explicit batches of task IDs.
 The schema-v2 spelling above remains illustrative; the accepted schema-v1 forms
 are in [Operations](./references/operations.md).
 Time alternatives are `trigger: {kind: cron, cron: "0 6 * * *", missed_run: catch_up_once}`
