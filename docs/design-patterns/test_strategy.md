@@ -1354,6 +1354,9 @@ that times out at one minute while healthy would show as repeated attempts.
 
 ### Shard download attempts widened to two minutes (2026-12-07)
 
+The two-minute bound below was widened to four minutes on 2026-12-12; see
+[Shard download attempts widened to four minutes](#shard-download-attempts-widened-to-four-minutes-2026-12-12).
+
 ORB-33572 follows friction F2026-12-127. A `Test partition` job failed before any
 test ran because all three `Download nextest archive` attempts ended at their
 one-minute bound: PR #13400 (run 47714955815, job 146290572907, partition 6) and
@@ -1440,6 +1443,27 @@ parallel streams but adds the parts' times: about 6 s per 191 MB part at 30 MB/s
 and about 64 s per part on a runner whose single stream runs at 3 MB/s. The hosted
 check owed: read the first-attempt download time of a few jobs against the 5.6 s
 median measured for all four parts together.
+
+### Shard download attempts widened to four minutes (2026-12-12)
+
+Run [48971492765](https://github.com/constellation-works/orbit/actions/runs/48971492765),
+job `Test shard 3/3` (150625044807), head `828e6565`. `actions/download-artifact`
+for `nextest-archive-1` (195191806 bytes) started, then each of the three attempts
+ended at `timeout-minutes: 2` (12:07:30, 12:09:30 and 12:11:30 UTC). Parts 2–4 never
+started, because attempt 3 of part 1 fails the job. Shards 1/3 and 2/3 downloaded
+every part on the first attempt. `Check / Clippy / Test` failed in
+`Await the test build and nextest shards` only because this shard failed.
+
+That is the case left open when the bound moved to two minutes: about 195 MB
+at 1.5 MB/s needs about 130 s, so a two-minute bound fails every fresh attempt
+on that runner. Four minutes admits
+about 0.8 MB/s. A 1.5 MB/s stream finishes in about 130 s, on the first attempt.
+Each of the nine download steps (the parallel attempt and eight per-part retries)
+is `timeout-minutes: 4`. Their sum is 36, under the 45-minute shard timeout. One
+stalled part waits at most 12 minutes. Digest checks, per-part retries, a fresh
+directory per attempt, and a failing last attempt are unchanged. The failing
+command is hosted `actions/download-artifact`; the local contract test locks the
+four-minute floor.
 
 ### Thirteenth count partition (2026-11-20)
 
@@ -2101,7 +2125,7 @@ The 2026-12-11 watch (`ORB-35649`, all 20 completed `pull_request` `ci.yml` runs
 Profiling the 7 executed hosted runs plus a full CI-profile local build at pre-edit base `48db7fbfc9d0d3245c55e91efb8af6ba5fde7be8` (`rustc`/`cargo 1.98.1`, `zstd`, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `CARGO_PROFILE_DEV_STRIP=symbols`, `CARGO_PROFILE_TEST_STRIP=symbols`, `ORBIT_COMPILER_CACHE=0`; `77` workspace units, `54` binaries, `5,261` tests) identified five deterministic Test-lane reductions:
 
 1. **Trim `Test build` workspace output cache (`v2` -> `v3`):** `v2` packed all of `target/` (`6,216.3 MiB` raw, `3,643` files), including `819.2 MiB` (`3,147` files) of third-party dependency artifacts already restored one step earlier by `Swatinem/rust-cache` and `1,809.2 MiB` of `orbit-cli` artifacts that always rebuild per commit (`crates/orbit-cli/build.rs` embeds `ORBIT_BUILD_SOURCE_COMMIT=HEAD`). `ci-workspace-cache.py pack --exclude-package orbit-cli` packs only `target/.orbit-source-inputs.json` and non-excluded workspace-member outputs (`v3` key with `v2` fallback). Also lowered the background `Start the shard coverage proof` CPU priority (`nice -n 19`) so it yields to `Pack nextest archive for transfer` (`zstd -T0`) while finishing inside the upload window.
-2. **Parallelize shard archive Attempt-1 download while preserving per-part verified retries:** Serializing the 4 `actions/download-artifact` steps raised shard download time to `19.2–31.9 s` (`48751168393` Partition 6: `31.9 s`; `48755026217` Partition 2: `25.5 s`). Attempt 1 now fetches all 4 parts concurrently (`Download nextest archive part 1-4`, `pattern: nextest-archive-*`, `merge-multiple: true`, `digest-mismatch: error`, `timeout-minutes: 2`, `continue-on-error: true`), falling back to the per-part verified retry attempts 2 and 3 only if Attempt 1 fails. `Gather verified nextest archive parts` still admits only verified output from a succeeded attempt.
+2. **Parallelize shard archive Attempt-1 download while preserving per-part verified retries:** Serializing the 4 `actions/download-artifact` steps raised shard download time to `19.2–31.9 s` (`48751168393` Partition 6: `31.9 s`; `48755026217` Partition 2: `25.5 s`). Attempt 1 now fetches all 4 parts concurrently (`Download nextest archive part 1-4`, `pattern: nextest-archive-*`, `merge-multiple: true`, `digest-mismatch: error`, `timeout-minutes: 4`, `continue-on-error: true`), falling back to the per-part verified retry attempts 2 and 3 only if Attempt 1 fails. The four-minute bound is the 2026-12-12 widening, not this pass. `Gather verified nextest archive parts` still admits only verified output from a succeeded attempt.
 3. **Overlap shard archive extraction with tool setup:** `Start nextest archive extraction` now launches `ci-repack-nextest.py extract` in the background immediately after `Gather verified nextest archive parts` under an exclusive `flock`, overlapping extraction (`6.6–27.0 s` hosted) with `Finish the pinned toolchain install`, the 3 tool-cache restore/install steps (`cargo-nextest`, `ripgrep`, `uv`), and `Prepare and probe Bubblewrap`. `Finish nextest archive extraction` joins on that lock and propagates exit status before `Run nextest shard`.
 4. **Narrow `FILE_READERS` skill escalation:** Only `crates/orbit-types/tests/contracts/workflow/stale_branch_guidance.rs` reads a skill file outside `orbit-core` and its dependents, and it reads only `run-debugging-delivery-holds.md`. Narrowing the `orbit-types` edge to the two `run-debugging-delivery-holds.md` copies (keeping `plugin/skills/` -> `orbit-core`) keeps non-delivery-holds skill PRs (such as hosted `48747676247`) on `affected:8` instead of `full`.
 5. **Prioritize unprioritized `>= 12 s` hosted long tests in `.config/nextest.toml`:** `40` hosted tests taking `12.17–50.07 s` (plus a `10.70 s` Partition 6 tail test) had `priority = 0`, causing up to `18.84 s` idle shard tail gaps (`48747232774` Partition 8: `18.84 s`; `48747676247` Partition 12: `18.79 s`; `48755026217` Partition 12: `16.95 s`; `48751168393` Partition 6: `44.83 s` finishing last). All `41` live test identities now have `priority = 100` under `[profile.ci]`.

@@ -1088,7 +1088,10 @@ class NextestShardWorkflowTests(unittest.TestCase):
         self.assertIs(attempt1["with"]["merge-multiple"], True)
         self.assertEqual(attempt1["with"]["digest-mismatch"], "error")
         self.assertTrue(attempt1["with"]["path"].startswith("${{ runner.temp }}/"))
-        self.assertGreaterEqual(attempt1.get("timeout-minutes", 0), 2)
+        self.assertGreaterEqual(
+            attempt1.get("timeout-minutes", 0), 4,
+            "run 48971492765 part nextest-archive-1 was 195191806 bytes and all three "
+            "attempts hit the two-minute bound; four minutes admits about 0.8 MB/s")
         self.assertNotIn("if", attempt1, "the first attempt always runs")
         self.assertIs(attempt1.get("continue-on-error"), True)
         retries = downloads[1:]
@@ -1106,9 +1109,10 @@ class NextestShardWorkflowTests(unittest.TestCase):
                                  "an attempt must fail, not accept, a part whose digest differs")
                 self.assertTrue(step["with"]["path"].startswith("${{ runner.temp }}/"))
                 self.assertGreaterEqual(
-                    step.get("timeout-minutes", 0), 2,
-                    "the slowest of 285 first attempts took 50.7 s; a one-minute bound failed "
-                    "all three attempts of a slow transfer (F2026-12-127)")
+                    step.get("timeout-minutes", 0), 4,
+                    "run 48971492765 part nextest-archive-1 was 195191806 bytes and all three "
+                    "attempts hit the two-minute bound; four minutes admits about 0.8 MB/s "
+                    "(a one-minute bound already failed a slow transfer, F2026-12-127)")
                 if number == 2:
                     expected_if = f"${{{{ steps.{self.ATTEMPT_1_ID}.outcome == 'failure' }}}}"
                 else:
