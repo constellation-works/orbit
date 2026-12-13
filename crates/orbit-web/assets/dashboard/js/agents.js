@@ -571,7 +571,7 @@ function openDetail(trigger) {
 function updateDetailDialog() {
   const row = selectedRow();
   if (!detailDialog || !row) { closeDetail(); return; }
-  const detail = detailNode(row);
+  const detail = detailNode(row, { radarTooltipId: "agents-detail-dialog-radar-tooltip" });
   detail.removeAttribute("id");
   if (detailDialog.querySelector(".agents-detail")?.dataset.hash === detail.dataset.hash) return;
   const scrollTop = detailDialog.scrollTop;
@@ -1174,7 +1174,7 @@ function noReviewedDeliveries(term, row) {
 // A nonzero excess that the rounded display rates would hide stays on its
 // signed side. Roles without row.expected and unscored context axes retain
 // the fleet-median rate percentile with the fleet median on the middle ring.
-function radarNode(row) {
+function radarNode(row, tooltipId = "agents-radar-tooltip") {
   const axes = terms().map((term) => ({ ...term }));
   // Only count-valued context with a clear better direction may extend a
   // short role. Never turn hours, currency, percentages or matrices into axes.
@@ -1338,7 +1338,7 @@ function radarNode(row) {
       if (coords) plot.append(svg("circle", { cx: coords[0], cy: coords[1], r: 3, class: `agents-radar-${series}` }));
     });
   }
-  const tooltip = el("p", { id: "agents-radar-tooltip", class: "agents-radar-tooltip", role: "status", text: "Hover or focus a vertex for its evidence." });
+  const tooltip = el("p", { id: tooltipId, class: "agents-radar-tooltip", role: "status", text: "Hover or focus a vertex for its evidence." });
   // Size the shared slot for every possible disclosure at the current width.
   const evidenceSlot = el("div", { class: "agents-radar-evidence" }, [tooltip]);
   const tableBody = el("tbody");
@@ -1370,7 +1370,7 @@ function radarNode(row) {
     // focus target is the numbered endpoint instead.
     const hasValue = own != null;
     const [anchorX, anchorY] = point(axisIndex, hasValue ? own : 1.16);
-    const vertex = svg("g", { tabindex: 0, role: "button", "aria-label": info, "aria-describedby": "agents-radar-tooltip", class: `agents-radar-vertex${hasValue ? "" : " is-gap"}` });
+    const vertex = svg("g", { tabindex: 0, role: "button", "aria-label": info, "aria-describedby": tooltipId, class: `agents-radar-vertex${hasValue ? "" : " is-gap"}` });
     vertex.dataset.term = axis.key;
     vertex.append(svg("circle", { cx: anchorX, cy: anchorY, r: 12, class: "agents-radar-hit" }));
     if (hasValue) vertex.append(svg("circle", { cx: anchorX, cy: anchorY, r: 4, class: "agents-radar-marker" }));
@@ -1430,7 +1430,7 @@ function radarNode(row) {
   ]);
 }
 
-function detailNode(rankedRow) {
+function detailNode(rankedRow, { radarTooltipId = "agents-radar-tooltip" } = {}) {
   const row = rankedRow.allTierRow || rankedRow;
   const tierView = Boolean(rankedRow.allTierRow);
   const panel = ROLE_PANELS[role];
@@ -1512,7 +1512,7 @@ function detailNode(rankedRow) {
     ])] : []),
     el("p", { class: "agents-detail-raw", text: `${tierView ? "All tiers: " : ""}${rawText(row)}` }),
     ...(scoreNote ? [el("p", { class: "agents-detail-note" }, [el("span", { text: scoreNote.text }), common.pinnedInfoHint(scoreNote.detail)])] : []),
-    radarNode(row),
+    radarNode(row, radarTooltipId),
     el("h4", { text: tierView ? "All tiers score breakdown" : "Score breakdown" }),
     breakdown,
     el("h4", { text: tierView ? "Shown, not scored · all tiers" : "Shown, not scored" }),
