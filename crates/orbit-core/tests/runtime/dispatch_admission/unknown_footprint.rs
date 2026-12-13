@@ -819,55 +819,43 @@ fn write_pilot_bytes(repo: &std::path::Path, bytes: &[u8]) {
     std::fs::write(&path, bytes).unwrap();
 }
 
-/// Hide the preparation catalog and return the warning fragment that names how.
+/// Hide the preparation catalog and return the path and failure fragments the
+/// warning names for it.
 ///
-/// Unix removes read permission from the definition. Other platforms replace
-/// the routines directory with a file, so the catalog cannot be listed.
-fn conceal_catalog(repo: &std::path::Path) -> &'static str {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        write_pilot(repo, MACHINE, false);
-        let path = pilot_path(repo);
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-        assert!(
-            std::fs::read(&path).is_err(),
-            "mode 000 must hide the definition"
-        );
-        "read failed"
-    }
-    #[cfg(not(unix))]
-    {
-        let routines = repo.join(".orbit/routines");
-        std::fs::remove_dir_all(&routines).unwrap();
-        std::fs::write(&routines, b"not-a-directory").unwrap();
-        "failed to list routines"
-    }
+/// Replaces the routines directory with a regular file on every platform, so
+/// both origins fail closed deterministically: `resolve_definition_child`
+/// rejects the non-directory before enumeration, and each `scan_origin`
+/// reports `failed to list routines` for `.orbit/routines` and
+/// `.orbit/routines/local`. Unlike mode 000, this fails the same way for
+/// runners that can read through file permissions (e.g. root with DAC
+/// override).
+fn conceal_catalog(repo: &std::path::Path) -> (&'static str, &'static str) {
+    let routines = repo.join(".orbit/routines");
+    std::fs::remove_dir_all(&routines).unwrap();
+    std::fs::write(&routines, b"not-a-directory").unwrap();
+    (".orbit/routines", "failed to list routines")
 }
 
 /// Undo [`conceal_catalog`] so a later phase can write a definition again.
 fn reveal_catalog(repo: &std::path::Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(pilot_path(repo), std::fs::Permissions::from_mode(0o644));
-    }
-    #[cfg(not(unix))]
-    {
-        let routines = repo.join(".orbit/routines");
-        if routines.is_file() {
-            std::fs::remove_file(&routines).unwrap();
-        }
+    let routines = repo.join(".orbit/routines");
+    if routines.is_file() {
+        std::fs::remove_file(&routines).unwrap();
     }
 }
 
 /// A multi-slot wave while the catalog cannot prove the pilot is off.
+///
+/// `expected_path` names the failed path the warning must cite (the
+/// definition file for a definition failure, the routines directory for a
+/// non-directory) and `failure` names its failure class.
 fn assert_catalog_keeps_guards(
     runtime: &OrbitRuntime,
     drain: &str,
     bare: &str,
     editing: &str,
     unassessed: &str,
+    expected_path: &str,
     failure: &str,
 ) {
     let wave = classify_with(runtime, drain, 4);
@@ -905,7 +893,7 @@ fn assert_catalog_keeps_guards(
         warning.contains("does not treat the task pilot as off"),
         "{warning}"
     );
-    assert!(warning.contains("fixture-pilot.yaml"), "{warning}");
+    assert!(warning.contains(expected_path), "{warning}");
     assert!(warning.contains(failure), "{warning}");
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
         runtime.run(),
@@ -988,11 +976,20 @@ backend = "cli"
         &bare,
         &editing,
         &unassessed,
+        "fixture-pilot.yaml",
         "parse failed",
     );
 
-    let failure = conceal_catalog(&repo);
-    assert_catalog_keeps_guards(&runtime, &drain, &bare, &editing, &unassessed, failure);
+    let (expected_path, failure) = conceal_catalog(&repo);
+    assert_catalog_keeps_guards(
+        &runtime,
+        &drain,
+        &bare,
+        &editing,
+        &unassessed,
+        expected_path,
+        failure,
+    );
 
     reveal_catalog(&repo);
     write_pilot(&repo, MACHINE, false);
