@@ -226,9 +226,12 @@
    arrow ends the label row instead of wrapping alone [ORB-20480]. */
 .drain-backlog-forecast-go { margin-left: auto; color: var(--fg-mute); }
 .drain-backlog-forecast.unavailable { color: var(--fg-mute); }
-/* The short visible reason beside the unavailable label: empty, load failure
-   or the model gap. It wraps with the label row and never scrolls the card. */
-.drain-backlog-forecast-reason { flex: 0 1 auto; min-width: 0; color: var(--fg-dim); overflow-wrap: anywhere; }
+/* The unavailable label and its short visible reason (empty, load failure or
+   the model gap) are one run: it takes the row beside the arrow and wraps
+   beneath the label, so the arrow stays on the label row and the separator
+   never starts a line [ORB-36381]. It never scrolls the card. */
+.drain-backlog-forecast-text { flex: 1 1 0; min-width: 0; }
+.drain-backlog-forecast-reason { color: var(--fg-dim); overflow-wrap: anywhere; }
 .drain-backlog-forecast-baseline-label { order: 1; flex: 1 1 100%; color: var(--fg-dim); }
 .drain-backlog-forecast .drain-forecast-peaks.drain-backlog-forecast-bars { order: 1; flex: 1 1 100%; grid-template-columns: max-content minmax(0, 1fr) auto; gap: var(--space-10) var(--space-14); margin-top: var(--space-8); }
 .drain-backlog-forecast .drain-backlog-forecast-bars .drain-forecast-figure { grid-column: auto; min-width: 0; }
