@@ -20,7 +20,7 @@ fn report(owed_to: &str) -> String {
     )
 }
 
-fn notes(host: &DeliveryHost, event: &str) -> Vec<String> {
+pub(super) fn notes(host: &DeliveryHost, event: &str) -> Vec<String> {
     host.history(TASK_ID)
         .into_iter()
         .filter(|entry| entry.event == event)
@@ -199,7 +199,7 @@ fn a_partial_owed_to_required_checks_holds_when_configured_check_is_absent_or_po
     );
 }
 
-fn bubblewrap_coverage(head: &str, tests: &[&str]) -> ObservedEvidence {
+pub(super) fn bubblewrap_coverage(head: &str, tests: &[&str]) -> ObservedEvidence {
     let mut coverage = ObservedEvidence::new(
         PostHandoffEvidence::BubblewrapTests,
         format!("hosted Linux CI passed on head {head}"),
@@ -208,7 +208,7 @@ fn bubblewrap_coverage(head: &str, tests: &[&str]) -> ObservedEvidence {
     coverage
 }
 
-fn seed_bubblewrap_report(host: &DeliveryHost, test: &str) {
+pub(super) fn seed_bubblewrap_report(host: &DeliveryHost, test: &str) {
     let report = json!({
         "run_id": "impl-run",
         "criteria": [{
