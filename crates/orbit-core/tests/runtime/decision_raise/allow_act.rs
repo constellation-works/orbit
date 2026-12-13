@@ -3,12 +3,23 @@
 //! and its run executes the matched words with no shell. Any other line,
 //! directory, caller or entry waits for its approval and runs nothing.
 
+use chrono::Utc;
+use orbit_core::adapter::command::{
+    ToolEntryPoint, execute_tool_command_dispatch_with_session_context,
+};
+use orbit_core::app::resident;
 use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::test_support::{EngineHost, start_test_run_broker};
+use orbit_engine::{PluginBrokerHandle as _, PluginBrokerRun, RunLifecycle as _};
+use orbit_tools::plugin::BrokeredCaller;
+use orbit_types::policy::ResolvedFsProfile;
 use orbit_types::task::{
     ACT_ALLOW_ACTOR, DecisionActState, DecisionGate, DecisionRequest, DecisionRequestState,
-    TaskStatus,
+    TaskArtifact, TaskStatus,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::workflow::ActivityToolDenyPolicy;
 use orbit_types::workflow::activity_job::script_refusal;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -59,6 +70,146 @@ fn raise_line(fx: &Fixture, title: &str, command: &str, cwd: &Path) -> (String, 
         )
         .unwrap();
     (holder, raised)
+}
+
+/// Raise `command` in `cwd` on a new holder as a brokered call from a resident
+/// cycle whose mandate lives in this workspace, so the settlement records
+/// `by_resident: true`. The broker is `start_test_run_broker`, the production
+/// dispatch behind a Unix socket, as `notice_authority::managed_run` uses it.
+fn raise_line_as_resident(fx: &Fixture, title: &str, command: &str, cwd: &Path) -> (String, Value) {
+    let holder = fx.task(title, "dk");
+    let workspace = fx.runtime.workspace_id().unwrap();
+    let mandate = task::add_task(
+        fx.runtime.run(),
+        TaskAddParams {
+            title: format!("[orchestration]: {title} - sol"),
+            tags: vec!["resident".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let body = json!({
+        "schema": "resident.mandate/v1",
+        "goal": "Run the pre-approved line",
+        "exit_criteria": ["The line ran"],
+        "workspaces": [workspace],
+        "watch": {"tasks": [], "tags": []},
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
+    });
+    task::update_task_as_human(
+        fx.runtime.run(),
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
+    execute_tool_command_dispatch_with_session_context(
+        fx.runtime.run(),
+        "orbit.resident.grant",
+        json!({"task_id": mandate, "add": ["dispatch"], "workspaces": [workspace]}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let cycle = EngineHost::new(fx.runtime.run())
+        .insert_job_run(
+            "resident_cycle_pipeline",
+            1,
+            Utc::now(),
+            Some(json!({"task_ids": [mandate]})),
+            None,
+        )
+        .unwrap()
+        .run_id;
+    resident::begin_resident_cycle(fx.runtime.run(), &cycle, Utc::now()).unwrap();
+    let broker = start_test_run_broker(
+        fx.runtime.run(),
+        PluginBrokerRun {
+            run_id: cycle.clone(),
+            job_run_id: Some(cycle.clone()),
+            task_id: Some(mandate),
+            activity_name: "resident_cycle".into(),
+            agent_name: Some("codex".into()),
+            model_name: None,
+            workspace: None,
+            // A resident cycle runs under a deny policy, not an allowlist.
+            allowed_tools: Vec::new(),
+            tool_deny_policy: Some(ActivityToolDenyPolicy {
+                activity: "resident_cycle".into(),
+                disallow_list: vec!["orbit.command.exec".into()],
+            }),
+            caller: BrokeredCaller {
+                worktree: cwd.to_path_buf(),
+                fs_profile: ResolvedFsProfile {
+                    name: "broker-loosened".into(),
+                    read: vec!["/**".into()],
+                    modify: vec![format!("{}/**", cwd.display())],
+                },
+                proc_allowed_programs: Vec::new(),
+                proc_disallowed_programs: None,
+            },
+        },
+    )
+    .unwrap();
+    let reply = broker_call(
+        broker.socket_path(),
+        json!({
+            "schema_version": 1,
+            "tool": "orbit.decision.raise",
+            "input": {
+                "task_id": holder,
+                "question": format!("{title}?"),
+                "options": [{
+                    "label": title,
+                    "consequence": "The line runs once.",
+                    "acts": [{"kind": "free_form", "command": command, "cwd": cwd,
+                        "reason": "Fixture work."}],
+                }],
+            },
+            "cwd": cwd,
+            "workspace": null,
+            "entry_point": "cli",
+            "dry_run": false,
+        }),
+    );
+    assert_eq!(reply["ok"], true, "{title}: {reply}");
+    (holder, reply["output"].clone())
+}
+
+/// Sends one framed request to a served run's broker and returns its reply.
+fn broker_call(socket: &Path, request: Value) -> Value {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    let mut stream = UnixStream::connect(socket).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("read timeout");
+    let body = request.to_string().into_bytes();
+    stream
+        .write_all(&u32::try_from(body.len()).expect("length").to_be_bytes())
+        .expect("send length");
+    stream.write_all(&body).expect("send body");
+    let mut header = [0u8; 4];
+    stream.read_exact(&mut header).expect("response length");
+    let mut response = vec![0u8; u32::from_be_bytes(header) as usize];
+    stream.read_exact(&mut response).expect("response body");
+    serde_json::from_slice(&response).expect("response is JSON")
 }
 
 fn request(fx: &Fixture, holder: &str) -> DecisionRequest {
@@ -530,24 +681,24 @@ fn a_loosened_entry_between_the_raise_and_the_spawn_still_runs() {
     );
     let cwd = src(&fx);
 
-    // Loosening `by` from `resident` to `any` still runs the settled words.
-    // The harness raises as a non-resident agent — a brokered resident raise
-    // is crate-private — so the citation records `by_resident: false`. The
-    // pre-spawn check refuses `by = "resident"` only for such an act, so an
-    // entry loosened back to `any` still releases the line; the tightening
-    // direction instead waits for its approval above.
+    // Loosening `by` from `resident` to `any` still runs the settled words. The
+    // line is raised by a resident cycle's brokered call, so the settlement
+    // records `by_resident: true` against the `resident` entry. Loosening the
+    // entry to `any` while the worker is held leaves the spawn's check with
+    // nothing to refuse: the act must still apply and run.
     let any = entry(&fx, "mkdir *", "any");
     let resident = entry(&fx, "mkdir *", "resident");
-    allow(&fx, &[&any]);
-    let (holder, raised) = raise_line(&fx, "loosened", "mkdir loosened", &cwd);
+    allow(&fx, &[&resident]);
+    let (holder, raised) = raise_line_as_resident(&fx, "loosened", "mkdir loosened", &cwd);
     assert_eq!(raised["state"], "answered", "{raised}");
+    assert_eq!(
+        raised["resolution"]["allowed"]["by_resident"], true,
+        "the resident cycle's raise settled against the `resident` entry: {raised}"
+    );
     let run_id = raised["resolution"]["act_apply"]["rows"][0]["run_id"]
         .as_str()
         .expect("the settlement started the act's run")
         .to_string();
-    // Tighten, then loosen again before the spawn: the worker reads only the
-    // final list, whose last edit loosens `resident` back to `any`.
-    allow(&fx, &[&resident]);
     allow(&fx, &[&any]);
     // Opening the FIFO waits for the worker to read it; closing releases it.
     drop(std::fs::OpenOptions::new().write(true).open(&gate).unwrap());
