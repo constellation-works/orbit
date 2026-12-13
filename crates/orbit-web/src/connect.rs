@@ -199,7 +199,10 @@ pub fn connect(
     };
     match ticket_url {
         Some(ticket_url) if args.no_open => {
-            #[allow(clippy::print_stdout)]
+            #[expect(
+                clippy::print_stdout,
+                reason = "--no-open: this line is the only channel for the one-time enrolment URL"
+            )]
             {
                 println!("Enrol a browser for writes, once, within five minutes: {ticket_url}");
             }
