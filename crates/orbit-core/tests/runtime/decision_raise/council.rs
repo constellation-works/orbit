@@ -1579,8 +1579,11 @@ fn a_normalized_orbit_line_stays_with_the_operator_and_an_ordinary_line_keeps_it
         "machine_approval = \"on\"\nfree_form = \"quorum\"\ncouncil_runs = \"host\"\n",
     );
     let cwd = council.fx.repo.canonicalize().unwrap();
-    let marker = cwd.join("orbit-floor-marker");
-    let ready = cwd.join("orbit-floor-ready");
+    // The line runs at `cwd`; keep its shell words independent of the temp-root spelling.
+    let marker_arg = "orbit-floor-marker";
+    let ready_arg = "orbit-floor-ready";
+    let marker = cwd.join(marker_arg);
+    let ready = cwd.join(ready_arg);
     let line = |command: &str| {
         json!([{
             "kind": "free_form",
@@ -1589,12 +1592,14 @@ fn a_normalized_orbit_line_stays_with_the_operator_and_an_ordinary_line_keeps_it
             "reason": "Rebuild the index.",
         }])
     };
-    let marker_arg = marker.display().to_string();
-    let ready_arg = ready.display().to_string();
     for arg in [&marker_arg, &ready_arg] {
         assert!(
             !arg.contains([' ', '\'', '"', '\\', '$', '`', ';', '&', '|', '<', '>']),
             "the path must be one shell word: {arg}"
+        );
+        assert!(
+            !arg.contains("ORBIT_"),
+            "the path must not name Orbit authority: {arg}"
         );
     }
 
