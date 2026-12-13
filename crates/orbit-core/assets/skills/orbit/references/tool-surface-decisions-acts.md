@@ -39,8 +39,10 @@ archives it when the request ends):
               "reason": "Withdrawn after review."}]}]}
 ```
 
-- Pass two to four options, or a single option carrying `acts` (which gains a
-  core-written `"Leave it"` option beside it).
+- Pass two to four options, or a single option carrying `acts`. With several
+  options, exactly one has `recommended: true`; omitted flags default to
+  `false`. A single act-bearing option is recommended automatically, and it
+  gains a core-written `"Leave it"` option beside it.
 - An option carries one to eight acts, called in the order given.
 - `kind` is `orbit`, `script` or `free_form`. For `orbit`, `tool` is a
   registered tool, `input` the JSON object it takes, and `reason` one line in
@@ -99,9 +101,14 @@ A `free_form` act carries one command line and the directory it runs in:
 - It must be the option's last act. A line you would raise twice belongs in a
   script: raise a `script` act instead.
 
-The request gets gate `act_request`. An option with acts is tiered `authority`
-whatever tier you declare, so no precedent rule and no resident answers it. It
-counts toward the per-workspace, per-filer and per-MCP-session caps, and needs
+The request gets gate `act_request` and risk tier `authority`. An option with
+acts is tiered `authority` whatever tier you declare, and so is the request
+itself: a non-act option's declared tier, `spend` or omitted, does not change
+it. A plain agent decision instead takes the highest tier among its options,
+with `unknown` ranking above `spend`. So no precedent rule and no resident
+answers an act request.
+
+It counts toward the per-workspace, per-filer and per-MCP-session caps, and needs
 an identified filer. The same acts raised again by the same filer return the
 open request.
 

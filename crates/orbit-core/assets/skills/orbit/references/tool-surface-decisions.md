@@ -17,8 +17,8 @@ session is refused `caller_not_allowed`.
 
 **Submit.** Core verifies that the channel is registered and unrevoked, that the
 request is still open against its binding, that the answer is allowed, and the
-per-request token: single-use, expiring with the request, and keyed to the
-channel's current key epoch.
+per-request token (single-use, expiring with the request, keyed to the current
+key epoch).
 
 A submission with `raw_message` also gets core's own
 DKIM check: core reads the selector key from DNS, verifies the body hash and the
@@ -58,14 +58,13 @@ with `channel_not_registered` or `channel_revoked`.
 - Either request reads `superseded` once its binding stops matching.
 
 The result carries `requests` (the digest), `raised` (what this call raised) and
-`expiring` (every still-open request expiring within 24 hours, except legacy
+`expiring` (still-open requests expiring within 24 hours, except legacy
 `model_answer_review` requests and approval requests on a task with an open
-plugin request). Repeated calls reuse requests for unchanged task bindings,
-while newly eligible tasks can add requests.
+plugin request). Repeated calls reuse requests for unchanged task bindings;
+newly eligible tasks can add requests.
 
-A task with an open plugin request is skipped for approval requests. With the
-decision channel disabled in this workspace, the call raises nothing, writes
-nothing and returns no requests or notice list.
+With the decision channel disabled in this workspace, the call raises nothing,
+writes nothing and returns no requests or notice list.
 
 When enabled, the result can also include `notices`, ordered oldest first
 (notice id breaks ties). Each entry has `id`, `title`, `workspace` (the home
@@ -73,10 +72,10 @@ workspace's `id` and `name`), `linked_task` (or `null`), and `age_seconds`
 (whole seconds since opening).
 
 Only readable, effective-open `warn` notices in this workspace or globally
-qualify; operator- authored notices and resident status-line notices are
+qualify; operator-authored notices and resident status-line notices are
 excluded. A notice must have been open for `notice_after` (60 minutes by
 default). The list includes notices that still stand whether or not the
-transport has already notified the human.
+transport already notified the human.
 
 The field is omitted when none qualify, when `notice_after` is `off`, or when
 the decision channel is disabled.
@@ -114,7 +113,7 @@ prior epochs.
 
 ## Raising a decision
 
-`orbit_decision` action `raise` (`orbit.decision` action `raise`) is the one decision tool an agent
+`orbit.decision` action `raise` is the one decision tool an agent
 session writes with. It raises a multiple-choice request on a non-terminal
 human-crew task, or omits `task_id` for an act request.
 
@@ -123,19 +122,24 @@ For a denied Orbit write whose tool and targets are known, attach concrete
 ([Acts](tool-surface-decisions-acts.md)). Inputs:
 
 - `task_id` and `question`: the decision needed, in one or two plain sentences.
-- `options`: two to four `{label, consequence, recommended}` objects. `label` and
-  `consequence` are one line each, and exactly one option has
-  `recommended: true`; it is listed first as answer `1`, the rest follow as `2`
-  to `4`.
+- `options`: two to four `{label, consequence, recommended}` objects, or a
+  single option carrying `acts`. `label` and `consequence` are one line each.
+  With several options exactly one has `recommended: true` and omitted flags
+  default to `false`; the recommended option is listed first as answer `1`, the
+  rest follow as `2` to `4`. A single act-bearing option is recommended
+  automatically and gains a core-written `Leave it` option.
   - Each option may declare `risk_tier` as `routine`, `reversible`,
     `irreversible`, `authority` or `spend`. An omitted tier is `unknown`;
-    unrecognised values are refused. The request records its most severe tier
-    and a category derived at raise. These fields do not answer the request.
+    unrecognised values are refused. A plain agent decision takes the highest
+    tier among its options, with `unknown` ranking above `spend`.
+  - An act request is `authority` for each act-bearing option and for the
+    request itself, even when a non-act option declares `spend` or omits its
+    tier. The request also gets a category derived at raise. These fields do not
+    answer the request.
 - `topic` (optional): a structured token of 1-64 characters (letters, digits and
-  `. _ : / -`), or a corpus rule id. `orbit_decision` action `list` filters by exact
-  `topic`.
+  `. _ : / -`), or a corpus rule id.
 
-The filer the per-filer cap counts is the session, not an input `model`.
+The per-filer cap counts the session, not an input `model`.
 
 The request has gate `agent_request` and `raised_by` `agent_request`. It is
 bounded: the same open question (same text ignoring case and spacing, same
@@ -190,9 +194,8 @@ and `add_tag` set to a configured tag. Elections take no tags: `add_tag` on an
 election is refused with `consensus_tag_refused` because its quorum route is
 fixed.
 
-Include the current term on a leader request. Adding a tag can send an ordinary
-decision to a stricter list. The requester can appeal a peer decline of a held
-call with `answer: "appeal"`. The operator can reopen a peer settlement with
+Adding a tag can send an ordinary decision to a stricter list. The requester can
+appeal a peer decline of a held call with `answer: "appeal"`. The operator can reopen a peer settlement with
 `orbit decision reverse`.
 
 Any seat can dispute a peer settlement with `answer: "dispute"` and the reason
@@ -209,9 +212,8 @@ leader.
 
 `checked` separates a ballot from a command only on an election. There, a
 candidate seat named `appeal`, `dispute` or `elect` is voted for with
-`checked`, and the same answer without `checked` is a command. On a held
-call those words are always commands, so `checked` does not change them: the
-requester's appeal, a dispute and an election work with or without it.
+`checked`, and without it is a command. On a held call those words are always
+commands.
 
 ## Plugin-raised requests
 
@@ -269,8 +271,8 @@ while its plugin request is open.
 
 Only a human answers a plugin request, from `orbit decision answer`, a dashboard
 operator session or `orbit.decision.submit`. Precedent and automation writers
-are refused. Answering applies in two steps. First the answer is recorded with
-an `apply` block in state `pending`, and it is final.
+are refused. Answering applies in two steps: first the final answer is recorded,
+with an `apply` block in state `pending`.
 
 If the plugin is no longer installed and enabled, is turned off in this
 workspace, or its apply tool is revoked or suspended, the answer is refused
