@@ -99,9 +99,9 @@ function artifactUrl(task, path) {
 }
 
 function artifactMediaType(artifact, response) {
-  return String(
-    response.headers.get("content-type") || artifact.media_type || "application/octet-stream",
-  ).split(";")[0].trim().toLowerCase();
+  const header = String(response.headers.get("content-type") || "application/octet-stream").split(";")[0].trim().toLowerCase();
+  if (header === "application/octet-stream" && artifact.media_type === "text/markdown") return "text/markdown";
+  return header;
 }
 
 function renderArtifactText(mediaType, text) {
@@ -180,6 +180,7 @@ function buildArtifactPreview(artifact, response) {
   if (
     mediaType === "text/markdown" ||
     mediaType === "application/json" ||
+    mediaType === "application/toml" ||
     mediaType.endsWith("/yaml") ||
     mediaType.endsWith("+yaml") ||
     mediaType.startsWith("text/")

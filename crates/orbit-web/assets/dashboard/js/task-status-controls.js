@@ -3,7 +3,7 @@
 import { captureWorkspaceVisit, el, openModalDialog, patchJson, isAggregateView, confirmForceOverride, forceOverrideGuardText } from './common.js';
 import { taskState, rerender, statusOrder, statusTransitions, statusTransition, usesHumanCrewBypass, canMutateTask, aggregateRefusalTitle, taskMutationPath, MUTATION_UNDO_WINDOW_MS, STATUS_LABELS, taskDispatchIdentity, isSelectedTask } from './task-shared.js';
 import { scheduleFeedbackExpiry, buildMutationFeedback, explicitCrewValue, hasStaleExplicitCrew, findConfiguredCrew, resolvedCrewName, defaultCrewOptionText, crewOptionTitle, aggregateCrewPayload, aggregateCrewUnavailable } from './task-crew.js';
-import { applyUpdatedTask, currentCrewTask, loadTaskDetail, mergeTaskRecord } from './task-data.js';
+import { applyUpdatedTask, currentCrewTask, currentTaskRecord, loadTaskDetail, mergeTaskRecord } from './task-data.js';
 import { collapseTask, stopRowInteraction } from './task-nav.js';
 
 // Group heading for the status targets the lifecycle table refuses. Choosing one
@@ -227,6 +227,7 @@ function buildScopedCrewUpdateControl(task, context, { withChip = true, registry
 }
 
 export async function applyTaskStatusChange(task, nextStatus, context) {
+  task = currentTaskRecord(task, context) || task;
   // A transition can first read the full record for its evidence requirement.
   // Leaving that workspace abandons the interaction before any write, and a
   // later mutation result must not be applied to another workspace visit.

@@ -2,7 +2,7 @@
 // The modules split out of tasks.js import this one, and it imports none of
 // them, so they share state and re-render the list without import cycles.
 
-import { bindRunLink, clockStamp, el, formatDateTime, getRegisteredHosts, getWorkspace, hostScope, hostWriteRefusal, isAggregateView, isHttpUrl, runHref, withHost, withWorkspace } from './common.js';
+import { bindRunLink, captureWorkspaceVisit, clockStamp, el, formatDateTime, getRegisteredHosts, getWorkspace, hostScope, hostWriteRefusal, isAggregateView, isHttpUrl, runHref, withHost, withWorkspace } from './common.js';
 
 export const $ = (id) => document.getElementById(id);
 // Breakpoint where the dashboard switches to the small-viewport phone layout
@@ -240,10 +240,23 @@ export function absTimeNode(value, attrs = {}) {
   return clockStamp(el("span", { ...attrs, text: formatDateTime(value) }), value);
 }
 
-export function refreshTasks(context) {
-  return context && typeof context.refreshDashboard === "function"
-    ? context.refreshDashboard()
-    : Promise.resolve();
+export async function refreshTasks(context, { reportFailure = true } = {}) {
+  const visit = captureWorkspaceVisit();
+  let result;
+  try {
+    result = context && typeof context.refreshDashboard === "function"
+      ? await context.refreshDashboard()
+      : undefined;
+  } catch (error) {
+    console.error(error);
+    result = false;
+  }
+  if (!visit.isCurrent()) return result;
+  if (result === false && reportFailure) {
+    taskState.taskActionNotice = "The view could not refresh. Reload the page to update it.";
+    rerender(context);
+  }
+  return result;
 }
 
 export function defaultActiveStatuses(context) {

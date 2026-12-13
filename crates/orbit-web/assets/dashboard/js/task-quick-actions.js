@@ -1,6 +1,6 @@
 // Orbit dashboard task row quick actions: the Approve, Ship and remote-run controls a row shows, with their pending and failed state.
 
-import { bindRunLink, captureWorkspaceVisit, getWorkspace, el, postJson, isAggregateView } from './common.js';
+import { bindRunLink, captureWorkspaceVisit, getWorkspace, hostScope, el, postJson, isAggregateView } from './common.js';
 import { drainReadinessFor } from './drain-waits.js';
 import { registeredMachineHost } from './distributed.js';
 import { taskState, rerender, refreshTasks, canMutateTask, aggregateRefusalTitle, taskMutationPath, pullRequestLink } from './task-shared.js';
@@ -82,7 +82,7 @@ function buildRemoteRunAction(task, location) {
   const host = registeredMachineHost(location);
   if (host) {
     const link = el("a", { class: "task-quick-link remote-run-link", text: "View run", title: `Open run ${runId} on ${host.name}` });
-    bindRunLink(link, runId, { host: host.name, workspace: task.workspace_id || getWorkspace() });
+    bindRunLink(link, runId, { host: hostScope(host), workspace: task.workspace_id || getWorkspace() });
     return link;
   }
   const machine = location.machine_name || location.machine_id;
@@ -258,7 +258,7 @@ async function runQuickAction(task, kind, context) {
         : `${task.id} approved and moved to ${task.status === "review" ? "done" : "backlog"}`;
     }
     quickActionState.delete(dispatchKey);
-    await refreshTasks(context);
+    if (await refreshTasks(context, { reportFailure: false }) === false) throw new Error("dashboard refresh failed");
   } catch (error) {
     if (!visit.isCurrent()) return;
     // A typed refusal's remedy names the next step; keep it with the message.

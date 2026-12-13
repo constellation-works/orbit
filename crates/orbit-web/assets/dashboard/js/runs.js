@@ -11,6 +11,7 @@
 // callbacks (fetchAndRender*, navigateToRun) and getters (activeRunId, lastRuns)
 // that the actions and render depend on. No direct import from app.js.
 
+import { renderRunDetailMeta } from './run-detail.js';
 import { captureWorkspaceVisit, getWorkspace, hostWriteRefusal, onWorkspaceChange, panelCanRender, describePullSettlements, makeCopyButton, el, stateCell, syncNodes, postJson, fetchJson, makeRowDisclosure, enableRovingRows, fmtDuration, formatAge, formatDateTime, elapsedDurationInfo, getWindow, setWindow, persistScopeToUrl, notifyScopeChange, DASHBOARD_WINDOWS, bindRunLink, bindTaskLink } from './common.js';
 
 const $ = (id) => document.getElementById(id);
@@ -389,6 +390,10 @@ let cancelNotice = null;
 onWorkspaceChange(() => {
   runActionError = null;
   cancelNotice = null;
+  cancelRequestsInFlight.clear();
+  replayRequestsInFlight.clear();
+  resumeRequestsInFlight.clear();
+  resumedRunIdsBySource.clear();
 });
 
 function cancelNoticeFor(run, result) {
@@ -439,7 +444,11 @@ async function cancelRun(run, btn, host) {
   try {
     await cancelRunInVisit(run, btn, host, visit);
   } finally {
-    cancelRequestsInFlight.delete(key);
+    if (visit.isCurrent()) {
+      cancelRequestsInFlight.delete(key);
+      renderRuns(currentRuns());
+      if (getActiveRunId() === run.run_id) renderRunDetailMeta();
+    }
   }
 }
 
@@ -487,7 +496,7 @@ async function cancelRunInVisit(run, btn, host, visit) {
   // failed cancel, and must not read as one: an operator who believes the
   // run is still live would cancel it again or go looking for what it wastes.
   try {
-    const refreshActiveDetail = !run.workspace_id && getActiveRunId() === runId;
+    const refreshActiveDetail = getActiveRunId() === runId;
     await Promise.all([
       doFetchAndRenderRuns(),
       refreshActiveDetail ? doFetchAndRenderRunDetail() : Promise.resolve(),
@@ -513,7 +522,11 @@ async function replayRun(run, btn, host) {
   try {
     await replayRunInVisit(run, btn, host, visit);
   } finally {
-    replayRequestsInFlight.delete(key);
+    if (visit.isCurrent()) {
+      replayRequestsInFlight.delete(key);
+      renderRuns(currentRuns());
+      if (getActiveRunId() === run.run_id) renderRunDetailMeta();
+    }
   }
 }
 
@@ -629,15 +642,18 @@ async function resumeRun(run, btn, host) {
   try {
     const payload = await postJson(visit.path(runScopedPath(`/api/job-runs/${encodeURIComponent(runId)}/resume`, run)));
     if (!payload.run_id) throw new Error("resume response did not include run_id");
+    if (!visit.isCurrent()) return;
     resumedRunIdsBySource.set(key, payload.run_id);
     resumed = true;
-    if (!visit.isCurrent()) return;
   } catch (e) {
     if (!visit.isCurrent()) return;
     showRunActionError(host, (e && e.message) || "resume failed", () => resumeErrorNode(e, run));
     console.error(e);
   } finally {
-    resumeRequestsInFlight.delete(key);
+    if (visit.isCurrent()) {
+      resumeRequestsInFlight.delete(key);
+      renderRuns(currentRuns());
+    }
     btn.disabled = false;
     btn.textContent = old;
   }
@@ -1555,7 +1571,7 @@ function runRow(r, attributed, body, { child = false, groupState = "", sharedTas
   const row = el("div", { class: `runs-row${attributed ? " workspace-attributed" : ""}${child ? " runs-group-child" : ""}` }, rowCells);
   // A run shared by several tasks is listed under each, so its key names the group.
   row.dataset.key = `run-${runIdentity(r)}${groupKey ? `@${groupKey}` : ""}`;
-  row.dataset.hash = `${runIdentity(r)}-${ts}-${formatAge(ts)}-${r.duration_ms}-${r.state}-${r.retry_source_run_id || ""}-${resumedAsId || ""}-${resumeRequestsInFlight.has(runIdentity(r)) ? "resuming" : ""}-${durationMs}-${formattedDuration}-${isLive ? "live" : ""}-${friction.longRun}-${child ? `child:${groupState}` : ""}-${runFailureHash(r)}`;
+  row.dataset.hash = `${runIdentity(r)}-${ts}-${formatAge(ts)}-${r.duration_ms}-${r.state}-${r.retry_source_run_id || ""}-${resumedAsId || ""}-${resumeRequestsInFlight.has(runIdentity(r)) ? "resuming" : ""}-${cancelRequestsInFlight.has(runIdentity(r))}-${replayRequestsInFlight.has(runIdentity(r))}-${durationMs}-${formattedDuration}-${isLive ? "live" : ""}-${friction.longRun}-${child ? `child:${groupState}` : ""}-${runFailureHash(r)}`;
   row.style.cursor = "pointer";
   row.dataset.hash += `-${JSON.stringify(r.tasks)}-${JSON.stringify(r.task_ids)}-${child && sharedTaskInHeader ? "header-task" : ""}-${groupTaskId}-${failureInHeader}`;
   // A run row opens the run detail view rather than disclosing inline, so its
