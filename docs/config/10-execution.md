@@ -137,6 +137,8 @@ CLI jobs, including repilots from non-login shells, use the same owner defaults 
 
 If neither source supplies a `pass` name, the provider may use another login. The warning alone does not refuse the start or force API-key authentication.
 
+If Claude authentication fails on one run, check the run’s missing names, the selected crew and account, and the file permissions on the launching host before rotating a token. A successful login in another shell alone does not verify the worker’s credentials.
+
 ### Where the warning shows
 
 A drain or ship start reports each unset or empty name you added in its `warning`, a `Warning:` line in CLI text. That covers:
