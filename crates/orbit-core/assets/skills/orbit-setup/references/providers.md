@@ -150,23 +150,25 @@ activities, so it cannot silently use another account.
 Verify the actual launcher, not just an SSH login shell: run
 `orbit config get execution.env.pass`, `orbit config get crews.sol.env`
 (substitute the intended crew) and `orbit doctor --check env-pass --json`.
-Doctor's `env-pass` row counts a `pass` name supplied by a non-empty `clock.env`
-value as held, so its `ok` for that name covers timer-started runs, dashboard
-jobs, and MCP-triggered owner jobs, not a manual drain from this shell.
+Doctor's `env-pass` row checks this process and counts a `pass` name supplied
+by a non-empty `clock.env` value as held. It does not add values to the shell
+running `orbit doctor` or inspect a particular job's resolved environment.
 
-Dashboard jobs and MCP-triggered owner jobs read the web service or MCP server
-process, then fill admitted names and crew sources that process lacks from
-owner-only `~/.orbit/clock.env`. A non-empty value already in the process wins.
-A drain started from a shell does not read the file.
+CLI-launched owner jobs, including a manual drain, and dashboard or
+MCP-triggered owner jobs fill admitted names and crew sources missing or empty
+in their launching process from owner-only `~/.orbit/clock.env`. A non-empty
+process value wins. These are child-environment defaults; they do not change
+the shell, web service or MCP server process.
 
 The doctor's web-service process check still looks at that process alone, so
-it can warn about a crew source the job will still read from the file. A
-service started with `bash -lc` reads login exports at startup; a running
-process does not receive later profile edits.
+it can warn about a crew source a job will receive from the file. A service
+started with `bash -lc` reads login exports at startup; a running process does
+not receive later profile edits.
 
-The file is read when the workspace runtime opens. A later edit applies after
-a configuration change or a restart of the service or MCP server. Inspect the
-unit and its start time, then restart that service when authorized.
+The file is read when the workspace runtime opens. A later edit applies to the
+next CLI-launched job; a service or MCP job sees it after its runtime reopens,
+usually when that service or MCP server restarts. Inspect the unit and its
+start time, then restart that service when authorized.
 
 Check credential presence by name only in the live launcher or worker; never
 print environment values. Codex's `login status` describes the stored login and

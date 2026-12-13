@@ -83,9 +83,13 @@ reported as a mismatch). Crews mapping their own credential through `env` skip
 the shared-token check. For these crews, the row warns about missing `clock.env`
 entries only for variable `env` sources; it does not check `file:` sources.
 
-`env-pass` separately reports pass-listed names that neither the shell running
-`orbit doctor` nor a non-empty `clock.env` value supplies, and crew `env` sources
-that shell lacks; `clock.env` doesn't clear the crew-source check. A drain or
-job started from a shell judges only that shell, so it can still warn for a
-name `clock.env` holds. A dashboard job and an MCP-triggered owner job also
-read `clock.env`, so a name the file holds does not warn on those paths.
+`env-pass` is a doctor-process diagnostic: for pass-listed names it checks the
+environment running `orbit doctor` and counts non-empty `clock.env` values as
+held; it checks crew `env` sources against the doctor process and can warn even
+when a CLI-launched owner job will receive that source from `clock.env`. It
+does not change the doctor process or inspect one particular job's resolved
+environment.
+
+CLI-launched drains and jobs, dashboard jobs, and MCP-triggered owner jobs
+fill admitted names and crew sources missing or empty in their launching
+process from `clock.env`. A non-empty process value wins.

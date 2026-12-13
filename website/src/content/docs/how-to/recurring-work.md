@@ -314,10 +314,15 @@ never copied into the unit file.
    orbit doctor              # env-pass row, and claude-worker-token on macOS
    ```
 
-A drain or ship run you start from a shell does not read `clock.env`; start
-it from a login shell. A job the dashboard starts, and a job `orbit mcp serve`
-starts on this machine, read it. A non-empty value already in that
-process wins, and any admitted name the process lacks comes from the file.
+A drain or ship command started from a shell uses that process as its base,
+then fills admitted names and crew sources it lacks or leaves empty from
+`clock.env` when the owner runtime opens. A non-empty process value wins; file
+values are child-environment defaults and are not exported into the shell.
+Dashboard and MCP owner jobs fill the same admitted defaults from their
+service process, and clock-started runs read the file too. The `orbit doctor --check env-pass`
+diagnostic checks the doctor process, counts file values for pass-listed names,
+and checks crew `env` sources against that process; it does not inspect a
+particular job's resolved environment.
 A dry-run tick loads nothing. The full loading rules are
 in the [`clock.env` reference](/reference/config/#scheduled-credentials-clockenv).
 
