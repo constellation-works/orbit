@@ -10,15 +10,63 @@ use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_core::app::task::{self, Command, Input};
 use orbit_core::composition::core_for_command;
 use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::runtime::task_pr_forge::{
+    ForgePullRequest, LeasePullRequest, PullRequestBlockers, TaskPrForge,
+};
 use orbit_types::task::{
     DecisionActState, DecisionGate, DecisionRequest, DecisionRequestState, TaskRelation,
     TaskRelationType,
 };
+use std::sync::Arc;
 
-use super::failed_publication::escalated_handoff_fixture;
+use super::escalated_publication::{ChecksForge, green_forge};
+use super::failed_publication::{escalated_completion_fixture, escalated_handoff_fixture};
 use super::handoff_requeue::{recorded, status};
 use super::held_observation::{held_observation_fixture, hold_on_forge_observation};
 use super::*;
+
+/// The fixture's forge with required checks it cannot report.
+struct UnreadableChecksForge(ChecksForge);
+
+impl TaskPrForge for UnreadableChecksForge {
+    fn open_pull_requests(
+        &self,
+        repo_root: &std::path::Path,
+    ) -> Result<Vec<ForgePullRequest>, OrbitError> {
+        self.0.open_pull_requests(repo_root)
+    }
+
+    fn pull_request_blockers(
+        &self,
+        _: &std::path::Path,
+        _: u64,
+    ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        Err(OrbitError::Execution(
+            "gh api graphql failed: HTTP 502: upstream unavailable".into(),
+        ))
+    }
+
+    fn lease_pull_request(
+        &self,
+        repo_root: &std::path::Path,
+        branch: &str,
+    ) -> Result<Option<LeasePullRequest>, OrbitError> {
+        self.0.lease_pull_request(repo_root, branch)
+    }
+
+    fn authenticated_login(&self, repo_root: &std::path::Path) -> Result<String, OrbitError> {
+        self.0.authenticated_login(repo_root)
+    }
+
+    fn close_pull_request(
+        &self,
+        repo_root: &std::path::Path,
+        number: u64,
+        comment: &str,
+    ) -> Result<(), OrbitError> {
+        self.0.close_pull_request(repo_root, number, comment)
+    }
+}
 
 /// The act the incident proposed: return the held task to the backlog.
 fn backlog_return(f: &Fixture) -> Value {
@@ -284,6 +332,95 @@ fn a_transient_store_error_at_the_approval_is_not_a_superseded_request() {
     assert!(request.resolution.is_none());
 }
 
+/// A forge or remote that cannot answer while the approval is admitted says
+/// nothing about the candidate: the answer returns that failure as itself,
+/// not as a superseded request, and nothing is applied or recorded.
+fn a_transient_forge_failure_at_the_approval_is_not_a_superseded_request() {
+    let (mut f, _) = escalated_handoff_fixture(None, None);
+    f.add_human_crew();
+    let other = unrelated_task(&f, "Unrelated");
+    let raised = raise(&f, vec![reject_other(&other), backlog_return(&f)]).unwrap();
+    let request_id = raised["id"].as_str().unwrap().to_string();
+
+    let log = forge_script(&f, "echo 'HTTP 502: upstream unavailable' >&2\nexit 1");
+    let error = approve(&f, &request_id).unwrap_err();
+
+    assert!(forge_calls(&log) > 0, "the candidate was authenticated");
+    assert!(
+        !matches!(error, OrbitError::DecisionRefused { .. }),
+        "a forge failure is returned as itself, not as a refusal: {error:?}"
+    );
+    assert!(error.to_string().contains("HTTP 502"), "{error}");
+    assert_eq!(status_of(&f, &other), TaskStatus::Backlog);
+    assert_eq!(status(&f), TaskStatus::Blocked);
+    assert_eq!(recorded(&f, "published_owner_requeued"), 0);
+    let request = act_requests(&f).remove(0);
+    assert_eq!(request.state, DecisionRequestState::Open);
+    assert!(request.resolution.is_none());
+}
+
+/// What an approval that failed to read the delivery leaves behind: the
+/// failure itself rather than a refusal, no act run, nothing recorded, and the
+/// request still open to be answered again.
+fn assert_unread_approval_changes_nothing(
+    f: &Fixture,
+    error: &OrbitError,
+    other: &str,
+    expected: &str,
+) {
+    assert!(
+        !matches!(error, OrbitError::DecisionRefused { .. }),
+        "an unreadable delivery is returned as itself, not as a refusal: {error:?}"
+    );
+    assert!(error.to_string().contains(expected), "{error}");
+    assert_eq!(status_of(f, other), TaskStatus::Backlog);
+    assert_eq!(status(f), TaskStatus::Blocked);
+    assert_eq!(recorded(f, "published_owner_requeued"), 0);
+    let request = act_requests(f).remove(0);
+    assert_eq!(request.state, DecisionRequestState::Open);
+    assert!(request.resolution.is_none());
+}
+
+/// A forge that cannot report the published pull request's required checks
+/// says nothing about the candidate: the answer returns that failure.
+fn unreadable_required_checks_at_the_approval_are_not_a_superseded_request() {
+    let (mut f, _, _) = escalated_completion_fixture();
+    f.add_human_crew();
+    let forge = green_forge(&mut f);
+    let other = unrelated_task(&f, "Unrelated");
+    let raised = raise(&f, vec![reject_other(&other), backlog_return(&f)]).unwrap();
+    let request_id = raised["id"].as_str().unwrap().to_string();
+
+    f.runtime = orbit_core::runtime::with_task_pr_forge(
+        f.runtime.clone(),
+        Arc::new(UnreadableChecksForge(forge)),
+    );
+    let error = approve(&f, &request_id).unwrap_err();
+
+    assert_unread_approval_changes_nothing(&f, &error, &other, "HTTP 502");
+}
+
+/// A remote Git cannot reach says nothing about the published branch: the
+/// answer returns that failure, while a remote that answers that the branch
+/// is gone stays the delivery's refusal.
+fn an_unreachable_remote_at_the_approval_is_not_a_superseded_request() {
+    let (mut f, _, _) = escalated_completion_fixture();
+    f.add_human_crew();
+    green_forge(&mut f);
+    let other = unrelated_task(&f, "Unrelated");
+    let raised = raise(&f, vec![reject_other(&other), backlog_return(&f)]).unwrap();
+    let request_id = raised["id"].as_str().unwrap().to_string();
+
+    let gone = f._root.path().join("remote-gone");
+    git(
+        &f.repo,
+        &["remote", "set-url", "origin", gone.to_str().unwrap()],
+    );
+    let error = approve(&f, &request_id).unwrap_err();
+
+    assert_unread_approval_changes_nothing(&f, &error, &other, "ls-remote");
+}
+
 /// A run held on a forge observation is judged from the run alone: the
 /// answer refuses with the resume and never authenticates the candidate, so
 /// neither the forge nor the remote is asked.
@@ -388,6 +525,9 @@ crate::scenario_table!(
     a_backlog_return_the_held_delivery_refuses_is_not_raised,
     a_hold_that_arrives_after_the_raise_supersedes_the_approval,
     a_transient_store_error_at_the_approval_is_not_a_superseded_request,
+    a_transient_forge_failure_at_the_approval_is_not_a_superseded_request,
+    unreadable_required_checks_at_the_approval_are_not_a_superseded_request,
+    an_unreachable_remote_at_the_approval_is_not_a_superseded_request,
     a_held_target_short_circuits_the_approval_without_reading_the_forge,
     a_refusal_at_the_call_keeps_the_unresolved_state_and_substitutes_nothing
 );

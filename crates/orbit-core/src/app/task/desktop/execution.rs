@@ -160,20 +160,32 @@ pub(crate) fn read_pull_request_status(
     rt: &Run,
     selector: &str,
 ) -> Result<PullRequestStatus, OrbitError> {
-    let response = rt
-        .engine_host()
-        .run_private_vcs_operation(
-            "pr.status",
-            serde_json::json!({
-                "pr": selector,
-                "workspace_path": rt.base().paths().repo_root.to_string_lossy(),
-            }),
-        )
-        .map_err(|error| {
-            invalid(&format!(
-                "pull request {selector} could not be read from the provider: {error}"
-            ))
-        })?;
+    observe_pull_request_status(rt, selector)
+        .map_err(|error| pull_request_unreadable(selector, &error))
+}
+
+/// The refusal for a pull request the provider could not be asked about.
+pub(crate) fn pull_request_unreadable(selector: &str, error: &OrbitError) -> OrbitError {
+    invalid(&format!(
+        "pull request {selector} could not be read from the provider: {error}"
+    ))
+}
+
+/// [`read_pull_request_status`] that returns the provider's own failure.
+/// An observation that decides a verdict uses it to tell a lookup the
+/// provider could not answer (an outage, a credential or permission fault)
+/// from a pull request that answers differently than the candidate needs.
+pub(crate) fn observe_pull_request_status(
+    rt: &Run,
+    selector: &str,
+) -> Result<PullRequestStatus, OrbitError> {
+    let response = rt.engine_host().run_private_vcs_operation(
+        "pr.status",
+        serde_json::json!({
+            "pr": selector,
+            "workspace_path": rt.base().paths().repo_root.to_string_lossy(),
+        }),
+    )?;
     Ok(PullRequestStatus::from_status_response(&response))
 }
 

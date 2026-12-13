@@ -11,6 +11,9 @@ use crate::runtime::Stored;
 
 const MAX_HELD_RETRY_HOPS: usize = 64;
 
+/// `git ls-remote --exit-code` exits 2 when the remote has no matching ref.
+const LS_REMOTE_NO_MATCH: i32 = 2;
+
 #[derive(Clone, Copy)]
 pub(super) enum PublicationMode {
     Automatic,
@@ -508,13 +511,7 @@ pub(super) fn read_git_observation(
     args: &[&str],
     completion: bool,
 ) -> Result<String, OrbitError> {
-    use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT, run_git_within};
-    let timeout = if matches!(args.first(), Some(&"ls-remote" | &"fetch")) {
-        GIT_REMOTE_TIMEOUT
-    } else {
-        GIT_LOCAL_TIMEOUT
-    };
-    let output = run_git_within(&orbit_common::Env::capture(), repo, args, timeout)?;
+    let output = run_git_observation(repo, args)?;
     if !output.success {
         return Err(if completion {
             refuse("completion Git observation failed")
@@ -523,6 +520,47 @@ pub(super) fn read_git_observation(
         });
     }
     Ok(output.stdout.trim().to_string())
+}
+
+/// [`read_git_observation`] of the remote's `refs/heads/<branch>` through
+/// `git ls-remote --exit-code`. A remote that answers that the branch is
+/// absent (exit 2) refuses as any failed observation does. A remote Git could
+/// not reach, authenticate with or read is not an answer, so a verdict-bound
+/// `observational` read returns it as an operational failure instead.
+pub(super) fn read_remote_branch_head(
+    repo: &std::path::Path,
+    branch: &str,
+    observational: bool,
+) -> Result<String, OrbitError> {
+    let reference = format!("refs/heads/{branch}");
+    let output = run_git_observation(repo, &["ls-remote", "--exit-code", "origin", &reference])?;
+    if !output.success {
+        return Err(
+            if observational && output.code != Some(LS_REMOTE_NO_MATCH) {
+                OrbitError::Execution(format!(
+                    "`git ls-remote origin {reference}` could not read the remote: {}",
+                    output.stderr.trim()
+                ))
+            } else {
+                refuse(format!("Git observation failed: {}", output.stderr))
+            },
+        );
+    }
+    Ok(output.stdout.trim().to_string())
+}
+
+/// Run `git` with the deadline its first argument calls for.
+fn run_git_observation(
+    repo: &std::path::Path,
+    args: &[&str],
+) -> Result<orbit_common::fs::git::GitCommandOutput, OrbitError> {
+    use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT, run_git_within};
+    let timeout = if matches!(args.first(), Some(&"ls-remote" | &"fetch")) {
+        GIT_REMOTE_TIMEOUT
+    } else {
+        GIT_LOCAL_TIMEOUT
+    };
+    run_git_within(&orbit_common::Env::capture(), repo, args, timeout)
 }
 
 /// Non-success Git exits, including errors, never establish ancestry.

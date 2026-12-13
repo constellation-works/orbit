@@ -55,7 +55,7 @@ pub(super) fn backlog_return_refusal(
     }
     let params = match task::write::task_update_params_from_input(call, Some(TaskStatus::Backlog)) {
         Ok(params) => params,
-        Err(error) => return Ok(Some(error.to_string())),
+        Err(error) => return refusal_or_error(error),
     };
     let edits = match task::update::validate_and_normalize_task_field_edits(
         rt,
@@ -65,7 +65,7 @@ pub(super) fn backlog_return_refusal(
         task::update::TaskFieldWriter::Operator,
     ) {
         Ok(edits) => edits,
-        Err(error) => return Ok(Some(error.to_string())),
+        Err(error) => return refusal_or_error(error),
     };
     let preview = task::update::publication_preview(&target, &edits.params, &edits.crew_source);
     // A run held on a read-only forge observation is not a requeue source:
@@ -86,6 +86,23 @@ pub(super) fn backlog_return_refusal(
         Ok(_) => Ok(None),
         Err(OrbitError::InvalidInput(reason)) => Ok(Some(reason)),
         Err(error) => Err(error),
+    }
+}
+
+/// `error` as the delivery's verdict, or as itself when it is operational: a
+/// store, I/O, process or forge failure that kept the judgment from being
+/// read says nothing about the move, so it never reads as a superseded
+/// request. Every other error is the refusal `orbit.task.update` would give.
+fn refusal_or_error(error: OrbitError) -> Result<Option<String>, OrbitError> {
+    if error.storage_layer().is_some()
+        || error.is_lock_busy()
+        || error.is_timeout()
+        || error.private_vcs_failure().is_some()
+        || matches!(error, OrbitError::Execution(_))
+    {
+        Err(error)
+    } else {
+        Ok(Some(error.to_string()))
     }
 }
 
