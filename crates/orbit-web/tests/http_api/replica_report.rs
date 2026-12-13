@@ -8,6 +8,7 @@
 //! through a write-free open.
 
 use chrono::Utc;
+use orbit_core::test_support::fixture_store;
 use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry, WorkspaceStatus,
 };
@@ -193,6 +194,20 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
                 &global.join("workspaces.json"),
             )
             .expect("save registry");
+            // The report reads an initialized host: an observation never
+            // creates the host audit store or the task registry (see the
+            // missing-store test below), so this fixture creates both before
+            // the dashboard starts.
+            drop(
+                fixture_store::Store::open(&global.join("orbit.db"))
+                    .expect("initialize the host audit store"),
+            );
+            drop(
+                fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+                    &fixture_store::maintenance::task_registry::task_registry_path(&global),
+                )
+                .expect("initialize the task registry"),
+            );
             // The report reads an initialized replica: create its stores with
             // the explicit writable open, before the dashboard starts. The
             // owner checkout stays uninitialized.
