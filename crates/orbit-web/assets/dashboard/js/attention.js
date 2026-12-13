@@ -403,30 +403,111 @@ function selectItem(id, fromKeyboard) {
   if (fromKeyboard && !NARROW_LAYOUT.matches) triage.querySelector(".attention-detail").focus();
 }
 
-function degradedSectionNode(entries) {
-  const rows = entries.map((entry) => {
-    const badge = el("span", { class: "badge mono", text: entry.code });
-    badge.setAttribute("data-tone", "warning");
-    return el("li", { class: "attention-degraded-row" }, [
-      el("span", { class: "attention-degraded-head" }, [
-        el("span", { class: "attention-degraded-scope mono", text: entry.scope || "source" }),
-        badge,
-        entry.kind && entry.kind !== "host_unhealthy"
-          ? el("span", { class: "attention-degraded-kind mono", text: entry.kind })
-          : null,
-      ]),
-      el("span", { class: "attention-degraded-message", text: entry.message }),
-    ]);
-  });
-  const section = el("section", { class: "attention-degraded", role: "region", "aria-label": "Degraded hosts and sources" }, [
-    el("div", { class: "attention-degraded-title" }, [
-      el("span", { text: "Degraded coverage" }),
-      el("span", { class: "attention-degraded-count mono", text: plural(entries.length, "issue") }),
+// Plain-language labels for the machine codes and kinds a degraded entry
+// carries. An unlisted code falls back to its snake_case words.
+const DEGRADED_CODE_LABELS = {
+  source_unavailable: "Could not be read",
+  capability: "Not permitted for this session",
+  response_truncated: "Answer was cut short",
+  unreachable: "Host unreachable",
+  degraded: "Degraded",
+};
+const DEGRADED_KIND_LABELS = {
+  host_unhealthy: "Host health",
+  review_delivery_stalled: "Stalled review",
+  run_failed: "Failed run",
+  claim_stale: "Stale claim",
+  delivery_stale_base: "Delivery on an old base",
+  ci_red: "Failing CI",
+};
+const TASK_ID_PATTERN = /\b[A-Z][A-Z0-9]*-\d+\b/g;
+
+function humanizeToken(token) {
+  const words = String(token || "").replace(/_/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "";
+}
+
+function degradedScopeLabel(scope) {
+  const text = scope || "source";
+  const at = text.indexOf(":");
+  if (at <= 0) return humanizeToken(text);
+  const type = text.slice(0, at);
+  const name = text.slice(at + 1);
+  return name ? `${humanizeToken(type)} ${name}` : humanizeToken(type);
+}
+
+// One readable sentence: no backticks, collapsed whitespace, closing stop.
+// A message the source itself cut off keeps its ellipsis rather than a
+// fabricated ending.
+function degradedMessageText(message) {
+  const text = String(message || "").replace(/`/g, "").replace(/\s+/g, " ").trim();
+  if (!text) return "This source could not be read.";
+  const sentence = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?…]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
+// Entries with the same scope, kind, code and wording (apart from task IDs)
+// collapse into one group listing the tasks they affect.
+function groupDegraded(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const message = degradedMessageText(entry.message);
+    const ids = new Set(message.match(TASK_ID_PATTERN) || []);
+    if (entry.subject && /^[A-Z][A-Z0-9]*-\d+$/.test(entry.subject)) ids.add(entry.subject);
+    const template = message.replace(TASK_ID_PATTERN, "{task}");
+    const key = [entry.scope, entry.kind, entry.code, template].join("\u0000");
+    let group = groups.get(key);
+    if (!group) {
+      group = { entry, message, template, tasks: new Set(), count: 0 };
+      groups.set(key, group);
+    }
+    group.count += 1;
+    for (const id of ids) group.tasks.add(id);
+  }
+  return [...groups.values()];
+}
+
+function degradedGroupNode(group) {
+  const { entry } = group;
+  const badge = el("span", { class: "badge", text: DEGRADED_CODE_LABELS[entry.code] || humanizeToken(entry.code) });
+  badge.setAttribute("data-tone", "warning");
+  const merged = group.tasks.size > 1;
+  const message = merged ? group.template.replace(/\{task\}/g, "the task") : group.message;
+  return el("li", { class: "attention-degraded-row" }, [
+    el("span", { class: "attention-degraded-head" }, [
+      el("span", { class: "attention-degraded-scope", text: degradedScopeLabel(entry.scope) }),
+      badge,
+      entry.kind && entry.kind !== "host_unhealthy"
+        ? el("span", { class: "attention-degraded-kind", text: DEGRADED_KIND_LABELS[entry.kind] || humanizeToken(entry.kind) })
+        : null,
     ]),
-    el("ul", { class: "attention-degraded-list" }, rows),
+    el("span", { class: "attention-degraded-message", text: message }),
+    group.tasks.size > 0
+      ? el("span", { class: "attention-degraded-tasks" }, [
+        el("span", { text: group.tasks.size > 1 ? `Affects ${group.tasks.size} tasks:` : "Affects task:" }),
+        ...[...group.tasks].map((id) => el("span", { class: "attention-degraded-task mono", text: id })),
+      ])
+      : null,
   ]);
+}
+
+// Collapsed behind a one-line summary while actionable items follow it, so
+// the queue stays on the first screen; open when it is all there is to read.
+function degradedSectionNode(entries, expanded) {
+  const groups = groupDegraded(entries);
+  const section = el("details", { class: "attention-degraded", "aria-label": "Degraded hosts and sources" }, [
+    el("summary", { class: "attention-degraded-title" }, [
+      el("span", { text: "Degraded coverage" }),
+      el("span", {
+        class: "attention-degraded-count",
+        text: plural(entries.length, "source"),
+      }),
+    ]),
+    el("ul", { class: "attention-degraded-list" }, groups.map(degradedGroupNode)),
+  ]);
+  section.open = expanded;
   section.dataset.key = "attention-degraded";
-  section.dataset.hash = JSON.stringify(entries);
+  section.dataset.hash = JSON.stringify([expanded, entries]);
   return section;
 }
 
@@ -489,7 +570,7 @@ function renderBody() {
   const acknowledged = acknowledgedOf(envelope);
 
   if (degraded.length > 0) {
-    nodes.push(degradedSectionNode(degraded));
+    nodes.push(degradedSectionNode(degraded, items.length === 0));
   }
   if (acknowledged.length > 0) {
     nodes.push(acknowledgedSectionNode(acknowledged));
