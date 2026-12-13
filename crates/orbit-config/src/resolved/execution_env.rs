@@ -52,12 +52,14 @@ impl Default for CodexExecutionPolicy {
     }
 }
 
-/// Which long-lived owner process opened a writable service core.
+/// Which owner process opened a writable core.
 ///
-/// Both origins read `clock.env` the same way. The value names the caller
+/// All origins read `clock.env` the same way. The value names the caller
 /// in logs; it does not select a different file or name list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnerJobOrigin {
+    /// A CLI submission on the owner.
+    Cli,
     /// The web service, including dashboard jobs.
     Service,
     /// `orbit mcp serve` on the owner.
@@ -68,6 +70,7 @@ impl OwnerJobOrigin {
     /// Stable log label. Never a credential.
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Cli => "cli",
             Self::Service => "service",
             Self::Mcp => "mcp",
         }
@@ -297,14 +300,16 @@ impl ExecutionEnvPolicy {
 
     /// Child environment for an owner job opened by `origin`.
     ///
-    /// The web service and `orbit mcp serve` both use [`Self::with_clock_env_file`].
+    /// All owner launchers use [`Self::with_clock_env_file`].
     pub fn for_owner_job(
         self,
         origin: OwnerJobOrigin,
         global_root: &Path,
     ) -> Result<Self, OrbitError> {
         match origin {
-            OwnerJobOrigin::Service | OwnerJobOrigin::Mcp => self.with_clock_env_file(global_root),
+            OwnerJobOrigin::Cli | OwnerJobOrigin::Service | OwnerJobOrigin::Mcp => {
+                self.with_clock_env_file(global_root)
+            }
         }
     }
 }

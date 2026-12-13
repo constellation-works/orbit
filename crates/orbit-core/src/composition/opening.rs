@@ -212,13 +212,13 @@ impl Opening {
         }
     }
 
-    /// Give this writable service core the `clock.env` child defaults an
+    /// Give this writable core the `clock.env` child defaults an
     /// owner job needs.
     ///
     /// A missing file changes nothing. A refused file is logged (path and
     /// repair only) and the open keeps the process snapshot. The process
     /// environment is never mutated, and no credential value is logged.
-    /// Observation and shell command opens do not call this.
+    /// Observation and detached worker opens do not call this.
     pub fn with_clock_env(self, origin: orbit_config::OwnerJobOrigin) -> Self {
         self.map(|mut runtime| {
             let global_root = runtime.global_root();
