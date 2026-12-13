@@ -808,12 +808,246 @@ backend = "cli"
     );
 }
 
+fn pilot_path(repo: &std::path::Path) -> std::path::PathBuf {
+    repo.join(".orbit/routines/fixture-pilot.yaml")
+}
+
+/// Write `bytes` at the pilot path, replacing a previous definition.
+fn write_pilot_bytes(repo: &std::path::Path, bytes: &[u8]) {
+    let path = pilot_path(repo);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+}
+
+/// Hide the preparation catalog and return the warning fragment that names how.
+///
+/// Unix removes read permission from the definition. Other platforms replace
+/// the routines directory with a file, so the catalog cannot be listed.
+fn conceal_catalog(repo: &std::path::Path) -> &'static str {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        write_pilot(repo, MACHINE, false);
+        let path = pilot_path(repo);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(
+            std::fs::read(&path).is_err(),
+            "mode 000 must hide the definition"
+        );
+        "read failed"
+    }
+    #[cfg(not(unix))]
+    {
+        let routines = repo.join(".orbit/routines");
+        std::fs::remove_dir_all(&routines).unwrap();
+        std::fs::write(&routines, b"not-a-directory").unwrap();
+        "failed to list routines"
+    }
+}
+
+/// Undo [`conceal_catalog`] so a later phase can write a definition again.
+fn reveal_catalog(repo: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(pilot_path(repo), std::fs::Permissions::from_mode(0o644));
+    }
+    #[cfg(not(unix))]
+    {
+        let routines = repo.join(".orbit/routines");
+        if routines.is_file() {
+            std::fs::remove_file(&routines).unwrap();
+        }
+    }
+}
+
+/// A multi-slot wave while the catalog cannot prove the pilot is off.
+fn assert_catalog_keeps_guards(
+    runtime: &OrbitRuntime,
+    drain: &str,
+    bare: &str,
+    editing: &str,
+    unassessed: &str,
+    failure: &str,
+) {
+    let wave = classify_with(runtime, drain, 4);
+    assert_eq!(wave["loose_task_ids"], json!([bare]), "{wave:#}");
+    let entry = deferred(&wave, editing);
+    assert_eq!(entry["reason"], "conflict_deferred", "{entry}");
+    assert_eq!(entry["blocking_task_ids"], json!([bare]), "{entry}");
+    assert_eq!(entry["conflicts"][0]["provenance"], "same_wave", "{entry}");
+    let discovery = list_backlog_tasks(runtime, json!({}));
+    assert_eq!(
+        super::excluded_entry(&discovery, unassessed)["reason"],
+        "unassessed_complexity",
+        "{discovery:#}"
+    );
+    assert!(
+        !admitted(&discovery).iter().any(|id| id == unassessed),
+        "{discovery:#}"
+    );
+
+    let bare_shown = as_operator(runtime, "orbit.task.show", json!({"id": bare}));
+    let gap = &bare_shown["readiness"]["gaps"][0];
+    assert_eq!(gap["code"], "missing_context_files", "{gap}");
+    assert!(gap.get("waived").is_none(), "{gap}");
+    let unassessed_shown = as_operator(runtime, "orbit.task.show", json!({"id": unassessed}));
+    let gap = &unassessed_shown["readiness"]["gaps"][0];
+    assert_eq!(gap["code"], "unassessed_complexity", "{gap}");
+    assert_eq!(gap["severity"], "blocking", "{gap}");
+    assert!(gap.get("waived_by").is_none(), "{gap}");
+
+    let pass = as_operator(runtime, "orbit.workflow.run.show", json!({"id": drain}));
+    let warning = pass["drain_last_pass"]["task_pilot_warning"]
+        .as_str()
+        .unwrap_or_else(|| panic!("admission reports no configuration problem: {pass:#}"));
+    assert!(
+        warning.contains("does not treat the task pilot as off"),
+        "{warning}"
+    );
+    assert!(warning.contains("fixture-pilot.yaml"), "{warning}");
+    assert!(warning.contains(failure), "{warning}");
+    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        runtime.run(),
+        &[],
+        Some(4),
+        50,
+        &[],
+    )
+    .unwrap();
+    assert!(readiness.get("task_pilot").is_none(), "{readiness:#}");
+    assert_eq!(
+        readiness["capacity"]["task_pilot_warning"],
+        json!(warning),
+        "{readiness:#}"
+    );
+    let history = task::get_task_history(runtime.stored(), bare).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|entry| entry.event == "admitted_unprepared")
+            .count(),
+        0,
+        "{history:#?}"
+    );
+}
+
+/// An invalid or unreadable preparation definition is not a disabled pilot.
+/// A multi-slot drain keeps the footprint and complexity guards and reports
+/// the configuration problem. A valid `enabled: false` definition still
+/// waives both.
+fn a_bad_preparation_catalog_keeps_the_readiness_guards() {
+    let (_root, runtime, _) = configured_runtime(
+        r#"
+[workflow]
+default_crew = "default-coders"
+[crews.default-coders]
+model = "code-model"
+provider = "codex"
+backend = "cli"
+"#,
+        &["first.rs", "second.rs"],
+    );
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
+    let repo = runtime.paths().repo_root.clone();
+    let add = |title: &str, context_files: Vec<String>, complexity: TaskComplexity| {
+        task::add_task(
+            runtime.run(),
+            orbit_core::app::task::TaskAddParams {
+                title: title.into(),
+                description: "Fixture delivery.".into(),
+                acceptance_criteria: vec!["Fixture is observable.".into()],
+                plan: "Fixture plan.".into(),
+                context_files,
+                complexity,
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+    };
+    let bare = add("selector-free", vec![], TaskComplexity::Medium);
+    let editing = add(
+        "declared edit",
+        vec!["file:first.rs".into()],
+        TaskComplexity::Medium,
+    );
+    let unassessed = add(
+        "unsized edit",
+        vec!["file:second.rs".into()],
+        TaskComplexity::Unassessed,
+    );
+    let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+
+    write_pilot_bytes(&repo, b"schemaVersion: [\n");
+    assert_catalog_keeps_guards(
+        &runtime,
+        &drain,
+        &bare,
+        &editing,
+        &unassessed,
+        "parse failed",
+    );
+
+    let failure = conceal_catalog(&repo);
+    assert_catalog_keeps_guards(&runtime, &drain, &bare, &editing, &unassessed, failure);
+
+    reveal_catalog(&repo);
+    write_pilot(&repo, MACHINE, false);
+    let wave = classify_with(&runtime, &drain, 4);
+    let mut loose: Vec<String> = serde_json::from_value(wave["loose_task_ids"].clone()).unwrap();
+    loose.sort();
+    let mut expected = vec![bare.clone(), editing.clone(), unassessed.clone()];
+    expected.sort();
+    assert_eq!(loose, expected, "{wave:#}");
+    let shown = as_operator(&runtime, "orbit.task.show", json!({"id": bare}));
+    assert_eq!(
+        shown["readiness"]["gaps"][0]["waived_by"], "pilot_off",
+        "{shown:#}"
+    );
+    let shown = as_operator(&runtime, "orbit.task.show", json!({"id": unassessed}));
+    assert_eq!(
+        shown["readiness"]["gaps"][0]["waived_by"], "pilot_off",
+        "{shown:#}"
+    );
+    assert_eq!(shown["readiness"]["gaps"][0]["severity"], "advisory");
+    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        runtime.run(),
+        &[],
+        Some(4),
+        50,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(readiness["task_pilot"]["state"], "off", "{readiness:#}");
+    let pass = as_operator(&runtime, "orbit.workflow.run.show", json!({"id": drain}));
+    let warning = pass["drain_last_pass"]["task_pilot_warning"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        !warning.contains("does not treat the task pilot as off"),
+        "{warning}"
+    );
+    let history = task::get_task_history(runtime.stored(), &bare).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|entry| entry.event == "admitted_unprepared")
+            .count(),
+        1,
+        "{history:#?}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work_scenarios,
     a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work,
     an_enabled_pilot_owned_elsewhere_keeps_the_whole_tree_rule,
     disabling_the_pilot_waives_backlog_readiness,
+    a_bad_preparation_catalog_keeps_the_readiness_guards,
     comment_hygiene_is_prepared_before_admission,
     an_operator_waiver_admits_unprepared_work_like_ready_work
 );

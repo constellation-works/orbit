@@ -93,7 +93,7 @@ A backlog task with no `context_files` waits for the task pilot and then runs on
 
 ### Decision
 
-When a checkout declares no enabled `preparation_eligible` routine, automatic admission treats every backlog task as readiness-waived, with no tag written, and every readiness surface says so ([spec](specs/unprepared-admission.md)). The pilot counts as off when the operator disables or removes every enabled preparation routine. A pause, an open breaker, a failing pilot, an elapsed wait, a pilot that left the task empty and a pilot whose eligibility excludes the task are not off, and the run-alone rule stays for them.
+When a checkout declares no enabled `preparation_eligible` routine, automatic admission treats every backlog task as readiness-waived, with no tag written, and every readiness surface says so ([spec](specs/unprepared-admission.md)). The pilot counts as off when the operator disables or removes every enabled preparation routine. A definition that cannot be read or parsed is not removal: the catalog has not established that the pilot is off, so the waiver is not granted and the configuration problem is reported ([spec](specs/unprepared-admission.md)). A pause, an open breaker, a failing pilot, an elapsed wait, a pilot that left the task empty and a pilot whose eligibility excludes the task are not off, and the run-alone rule stays for them.
 
 The rule for a later gate of this kind: a hold that waits for a preparation service is lifted, with a warning, when the operator has turned that service off. It is not lifted when the service is on and late, and no task-level tag that an agent can set lifts it.
 

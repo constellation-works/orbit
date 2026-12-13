@@ -143,7 +143,7 @@ A single-slot drain, an explicit `orbit run ship <id>` and owner pull admission 
 
 ### When the pilot routine is off
 
-A checkout with no enabled `preparation_eligible` routine waives both backlog readiness gaps, as the operator's `readiness-waived` tag does for one task.
+A checkout with no enabled `preparation_eligible` routine waives both backlog readiness gaps, as the operator's `readiness-waived` tag does for one task. The waiver applies only when every routine definition was read and parsed. A missing routines directory, or parsed definitions with no enabled preparation routine, is the pilot off. A definition that cannot be read or parsed, or a routines directory that cannot be listed, is not: automatic admission keeps the footprint and complexity guards and reports the configuration problem on the drain's task-pilot warning. It does not report the pilot as off.
 
 - Selector-free tasks can run beside other editing work without reserving the tree or holding file locks.
 - Tasks with selectors keep their file locks.

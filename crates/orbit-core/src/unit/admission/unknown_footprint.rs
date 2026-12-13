@@ -19,6 +19,8 @@
 //! held. The operator's `readiness-waived` tag or the absence of an enabled
 //! preparation routine waives the rule: the task skips the pilot and
 //! exclusive-slot waits, reserves nothing and holds no tree while it runs.
+//! A preparation catalog that cannot be read or parsed is not that absence,
+//! so the rule stays and the drain reports the configuration problem.
 //! The wave counts it as editing work and respects any tree holder. Other work
 //! may run beside it. Single-slot drains and explicit ships skip the rule.
 

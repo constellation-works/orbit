@@ -1,7 +1,9 @@
 //! Authoritative task/source inputs for the shared material fingerprint.
 
 use orbit_automation::members::preparation::{self, MaterialEvidence};
-use orbit_automation::routines::loader::declared_routine_names;
+use orbit_automation::routines::loader::{
+    RoutineDefinitionProblem, declared_routine_names, scan_routine_definitions,
+};
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::Selector;
@@ -56,17 +58,31 @@ pub(super) struct PreparationRoutine {
 /// admission pass. Ownership limits which routines can make a task wait.
 pub(crate) struct FootprintPilots {
     pub(super) routines: Vec<PreparationRoutine>,
+    /// Read, parse and listing failures. Non-empty means the catalog cannot
+    /// prove the pilot is off.
+    catalog_problems: Vec<RoutineDefinitionProblem>,
 }
 
 impl FootprintPilots {
-    /// Read preparation routines from both definition origins. A routine
-    /// that does not parse prepares nothing.
+    /// Read preparation routines from both definition origins.
+    ///
+    /// A definition that does not read or parse prepares nothing. It is also
+    /// not absence: [`Self::state`] stays enabled so the pilot-off waiver is
+    /// not granted, and [`Self::catalog_problems`] names the failure.
     pub(crate) fn load(runtime: &Stored) -> Self {
         let identity = runtime.automation_machine_identity();
-        let routines = declared_routine_names(&runtime.base().shared_root())
-            .into_values()
-            .filter_map(|path| {
-                let definition = parse_routine_yaml(&std::fs::read_to_string(&path).ok()?).ok()?;
+        let scan = scan_routine_definitions(&runtime.base().shared_root());
+        let mut seen = BTreeSet::new();
+        let routines = scan
+            .parsed
+            .into_iter()
+            .filter_map(|(path, definition)| {
+                // The first file to claim a name wins, matching
+                // `declared_routine_names`. A later duplicate is not a second
+                // pilot.
+                if !seen.insert(definition.name.clone()) {
+                    return None;
+                }
                 let trigger = definition.trigger.state?;
                 (trigger.kind == StateTriggerKind::PreparationEligible).then(|| {
                     let wait = trigger
@@ -83,12 +99,34 @@ impl FootprintPilots {
                 })
             })
             .collect();
-        Self { routines }
+        let catalog_problems = scan.problems;
+        if !catalog_problems.is_empty() {
+            tracing::warn!(
+                count = catalog_problems.len(),
+                "preparation catalog could not be loaded; readiness guards stay in place"
+            );
+        }
+        Self {
+            routines,
+            catalog_problems,
+        }
     }
 
-    /// The workspace setting, independent of pauses, ownership and eligibility.
+    /// Read, parse and listing failures from the catalog this pass loaded.
+    pub(crate) fn catalog_problems(&self) -> &[RoutineDefinitionProblem] {
+        &self.catalog_problems
+    }
+
+    /// The workspace setting admission uses for the pilot-off waiver.
+    ///
+    /// `Off` only when every routine definition was read and parsed and none
+    /// is an enabled preparation routine. A catalog that could not be read
+    /// or parsed is not off: the state stays `Enabled` so the footprint and
+    /// complexity guards remain. Pauses, ownership and eligibility do not
+    /// change this.
     pub(crate) fn state(&self) -> TaskPilotState {
-        if self.routines.iter().any(|routine| routine.enabled) {
+        if !self.catalog_problems.is_empty() || self.routines.iter().any(|routine| routine.enabled)
+        {
             TaskPilotState::Enabled
         } else {
             TaskPilotState::Off
