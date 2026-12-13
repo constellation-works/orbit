@@ -8,13 +8,11 @@ use orbit_types::task::{
     TASK_ARTIFACT_SCHEMA_VERSION, TASK_COMMENTS_FILE_NAME, TASK_EVENTS_FILE_NAME, TaskEventRowV2,
     normalize_task_tags, validate_os_tags,
 };
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::apply::DeferredApply;
 use super::{
-    BoundaryDepth, COMMIT_INTENT_SCHEMA_VERSION, PENDING_MARKER_FILE, Section, TaskCommitBoundary,
-    TaskCommitIntent,
+    BoundaryDepth, COMMIT_INTENT_SCHEMA_VERSION, Section, TaskCommitBoundary, TaskCommitIntent,
 };
 use crate::contract::{
     TaskCommitJournalState, TaskCoordinationCommit, TaskCoordinationCommitOutcome,
@@ -59,15 +57,15 @@ impl TaskCommitBoundary {
     /// Replay the journal when a commit may be unfinished.
     ///
     /// Cheap on the common path: a listing of the partition's commit leases
-    /// and one existence check.
+    /// and a journal check.
     #[track_caller]
     pub fn recover_if_pending(&self) -> Result<(), OrbitError> {
         self.recover_pending_in(Section::here("recovery"))
     }
 
     /// Whether nothing in this partition awaits recovery: no commit lease
-    /// outlived its committer, no older version's commit marker is
-    /// present, and no unsettled journal row's lease nobody holds (a host
+    /// outlived its committer, and no unsettled journal row's lease is
+    /// unheld (a host
     /// crash can lose that lease's unsynced name while its decision
     /// survives). The check [`Self::recover_if_pending`] makes first, taking no
     /// lock and creating nothing, for a read that may then skip the
@@ -98,25 +96,7 @@ impl TaskCommitBoundary {
         if self.dead_commit_lease()? || self.has_unowned_unsettled_commit()? {
             return self.recover_in(section);
         }
-        if !self.pending_marker_path().try_exists()? {
-            return Ok(());
-        }
-        // An older version's live commit shows the same marker for as long
-        // as its admission section holds the partition exclusively. Wait that
-        // commit out as a reader: only a marker still present once the
-        // partition admits a reader belongs to an interrupted commit that
-        // needs exclusive replay. Queueing every read that saw a live commit as a writer
-        // instead starved those reads behind the partition's ordinary
-        // sections past the 30 s deadline under drain load (ORB-15088).
-        let interrupted = self.shared(&self.host_lock_target(), section, || {
-            self.shared(&self.lock_target(), section, || {
-                Ok(self.pending_marker_path().try_exists()?)
-            })
-        })?;
-        if !interrupted {
-            return Ok(());
-        }
-        self.recover_in(section)
+        Ok(())
     }
 
     /// Settle every unfinished commit for this partition: roll undecided
@@ -351,10 +331,6 @@ impl TaskCommitBoundary {
             .append_events(&intent.task_id, &intent.events)
     }
 
-    pub(super) fn pending_marker_path(&self) -> PathBuf {
-        self.partition_dir.join(PENDING_MARKER_FILE)
-    }
-
     fn recover_in(&self, section: Section) -> Result<(), OrbitError> {
         self.shared(&self.host_lock_target(), section, || {
             self.recover_locked(section)
@@ -401,8 +377,7 @@ impl TaskCommitBoundary {
                     TaskCommitJournalState::Applied | TaskCommitJournalState::Aborted => {}
                 }
             }
-            self.clear_dead_commit_leases()?;
-            self.clear_pending_marker()
+            self.clear_dead_commit_leases()
         })
     }
 
@@ -546,26 +521,6 @@ impl TaskCommitBoundary {
             .bundle_path(task_id)?
             .join(TASK_EVENTS_FILE_NAME);
         jsonl_valid_prefix_len(&path)
-    }
-
-    fn clear_pending_marker(&self) -> Result<(), OrbitError> {
-        let root = match self.partition_dir.canonicalize() {
-            Ok(path) => path,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(OrbitError::from_write_io(&self.partition_dir, error)),
-        };
-        let marker = root.join(PENDING_MARKER_FILE);
-        if !marker.starts_with(&root) {
-            return Err(OrbitError::InvalidInput(format!(
-                "pending commit marker escapes partition '{}'",
-                self.partition_dir.display()
-            )));
-        }
-        match std::fs::remove_file(&marker) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(OrbitError::from_write_io(&marker, error)),
-        }
     }
 }
 

@@ -1464,68 +1464,6 @@ fn a_recovered_claim_replays_the_same_recovery_request() {
     .expect_err("a fresh request against the old phase is refused");
     assert!(stale.to_string().contains("stale_claim"), "{stale}");
     assert_eq!(leaf.pair.owner_status(&leaf.task), "backlog");
-
-    // A receipt recorded before the phase joined the recovery input still
-    // replays: rewrite the stored recovery receipt to that shape and the
-    // identical request returns the original recovery again.
-    let workspace_id = owner.base().workspace_id().unwrap();
-    let connection =
-        rusqlite::Connection::open(owner.base().global_root().join("orbit.db")).unwrap();
-    let mut statement = connection
-        .prepare(
-            "SELECT row_id, payload_json FROM task_coordination_rows \
-             WHERE workspace_id=?1 AND kind='distributed-claim-mutation-v1'",
-        )
-        .unwrap();
-    let rows = statement
-        .query_map(rusqlite::params![workspace_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    drop(statement);
-    let mut rewritten = 0;
-    for (row_id, payload) in rows {
-        let mut receipt: Value = serde_json::from_str(&payload).unwrap();
-        let Some(input) = receipt["input"].as_str().map(str::to_string) else {
-            continue;
-        };
-        let Ok(mut input) = serde_json::from_str::<Value>(&input) else {
-            continue;
-        };
-        let Some(recover) = input
-            .as_array_mut()
-            .and_then(|tuple| tuple.last_mut())
-            .and_then(|mutation| mutation.get_mut("Recover"))
-            .and_then(Value::as_object_mut)
-        else {
-            continue;
-        };
-        recover.remove("expected_phase");
-        receipt["input"] = Value::String(serde_json::to_string(&input).unwrap());
-        let updated = connection
-            .execute(
-                "UPDATE task_coordination_rows SET payload_json=?1 \
-                 WHERE workspace_id=?2 AND row_id=?3",
-                rusqlite::params![
-                    serde_json::to_string(&receipt).unwrap(),
-                    workspace_id,
-                    row_id
-                ],
-            )
-            .unwrap();
-        rewritten += updated;
-    }
-    assert_eq!(rewritten, 1, "the one recovery receipt is rewritten");
-    let legacy_replay = recover(
-        "running",
-        TaskStatus::Backlog,
-        "The operator took the claim back.",
-        "recover-replay",
-    )
-    .expect("a pre-fix recovery receipt replays the identical request");
-    assert_eq!(legacy_replay, first);
 }
 
 // Related boundary scenarios share the isolated table fixture.

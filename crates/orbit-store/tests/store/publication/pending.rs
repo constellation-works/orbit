@@ -144,14 +144,8 @@ impl Fixture {
     /// Replace the transport's pending record with a push that names `previous`
     /// as its parent and never appears on the branch.
     fn write_unlanded_pending(&self, previous: &str) {
-        // Model the legacy single-file cache, where this replaces the previous
-        // attempt. The new writer never replaces another commit's evidence.
         fs::remove_file(self.pending_path(previous)).expect("replace original evidence");
-        let path = self
-            .cache
-            .join(PUBLICATION_ID)
-            .join("publish")
-            .join("pending-publication.yaml");
+        let path = self.pending_path(UNLANDED_COMMIT);
         let document = format!(
             "format_version: 1\n\
              publication_id: {PUBLICATION_ID}\n\
@@ -256,39 +250,28 @@ fn pending_record_refuses_a_tip_that_is_neither_its_commit_nor_its_parent() {
         competing,
         "a refusal must not move the branch"
     );
-    let pending = fs::read_to_string(
-        fixture
-            .cache
-            .join(PUBLICATION_ID)
-            .join("publish")
-            .join("pending-publication.yaml"),
-    )
-    .expect("authority conflict keeps the pending record");
+    let pending = fs::read_to_string(fixture.pending_path(UNLANDED_COMMIT))
+        .expect("authority conflict keeps the pending record");
     assert!(
         pending.contains(UNLANDED_COMMIT),
         "a real conflict must not discard the pending record: {pending}"
     );
 }
 
-/// Fault injection models an upgrade following a landed push and a lost local
-/// save; persisted legacy evidence must survive repeated reconciliation.
+/// A landed push with a lost local save keeps keyed evidence until acknowledged.
 #[test]
-fn legacy_landed_evidence_survives_failed_saves_until_acknowledged() {
-    if !isolated("legacy_landed_evidence_survives_failed_saves_until_acknowledged") {
+fn landed_evidence_survives_failed_saves_until_acknowledged() {
+    if !isolated("landed_evidence_survives_failed_saves_until_acknowledged") {
         return;
     }
     let fixture = Fixture::open();
     let landed = fixture.publish().expect("land initial push");
-    let legacy = fixture
-        .cache
-        .join(PUBLICATION_ID)
-        .join("publish/pending-publication.yaml");
-    fs::rename(fixture.pending_path(&landed.commit_id), &legacy).expect("model legacy cache");
+    let pending = fixture.pending_path(&landed.commit_id);
     for _ in 0..2 {
-        let retry = fixture.publish().expect("legacy recovery after lost save");
+        let retry = fixture.publish().expect("recovery after lost save");
         assert_eq!(retry.status, PublicationPublishStatus::Reconciled);
         assert_eq!(retry.commit_id, landed.commit_id);
-        assert!(legacy.is_file());
+        assert!(pending.is_file());
         assert_eq!(fixture.tip(), landed.commit_id);
     }
     fixture.add_task();
@@ -301,10 +284,7 @@ fn legacy_landed_evidence_survives_failed_saves_until_acknowledged() {
         &policy(),
     )
     .expect("advance acknowledged push");
-    assert!(
-        !legacy.exists(),
-        "durably acknowledged legacy evidence is pruned"
-    );
+    assert!(!pending.exists(), "durably acknowledged evidence is pruned");
     assert!(
         fixture.pending_path(&advanced.commit_id).is_file(),
         "newer unacknowledged evidence survives cleanup"

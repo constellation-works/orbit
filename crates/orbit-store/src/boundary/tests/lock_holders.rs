@@ -224,9 +224,7 @@ fn a_partition_wait_names_its_exclusive_holder() {
             .expect("exclusive section");
     });
 
-    // A pending marker sends the ordinary section through recovery's reader
-    // check, which waits on the partition behind the replay.
-    std::fs::write(boundary.pending_marker_path(), "commit-test").expect("pending marker");
+    // An ordinary section waits behind the exclusive replay.
     let (result, events) = lock_events(|| boundary.enter_ordinary(|| Ok(())));
     release.send(()).expect("release holder");
     holder.join().expect("holder thread");

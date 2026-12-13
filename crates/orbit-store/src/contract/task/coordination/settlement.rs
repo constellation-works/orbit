@@ -439,8 +439,6 @@ pub enum ClaimMutation {
     Update(ClaimWorkerUpdate),
     /// Friction allocation and publication share the claim's commit transaction.
     Friction(crate::contract::FrictionAddParams),
-    /// Legacy serialized shape retained for reading only; new writes are refused.
-    Handoff(ClaimEvidence),
     AcceptHandoff(orbit_types::workflow::handoff::TaskHandoff),
     ApproveHandoff {
         handoff_id: String,

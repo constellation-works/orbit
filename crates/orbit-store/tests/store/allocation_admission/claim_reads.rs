@@ -251,23 +251,3 @@ fn commit_leases_refuses_a_symlinked_lease_directory() {
         "unexpected error: {error}"
     );
 }
-
-#[test]
-fn recover_clears_legacy_pending_marker_inside_canonical_partition() {
-    let root = TempDir::new().unwrap();
-    let owner = Coordinated::open(root.path());
-    let registry = TaskRegistryStore::open(&task_registry_path(root.path())).unwrap();
-    let partition_dir = registry
-        .workspace_partition_dir(owner.backends.commit_boundary.workspace_id())
-        .unwrap();
-    let marker = partition_dir.join(".task-commit-pending");
-    fs::write(&marker, b"legacy").unwrap();
-    assert!(marker.exists());
-
-    owner.backends.commit_boundary.recover().unwrap();
-    assert!(
-        !marker.exists(),
-        "recovery removes the legacy pending marker inside the canonical partition"
-    );
-    owner.backends.commit_boundary.recover().unwrap();
-}

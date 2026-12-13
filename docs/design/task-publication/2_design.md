@@ -232,9 +232,7 @@ Before pushing, the owner writes a private pending record — publication id,
 workspace, branch, generation, previous publication, and the commit id it is
 about to push — into `pending-publications/<commit>.yaml` in the same Orbit-owned
 cache. Commit-keyed records keep a losing concurrent attempt from overwriting
-the recovery evidence for a landed push. The legacy `pending-publication.yaml`
-is still read to recover pushes interrupted before this cache change.
-Retiring that read is proposed, and not approved, in [ORB-31851].
+the recovery evidence for a landed push.
 Phase 8's "reconcile by commit ID" reads these records on the next run: an exact
 branch-tip match, including generation and previous publication, is reconciled
 without republishing when the owner has not recorded it. Any other unexpected

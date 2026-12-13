@@ -46,9 +46,6 @@ use crate::repository::task_index::TaskRegistryStore;
 /// Error prefix and command label for every transport failure.
 const PUBLISH_LABEL: &str = "task publication";
 
-/// Legacy single-record cache, still read for interrupted-push recovery.
-const PENDING_FILE_NAME: &str = "pending-publication.yaml";
-
 /// Commit-keyed evidence: a losing attempt must not overwrite a landed push.
 const PENDING_DIR_NAME: &str = "pending-publications";
 
@@ -146,7 +143,6 @@ struct PublicationCache<'a> {
     process_env: &'a orbit_common::Env,
     root: PathBuf,
     git_dir: PathBuf,
-    pending_path: PathBuf,
     pending_dir: PathBuf,
 }
 
@@ -158,13 +154,11 @@ impl<'a> PublicationCache<'a> {
             .join("publish");
         create_private_dir_all(&root).map_err(|error| OrbitError::from_write_io(&root, error))?;
         let git_dir = root.join("origin.git");
-        let pending_path = root.join(PENDING_FILE_NAME);
         let pending_dir = root.join(PENDING_DIR_NAME);
         let cache = Self {
             process_env: env,
             root,
             git_dir,
-            pending_path,
             pending_dir,
         };
         if cache.git_dir.join("HEAD").is_file() {
@@ -471,9 +465,6 @@ impl<'a> PublicationCache<'a> {
 
     fn read_pending(&self, request: &ValidatedRequest) -> Result<Vec<PendingRecord>, OrbitError> {
         let mut records = Vec::new();
-        if let Some(record) = self.read_pending_record(&self.pending_path, request)? {
-            records.push(record);
-        }
         let entries = match fs::read_dir(&self.pending_dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(records),

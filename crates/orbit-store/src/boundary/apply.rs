@@ -183,11 +183,10 @@ impl TaskCommitBoundary {
     }
 
     /// Whether a commit in this partition was interrupted: a lease its dead
-    /// committer left, the pending marker older versions held for the
-    /// whole of a commit, or an unsettled journal row whose lease nobody
+    /// committer left, or an unsettled journal row whose lease nobody
     /// holds (including one whose lease name a host crash lost).
     pub(crate) fn interrupted_commit(&self) -> Result<bool, OrbitError> {
-        if self.dead_commit_lease()? || self.pending_marker_path().try_exists()? {
+        if self.dead_commit_lease()? {
             return Ok(true);
         }
         self.has_unowned_unsettled_commit()
