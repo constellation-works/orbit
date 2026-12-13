@@ -605,7 +605,7 @@
   },
   {
     "name": "orbit_task_artifact",
-    "description": "Read/attach artifacts: `get` returns bytes inline; CLI `--out` saves them.",
+    "description": "Artifacts: `get` returns bytes inline; save via `orbit task artifact get --out`.",
     "inputSchema": {
       "type": "object",
       "properties": {
