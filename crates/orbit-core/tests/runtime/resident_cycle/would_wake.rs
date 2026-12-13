@@ -1,9 +1,12 @@
-//! Slice 1 of standing residents: the would-wake log (`resident.wake.would`).
+//! Standing residents slices 1 and 2: the would-wake log (`resident.wake.would`)
+//! and condition wakes with the 10-minute hold.
 //!
 //! Live due checks compute qualifying attention items for each active
 //! mandate's covered workspaces and rights, recording `resident.wake.would`
-//! whenever the set of item fingerprints changes, without starting any cycle,
-//! changing any due decision, adding any brief wake item, or calling providers.
+//! whenever the set of item fingerprints changes (without calling providers).
+//! Qualifying items that have stood for the 10-minute hold become
+//! `attention:<kind>:<subject>` wake items in the grant and brief, bounded by
+//! the cadence floor and capped at 50 most severe items.
 
 use orbit_common::OrbitError;
 use orbit_core::app::resident;
@@ -91,6 +94,22 @@ pub(super) fn block_with_final_recovery(
     task_id: &str,
     decision: Option<&Value>,
 ) {
+    block_with_final_recovery_run(
+        runtime,
+        repo,
+        task_id,
+        &format!("jrun-would-wake-{task_id}"),
+        decision,
+    );
+}
+
+fn block_with_final_recovery_run(
+    runtime: &Run,
+    repo: &Path,
+    task_id: &str,
+    run_id: &str,
+    decision: Option<&Value>,
+) {
     task::update_task_with_identity(
         runtime,
         task_id,
@@ -112,7 +131,7 @@ pub(super) fn block_with_final_recovery(
         runtime,
         &FinalRecoveryRequest {
             task_id: task_id.to_string(),
-            run_id: format!("jrun-would-wake-{task_id}"),
+            run_id: run_id.to_string(),
             observed,
             repo_root: repo.to_path_buf(),
             base_ref: "main".to_string(),
@@ -185,7 +204,7 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
     fx.complete_cycle_at(&mandate, "would-wake-cycle-1", now);
 
     // Initially no qualifying items: live tick records nothing and mandate is not due.
-    let tick_1 = now + Duration::minutes(12);
+    let tick_1 = now + Duration::minutes(2);
     evaluate_routine(&fx.automation_runtime(), &routine(), false, tick_1).unwrap();
     let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
     assert_eq!(shown["would_wake"]["count"], 0, "{shown}");
@@ -202,7 +221,7 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
         Some(&escalate_without_options()),
     );
 
-    let tick_2 = now + Duration::minutes(15);
+    let tick_2 = now + Duration::minutes(5);
     // Preview mode must not record anything.
     evaluate_routine(&fx.automation_runtime(), &routine(), true, tick_2).unwrap();
     let shown_after_preview = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
@@ -211,8 +230,8 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
         "{shown_after_preview}"
     );
 
-    // Live due check records one `resident.wake.would` event, starts no cycle,
-    // and leaves the due decision unchanged (`due_mandates` remains empty).
+    // Live due check inside the 10-minute hold records one `resident.wake.would`
+    // event without waking the mandate (`due_mandates` remains empty).
     evaluate_routine(&fx.automation_runtime(), &routine(), false, tick_2).unwrap();
     assert!(fx.due_mandates(tick_2).is_empty());
     let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
@@ -228,7 +247,7 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
     assert_eq!(items[0]["refs"]["task_id"], blocked_task, "{shown}");
 
     // Unchanged fingerprints on the next live tick record no duplicate event.
-    let tick_3 = now + Duration::minutes(20);
+    let tick_3 = now + Duration::minutes(7);
     evaluate_routine(&fx.automation_runtime(), &routine(), false, tick_3).unwrap();
     let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
     assert_eq!(shown["would_wake"]["count"], 1, "{shown}");
@@ -241,32 +260,22 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
         &blocked_two,
         Some(&escalate_without_options()),
     );
-    let tick_4 = now + Duration::minutes(25);
+    let tick_4 = now + Duration::minutes(9);
     evaluate_routine(&fx.automation_runtime(), &routine(), false, tick_4).unwrap();
     let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
     assert_eq!(shown["would_wake"]["count"], 2, "{shown}");
     assert_eq!(shown["would_wake"]["recent"][0]["item_count"], 2, "{shown}");
 
-    // When a regular cycle starts (triggered by watched task change), no condition
-    // wake reason or attention wake item is added to the grant or brief.
-    fx.update_task(
-        &watched,
-        TaskUpdateParams {
-            status: Some(TaskStatus::Blocked),
-            ..Default::default()
-        },
-    );
+    // Once the hold and floor elapse, a cycle carries the held condition items
+    // in both its grant (`attention:<kind>:<subject>`) and its brief.
     let run = fx.cycle_run(&mandate, "would-wake-cycle-2");
     let brief = fx.begin_cycle(&run, now + Duration::minutes(30));
     assert_eq!(brief["cycle_count"], 1, "{brief}");
     let reasons = brief["wake"]["reasons"].as_array().unwrap();
-    assert!(
-        reasons.iter().all(|reason| {
-            let text = reason.as_str().unwrap_or_default();
-            text != "condition" && !text.starts_with("attention:")
-        }),
-        "{brief}"
-    );
+    assert!(reasons.contains(&json!("digest_changed")), "{brief}");
+    assert_eq!(brief["condition_items_total"], 2, "{brief}");
+    assert_eq!(brief["condition_items_omitted"], 0, "{brief}");
+    let ws_id = fx.runtime.base().workspace_id().unwrap();
     let history = task::get_task_history(fx.runtime.stored(), &mandate).unwrap();
     let grant = history
         .iter()
@@ -274,13 +283,14 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
         .filter(|entry| entry.event == RESIDENT_CYCLE_GRANTED_EVENT)
         .find_map(|entry| serde_json::from_str::<ResidentCycleGrant>(entry.note.as_deref()?).ok())
         .unwrap();
+    let wake_items = grant.wake_items.unwrap_or_default();
     assert!(
-        grant
-            .wake_items
-            .unwrap_or_default()
-            .keys()
-            .all(|key| !key.starts_with("attention:")),
-        "no condition wake item may appear in any brief/grant"
+        wake_items.contains_key(&format!("attention:blocked:{ws_id}:{blocked_task}")),
+        "held condition item must be recorded in grant wake_items: {wake_items:?}"
+    );
+    assert!(
+        wake_items.contains_key(&format!("attention:blocked:{ws_id}:{blocked_two}")),
+        "second held condition item must be recorded in grant wake_items: {wake_items:?}"
     );
     resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     fx.stop_run(&run, JobRunState::Success);
@@ -321,7 +331,10 @@ fn would_wake_right_to_kind_mapping_and_covered_workspace_scope() {
         targets,
         runtimes: vec![fx.runtime.clone(), other_raw.clone()],
     });
-    fx.runtime = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
+    fx.runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone()),
+        Some("fixture-machine".into()),
+    );
     let other_runtime = orbit_core::runtime::with_workspace_catalog(other_raw, catalog);
 
     // Seed a block_triage decision + blocked task in home, a non-triage
@@ -439,7 +452,7 @@ fn would_wake_right_to_kind_mapping_and_covered_workspace_scope() {
         fx.complete_cycle_at(id, &format!("init-{id}"), now);
     }
 
-    let check_at = now + Duration::minutes(15);
+    let check_at = now + Duration::minutes(5);
     let auto_rt = orbit_core::runtime::with_automation_machine_identity(
         fx.runtime.clone(),
         Some("fixture-machine".into()),
@@ -808,7 +821,7 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
         &fx.automation_runtime(),
         &routine(),
         false,
-        now + Duration::minutes(20),
+        now + Duration::minutes(5),
     )
     .unwrap();
     let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
@@ -1072,7 +1085,7 @@ fn would_wake_qualifies_eligible_partial_shortfall_holds_only_for_accept_shortfa
     let _unlanded = seed_hold("Unlanded partial hold", "partial", false);
     let _unmet = seed_hold("Landed unmet hold", "unmet", true);
 
-    let tick = now + Duration::minutes(15);
+    let tick = now + Duration::minutes(5);
     evaluate_routine(&fx.automation_runtime(), &routine(), false, tick).unwrap();
 
     // `accept_shortfall` qualifies only the landed partial hold.
@@ -1091,4 +1104,377 @@ fn would_wake_qualifies_eligible_partial_shortfall_holds_only_for_accept_shortfa
     // `merge` without `accept_shortfall` does not qualify unmet-criteria holds.
     let merge_shown = resident::show_resident_mandate(&fx.runtime, &merge_mandate).unwrap();
     assert_eq!(merge_shown["would_wake"]["count"], 0, "{merge_shown}");
+}
+
+#[test]
+fn condition_wakes_enforce_hold_cursor_rights_floor_and_fifty_item_cap() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::would_wake::condition_wakes_enforce_hold_cursor_rights_floor_and_fifty_item_cap",
+    ) {
+        return;
+    }
+    use orbit_types::workflow::{UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT};
+
+    let mut fx = fixture();
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let other_global = root.path().join("other-global");
+    let other_repo = root.path().join("other-repo");
+    std::fs::create_dir_all(&other_global).unwrap();
+    std::fs::create_dir_all(other_repo.join(".orbit")).unwrap();
+    std::fs::write(other_repo.join(".orbit/config.toml"), CONFIG).unwrap();
+    let other_raw =
+        orbit_core::composition::from_roots(&other_global, &other_repo.join(".orbit")).unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
+    let other_id = other_raw.base().workspace_id().unwrap();
+    assert_ne!(home_id, other_id);
+    let catalog = Arc::new(TwoWorkspaces {
+        targets: vec![
+            FederatedWorkspaceTarget {
+                workspace_id: home_id.clone(),
+                name: fx.runtime.base().workspace_label(),
+                repo_root: fx.repo.clone(),
+            },
+            FederatedWorkspaceTarget {
+                workspace_id: other_id.clone(),
+                name: "other".into(),
+                repo_root: other_repo.clone(),
+            },
+        ],
+        runtimes: vec![fx.runtime.clone(), other_raw.clone()],
+    });
+    fx.runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone()),
+        Some("fixture-machine".into()),
+    );
+    let other_runtime = orbit_core::runtime::with_workspace_catalog(other_raw, catalog.clone());
+
+    let due_mandates = |rt: &Run, at: DateTime<Utc>| -> Vec<String> {
+        let auto_rt = orbit_core::runtime::with_automation_machine_identity(
+            rt.clone(),
+            Some("fixture-machine".into()),
+        );
+        let preview = evaluate_routine(&auto_rt, &routine(), true, at).unwrap();
+        preview
+            .state
+            .and_then(|state| state.members)
+            .map(|members| members.pending.into_keys().collect())
+            .unwrap_or_default()
+    };
+
+    let new_mandate = |fx: &Fixture, title: &str, floor_minutes: u32, rights: &[&str]| -> String {
+        let id = fx.add_task(TaskAddParams {
+            title: title.into(),
+            tags: vec!["resident".into()],
+            ..Default::default()
+        });
+        let body = json!({
+            "schema": "resident.mandate/v1",
+            "goal": "Keep home workspace delivering",
+            "exit_criteria": ["Done"],
+            "workspaces": [home_id],
+            "crew": "sol",
+            "cadence": {"floor_minutes": floor_minutes, "heartbeat_minutes": 180}
+        });
+        fx.update_task(
+            &id,
+            TaskUpdateParams {
+                upsert_artifacts: vec![TaskArtifact::from_text(
+                    "resident/mandate.json",
+                    body.to_string(),
+                )],
+                ..Default::default()
+            },
+        );
+        fx.grant(&id, rights);
+        id
+    };
+
+    let dispatch_mandate = new_mandate(&fx, "[orchestration]: dispatch - sol", 10, &["dispatch"]);
+    let merge_mandate = new_mandate(&fx, "[orchestration]: merge - sol", 10, &["merge"]);
+    let now = Utc::now();
+    fx.complete_cycle_at(&dispatch_mandate, "cond-init-dispatch", now);
+    fx.complete_cycle_at(&merge_mandate, "cond-init-merge", now);
+
+    // 1. A condition that clears inside the 10-minute hold starts no cycle.
+    let transient = fx.task("Transient blocked task");
+    block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &transient,
+        Some(&escalate_without_options()),
+    );
+    assert!(
+        !due_mandates(&fx.runtime, now + Duration::minutes(9)).contains(&dispatch_mandate),
+        "condition inside 10-minute hold must not make mandate due"
+    );
+    fx.update_task(
+        &transient,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    );
+    assert!(
+        !due_mandates(&fx.runtime, now + Duration::minutes(15)).contains(&dispatch_mandate),
+        "condition that cleared inside the hold must start no cycle"
+    );
+
+    // 2. An uncovered-workspace condition does not wake; a covered-workspace
+    //    qualifying condition wakes only mandates holding a mapped right once
+    //    it has stood for the hold, naming the item in the brief and grant.
+    let other_blocked = task::add_task(
+        &other_runtime,
+        TaskAddParams {
+            title: "Other workspace blocked task".into(),
+            description: "Blocked outside home mandate scope.".into(),
+            acceptance_criteria: vec!["Resolved".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    block_with_final_recovery(
+        &other_runtime,
+        &other_repo,
+        &other_blocked,
+        Some(&escalate_without_options()),
+    );
+    assert!(
+        !due_mandates(&fx.runtime, now + Duration::minutes(15)).contains(&dispatch_mandate),
+        "uncovered workspace condition must not wake mandate"
+    );
+
+    let persistent = fx.task("Persistent blocked task");
+    block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &persistent,
+        Some(&escalate_without_options()),
+    );
+    assert!(
+        !due_mandates(&fx.runtime, now + Duration::minutes(9)).contains(&dispatch_mandate),
+        "condition has not stood for the 10-minute hold yet"
+    );
+    let after_hold = now + Duration::minutes(11);
+    let due_after_hold = due_mandates(&fx.runtime, after_hold);
+    assert!(
+        due_after_hold.contains(&dispatch_mandate),
+        "held condition must wake mandate with dispatch right: {due_after_hold:?}"
+    );
+    assert!(
+        !due_after_hold.contains(&merge_mandate),
+        "mandate without right for blocked must not be woken: {due_after_hold:?}"
+    );
+
+    let cycle_2 = fx.cycle_run(&dispatch_mandate, "cond-cycle-2");
+    let brief_2 = fx.begin_cycle(&cycle_2, after_hold);
+    assert_eq!(brief_2["cycle_count"], 1, "{brief_2}");
+    assert!(
+        brief_2["wake"]["reasons"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("digest_changed")),
+        "{brief_2}"
+    );
+    let expected_key = format!("attention:blocked:{home_id}:{persistent}");
+    assert_eq!(brief_2["condition_items_total"], 1, "{brief_2}");
+    assert_eq!(brief_2["condition_items_omitted"], 0, "{brief_2}");
+    let cond_items = brief_2["condition_items"].as_array().unwrap();
+    assert_eq!(cond_items.len(), 1, "{brief_2}");
+    assert_eq!(cond_items[0]["wake_item"], expected_key, "{brief_2}");
+    assert_eq!(cond_items[0]["kind"], "blocked", "{brief_2}");
+    assert_eq!(cond_items[0]["refs"]["task_id"], persistent, "{brief_2}");
+    let first_fp = cond_items[0]["fingerprint"].as_str().unwrap().to_string();
+    assert_eq!(
+        brief_2["authority"]["wake_items"][&expected_key],
+        json!(first_fp),
+        "{brief_2}"
+    );
+    fx.checkpoint(&brief_2, &cycle_2);
+    fx.finish_cycle(&cycle_2);
+
+    // 3. Cursor rule: the item already in the last checkpoint's baseline starts
+    //    no further cycle until its fingerprint changes.
+    let later = now + Duration::minutes(25);
+    assert!(
+        !due_mandates(&fx.runtime, later).contains(&dispatch_mandate),
+        "unchanged baseline condition must not start another cycle"
+    );
+    let skipped_run = fx.cycle_run(&dispatch_mandate, "cond-cycle-skip");
+    let skipped = fx.begin_cycle(&skipped_run, later);
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "not_due", "{skipped}");
+    fx.stop_run(&skipped_run, JobRunState::Success);
+
+    // Change `persistent`'s fingerprint by re-blocking it with a triage decision.
+    fx.update_task(
+        &persistent,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    );
+    block_with_final_recovery_run(
+        &fx.runtime,
+        &fx.repo,
+        &persistent,
+        &format!("jrun-would-wake-{persistent}-2"),
+        Some(&triage_decision()),
+    );
+    assert!(
+        due_mandates(&fx.runtime, later).contains(&dispatch_mandate),
+        "changed fingerprint must make mandate due again"
+    );
+    let cycle_3 = fx.cycle_run(&dispatch_mandate, "cond-cycle-3");
+    let brief_3 = fx.begin_cycle(&cycle_3, later);
+    assert_eq!(brief_3["cycle_count"], 1, "{brief_3}");
+    let changed_fp = brief_3["condition_items"][0]["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(changed_fp, first_fp, "fingerprint must have changed");
+    fx.checkpoint(&brief_3, &cycle_3);
+    fx.finish_cycle(&cycle_3);
+
+    // 4. Cadence floor coalesces several qualifying changes inside one floor
+    //    interval into one cycle that sees all of them.
+    let floored_mandate = new_mandate(&fx, "[orchestration]: floored - sol", 20, &["dispatch"]);
+    fx.complete_cycle_at(&floored_mandate, "floor-init", now);
+    let batch_one = fx.task("Batch blocked one");
+    let batch_two = fx.task("Batch blocked two");
+    block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &batch_one,
+        Some(&escalate_without_options()),
+    );
+    block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &batch_two,
+        Some(&escalate_without_options()),
+    );
+    // Past the 10-minute hold, still inside the 20-minute floor: withheld.
+    let mid_floor = now + Duration::minutes(15);
+    assert!(
+        !due_mandates(&fx.runtime, mid_floor).contains(&floored_mandate),
+        "cadence floor must withhold cycle start"
+    );
+    let held_run = fx.cycle_run(&floored_mandate, "floor-withheld");
+    let held = fx.begin_cycle(&held_run, mid_floor);
+    assert_eq!(held["cycle_count"], 0, "{held}");
+    assert_eq!(held["skip_reason"], "cadence_floor", "{held}");
+    fx.stop_run(&held_run, JobRunState::Success);
+
+    // Once the 20-minute floor elapses, one cycle sees both new conditions
+    // (plus `persistent` which was not in `floored_mandate`'s baseline).
+    let after_floor = now + Duration::minutes(21);
+    let floor_run = fx.cycle_run(&floored_mandate, "floor-coalesced");
+    let floor_brief = fx.begin_cycle(&floor_run, after_floor);
+    assert_eq!(floor_brief["cycle_count"], 1, "{floor_brief}");
+    let seen_tasks: BTreeSet<String> = floor_brief["condition_items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["refs"]["task_id"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        seen_tasks.contains(&batch_one) && seen_tasks.contains(&batch_two),
+        "one cycle after floor must see all coalesced changes: {floor_brief}"
+    );
+    fx.checkpoint(&floor_brief, &floor_run);
+    fx.finish_cycle(&floor_run);
+
+    // 5. Brief carries at most 50 condition items, most severe first, and the
+    //    count of the rest (48 low-severity shortfall holds + 7 high-severity
+    //    blocked tasks = 55 total -> 7 high first, 43 low, 5 omitted).
+    let capped_mandate = new_mandate(
+        &fx,
+        "[orchestration]: capped - sol",
+        10,
+        &["dispatch", "accept_shortfall"],
+    );
+    // Complete cycle 1 while still inside the 10-minute hold (0 held items in
+    // baseline), then seed 4 more high-severity blocked tasks (7 total) and 48
+    // low-severity shortfall holds (55 total).
+    fx.complete_cycle_at(&capped_mandate, "cap-init", now);
+    for i in 0..4 {
+        let extra = fx.task(&format!("High severity blocked {i:02}"));
+        block_with_final_recovery(
+            &fx.runtime,
+            &fx.repo,
+            &extra,
+            Some(&escalate_without_options()),
+        );
+    }
+    let mut shortfall_ids = Vec::new();
+    for i in 0..48 {
+        let id = fx.add_task(TaskAddParams {
+            title: format!("Low severity shortfall hold {i:02}"),
+            status: Some(TaskStatus::Review),
+            ..Default::default()
+        });
+        let report = json!({
+            "run_id": format!("jrun-cap-{i:02}"),
+            "criteria": [{"criterion": 1, "status": "partial", "reason": "Manual QA skipped"}],
+        });
+        fx.append_history(&id, UNMET_CRITERIA_REPORTED_EVENT, report.to_string());
+        fx.append_history(&id, UNMET_CRITERIA_HELD_EVENT, "held for review".into());
+        let landing = json!({
+            "delivery": {
+                "merge_commit": "03f7af7d6a1b2c3d4e5f60718293a4b5c6d7e8f9",
+                "base_ref": "main"
+            }
+        });
+        fx.append_history(&id, "landing_completed", landing.to_string());
+        shortfall_ids.push(id);
+    }
+
+    let cap_at = now + Duration::minutes(15);
+    let cap_run = fx.cycle_run(&capped_mandate, "cap-cycle-2");
+    let cap_brief = fx.begin_cycle(&cap_run, cap_at);
+    assert_eq!(cap_brief["cycle_count"], 1, "{cap_brief}");
+    assert_eq!(cap_brief["condition_items_total"], 55, "{cap_brief}");
+    assert_eq!(cap_brief["condition_items_omitted"], 5, "{cap_brief}");
+    let cap_items = cap_brief["condition_items"].as_array().unwrap();
+    assert_eq!(cap_items.len(), 50, "{cap_brief}");
+    // All 7 high-severity `blocked` items must come before the 43 low-severity
+    // `review_waiting` items.
+    for (idx, item) in cap_items.iter().enumerate() {
+        let expected_severity = if idx < 7 { "high" } else { "low" };
+        assert_eq!(
+            item["severity"], expected_severity,
+            "item {idx} severity out of order: {item}"
+        );
+    }
+    let grant_attention_count = cap_brief["authority"]["wake_items"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|key| key.starts_with("attention:"))
+        .count();
+    assert_eq!(
+        grant_attention_count, 50,
+        "grant wake_items must cap condition items at 50"
+    );
+    let key_prefix = cap_brief["action_key_prefix"].as_str().unwrap();
+    let deferrals: Vec<Value> = shortfall_ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            json!({
+                "key": format!("{key_prefix}{}", i + 1),
+                "kind": orbit_types::workflow::SHORTFALL_DEFERRAL_ACTION_KIND,
+                "subject": id,
+                "result": "ok",
+                "ref": "awaiting operator follow-up"
+            })
+        })
+        .collect();
+    fx.write_checkpoint(&cap_brief, &cap_run, json!({"actions": deferrals}));
+    fx.finish_cycle(&cap_run);
+    assert!(
+        !due_mandates(&fx.runtime, now + Duration::minutes(30)).contains(&capped_mandate),
+        "omitted items past the 50-item cap must not cause a wake loop"
+    );
 }

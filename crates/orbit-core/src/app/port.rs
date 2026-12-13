@@ -194,8 +194,13 @@ impl ResidentAttentionPort for ResidentAttention<'_> {
         &self,
         input: Value,
         covered_workspaces: &std::collections::BTreeSet<String>,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<orbit_types::tool::AttentionEnvelope, OrbitError> {
-        super::attention::query::ResidentDueAttention(self.0).query(input, covered_workspaces)
+        super::attention::query::ResidentDueAttention(self.0).query_at(
+            input,
+            covered_workspaces,
+            now,
+        )
     }
 }
 

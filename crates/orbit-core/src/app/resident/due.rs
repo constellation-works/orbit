@@ -6,7 +6,9 @@
 //! tags), where any change counts; each task the last checkpoint acted on
 //! and each still-open task earlier cycles acted on, by state class, review
 //! decision and settled decision requests only; each open incident or
-//! maintenance notice in scope; and the assignment's non-resident comments.
+//! maintenance notice in scope; the assignment's non-resident comments; and up
+//! to 50 qualifying attention conditions in covered workspaces that have stood
+//! for the 10-minute hold (`attention:<kind>:<subject>`, valued by fingerprint).
 //! Observe records them in the cycle's grant, finalize records the state of
 //! the tasks the cycle acted on, and the next due check compares item by
 //! item, so run churn, edits and the resident's own actions on tasks it
@@ -37,10 +39,12 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
+use super::ResidentEffectiveAuthority;
 use super::cycle::live_cycle_from_history;
 use super::wake::{
     ResidentTaskWakeItem, ResidentWakeItemKey, ResidentWakeObservation, settled_decisions,
 };
+use super::would_wake::{ConditionWakeBrief, QualifyingAttention};
 use crate::app::notice::{NoticeListFilter, NoticeStatusFilter};
 use crate::app::task;
 use crate::runtime::Base;
@@ -88,6 +92,13 @@ pub(crate) struct ResidentDue {
     /// When the pending manager wake (`wake`, `resume`, `release`) was
     /// written, if one is pending.
     pub(crate) wake_at: Option<DateTime<Utc>>,
+    /// The single cache-only qualifying attention read taken by this due check,
+    /// reused by would-wake auditing and sweep checks. `None` when the read
+    /// failed.
+    pub(super) qualifying_attention: Option<QualifyingAttention>,
+    /// Changed held condition items for the cycle brief, capped at 50 by
+    /// severity with the count of the rest.
+    pub(super) condition_items: ConditionWakeBrief,
 }
 
 impl ResidentDue {
@@ -285,7 +296,7 @@ fn resident_task_wake_item(
 /// recorded for `cycle`, overlaid with the state finalize recorded for
 /// the tasks that cycle acted on. `None` for a grant written before
 /// items were recorded.
-fn resident_wake_baseline(
+pub(super) fn resident_wake_baseline(
     history: &[TaskHistoryEntry],
     cycle: &str,
 ) -> Option<ResidentWakeObservation> {
@@ -382,6 +393,7 @@ pub(crate) fn resident_due(
     rt: &Run,
     task: &Task,
     mandate: ResidentMandate,
+    effective: &ResidentEffectiveAuthority,
     history: &[TaskHistoryEntry],
     now: DateTime<Utc>,
 ) -> Result<ResidentDue, OrbitError> {
@@ -499,6 +511,29 @@ pub(crate) fn resident_due(
         ResidentWakeItemKey::Comments,
         digest_of(&json!(wake_comments(&comments, &cycles))),
     );
+    let qualifying_attention =
+        match super::would_wake::ResidentWouldWake(rt).qualifying_attention_at(effective, now) {
+            Ok(attention) => Some(attention),
+            Err(error) => {
+                tracing::warn!(
+                    task = %task.id,
+                    %error,
+                    "resident due check could not read qualifying attention"
+                );
+                None
+            }
+        };
+    let condition_items = qualifying_attention
+        .as_ref()
+        .map(|attention| {
+            super::would_wake::apply_condition_wakes(
+                &attention.items,
+                baseline.as_ref(),
+                now,
+                &mut wake_observation,
+            )
+        })
+        .unwrap_or_default();
     let digest = digest_of(&json!(wake_observation.to_legacy()));
 
     let mut reasons = Vec::new();
@@ -569,8 +604,8 @@ pub(crate) fn resident_due(
     let baseline_unchanged = baseline
         .as_ref()
         .is_some_and(|baseline| baseline.same_items_as(&wake_observation));
-    // Only a sweep reads attention; every other cycle keeps the digest the
-    // last sweep recorded, so the grant carries it forward.
+    // Preserve the last sweep's complete attention digest across non-sweep
+    // cycles so the next coinciding sweep compares against it.
     if let Some(attention) = baseline
         .as_ref()
         .and_then(ResidentWakeObservation::attention)
@@ -590,6 +625,8 @@ pub(crate) fn resident_due(
         maintenance,
         notices,
         wake_at: pending_wake.map(|(_, at)| at),
+        qualifying_attention,
+        condition_items,
     })
 }
 

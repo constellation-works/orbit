@@ -17,6 +17,12 @@ pub(super) enum ResidentWakeItemKey {
     /// Qualifying attention at the last sweep read. Never a wake item on its
     /// own: only a sweep coinciding with the heartbeat compares it.
     Attention,
+    /// One qualifying attention condition (`attention:<kind>:<subject>`) that
+    /// stood for the hold, valued by the item's fingerprint.
+    AttentionCondition {
+        kind: String,
+        subject: String,
+    },
     Notice(OrbitId),
     ShiftAnswers(String),
     AddressedDecisions(String),
@@ -43,6 +49,15 @@ impl ResidentWakeItemKey {
                     Self::ShiftAnswers(seat.to_owned())
                 } else if let Some(seat) = key.strip_prefix("addressed_decisions:") {
                     Self::AddressedDecisions(seat.to_owned())
+                } else if let Some(rest) = key.strip_prefix("attention:")
+                    && let Some((kind, subject)) = rest.split_once(':')
+                    && !kind.is_empty()
+                    && !subject.is_empty()
+                {
+                    Self::AttentionCondition {
+                        kind: kind.to_owned(),
+                        subject: subject.to_owned(),
+                    }
                 } else {
                     Self::Unknown(key)
                 }
@@ -50,7 +65,7 @@ impl ResidentWakeItemKey {
         }
     }
 
-    fn to_legacy(&self) -> String {
+    pub(super) fn to_legacy(&self) -> String {
         match self {
             Self::Mandate => "mandate".into(),
             Self::Authority => "authority".into(),
@@ -59,6 +74,7 @@ impl ResidentWakeItemKey {
             Self::Comments => "comments".into(),
             Self::Notices => "notices".into(),
             Self::Attention => "attention".into(),
+            Self::AttentionCondition { kind, subject } => format!("attention:{kind}:{subject}"),
             Self::Notice(id) => format!("notice:{id}"),
             Self::ShiftAnswers(seat) => format!("shift_answers:{seat}"),
             Self::AddressedDecisions(seat) => format!("addressed_decisions:{seat}"),
@@ -227,8 +243,10 @@ impl ResidentWakeObservation {
     }
 
     /// Existing item changes always count. Tasks joining or leaving the set
-    /// of subjects count only when a new one is blocked or in review. The
-    /// sweep's attention digest is not an item: see [`Self::attention`].
+    /// of subjects count only when a new one is blocked or in review. Held
+    /// attention conditions count when they appear or their fingerprint
+    /// changes, not when they clear. The sweep's attention digest is not an
+    /// item: see [`Self::attention`].
     pub(super) fn changed_since(&self, baseline: &Self) -> bool {
         let wake_key = |key: &&ResidentWakeItemKey| **key != ResidentWakeItemKey::Attention;
         self.0
@@ -245,21 +263,49 @@ impl ResidentWakeObservation {
                 },
             })
             || baseline.0.keys().filter(wake_key).any(|key| {
-                !matches!(key, ResidentWakeItemKey::Task(_)) && !self.0.contains_key(key)
+                !matches!(
+                    key,
+                    ResidentWakeItemKey::Task(_) | ResidentWakeItemKey::AttentionCondition { .. }
+                ) && !self.0.contains_key(key)
             })
     }
 
-    /// Exact equality of the wake items, leaving out the sweep's attention digest.
+    /// Whether `other` carries no change from `self` that should keep an
+    /// unchanged heartbeat from skipping: all non-condition wake items match
+    /// exactly, and every condition item present in `other` matches `self`
+    /// (a cleared condition does not force a model cycle). Leaves out the
+    /// sweep's attention digest.
     pub(super) fn same_items_as(&self, other: &Self) -> bool {
-        let items = |observation: &Self| {
+        let non_condition = |observation: &Self| {
             observation
                 .0
                 .iter()
-                .filter(|(key, _)| **key != ResidentWakeItemKey::Attention)
+                .filter(|(key, _)| {
+                    !matches!(
+                        key,
+                        ResidentWakeItemKey::Attention
+                            | ResidentWakeItemKey::AttentionCondition { .. }
+                    )
+                })
                 .map(|(key, item)| (key.clone(), item.clone()))
                 .collect::<BTreeMap<_, _>>()
         };
-        items(self) == items(other)
+        if non_condition(self) != non_condition(other) {
+            return false;
+        }
+        other
+            .0
+            .iter()
+            .filter(|(key, _)| matches!(key, ResidentWakeItemKey::AttentionCondition { .. }))
+            .all(|(key, item)| self.0.get(key) == Some(item))
+    }
+
+    /// The recorded fingerprint of one condition wake item, when present.
+    pub(super) fn condition_fingerprint(&self, key: &ResidentWakeItemKey) -> Option<&str> {
+        match self.0.get(key)? {
+            ResidentWakeItem::Opaque(fingerprint) => Some(fingerprint.as_str()),
+            ResidentWakeItem::Task(_) => None,
+        }
     }
 
     /// The digest of the qualifying attention the last sweep read saw, when

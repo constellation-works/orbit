@@ -529,8 +529,9 @@ fn a_coinciding_sweep_that_finds_new_attention_starts_a_model_once() {
     assert_eq!(result["skip_reason"], "unchanged", "{result}");
     fx.stop_run(&run, JobRunState::Success);
 
-    // A task nothing watches or acted on blocks: the ordinary wake baseline
-    // does not move, but the sweep's attention read finds a new item.
+    // A task nothing watches or acted on blocks: once it has stood for the
+    // condition hold, it joins the wake baseline (`digest_changed`) alongside
+    // the coinciding heartbeat and sweep.
     let blocked = fx.task("Blocked delivery task");
     super::would_wake::block_with_final_recovery(
         &fx.runtime,
@@ -543,10 +544,9 @@ fn a_coinciding_sweep_that_finds_new_attention_starts_a_model_once() {
     let brief = fx.begin_cycle(&run, at);
     assert_eq!(brief["cycle_count"], 1, "{brief}");
     let reasons = brief["wake"]["reasons"].as_array().unwrap();
-    for reason in ["heartbeat", "sweep"] {
+    for reason in ["digest_changed", "heartbeat", "sweep"] {
         assert!(reasons.contains(&json!(reason)), "{brief}");
     }
-    assert!(!reasons.contains(&json!("digest_changed")), "{brief}");
     fx.append_history_at(
         &mandate,
         "resident_model_launched",
