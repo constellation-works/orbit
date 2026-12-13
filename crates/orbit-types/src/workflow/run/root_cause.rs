@@ -44,7 +44,7 @@ use crate::workflow::{JobRun, JobRunState};
 /// review refusal left its pull request open for a recorded decision.
 pub const REVIEW_DECISION_PENDING_ERROR_CODE: &str = "review_decision_pending";
 
-/// A pilot held before provider launch because Git object links escape the store.
+/// An agent held before provider launch because Git object links escape the store.
 pub const GIT_OBJECT_LINK_ESCAPE_ERROR_CODE: &str = "git_object_link_escape";
 
 /// Error code of a blocking child its parent cancelled because the parent's
@@ -121,7 +121,7 @@ pub enum HeldFailure {
     /// published candidate was not judged; the task returns to admission
     /// and a later run retries once the locks clear.
     FootprintUnavailable,
-    /// A pilot's sandbox refused a verified Git object link outside the store.
+    /// An agent's sandbox refused a verified Git object link outside the store.
     /// Only the host's typed refusal sets this hold.
     GitObjectLinkEscape,
     /// A confined claimed leaf observed a primary commit move disjoint from

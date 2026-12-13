@@ -56,9 +56,9 @@ pub(super) fn search_index_stats(
 ///
 /// A fresh workspace may have no index file before its first writable
 /// runtime open. Opening that runtime creates the empty index, even if no
-/// task is written. With no stored task there is nothing to cover, so a
-/// missing file reports an empty index. A missing file over stored tasks,
-/// or a file that exists but cannot be read, stays an error.
+/// task is written. A missing file reports an empty index so the doctor can
+/// show the coverage gap and its reindex remedy. A file that exists but
+/// cannot be read stays an error.
 pub(crate) fn search_index_coverage(
     rt: &Stored,
 ) -> Result<(orbit_search::SearchIndexStats, usize), OrbitError> {
@@ -71,13 +71,13 @@ pub(crate) fn search_index_coverage(
     match stats {
         Ok(stats) => Ok((stats, tasks)),
         Err(error) => {
-            if tasks == 0 && !rt.base().search_index_file_exists()? {
+            if !rt.base().search_index_file_exists()? {
                 Ok((
                     orbit_search::SearchIndexStats {
                         chunks: 0,
                         tasks: 0,
                     },
-                    0,
+                    tasks,
                 ))
             } else {
                 Err(error)

@@ -2,7 +2,7 @@
 title: Automation Triggers — Decisions
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-11-30
+updated_date: 2026-12-13
 last_validated: 2026-11-30
 status: Draft
 feature: automation-triggers
@@ -83,7 +83,7 @@ An operator adds the `readiness-waived` tag, from Readiness (**Waive readiness**
 
 ## A disabled task pilot waives backlog readiness for the workspace
 
-**Recorded:** 2026-11-28 · [ORB-30077] · waiver, task warnings and admission history implemented by [ORB-30082]. Drain and routine notices and dashboard cards are the next slice.
+**Recorded:** 2026-11-28 · [ORB-30077] · waiver, task warnings and admission history implemented by [ORB-30082]; drain and routine notices and dashboard cards followed in [ORB-30083].
 
 **Code anchors:** `crates/orbit-core/src/unit/admission/unknown_footprint.rs::footprint_waits`, `crates/orbit-types/src/task/readiness.rs::readiness_gaps`
 
@@ -114,7 +114,7 @@ Alternative considered: a workspace setting, `exclusive` or `warn`, for unprepar
 
 ### Context
 
-The scheduled routine already excludes `no-diff-expected`, `no-diff-needed` and `no-pilot` through `eligibility` ([ORB-12745]), and the operations reference recorded "Explicit task-ID runs do not consult it." On 2026-11-28 ORB-28666 was tagged `no-diff-expected`; a pilot run started by an earlier edit still piloted it and left a `host_operational` hold that stayed in attention. A no-diff task's durable result lies outside the repository, so the assessment buys nothing and its holds only stall it.
+The scheduled routine already excludes `no-diff-expected`, `no-diff-needed` and `no-pilot` through `eligibility` ([ORB-12745]), and the operations reference recorded "Explicit task-ID runs do not consult it." On 2026-11-28 [ORB-28666] was tagged `no-diff-expected`; a pilot run started by an earlier edit still piloted it and left a `host_operational` hold that stayed in attention. A no-diff task's durable result lies outside the repository, so the assessment buys nothing and its holds only stall it.
 
 ### Decision
 
@@ -140,5 +140,10 @@ This changes the recorded rule for no-diff tasks only. A pilot started for one t
 - [ORB-25084] — added the operator's `readiness-waived` waiver of backlog readiness gaps.
 - [ORB-15191] — made a multi-slot drain wait for the task pilot and then run a task with no footprint only alone.
 - [ORB-30077] — proposed that a disabled task pilot waives backlog readiness for the workspace.
+- [ORB-30082] — implemented the pilot-off waiver, task warnings and admission history.
+- [ORB-30083] — added the drain readiness readout, routine notices and dashboard cards for the pilot-off state.
+- [ORB-12745] — seeded `task_pilot` as a `preparation_eligible` routine and made its eligibility configurable.
+- [ORB-28666] — was piloted after its `no-diff-expected` tag, leaving a `host_operational` hold; the case behind this decision.
+- [ORB-30781] — classified typed task-pilot refusals as expected, not unexpected failures.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

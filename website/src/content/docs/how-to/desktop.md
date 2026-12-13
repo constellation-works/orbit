@@ -88,7 +88,8 @@ Every 20 seconds the app checks this host and every registered remote host for
 active drains, runs that failed in the last 24 hours and tasks in review.
 
 - One failed task produces one notification and one tray entry, however many
-  runs failed under it.
+  runs failed under it. More than three new items of one kind in a single
+  check arrive as one summary notification that opens the newest.
 - With more than one host registered, a notification names the host and
   workspace. Tray rows show the title only.
 - A host that stops responding and comes back does not re-announce its old
