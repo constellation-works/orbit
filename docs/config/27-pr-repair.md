@@ -20,17 +20,24 @@ Enable automatic pull-request repair by passing `--auto-fix` to `orbit run auto`
 
 ## Let a drain repair its pull requests
 
-`orbit run auto --auto-fix` lets the drain repair the pull requests its own runs opened,
-when a required check fails or the branch conflicts with its base. A drain is a run that
-takes ready tasks and delivers each in a child run, a delivery leaf. Completion is the
-leaf's step that watches its pull request and merges it.
+`orbit run auto --auto-fix` lets the drain repair pull requests when a required check
+fails or the branch conflicts with its base: the pull requests its own runs opened, and
+eligible earlier Orbit delivery pull requests no run is watching any more (see
+[Repair pull requests no run is watching](#repair-pull-requests-no-run-is-watching)).
+A drain is a run that takes ready tasks and delivers each in a child run, a delivery
+leaf. Completion is the leaf's step that watches its pull request and merges it.
 
-- It is a per-invocation flag with no configuration key. Without it, nothing changes.
-- It authorizes repair only. Merging still needs `--complete`.
+- `--auto-fix` is a per-invocation, default-off flag with no configuration key.
+  Without it, nothing changes. The separate keeper key
+  `workflow.standing_drain.auto_fix` (default `false`) grants the same repair authority
+  to keeper-submitted drains.
+- It authorizes repair only. Merging still needs `--complete`: a repaired pull request
+  keeps its leaf's own completion, so a leaf without it is never merged by repair.
 - The receipt and the persisted run input carry the chosen repair authority.
 
 The dashboard's **Auto-fix PR blockers** checkbox starts the same owner drain with
-`auto_fix: true`. It is off by default, and independent of completion and of proposed-task
+`auto_fix: true`, covering the same pull requests, including eligible earlier deliveries
+no run is watching. It is off by default, and independent of completion and of proposed-task
 approval. It requires an operator session and is unavailable on pull replicas. It uses the
 same watcher, crew pool and attempt ledger described below.
 
