@@ -113,10 +113,17 @@ function restoreActionFocus(actions, selector) {
 // visible. The action collapsed the detail before refreshing, so the node it
 // started from may be detached or hidden: report on the live detail when one
 // is on the page, and otherwise through the task list's action notice.
+function liveTaskDetail(task) {
+  const detail = $("detail-" + task.id);
+  const identity = taskShared.taskDispatchIdentity(task);
+  const key = detail?.dataset.key || detail?.closest("[data-key]")?.dataset.key;
+  return detail?.isConnected && (key === `detail-${identity}` || key === `pinned-${identity}`) ? detail : null;
+}
+
 function reportRefreshFailure(task, context, text) {
   // Render first so the page matches the collapsed state the action set.
   rerender(context);
-  const live = $("detail-" + task.id);
+  const live = liveTaskDetail(task);
   if (live && live.isConnected) {
     live.prepend(actionErrorNode(text));
     return;
@@ -142,14 +149,19 @@ function disableActionControls(detail) {
 // refuses, so a failed submit leaves the task shippable.
 export async function postShip(task, visit) {
   const requestPath = visit.path(taskWorkspacePath(task, "/api/workflows/ship"));
+  const dispatchKey = taskShared.taskDispatchIdentity(task);
   try {
     const result = await postJson(requestPath, { task_ids: [task.id] });
     const runId = result && result.run_id ? result.run_id : "(no run id)";
     const state = result && result.state ? result.state : "submitted";
     return [`${task.id}: ship run ${runId} ${state}`, ...submissionNoticeLines(result)].join("\n");
   } finally {
-    taskState.shipInFlightTaskIds.delete(taskShared.taskDispatchIdentity(task));
+    if (visit.isCurrent()) taskState.shipInFlightTaskIds.delete(dispatchKey);
   }
+}
+
+async function requireTaskRefresh(context) {
+  if (await refreshTasks(context, { reportFailure: false }) === false) throw new Error("dashboard refresh failed");
 }
 
 async function shipTask(task, detail, btnNode, context) {
@@ -170,27 +182,43 @@ async function shipTask(task, detail, btnNode, context) {
     if (!visit.isCurrent()) return;
     taskState.taskActionNotice = notice;
     collapseTask(task.id, task.workspace_id);
-    await refreshTasks(context);
+    await requireTaskRefresh(context);
+    if (visit.isCurrent()) { restoreControls(); btnNode.textContent = oldText; }
   } catch (error) {
     if (!visit.isCurrent()) return;
     if (dispatched) {
+      restoreControls();
+      btnNode.textContent = oldText;
       reportRefreshFailure(task, context, refreshFailureText("Ship", error));
       return;
     }
     restoreControls();
     // A refresh may have replaced the detail while this request was pending.
     rerender(context);
-    detail = $("detail-" + task.id) || detail;
-    btnNode = detail.querySelector(".action.ship") || btnNode;
-    btnNode.textContent = oldText;
-    detail.prepend(actionErrorNode(`ship failed: ${error.message || String(error)}`));
+    detail = liveTaskDetail(task);
+    if (detail) {
+      btnNode = detail.querySelector(".action.ship") || btnNode;
+      btnNode.textContent = oldText;
+      detail.prepend(actionErrorNode(`ship failed: ${error.message || String(error)}`));
+    } else {
+      taskState.taskActionNotice = `ship failed: ${error.message || String(error)}`;
+      rerender(context);
+    }
   }
+}
+
+function setDetailDraft(detail, kind, open) {
+  const drafts = new Set((detail.dataset.draft || "").split(",").filter(Boolean));
+  if (open) drafts.add(kind);
+  else drafts.delete(kind);
+  if (drafts.size) detail.dataset.draft = [...drafts].join(",");
+  else delete detail.dataset.draft;
 }
 
 function showCommentForm(task, detail, actions, context) {
   const form = el("div", { class: "comment-form" });
   form.addEventListener("click", (e) => e.stopPropagation());
-  detail.dataset.draft = "comment";
+  setDetailDraft(detail, "comment", true);
   const ta = el("textarea");
   ta.id = `comment-draft-${task.id}`;
   ta.placeholder = "Markdown is rendered — ## heading, - list, `code`, **bold**";
@@ -241,20 +269,24 @@ function showCommentForm(task, detail, actions, context) {
       if (!visit.isCurrent()) return;
       // The draft is spent: let the next render rebuild the detail so the
       // posted comment appears.
-      delete detail.dataset.draft;
-      await refreshTasks(context);
+      setDetailDraft(detail, "comment", false);
+      form.replaceWith(actions);
+      await requireTaskRefresh(context);
     } catch (error) {
       if (!visit.isCurrent()) return;
       submit.disabled = posted;
       cancel.disabled = false;
-      detail.prepend(actionErrorNode(posted
+      const text = posted
         ? `Comment was posted, but the view could not refresh: ${error.message || String(error)}. Reload the page to update it.`
-        : `comment failed: ${error.message || String(error)}`));
+        : `comment failed: ${error.message || String(error)}`;
+      const live = liveTaskDetail(task);
+      if (live) live.prepend(actionErrorNode(text));
+      else { taskState.taskActionNotice = text; rerender(context); }
     }
   });
   cancel.addEventListener("click", (e) => {
     e.stopPropagation();
-    delete detail.dataset.draft;
+    setDetailDraft(detail, "comment", false);
     form.replaceWith(actions);
     restoreActionFocus(actions, ".action.comment");
   });
@@ -273,7 +305,7 @@ function showCommentForm(task, detail, actions, context) {
 function showRejectForm(task, detail, actions, context) {
   const form = el("div", { class: "reject-form" });
   form.addEventListener("click", (e) => e.stopPropagation());
-  detail.dataset.draft = "reject";
+  setDetailDraft(detail, "reject", true);
   const ta = el("textarea");
   ta.placeholder = "reason for rejection";
   const buttons = el("div", { class: "actions" });
@@ -286,11 +318,13 @@ function showRejectForm(task, detail, actions, context) {
       ta.focus();
       return;
     }
-    runAction(task, "reject", detail, { note }, submit, context);
+    runAction(task, "reject", detail, { note }, submit, context, {
+      onAccepted: () => form.replaceWith(actions),
+    });
   });
   cancel.addEventListener("click", (e) => {
     e.stopPropagation();
-    delete detail.dataset.draft;
+    setDetailDraft(detail, "reject", false);
     form.replaceWith(actions);
     refreshFixPrControls(detail, task, context);
     restoreActionFocus(actions, ".action.reject");
@@ -327,19 +361,23 @@ async function archiveTaskWithForce(task, detail, btnNode, context) {
     archived = true;
     if (!visit.isCurrent()) return;
     collapseTask(task.id, task.workspace_id);
-    await refreshTasks(context);
+    await requireTaskRefresh(context);
+    if (visit.isCurrent()) restore();
   };
   try {
     await submitArchive({});
   } catch (error) {
     if (!visit.isCurrent()) return;
     if (archived) {
+      restore();
       reportRefreshFailure(task, context, refreshFailureText("Archive", error));
       return;
     }
     if (!error || error.code !== "force_overridable") {
       restore();
-      detail.prepend(actionErrorNode(`archive failed: ${error.message || String(error)}`));
+      const live = liveTaskDetail(task);
+      if (live) live.prepend(actionErrorNode(`archive failed: ${error.message || String(error)}`));
+      else { taskState.taskActionNotice = `archive failed: ${error.message || String(error)}`; rerender(context); }
       return;
     }
     const confirmed = await confirmForceOverride({
@@ -350,7 +388,8 @@ async function archiveTaskWithForce(task, detail, btnNode, context) {
     if (!visit.isCurrent()) return;
     if (!confirmed) {
       restore();
-      detail.prepend(actionErrorNode("archive cancelled"));
+      const live = liveTaskDetail(task);
+      if (live) live.prepend(actionErrorNode("archive cancelled"));
       return;
     }
     try {
@@ -358,12 +397,14 @@ async function archiveTaskWithForce(task, detail, btnNode, context) {
     } catch (retryError) {
       if (!visit.isCurrent()) return;
       if (archived) {
+        restore();
         reportRefreshFailure(task, context, refreshFailureText("Archive", retryError));
         return;
       }
       restore();
-      const current = $(`detail-${task.id}`) || detail;
-      current.prepend(actionErrorNode(`archive failed: ${retryError.message || String(retryError)}`));
+      const current = liveTaskDetail(task);
+      if (current) current.prepend(actionErrorNode(`archive failed: ${retryError.message || String(retryError)}`));
+      else { taskState.taskActionNotice = `archive failed: ${retryError.message || String(retryError)}`; rerender(context); }
     }
   }
 }
@@ -396,20 +437,28 @@ async function runAction(task, kind, detail, body, btnNode, context, opts = {}) 
     if (!visit.isCurrent()) return;
     // The submitted draft (the reject form) is spent: let the next render
     // rebuild the detail, including a full-page task that does not collapse.
-    delete detail.dataset.draft;
+    setDetailDraft(detail, "reject", false);
+    if (opts.onAccepted) opts.onAccepted();
     collapseTask(task.id, task.workspace_id);
     if (opts.successNotice) taskState.taskActionNotice = opts.successNotice;
-    await refreshTasks(context);
+    await requireTaskRefresh(context);
+    if (visit.isCurrent()) {
+      restoreControls();
+      if (btnNode && btnNode.tagName === "BUTTON") btnNode.textContent = oldText;
+    }
   } catch (err) {
     if (!visit.isCurrent()) return;
     if (accepted) {
+      restoreControls();
       if (btnNode && btnNode.tagName === "BUTTON") btnNode.textContent = oldText;
       reportRefreshFailure(task, context, refreshFailureText(kind, err));
       return;
     }
     restoreControls();
     if (btnNode && btnNode.tagName === "BUTTON") btnNode.textContent = oldText;
-    detail.prepend(actionErrorNode(String(err.message || err), err && err.remedy));
+    const live = liveTaskDetail(task);
+    if (live) live.prepend(actionErrorNode(String(err.message || err), err && err.remedy));
+    else { taskState.taskActionNotice = String(err.message || err); rerender(context); }
   }
 }
 

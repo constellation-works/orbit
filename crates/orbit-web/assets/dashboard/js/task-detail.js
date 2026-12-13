@@ -905,7 +905,7 @@ function renderTaskRuns(node, task, context) {
   node.replaceChildren(...children);
   const tabButton = document.getElementById(`detail-${task.id}-tab-runs`);
   if (tabButton && document.getElementById(`detail-${task.id}-runs`) === node) {
-    const nextCount = load && load.items ? String(load.total) : "";
+    const nextCount = load && load.items ? load.total : "";
     const detail = tabButton.closest?.(".task-detail");
     if (detail && typeof detail.setTabCount === "function") {
       detail.setTabCount("runs", nextCount);

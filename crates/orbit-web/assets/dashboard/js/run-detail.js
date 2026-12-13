@@ -280,7 +280,7 @@ export function renderRunDetailMeta() {
   const meta = $("run-detail-meta");
   if (!meta) return;
   const detail = activeRunDetail || {};
-  const run = detail.run || {};
+  const run = { ...detail.run, workspace_id: detail.workspace_id || detail.run?.workspace_id };
   $("run-detail-title").textContent = `Run ${run.run_id || activeRunId || "?"}`;
   const stepCount = Array.isArray(detail.steps) ? detail.steps.length : 0;
   $("run-detail-count").textContent = `${stepCount} ${stepCount === 1 ? "step" : "steps"}`;

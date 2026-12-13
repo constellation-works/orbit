@@ -14,7 +14,9 @@ const OPERATOR_RECORD_REFUSAL_MS = 20000;
 const HOST_OPERATIONAL_REASON = "host_operational_handoff";
 
 function scheduleOperatorRecordRefusalExpiry(key, message, context) {
+  const visit = captureWorkspaceVisit();
   setTimeout(() => {
+    if (!visit.isCurrent()) return;
     if (taskShared.taskState.operatorRecordRefusals.get(key) !== message) return;
     taskShared.taskState.operatorRecordRefusals.delete(key);
     taskShared.rerender(context);

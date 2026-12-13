@@ -460,6 +460,11 @@ export function buildActOutcomes(task, context) {
 // would race the first and let arrival order pick the recorded answer.
 const decisionAnswersInFlight = new Set();
 const decisionRefusalTimers = new Map();
+onWorkspaceChange(() => {
+  for (const timer of decisionRefusalTimers.values()) clearTimeout(timer);
+  decisionRefusalTimers.clear();
+  decisionAnswersInFlight.clear();
+});
 
 function decisionRefusalKey(task, requestId) {
   return `${taskShared.taskDispatchIdentity(task)}:${requestId}`;
@@ -495,7 +500,9 @@ function cancelDecisionRefusalExpiry(key) {
 
 function scheduleDecisionAnswerRefusalExpiry(key, message, context) {
   cancelDecisionRefusalExpiry(key);
+  const visit = captureWorkspaceVisit();
   const timer = setTimeout(() => {
+    if (!visit.isCurrent()) return;
     if (decisionRefusalTimers.get(key) !== timer) return;
     decisionRefusalTimers.delete(key);
     if (taskShared.taskState.decisionAnswerRefusals.get(key) !== message) return;
@@ -580,8 +587,8 @@ async function answerDecision(task, detail, requestId, answer, note, btnNode, co
   try {
     answered = (await postJson(requestPath, note ? { answer, note } : { answer }))?.request || null;
   } catch (error) {
-    decisionAnswersInFlight.delete(flightKey);
     if (!visit.isCurrent()) return;
+    decisionAnswersInFlight.delete(flightKey);
     for (const control of controls) control.disabled = false;
     const refusalDetail = error && error.body && typeof error.body.detail === "string"
       ? error.body.detail.trim()
@@ -600,8 +607,8 @@ async function answerDecision(task, detail, requestId, answer, note, btnNode, co
     scheduleDecisionAnswerRefusalExpiry(flightKey, message, context);
     return;
   }
-  decisionAnswersInFlight.delete(flightKey);
   if (!visit.isCurrent()) return;
+  decisionAnswersInFlight.delete(flightKey);
   taskShared.taskState.decisionAnswerRefusals.delete(flightKey);
   forgetDecisionDetail(task, requestId);
   const actOutcome = actOutcomeNotice(answered);

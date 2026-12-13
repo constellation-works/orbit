@@ -5,7 +5,7 @@ import { findRegisteredHost, getHost, getRegisteredHosts, getServingHost, getUno
 import { DRAIN_POOLS, backlogReadiness, drainReadinessFor, drainWaitSignature } from './drain-waits.js';
 import { elapsedLabel, runStartedAt, taskLockFiles } from './task-runtime.js';
 import { buildRiskRowPart, riskinessSignature } from './task-riskiness.js';
-import { $, absTimeNode, rerender, taskState, setRenderer, taskList, tasksMeta, plural, isOsTag, taskDispatchIdentity, isSelectedTask, isSmallViewport, isTaskPaneVisible, TASK_SECTION_STEP } from './task-shared.js';
+import { $, absTimeNode, rerender, taskState, setRenderer, taskList, tasksMeta, plural, isOsTag, taskDispatchIdentity, isSelectedTask, isSmallViewport, isTaskPaneCovered, isTaskPaneVisible, TASK_SECTION_STEP } from './task-shared.js';
 import { aggregateCrewPayload, aggregateCrewUnavailable, buildMutationFeedback, crewOptionsSignature, explicitCrewValue, feedbackSignature, hasStaleExplicitCrew, humanCrewFor } from './task-crew.js';
 import { invalidateDistributedConsole } from './distributed.js';
 import { clearTaskAgentActionState } from './task-agent-actions.js';
@@ -32,6 +32,10 @@ onWorkspaceChange(() => {
   taskState.pinnedExternalTask = null;
   taskState.taskActionNotice = null;
   quickActionState.clear();
+  taskState.shipInFlightTaskIds.clear();
+  taskState.decisionAnswerRefusals.clear();
+  taskState.decisionAnswerFocus = null;
+  taskState.operatorRecordRefusals.clear();
   taskState.selectedTaskId = null;
   taskState.selectedTaskWorkspace = null;
   taskState.paneOpenedCovered = false;
@@ -553,7 +557,7 @@ function buildWorkspaceBadge(task) {
 function buildFilteredEmpty(status, text = null) {
   const note = el("div", { class: "group-empty", text: text || `No ${(GROUP_LABELS[status] || status).toLowerCase()} tasks match this readiness filter.` });
   note.dataset.key = `empty-${status}`;
-  note.dataset.hash = `empty-${status}`;
+  note.dataset.hash = `empty-${status}-${text || ""}`;
   return note;
 }
 
@@ -898,7 +902,7 @@ function restoreSectionFocus(body, moreFocus) {
 function syncRowSelection(body) {
   const selected = !taskState.pinnedExternalTask && taskState.selectedTaskId
     ? `task-${taskState.selectedTaskWorkspace || getWorkspace() || ""}:${taskState.selectedTaskId}` : null;
-  const paneShown = Boolean(taskState.taskPageId) || !isSmallViewport() || taskState.paneOpenedCovered;
+  const paneShown = Boolean(taskState.taskPageId) || !isTaskPaneCovered() || taskState.paneOpenedCovered;
   for (const row of body.querySelectorAll(".row")) {
     if (!row.dataset.key || !row.dataset.key.startsWith("task-")) continue;
     const on = row.dataset.key === selected;

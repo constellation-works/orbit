@@ -17,6 +17,8 @@ const editors = new Map();
 const ROUTINE_KIND_LABELS = { cron: "Cron schedule", state: "Task state", deliveries_landed: "Deliveries landed" };
 const AUTO_TASK_KIND_LABELS = { cron: "Cron schedule", every_minutes: "Fixed interval", deliveries_landed: "Deliveries landed" };
 const STATE_KIND_LABELS = {
+  act_requested: "Act requested",
+  notice_standing: "Standing notice",
   resident_due: "Resident mandate due",
   preparation_eligible: "Task ready for preparation",
   finding_unverified: "Review finding unverified",
