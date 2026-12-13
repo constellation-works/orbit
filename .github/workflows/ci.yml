@@ -734,8 +734,9 @@ jobs:
       # or a timeout) is retried, once, after `dpkg --configure -a` finishes any
       # unpack the killed attempt left interrupted; a probe that fails or hangs
       # is never retried. The step budget (480 s)
-      # sits inside timeout-minutes, which sits far inside the 2400 s ci-await
-      # window. [ORB-20643]
+      # sits inside timeout-minutes, which sits far inside the ci-await wait
+      # that the Check / Clippy / Test await step passes as `--timeout-seconds`.
+      # [ORB-20643]
       - &bubblewrap-probe
         name: Prepare and probe Bubblewrap for the Linux boundary tests
         timeout-minutes: 10
