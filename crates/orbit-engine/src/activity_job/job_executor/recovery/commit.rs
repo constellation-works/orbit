@@ -11,6 +11,7 @@ use orbit_types::workflow::ReviewGateAdmissionOutput;
 
 use super::*;
 use crate::activity_job::job_executor::final_recovery::RunWorktree;
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{git_command_success, git_output, is_ancestor};
 use crate::executor::automation::vcs::{
     RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,
@@ -122,7 +123,7 @@ pub(in crate::activity_job::job_executor) fn commit_recovery_repair_after_commit
             == Some(true),
         reviewed_heads: &reviewed_heads,
     };
-    match commit_recovery_repair(&ctx.host.process_env(), &request) {
+    match commit_recovery_repair(&ctx.host.run_settings().execution.delivery, &request) {
         Ok(RecoveryCommit::Clean) => Ok(()),
         Ok(RecoveryCommit::Committed { commit_sha, paths }) => {
             tracing::info!(
@@ -156,7 +157,7 @@ pub(in crate::activity_job::job_executor) fn commit_recovery_repair_after_commit
 /// Whether `root` is inside a rebase stopped on unmerged entries, with HEAD
 /// detached as Git leaves it.
 fn stopped_rebase(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &std::path::Path,
 ) -> Result<bool, orbit_common::OrbitError> {
     if git_command_success(process_env, root, &["symbolic-ref", "--quiet", "HEAD"])? {
@@ -214,7 +215,7 @@ pub(in crate::activity_job::job_executor) fn commit_final_recovery_repair(
     let refused = |detail: &str| RecoveryCommitRefusal::Uncommittable(detail.into());
     let root = std::path::Path::new(&worktree.workspace_path);
     let output = |args: &[&str]| {
-        git_output(&ctx.host.process_env(), root, args)
+        git_output(&ctx.host.run_settings().execution.delivery, root, args)
             .map_err(|error| RecoveryCommitRefusal::Uncommittable(error.to_string()))
     };
     if output(&["status", "--porcelain"])?.is_empty() {
@@ -225,7 +226,9 @@ pub(in crate::activity_job::job_executor) fn commit_final_recovery_repair(
     // stop, and conflict recovery's authenticated host continuation adopts
     // the repaired files and continues it [F2026-11-277]. Every other
     // detached or moved checkout still needs its symbolic branch below.
-    if stopped_rebase(&ctx.host.process_env(), root).map_err(|error| refused(&error.to_string()))? {
+    if stopped_rebase(&ctx.host.run_settings().execution.delivery, root)
+        .map_err(|error| refused(&error.to_string()))?
+    {
         return Ok(());
     }
     let (root_before, head_before, branch_before) = source_before
@@ -248,8 +251,13 @@ pub(in crate::activity_job::job_executor) fn commit_final_recovery_repair(
         .base_sha
         .as_deref()
         .ok_or_else(|| refused("final recovery has no pinned base for its file repair"))?;
-    if !is_ancestor(&ctx.host.process_env(), root, base, head_before)
-        .map_err(|error| refused(&error.to_string()))?
+    if !is_ancestor(
+        &ctx.host.run_settings().execution.delivery,
+        root,
+        base,
+        head_before,
+    )
+    .map_err(|error| refused(&error.to_string()))?
     {
         return Err(refused(
             "final recovery candidate does not descend from its pinned base",

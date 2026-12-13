@@ -110,14 +110,14 @@ fn enable_plugin_checked(
         let resolved = resolve_grant_selection(&options.grants, &plugin.manifest)?;
         Some(resolved.to_recorded())
     };
-    let env = runtime.base().execution_env_policy().process_env();
+    let search_path = runtime.base().environment().search_path.as_deref();
     let witnessed = preserve_consent
         .then(|| witnessed_program_grants(&runtime.base().global_root(), &installed))
         .flatten();
     let (mut programs, program_warnings) = resolve_consented_programs(
         &runtime.base().global_root(),
         &plugin,
-        env,
+        search_path,
         &options.follow,
         witnessed.as_ref(),
     )?;
@@ -150,8 +150,7 @@ fn enable_plugin_checked(
         }
     }
     if !options.follow.is_empty() {
-        let config = orbit_config::ResolvedConfig::load(
-            env,
+        let config = runtime.base().environment().config().resolve_layers(
             &orbit_config::ConfigRoots::new(
                 runtime.base().global_root(),
                 runtime.base().shared_root(),
@@ -168,7 +167,7 @@ fn enable_plugin_checked(
             &config.plugins,
         );
         programs.programs = backend.spec().validate_followed_programs(
-            env,
+            runtime.base().environment().script_sandbox_environment(),
             Some(&runtime.base().paths().repo_root),
             &programs,
         )?;
@@ -212,7 +211,7 @@ fn enable_plugin_checked(
 pub(in crate::app::plugin) fn resolve_consented_programs(
     global_root: &Path,
     plugin: &LoadedPlugin,
-    env: &orbit_common::Env,
+    search_path: Option<&std::ffi::OsStr>,
     follow: &[String],
     preserve: Option<&PluginProgramGrants>,
 ) -> Result<(PluginProgramGrants, Vec<String>), OrbitError> {
@@ -249,7 +248,7 @@ pub(in crate::app::plugin) fn resolve_consented_programs(
             continue;
         }
         let follow = follow.contains(program);
-        let (path, link) = match resolve_program_with_link(program, env.path()) {
+        let (path, link) = match resolve_program_with_link(program, search_path) {
             Ok(result) => result,
             Err(reason) if follow => return Err(follow_error(program, &reason)),
             Err(reason) => {

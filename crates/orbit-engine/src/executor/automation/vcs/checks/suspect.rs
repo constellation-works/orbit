@@ -12,7 +12,7 @@ use std::path::Path;
 use super::changed_path::candidate_changed_paths;
 use super::history::{HistoryWrite, record_check_history};
 use super::jobs;
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::ci::log_signature;
 use crate::executor::automation::vcs::git::{git_output, git_output_paths};
 use crate::executor::automation::vcs::operations;
@@ -67,7 +67,7 @@ pub(super) struct GreenBaseProof {
 
 /// A mixed failure's candidate attribution needs its own changed source.
 pub(super) fn cites_changed_candidate(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     head: &str,
     base: &str,
@@ -145,9 +145,7 @@ fn base_suspect_legacy_event(
 }
 
 /// Independently guard the repair evidence path, including job-level recovery.
-pub(super) fn watcher_suspicion<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn watcher_suspicion<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     tasks: &[String],
@@ -161,14 +159,19 @@ pub(super) fn watcher_suspicion<
         log,
         signature,
     } = failure;
-    let paths = repository_citations(&host.process_env(), workspace, head, log)?;
+    let paths = repository_citations(
+        &host.run_settings().execution.delivery,
+        workspace,
+        head,
+        log,
+    )?;
     if paths.is_empty() {
         return Ok(None);
     }
     let branch = base_branch.ok_or("the failed check's base branch could not be established")?;
     let branch = branch.strip_prefix("origin/").unwrap_or(branch);
     let tip = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &[
             "rev-parse",
@@ -178,7 +181,7 @@ pub(super) fn watcher_suspicion<
     )
     .or_else(|_| {
         git_output(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace,
             &[
                 "rev-parse",
@@ -189,7 +192,7 @@ pub(super) fn watcher_suspicion<
     })
     .map_err(|error| format!("the failed check's base could not be read: {error}"))?;
     let base = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["merge-base", head, tip.trim()],
     )
@@ -257,7 +260,7 @@ pub(super) fn watcher_suspicion<
 /// a citation outside the checkout that happens to match one only delays a
 /// repair until the base's fresh run decides.
 fn repository_citations(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     head: &str,
     log: &str,
@@ -291,15 +294,13 @@ fn repository_citations(
 /// Whether a matching base check passes. A pass alone only authorizes one
 /// unchanged-head pull-request rerun; only a repeated signature on that
 /// rerun can attribute the failure to the candidate.
-pub(super) fn stale_untouched_failure<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn stale_untouched_failure<H: HostEnvironment + ?Sized>(
     recheck: BaseRecheck<'_, H>,
     job: &CiCommitJobEvidence,
     log: &str,
 ) -> Result<UntouchedBaseEvidence, String> {
     let paths = repository_citations(
-        &recheck.host.process_env(),
+        &recheck.host.run_settings().execution.delivery,
         recheck.workspace,
         recheck.head,
         log,
@@ -310,7 +311,7 @@ pub(super) fn stale_untouched_failure<
 /// Whether `log` cites only repository files the candidate did not change
 /// from `base` to `head`: the precondition for a base-suspect failure.
 pub(super) fn is_untouched_failure(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     head: &str,
     base: &str,
@@ -339,7 +340,7 @@ pub(super) fn started_after_completion(
     }
 }
 
-fn untouched_base_evidence<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn untouched_base_evidence<H: HostEnvironment + ?Sized>(
     recheck: BaseRecheck<'_, H>,
     job: &CiCommitJobEvidence,
     paths: BTreeSet<String>,
@@ -355,8 +356,13 @@ fn untouched_base_evidence<H: HostEnvironment + RuntimeHostProcessEnvironment + 
     if paths.is_empty() {
         return Ok(UntouchedBaseEvidence::Unrelated);
     }
-    let changed = candidate_changed_paths(&host.process_env(), workspace, base, head)
-        .map_err(|error| error.to_string())?;
+    let changed = candidate_changed_paths(
+        &host.run_settings().execution.delivery,
+        workspace,
+        base,
+        head,
+    )
+    .map_err(|error| error.to_string())?;
     if !paths.is_disjoint(&changed) {
         return Ok(UntouchedBaseEvidence::Unrelated);
     }

@@ -13,9 +13,7 @@ use super::spawn::{SpawnError, prepare_sandbox_for_dispatch};
 use super::supervisor::{
     SpawnTraceContext, SpawnWithTimeoutRequest, spawn_for_supervision, spawn_with_timeout,
 };
-use crate::{
-    Dispatch, DispatchError, HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::{Dispatch, DispatchError, HostEnvironment, RunLifecycle};
 
 /// The recovery verdict, without provider output or credential values.
 pub struct AuthProbeOutcome {
@@ -58,9 +56,7 @@ fn credential_source(provider: &str, env: &[(String, String)]) -> String {
 /// Run a declared probe with the leaf launcher, cleared allowlisted environment
 /// (with the probed crew's `env` overlay), sandbox and process-tree timeout.
 /// No activity tools or broker are granted.
-pub fn run_auth_probe<
-    H: Dispatch + HostEnvironment + RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn run_auth_probe<H: Dispatch + HostEnvironment + RunLifecycle + ?Sized>(
     host: &H,
     provider: &str,
     crew_env: &[CrewEnvVar],
@@ -77,9 +73,13 @@ pub fn run_auth_probe<
         ));
     }
     let executor = host.resolve_cli_executor(provider)?;
-    let program =
-        resolve_provider_launcher(&host.process_env(), provider, &executor.command, Some(cwd))
-            .map_err(|error| DispatchError::CliInvocationPermanent(error.message))?;
+    let program = resolve_provider_launcher(
+        &host.run_settings().execution.launcher,
+        provider,
+        &executor.command,
+        Some(cwd),
+    )
+    .map_err(|error| DispatchError::CliInvocationPermanent(error.message))?;
     let resolved = host.resolve_executor_sandbox(provider, None, Some(cwd))?;
     let prepared = prepare_sandbox_for_dispatch(resolved.as_ref())
         .map_err(|error| DispatchError::CliInvocationPermanent(error.message))?;
@@ -124,8 +124,8 @@ pub fn run_auth_probe<
             .iter()
             .map(|(key, value)| ((*key).into(), (*value).into())),
     );
-    let process_env = host.process_env();
-    let tool_env = orbit_tool_env(&process_env, &env)
+    let process_env = host.run_settings().execution.provider.clone();
+    let tool_env = orbit_tool_env(&host.run_settings().execution.launcher, &env)
         .map_err(|error| DispatchError::CliInvocationPermanent(error.message))?;
     env.extend(tool_env);
     let mut spawned = spawn_for_supervision(

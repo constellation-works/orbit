@@ -158,8 +158,9 @@ fn admitted_credentials_reach_the_scoped_worker_environment_and_stay_off_argv() 
         ("CLAUDE_CODE_OAUTH_TOKEN", None),
         ("ANTHROPIC_API_KEY", None),
     ]);
+    let env = orbit_common::Env::capture();
     let policy = orbit_config::ResolvedConfig::load(
-        &orbit_common::Env::capture(),
+        &env,
         &orbit_config::ConfigRoots::global_only(root.path()),
     )
     .expect("policy loads")
@@ -181,7 +182,7 @@ fn admitted_credentials_reach_the_scoped_worker_environment_and_stay_off_argv() 
         .env_remove("ORBIT_ROOT")
         .env("PATH", EXPLICIT_PATH)
         .env("ORBIT_WORKER_CONTEXT_REQUIRED", "1");
-    let scoped = WorkerCommandConfig::for_prepared_worker(Some(limits), policy)
+    let scoped = WorkerCommandConfig::for_prepared_worker(Some(limits), policy, env)
         .contain_prepared(base, "run-1", Ok(()))
         .expect("injected scope availability contains the worker");
 

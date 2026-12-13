@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::git::git_output;
+use crate::context::VcsEnvironment;
 
 /// Task-id markers are short, bracketed, whitespace-free, and mix letters with
 /// digits (`[ORB-10644]`, `[T20260430-31B]`, `[GITHUB-PR-902]`). The bound
@@ -30,7 +31,7 @@ const MAX_MARKER_LEN: usize = 64;
 /// (`[ORB-1, ORB-2]`), or as an `Orbit-Task` trailer value. Quoted `Fixes:`
 /// attribution is excluded, and `max_count` limits only accepted deliveries.
 pub(super) fn commits_matching(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     marker: &str,
     scope: &[&str],
@@ -87,7 +88,7 @@ pub(super) fn commits_matching(
 /// Search for several known ids in one history walk per batch. Keep each
 /// id's independent grep and ownership test, and keep Git's evidence order.
 pub(super) fn commits_matching_ids(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     ids: &BTreeSet<String>,
     scope: &[&str],
@@ -150,7 +151,7 @@ pub(super) fn commits_matching_ids(
 }
 
 fn collect_batch_matches(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     batch: &[&String],
     scope: &[&str],
@@ -221,7 +222,7 @@ fn non_fixes_delivery_grep(escaped_id: &str, list_item: &str) -> String {
 }
 
 fn matching_messages(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     grep: &str,
     scope: &[&str],
@@ -251,7 +252,7 @@ fn matching_messages(
 
 /// Whether any commit reachable from `from` carries `marker`.
 pub(super) fn marker_reachable(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     marker: &str,
     from: &str,

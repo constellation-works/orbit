@@ -8,9 +8,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::attribution::ship_done_attribution;
-use crate::context::{
-    HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
@@ -122,7 +120,7 @@ pub(in crate::executor::automation::vcs) fn resolve_permitted_merge<H: HostEnvir
 }
 
 pub(in crate::executor::automation) fn git_merge<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + Sync + ?Sized,
+    H: RunLifecycle + HostEnvironment + Sync + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -180,9 +178,7 @@ pub(in crate::executor::automation::vcs) fn tagged_candidate_requires_pr_review(
 /// whose candidate diff or tasks match a `completion.hold` rule, or `None`
 /// when the merge may proceed. Only a run whose input carries
 /// `completion: done` is held; a run without it already ends in review.
-fn local_completion_hold<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn local_completion_hold<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     batch_id: &str,
@@ -207,9 +203,13 @@ fn local_completion_hold<
         return Ok(None);
     }
     let workspace_path = resolve_batch_workspace_path(host, input, batch_id)?;
-    let head = git_output(&host.process_env(), &workspace_path, &["rev-parse", "HEAD"])?;
+    let head = git_output(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &["rev-parse", "HEAD"],
+    )?;
     let changed = pull_request_changed_paths(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         input_string_field(input, "base").as_deref(),
         input_string_field(input, "base_sync").as_deref() == Some("local"),
@@ -232,9 +232,7 @@ fn local_completion_hold<
     })))
 }
 
-pub(super) fn merge_batch_pr<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -270,15 +268,18 @@ pub(super) fn merge_batch_pr<
 
     // Get the current branch from the workspace
     let head = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?;
     let head = head.trim().to_string();
     // The full commit the checks below judge. The provider merges only this
     // head, so a push that lands before the merge request is refused.
-    let reviewed_head_sha =
-        git_output(&host.process_env(), &workspace_path, &["rev-parse", "HEAD"])?;
+    let reviewed_head_sha = git_output(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &["rev-parse", "HEAD"],
+    )?;
     let reviewed_head_sha = reviewed_head_sha.trim().to_string();
     let base = input_string_field(input, "base").unwrap_or_else(|| "main".to_string());
     let base_sync_mode = base_sync_mode_from_input(input)?;
@@ -307,7 +308,7 @@ pub(super) fn merge_batch_pr<
     }
 
     ensure_branch_fresh_against_base(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &head,
         &base,
@@ -361,7 +362,7 @@ pub(super) fn merge_batch_pr<
     // "Automatically delete head branches" enabled, so the remote ref may
     // already be gone — ignore errors.
     let _ = git_command_success(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &["push", "origin", "--delete", &head],
     );
@@ -461,7 +462,7 @@ fn confirm_batch_merge<H: HostEnvironment + ?Sized>(
     }
 }
 
-fn resolve_batch_workspace_path<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn resolve_batch_workspace_path<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     batch_id: &str,
@@ -471,7 +472,7 @@ fn resolve_batch_workspace_path<H: HostEnvironment + RuntimeHostProcessEnvironme
         None => {
             let repo_root = host.run_settings().repo_root()?.to_owned();
             crate::executor::automation::vcs::worktree::resolve_shared_worktree_path(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 Path::new(&repo_root),
                 batch_id,
             )

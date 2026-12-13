@@ -114,6 +114,7 @@ mod plugin_enablement;
 mod plugins;
 mod provider_limit;
 mod raw;
+mod reader;
 mod registry;
 mod regression_layers;
 mod resolved;
@@ -176,6 +177,7 @@ pub use provider_limit::{
     ProviderLimitExplicitCrews, ProviderLimitPolicy, ProviderLimitTarget, ProviderLimitThreshold,
     USAGE_PRESSURE_CAP, USAGE_PRESSURE_STRENGTH, UsagePressurePolicy,
 };
+pub use reader::ConfigReader;
 pub use registry::{
     AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT, AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES,
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,

@@ -9,7 +9,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr_answers::{
@@ -39,7 +39,7 @@ pub(in crate::executor::automation::vcs) struct BaseRefreshOwner<'a> {
 /// provider's status and adapter proof are re-read after reserving, before
 /// the single write. No caller-authored evidence reaches this operation.
 pub(in crate::executor::automation::vcs) fn recover<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     owner: BaseRefreshOwner<'_>,
@@ -96,13 +96,13 @@ pub(in crate::executor::automation::vcs) fn recover<
             return Ok(RefreshStep::Changed);
         }
         crate::executor::automation::vcs::checks::verify_published_base_update(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace,
             candidate,
             status,
         )?;
         let parents = crate::executor::automation::vcs::git::git_output(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace,
             &[
                 "rev-list",
@@ -126,7 +126,7 @@ pub(in crate::executor::automation::vcs) fn recover<
             ));
         }
         let tree = crate::executor::automation::vcs::git::git_output(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace,
             &[
                 "rev-parse",
@@ -246,7 +246,7 @@ pub(in crate::executor::automation::vcs) fn recover<
             let observed = read_pr_status_before(host, workspace, &number, deadline_ms)?;
             if observed.head_sha.as_deref() != Some(&request.head_sha) {
                 crate::executor::automation::vcs::checks::verify_published_base_update(
-                    &host.process_env(),
+                    &host.run_settings().execution.delivery,
                     workspace,
                     candidate,
                     &observed,
@@ -268,7 +268,7 @@ fn refused(reason: &str) -> OrbitError {
 /// published/review pins still supply the candidate; Git supplies its base.
 /// Missing checkpoints leave recovery unavailable, never weaken those pins.
 pub(in crate::executor::automation::vcs) fn owner_candidate(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     input: &Value,
     pin: &DeliveryPin,

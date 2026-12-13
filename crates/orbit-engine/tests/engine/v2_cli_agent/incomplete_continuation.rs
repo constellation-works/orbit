@@ -99,10 +99,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for ContinuationHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ContinuationHost {}
-}
-
 struct Fixture {
     temp: TempDir,
     _fake: FakeCli,

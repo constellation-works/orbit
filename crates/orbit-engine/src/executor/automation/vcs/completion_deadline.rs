@@ -55,6 +55,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use super::operations::{DEFAULT_TIMEOUT_MS, process};
+use crate::context::VcsEnvironment;
 
 #[cfg(feature = "test-support")]
 pub use fixture::with_prerequisite_clock;
@@ -112,7 +113,7 @@ impl Deadline {
     /// read killed at the per-read cap while budget remains keeps its error.
     pub(super) fn execute(
         self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         program: &str,
         args: Vec<String>,
         workspace: &Path,

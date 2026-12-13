@@ -12,7 +12,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::context::{AGENT_STALL_MINUTES, GeneratedPath, PrConfig, UnlockedPathValidation};
+use crate::context::{
+    AGENT_STALL_MINUTES, ExecutionSettings, GeneratedPath, PrConfig, UnlockedPathValidation,
+};
 
 /// Resolved host and workspace configuration for an engine run.
 ///
@@ -21,6 +23,8 @@ use crate::context::{AGENT_STALL_MINUTES, GeneratedPath, PrConfig, UnlockedPathV
 /// rather than invoking individual configuration getters on the host trait.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunSettings {
+    /// Process inputs resolved from the composing host's startup snapshot.
+    pub execution: ExecutionSettings,
     /// `completion.hold`: admitted rules, in configured order, that keep a
     /// completion-authorized run's task in `review`. Empty holds nothing.
     pub completion_hold_rules: Vec<CompletionHoldRule>,
@@ -118,6 +122,7 @@ impl RunSettings {
 impl Default for RunSettings {
     fn default() -> Self {
         Self {
+            execution: ExecutionSettings::default(),
             completion_hold_rules: Vec::new(),
             workspace_base_branch: "main".to_string(),
             unlocked_path_validation: UnlockedPathValidation::default(),

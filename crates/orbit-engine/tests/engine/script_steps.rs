@@ -143,10 +143,6 @@ impl_test_host! { impl Recovery for ScriptedRunHost {} }
 
 impl_test_host! { impl ReviewGate for ScriptedRunHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ScriptedRunHost {}
-}
-
 fn script_job() -> orbit_types::workflow::JobV2 {
     let asset = json!({
         "schemaVersion": 2,
@@ -431,10 +427,6 @@ fn a_host_without_the_script_profile_refuses_before_spawn_and_records_the_refusa
     impl_test_host! { impl Recovery for NullHost {} }
 
     impl_test_host! { impl ReviewGate for NullHost {} }
-
-    impl_test_host! {
-        impl RuntimeHostProcessEnvironment for NullHost {}
-    }
 
     let (audit, store, _audit_root) = audited_writer("jrun-script-refused");
     let error = execute_job_with_resume(

@@ -20,6 +20,7 @@ use orbit_types::workflow::handoff::AlreadyResolved;
 use serde_json::{Value, json};
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::handoff::reports_failure;
@@ -88,7 +89,7 @@ pub(in crate::executor::automation::vcs::commit) fn checkpoint(
 /// Recheck the checkpoint on the live worktree: HEAD is the pinned
 /// base and nothing is pending.
 pub(in crate::executor::automation::vcs::commit) fn verify_handoff(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     task: &Task,
     workspace: &Path,
     checkpoint: &Value,

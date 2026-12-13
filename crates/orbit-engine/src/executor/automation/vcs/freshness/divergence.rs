@@ -3,6 +3,7 @@
 use orbit_common::OrbitError;
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, commit_sha, git_output, resolve_worktree_start_point,
 };
@@ -17,7 +18,7 @@ pub(in crate::executor::automation::vcs) struct BranchFreshness {
 }
 
 pub(in crate::executor::automation::vcs) fn original_base_sha(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     head_sha: &str,
     target_base_sha: &str,
@@ -39,7 +40,7 @@ pub(in crate::executor::automation::vcs) fn original_base_sha(
 }
 
 pub(in crate::executor::automation::vcs) fn ensure_branch_fresh_against_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     head: &str,
     base: &str,
@@ -60,7 +61,7 @@ pub(in crate::executor::automation::vcs) fn ensure_branch_fresh_against_base(
 }
 
 pub(in crate::executor::automation::vcs) fn branch_freshness_against_ref(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     head: &str,
     base_ref: &str,
@@ -93,7 +94,7 @@ pub(in crate::executor::automation::vcs) fn branch_freshness_against_ref(
 }
 
 pub(in crate::executor::automation::vcs) fn remote_branch_sha(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch: &str,
 ) -> Result<Option<String>, OrbitError> {

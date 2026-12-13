@@ -111,6 +111,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for ShellHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 orbit_registry_root: Some("/authoritative/registry".to_string()),
                 orbit_workspace_selector: Some("ws_owner".to_string()),
                 repo_root: Some(self.root.to_string_lossy().into_owned()),
@@ -125,10 +126,6 @@ impl_test_host! { impl RunLifecycle for ShellHost {} }
 impl_test_host! { impl Recovery for ShellHost {} }
 
 impl_test_host! { impl ReviewGate for ShellHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ShellHost {}
-}
 
 fn a_nonzero_exit_fails_the_activity_and_is_audited() {
     let repo = tempfile::tempdir().expect("tempdir");

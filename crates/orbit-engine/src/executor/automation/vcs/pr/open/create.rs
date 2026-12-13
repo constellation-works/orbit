@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::{evidence, lookup, superseded, template};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::base::obsolescence::ensure_base_can_still_land;
 use crate::executor::automation::vcs::candidate_resume::source_repair;
@@ -28,7 +28,7 @@ use crate::executor::automation::vcs::pr::{draft_recovery, labels, screenshots, 
 use crate::executor::automation::vcs::remote_probe;
 
 pub(in crate::executor::automation) fn pr_open<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + Sync + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Sync + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -67,9 +67,7 @@ pub(in crate::executor::automation) fn pr_open<
     }
 }
 
-fn open_or_reuse_pr<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,
@@ -79,7 +77,7 @@ fn open_or_reuse_pr<
     let base_ref = required_input_string(input, "base_ref").map_err(invalid_prepare)?;
     let base_sha = required_input_string(input, "base_sha").map_err(invalid_prepare)?;
     let current_branch = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &context.workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )
@@ -98,7 +96,7 @@ fn open_or_reuse_pr<
     // was deleted (or restored to its pre-merge tip) still resolves, so every
     // later step would report success against a PR nobody merges again.
     ensure_base_can_still_land(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &context.workspace_path,
         "pr_open",
         base,
@@ -109,14 +107,14 @@ fn open_or_reuse_pr<
     // [ORB-11333] A before-PR gate binds to exact head and base commits. The
     // PR is only opened for the candidate the reviewer actually settled.
     evidence::ensure_reviewed_candidate(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &context.workspace_path,
         input,
         base_sha,
     )
     .map_err(|error| Box::new((FailedHandoffPhase::StaleReviewGate, error)))?;
     let freshness = branch_freshness_against_ref(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &context.workspace_path,
         head,
         base_ref,
@@ -132,7 +130,7 @@ fn open_or_reuse_pr<
         )));
     }
     let diff_output = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &context.workspace_path,
         &["diff", "--name-only", &format!("{base_sha}...{head}")],
     )
@@ -168,7 +166,7 @@ fn open_or_reuse_pr<
             Some(body) => (body, Vec::new()),
             None => {
                 let template = template::body_template_text(
-                    &host.process_env(),
+                    &host.run_settings().execution.delivery,
                     &context.workspace_path,
                     &context.tasks,
                     &pr_config,

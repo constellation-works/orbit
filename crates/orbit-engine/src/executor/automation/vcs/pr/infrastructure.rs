@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::auto_fix::{hold_auto_fix_stop, stopped, stopped_by};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr_answers::answers::{
@@ -67,7 +67,7 @@ fn record<H: RunLifecycle + ReviewGate + ?Sized>(
 }
 
 fn exact_remote(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &str,
     status: &PullRequestStatus,
     evidence: &PrInfrastructureEvidence,
@@ -142,9 +142,7 @@ fn unreadable_prerequisite_evidence_stop(pr: &str, error: &OrbitError) -> OrbitE
 /// failed prerequisite or zero-job workflow, obtain complete typed evidence
 /// before admission.
 /// A lost mutation reply spends the reservation; only observation follows.
-pub(super) fn recover<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn recover<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     owner: &InfrastructureOwner<'_>,
     workspace: &str,
@@ -171,7 +169,13 @@ pub(super) fn recover<
                 DeliveryRefusal::CompletionBudgetExpired,
             ));
         }
-        exact_remote(&host.process_env(), workspace, status, evidence, deadline)?;
+        exact_remote(
+            &host.run_settings().execution.delivery,
+            workspace,
+            status,
+            evidence,
+            deadline,
+        )?;
         let observed = host
             .run_private_vcs_operation(
                 operations::CI_PREREQUISITE_OBSERVE,
@@ -251,7 +255,13 @@ pub(super) fn recover<
     let evidence: PrInfrastructureEvidence =
         serde_json::from_value(response["evidence"].clone())
             .map_err(|error| stopped(pr, &format!("unreadable prerequisite evidence: {error}")))?;
-    exact_remote(&host.process_env(), workspace, status, &evidence, deadline)?;
+    exact_remote(
+        &host.run_settings().execution.delivery,
+        workspace,
+        status,
+        &evidence,
+        deadline,
+    )?;
     if deadline.remaining().is_err() {
         return Err(hold_auto_fix_stop(
             stopped(
@@ -266,7 +276,7 @@ pub(super) fn recover<
         PrInfrastructureAdmission::Refused(reason) => Err(stopped(pr, &reason)),
         PrInfrastructureAdmission::Observe(reservation) => {
             exact_remote(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 workspace,
                 status,
                 &reservation.evidence,
@@ -287,7 +297,13 @@ pub(super) fn recover<
                 "original",
                 &json!(reservation),
             )?;
-            exact_remote(&host.process_env(), workspace, status, &evidence, deadline)?;
+            exact_remote(
+                &host.run_settings().execution.delivery,
+                workspace,
+                status,
+                &evidence,
+                deadline,
+            )?;
             // The adapter rechecks policy, latest attempt and source evidence
             // immediately before this single-shot mutation. Never retry it.
             let reply = host.run_private_vcs_operation(operations::CI_RERUN_FAILED, json!({"workspace_path":workspace,"run_id":evidence.run_id.to_string(),"prerequisite":evidence,"deadline_ms":deadline_ms}));

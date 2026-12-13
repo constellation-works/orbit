@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     git_failure_error, git_output_raw, git_run, git_success,
 };
@@ -19,7 +20,7 @@ pub(super) const TRASH_DELETE_TIMEOUT_MS: u64 = 600_000;
 /// `force = false`, except for a dirty worktree whose candidate it has just
 /// verified recoverable and unchanged.
 pub(super) fn remove_worktree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     workspace_path: &Path,
     branch_name: Option<&str>,
@@ -129,7 +130,7 @@ pub(super) fn remove_unregistered_directory(path: &Path) -> Result<(), OrbitErro
 /// propagates as-is; a timeout goes to [`recover_timed_out_removal`], which
 /// re-establishes Git's verdict independently before touching anything.
 fn remove_worktree_without_force(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     workspace_path: &Path,
 ) -> Result<(), OrbitError> {
@@ -157,7 +158,7 @@ fn remove_worktree_without_force(
 /// or whose checks cannot complete inside the Git budget — is left in place
 /// with its registration intact and reported as an error.
 fn recover_timed_out_removal(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     timeout_ms: u64,
 ) -> Result<(), OrbitError> {
@@ -175,7 +176,7 @@ fn recover_timed_out_removal(
 /// working tree with the index untouched — the footprint Git's own physical
 /// delete leaves once its checks have passed, and one that loses no bytes.
 fn verify_interrupted_removal(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<(), String> {
     // Without its `.git` link, Git would resolve an enclosing repository and
@@ -242,7 +243,7 @@ fn same_directory(left: &Path, right: &Path) -> bool {
 /// Mirrors Git's own submodule refusal: a gitlink whose directory still has
 /// content may hold history that exists nowhere else.
 fn has_populated_gitlink(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<bool, String> {
     let staged = git_output_raw(process_env, workspace_path, &["ls-files", "--stage", "-z"])
@@ -265,7 +266,7 @@ fn has_populated_gitlink(
 /// never waits on the bulk delete, and a delete that never finishes leaves
 /// only a `.trash-*` leftover behind, never a dangling worktree registration.
 fn relocate_worktree_to_trash(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<(), OrbitError> {
     let trash_path = trash_sibling_path(workspace_path)?;
@@ -276,7 +277,7 @@ fn relocate_worktree_to_trash(
             trash_path.display()
         ))
     })?;
-    spawn_trash_deletion(process_env.clone(), trash_path);
+    spawn_trash_deletion(process_env.delivery_settings(), trash_path);
     Ok(())
 }
 
@@ -306,7 +307,7 @@ fn trash_sibling_path(workspace_path: &Path) -> Result<PathBuf, OrbitError> {
 /// Fire-and-forget: the caller has already pruned Git's view of this worktree
 /// by the time this runs. A failure here strands a `.trash-*` directory for
 /// manual or later cleanup; it never resurfaces as a GC error.
-fn spawn_trash_deletion(process_env: orbit_common::Env, trash_path: PathBuf) {
+fn spawn_trash_deletion(process_env: crate::context::DeliverySettings, trash_path: PathBuf) {
     std::thread::spawn(move || {
         let request = ExecRequest {
             program: "rm".to_string(),
@@ -317,7 +318,7 @@ fn spawn_trash_deletion(process_env: orbit_common::Env, trash_path: PathBuf) {
             environment_mode: EnvironmentMode::Inherit,
             debug: false,
         };
-        match run_process(&process_env, &request, &NoSandbox) {
+        match run_process(process_env.command_inputs(), &request, &NoSandbox) {
             Ok(outcome) if outcome.success => {}
             Ok(outcome) => tracing::warn!(
                 path = %trash_path.display(),

@@ -7,7 +7,7 @@ use std::path::Path;
 use super::base::claim::failing_tests_selection;
 use super::baseline::BaselineCheck;
 use super::required::command::{RequiredCommandRun, VALIDATION_TIMEOUT_MS, run_required_command};
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::HostEnvironment;
 
 /// An attempted replay is retained even when it fails or cannot prove coverage.
 pub(super) struct CandidateRerun {
@@ -15,7 +15,7 @@ pub(super) struct CandidateRerun {
     pub(super) flaky: Option<FlakyValidation>,
 }
 
-pub(super) fn rerun_failed_tests<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn rerun_failed_tests<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     candidate: &str,

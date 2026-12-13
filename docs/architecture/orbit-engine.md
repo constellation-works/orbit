@@ -42,7 +42,7 @@ Activity-job helpers declare the host capabilities they use. Script steps use `D
 - `executor/automation/vcs/operations/` separates private operation dispatch, input parsing, process execution, push retries, and the PR operation family under `executor/automation/vcs/operations/pr/` (queries, create, merge, branch/close mutations, body edits, labels, and ready transitions). `executor/automation/vcs/candidate_resume/` separates candidate lookup from applying and recording a resume; required candidate validation remains in `candidate_validate.rs`.
 - `executor/automation/vcs/landing/` splits the owner's handoff landing by phase; failed hosted-check classification lives in `executor/automation/vcs/checks/`, shared by landing, PR auto-fix and completion, base refresh and claim; `executor/automation/vcs/pr/complete/` splits PR completion the same way. `executor/automation/vcs/pr/auto_fix/` separates admission and stop verdicts, check classification, repair evidence, published-head adoption, and local publication; `executor/automation/vcs/pr/open/` separates create-or-reuse, templates, superseded PR closure, evidence, and lookup/output projection. `executor/automation/vcs/base/` groups the modules that keep a delivery current with its base, and `executor/automation/vcs/required/` runs a required validation command, keeps its bounded output and evidence, and judges a result once for the owner's delivery path and a claimed leaf (`judgment.rs`: base comparison, known red, failing-test replay, typed failure).
 - `executor/automation/vcs/pr/delivery/` separates delivery identity from check state; `executor/automation/vcs/git/` separates command execution, fetch and timeout budgets.
-- Functions in `executor/automation/` declare the host capabilities used by their call paths. Only the action dispatchers `execute_action` and `execute_engine_action`, which reach every capability, keep `RuntimeHost`. Code that runs Git locally also requires `RuntimeHostProcessEnvironment` when it reads the host's process environment.
+- Functions in `executor/automation/` declare the host capabilities used by their call paths. Only the action dispatchers `execute_action` and `execute_engine_action`, which reach every capability, keep `RuntimeHost`. Code that runs Git locally receives delivery inputs through `RuntimeHostRunSettings`.
 
 ## RuntimeHost capability triples
 
@@ -59,8 +59,6 @@ Each `RuntimeHost` capability trait has one definition file, one production `Eng
 Declare all three files upfront when the trait surface changes; recent `Dispatch` additions (`run_script_line`, `load_script_act`, `record_script_act`, `record_resident_conversation_ref`) each widened mid-run onto all three.
 
 The environment row has one exception. `RuntimeHostRunSettings` is defined in the facade `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`, so a change to its required method declares that file as the definition, with the row's `EngineHost` impl and `__orbit_test_host_run_settings` default files.
-
-`RuntimeHostProcessEnvironment` is the sixth `RuntimeHost` supertrait and sits outside the triple rule: the capability groups are the five traits above. It is defined in `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`, implemented for `EngineHost` in `crates/orbit-core/src/adapter/engine_host/runtime_host/host/mod.rs`, and defaulted by its arm of `impl_test_host!` in `crates/orbit-engine/src/test_support/host/mod.rs`. A change to its required method declares those three facade files up front.
 
 ## Hosted check dependency order
 

@@ -12,7 +12,10 @@ use crate::app::resident::ResidentConfigCalls;
 pub(super) fn set(core: &Core, input: &Value) -> Result<Value, OrbitError> {
     let call = ResidentConfigCalls(core.base()).validate(input)?;
     #[cfg(feature = "test-support")]
-    super::write::write_gate::wait(core.base().env(), "resident-after-validation");
+    super::write::write_gate::wait(
+        core.base().environment().config_write_gate.as_deref(),
+        "resident-after-validation",
+    );
     let outcome = set_key_bound_for_caller(
         core,
         &caller_for_core(core),

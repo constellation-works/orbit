@@ -11,9 +11,10 @@ use std::path::Path;
 use super::conflict::{pipeline_checkpoint_string, pipeline_step};
 use super::preserve::recorded_spec_digest;
 use super::{FOREIGN_REBASE_EVENT, LANDING_REVIEW_STEPS, PipelineFailure, REVIEW_ADMISSION_STEPS};
+use crate::context::RuntimeHostRunSettings;
 use crate::context::{
-    HostEnvironment, ReviewGate, ReviewReleaseRequest, RunLifecycle, RuntimeHostProcessEnvironment,
-    TaskAutomationUpdate,
+    HostEnvironment, ReviewGate, ReviewReleaseRequest, RunLifecycle, TaskAutomationUpdate,
+    VcsEnvironment,
 };
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
@@ -93,7 +94,7 @@ pub(super) fn ensure_failure_handoff_ownership<H: RunLifecycle + ?Sized>(
 /// could not be made is recorded rather than raised so the original failure
 /// stays authoritative.
 pub(super) fn push_incomplete_landing_reviewer_commit<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -113,9 +114,7 @@ pub(super) fn push_incomplete_landing_reviewer_commit<
     )
 }
 
-fn push_landing_reviewer_commit<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn push_landing_reviewer_commit<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -133,7 +132,12 @@ fn push_landing_reviewer_commit<
         .ok_or_else(|| missing("sync_base", "head"))?;
     let published = pipeline_checkpoint_string(input, "push", "local_sha")
         .ok_or_else(|| missing("push", "local_sha"))?;
-    if commit_sha(&host.process_env(), &workspace_path, &branch)? == published {
+    if commit_sha(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &branch,
+    )? == published
+    {
         return Ok(json!({"decision": "no_reviewer_commit", "published_head_sha": published}));
     }
     let mut pushed = push_batch_changes_inner(
@@ -153,9 +157,7 @@ fn push_landing_reviewer_commit<
 /// work onto `refs/orbit/candidates/<task>/<run>` (never pushing rejected or
 /// unvalidated commits to the PR head branch), or save an uncommitted diff as
 /// a task artifact when a commit/push fails.
-pub(super) fn preserve_landing_reviewer_repair<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn preserve_landing_reviewer_repair<H: HostEnvironment + ?Sized>(
     host: &H,
     task: &orbit_types::task::Task,
     run_id: &str,
@@ -177,9 +179,7 @@ pub(super) fn preserve_landing_reviewer_repair<
     ))
 }
 
-fn preserve_landing_reviewer_repair_inner<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn preserve_landing_reviewer_repair_inner<H: HostEnvironment + ?Sized>(
     host: &H,
     task: &orbit_types::task::Task,
     run_id: &str,
@@ -200,7 +200,7 @@ fn preserve_landing_reviewer_repair_inner<
     };
     let branch = pipeline_checkpoint_string(input, "sync_base", "head").or_else(|| {
         git_output(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &worktree,
             &["branch", "--show-current"],
         )
@@ -228,7 +228,8 @@ fn preserve_landing_reviewer_repair_inner<
 
     let mut committed_by_handoff = false;
     if failed_step_id == "landing_review"
-        && let Ok(uncommitted) = uncommitted_paths(&host.process_env(), &worktree)
+        && let Ok(uncommitted) =
+            uncommitted_paths(&host.run_settings().execution.delivery, &worktree)
         && !uncommitted.is_empty()
     {
         let reviewer_model = admitted
@@ -241,59 +242,69 @@ fn preserve_landing_reviewer_repair_inner<
         let commit_type = CommitType::for_bundle(std::iter::once(task.task_type));
         let message =
             partial_repair_message(commit_type, &task.id, run_id, "landing_review", attempt_id);
-        match commit_reviewer_repairs(&host.process_env(), &worktree, reviewer_model, &message) {
+        match commit_reviewer_repairs(
+            &host.run_settings().execution.delivery,
+            &worktree,
+            reviewer_model,
+            &message,
+        ) {
             Ok(Some(_)) => committed_by_handoff = true,
             Ok(None) => {}
-            Err(commit_error) => match capture_uncommitted_diff(&host.process_env(), &worktree) {
-                Ok(Some(diff)) => {
-                    let artifact_path = format!("landing-review-uncommitted-{run_id}.patch");
-                    return (
-                        json!({
-                            "decision": "commit_refused",
-                            "published_head_sha": published,
-                            "error": commit_error.to_string(),
-                            "diff_artifact": artifact_path,
-                        }),
-                        Some(TaskArtifact::from_bytes(artifact_path, diff)),
-                    );
+            Err(commit_error) => {
+                match capture_uncommitted_diff(&host.run_settings().execution.delivery, &worktree) {
+                    Ok(Some(diff)) => {
+                        let artifact_path = format!("landing-review-uncommitted-{run_id}.patch");
+                        return (
+                            json!({
+                                "decision": "commit_refused",
+                                "published_head_sha": published,
+                                "error": commit_error.to_string(),
+                                "diff_artifact": artifact_path,
+                            }),
+                            Some(TaskArtifact::from_bytes(artifact_path, diff)),
+                        );
+                    }
+                    Ok(None) => {
+                        return (
+                            json!({
+                                "decision": "commit_refused",
+                                "published_head_sha": published,
+                                "error": commit_error.to_string(),
+                            }),
+                            None,
+                        );
+                    }
+                    Err(diff_error) => {
+                        return (
+                            json!({
+                                "decision": "commit_refused",
+                                "published_head_sha": published,
+                                "error": commit_error.to_string(),
+                                "diff_error": diff_error.to_string(),
+                            }),
+                            None,
+                        );
+                    }
                 }
-                Ok(None) => {
-                    return (
-                        json!({
-                            "decision": "commit_refused",
-                            "published_head_sha": published,
-                            "error": commit_error.to_string(),
-                        }),
-                        None,
-                    );
-                }
-                Err(diff_error) => {
-                    return (
-                        json!({
-                            "decision": "commit_refused",
-                            "published_head_sha": published,
-                            "error": commit_error.to_string(),
-                            "diff_error": diff_error.to_string(),
-                        }),
-                        None,
-                    );
-                }
-            },
+            }
         }
     }
 
     let head_sha = match branch.as_deref() {
-        Some(branch_name) => {
-            commit_sha(&host.process_env(), &worktree, branch_name).or_else(|_| {
-                git_output(
-                    &host.process_env(),
-                    &worktree,
-                    &["rev-parse", "--verify", "HEAD^{commit}"],
-                )
-            })
-        }
+        Some(branch_name) => commit_sha(
+            &host.run_settings().execution.delivery,
+            &worktree,
+            branch_name,
+        )
+        .or_else(|_| {
+            git_output(
+                &host.run_settings().execution.delivery,
+                &worktree,
+                &["rev-parse", "--verify", "HEAD^{commit}"],
+            )
+        }),
         None => git_output(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &worktree,
             &["rev-parse", "--verify", "HEAD^{commit}"],
         ),
@@ -343,7 +354,7 @@ fn preserve_landing_reviewer_repair_inner<
             // Disable rename detection for both the inventory and patch: each
             // endpoint must pass the path guard independently, including deletions.
             let patch = git_output_paths(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 &worktree,
                 &[
                     "diff",
@@ -378,7 +389,7 @@ fn preserve_landing_reviewer_repair_inner<
                 args.extend_from_slice(BINARY_PATCH_DIFF_ARGS);
                 args.extend([published.as_str(), head_sha.as_str(), "--"]);
                 args.extend(pathspecs.iter().map(String::as_str));
-                git_output_bytes(&host.process_env(), &worktree, &args).ok()
+                git_output_bytes(&host.run_settings().execution.delivery, &worktree, &args).ok()
             })
             .filter(|diff| !diff.iter().all(u8::is_ascii_whitespace))
             .map(|diff| orbit_common::security::redaction::redact_all_bytes(&diff));
@@ -528,7 +539,7 @@ fn typed_reason(error_code: &str, error_message: &str) -> String {
 /// `head-name` must name the prepared head SHA, base SHA, and branch. Without
 /// that checkpoint no Orbit step started a rebase, so none is owned.
 pub(super) fn prepared_attempt_owns_rebase(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace_path: &Path,
 ) -> Result<bool, OrbitError> {
@@ -545,7 +556,7 @@ pub(super) fn prepared_attempt_owns_rebase(
 /// Leave a rebase this run did not start untouched: no abort, commit, push,
 /// or PR. The task is blocked with the rebase provenance so an operator can
 /// inspect the worktree; the original step error stays authoritative.
-pub(super) fn refuse_foreign_rebase<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn refuse_foreign_rebase<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     task: &orbit_types::task::Task,
     run_id: &str,
@@ -554,7 +565,8 @@ pub(super) fn refuse_foreign_rebase<H: RunLifecycle + RuntimeHostProcessEnvironm
     _error_message: &str,
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
-    let provenance = rebase_provenance_summary(&host.process_env(), workspace_path);
+    let provenance =
+        rebase_provenance_summary(&host.run_settings().execution.delivery, workspace_path);
     let note = format!(
         "failure handoff refused a rebase this run did not start: run={run_id}, \
          failed_step={failed_step_id}, {provenance}; nothing was aborted, committed, pushed, \

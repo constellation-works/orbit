@@ -42,9 +42,6 @@ BASELINE = "scripts/architecture/architecture-ratchet-baseline.json"
 CRATES = "crates"
 # Each count and the open task that takes it to zero.
 DEFINITIONS = {
-    # ORB-36485
-    "env_process_env_method_calls":
-        "calls of a `process_env()` method on a runtime or host value (`.process_env()`)",
     # ORB-36486
     "worker_or_owner_reads":
         "calls that read the worker invocation or the coordination owner",
@@ -56,14 +53,11 @@ FN_BEFORE = re.compile(r"\bfn\s+$")
 OWNER_READ = re.compile(
     r"\b(worker_invocation|coordination_write_owner|coordination_task_reads_visible"
     r"|coordination_task_write_refusal)\s*\(")
-# The two replacements for direct `std::env` reads (§8): a call that fetches
-# the whole captured `Env` at the point of use. The global shape is a free
-# call of `composition_env()`, `captured_env()` or `process_env()`; a method
-# call through `.` is the other shape and is not counted here. Definitions
+# Free accessors of the former global snapshot (§8). Dotted method calls
+# are outside this check. Definitions
 # (`fn composition_env`, `fn captured_env`, `fn process_env`) are excluded by
 # `preceded_by_fn`.
 ENV_GLOBAL_ACCESSOR = re.compile(r"\b(composition_env|captured_env|process_env)\s*\(")
-ENV_METHOD = re.compile(r"\.\s*process_env\s*\(")
 
 
 def preceded_by_fn(masked, start):
@@ -111,9 +105,6 @@ def global_accessor_calls(sources):
 def measure(sources):
     """Return {count key: [location, ...]}; each count is the length of its list."""
     counts = {}
-    counts["env_process_env_method_calls"] = [
-        source.location(match.start())
-        for source in sources for match in ENV_METHOD.finditer(source.masked)]
     counts["worker_or_owner_reads"] = [
         source.location(match.start(), match.group(1))
         for source in sources for match in OWNER_READ.finditer(source.masked)

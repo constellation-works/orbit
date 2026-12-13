@@ -24,7 +24,7 @@ impl JobAutomationPort for JobPort<'_> {
     fn source_repository(&self) -> Result<String, OrbitError> {
         Source::new(
             &self.0.base().paths().repo_root,
-            self.0.base().execution_env_policy().process_env(),
+            self.0.base().environment().delivery_environment(),
         )
         .repository()
         .map_err(orbit_automation::automation_error_to_orbit)

@@ -33,6 +33,7 @@ use std::time::Duration;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::build_output::{host_validation_source, host_validation_target_key};
+use crate::context::VcsEnvironment;
 
 /// Where leases live, relative to the primary checkout: beside the targets,
 /// never inside them, so listing the targets lists only targets.
@@ -99,7 +100,7 @@ pub struct ScratchHostTargetLease {
 /// built it before the target exists. The descriptor-bound collector runs
 /// on Linux and macOS; elsewhere output is retained and the lease holds nothing.
 pub fn lease_scratch_host_target(
-    _process_env: &orbit_common::Env,
+    _process_env: &dyn VcsEnvironment,
     checkout: &Path,
     kind: ScratchHostTarget,
 ) -> Result<ScratchHostTargetLease, OrbitError> {

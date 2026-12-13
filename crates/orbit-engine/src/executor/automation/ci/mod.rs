@@ -47,7 +47,7 @@ use std::collections::BTreeSet;
 
 use super::github_host::{OUTCOME_CAPABILITY_UNAVAILABLE, query_root};
 use super::input::input_string_field;
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, RunLifecycle};
 
 /// The queries ran and found no current, non-superseded failure.
 pub(super) const OUTCOME_NO_CURRENT_FAILURE: &str = "no_current_failure";
@@ -99,13 +99,14 @@ pub(super) fn bounded_u64(
 }
 
 /// Collect forge CI outcomes and the job evidence used to classify failures.
-pub fn collect_ci_evidence<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn collect_ci_evidence<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    let queries = query::HostCiQueries::new(host.process_env(), &query_root(host, input)?);
+    let queries = query::HostCiQueries::new(
+        host.run_settings().execution.delivery.clone(),
+        &query_root(host, input)?,
+    );
     // A sweep before the last rate limit's reset reads nothing from GitHub.
     let now = chrono::Utc::now();
     let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or_default();

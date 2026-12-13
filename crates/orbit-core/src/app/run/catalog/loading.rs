@@ -1,6 +1,5 @@
 use chrono::{DateTime, Utc};
 use orbit_automation::condition::{CheckedJobWaits, check_job_waits};
-use orbit_common::Env;
 use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, GIT_OUTPUT_LIMIT};
 use orbit_common::process::run_bounded_capped;
 use orbit_common::{NotFoundKind, OrbitError};
@@ -12,7 +11,6 @@ use serde_json::Value;
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::DEFAULT_JOB_FILES;
@@ -458,10 +456,7 @@ pub(super) fn load_plugin_job_files(
 }
 
 pub(super) fn v2_job_asset_dirs(rt: &Base) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
-    v2_job_asset_dirs_with_env(
-        rt,
-        v2_job_env_dirs(rt.execution_env_policy().process_env()).as_deref(),
-    )
+    v2_job_asset_dirs_with_env(rt, rt.environment().job_catalog_dirs.as_deref())
 }
 
 pub(super) fn v2_job_asset_dirs_with_env(
@@ -483,10 +478,7 @@ pub(super) fn v2_job_membership_dirs(rt: &Base) -> Vec<CatalogDirectory<V2JobCat
     let mut dirs = CatalogDirectoryList::default();
     // Same layering as named execution, with the workspace dir always
     // present so one parse covers both default and custom job names.
-    push_v2_job_env_dirs(
-        &mut dirs,
-        v2_job_env_dirs(rt.execution_env_policy().process_env()).as_deref(),
-    );
+    push_v2_job_env_dirs(&mut dirs, rt.environment().job_catalog_dirs.as_deref());
     dirs.push(
         rt.paths().global_dir.join("resources/jobs"),
         V2JobCatalogDirKind::Global,
@@ -562,7 +554,7 @@ pub(super) fn v2_job_asset_dirs_for_execution(
     v2_job_asset_dirs_for_execution_with_env(
         rt,
         job_id,
-        v2_job_env_dirs(rt.execution_env_policy().process_env()).as_deref(),
+        rt.environment().job_catalog_dirs.as_deref(),
     )
 }
 
@@ -661,13 +653,6 @@ pub(super) fn ci_branch_field(input: &Value, key: &str) -> Result<Option<String>
             "CI sweep integration branch input.{key} must be a string"
         ))),
     }
-}
-
-pub(super) fn v2_job_env_dirs(env: &Env) -> Option<String> {
-    env.orbit_job_dir()
-        .and_then(OsStr::to_str)
-        .or_else(|| env.orbit_v2_job_dir().and_then(OsStr::to_str))
-        .map(ToOwned::to_owned)
 }
 
 pub(super) fn push_v2_job_env_dirs(

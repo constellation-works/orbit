@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::git_output_paths;
 
 /// One declared path inspected or deleted by reclamation.
@@ -23,7 +24,7 @@ pub struct WorktreeReclaimReport {
 }
 
 pub(super) fn collect(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
     patterns: &[String],
     delete: bool,

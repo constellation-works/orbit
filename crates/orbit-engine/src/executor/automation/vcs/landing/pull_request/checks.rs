@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use super::poll::{LandingPoll, Step};
 use crate::context::{
-    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
 use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::checks::{
@@ -26,9 +26,7 @@ use crate::executor::automation::vcs::pr_answers::current_gate::read_current_gat
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, diagnostics};
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 
-impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
-    LandingPoll<'a, H>
-{
+impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a, H> {
     /// Refines the state with the required checks and records whether the
     /// landing is only waiting for them.
     pub(super) fn read_required_checks(
@@ -110,7 +108,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     /// recovered before anything stops on it.
     pub(super) fn recover_failed_checks(
         &mut self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         status: &PullRequestStatus,
         state: &PrMergeState,
         owed: &OwedHostedChecks,

@@ -19,7 +19,7 @@ use std::path::Path;
 
 use super::changed_path::candidate_changed_paths;
 use super::failure::{CheckFailureClass, FailedJob};
-use crate::context::{HandoffLandingContext, HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::{HandoffLandingContext, HostEnvironment};
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr_answers::{RequiredChecks, read_required_checks_observed};
@@ -44,7 +44,7 @@ pub(super) struct SourceAnnotations {
 
 /// Read and validate the failure annotations of required check `check` on
 /// `head`. `Err` names why they do not establish a source failure.
-pub(super) fn source_annotations<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn source_annotations<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     pr: &str,
@@ -174,7 +174,7 @@ pub(super) fn source_annotations<H: HostEnvironment + RuntimeHostProcessEnvironm
             ));
         }
         if !git_output(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace,
             &["cat-file", "-t", &format!("{head}:{path}")],
         )
@@ -229,7 +229,7 @@ pub(super) fn source_annotations<H: HostEnvironment + RuntimeHostProcessEnvironm
 /// protection does not require keeps its previous handling and is skipped;
 /// a required one is a candidate failure only when its source annotations
 /// all name files the candidate changed from its base.
-pub(super) fn unanswered_required<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn unanswered_required<H: HostEnvironment + ?Sized>(
     host: &H,
     context: &HandoffLandingContext,
     pr: &str,
@@ -295,7 +295,7 @@ pub(super) fn unanswered_required<H: HostEnvironment + RuntimeHostProcessEnviron
             };
         let changed = changed.get_or_insert_with(|| {
             candidate_changed_paths(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 workspace,
                 &context.candidate.base.commit,
                 &context.candidate.candidate.commit,

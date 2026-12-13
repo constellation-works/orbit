@@ -4,7 +4,8 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 use std::path::Path;
 
-use crate::context::{Recovery, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{Recovery, RunLifecycle};
 use crate::executor::automation::input::required_input_string;
 use crate::executor::automation::vcs::handoff::HandoffContext;
 
@@ -58,7 +59,7 @@ pub(in crate::executor::automation::vcs) fn recorded_workspace_matches(
 }
 
 pub(super) fn recovery_checkpoint_lookup<
-    H: RunLifecycle + Recovery + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     run_id: &str,
@@ -122,7 +123,7 @@ pub(super) fn recovery_checkpoint_lookup<
         }
         let target = required_input_string(checkpoint, "base_sha")?;
         if !crate::executor::automation::vcs::git::is_ancestor(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace,
             target,
             head_sha,
@@ -147,7 +148,7 @@ pub(super) fn recovery_checkpoint_lookup<
 /// [`super::rebase_recovery::recovered_rewrite`] needs the finer distinction, via
 /// [`recovery_checkpoint_lookup`] directly.
 pub(in crate::executor::automation::vcs) fn recovered_head_checkpoint<
-    H: RunLifecycle + Recovery + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     run_id: &str,

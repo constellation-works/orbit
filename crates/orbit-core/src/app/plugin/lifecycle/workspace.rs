@@ -40,8 +40,7 @@ pub fn enable_plugin_in_workspace(
     let plugin = load_plugin_dir(&install_path)?;
     let contributions = apply_enabled_contributions(runtime, &install_path, force)?;
     write_workspace_toggle(&workspace_config, &runtime.base().global_root(), name, true)?;
-    let config = orbit_config::ResolvedConfig::load(
-        runtime.base().execution_env_policy().process_env(),
+    let config = runtime.base().environment().config().resolve_layers(
         &orbit_config::ConfigRoots::global_only(runtime.base().global_root()),
     )?;
     let projection = projected_status(
@@ -50,15 +49,8 @@ pub fn enable_plugin_in_workspace(
         &runtime.base().global_root(),
         &config.plugins,
     );
-    let mut summary = summary_for_installed(
-        &installed,
-        Some(&plugin),
-        projection.status,
-        &runtime.base().global_root(),
-        runtime.base().execution_env_policy().process_env(),
-        &runtime.base().paths().repo_root,
-        &runtime.base().shared_root(),
-    );
+    let mut summary =
+        summary_for_installed(&installed, Some(&plugin), projection.status, runtime.base());
     summary.diagnostic = projection.diagnostic;
     summary.workspace_toggle = Some(true);
     Ok(PluginEnableResult {
@@ -92,10 +84,7 @@ pub fn disable_plugin_in_workspace(
         &installed,
         plugin.as_ref(),
         PluginStatus::Disabled,
-        &runtime.base().global_root(),
-        runtime.base().execution_env_policy().process_env(),
-        &runtime.base().paths().repo_root,
-        &runtime.base().shared_root(),
+        runtime.base(),
     );
     summary.workspace_toggle = Some(false);
     summary.disabled_by = Some(if installed.enabled {

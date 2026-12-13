@@ -15,12 +15,12 @@ pub(super) enum AlertQuery {
 }
 
 pub(super) struct HostDependabotQueries {
-    process_env: orbit_common::Env,
+    process_env: crate::context::DeliverySettings,
     repo_root: PathBuf,
 }
 
 impl HostDependabotQueries {
-    pub(super) fn new(process_env: orbit_common::Env, repo_root: &Path) -> Self {
+    pub(super) fn new(process_env: crate::context::DeliverySettings, repo_root: &Path) -> Self {
         Self {
             process_env,
             repo_root: repo_root.to_path_buf(),

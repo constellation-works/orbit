@@ -9,6 +9,7 @@ use std::io::Read;
 use std::path::Path;
 
 use super::timeout::{command_timeout, git_timeout_error};
+use crate::context::VcsEnvironment;
 
 /// Git diff flags for producing self-contained patches that recreate binary
 /// changes and exact text lines regardless of user diff configuration.
@@ -169,7 +170,7 @@ pub(crate) fn git_run_count() -> usize {
 /// That flag is the supervisor's deadline verdict, not a match against
 /// captured stderr.
 pub(crate) fn git_run(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
 ) -> Result<GitOutcome, OrbitError> {
@@ -178,7 +179,7 @@ pub(crate) fn git_run(
     #[cfg(test)]
     GIT_RUNS.with(|runs| runs.set(runs.get() + 1));
     let result = run_process(
-        process_env,
+        process_env.command_inputs(),
         &git_request(process_env, current_dir, args, timeout_ms),
         &NoSandbox,
     )?;
@@ -195,7 +196,7 @@ pub(crate) fn git_run(
 /// Supervise host Git with the same secured environment and process-group
 /// cleanup as `git_run`, retaining stdout bytes and optional stdin bytes.
 pub(crate) fn git_run_bytes(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
     stdin: Option<&[u8]>,
@@ -206,7 +207,7 @@ pub(crate) fn git_run_bytes(
 /// Supervise host Git with `env` added to its secured environment, retaining
 /// raw stdout bytes and optional stdin bytes.
 pub(crate) fn git_run_bytes_with_env(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
     stdin: Option<&[u8]>,
@@ -225,13 +226,17 @@ pub(crate) fn git_run_bytes_with_env(
     if let Some(bytes) = stdin {
         request.stdin_mode = StdinMode::Bytes(bytes.to_vec());
     }
-    let (result, stdout) =
-        run_process_streaming_stdout(process_env, &request, &NoSandbox, |mut pipe| {
+    let (result, stdout) = run_process_streaming_stdout(
+        process_env.command_inputs(),
+        &request,
+        &NoSandbox,
+        |mut pipe| {
             let mut bytes = Vec::new();
             pipe.read_to_end(&mut bytes)
                 .map_err(|error| OrbitError::Execution(format!("read Git stdout: {error}")))?;
             Ok(bytes)
-        })?;
+        },
+    )?;
     Ok(GitBytesOutcome {
         stdout,
         stderr: result.stderr,
@@ -259,8 +264,8 @@ fn vcs_environment(process_env: &orbit_common::Env, extras: &[&str]) -> Vec<(Str
         .collect()
 }
 
-fn git_environment(process_env: &orbit_common::Env) -> Vec<(String, String)> {
-    let mut environment = vcs_environment(process_env, &[env_vars::SSH_AUTH_SOCK]);
+fn git_environment(process_env: &dyn VcsEnvironment) -> Vec<(String, String)> {
+    let mut environment = vcs_environment(process_env.command_inputs(), &[env_vars::SSH_AUTH_SOCK]);
     // Git stderr drives retry classification. LANGUAGE can override gettext's
     // locale selection, so never admit it and replace the parent's LC_ALL.
     environment.retain(|(name, _)| name != env_vars::LC_ALL && name != "LANGUAGE");
@@ -297,7 +302,7 @@ fn git_args(args: &[&str]) -> Vec<String> {
 
 /// The host Git policy shared by deterministic delivery and workspace recovery.
 pub(crate) fn git_request(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
     timeout_ms: u64,
@@ -324,7 +329,7 @@ pub(in crate::executor::automation) fn base_sync_mode_from_input(
 /// may not exist. Callers that stage, commit or otherwise act on the exact
 /// names must use [`git_output_exact_paths`].
 pub(crate) fn git_output_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
 ) -> Result<Vec<String>, OrbitError> {
@@ -340,7 +345,7 @@ pub(crate) fn git_output_paths(
 /// A record that is not UTF-8 is kept apart in
 /// [`ExactPaths::unrepresentable`] instead of being renamed with U+FFFD.
 pub(crate) fn git_output_exact_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
 ) -> Result<ExactPaths, OrbitError> {
@@ -374,7 +379,7 @@ fn split_exact_paths(stdout: &[u8]) -> ExactPaths {
 /// read by one byte. Column-offset porcelain readers must use
 /// [`git_output_raw`] instead, which preserves each line's leading bytes.
 pub(crate) fn git_output(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
 ) -> Result<String, OrbitError> {
@@ -385,7 +390,7 @@ pub(crate) fn git_output(
 
 /// The commit a revision names, verified to be a commit.
 pub(crate) fn commit_sha(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     reference: &str,
 ) -> Result<String, OrbitError> {
@@ -408,7 +413,7 @@ pub(crate) fn slug(remote_url: &str) -> Option<String> {
 }
 
 pub(crate) fn git_output_raw(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
 ) -> Result<String, OrbitError> {
@@ -435,7 +440,7 @@ pub(crate) fn git_output_raw(
 
 /// Run Git and return its raw stdout bytes without UTF-8 lossy decoding or trimming.
 pub(crate) fn git_output_bytes(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
 ) -> Result<Vec<u8>, OrbitError> {
@@ -445,7 +450,7 @@ pub(crate) fn git_output_bytes(
 /// Run Git with `env` added to its secured environment; its raw stdout bytes
 /// without UTF-8 lossy decoding or trimming.
 pub(crate) fn git_output_bytes_with_env(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
     env: &[(&str, &str)],
@@ -456,7 +461,7 @@ pub(crate) fn git_output_bytes_with_env(
 /// Run Git with `env` and `stdin` bytes added to its secured environment; its
 /// raw stdout bytes without UTF-8 lossy decoding or trimming.
 pub(crate) fn git_output_bytes_with_env_and_stdin(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
     stdin: &[u8],
@@ -466,7 +471,7 @@ pub(crate) fn git_output_bytes_with_env_and_stdin(
 }
 
 fn git_checked_bytes_with_env(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
     stdin: Option<&[u8]>,
@@ -494,7 +499,7 @@ fn git_checked_bytes_with_env(
 
 /// Run Git with `env` added to its secured environment; its raw stdout.
 pub(crate) fn git_output_raw_with_env(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
     env: &[(&str, &str)],
@@ -507,7 +512,7 @@ pub(crate) fn git_output_raw_with_env(
                 .map(|(key, value)| ((*key).to_string(), (*value).to_string())),
         );
     }
-    let result = run_process(process_env, &request, &NoSandbox)?;
+    let result = run_process(process_env.command_inputs(), &request, &NoSandbox)?;
     if result.timed_out {
         return Err(git_timeout_error(
             current_dir,
@@ -529,7 +534,7 @@ pub(crate) fn git_output_raw_with_env(
 
 /// Run Git with `env` added to its secured environment; its trimmed stdout.
 pub(crate) fn git_output_with_env(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
     env: &[(&str, &str)],
@@ -542,7 +547,7 @@ pub(crate) fn git_output_with_env(
 }
 
 pub(crate) fn git_success(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
 ) -> Result<(), OrbitError> {
@@ -574,7 +579,7 @@ pub(crate) fn direct_remote_target(push_url: &str) -> DirectRemoteTarget {
 /// same length). Probing or fetching the rewritten repository could
 /// report publication at a destination `git push origin` never wrote.
 pub(crate) fn verify_direct_remote_target(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     push_url: &str,
     target: &DirectRemoteTarget,
@@ -596,7 +601,7 @@ pub(crate) fn verify_direct_remote_target(
 }
 
 pub(crate) fn is_ancestor(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     dir: &Path,
     ancestor: &str,
     descendant: &str,
@@ -615,7 +620,7 @@ pub(crate) fn is_ancestor(
 }
 
 pub(crate) fn git_command_success(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[&str],
 ) -> Result<bool, OrbitError> {

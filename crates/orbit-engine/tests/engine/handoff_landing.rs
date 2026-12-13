@@ -20,8 +20,7 @@ use orbit_engine::test_support::{with_prerequisite_clock, with_vcs_retry_wait};
 use orbit_engine::{
     BaseSyncMode, CandidateCheckout, DispatchError, HandoffLandingContext, HandoffLandingStep,
     HandoffLandingUpdate, HostEnvironment, PrConfig, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment, TaskAutomationUpdate, dispatch_error_to_orbit,
-    execute_job_with_resume, observe_candidate,
+    TaskAutomationUpdate, dispatch_error_to_orbit, execute_job_with_resume, observe_candidate,
 };
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::automation::DirectLandingRequest;
@@ -117,6 +116,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for LandingHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
                 ..orbit_engine::RunSettings::default()
             })
@@ -158,10 +158,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for LandingHost {}
-}
-
 /// Rechecked stale NoDiff/already-landed evidence stops and holds in review [ORB-25394].
 struct StaleEvidenceHost {
     context: HandoffLandingContext,
@@ -197,10 +193,6 @@ impl_test_host! {
         Ok(())
     }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for StaleEvidenceHost {}
 }
 
 /// Journal guards: Stop needs a resolved intent; settled attempts reject further writes.
@@ -258,10 +250,6 @@ impl_test_host! {
             Ok(())
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ReconciliationHost {}
 }
 
 /// An open PR fixture with fixed merge state and rollup; records any non-read op.
@@ -357,10 +345,6 @@ impl_test_host! {
             Ok(())
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for OpenPullRequestHost {}
 }
 
 struct FakeJob {
@@ -982,6 +966,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for FakeForge {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 pr_config: PrConfig {
                     ci_infrastructure_retry: self.ci_retry_policy,
                     ..Default::default()
@@ -1103,10 +1088,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for FakeForge {}
-}
-
 fn pick<T>(cond: bool, t: T, f: T) -> T {
     if cond { t } else { f }
 }
@@ -1211,14 +1192,12 @@ fn owner_fixture() -> (TempDir, LandingHost) {
     (sandbox, host)
 }
 
-fn land(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment),
-) -> Result<Value, OrbitError> {
+fn land(host: &(impl RunLifecycle + ReviewGate + HostEnvironment)) -> Result<Value, OrbitError> {
     land_with(host, json!({}))
 }
 
 fn land_with(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment),
+    host: &(impl RunLifecycle + ReviewGate + HostEnvironment),
     extra: Value,
 ) -> Result<Value, OrbitError> {
     let mut input = json!({"handoff_id": "handoff-1", "task_id": TASK_ID, "run_id": RUN_ID});
@@ -1229,13 +1208,13 @@ fn land_with(
 }
 
 fn land_now(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment),
+    host: &(impl RunLifecycle + ReviewGate + HostEnvironment),
 ) -> Result<Value, OrbitError> {
     land_with(host, json!({"max_wait_seconds": 0}))
 }
 
 fn land_cycles(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment),
+    host: &(impl RunLifecycle + ReviewGate + HostEnvironment),
     cycles: u64,
 ) -> Result<Value, OrbitError> {
     let input =
@@ -1244,7 +1223,7 @@ fn land_cycles(
 }
 
 fn counted_land(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment),
+    host: &(impl RunLifecycle + ReviewGate + HostEnvironment),
     input: Value,
 ) -> (Result<Value, OrbitError>, Vec<u64>) {
     let waits = Rc::new(RefCell::new(Vec::new()));
@@ -1258,7 +1237,7 @@ fn counted_land(
 }
 
 fn land_poll(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment),
+    host: &(impl RunLifecycle + ReviewGate + HostEnvironment),
     max: u64,
     iv: u64,
 ) -> (Result<Value, OrbitError>, Vec<u64>) {

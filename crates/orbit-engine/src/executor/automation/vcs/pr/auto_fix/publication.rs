@@ -6,10 +6,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::{admission, ledger, verdict};
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment,
-};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate_resume::source_repair::published_head_in_run;
 use crate::executor::automation::vcs::candidate_validate::candidate_validate;
@@ -52,7 +49,7 @@ pub(in crate::executor::automation::vcs::pr) fn publish_local_repair<H>(
     reviewed: bool,
 ) -> Result<LocalRepair, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let (Some(authorized), Some(head)) = (pin.candidate_sha(), input_string_field(input, "head"))
     else {
@@ -70,7 +67,7 @@ where
     if !holds_repair {
         return Ok(LocalRepair::None);
     }
-    let env = host.process_env();
+    let env = host.run_settings().execution.delivery.clone();
     let local = commit_sha(&env, workspace, "HEAD")?;
     let branch = git_output(
         &env,

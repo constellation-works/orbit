@@ -14,7 +14,7 @@ use super::adopt::{Adoption, adopt_published_branch, adopt_published_branch_with
 use super::apply::{Applied, apply, output, record};
 use super::retained_patch::{RetainedApplied, apply_retained_patch};
 use super::{Candidate, Outcome};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::pr_answers::read_pr_status;
 
@@ -26,9 +26,7 @@ struct RetainedTarget<'a> {
     bound: &'a orbit_types::workflow::SourceRepairRetainedPatch,
 }
 
-pub(super) fn continue_source<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn continue_source<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     run: &JobRun,
     task: &Task,
@@ -60,7 +58,7 @@ pub(super) fn continue_source<
         return Err(refused("durable operator reservation missing"));
     }
     let origin = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["config", "--get", "remote.origin.url"],
     )?;
@@ -68,7 +66,7 @@ pub(super) fn continue_source<
         return Err(refused("repository remote changed"));
     }
     let remote = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &[
             "ls-remote",
@@ -115,7 +113,7 @@ pub(super) fn continue_source<
     let conflict_tips = authenticated_conflict_tips(host, &task.id, binding)?;
     // A refusal never falls back to a new branch/PR or a fresh implementation.
     match adopt_published_branch_with_conflict_tips(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &task.id,
         &candidate,
@@ -129,7 +127,7 @@ pub(super) fn continue_source<
     if admission.resident_repair_deadline().is_some() {
         repair["failed_step_id"] = json!("resident_source_repair");
     }
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.delivery.clone();
     match apply(
         &process_env,
         &candidate,
@@ -167,11 +165,9 @@ pub(super) fn continue_source<
 /// Carry the operator-adopted final-recovery edits onto the adopted candidate
 /// and tell the implementer they are there. A conflicting candidate cannot
 /// take them: the exact bytes would land over conflict markers.
-fn apply_bound_retained_patch<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn apply_bound_retained_patch<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     target: &RetainedTarget<'_>,
     workspace: &Path,
     repair: &mut Value,
@@ -272,9 +268,7 @@ fn apply_bound_retained_patch<
 
 /// A host-authenticated completed owner candidate skips implementation after a
 /// clean apply. All later validation, review and completion gates run afresh.
-pub(super) fn continue_published_owner<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn continue_published_owner<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     run_id: &str,
     task: &Task,
@@ -305,7 +299,7 @@ pub(super) fn continue_published_owner<
         return Err(refused("admitting execution binding changed"));
     }
     if git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["config", "--get", "remote.origin.url"],
     )? != binding.remote_url
@@ -335,7 +329,7 @@ pub(super) fn continue_published_owner<
         evidence_findings: None,
     };
     let outcome = match apply(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &candidate,
         &candidate.head_sha,
         workspace,
@@ -353,7 +347,7 @@ pub(super) fn continue_published_owner<
         Applied::Refused(reason) => return Err(refused(&reason)),
     };
     match adopt_published_branch(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &task.id,
         &candidate,

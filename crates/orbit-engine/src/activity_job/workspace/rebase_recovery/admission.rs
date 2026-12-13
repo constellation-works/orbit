@@ -13,9 +13,8 @@ use crate::activity_job::workspace::fingerprint::{
     GitWorktreeFingerprint, git_is_ancestor, git_stdout,
 };
 use crate::activity_job::workspace::{DispatchError, WorktreeBoundaryGuard};
-use crate::context::{
-    RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{RebaseRecoveryAttemptScope, Recovery, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::absorbed::task_scope_digest;
 use crate::executor::automation::vcs::{admitted_conflict_repair, recovery_published_head};
 
@@ -28,7 +27,7 @@ impl WorktreeBoundaryGuard {
     /// instead of colliding with this one.
     pub(crate) fn authorize_rebase_completion(
         &mut self,
-        host: &(impl Recovery + RunLifecycle + RuntimeHostProcessEnvironment + ?Sized),
+        host: &(impl Recovery + RunLifecycle + RuntimeHostRunSettings + ?Sized),
         input: &Value,
     ) -> Result<(), DispatchError> {
         let invalid = |reason: &str| {
@@ -125,7 +124,7 @@ impl WorktreeBoundaryGuard {
         // continuation, not refused here. The ref must still resolve so the
         // continuation can read its tip.
         git_stdout(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &self.assigned_root,
             &["rev-parse", "--verify", &base_ref],
         )?;
@@ -133,7 +132,7 @@ impl WorktreeBoundaryGuard {
             return Err(invalid("prepared base_sha does not match target_base_sha"));
         }
         let merge_base = git_stdout(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &self.assigned_root,
             &["merge-base", original, target],
         )?;
@@ -144,14 +143,16 @@ impl WorktreeBoundaryGuard {
             )));
         }
         let conflicting_paths = recovery_conflicting_paths(input).map_err(invalid)?;
-        if unmerged_paths(&host.process_env(), &self.assigned_root)? != conflicting_paths {
+        if unmerged_paths(&host.run_settings().execution.delivery, &self.assigned_root)?
+            != conflicting_paths
+        {
             return Err(invalid(
                 "worktree unmerged paths do not match conflicting_paths",
             ));
         }
         let expected_ref = format!("refs/heads/{branch}");
         let branch_head = git_stdout(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &self.assigned_root,
             &["rev-parse", "--verify", &expected_ref],
         )?;
@@ -162,7 +163,7 @@ impl WorktreeBoundaryGuard {
         }
         for backend in ["rebase-merge", "rebase-apply"] {
             let path = git_stdout(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 &self.assigned_root,
                 &["rev-parse", "--path-format=absolute", "--git-path", backend],
             )?;
@@ -193,7 +194,11 @@ impl WorktreeBoundaryGuard {
                     "rebase onto '{onto}' does not match target base '{target}'"
                 )));
             }
-            if !stopped_head_on_pin(&host.process_env(), &self.assigned_root, target)? {
+            if !stopped_head_on_pin(
+                &host.run_settings().execution.delivery,
+                &self.assigned_root,
+                target,
+            )? {
                 return Err(invalid(
                     "stopped rebase HEAD does not descend from target base",
                 ));
@@ -206,8 +211,11 @@ impl WorktreeBoundaryGuard {
                 target,
             )
             .map_err(|reason| invalid(&reason))?;
-            let metadata =
-                RecoveryMetadata::capture(&host.process_env(), &self.assigned_root, path)?;
+            let metadata = RecoveryMetadata::capture(
+                &host.run_settings().execution.delivery,
+                &self.assigned_root,
+                path,
+            )?;
             let task_scope_digest = self
                 .recovery_task_id(input)
                 .and_then(|task_id| host.get_task(task_id).ok())
@@ -267,7 +275,7 @@ impl WorktreeBoundaryGuard {
     /// its branch with no rebase state left.
     pub(super) fn finished_authorized_rebase(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         after: &GitWorktreeFingerprint,
     ) -> Result<Option<&RebaseRecoveryCheckpoint>, DispatchError> {
         let Some(checkpoint) = &self.rebase_recovery else {
@@ -302,7 +310,7 @@ impl WorktreeBoundaryGuard {
 
     pub(in crate::activity_job::workspace) fn completed_authorized_rebase(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         after: &GitWorktreeFingerprint,
     ) -> Result<bool, DispatchError> {
         let Some(checkpoint) = self.finished_authorized_rebase(process_env, after)? else {
@@ -322,7 +330,7 @@ impl WorktreeBoundaryGuard {
     /// stopped on a later commit leaves behind.
     pub(in crate::activity_job::workspace) fn stopped_authorized_rebase(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
     ) -> Result<bool, DispatchError> {
         let Some(checkpoint) = &self.rebase_recovery else {
             return Ok(false);

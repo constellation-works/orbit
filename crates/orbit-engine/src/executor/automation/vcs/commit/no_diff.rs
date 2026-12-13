@@ -14,7 +14,7 @@ use std::path::Path;
 use super::already::landed::{log_matches, run_in_lineage};
 use super::checkpoint::pinned_object_id;
 use super::clean_tree::{Specification, Verifier};
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, RunLifecycle};
 
 pub(super) const ARTIFACT: &str = "no-diff.json";
 
@@ -35,9 +35,7 @@ impl Verifier for NoDiff {
         evidence_changed: "accepted no-diff evidence changed; rerun the commit verification step",
     };
 
-    fn verify_at_revision<
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
-    >(
+    fn verify_at_revision<H: RunLifecycle + HostEnvironment + ?Sized>(
         host: &H,
         task: &Task,
         _workspace: &Path,

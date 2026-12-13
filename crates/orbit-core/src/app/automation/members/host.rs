@@ -51,17 +51,17 @@ impl<'a> Host<'a> {
                 Some(cache) => Source::read_only_with_cache(
                     root,
                     cache,
-                    self.runtime.base().execution_env_policy().process_env(),
+                    self.runtime.base().environment().delivery_environment(),
                 ),
                 None => Source::read_only(
                     root,
-                    self.runtime.base().execution_env_policy().process_env(),
+                    self.runtime.base().environment().delivery_environment(),
                 ),
             }
         } else {
             Source::new(
                 root,
-                self.runtime.base().execution_env_policy().process_env(),
+                self.runtime.base().environment().delivery_environment(),
             )
         }
     }

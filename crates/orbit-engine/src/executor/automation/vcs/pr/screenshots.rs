@@ -15,7 +15,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::context::{HostEnvironment, PrConfig, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, PrConfig, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::git::git_run_bytes;
 use crate::executor::automation::vcs::operations;
 
@@ -62,9 +62,7 @@ type RowKey<'a> = (&'a str, Reverse<u32>, &'a str);
 /// Publish the task's screenshots when the section applies to this delivery,
 /// and return what the body renders. Only a single-task delivery has the
 /// section; with it off, nothing is read or pushed.
-pub(super) fn publish_screenshots<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn publish_screenshots<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     tasks: &[Task],
@@ -84,7 +82,7 @@ pub(super) fn publish_screenshots<
 }
 
 /// Push the evidence tree and render the section around it.
-fn publish<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn publish<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     task: &Task,
@@ -99,7 +97,11 @@ fn publish<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
             )
         })
         .collect::<Vec<_>>();
-    let tree_sha = write_tree(&host.process_env(), workspace_path, &files)?;
+    let tree_sha = write_tree(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        &files,
+    )?;
     let published = host.run_private_vcs_operation(
         operations::EVIDENCE_REF_PUSH,
         json!({
@@ -232,7 +234,7 @@ fn parse_name(file: &str) -> Option<(&str, &str, u32, Phase)> {
 /// Write `files` as blobs and return the tree holding exactly each at its
 /// relative path (`screenshots/<file>`).
 fn write_tree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     files: &[(String, &[u8])],
 ) -> Result<String, OrbitError> {
@@ -264,7 +266,7 @@ fn write_tree(
 
 /// Run a local object-writing Git command over `stdin`; its trimmed output.
 fn git_stdin(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     args: &[&str],
     stdin: &[u8],

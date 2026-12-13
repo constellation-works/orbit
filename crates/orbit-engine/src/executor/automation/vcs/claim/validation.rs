@@ -12,9 +12,7 @@ use std::path::Path;
 use super::input::{refused, required_workspace};
 use super::observe::{claimed_base_sync, observe, observe_with, require_clean_candidate};
 use super::{already_resolved, no_diff};
-use crate::context::{
-    ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::baseline::run_validation_command;
 use crate::executor::automation::vcs::deferred_sandbox::{claimed_deferred_replays, with_replays};
@@ -140,7 +138,7 @@ struct CommandOutcome<'a> {
 /// command or replay at all and records `skipped_no_diff_expected` with no
 /// validation references ([`super::no_diff`]).
 pub(in crate::executor::automation) fn claim_validate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -176,16 +174,25 @@ pub(in crate::executor::automation) fn claim_validate<
         // Observed for its commit and base only; the delivery is pinned by
         // the `prevalidated` step once the pull request exists.
         observe_with(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &workspace_path,
             &context,
             input,
             HandoffDelivery::LocalCandidate,
         )?
     } else {
-        observe(&host.process_env(), &workspace_path, &context, input)?
+        observe(
+            &host.run_settings().execution.delivery,
+            &workspace_path,
+            &context,
+            input,
+        )?
     };
-    require_clean_candidate(&host.process_env(), &workspace_path, &candidate)?;
+    require_clean_candidate(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &candidate,
+    )?;
 
     let light = light_validation(host, &context, &workspace_path, &candidate)?;
     let (replays, commands) = if light.is_some() {
@@ -207,7 +214,11 @@ pub(in crate::executor::automation) fn claim_validate<
 
     // A later required command must not invalidate logs from an earlier one.
     // Publish them only after the whole suite has kept the candidate intact.
-    require_clean_candidate(&host.process_env(), &workspace_path, &candidate)?;
+    require_clean_candidate(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &candidate,
+    )?;
     if pending {
         let known_red = known_red_records(&context, &candidate, &results);
         let mut output = json!({
@@ -242,7 +253,7 @@ pub(in crate::executor::automation) fn claim_validate<
 /// covers every path the candidate changes on its base, so no required
 /// command or deferral replay runs. The owner re-judges the candidate, and
 /// records the decision in history, when it accepts the handoff.
-fn light_validation<H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn light_validation<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace_path: &Path,
@@ -276,9 +287,7 @@ fn mark_light(output: &mut Value, light: Option<&LightDeliveryDecision>) {
 /// command in `replays` must report executed tests before either continuation.
 /// Shared by the ordinary route and clean-base NoDiff
 /// validation so neither can attach a passing log the other would refuse.
-pub(super) fn run_claimed_commands<
-    H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn run_claimed_commands<H: ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace_path: &Path,
@@ -310,7 +319,11 @@ pub(super) fn run_claimed_commands<
                 },
             )?
         };
-        require_clean_candidate(&host.process_env(), workspace_path, candidate)?;
+        require_clean_candidate(
+            &host.run_settings().execution.delivery,
+            workspace_path,
+            candidate,
+        )?;
         results.push(ClaimedResult {
             command: run.command,
             output: flaky
@@ -327,17 +340,24 @@ pub(super) fn run_claimed_commands<
 /// Pin a pre-publication validation onto the published candidate: the
 /// commands already passed on this exact commit and base, so the logs are
 /// built from those results with the pull request as their delivery.
-fn pin_prevalidated<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn pin_prevalidated<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace_path: &Path,
     input: &Value,
     prevalidated: &Value,
 ) -> Result<Value, OrbitError> {
-    let candidate = observe(&host.process_env(), workspace_path, context, input)?;
-    require_clean_candidate(&host.process_env(), workspace_path, &candidate)?;
+    let candidate = observe(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        context,
+        input,
+    )?;
+    require_clean_candidate(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        &candidate,
+    )?;
     if input_string_field(prevalidated, "publication").as_deref() != Some("pending") {
         return Err(OrbitError::InvalidInput(
             "prevalidated must be the output of a pre-publication claim_validate step".to_string(),
@@ -562,7 +582,7 @@ fn decision(known_red: &[KnownRedValidation], results: &[ClaimedResult]) -> &'st
 /// not reach the network after its retries is typed `transient`
 /// ([`Evaluation`]). Unlike the owner's lane, an attachment failure is logged
 /// and never hides the typed failure.
-fn claim_failure<H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn claim_failure<H: ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace_path: &Path,
@@ -641,7 +661,11 @@ fn claim_failure<H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment
             None,
         ));
     }
-    require_clean_candidate(&host.process_env(), workspace_path, candidate)?;
+    require_clean_candidate(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        candidate,
+    )?;
     Ok((None, record))
 }
 

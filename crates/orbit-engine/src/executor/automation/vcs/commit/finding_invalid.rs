@@ -13,7 +13,7 @@ use std::path::Path;
 use super::already::landed::run_in_lineage;
 use super::checkpoint::pinned_object_id;
 use super::clean_tree::{Specification, Verifier};
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::git::{git_command_success, git_output_raw};
 use crate::executor::automation::vcs::retry_lineage::{
     LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage,
@@ -38,9 +38,7 @@ impl Verifier for FindingInvalid {
         evidence_changed: "accepted finding-invalid report changed; rerun the commit step",
     };
 
-    fn verify_at_revision<
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
-    >(
+    fn verify_at_revision<H: RunLifecycle + HostEnvironment + ?Sized>(
         host: &H,
         task: &Task,
         workspace: &Path,
@@ -83,7 +81,12 @@ impl Verifier for FindingInvalid {
                     citation.location
                 )));
             }
-            verify_citation(&host.process_env(), workspace, &head, &citation.location)?;
+            verify_citation(
+                &host.run_settings().execution.delivery,
+                workspace,
+                &head,
+                &citation.location,
+            )?;
         }
         Ok(json!({
             "phase": "commit",
@@ -179,7 +182,7 @@ fn raw_text_names_lineage<H: RunLifecycle + ?Sized>(
 
 /// Verify the report against the clean pinned HEAD, then have the host
 /// record the REJECTED verdict. The checkpoint skips every delivery step.
-pub(super) fn reject<H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn reject<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     task: &Task,
     workspace: &Path,
@@ -221,7 +224,7 @@ fn read_report<H: RunLifecycle + ?Sized>(
 /// `location` is a repository-relative `path:line` naming a line of a file
 /// at `head`.
 fn verify_citation(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     head: &str,
     location: &str,

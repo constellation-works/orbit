@@ -23,6 +23,7 @@ use orbit_common::OrbitError;
 use std::path::Path;
 
 use super::Candidate;
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{git_command_success, git_output, git_run};
 
 /// Whether this checkout continues on the candidate's branch.
@@ -38,7 +39,7 @@ pub(super) enum Adoption {
 /// worktree holds, or one at an unpublished tip `published_head` does not
 /// name.
 pub(super) fn adopt_published_branch(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     task_id: &str,
     candidate: &Candidate,
@@ -59,7 +60,7 @@ pub(super) fn adopt_published_branch(
 /// successor on the same branch (moving that held branch aside so its conflict
 /// worktree stays untouched).
 pub(super) fn adopt_published_branch_with_conflict_tips(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     task_id: &str,
     candidate: &Candidate,
@@ -165,7 +166,7 @@ pub(super) fn adopt_published_branch_with_conflict_tips(
 /// different commit with the same tree; that is not a divergence. Any Git
 /// failure answers `false` so the caller keeps its original refusal.
 fn same_tree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     a: &str,
     b: &str,
@@ -185,7 +186,7 @@ fn same_tree(
 
 /// Whether a registered worktree has `local_ref` checked out.
 fn held_by_worktree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     local_ref: &str,
 ) -> Result<bool, OrbitError> {
@@ -201,7 +202,7 @@ fn held_by_worktree(
 
 /// Run a branch rename; `Some` is why Git refused it.
 fn rename(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     args: &[&str],
 ) -> Result<Option<String>, OrbitError> {

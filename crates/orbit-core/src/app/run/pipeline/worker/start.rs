@@ -129,8 +129,7 @@ pub(super) fn pipeline_worker_supervisor(
     // service manager; the live containment test opts in on its own
     // supervisor.
     let settings = rt.base().settings().worker_containment();
-    let env = rt.base().execution_env_policy().process_env();
-    let inherited = env.orbit_worker_containment_strict();
+    let inherited = rt.base().environment().strict_worker_containment.as_deref();
     let strict = effective_strict_containment(settings.is_strict(), strict_override, inherited);
     let limits = if (cfg!(test) || worker_substituted_process_wide()) && !strict {
         None
@@ -144,8 +143,9 @@ pub(super) fn pipeline_worker_supervisor(
         rt.base().event_log().clone(),
         WorkerCommandConfig::for_paths(
             rt.base().paths(),
-            rt.base().execution_env_policy().process_env(),
+            rt.base().environment().worker_launch_environment(),
         )
+        .with_scope_environment(rt.base().environment().worker_scope_environment())
         .environment(rt.base().execution_env_policy().clone())
         .contained(limits)
         .strict_containment(strict),

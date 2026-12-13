@@ -27,7 +27,7 @@ pub(crate) fn probe_change_since_last_sweep(
 ) -> Result<ChangeProbe, OrbitError> {
     let source = Source::new(
         &runtime.base().paths().repo_root,
-        runtime.base().execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     );
     let tip = match source.verify_branch(&precondition.reference) {
         Ok(revision) => revision.commit,

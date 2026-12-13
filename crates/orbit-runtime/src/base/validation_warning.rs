@@ -45,7 +45,7 @@ impl Base {
             return cached.warning;
         }
         let warning = orbit_exec::ValidationEnvironment::resolve(
-            self.execution_env_policy().process_env(),
+            self.environment().validation_supervision(),
             base,
             policy,
             &shell,

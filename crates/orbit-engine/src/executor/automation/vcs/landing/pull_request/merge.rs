@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::poll::{LandingPoll, Step};
 use crate::context::{
-    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
 use crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD;
 use crate::executor::automation::vcs::base::refresh::RefreshStep;
@@ -26,9 +26,7 @@ use crate::executor::automation::vcs::unmet_criteria::{
     PreflightBubblewrap, landed_pull_request_evidence, landing_preflight_bubblewrap,
 };
 
-impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
-    LandingPoll<'a, H>
-{
+impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a, H> {
     pub(super) fn refresh_base(
         &self,
         status: &PullRequestStatus,
@@ -181,7 +179,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     /// Settles a merged pull request as this handoff's delivery.
     pub(super) fn settle_merged(
         &mut self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         status: &PullRequestStatus,
         updated_head: Option<String>,
     ) -> Result<Value, OrbitError> {
@@ -250,7 +248,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     /// holds when they do not show the pinned head merged.
     pub(super) fn request_merge(
         &mut self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         status: &PullRequestStatus,
         updated_head: bool,
     ) -> Result<Step, OrbitError> {
@@ -485,7 +483,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     /// deadline that arrives first keeps the existing landing timeout.
     fn observe_in_progress_merge(
         &mut self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         diagnostic: &str,
     ) -> Result<Step, OrbitError> {
         let attempts = operations::BASE_MODIFIED_MERGE_ATTEMPTS;
@@ -537,7 +535,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     /// a delivered pin for this head. Anything else keeps observing.
     fn complete_explicit_merge(
         &mut self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         status: &PullRequestStatus,
     ) -> Result<Option<Step>, OrbitError> {
         if !matches!(classify_pr_state(status), PrMergeState::Merged) {

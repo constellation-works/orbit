@@ -1,7 +1,6 @@
 use orbit_engine::{DispatchError, ResolvedCliExecutor, ResolvedShellExecutor};
 use orbit_types::workflow::ExecutorType;
 use orbit_types::workflow::activity_job::Provider;
-use std::ffi::OsStr;
 
 use crate::runtime::Stored;
 use crate::unit::executor::{declared_image_input, declared_inspection_args};
@@ -15,13 +14,11 @@ pub(crate) fn resolve_cli_executor(
     runtime: &Stored,
     provider: &str,
 ) -> Result<ResolvedCliExecutor, DispatchError> {
-    let env = runtime.base().execution_env_policy().process_env();
-    let env_key = format!("ORBIT_V2_CLI_{}", provider.to_ascii_uppercase());
-    let env_command = env
-        .var(&env_key)
-        .and_then(OsStr::to_str)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+    let env_command = runtime
+        .base()
+        .environment()
+        .cli_override(provider)
+        .map(str::to_owned);
 
     if let Some(def) = runtime.get_executor_def(provider).map_err(|err| {
         DispatchError::CliInvocationFailed(format!("load executor `{provider}`: {err}"))

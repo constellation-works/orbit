@@ -9,7 +9,6 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::ffi::OsStr;
 
 use crate::redact_sensitive_env_text;
 use crate::runtime::Base;
@@ -96,7 +95,6 @@ pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
     let origin_session_id = session_context
         .and_then(|context| context.origin_session_id.clone())
         .or_else(|| caller.map(ToOwned::to_owned));
-    let env = rt.base().execution_env_policy().process_env();
     let params = AuditEventInsertParams {
         execution_id: audit_execution_id("task-mutation"),
         command: TASK_MUTATION_AUDIT_COMMAND.to_string(),
@@ -113,10 +111,7 @@ pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
         stdout_truncated: None,
         stderr_truncated: None,
         error_message: error_message.map(|message| redact_sensitive_env_text(&message)),
-        host: env
-            .hostname()
-            .and_then(OsStr::to_str)
-            .map(ToOwned::to_owned),
+        host: rt.base().environment().hostname.clone(),
         pid: std::process::id(),
         session_id: None,
         workspace_id,
@@ -136,20 +131,9 @@ pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
         mcp_call_id: session_context.and_then(|context| context.mcp_call_id.clone()),
         lease_id: None,
         task_id: target_id.map(ToOwned::to_owned),
-        job_run_id: env
-            .orbit_run_id()
-            .and_then(OsStr::to_str)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned),
-        activity_id: env
-            .orbit_activity_id()
-            .and_then(OsStr::to_str)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned),
-        step_index: env
-            .orbit_step_index()
-            .and_then(OsStr::to_str)
-            .and_then(|value| value.parse().ok()),
+        job_run_id: rt.base().environment().audit_run_id.clone(),
+        activity_id: rt.base().environment().audit_activity_id.clone(),
+        step_index: rt.base().environment().audit_step_index,
     };
     let invocation = || AuditInvocationFields {
         trace_id: session_context.and_then(|context| context.trace_id.as_deref()),

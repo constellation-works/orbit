@@ -27,10 +27,6 @@ impl_test_host! { impl HostEnvironment for CaptureHost {} }
 
 impl_test_host! { impl RuntimeHostRunSettings for CaptureHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CaptureHost {}
-}
-
 fn tool(exit_code: i32, output: &str) -> Option<Option<String>> {
     missing_tool(Some(exit_code), output, EMPTY_PATH).map(|missing| missing.tool)
 }

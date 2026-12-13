@@ -69,20 +69,20 @@ impl Delivery<'_> {
         } = self;
         let on_landing = [format!("origin/{landing}"), landing.clone()]
             .iter()
-            .any(|tip| review_gate::contains_commit(env, repo, remediation, tip).unwrap_or(false));
+            .any(|tip| review_gate::contains_commit(*env, repo, remediation, tip).unwrap_or(false));
         if !on_landing {
             return Err(OrbitError::InvalidInput(format!(
                 "remediation {remediation} is not on {landing}; land the fix there (fetch the \
                  landing branch if it already landed) and retry"
             )));
         }
-        if review_gate::contains_commit(env, repo, remediation, head)? {
+        if review_gate::contains_commit(*env, repo, remediation, head)? {
             return Err(OrbitError::InvalidInput(format!(
                 "remediation {remediation} is already part of the merged head {head}, so it \
                  cannot explain a failure of that head"
             )));
         }
-        if !review_gate::contains_commit(env, repo, landed, remediation)? {
+        if !review_gate::contains_commit(*env, repo, landed, remediation)? {
             return Err(OrbitError::InvalidInput(format!(
                 "remediation {remediation} does not contain commit {landed} that pull request \
                  #{number} landed as, so a check there cannot show the delivered code passes; \
@@ -101,9 +101,7 @@ pub(crate) fn reconcile_review(
     session_context: &ToolSessionContext,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    if orbit_common::governance::authorization::agent_context_declared(
-        runtime.base().execution_env_policy().process_env(),
-    ) {
+    if runtime.base().environment().agent_context_declared {
         return Err(OrbitError::CapabilityDenied(
             "managed agents cannot reconcile reviews; an operator must".into(),
         ));

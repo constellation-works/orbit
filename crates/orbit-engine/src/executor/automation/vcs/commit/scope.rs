@@ -6,7 +6,7 @@ use orbit_types::task::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
-use crate::context::RunLifecycle;
+use crate::context::{RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::git::{
     git_command_success, git_output, git_output_exact_paths, git_output_paths,
 };
@@ -53,7 +53,7 @@ pub(in crate::executor::automation::vcs) struct WideningProvenance<'a> {
 /// Rename detection stays off so both source deletions and destination
 /// additions are available for task attribution and path-scoped commits.
 pub(super) fn task_candidate_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     policy: NewPathPolicy,
 ) -> Result<BTreeSet<String>, OrbitError> {
@@ -134,7 +134,7 @@ pub(super) fn task_candidate_paths(
 /// listing when any name is not UTF-8. For listings that feed staging or a
 /// commit, where a lossy name would silently drop or misname a path.
 pub(super) fn exact_delivery_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     args: &[&str],
 ) -> Result<Vec<String>, OrbitError> {
@@ -200,7 +200,7 @@ fn regular_or_removed(workspace_path: &Path, path: &str) -> bool {
 /// `irregular_candidate_paths` itself stays unconditional. Claimed partial
 /// snapshots and recovery commits call it and must keep refusing every symlink.
 fn owner_refused_candidates(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     candidates: &BTreeSet<String>,
 ) -> Vec<String> {
@@ -219,7 +219,7 @@ fn owner_refused_candidates(
 /// directories. The sibling is accepted only as a regular file: a dangling
 /// link, a directory, or another symlink stays refused.
 fn admitted_crate_guide_symlink(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     path: &str,
     candidates: &BTreeSet<String>,
@@ -277,7 +277,7 @@ fn is_regular_file(path: &Path) -> bool {
 }
 
 /// Whether `path` is already in the index. A Git failure refuses the symlink.
-fn tracked_path(process_env: &orbit_common::Env, workspace_path: &Path, path: &str) -> bool {
+fn tracked_path(process_env: &dyn VcsEnvironment, workspace_path: &Path, path: &str) -> bool {
     let spec = format!(":(literal){path}");
     let Ok(listed) = git_output_paths(
         process_env,
@@ -297,7 +297,7 @@ fn tracked_path(process_env: &orbit_common::Env, workspace_path: &Path, path: &s
 /// and the exact widening request from the
 /// original admission selectors: every added path they do not cover.
 pub fn validate_claim_new_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     selectors: &[String],
     base: &str,
@@ -377,7 +377,7 @@ pub fn validate_claim_new_paths(
 /// kept: delivery already accepts removal of a regular file. The paths are
 /// the candidate commit's own diff, never the covering commit's.
 pub(super) fn absorbed_candidate_anchors(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     candidate: &str,
     covering: &str,
@@ -455,7 +455,7 @@ pub(super) fn absorbed_candidate_anchors(
 /// Check the exact path in the first-parent tree before accepting a deletion.
 /// A parentless commit has no first-parent tree, so it holds no preimage.
 pub(super) fn regular_preimage(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     commit: &str,
     path: &str,

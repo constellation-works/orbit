@@ -15,7 +15,7 @@ use super::local_base::advance_local_base_for_admission;
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready};
 use super::{WorktreeIdentity, is_registered_worktree};
 use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+    HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
 };
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::git::{
@@ -44,7 +44,7 @@ enum RegisteredWorktree {
 /// Generic automation — not tied to any specific workflow. Any
 /// pipeline can reuse this by passing a `branch_prefix`.
 pub(in crate::executor::automation) fn setup_worktree<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -78,13 +78,13 @@ pub(in crate::executor::automation) fn setup_worktree<
 
     // Pin the fetched commit without advancing the owner's checkout.
     let local_start = if base_sync_mode == BaseSyncMode::Local {
-        advance_local_base_for_admission(&host.process_env(), repo_root, &base)?
+        advance_local_base_for_admission(&host.run_settings().execution.delivery, repo_root, &base)?
     } else {
         None
     };
 
     let start_point = match resolve_worktree_start_point_for_admission(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         repo_root,
         &base,
         base_sync_mode,
@@ -134,7 +134,7 @@ pub(in crate::executor::automation) fn setup_worktree<
     let base_sha = match local_start {
         Some(commit) => commit,
         None => git_output(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             repo_root,
             &[
                 "rev-parse",
@@ -191,10 +191,17 @@ pub(in crate::executor::automation) fn setup_worktree<
                 // `origin/<branch>` names the local landing branch, and the
                 // pre-check inspects the checkout that holds that branch.
                 let landing_branch = normalize_base_branch(&base)?;
-                let base_checkout =
-                    checkout_holding_branch(&host.process_env(), repo_root, &landing_branch)?
-                        .unwrap_or_else(|| repo_root.to_path_buf());
-                ensure_base_checkout_ready(&host.process_env(), &base_checkout, None)?;
+                let base_checkout = checkout_holding_branch(
+                    &host.run_settings().execution.delivery,
+                    repo_root,
+                    &landing_branch,
+                )?
+                .unwrap_or_else(|| repo_root.to_path_buf());
+                ensure_base_checkout_ready(
+                    &host.run_settings().execution.delivery,
+                    &base_checkout,
+                    None,
+                )?;
             }
             "pr" => {}
             other => {
@@ -213,12 +220,12 @@ pub(in crate::executor::automation) fn setup_worktree<
         worktree_run_id,
     )?;
 
-    let worktree_path = identity.path(&host.process_env(), repo_root)?;
+    let worktree_path = identity.path(&host.run_settings().execution.delivery, repo_root)?;
 
     // ORB-11639: `ensure_worktree` refuses an existing branch or registered
     // checkout whose HEAD is not `base_sha`, so admission never sees a
     // checkpoint that later commit provenance would reject.
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.delivery.clone();
     let branch_name = ensure_worktree(
         &process_env,
         repo_root,
@@ -327,7 +334,7 @@ fn worktree_setup_output(
 // orbit.task.update model=grok on ORB-00240 before this edit for the visibility
 // change on internal test helpers.)
 fn ensure_worktree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     worktree_path: &Path,
     start_point: &str,
@@ -404,7 +411,7 @@ fn ensure_worktree(
 /// A private temporary directory exercises the same parent directory used by
 /// Git's index lock and rebase state without touching either of them.
 fn preflight_worktree_metadata(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
 ) -> Result<(), OrbitError> {
     let git_dir = git_output(process_env, worktree, &["rev-parse", "--absolute-git-dir"])?;
@@ -428,7 +435,7 @@ fn preflight_worktree_metadata(
 /// commits are retained work on a usable checkout — they do not prove the
 /// checkout is incomplete and must not be restored or deleted here.
 fn inspect_registered_worktree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     worktree_path: &Path,
     start_point: &str,
@@ -519,7 +526,7 @@ fn inspect_registered_worktree(
 }
 
 fn branch_has_unique_commits(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch_name: &str,
     start_point: &str,
@@ -545,7 +552,7 @@ fn branch_has_unique_commits(
 }
 
 fn add_worktree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     worktree_path: &Path,
     target: &str,
@@ -640,7 +647,7 @@ fn refuse_stale_branch(
 }
 
 fn remove_owned_incomplete_worktree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     worktree_path: &Path,
 ) -> Result<(), OrbitError> {
@@ -662,7 +669,7 @@ fn remove_owned_incomplete_worktree(
 }
 
 fn recover_worktree_add_timeout(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     worktree_path: &Path,
     branch_name: &str,
@@ -760,9 +767,7 @@ fn is_empty_dir(path: &Path) -> Result<bool, OrbitError> {
 /// The run's branch. A single task's follows `branch.name_template`
 /// (`<prefix>/<task>-<hash8>` by default); a bundle's is always
 /// `<prefix>/bundle-<hash8>`.
-fn branch_name_for_tasks<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn branch_name_for_tasks<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     repo_root: &Path,
     branch_prefix: &str,
@@ -779,7 +784,7 @@ fn branch_name_for_tasks<
             // A task's external refs may change during the run, so a branch
             // this run already named is reused rather than renamed.
             if let Some(existing) = existing_run_branch(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 repo_root,
                 template,
                 branch_prefix,
@@ -825,7 +830,7 @@ fn branch_name_for_tasks<
 /// The local branch this run already named for `task_id`, if exactly one
 /// carries the run's hash and matches the template for the task.
 fn existing_run_branch(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     template: &ConventionTemplate,
     branch_prefix: &str,

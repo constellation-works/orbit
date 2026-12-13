@@ -151,10 +151,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for RecordingHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for RecordingHost {}
-}
-
 struct Fixture {
     temp: TempDir,
     fake: FakeCli,

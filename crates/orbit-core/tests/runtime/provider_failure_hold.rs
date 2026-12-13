@@ -921,11 +921,6 @@ impl_test_host! {
 impl_test_host! { impl ReviewGate for Pipeline<'_> {} }
 
 #[cfg(unix)]
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Pipeline<'_> {}
-}
-
-#[cfg(unix)]
 fn deterministic_activity(name: &str) -> ActivityV2 {
     let asset = json!({
         "schemaVersion": 2,

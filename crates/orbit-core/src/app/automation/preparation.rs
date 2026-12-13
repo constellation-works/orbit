@@ -314,10 +314,10 @@ pub(crate) fn instructions(
         Ok(repo) => instructions_in_process(
             &repo,
             revision,
-            runtime.execution_env_policy().process_env(),
+            runtime.environment().delivery_environment(),
         )?,
         Err(_) => instructions_with_git(
-            &Source::new(root, runtime.execution_env_policy().process_env()),
+            &Source::new(root, runtime.environment().delivery_environment()),
             revision,
         )?,
     };
@@ -577,7 +577,7 @@ fn selector_objects(
         }
         let tree = match &repo {
             Some(repo) => revision_tree(repo, revision)?.id().to_string(),
-            None => Source::new(root, runtime.execution_env_policy().process_env()).git(&[
+            None => Source::new(root, runtime.environment().delivery_environment()).git(&[
                 "rev-parse",
                 "--verify",
                 "--end-of-options",
@@ -631,7 +631,7 @@ fn selector_objects(
             ];
             args.extend(uncached.iter().map(String::as_str));
             let listing =
-                Source::new(root, runtime.execution_env_policy().process_env()).git(&args)?;
+                Source::new(root, runtime.environment().delivery_environment()).git(&args)?;
             let mut found = std::collections::BTreeSet::new();
             for entry in listing.split('\0') {
                 let Some((meta, path)) = entry.split_once('\t') else {

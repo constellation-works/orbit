@@ -31,7 +31,8 @@ use std::path::Path;
 use super::freshness::recorded_workspace_matches;
 use super::git::{git_command_success, git_output, git_output_paths, git_output_raw};
 use super::handoff::rebase_in_progress;
-use crate::context::{Recovery, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{Recovery, RunLifecycle, VcsEnvironment};
 
 /// The only step whose conflict recovery may end absorbed: the
 /// pre-publication base synchronization. A completion step has already
@@ -149,7 +150,7 @@ pub(crate) fn task_scope_digest(task: &Task) -> String {
 /// already landed. A base commit that merely touched the same paths, as the
 /// commit a rebase conflicted on always did, is no evidence.
 pub(crate) fn covering_commit(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     original_base: &str,
     original_head: &str,
@@ -216,7 +217,7 @@ pub(crate) fn covering_commit(
 /// checkout's branch, HEAD and cleanliness, the covering commit, its
 /// reachability from the freshly resolved base ref, and the task's scope.
 pub(crate) fn verify_absorbed_candidate<
-    H: RunLifecycle + Recovery + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     run_id: &str,
@@ -277,14 +278,14 @@ pub(crate) fn verify_absorbed_candidate<
     let recorded_scope = field(absorbed, "task_scope_digest")?;
 
     // A stopped rebase detaches HEAD, so it is named before the branch.
-    if rebase_in_progress(&host.process_env(), workspace)? {
+    if rebase_in_progress(&host.run_settings().execution.delivery, workspace)? {
         return Err(AbsorbedRefusal::new(
             Reason::RebaseInProgress,
             "rebase-merge or rebase-apply state is present",
         ));
     }
     let checked_out = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?;
@@ -295,14 +296,14 @@ pub(crate) fn verify_absorbed_candidate<
         ));
     }
     let head = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["rev-parse", "--verify", "HEAD^{commit}"],
     )?;
     if head != landed
         || head_sha != landed
         || !crate::executor::automation::vcs::git::is_ancestor(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace,
             &pinned,
             &landed,
@@ -314,7 +315,7 @@ pub(crate) fn verify_absorbed_candidate<
         ));
     }
     if !git_output_raw(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["status", "--porcelain", "--untracked-files=all"],
     )?
@@ -326,7 +327,7 @@ pub(crate) fn verify_absorbed_candidate<
         ));
     }
     match covering_commit(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &original_base,
         &original_head,
@@ -344,12 +345,12 @@ pub(crate) fn verify_absorbed_candidate<
         }
     }
     let live = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
     )?;
     if !crate::executor::automation::vcs::git::is_ancestor(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &covering,
         &live,

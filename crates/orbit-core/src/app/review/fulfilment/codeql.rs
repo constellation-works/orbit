@@ -5,9 +5,7 @@
 #[cfg(target_os = "linux")]
 use orbit_common::Env;
 use orbit_common::OrbitError;
-use orbit_common::fs::git::{
-    GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT, run_git_within,
-};
+use orbit_common::fs::git::{GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT};
 use orbit_common::security::redaction::redact_all;
 use orbit_common::text::{ceil_char_boundary, floor_char_boundary};
 #[cfg(target_os = "linux")]
@@ -194,7 +192,6 @@ pub(super) fn create_evidence_checkout(
     let source = rt.paths().repo_root.to_string_lossy().into_owned();
     // Every command after `init` names the new repository explicitly, so
     // a failed `init` can never fall through to an enclosing one.
-    let process_env = rt.execution_env_policy().process_env();
     for (args, deadline) in [
         (vec!["init", "--quiet", "--template="], GIT_LOCAL_TIMEOUT),
         (
@@ -223,7 +220,7 @@ pub(super) fn create_evidence_checkout(
             GIT_CHECKOUT_TIMEOUT,
         ),
     ] {
-        let output = run_git_within(process_env, &path, &args, deadline)?;
+        let output = rt.run_repository_git_within(&path, &args, deadline)?;
         if !output.success {
             return Err(OrbitError::Execution(format!(
                 "prepare evidence checkout {} at {commit}: git {}: {}",
@@ -292,7 +289,7 @@ pub(super) fn run_codeql(
             environment_mode: EnvironmentMode::ClearAndSet(env),
             debug: false,
         };
-        let process_env = rt.execution_env_policy().process_env();
+        let process_env = rt.environment().script_sandbox_environment();
         run_process(
             process_env,
             &request,

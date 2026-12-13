@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::resolve_shared_worktree_path;
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::{canonicalize_existing_dir, input_string_field};
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, GitTimeoutBudget, GitTimeoutBudgetGuard, base_sync_mode_from_input,
@@ -39,7 +39,7 @@ struct FastForwardTarget<'a> {
 }
 
 pub(in crate::executor::automation) fn merge_batch_worktree_into_base<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + HostEnvironment + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -51,17 +51,21 @@ pub(in crate::executor::automation) fn merge_batch_worktree_into_base<
     let repo_root = canonicalize_existing_dir(&repo_root_str, "repo_root")?;
     let workspace_path = match input_string_field(input, "workspace_path") {
         Some(path) => canonicalize_existing_dir(&path, "workspace_path")?,
-        None => resolve_shared_worktree_path(&host.process_env(), &repo_root, run_id)?,
+        None => resolve_shared_worktree_path(
+            &host.run_settings().execution.delivery,
+            &repo_root,
+            run_id,
+        )?,
     };
 
     ensure_clean_checkout(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         "shared batch worktree",
     )?;
 
     let workspace_branch = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?;
@@ -78,9 +82,14 @@ pub(in crate::executor::automation) fn merge_batch_worktree_into_base<
         &input_string_field(input, "base").unwrap_or_else(|| DEFAULT_BASE.to_string()),
     )?;
     let base_sync_mode = base_sync_mode_from_input(input)?;
-    let base_checkout = checkout_holding_branch(&host.process_env(), &repo_root, &base)?
-        .unwrap_or(repo_root.clone());
-    ensure_base_checkout_ready(&host.process_env(), &base_checkout, None)?;
+    let base_checkout =
+        checkout_holding_branch(&host.run_settings().execution.delivery, &repo_root, &base)?
+            .unwrap_or(repo_root.clone());
+    ensure_base_checkout_ready(
+        &host.run_settings().execution.delivery,
+        &base_checkout,
+        None,
+    )?;
     let request = |before, after| orbit_types::workflow::automation::DirectLandingRequest {
         run_id: run_id.into(),
         branch: base.clone(),
@@ -90,7 +99,7 @@ pub(in crate::executor::automation) fn merge_batch_worktree_into_base<
         handoff_id: None,
     };
     let landed = merge_with_rebase_retry(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &|before, after| host.record_direct_landing_intent(&request(before, after)),
         FastForwardTarget {
             repo_root: &repo_root,
@@ -128,7 +137,7 @@ pub(in crate::executor::automation) fn merge_batch_worktree_into_base<
 }
 
 fn checkout_base_branch(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base: &str,
     start_point: &str,
@@ -155,7 +164,7 @@ fn checkout_base_branch(
 }
 
 fn merge_with_rebase_retry(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     record_intent: &dyn Fn(String, String) -> Result<(), OrbitError>,
     target: FastForwardTarget<'_>,
 ) -> Result<FastForwardLanding, OrbitError> {
@@ -302,7 +311,7 @@ fn merge_with_rebase_retry(
 /// to check the same branch out in the primary checkout, so stacked local
 /// pipelines must merge directly in the owning worktree.
 pub(in crate::executor::automation::vcs) fn checkout_holding_branch(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base: &str,
 ) -> Result<Option<PathBuf>, OrbitError> {
@@ -342,7 +351,7 @@ fn worktree_path_from_bytes(path: &[u8]) -> Result<PathBuf, OrbitError> {
 }
 
 fn fast_forward_local_base_to_remote(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base: &str,
     remote_base: &str,
@@ -406,7 +415,7 @@ fn parse_divergence_count(
 /// whole output, which would misalign the index/worktree columns of a
 /// single-line result by one byte (see `git_output`'s doc comment).
 pub(in crate::executor::automation::vcs) fn ensure_clean_checkout(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     path: &Path,
     label: &str,
 ) -> Result<(), OrbitError> {
@@ -422,7 +431,7 @@ pub(in crate::executor::automation::vcs) fn ensure_clean_checkout(
 /// checks untracked paths against the incoming tree's changes, without
 /// requiring the operator to remove unrelated notes from the base checkout.
 pub(in crate::executor::automation::vcs) fn ensure_base_checkout_ready(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     path: &Path,
     incoming: Option<&str>,
 ) -> Result<(), OrbitError> {

@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{git_command_success, git_output};
 use crate::executor::automation::vcs::worktree::{WorktreeIdentity, resolve_shared_worktree_path};
 
@@ -20,7 +21,7 @@ pub(super) struct WorktreeRootListing {
 impl WorktreeRootListing {
     /// Every entry of any type; an absent root lists nothing. `None` when the
     /// root cannot be named or read, so the caller indexes every path.
-    pub(super) fn read(process_env: &orbit_common::Env, repo_root: &Path) -> Option<Self> {
+    pub(super) fn read(process_env: &dyn VcsEnvironment, repo_root: &Path) -> Option<Self> {
         let sentinel =
             resolve_shared_worktree_path(process_env, repo_root, "gc-root-sentinel").ok()?;
         let root = sentinel.parent()?.to_path_buf();
@@ -62,7 +63,7 @@ pub(super) fn unresolvable_run_report(run: &JobRun, error: &OrbitError) -> Workt
 /// reached `setup_worktree`; its worktree, if any, is the shared batch
 /// worktree keyed by run id.
 pub fn run_worktree_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     run: &JobRun,
 ) -> Result<Vec<PathBuf>, OrbitError> {
@@ -90,7 +91,7 @@ pub(super) fn attributed_task_ids(run: &JobRun) -> Vec<String> {
 }
 
 pub(super) fn on_disk_worktrees(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
 ) -> Result<Vec<PathBuf>, OrbitError> {
     let sentinel = resolve_shared_worktree_path(process_env, repo_root, "gc-root-sentinel")?;
@@ -130,7 +131,7 @@ pub(super) fn on_disk_worktrees(
 }
 
 pub(super) fn branch_name(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
 ) -> Result<String, OrbitError> {
     let branch = git_output(
@@ -154,7 +155,7 @@ pub(super) fn branch_name(
 /// without a single `--force`, so a lock taken after this check still keeps
 /// it. A lock file GC cannot read counts as held.
 pub(super) fn worktree_lock(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
 ) -> Result<Option<String>, OrbitError> {
     let admin_dir = git_output(process_env, worktree, &["rev-parse", "--absolute-git-dir"])?;
@@ -172,7 +173,7 @@ pub(super) fn worktree_lock(
 }
 
 pub(super) fn branch_exists(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch: &str,
 ) -> bool {

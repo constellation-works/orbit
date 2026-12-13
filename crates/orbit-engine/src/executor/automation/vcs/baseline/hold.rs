@@ -13,7 +13,7 @@ use super::cache::{cache_paths, cached_base_check, read_cached};
 use super::compare::{
     BaseCommandResult, BaselineCheck, compare_with_base, hold_failures, not_comparable,
 };
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, VcsEnvironment};
 use crate::executor::automation::vcs::base::claim::failing_tests_selection;
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_output};
 
@@ -61,12 +61,12 @@ struct InconclusiveHoldAttempt {
 /// only a background run may ask: the owner's clock tick reads
 /// [`recorded_baseline_hold_status`] and leaves a miss to a detached refresh
 /// run [ORB-14739, ORB-14823].
-pub fn baseline_hold_status<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn baseline_hold_status<H: HostEnvironment + ?Sized>(
     host: &H,
     repo: &Path,
     hold: &BaselineRedHold,
 ) -> BaselineHoldStatus {
-    match moved_base_tip(&host.process_env(), repo, hold) {
+    match moved_base_tip(&host.run_settings().execution.delivery, repo, hold) {
         Ok(tip) => {
             if let Some(status) = recorded_moved_base_status(host, repo, hold, &tip) {
                 return status;
@@ -98,21 +98,19 @@ pub fn baseline_hold_status<H: HostEnvironment + RuntimeHostProcessEnvironment +
 /// It still reads the base ref, refreshing it from `origin` as
 /// [`baseline_hold_status`] does, so it fits a short caller such as the clock
 /// tick, which holds the host's sweep lock.
-pub fn recorded_baseline_hold_status<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn recorded_baseline_hold_status<H: HostEnvironment + ?Sized>(
     host: &H,
     repo: &Path,
     hold: &BaselineRedHold,
 ) -> Option<BaselineHoldStatus> {
-    let tip = match moved_base_tip(&host.process_env(), repo, hold) {
+    let tip = match moved_base_tip(&host.run_settings().execution.delivery, repo, hold) {
         Ok(tip) => tip,
         Err(status) => return Some(status),
     };
     recorded_moved_base_status(host, repo, hold, &tip)
 }
 
-fn record_inconclusive_hold<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn record_inconclusive_hold<H: HostEnvironment + ?Sized>(
     host: &H,
     repo: &Path,
     tip: &str,
@@ -122,7 +120,7 @@ fn record_inconclusive_hold<H: HostEnvironment + RuntimeHostProcessEnvironment +
     let command = hold.command.as_str();
     let record = || -> Result<(), OrbitError> {
         let cache = cache_paths(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             repo,
             tip,
             command,
@@ -146,14 +144,14 @@ fn record_inconclusive_hold<H: HostEnvironment + RuntimeHostProcessEnvironment +
     }
 }
 
-fn recorded_moved_base_status<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn recorded_moved_base_status<H: HostEnvironment + ?Sized>(
     host: &H,
     repo: &Path,
     hold: &BaselineRedHold,
     tip: &str,
 ) -> Option<BaselineHoldStatus> {
     let result = match cache_paths(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         repo,
         tip,
         &hold.command,
@@ -209,7 +207,7 @@ fn failed_replay_status(
 /// The commit the hold's base ref now names, when it moved off the red
 /// commit; otherwise the status that keeps the hold.
 fn moved_base_tip(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo: &Path,
     hold: &BaselineRedHold,
 ) -> Result<String, BaselineHoldStatus> {

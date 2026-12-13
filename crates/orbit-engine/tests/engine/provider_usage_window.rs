@@ -104,10 +104,6 @@ impl_test_host! { impl Recovery for UsageHost {} }
 
 impl_test_host! { impl ReviewGate for UsageHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for UsageHost {}
-}
-
 struct DispatchOptions<'a> {
     stderr: &'a str,
     exit_code: i32,

@@ -1,8 +1,6 @@
-use orbit_common::Env;
 use orbit_types::workflow::{JobRunStep, StepFailureCode};
 use serde::Deserialize;
 #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
-use std::ffi::OsStr;
 #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -290,7 +288,7 @@ pub(crate) fn wait_pipeline_runs_readout(
         Some(clock) => clock,
         None => {
             system_clock =
-                system_pipeline_wait_clock(rt.base().execution_env_policy().process_env());
+                system_pipeline_wait_clock(rt.base().environment().virtual_pipeline_wait);
             &system_clock
         }
     };
@@ -485,19 +483,13 @@ fn record_pipeline_wait_finished(
     )
 }
 
-fn system_pipeline_wait_clock(env: &Env) -> SystemPipelineWaitClock {
+fn system_pipeline_wait_clock(virtual_wait: bool) -> SystemPipelineWaitClock {
     #[cfg(not(all(debug_assertions, any(test, feature = "test-support"))))]
-    let _ = env;
+    let _ = virtual_wait;
     SystemPipelineWaitClock {
         started_at: Instant::now(),
         #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
-        virtual_millis: match env
-            .orbit_test_pipeline_wait_virtual()
-            .and_then(OsStr::to_str)
-        {
-            Some("1") => Some(AtomicU64::new(0)),
-            _ => None,
-        },
+        virtual_millis: virtual_wait.then(|| AtomicU64::new(0)),
     }
 }
 

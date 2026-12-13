@@ -4,6 +4,7 @@ use orbit_common::OrbitError;
 use std::path::Path;
 
 use super::git_output_bytes;
+use crate::context::VcsEnvironment;
 
 /// One `XY <path>` record of `git status --porcelain=v1 -z`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +37,7 @@ pub(crate) fn status_is_unmerged(index: u8, worktree: u8) -> bool {
 /// Raw `git status --porcelain=v1 -z --untracked-files=all` output, for
 /// [`parse_status_porcelain_z`].
 pub(crate) fn git_status_porcelain_z(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
 ) -> Result<Vec<u8>, OrbitError> {
     git_output_bytes(

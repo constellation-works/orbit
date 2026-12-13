@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use super::cache::{
     CACHE_SCHEMA_VERSION, cache_paths, cached_base_check, read_cached, run_on_base,
 };
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::base::claim::{failing_tests_selection, replay_coverage};
 use crate::executor::automation::vcs::required::command::{
     MAX_VALIDATION_MESSAGE_BYTES, RequiredCommandRun, VALIDATION_PATH_LINE, VALIDATION_TIMEOUT_MS,
@@ -312,7 +312,7 @@ pub(super) fn not_comparable(
 /// identified test failures. The original candidate command stays complete;
 /// unknown, compiler, timeout and host-refused outcomes retain full comparison.
 pub(in crate::executor::automation::vcs) fn compare_candidate_with_base<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: HostEnvironment + ?Sized,
 >(
     host: &H,
     workspace_path: &Path,
@@ -404,9 +404,7 @@ pub(in crate::executor::automation::vcs) fn hold_failures(
 ///
 /// Never fails the step: anything that keeps the base from being judged is an
 /// inconclusive check, which leaves the candidate's failure standing.
-pub(in crate::executor::automation::vcs) fn compare_with_base<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation::vcs) fn compare_with_base<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     base_sha: &str,
@@ -418,9 +416,7 @@ pub(in crate::executor::automation::vcs) fn compare_with_base<
 
 /// [`compare_with_base`], ending by `deadline` when one is set: the wait for
 /// another candidate's run and the base run itself both stop there.
-pub(in crate::executor::automation::vcs) fn compare_with_base_until<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation::vcs) fn compare_with_base_until<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     base_sha: &str,
@@ -441,7 +437,7 @@ pub(in crate::executor::automation::vcs) fn compare_with_base_until<
 /// Owner claim comparisons retain inconclusive runs separately. They cannot
 /// confirm known red, but settlement retries must not restart a cold base run.
 pub(in crate::executor::automation::vcs) fn compare_claimed_with_base_until<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: HostEnvironment + ?Sized,
 >(
     host: &H,
     workspace_path: &Path,
@@ -460,7 +456,7 @@ pub(in crate::executor::automation::vcs) fn compare_claimed_with_base_until<
     )
 }
 
-fn compare_base<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn compare_base<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     base_sha: &str,
@@ -491,7 +487,7 @@ fn compare_base<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
         }
     };
     let cache = match cache_paths(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         base_sha,
         command,

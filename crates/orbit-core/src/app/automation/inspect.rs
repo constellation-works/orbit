@@ -145,7 +145,7 @@ pub fn unresolvable_delivery_branches(
 ) -> Result<Vec<UnresolvableBranch>, OrbitError> {
     let source = Source::new(
         &runtime.base().paths().repo_root,
-        runtime.base().execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     );
     let mut unresolvable = Vec::new();
     for definition in
@@ -466,11 +466,11 @@ fn inspect(
                     Some(cache) => Source::read_only_with_cache(
                         &runtime.base().paths().repo_root,
                         cache,
-                        runtime.base().execution_env_policy().process_env(),
+                        runtime.base().environment().delivery_environment(),
                     ),
                     None => Source::new(
                         &runtime.base().paths().repo_root,
-                        runtime.base().execution_env_policy().process_env(),
+                        runtime.base().environment().delivery_environment(),
                     ),
                 },
                 &trigger.branch,
@@ -520,7 +520,7 @@ fn adoption_refusals(
         // fetch. A branch that does not resolve keeps the recorded repository.
         Source::new(
             &runtime.paths().repo_root,
-            runtime.execution_env_policy().process_env(),
+            runtime.environment().delivery_environment(),
         )
         .local_head(&trigger.branch)
         .map(|(repository, _)| repository)

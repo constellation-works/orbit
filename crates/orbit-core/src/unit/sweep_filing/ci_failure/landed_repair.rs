@@ -41,7 +41,7 @@ impl<'a> LandedRepairs<'a> {
             runtime,
             source: Source::new(
                 &runtime.base().paths().repo_root,
-                runtime.base().execution_env_policy().process_env(),
+                runtime.base().environment().delivery_environment(),
             ),
             remaining: MAX_DELIVERY_READS,
         }

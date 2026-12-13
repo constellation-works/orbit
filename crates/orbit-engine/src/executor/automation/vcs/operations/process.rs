@@ -5,6 +5,8 @@ use orbit_tools::github_auth::refusal::{GithubRefusal, classify_github_refusal};
 use std::path::Path;
 use std::time::Duration;
 
+use crate::context::VcsEnvironment;
+
 /// Bounded attempts for private automation PR lookup and reconciled creation,
 /// including the first try. `pr_open` must survive a single GitHub API blip
 /// rather than abort a delivery whose branch is already pushed (F2026-09-011).
@@ -31,7 +33,7 @@ pub(in crate::executor::automation::vcs) const GITHUB_TRANSIENT_RETRY_DELAY: Dur
 /// GitHub's authenticated rate limit typed ([`succeeded_read`]), so the
 /// caller's policy can wait for the reset.
 pub(super) fn execute_with_transient_retry(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     program: &str,
     args: &[String],
     current_dir: Option<&Path>,
@@ -208,7 +210,7 @@ fn transient_http_499(text: &str) -> bool {
 }
 
 pub(in crate::executor::automation::vcs) fn execute(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     program: &str,
     args: Vec<String>,
     current_dir: Option<&Path>,
@@ -222,7 +224,7 @@ pub(in crate::executor::automation::vcs) fn execute(
 }
 
 fn build_vcs_request(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     program: &str,
     args: Vec<String>,
     current_dir: Option<&Path>,
@@ -247,7 +249,7 @@ fn build_vcs_request(
             timeout_ms: Some(timeout_ms),
             stdin_mode: StdinMode::Null,
             environment_mode: EnvironmentMode::ClearAndSet(
-                orbit_tools::github_auth::gh_environment(process_env),
+                orbit_tools::github_auth::gh_environment(process_env.command_inputs()),
             ),
             debug: false,
         })
@@ -256,22 +258,23 @@ fn build_vcs_request(
 
 /// Bind a held completion to the credential used by the guarded request.
 pub fn bind_completion_core_hold(
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     checkout: &Path,
     hold: &orbit_common::GithubCoreQuotaHold,
 ) -> Option<orbit_common::GithubCoreQuotaHold> {
     let request = build_vcs_request(env, "gh", Vec::new(), Some(checkout), 15_000).ok()?;
-    orbit_tools::github_quota::bind_core_hold_credential(env, &request, hold)
+    orbit_tools::github_quota::bind_core_hold_credential(env.command_inputs(), &request, hold)
 }
 
 /// Observe fresh quota using the same process environment as delivery.
 pub fn completion_core_capacity_restored(
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     checkout: &Path,
     hold: &orbit_common::GithubCoreQuotaHold,
 ) -> bool {
-    build_vcs_request(env, "gh", Vec::new(), Some(checkout), 15_000)
-        .is_ok_and(|request| orbit_tools::github_quota::core_capacity_restored(env, &request, hold))
+    build_vcs_request(env, "gh", Vec::new(), Some(checkout), 15_000).is_ok_and(|request| {
+        orbit_tools::github_quota::core_capacity_restored(env.command_inputs(), &request, hold)
+    })
 }
 
 /// The latest exhausted reset of `resources` in the host's shared GitHub quota
@@ -279,7 +282,7 @@ pub fn completion_core_capacity_restored(
 /// from `checkout`. A drain re-checks it before it resumes a merge the local
 /// quota guard held.
 pub fn shared_github_quota_reset(
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     checkout: &Path,
     resources: &[&str],
 ) -> Result<orbit_tools::github_quota::SharedReset, OrbitError> {
@@ -294,7 +297,7 @@ pub fn shared_github_quota_reset(
 /// it locally with a typed throttle and nothing runs, and its result is
 /// recorded so a rate-limit answer holds every other reader on the host.
 pub(in crate::executor::automation::vcs) fn run_vcs_process(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     program: &str,
     args: Vec<String>,
     current_dir: Option<&Path>,
@@ -302,10 +305,10 @@ pub(in crate::executor::automation::vcs) fn run_vcs_process(
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
     let request = build_vcs_request(process_env, program, args, current_dir, timeout_ms)?;
     if program == "git" {
-        return run_process(process_env, &request, &NoSandbox);
+        return run_process(process_env.command_inputs(), &request, &NoSandbox);
     }
     orbit_tools::github_quota::run_gh_request(
-        process_env,
+        process_env.command_inputs(),
         super::quota_scope::delivery_caller(),
         &request,
     )
@@ -316,7 +319,7 @@ pub(in crate::executor::automation::vcs) fn run_vcs_process(
 /// remaining budget (both elapsed wall clock and any caller clock) before the
 /// original `gh` process may spawn.
 pub(in crate::executor::automation::vcs) fn run_vcs_process_within(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     program: &str,
     args: Vec<String>,
     current_dir: Option<&Path>,
@@ -325,14 +328,14 @@ pub(in crate::executor::automation::vcs) fn run_vcs_process_within(
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
     let mut request = build_vcs_request(process_env, program, args, current_dir, timeout_ms)?;
     if program == "git" {
-        return run_process(process_env, &request, &NoSandbox);
+        return run_process(process_env.command_inputs(), &request, &NoSandbox);
     }
     let admit_started = std::time::Instant::now();
     // The instant the original budget runs out; the post-child accounting
     // waits for the quota record only until then.
     let deadline = orbit_tools::github_quota::gh_request_deadline(&request, admit_started);
     let admission = orbit_tools::github_quota::admit_gh_request(
-        process_env,
+        process_env.command_inputs(),
         super::quota_scope::delivery_caller(),
         &request,
     );
@@ -350,9 +353,9 @@ pub(in crate::executor::automation::vcs) fn run_vcs_process_within(
         Err(refusal) => return Err(refusal),
     };
     request.timeout_ms = Some(remaining_ms);
-    let result = run_process(process_env, &request, &NoSandbox)?;
+    let result = run_process(process_env.command_inputs(), &request, &NoSandbox)?;
     orbit_tools::github_quota::observe_gh_result_by_deadline(
-        process_env,
+        process_env.command_inputs(),
         &request,
         &result,
         deadline,
@@ -365,7 +368,7 @@ pub(in crate::executor::automation::vcs) fn run_vcs_process_within(
 /// within the refresh interval. [`orbit_tools::github_quota::SharedReset::Unguarded`]
 /// while the guard is off.
 pub(in crate::executor::automation::vcs) fn shared_exhausted_reset(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     timeout_ms: u64,
     resources: &[&str],
@@ -378,7 +381,7 @@ pub(in crate::executor::automation::vcs) fn shared_exhausted_reset(
         timeout_ms,
     )?;
     Ok(orbit_tools::github_quota::shared_exhausted_reset(
-        process_env,
+        process_env.command_inputs(),
         &request,
         resources,
     ))

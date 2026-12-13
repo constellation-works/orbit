@@ -13,9 +13,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::vcs::candidate_resume::source_repair::publication_admission;
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::handoff::HandoffContext;
@@ -94,9 +92,7 @@ struct PushCheckpoint {
 
 /// Only authenticated replacement metadata can settle. Every observation,
 /// including convergence, reapplies authority, identity and merge predicates.
-pub(super) fn verify_publication<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn verify_publication<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &HandoffContext,
     binding: &SourceRepairBinding,
@@ -112,7 +108,7 @@ pub(super) fn verify_publication<
         let read = read_pr_status(host, &context.workspace_path, &binding.pull_request);
         // Keep the existing ordering: compare with HEAD read after the provider.
         let published = git_output(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &context.workspace_path,
             &["rev-parse", "HEAD"],
         )?;
@@ -170,7 +166,7 @@ pub(super) fn verify_publication<
         if (stale && head_only) || budget.rereads > 0 && differences.is_empty() {
             let reference = format!("refs/heads/{}", binding.branch);
             let probe = remote_ref_output(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 Path::new(&context.workspace_path),
                 &["ls-remote", "origin", &reference],
                 "source repair publication",
@@ -188,12 +184,12 @@ pub(super) fn verify_publication<
                 differences.push(json!({"field":"remote_branch", "expected":identity::redacted_bounded_text(published_head), "observed":remote}));
             }
             let branch = git_output(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 &context.workspace_path,
                 &["branch", "--show-current"],
             )?;
             let origin = git_output(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 &context.workspace_path,
                 &["config", "--get", "remote.origin.url"],
             )?;

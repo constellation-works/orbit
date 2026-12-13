@@ -69,6 +69,7 @@ use super::paths::{attributed_task_ids, run_worktree_paths};
 use super::reclaim::reclaim_patterns;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use super::workers::{map_with_sweep_workers, sweep_scan_workers};
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::baseline::recorded_base_runs;
 use crate::executor::automation::vcs::build_output::{
     HOST_VALIDATION_TARGETS_DIR, host_validation_source, host_validation_target_key,
@@ -108,7 +109,7 @@ struct ScratchOwner {
 /// The host validation targets directory `repo_root`'s runs build into, held
 /// open, when it exists.
 struct TargetsRoot {
-    process_env: orbit_common::Env,
+    process_env: crate::context::DeliverySettings,
     primary: PathBuf,
     path: PathBuf,
     held: HeldDirectory,
@@ -133,7 +134,7 @@ enum TargetOwner<'i, 'r> {
 /// component: a redirect anywhere is refused rather than followed, and every
 /// later check and change goes through the descriptor, not the path.
 fn targets_root(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
 ) -> Result<Option<TargetsRoot>, OrbitError> {
     let Some(primary) = targets_primary(process_env, repo_root) else {
@@ -156,7 +157,7 @@ fn targets_root(
         };
     }
     Ok(Some(TargetsRoot {
-        process_env: process_env.clone(),
+        process_env: process_env.delivery_settings(),
         primary,
         path,
         held,
@@ -169,7 +170,7 @@ fn targets_root(
 /// (`build_output::host_validation_source`), so a workspace that is itself a
 /// linked worktree, as a replica checkout can be, has its runs' targets under
 /// that primary rather than its own root [ORB-16398].
-fn targets_primary(process_env: &orbit_common::Env, repo_root: &Path) -> Option<PathBuf> {
+fn targets_primary(process_env: &dyn VcsEnvironment, repo_root: &Path) -> Option<PathBuf> {
     let checkout = fs::canonicalize(repo_root).ok()?;
     if fs::symlink_metadata(checkout.join(".git")).is_ok_and(|meta| meta.is_dir()) {
         return Some(checkout);
@@ -253,7 +254,7 @@ fn attributions<'a>(
 
 /// Base runs' scratch checkouts by the target key their path derives.
 fn base_run_owners(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
 ) -> BTreeMap<String, ScratchOwner> {
     recorded_base_runs(process_env, repo_root)
@@ -293,7 +294,7 @@ fn scratch_owner(
 /// Whether a run's checkout has a host validation target. A prefilter only:
 /// collection still applies every run, worker and containment gate.
 pub(super) fn run_has_host_target(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     run: &JobRun,
 ) -> bool {
@@ -317,7 +318,7 @@ pub(super) fn run_has_host_target(
 /// removed or would remove. A failure is reported, never returned, so the
 /// rest of the sweep's figures survive it.
 pub(super) fn collect_host_targets(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     run_paths: &[(&JobRun, Vec<PathBuf>)],
     options: &WorktreeGcOptions,

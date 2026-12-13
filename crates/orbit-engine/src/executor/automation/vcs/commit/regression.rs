@@ -10,14 +10,15 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::message::{RegressionLandedCommit, RegressionLandedCommits};
-use crate::context::{PrConfig, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{PrConfig, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::delivery_marker::commits_matching;
 use crate::executor::automation::vcs::git::git_output;
 
 /// Best-effort: a target that cannot be resolved is simply absent, which
 /// omits its `Fixes:` line and never fails the commit.
 pub(super) fn resolve_regression_landed_commits<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     workspace: &Path,
@@ -44,7 +45,7 @@ pub(super) fn resolve_regression_landed_commits<
     landed
 }
 
-fn resolve_one<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
+fn resolve_one<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     workspace: &Path,
     target: &str,
@@ -53,25 +54,32 @@ fn resolve_one<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
         .get_task_history(target)
         .ok()
         .and_then(|history| landed_commit_from_history(&history))
-        && let Some(subject) = commit_subject(&host.process_env(), workspace, &sha)
+        && let Some(subject) =
+            commit_subject(&host.run_settings().execution.delivery, workspace, &sha)
     {
         return Some(RegressionLandedCommit { sha, subject });
     }
     let marker = format!("[{target}]");
     // This fallback requires the marker in the commit's own subject, beyond
     // the subject/body/trailer ownership used for dependency delivery.
-    commits_matching(&host.process_env(), workspace, &marker, &["HEAD"], None)
-        .ok()?
-        .into_iter()
-        .find_map(|sha| {
-            let subject = commit_subject(&host.process_env(), workspace, &sha)?;
-            subject
-                .contains(&marker)
-                .then_some(RegressionLandedCommit { sha, subject })
-        })
+    commits_matching(
+        &host.run_settings().execution.delivery,
+        workspace,
+        &marker,
+        &["HEAD"],
+        None,
+    )
+    .ok()?
+    .into_iter()
+    .find_map(|sha| {
+        let subject = commit_subject(&host.run_settings().execution.delivery, workspace, &sha)?;
+        subject
+            .contains(&marker)
+            .then_some(RegressionLandedCommit { sha, subject })
+    })
 }
 
-fn commit_subject(process_env: &orbit_common::Env, workspace: &Path, sha: &str) -> Option<String> {
+fn commit_subject(process_env: &dyn VcsEnvironment, workspace: &Path, sha: &str) -> Option<String> {
     let subject = git_output(process_env, workspace, &["show", "-s", "--format=%s", sha]).ok()?;
     let subject = subject.trim().to_string();
     (!subject.is_empty()).then_some(subject)

@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::git_output;
 
 /// Registered worktree paths for `repo_root`, as Git recorded them and in
@@ -18,7 +19,7 @@ use crate::executor::automation::vcs::git::git_output;
 /// whose directory has already been removed simply fails to canonicalize and
 /// does not match, which is the same answer the literal comparison gave.
 pub(in crate::executor::automation::vcs) fn registered_worktree_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
 ) -> Result<BTreeSet<PathBuf>, OrbitError> {
     let list = git_output(process_env, repo_root, &["worktree", "list", "--porcelain"])?;
@@ -52,7 +53,7 @@ pub(in crate::executor::automation::vcs) fn path_is_registered(
 /// form. Any other checkout that happens to live at `path` is not ours to
 /// clean or remove.
 pub(in crate::executor::automation::vcs) fn is_registered_worktree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     path: &Path,
 ) -> Result<bool, OrbitError> {

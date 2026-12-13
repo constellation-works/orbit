@@ -25,7 +25,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::commit::checkpoint::pinned_object_id;
 use crate::executor::automation::vcs::commit::clean_tree::{Specification, Verifier};
 use crate::executor::automation::vcs::commit::no_diff;
@@ -44,9 +45,7 @@ pub(in crate::executor::automation::vcs::commit) const DECISION: &str = "verifie
 pub(in crate::executor::automation::vcs::commit) struct AlreadyLanded;
 
 impl AlreadyLanded {
-    fn verify_evidence<
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
-    >(
+    fn verify_evidence<H: RunLifecycle + HostEnvironment + ?Sized>(
         host: &H,
         task: &Task,
         workspace: &Path,
@@ -101,9 +100,7 @@ impl AlreadyLanded {
             return Err(Self::refused("tested HEAD is not the owner-observed base"));
         }
 
-        // One env serves both ancestry reads. A further `.process_env()` here
-        // would raise the architecture ratchet, which admits no new call.
-        let process_env = host.process_env();
+        let process_env = host.run_settings().execution.delivery.clone();
         git::git_success(
             &process_env,
             workspace,
@@ -142,7 +139,7 @@ impl AlreadyLanded {
         // every check has passed, so a refusal leaves the task untouched.
         let absorbed = task_with_absorbed_anchors(host, task, workspace, run_id, &head, &covering)?;
         verify_covering_scope(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &absorbed.task,
             workspace,
             &covering,
@@ -191,9 +188,7 @@ impl Verifier for AlreadyLanded {
         Ok(())
     }
 
-    fn verify_at_revision<
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
-    >(
+    fn verify_at_revision<H: RunLifecycle + HostEnvironment + ?Sized>(
         host: &H,
         task: &Task,
         workspace: &Path,
@@ -211,7 +206,7 @@ impl Verifier for AlreadyLanded {
     }
 
     fn verify_at_revision_with_supplied_regression_from<
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+        H: RunLifecycle + HostEnvironment + ?Sized,
     >(
         host: &H,
         task: &Task,
@@ -236,7 +231,7 @@ impl Verifier for AlreadyLanded {
     /// [`DeliveryRefusal::EvidenceStale`], so the owner's landing holds the
     /// candidate in review; every other refusal keeps its plain failure.
     fn verify_handoff_at_revision_with_supplied_regression_from<
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+        H: RunLifecycle + HostEnvironment + ?Sized,
     >(
         host: &H,
         task: &Task,
@@ -380,7 +375,7 @@ fn run_widened_selectors<H: RunLifecycle + ?Sized>(
 /// `covering`. The task carries them in memory only; any declaration that
 /// already has selectors is left unchanged, so a mixed or stale scope keeps
 /// today's refusal.
-fn task_with_absorbed_anchors<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
+fn task_with_absorbed_anchors<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     task: &Task,
     workspace: &Path,
@@ -392,7 +387,7 @@ fn task_with_absorbed_anchors<H: RunLifecycle + RuntimeHostProcessEnvironment + 
         return Ok(AbsorbedAnchors::unchanged(task));
     };
     let Some(paths) = commit_scope::absorbed_candidate_anchors(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &candidate,
         covering,
@@ -528,7 +523,7 @@ fn shape_hints(diagnostic: &str, content: &[u8]) -> String {
 }
 
 fn verify_covering_scope(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     task: &Task,
     workspace: &Path,
     covering: &str,
@@ -676,7 +671,7 @@ fn verify_covering_scope(
 /// A path the covering commit renamed away is a move, which stays refused, and
 /// so is an incomplete rename check (Git skipped detection past its limit).
 fn deleted_by_covering(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     canonical_workspace: &Path,
     anchor: &Path,

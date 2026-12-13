@@ -34,9 +34,7 @@ use orbit_types::workflow::activity_job::{
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-use super::execution::{
-    RunPlan, ScriptScratch, run_in_scratch, script_launcher_env, script_passed_env,
-};
+use super::execution::{RunPlan, ScriptScratch, run_in_scratch, script_passed_env};
 use super::input::{ScriptInputSources, admit_script_inputs};
 use super::output::keep_declared_outputs;
 use crate::app::run::{ScriptScopeLauncher, script_containment_is_strict, script_scope_launcher};
@@ -78,7 +76,7 @@ pub fn script_sandbox_report(rt: &Base) -> ScriptSandboxReport {
         gaps: macos.then_some(orbit_exec::SCRIPT_MACOS_PROFILE_GAPS),
         strict_refuses: macos
             && script_containment_is_strict(
-                rt.execution_env_policy().process_env(),
+                rt.environment().script_sandbox_environment(),
                 rt.settings().worker_containment(),
             ),
     }
@@ -222,11 +220,8 @@ fn prepare_and_run(
     record.write_roots = grant.write_roots.clone();
     // Which granted names pass is known before anything can refuse for the
     // host, so every record after the grant check names them.
-    let env = runtime.base().execution_env_policy().process_env();
-    let parent: Vec<(String, String)> = env
-        .vars()
-        .filter_map(|(name, value)| Some((name.to_str()?.to_owned(), value.to_str()?.to_owned())))
-        .collect();
+    let env = runtime.base().environment().script_sandbox_environment();
+    let parent = runtime.base().script_grant_environment(&grant.env_pass);
     let passed = script_passed_env(&grant, &parent);
     record.env_pass = passed.names();
     record.env_pass_unset = passed.unset.clone();
@@ -240,7 +235,7 @@ fn prepare_and_run(
     // spawned, so the refusal names the input on any host.
     let masked = script_masked_trees(runtime.base(), &cwd);
     let admitted = admit_script_inputs(
-        runtime.base().env(),
+        env,
         &asset.spec.files.inputs,
         &request.input,
         &ScriptInputSources {
@@ -290,7 +285,10 @@ fn prepare_and_run(
     // One environment for both the availability probe and the launch, so
     // the probe answers for the environment `systemd-run` will actually
     // get [ORB-20661].
-    let mut launcher_env = script_launcher_env(env);
+    let mut launcher_env = runtime
+        .base()
+        .environment()
+        .script_launcher_environment(true);
     let scope = script_scope_launcher(
         env,
         &request.run_id,
@@ -323,11 +321,10 @@ fn prepare_and_run(
             );
             // No `systemd-run` runs, so the bus locators have no consumer:
             // the wrapper keeps the plain allowlisted environment.
-            launcher_env = orbit_common::security::child_env::allowlisted_child_env(
-                runtime.base().execution_env_policy().process_env(),
-                &[],
-                &[],
-            );
+            launcher_env = runtime
+                .base()
+                .environment()
+                .script_launcher_environment(false);
             Vec::new()
         }
     };

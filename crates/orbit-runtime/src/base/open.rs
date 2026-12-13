@@ -28,13 +28,13 @@ pub struct OrbitRuntimeRoots {
 impl Base {
     pub fn open(
         paths: WorkspacePaths,
+        env: &orbit_common::Env,
         binding: Option<WorkspaceRuntimeBinding>,
         runtime_config: &ResolvedConfig,
         config_loader: RuntimeConfigLoader,
         worker_invocation: Option<orbit_types::tool::WorkerInvocation>,
         temp_dir: Option<tempfile::TempDir>,
     ) -> Result<Self, OrbitError> {
-        let env = runtime_config.execution_env.process_env();
         let persistence = &runtime_config.persistence;
         // The host's GitHub quota guard reserves come from the machine config; the
         // guard itself is on only in the `orbit` binary.
@@ -228,6 +228,8 @@ impl Base {
             paths,
             policy,
             settings,
+            env: env.clone(),
+            environment: Arc::new(super::BaseEnvironment::resolve(env)),
             plugins: Arc::new(runtime_config.plugins.clone()),
             plugin_enablement: Arc::new(runtime_config.plugin_enablement.clone()),
             config_loader,

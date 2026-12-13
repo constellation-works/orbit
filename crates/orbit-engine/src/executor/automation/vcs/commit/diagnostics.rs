@@ -4,6 +4,7 @@
 use orbit_common::OrbitError;
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{git_output, git_output_raw};
 
 #[derive(Default)]
@@ -17,7 +18,7 @@ pub(super) struct WorktreeStatusCounts {
 /// this message shares no wording with [`unrelated_history_error`] so a reader
 /// can tell the two conditions apart (ORB-10380).
 pub(super) fn empty_stage_error(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     task_id: &str,
     workspace_path: &Path,
     base_sha: Option<&str>,
@@ -62,7 +63,7 @@ pub(super) fn changed_head_error(
 /// result (` M path` -> `M path`) and misalign the index/worktree columns by
 /// one byte (see `git_output`'s doc comment).
 fn worktree_status_counts(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<WorktreeStatusCounts, OrbitError> {
     let status = git_output_raw(

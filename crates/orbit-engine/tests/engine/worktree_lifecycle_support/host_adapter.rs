@@ -230,6 +230,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for LifecycleHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 workspace_base_branch: BASE.to_string(),
                 unlocked_path_validation: self.unlocked_validation.lock().unwrap().clone(),
                 post_sync_check_commands: self.post_sync_checks.lock().unwrap().clone(),
@@ -725,10 +726,6 @@ impl_test_host! {
             }
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for LifecycleHost {}
 }
 
 /// The bindings the recovery authority derives from a payload: it names the

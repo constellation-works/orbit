@@ -357,10 +357,6 @@ impl_test_host! { impl Recovery for Pipeline<'_> {} }
 
 impl_test_host! { impl ReviewGate for Pipeline<'_> {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Pipeline<'_> {}
-}
-
 /// The task, moved to `in-progress` as admission leaves it.
 pub(super) fn admitted(config: &str) -> Fixture {
     let fx = Fixture::new(config);

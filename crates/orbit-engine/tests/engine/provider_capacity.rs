@@ -370,10 +370,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for CapacityHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CapacityHost {}
-}
-
 pub(super) struct JobRun {
     pub(super) outcome: Result<JobOutcome, DispatchError>,
     pub(super) events: Vec<V2AuditEvent>,

@@ -13,6 +13,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
 use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 use crate::executor::automation::vcs::remote_probe::{exact_remote_ref_sha, remote_ref_output};
@@ -22,7 +23,7 @@ const MAX_STALE_HEAD_REREADS: u32 = 3;
 const MAX_STALE_HEAD_WAIT_SECONDS: u64 = 60;
 
 pub(super) struct HeadLag {
-    process_env: orbit_common::Env,
+    process_env: crate::context::DeliverySettings,
     pub(super) observations: u32,
     /// The candidate the PR head ref was last seen at; once settled there it
     /// cannot lag again, so a later regression is not treated as lag.
@@ -34,7 +35,7 @@ pub(super) struct HeadLag {
 
 impl HeadLag {
     pub(super) fn new(
-        process_env: orbit_common::Env,
+        process_env: crate::context::DeliverySettings,
         max_wait_seconds: u64,
         poll_interval_seconds: u64,
     ) -> Self {
@@ -188,7 +189,7 @@ impl HeadLag {
 /// The SHA `origin` reports for exactly `reference`; `None` when it is absent.
 /// A failed `ls-remote` is an error, never lag.
 fn remote_ref_sha(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &str,
     reference: &str,
     pr_number: &str,

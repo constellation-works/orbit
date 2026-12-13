@@ -6,6 +6,7 @@ use super::leftovers::worker_may_be_alive;
 use super::paths::{attributed_task_ids, branch_exists, directory_bytes};
 use super::reclaim::reclaim_patterns;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::git_success;
 use crate::executor::automation::vcs::worktree::cleanup::remove_worktree;
 use crate::executor::automation::vcs::worktree::rescue;
@@ -15,7 +16,7 @@ use crate::executor::automation::vcs::worktree::rescue;
 /// patch. Whatever GC cannot capture, or a tree that changes under it, keeps
 /// the worktree as a rescue candidate with the reason in `detail`.
 pub(super) fn rescue_dirty_worktree(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     path: &Path,
     run: &JobRun,
@@ -110,7 +111,7 @@ pub(super) fn rescue_dirty_worktree(
 /// there, in one compare-and-delete, so a commit made after GC checked the
 /// branch's commits keeps it.
 pub(super) fn delete_run_branch(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch: &str,
     checked_tip: Option<&str>,

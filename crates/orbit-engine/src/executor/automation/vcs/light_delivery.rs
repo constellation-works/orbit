@@ -23,9 +23,7 @@ use super::git::{git_output_paths, git_run_bytes};
 use super::required::command::run_required_command;
 use super::scratch_target::{ScratchHostTarget, lease_scratch_host_target};
 use super::worktree::scratch_checkout_path;
-use crate::context::{
-    HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 
 /// Ceiling for one review-skip guard run.
 const GUARD_TIMEOUT_MS: u64 = 5 * 60 * 1000;
@@ -40,7 +38,7 @@ const GUARD_WORKTREE_DIR: &str = "orbit-review-skip-guard";
 /// Returns an error when `allow` holds an invalid glob or Git cannot diff the
 /// two commits.
 pub fn judge_light_delivery(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     base: &str,
     head: &str,
@@ -62,7 +60,7 @@ pub fn judge_light_delivery(
 /// Returns an error when `allow` holds an invalid glob or Git cannot diff the
 /// two commits.
 pub fn judge_light_delivery_with_key(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     base: &str,
     head: &str,
@@ -92,9 +90,7 @@ pub fn judge_light_delivery_with_key(
 
 /// The decision for `tag` over `task_ids` and the candidate `head` on
 /// `base`, or `None` when no delivered task carries the tag.
-pub(super) fn light_delivery_decision<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn light_delivery_decision<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     base: &str,
@@ -117,7 +113,7 @@ pub(super) fn light_delivery_decision<
         return Ok(None);
     }
     let judgement = judge_light_delivery(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         base,
         head,
@@ -133,9 +129,7 @@ pub(super) fn light_delivery_decision<
 ///
 /// # Errors
 /// Returns an error when a task cannot be read or Git cannot diff.
-pub fn review_skip_decision<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn review_skip_decision<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     base: &str,
@@ -160,7 +154,7 @@ pub fn review_skip_decision<
     }
     let profile_key = ReviewSkipProfile::paths_key(tag);
     let judgement = judge_light_delivery_with_key(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         base,
         head,
@@ -198,7 +192,7 @@ pub fn review_skip_decision<
 /// Returns an error only when the guard cannot be materialized outside
 /// the checkout or `head` cannot be checked out; a missing or failing
 /// guard is a [`GuardOutcome`].
-pub fn run_review_skip_guard<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn run_review_skip_guard<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     base: &str,
@@ -208,7 +202,7 @@ pub fn run_review_skip_guard<H: HostEnvironment + RuntimeHostProcessEnvironment 
 ) -> Result<GuardOutcome, OrbitError> {
     let spec = format!("{base}:{guard}");
     let outcome = git_run_bytes(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["cat-file", "-p", "--end-of-options", &spec],
         None,
@@ -254,12 +248,12 @@ pub fn run_review_skip_guard<H: HostEnvironment + RuntimeHostProcessEnvironment 
         format!("{}\0{head}\0{tag}", std::process::id()).as_bytes(),
     );
     let worktree = scratch_checkout_path(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &format!("{GUARD_WORKTREE_DIR}-{}", &key[..16]),
     )?;
     let run = in_detached_worktree(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &worktree,
         head,
@@ -274,7 +268,7 @@ pub fn run_review_skip_guard<H: HostEnvironment + RuntimeHostProcessEnvironment 
                 None
             } else {
                 Some(lease_scratch_host_target(
-                    &host.process_env(),
+                    &host.run_settings().execution.delivery,
                     checkout,
                     ScratchHostTarget::HostEvidence,
                 )?)

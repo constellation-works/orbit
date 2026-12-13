@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::support::{api, encoded, unreadable};
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{number, same, text};
 
@@ -73,7 +74,7 @@ pub(in crate::executor::automation::vcs::operations) fn poll_interval_ms(input: 
 /// wait that starts at 5 s and doubles up to `poll_interval_ms`, until the
 /// deadline ends the wait with the last unreadable cause.
 pub(in crate::executor::automation::vcs::operations) fn snapshot(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     selector: PullRequestSelector<'_>,
@@ -164,7 +165,7 @@ pub(in crate::executor::automation::vcs::operations) fn snapshot(
 }
 
 pub(in crate::executor::automation::vcs::operations) fn snapshot_once(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     pr: &str,
@@ -180,7 +181,7 @@ pub(in crate::executor::automation::vcs::operations) fn snapshot_once(
 }
 
 fn snapshot_once_classified(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     pr: &str,
@@ -423,7 +424,7 @@ fn snapshot_once_classified(
 }
 
 pub(in crate::executor::automation::vcs::operations) fn checked_run(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     snapshot: &Snapshot,

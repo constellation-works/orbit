@@ -114,10 +114,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for AcceptedLanding {}
-}
-
 pub(super) fn setup(sandbox: &Path, source: &str) -> (Fixture, DeliveryHost) {
     setup_with_context(sandbox, source, "Protected (rust)")
 }

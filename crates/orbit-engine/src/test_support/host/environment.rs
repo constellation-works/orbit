@@ -10,7 +10,9 @@ macro_rules! __orbit_test_host_run_settings {
             /// The default settings, with the build output bindings of this
             /// fixture's validation environment.
             fn run_settings(&self) -> fixture::Arc<$crate::RunSettings> {
+                let env = fixture::orbit_common::Env::capture();
                 fixture::Arc::new($crate::RunSettings {
+                    execution: $crate::ExecutionSettings::resolve(&env),
                     validation_build_output_env:
                         $crate::HostEnvironment::validation_subprocess_environment(self)
                             .build_output_env,

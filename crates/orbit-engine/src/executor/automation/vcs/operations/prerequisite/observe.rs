@@ -6,6 +6,7 @@ use std::path::Path;
 use super::snapshot::{PullRequestSelector, checked_run, poll_interval_ms, snapshot};
 use super::support::{complete_list, unreadable};
 use super::workflow::gate_passed;
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::failed_workflow;
 use crate::executor::automation::vcs::operations::input::{number, required_string, text};
@@ -15,7 +16,7 @@ use crate::executor::automation::vcs::operations::input::{number, required_strin
 /// Observation only reads: a rate-limited read waits for the reset within the
 /// deadline and observes again, and never resends the reserved mutation.
 pub(in crate::executor::automation::vcs::operations) fn observe(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
@@ -29,7 +30,7 @@ pub(in crate::executor::automation::vcs::operations) fn observe(
 }
 
 fn observe_once(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     pass: &crate::executor::automation::vcs::operations::read_reset::SnapshotWaits,
 ) -> Result<Value, OrbitError> {

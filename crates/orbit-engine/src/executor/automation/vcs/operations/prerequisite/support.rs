@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::completion_deadline::Deadline;
 
 pub(in crate::executor::automation::vcs::operations) fn unreadable(reason: &str) -> OrbitError {
@@ -9,7 +10,7 @@ pub(in crate::executor::automation::vcs::operations) fn unreadable(reason: &str)
 }
 
 pub(in crate::executor::automation::vcs::operations) fn api(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     endpoint: &str,

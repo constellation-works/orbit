@@ -22,7 +22,7 @@ use super::environment::{provider_child_environment, require_crew_env};
 use super::grok_usage::GrokUsageRequest;
 use super::policy::drop_inherited_policy_env;
 use crate::activity_job::cli_runner::launcher::{orbit_tool_env, resolve_provider_launcher};
-use crate::context::{Dispatch, HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::{Dispatch, HostEnvironment};
 
 /// State resolved from the provider child's environment before dispatch.
 #[derive(Default)]
@@ -167,7 +167,7 @@ pub(super) fn record_limit(
 /// reading is attributed to `account`, the crew account the run used, or to
 /// the provider's default login when that is `None`.
 pub(super) fn record_usage_windows(
-    host: &(impl HostEnvironment + RuntimeHostProcessEnvironment + ?Sized),
+    host: &(impl HostEnvironment + ?Sized),
     provider: Provider,
     stdout: &[u8],
     context: &UsageWindowContext,
@@ -176,7 +176,7 @@ pub(super) fn record_usage_windows(
     account: Option<&str>,
 ) {
     let usage = if matches!(provider, Provider::Grok | Provider::Antigravity) {
-        let process_env = host.process_env();
+        let process_env = host.run_settings().execution.provider.clone();
         match provider {
             Provider::Grok => context
                 .grok
@@ -214,9 +214,7 @@ pub(super) fn record_usage_windows(
 /// launcher, child environment, direct read, parser and timeouts as post-run
 /// reads. A failed, timed-out or unreadable read leaves the host's store
 /// unchanged and returns `false`.
-pub fn record_direct_provider_usage<
-    H: Dispatch + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn record_direct_provider_usage<H: Dispatch + HostEnvironment + ?Sized>(
     host: &H,
     provider: Provider,
     crew_env: &[CrewEnvVar],
@@ -238,7 +236,7 @@ pub fn record_direct_provider_usage<
         | Provider::Opencode
         | Provider::Muse => return false,
     };
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.provider.clone();
     let mut child_env =
         provider_child_environment(host, provider.as_str(), None, crew_env, required_env_vars);
     if require_crew_env(&process_env, crew_env, &child_env).is_err() {
@@ -250,7 +248,7 @@ pub fn record_direct_provider_usage<
             && !TASK_IDENTITY_ENV_VARS.contains(&key.as_str())
     });
     drop_inherited_policy_env(&mut child_env);
-    if let Ok(tool_env) = orbit_tool_env(&process_env, &child_env) {
+    if let Ok(tool_env) = orbit_tool_env(&host.run_settings().execution.launcher, &child_env) {
         child_env.retain(|(key, _)| !tool_env.iter().any(|(tool_key, _)| tool_key == key));
         child_env.extend(tool_env);
     }
@@ -260,7 +258,7 @@ pub fn record_direct_provider_usage<
                 return false;
             };
             let Ok(program) = resolve_provider_launcher(
-                &process_env,
+                &host.run_settings().execution.launcher,
                 provider.as_str(),
                 &cli_executor.command,
                 cwd,

@@ -51,7 +51,7 @@ pub(crate) fn stale_tasks(
         .ok_or_else(|| OrbitError::InvalidInput("state claim missing".into()))?
         .branch;
     let root = &runtime.base().paths().repo_root;
-    let source = Source::new(root, runtime.base().execution_env_policy().process_env());
+    let source = Source::new(root, runtime.base().environment().delivery_environment());
     let (_, head) = source
         .local_head(&branch)
         .map_err(automation_error_to_orbit)?;

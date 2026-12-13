@@ -353,9 +353,6 @@ fn receipts_respect_step_expiry_after_downtime() {
 
     impl_test_host! { impl ReviewGate for ReceiptHost<'_> {} }
 
-    impl_test_host! {
-        impl RuntimeHostProcessEnvironment for ReceiptHost<'_> {}
-    }
     for (expiry, age_hours, backdate_hours, expected) in [
         (
             "now >= self.wait_started_at + duration('8h')",

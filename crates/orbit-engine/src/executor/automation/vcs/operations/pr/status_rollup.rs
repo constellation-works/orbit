@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
 
@@ -94,7 +95,7 @@ impl From<OrbitError> for RollupPageError {
 /// document again is not a GraphQL envelope; the field stays absent rather
 /// than failing the status read.
 pub(super) fn attach_status_check_rollup(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace: &Path,
     pr_number: &str,
@@ -123,7 +124,7 @@ pub(super) fn attach_status_check_rollup(
 }
 
 fn graphql_rollup(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace: &Path,
     pr_number: &str,
@@ -250,7 +251,7 @@ fn map_graphql_node(node: &Value) -> Result<Value, OrbitError> {
 }
 
 fn rest_rollup(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace: &Path,
     head: &str,
@@ -287,7 +288,7 @@ fn rest_rollup(
 }
 
 fn workflow_names(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace: &Path,
     head: &str,
@@ -396,7 +397,7 @@ fn uppercase_token(value: Option<&Value>, what: &str) -> Result<Value, OrbitErro
 }
 
 fn paged_objects(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace: &Path,
     endpoint: impl Fn(usize) -> String,
@@ -437,7 +438,7 @@ fn paged_objects(
 }
 
 fn get_json(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace: &Path,
     endpoint: &str,
@@ -475,7 +476,7 @@ fn graphql_args(pr_number: &str, cursor: Option<&str>) -> Vec<String> {
 }
 
 fn run_gh(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace: &Path,
     args: Vec<String>,

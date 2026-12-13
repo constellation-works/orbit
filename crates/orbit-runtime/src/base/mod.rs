@@ -9,6 +9,7 @@ mod accessors;
 pub mod actor;
 pub mod binding;
 pub mod config;
+mod environment;
 pub mod event;
 mod identity;
 pub mod managed_env;
@@ -32,6 +33,7 @@ use self::binding::WorkspaceRuntimeBinding;
 use self::config::OrbitRuntimeSettings;
 use self::policy::OrbitPolicyContext;
 
+pub use environment::BaseEnvironment;
 pub use open::OrbitRuntimeRoots;
 
 #[cfg(test)]
@@ -50,6 +52,8 @@ pub struct Base {
     pub(crate) policy: OrbitPolicyContext,
     /// The admitted settings, which carry the actor.
     pub(crate) settings: OrbitRuntimeSettings,
+    env: orbit_common::Env,
+    environment: Arc<BaseEnvironment>,
     pub(crate) plugins: Arc<std::collections::BTreeMap<String, serde_json::Value>>,
     pub(crate) plugin_enablement: Arc<std::collections::BTreeMap<String, bool>>,
     pub(crate) config_loader: RuntimeConfigLoader,

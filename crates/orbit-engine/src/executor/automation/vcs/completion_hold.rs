@@ -21,7 +21,7 @@ use orbit_types::workflow::{
 use std::path::Path;
 
 use super::git::{git_command_success, git_output_paths};
-use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate};
+use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 
 /// What a hold's `paths` rules are matched against.
 pub(crate) enum ChangedPaths {
@@ -51,7 +51,7 @@ impl CompletionHoldCheck {
     /// when a `paths` rule is configured, mirroring the pre-drive check.
     pub(crate) fn evaluate(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         workspace: &Path,
         base: Option<&str>,
         base_sync_local: bool,
@@ -174,7 +174,7 @@ fn first_path_match(
 /// from their merge base, as the forge shows it. `base` is read as the
 /// remote-tracking branch, else the local one (`base_sync = local`).
 pub(crate) fn pull_request_changed_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     base: Option<&str>,
     base_sync_local: bool,
@@ -230,7 +230,7 @@ pub(crate) fn pull_request_changed_paths(
 /// the local-delivery analogue of [`pull_request_changed_paths`], for a
 /// candidate a handoff pins by commit rather than by branch.
 pub(crate) fn candidate_commit_changed_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     base_commit: &str,
     candidate_commit: &str,
@@ -340,7 +340,7 @@ fn completion_hold_record<H: RunLifecycle + ?Sized>(
 
 /// Evaluate completion holds for an exact candidate, retaining unreadable-path holds.
 pub fn candidate_completion_hold(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     rules: &[orbit_types::workflow::CompletionHoldRule],
     task: &orbit_types::task::Task,
     workspace: &std::path::Path,
@@ -356,7 +356,7 @@ pub fn candidate_completion_hold(
 /// Evaluate completion holds against the base commit a published candidate
 /// was built on. The current base may already include the merged candidate.
 pub fn candidate_commit_completion_hold(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     rules: &[CompletionHoldRule],
     task: &Task,
     workspace: &Path,

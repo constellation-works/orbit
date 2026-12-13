@@ -14,7 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::git_ops::git_rm_cached_nul;
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::git::{
     BINARY_PATCH_DIFF_ARGS, git_command_success, git_output_bytes, git_output_bytes_with_env,
     git_output_bytes_with_env_and_stdin, git_output_with_env, git_path, git_status_porcelain_z,
@@ -57,7 +58,7 @@ impl StageableSafePaths {
 /// `workspace_path` as a redacted binary-capable patch without mutating `.git/index`
 /// or copying protected files into the patch or repository object store.
 pub fn capture_uncommitted_diff(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<Option<Vec<u8>>, OrbitError> {
     let changed_paths = uncommitted_path_bytes(process_env, workspace_path)?;
@@ -278,7 +279,7 @@ pub fn capture_uncommitted_diff(
 /// Fails when the repository object directory cannot be isolated (for example a
 /// path the alternates list cannot represent) so capture stops before staging.
 fn isolated_temp_object_store(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     temp_root: &Path,
 ) -> Result<(String, String), OrbitError> {
@@ -304,7 +305,7 @@ fn isolated_temp_object_store(
 }
 
 fn uncommitted_path_bytes(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<Vec<Vec<u8>>, OrbitError> {
     let status = git_status_porcelain_z(process_env, workspace_path)?;
@@ -362,7 +363,7 @@ fn path_from_git_bytes(bytes: &[u8]) -> Result<Cow<'_, Path>, OrbitError> {
 }
 
 fn read_stage_entries(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     env: Option<&[(&str, &str)]>,
 ) -> Result<Vec<StageEntry>, OrbitError> {
@@ -408,7 +409,7 @@ fn has_path_prefix_conflict(path: &[u8], entries: &BTreeMap<Vec<u8>, IndexEntry>
 }
 
 fn git_update_index_info_nul(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     updates: &[(Vec<u8>, &IndexEntry)],
     env: &[(&str, &str)],
@@ -454,7 +455,7 @@ fn format_retained_index_header(notes: &[RetainedIndexNote]) -> Vec<u8> {
 }
 
 fn git_add_nul(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     force: bool,
     paths: &[Vec<u8>],
@@ -565,14 +566,16 @@ fn stageable_safe_paths(
 /// Capture any uncommitted diff in `workspace_path` and persist it as a redacted
 /// task artifact (falling back to `.orbit/tmp/` if the task record rejects writes).
 pub(crate) fn persist_uncommitted_diff_artifact<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     task_id: &str,
     workspace_path: &Path,
     artifact_path: &str,
 ) -> Result<Option<String>, OrbitError> {
-    let Some(diff) = capture_uncommitted_diff(&host.process_env(), workspace_path)? else {
+    let Some(diff) =
+        capture_uncommitted_diff(&host.run_settings().execution.delivery, workspace_path)?
+    else {
         return Ok(None);
     };
     let diff = redact_all_bytes(&diff);

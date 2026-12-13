@@ -18,8 +18,7 @@
 //! retryable.
 
 use orbit_common::fs::git::{
-    GIT_BULK_COPY_TIMEOUT, GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GitCommandOutput, run_git,
-    run_git_within,
+    GIT_BULK_COPY_TIMEOUT, GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GitCommandOutput,
 };
 use orbit_common::fs::io::atomic_write_text;
 use serde_json::Value;
@@ -29,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::activity_job::dispatcher::DispatchError;
+use crate::context::VcsEnvironment;
 
 const SLOT_COUNT: usize = 16;
 
@@ -45,7 +45,7 @@ pub(in crate::activity_job::cli_runner) struct SourceInspection {
 
 impl SourceInspection {
     pub(in crate::activity_job::cli_runner) fn from_input(
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         input: &Value,
         source: Option<&Path>,
         fs_profile: Option<&str>,
@@ -55,7 +55,12 @@ impl SourceInspection {
         };
         if value.is_null() || value.as_str() == Some("") {
             if let Some(source) = source {
-                let output = run_git(process_env, source, &["rev-parse", "--is-inside-work-tree"])
+                let output = process_env
+                    .native_git_within(
+                        source,
+                        &["rev-parse", "--is-inside-work-tree"],
+                        GIT_LOCAL_TIMEOUT,
+                    )
                     .map_err(|error| retryable(error.to_string()))?;
                 if output.success && output.stdout.trim() == "true" {
                     return Err(permanent(
@@ -91,7 +96,7 @@ impl SourceInspection {
     /// the full-ancestry fetch; a copy that overruns it fails the lease and
     /// drops the half-built checkout, leaving the slot free for the next lease.
     pub(in crate::activity_job::cli_runner) fn create(
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         source: &Path,
         revision: &str,
         copy_deadline: Duration,
@@ -212,7 +217,7 @@ impl SourceInspection {
 
     pub(in crate::activity_job::cli_runner) fn verify(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
     ) -> Result<(), DispatchError> {
         if git(process_env, &self.root, &["rev-parse", "HEAD"])?.trim() != self.revision
             || !git(
@@ -250,7 +255,7 @@ impl Drop for SourceInspection {
 /// in `common`; a repository planted anywhere else, or a foreign one in a
 /// slot, does not qualify.
 pub fn is_source_inspection_checkout(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     common: &Path,
     checkout: &Path,
 ) -> bool {
@@ -377,7 +382,7 @@ fn reject_symlink(path: &Path) -> io::Result<()> {
 }
 
 fn git(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     args: &[&str],
 ) -> Result<String, DispatchError> {
@@ -387,7 +392,7 @@ fn git(
 /// [`git`] under an explicit `deadline`, for a command that copies or
 /// materializes a whole checkout.
 fn git_within(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     deadline: Duration,
     args: &[&str],
@@ -407,7 +412,7 @@ fn git_within(
 /// permanent. Opening the repository or reading its objects can fail
 /// transiently, and those errors stay retryable.
 fn require_commit(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     source: &Path,
     revision: &str,
 ) -> Result<(), DispatchError> {
@@ -461,7 +466,7 @@ fn missing_commit(output: &GitCommandOutput) -> bool {
 }
 
 fn git_output(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     deadline: Duration,
     args: &[&str],
@@ -475,7 +480,9 @@ fn git_output(
         "gc.auto=0",
     ];
     argv.extend_from_slice(args);
-    run_git_within(process_env, root, &argv, deadline).map_err(|error| retryable(error.to_string()))
+    process_env
+        .native_git_within(root, &argv, deadline)
+        .map_err(|error| retryable(error.to_string()))
 }
 
 fn permanent(message: impl std::fmt::Display) -> DispatchError {

@@ -104,7 +104,7 @@ fn a_deterministic_step_binds_its_task_and_run_from_the_dispatch_not_the_tool_ar
         }
     }
 
-    default_host_parts!(BindingHost: ReviewGate, RuntimeHostProcessEnvironment);
+    default_host_parts!(BindingHost: ReviewGate);
     let spec = scripted_activity("plugin.tool_call").spec;
     let sink: Arc<dyn AuditSink> = Arc::new(NullSink);
     let dispatch = |host: &BindingHost, input: Value| {
@@ -610,7 +610,7 @@ fn incomplete_conflict_diagnostics_survive_resumed_execution_and_success_checkpo
         }
     }
 
-    default_host_parts!(DiagnosticHost: ReviewGate, RuntimeHostProcessEnvironment);
+    default_host_parts!(DiagnosticHost: ReviewGate);
     let conflict = |path: &str, resolvable: bool| RecoverableVcsConflict {
         operation: "git_rebase".into(),
         original_base_sha: "original".into(),
@@ -1243,7 +1243,7 @@ fn leaf_completion_records_file_and_store_waits_without_leaking_between_steps() 
     }
 
     default_host_parts!(WaitHost: HostEnvironment, RuntimeHostRunSettings, RunLifecycle,
-        Recovery, ReviewGate, RuntimeHostProcessEnvironment);
+        Recovery, ReviewGate);
     for fail in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open_in_memory().unwrap();
@@ -1354,7 +1354,9 @@ fn null_runtime_host_forwards_capability_overrides() {
     impl_test_host! {
         impl RuntimeHostRunSettings for OverrideHost {
             fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
+                let env = orbit_common::Env::capture();
                 std::sync::Arc::new(orbit_engine::RunSettings {
+                    execution: orbit_engine::ExecutionSettings::resolve(&env),
                     validation_build_output_env: vec!["override".into()],
                     ..orbit_engine::RunSettings::default()
                 })
@@ -1389,7 +1391,7 @@ fn null_runtime_host_forwards_capability_overrides() {
         }
     }
 
-    default_host_parts!(OverrideHost: ReviewGate, RuntimeHostProcessEnvironment);
+    default_host_parts!(OverrideHost: ReviewGate);
     let host = OverrideHost;
     assert_eq!(
         RuntimeHostRunSettings::run_settings(&host).validation_build_output_env,
@@ -1513,7 +1515,7 @@ fn step_recovery_footprint_unavailable_bypasses_final_recovery_and_failure_hando
         }
     }
 
-    default_host_parts!(RecoveryHost: ReviewGate, RuntimeHostProcessEnvironment);
+    default_host_parts!(RecoveryHost: ReviewGate);
 
     let deterministic_activity = |action: &str| ActivityV2 {
         description: String::new(),

@@ -6,6 +6,7 @@ use super::intent::ResolutionIntentSlot;
 use super::metadata::RecoveryMetadata;
 use crate::activity_job::workspace::fingerprint::git_stdout;
 use crate::activity_job::workspace::{DispatchError, WorktreeBoundaryGuard};
+use crate::context::VcsEnvironment;
 
 pub(in crate::activity_job::workspace) struct RebaseRecoveryCheckpoint {
     pub(super) metadata: RecoveryMetadata,
@@ -50,7 +51,7 @@ pub(in crate::activity_job::workspace) enum RebaseContinuation {
 impl WorktreeBoundaryGuard {
     pub(super) fn validate_rebase_checkpoint(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         checkpoint: &RebaseRecoveryCheckpoint,
         invalid: &impl Fn(&str) -> DispatchError,
     ) -> Result<(), DispatchError> {

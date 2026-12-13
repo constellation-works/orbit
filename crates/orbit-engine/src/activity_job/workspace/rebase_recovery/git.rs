@@ -9,7 +9,7 @@ use crate::activity_job::workspace::fingerprint::{
     nul_paths,
 };
 use crate::activity_job::workspace::recovery::safe_relative_path;
-use crate::context::ReviewGate;
+use crate::context::{ReviewGate, VcsEnvironment};
 use crate::executor::automation::vcs::git::{BaseSyncMode, GitBytesOutcome, git_run_bytes};
 
 /// What lets a conflict recovery resolve a completion's stopped rebase.
@@ -144,7 +144,7 @@ pub(super) fn completion_recovery_base_ref(prepared: &Value) -> Option<String> {
 /// `onto` or a pick replayed onto it. Earlier repairs are adopted only from
 /// file edits; an actor that re-attached or moved HEAD is not continued.
 pub(super) fn stopped_head_on_pin(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     onto: &str,
 ) -> Result<bool, DispatchError> {
@@ -155,7 +155,7 @@ pub(super) fn stopped_head_on_pin(
 }
 
 pub(super) fn unmerged_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
 ) -> Result<Vec<String>, DispatchError> {
     let mut paths = nul_paths(&git_stdout_bytes(
@@ -188,7 +188,7 @@ pub(super) fn recheck_recovery_owner(
 }
 
 pub(super) fn git_mutation(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     args: &[&str],
 ) -> Result<(), DispatchError> {
@@ -201,7 +201,7 @@ pub(super) fn git_mutation(
 }
 
 pub(in crate::activity_job::workspace) fn git_mutation_output(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     args: &[&str],
 ) -> Result<GitBytesOutcome, DispatchError> {

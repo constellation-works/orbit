@@ -14,7 +14,7 @@ mod host_targets {
     use std::path::{Path, PathBuf};
 
     pub(super) fn run_has_host_target(
-        _process_env: &orbit_common::Env,
+        _process_env: &dyn VcsEnvironment,
         _repo_root: &Path,
         _run: &JobRun,
     ) -> bool {
@@ -22,7 +22,7 @@ mod host_targets {
     }
 
     pub(super) fn collect_host_targets(
-        _process_env: &orbit_common::Env,
+        _process_env: &dyn VcsEnvironment,
         _repo_root: &Path,
         _run_paths: &[(&JobRun, Vec<PathBuf>)],
         _options: &WorktreeGcOptions,

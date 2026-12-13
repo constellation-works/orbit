@@ -14,6 +14,7 @@ use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use serde_json::{Value, json};
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::git_output;
 
 /// The owner's tag-skip decision, which the claimed checkpoint shares.
@@ -58,7 +59,7 @@ pub(super) fn diff_refused(
 /// Recheck the checkpoint on the leaf's live worktree: the task still carries
 /// the tag, HEAD is the pinned base, and nothing is pending.
 pub(super) fn verify_handoff(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     task: &Task,
     workspace: &Path,
     checkpoint: &Value,

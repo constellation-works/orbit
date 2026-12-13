@@ -65,19 +65,8 @@ macro_rules! __orbit_test_host_impl {
 /// Implement one host capability for a fixture, supplying only the methods
 /// the fixture customizes. Every other method uses that capability's fixture
 /// answer. Each required capability has to be implemented separately.
-///
-/// The process-environment fixture captures the current process environment.
-/// A fixture that supplies a different snapshot implements
-/// `RuntimeHostProcessEnvironment` directly.
 #[macro_export]
 macro_rules! impl_test_host {
-    (impl $([$($generics:tt)*])? RuntimeHostProcessEnvironment for $host:ty {}) => {
-        impl $($($generics)*)? $crate::RuntimeHostProcessEnvironment for $host {
-            fn process_env(&self) -> $crate::test_support::host::orbit_common::Env {
-                $crate::test_support::host::orbit_common::Env::capture()
-            }
-        }
-    };
     (impl $([$($generics:tt)*])? Dispatch $($rest:tt)*) => {
         $crate::__orbit_test_host_dispatch! { impl $([$($generics)*])? Dispatch $($rest)* }
     };

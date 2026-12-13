@@ -480,10 +480,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for RecoveryHost<'_> {}
-}
-
 /// The failing step under the shipped recovery activity, in a job with a
 /// final recovery and a failure activity scripted as deterministic actions.
 fn job(worktree: &Path, before: &[(&str, Value)]) -> JobV2 {

@@ -19,7 +19,7 @@ use std::ops::ControlFlow;
 
 use super::poll_context::PollContext;
 use super::poll_state::RefreshState;
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::pr::auto_fix::{
     AutoFix, CiRerunRecovery, InheritedRefresh, hold_auto_fix_stop, record_base_path,
@@ -148,7 +148,7 @@ impl CiRerunHold {
         conflict_rerun_failure: Option<String>,
     ) -> Result<ControlFlow<(), bool>, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+        H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
     {
         let (scope, budget) = (context.scope, context.budget);
         let retry = match conflict_rerun_failure {
@@ -252,7 +252,7 @@ impl CiRerunHold {
         rerun_failure: &str,
     ) -> Result<ControlFlow<(), String>, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+        H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
     {
         let scope = context.scope;
         match refresh_inherited_failure(

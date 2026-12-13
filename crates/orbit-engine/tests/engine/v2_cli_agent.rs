@@ -300,6 +300,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for ScriptHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 requires_claude_worker_credential: self.requires_claude_credential,
                 ..orbit_engine::RunSettings::default()
             })
@@ -324,10 +325,6 @@ impl_test_host! {
 }
 
 impl_test_host! { impl ReviewGate for ScriptHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ScriptHost {}
-}
 
 /// Provider failures are control-plane evidence; transcripts and Orbit work
 /// failures must never exclude a crew. Recorded Claude payload: ORB-13965.

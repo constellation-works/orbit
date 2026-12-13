@@ -138,6 +138,7 @@ impl Host {
             .execution_env_policy
             .clone()
             .with_parent_env(&env);
+        base.set_test_environment(&env);
         match self.task_pr_forge().with_env(&env) {
             Some(forge) => self.with_task_pr_forge(forge),
             None => self,
@@ -373,8 +374,7 @@ impl Host {
         use orbit_exec::browser_kit::{KitInspection, KitLayout};
         let layout = match &self.browser_kit_home {
             Some(home) => KitLayout::for_home(home),
-            None => match KitLayout::current_user(self.base().execution_env_policy().process_env())
-            {
+            None => match self.base().browser_kit_layout() {
                 Ok(layout) => layout,
                 Err(_) => return false,
             },

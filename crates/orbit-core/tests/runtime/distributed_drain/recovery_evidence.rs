@@ -318,10 +318,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ClaimedRecoveryHost {}
-}
-
 struct ClaimedRecoveryFixture {
     pair: Pair,
     drain: String,

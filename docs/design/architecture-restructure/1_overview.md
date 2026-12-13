@@ -100,7 +100,7 @@ Where each concern lives in the codebase and the tasks that built it. The app-an
 | Store boundary, claims, task store and migrations | `crates/orbit-store/src/boundary/`, `crates/orbit-store/src/claim/`, `crates/orbit-store/src/task/`, `crates/orbit-store/src/migrate/` | [ORB-28382], [ORB-28542], [ORB-32779]–[ORB-32784] split the task boundary into acyclic units |
 | SQLite drivers, ordered schemas and shared ledger | `crates/orbit-store/src/driver/sqlite/host/schema/`, `crates/orbit-store/src/driver/sqlite/task_index/schema/`, `crates/orbit-store/src/driver/sqlite/authority/schema/` | [ORB-28373], [ORB-28381], [ORB-28384], [ORB-28385] |
 | Read and write facades | `crates/orbit-store/src/store.rs`, `crates/orbit-store/src/file_store.rs` | [ORB-28372], [ORB-28383], [ORB-28386] |
-| Environment declaration and single capture | `crates/orbit-common/src/env_vars.rs`, `crates/orbit-common/src/env.rs` | [ORB-28365]–[ORB-28371] captured `Env` and banned `std::env`; [ORB-36432] removed static accessors (`.process_env()` follow-up: [ORB-36485]) |
+| Environment declaration and single capture | `crates/orbit-common/src/env_vars.rs`, `crates/orbit-common/src/env.rs` | [ORB-28365]–[ORB-28371] captured `Env` and banned `std::env`; [ORB-36432] removed static accessors and [ORB-36485] resolved host and runtime settings |
 | End-state architecture gates and remaining ratchets | `scripts/architecture/check-dependency-direction.sh`, `scripts/architecture/check-architecture-map.py`, `scripts/architecture/check-architecture-ratchet.py`, `scripts/architecture/architecture-ratchet-baseline.json` | [ORB-28362] added ratchets; [ORB-28456] retired zeroed counts to hard gates (follow-ups: [ORB-36485], [ORB-36486], [ORB-36487]) |
 
 ## What does not change
@@ -163,7 +163,7 @@ Where each concern lives in the codebase and the tasks that built it. The app-an
 - [ORB-32779] — started splitting `orbit-store`'s task boundary (bulk maintenance to `migrate/task/`).
 - [ORB-32784] — completed the `orbit-store` boundary split (`TaskCoordination` in `claim/`).
 - [ORB-36432] — passed the entry `Env` through composition and deleted the static snapshot accessors.
-- [ORB-36485] — follow-up: replace remaining `.process_env()` method calls with resolved values.
+- [ORB-36485] — passed resolved environment inputs through the engine and runtime and retired the method-call count.
 - [ORB-36486] — follow-up: make worker invocation and coordination owner private to `orbit-runtime`.
 - [ORB-36487] — follow-up: make `app/exec/` the sole caller of authorization and audit functions.
 

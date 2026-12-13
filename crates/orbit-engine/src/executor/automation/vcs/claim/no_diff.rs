@@ -23,7 +23,7 @@ use super::input::refused;
 use super::observe::{observe_with, require_clean_candidate};
 use super::validation::{attach_handoff_logs, passed_output, run_claimed_commands};
 use crate::context::{
-    ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+    ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
 use crate::executor::automation::vcs::commit::{
     NO_DIFF_EXPECTED_SKIP, claimed_clean_base_checkpoint, verify_clean_tree_handoff,
@@ -76,9 +76,7 @@ fn checkpoint<H: RunLifecycle + ?Sized>(
 
 /// Recheck the pinned checkpoint on the leaf, and return whether it is a
 /// `no-diff-expected` skip, whose handoff carries no validation.
-pub(super) fn verify_leaf<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn verify_leaf<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace: &Path,
@@ -117,7 +115,7 @@ fn require_checkpoint_identity(report: &Value, task: &str, run: &str) -> Result<
 /// the commits beyond that base and the uncommitted paths. Only the leaf's own
 /// checkout is read: `origin/<base>` advancing since does not matter here.
 fn require_unchanged_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     base_sha: &str,
 ) -> Result<(), OrbitError> {
@@ -170,9 +168,7 @@ fn require_unchanged_base(
     )))
 }
 
-pub(super) fn validate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn validate<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace: &Path,
@@ -186,7 +182,7 @@ pub(super) fn validate<
         .clone();
     require_checkpoint_identity(&report, &context.task_id, &context.run_id)?;
     require_unchanged_base(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         report["base_sha"].as_str().unwrap_or_default(),
     )?;
@@ -213,7 +209,7 @@ pub(super) fn validate<
     };
     host.attach_claim_validation_log(&evidence.path, content)?;
     let candidate = observe_with(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         context,
         input,
@@ -221,7 +217,11 @@ pub(super) fn validate<
             evidence: evidence.clone(),
         },
     )?;
-    require_clean_candidate(&host.process_env(), workspace, &candidate)?;
+    require_clean_candidate(
+        &host.run_settings().execution.delivery,
+        workspace,
+        &candidate,
+    )?;
     if skips_validation(&report) {
         // An implementer's deferral or already-resolved selectors name tests
         // for a gate this route does not run, so neither replays either.
@@ -244,7 +244,11 @@ pub(super) fn validate<
     results.extend(already_resolved::replay(
         host, context, workspace, &candidate, &resolved,
     )?);
-    require_clean_candidate(&host.process_env(), workspace, &candidate)?;
+    require_clean_candidate(
+        &host.run_settings().execution.delivery,
+        workspace,
+        &candidate,
+    )?;
     // Commands may have changed task artifacts too; recheck the checkpoint.
     verify_leaf(host, context, workspace, &evidence)?;
     let references = attach_handoff_logs(host, context, &candidate, &results)?;
@@ -265,9 +269,7 @@ pub(super) fn validate<
 /// have advanced since [ORB-15074]. No executor branch or pull request needs
 /// to exist on the owner, and no checkout is modified: the shared verifier
 /// reads immutable Git objects and task artifacts.
-pub fn observe_no_diff_candidate<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn observe_no_diff_candidate<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     handoff: &TaskHandoff,
@@ -280,14 +282,18 @@ pub fn observe_no_diff_candidate<
     require_checkpoint_identity(&report, &handoff.task_id, &handoff.run_id)?;
     let submitted = &handoff.candidate;
     let base_ref = resolve_worktree_start_point(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &submitted.base_branch,
         base_sync,
     )?;
-    let tip = revision(&host.process_env(), workspace, &base_ref)?;
+    let tip = revision(
+        &host.run_settings().execution.delivery,
+        workspace,
+        &base_ref,
+    )?;
     let contained = crate::executor::automation::vcs::git::is_ancestor(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &submitted.base.commit,
         &tip.commit,
@@ -299,11 +305,20 @@ pub fn observe_no_diff_candidate<
             submitted.base.commit, tip.commit
         )));
     }
-    let base = revision(&host.process_env(), workspace, &submitted.base.commit)?;
+    let base = revision(
+        &host.run_settings().execution.delivery,
+        workspace,
+        &submitted.base.commit,
+    )?;
     if submitted.candidate != base
         || submitted.base != base
         || report["base_sha"] != base.commit
-        || submitted.repository != repository(&host.process_env(), workspace, &handoff.workspace_id)
+        || submitted.repository
+            != repository(
+                &host.run_settings().execution.delivery,
+                workspace,
+                &handoff.workspace_id,
+            )
         || !handoff.footprint_widening.is_empty()
     {
         return Err(refused(

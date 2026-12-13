@@ -116,10 +116,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for Host {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Host {}
-}
-
 fn job(activity: &str) -> (JobV2, Value) {
     let yaml = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))

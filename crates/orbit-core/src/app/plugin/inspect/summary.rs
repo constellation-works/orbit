@@ -14,11 +14,11 @@ use std::path::Path;
 
 use super::profile::permission_rows;
 use crate::app::plugin::panel::{PluginLinkSummary, PluginPanelSummary, web_summaries};
-use crate::runtime::Host;
 use crate::runtime::plugin::backend::plugin_backend;
 use crate::runtime::plugin::cache::load_installed_plugin;
 use crate::runtime::plugin::grants;
 use crate::runtime::plugin::paths::read_pin_file;
+use crate::runtime::{Base, Host};
 
 /// One plugin tool as the CLI reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,15 +386,7 @@ fn summary_from_runtime(runtime: &Host, installed: &InstalledPlugin) -> PluginSu
     let loaded = registered
         .and_then(|entry| entry.loaded.as_deref())
         .or(disabled.as_deref());
-    let mut summary = summary_for_installed(
-        installed,
-        loaded,
-        status,
-        &runtime.base().global_root(),
-        runtime.base().execution_env_policy().process_env(),
-        &runtime.base().paths().repo_root,
-        &runtime.base().shared_root(),
-    );
+    let mut summary = summary_for_installed(installed, loaded, status, runtime.base());
     summary.workspace_toggle = runtime
         .plugin_load()
         .workspace_toggles
@@ -449,11 +441,12 @@ pub(in crate::app::plugin) fn summary_for_installed(
     installed: &InstalledPlugin,
     plugin: Option<&LoadedPlugin>,
     status: PluginStatus,
-    global_root: &Path,
-    env: &orbit_common::Env,
-    workspace_root: &Path,
-    shared_root: &Path,
+    base: &Base,
 ) -> PluginSummary {
+    let global_root = &base.global_root();
+    let workspace_root = &base.paths().repo_root;
+    let shared_root = &base.shared_root();
+    let env = base.environment().script_sandbox_environment();
     let (panels, links) = plugin
         .filter(|_| status == PluginStatus::Active)
         .map(|plugin| web_summaries(plugin, installed.first_party, &BTreeMap::new()))
@@ -511,17 +504,16 @@ pub(in crate::app::plugin) fn summary_for_installed(
                 let config = if grants.followed_programs.is_empty() {
                     BTreeMap::new()
                 } else {
-                    orbit_config::ResolvedConfig::load(
-                        env,
-                        &orbit_config::ConfigRoots::new(global_root, shared_root),
-                    )
-                    .map(|config| config.plugins)
-                    .unwrap_or_default()
+                    base.environment()
+                        .config()
+                        .resolve_layers(&orbit_config::ConfigRoots::new(global_root, shared_root))
+                        .map(|config| config.plugins)
+                        .unwrap_or_default()
                 };
                 let backend = plugin_backend(global_root, installed, plugin, &config);
                 let mut programs = backend.spec().inspect_programs(env, Some(workspace_root));
                 // Inspection reads the operator's PATH; the call path never does.
-                mark_resolution_drift(&mut programs, env.path());
+                mark_resolution_drift(&mut programs, base.environment().search_path.as_deref());
                 programs
             })
             .unwrap_or_default(),

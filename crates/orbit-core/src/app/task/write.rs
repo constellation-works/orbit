@@ -7,7 +7,7 @@
 //! the operator command's semantics (its screening, `--approve`, `--force`),
 //! which no MCP request can reach.
 
-use orbit_common::governance::authorization::{TASK_REPILOT_REMEDY, agent_context_declared};
+use orbit_common::governance::authorization::TASK_REPILOT_REMEDY;
 use orbit_common::governance::task::TASK_CLI_OPTIONS_PARAM;
 use orbit_common::protocol::tool_input::{
     optional_csv_or_string_list_alias, optional_raw_string, optional_string,
@@ -660,7 +660,7 @@ pub(super) fn artifact_put(
     // The shared writer classifier still refuses agent identities/envelopes;
     // labels, omitted models and operator overrides cannot erase them.
     let native_operator = operator
-        && !agent_context_declared(runtime.base().execution_env_policy().process_env())
+        && !runtime.base().environment().agent_context_declared
         && caller.session_context.transport.is_none()
         && caller.session_context.worker_invocation.is_none();
     let screen = write_screen(

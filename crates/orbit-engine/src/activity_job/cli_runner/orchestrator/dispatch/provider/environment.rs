@@ -24,7 +24,7 @@ use crate::activity_job::cli_runner::orchestrator::policy::{
 use crate::activity_job::dispatcher::{DispatchError, ResolvedSandbox};
 use crate::context::{
     HostEnvironment, ProvenanceEnv, ResolvedActivityTools, RunLifecycle,
-    RuntimeHostProcessEnvironment, default_python_cache_prefix, provenance_env,
+    default_python_cache_prefix, provenance_env,
 };
 
 /// Scratch subdirectory holding this run's cargo-deny advisory database.
@@ -125,9 +125,7 @@ fn sandbox_profile_allows_modify(
     Ok(allowed)
 }
 
-pub(super) fn prepare_provider_environment<
-    H: HostEnvironment + RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn prepare_provider_environment<H: HostEnvironment + RunLifecycle + ?Sized>(
     input: ProviderEnvironmentInput<'_, H>,
 ) -> Result<PreparedProviderEnvironment, DispatchError> {
     let ProviderEnvironmentInput {
@@ -292,7 +290,11 @@ pub(super) fn prepare_provider_environment<
             advisory_db_dir.display().to_string(),
         ));
     }
-    require_crew_env(&host.process_env(), &spec.crew_env, child_env)?;
+    require_crew_env(
+        &host.run_settings().execution.provider,
+        &spec.crew_env,
+        child_env,
+    )?;
     require_claude_worker_credential(host, provider, child_env)?;
     if inspection.is_some() {
         // This invocation has no job-run authority. An outer managed process

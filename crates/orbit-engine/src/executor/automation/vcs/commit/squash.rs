@@ -6,7 +6,7 @@ use orbit_types::workflow::MergeMessage;
 use std::path::Path;
 
 use super::message::{InnerCommit, squash_merge_message};
-use crate::context::{HostEnvironment, PrConfig, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, PrConfig, VcsEnvironment};
 use crate::executor::automation::vcs::forge_text;
 use crate::executor::automation::vcs::git::{git_command_success, git_output_raw};
 
@@ -23,7 +23,7 @@ const RECORD: char = '\u{1e}';
 /// be read, the trailers come from task state alone. Mentions are
 /// neutralized outside the trailer block.
 pub fn compose_squash_merge_message(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo: &Path,
     tasks: &[Task],
     pr_config: &PrConfig,
@@ -44,7 +44,7 @@ pub fn compose_squash_merge_message(
 /// The non-merge commits of `base..head`, oldest first, or `None` when the
 /// range cannot be read.
 fn inner_commits(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo: &Path,
     base: &str,
     head: &str,
@@ -113,9 +113,7 @@ fn inner_commits(
 
 /// The `commit_title` and `commit_message` fields a `pr.merge` request
 /// carries for pull request `pr_number` (as its selector text).
-pub(in crate::executor::automation::vcs) fn squash_merge_fields<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation::vcs) fn squash_merge_fields<H: HostEnvironment + ?Sized>(
     host: &H,
     repo: &Path,
     tasks: &[Task],
@@ -133,7 +131,7 @@ pub(in crate::executor::automation::vcs) fn squash_merge_fields<
             ))
         })?;
     let message = compose_squash_merge_message(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         repo,
         tasks,
         &host.run_settings().pr_config,

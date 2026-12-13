@@ -294,7 +294,7 @@ fn validated_evidence(
 ) -> Result<Option<Vec<u8>>, OrbitError> {
     let source = Source::read_only(
         &runtime.base().paths().repo_root,
-        runtime.base().execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     );
     let facts = match task_outcome(runtime, &source, attempt, false) {
         Ok(ActionOutcome::Evidence(facts)) => facts,

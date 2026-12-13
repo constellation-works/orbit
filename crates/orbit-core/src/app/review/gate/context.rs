@@ -169,7 +169,7 @@ impl GateContext {
         };
         let repository = Source::new(
             &runtime.base().paths().repo_root,
-            runtime.base().execution_env_policy().process_env(),
+            runtime.base().environment().delivery_environment(),
         )
         .repository()
         .map_err(automation_error)?;

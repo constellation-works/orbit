@@ -103,10 +103,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for BoundingHost {}
-}
-
 /// One step running `activity` as an agent loop with the declared wall clock.
 fn single_step_job(activity: &str) -> JobV2 {
     let mut spec = cli_agent_loop_spec(None);

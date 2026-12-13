@@ -298,7 +298,7 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         .map_err(|err| DispatchError::CliInvocationPermanent(format!("agent invoke: {err}")))?;
     let model = agent.model_name().map(str::to_string);
     let resolved_program = resolve_provider_launcher(
-        &host.process_env(),
+        &host.run_settings().execution.launcher,
         &provider,
         &invocation.program,
         subprocess_cwd.as_deref(),
@@ -319,7 +319,7 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         &spec.crew_env,
         invocation.required_env_vars,
     );
-    let orbit_env = orbit_tool_env(&host.process_env(), &child_env)
+    let orbit_env = orbit_tool_env(&host.run_settings().execution.launcher, &child_env)
         .map_err(|error| DispatchError::CliInvocationPermanent(error.message))?;
     let codex_mcp_args = if provider == "codex" {
         let orbit_bin = orbit_env
@@ -403,7 +403,7 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
     // The primary's baseline is the workspace base branch, never whichever
     // branch it has checked out [ORB-19177].
     let mut worktree_boundary = WorktreeBoundaryGuard::capture(
-        process_env,
+        &host.run_settings().execution.delivery,
         WorktreeDispatch {
             input,
             task_ctx: task_ctx.as_ref(),

@@ -10,9 +10,7 @@ use super::record::{
     complete, complete_or_hold_stale_evidence, completion_hold_stop, record, stop, stop_for_repair,
 };
 use super::run::LandingPass;
-use crate::context::{
-    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::completion_hold::{
     ChangedPaths, candidate_commit_changed_paths,
@@ -24,9 +22,7 @@ use crate::executor::automation::vcs::worktree::{
 
 /// Owner-local delivery: no origin, no pull request, and a fast-forward of the
 /// landing branch is the entire external effect.
-pub(super) fn land_local_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &LandingPass,
     input: &Value,
@@ -37,14 +33,14 @@ pub(super) fn land_local_candidate<
     let workspace = context.workspace_path.clone();
     let observed = observe_or_stop(host, context, None, view)?;
     let landing = resolve_landing_ref(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace,
         &candidate.landing_branch,
         &candidate.delivery,
     )?;
 
     if crate::executor::automation::vcs::git::is_ancestor(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace,
         &candidate.candidate.commit,
         &landing,
@@ -62,7 +58,7 @@ pub(super) fn land_local_candidate<
     // still unlanded, so a completion hold stops it here, before the
     // fast-forward below moves the branch.
     let changed = candidate_commit_changed_paths(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace,
         &candidate.base.commit,
         &candidate.candidate.commit,
@@ -71,17 +67,24 @@ pub(super) fn land_local_candidate<
         return Err(held);
     }
 
-    let checkout =
-        checkout_holding_branch(&host.process_env(), &workspace, &candidate.landing_branch)?
-            .unwrap_or_else(|| workspace.clone());
-    ensure_clean_checkout(&host.process_env(), &checkout, "owner landing checkout")?;
+    let checkout = checkout_holding_branch(
+        &host.run_settings().execution.delivery,
+        &workspace,
+        &candidate.landing_branch,
+    )?
+    .unwrap_or_else(|| workspace.clone());
+    ensure_clean_checkout(
+        &host.run_settings().execution.delivery,
+        &checkout,
+        "owner landing checkout",
+    )?;
     ensure_base_checkout_ready(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &checkout,
         Some(&candidate.candidate.commit),
     )?;
     let checked_out = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &checkout,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?;
@@ -102,10 +105,14 @@ pub(super) fn land_local_candidate<
     // owner's delivery consumers learn which task it delivered only from an
     // intent retained before the branch moves [ORB-13894]. A candidate that
     // cannot fast-forward lands nothing and stops below.
-    let before = git_output(&host.process_env(), &checkout, &["rev-parse", "HEAD"])?;
+    let before = git_output(
+        &host.run_settings().execution.delivery,
+        &checkout,
+        &["rev-parse", "HEAD"],
+    )?;
     let run_id = input_string_field(input, "run_id");
     if crate::executor::automation::vcs::git::is_ancestor(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &checkout,
         before.trim(),
         &candidate.candidate.commit,
@@ -138,7 +145,7 @@ pub(super) fn land_local_candidate<
         }),
     )?;
     let fast_forwarded = git_command_success(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &checkout,
         &[
             "merge",
@@ -150,7 +157,7 @@ pub(super) fn land_local_candidate<
     // The ref itself is the evidence either way: a failed fast-forward left it
     // where it was, which is a resolved intent rather than an uncertain one.
     let merged = crate::executor::automation::vcs::git::is_ancestor(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace,
         &candidate.candidate.commit,
         &landing,
@@ -202,9 +209,7 @@ pub(super) fn land_local_candidate<
 /// nothing to merge. The typed evidence and completion authority are still
 /// required — the owner store rechecks both — and the covering commit is
 /// verified here against the real landing ref.
-pub(super) fn land_already_landed<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn land_already_landed<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &LandingPass,
     covering_commit: &str,
@@ -214,13 +219,13 @@ pub(super) fn land_already_landed<
     let workspace = context.workspace_path.clone();
     let observed = observe_or_stop(host, context, None, view)?;
     let landing = resolve_landing_ref(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace,
         &context.candidate.landing_branch,
         &context.candidate.delivery,
     )?;
     if !crate::executor::automation::vcs::git::is_ancestor(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace,
         covering_commit,
         &landing,
@@ -256,9 +261,7 @@ pub(super) fn land_already_landed<
 /// the synchronized base, at the completion write. The landing branch may
 /// have advanced past that base since the run synchronized [ORB-15074];
 /// `observe_or_stop` already stops when it no longer contains it.
-pub(super) fn land_no_diff<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn land_no_diff<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &LandingPass,
     view: &LandingView,
@@ -266,7 +269,7 @@ pub(super) fn land_no_diff<
 ) -> Result<Value, OrbitError> {
     let observed = observe_or_stop(host, context, None, view)?;
     let landing = resolve_landing_ref(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &context.workspace_path,
         &observed.landing_branch,
         &observed.delivery,

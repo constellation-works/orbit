@@ -9,10 +9,7 @@ use super::drive::{CompletionDrive, Delivery, drive_pr_to_merged};
 use super::merge_quota::check_merge_quota_resume;
 use super::mutation::{ensure_all_tasks_no_diff_expected, resolve_pr_number};
 use super::reviewed::reviewed_head_sha;
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment,
-};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::task_update::{authorization_note, complete_tasks};
 use crate::executor::automation::vcs::completion_hold::{
@@ -30,7 +27,7 @@ pub(in crate::executor::automation) fn pr_complete<H>(
     input: &Value,
 ) -> Result<Value, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let pinned = landing_review_pins(input);
     let input = pinned.as_ref().unwrap_or(input);
@@ -122,7 +119,7 @@ where
         }
         let workspace_path = context.workspace_path.to_string_lossy().into_owned();
         let pr_number = resolve_pr_number(input, &context.tasks)?;
-        let process_env = host.process_env();
+        let process_env = host.run_settings().execution.delivery.clone();
         // [ORB-23322] Decide a hold on the files the pull request changes
         // before anything merges, so a held change waits for a person.
         if !hold_rules.is_empty() {
@@ -319,7 +316,7 @@ fn held_without_merge<H>(
     hold: &orbit_types::workflow::CompletionHold,
 ) -> Result<Value, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let unmerged = json!({
         "merged": false,

@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use super::declared_pair::canonical_git_common_dir;
 use super::fingerprint::{DIFF_IDENTITY_FLAGS, GitWorktreeFingerprint, git_stdout_bytes};
 use super::{DispatchError, WorktreeBoundaryGuard};
+use crate::context::VcsEnvironment;
 
 /// Attempt payloads kept per run; the oldest are pruned past this.
 const MAX_ATTEMPTS_PER_RUN: usize = 4;
@@ -135,7 +136,7 @@ impl WorktreeBoundaryGuard {
     /// untracked path, and the manifest naming them.
     fn write_recovery_payload(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         pending: &Path,
         assigned_after: &GitWorktreeFingerprint,
         attempt: u32,

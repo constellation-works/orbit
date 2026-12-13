@@ -237,8 +237,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for LaunchHost {} }
 
-impl_test_host! { impl RuntimeHostProcessEnvironment for LaunchHost {} }
-
 /// What one launch left behind.
 struct Launch {
     locator: String,

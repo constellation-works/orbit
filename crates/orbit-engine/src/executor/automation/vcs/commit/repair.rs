@@ -7,11 +7,12 @@ use super::author::{orbit_committers_accepted, reviewer_author, reviewer_authors
 use super::git_ops::{
     ensure_named_branch, ensure_no_unmerged_changes, git_commit_as, staged_changed_files,
 };
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::git_success;
 
 /// Stage every worktree change for a reviewer repair commit [ORB-11333].
 pub(in crate::executor::automation::vcs) fn stage_everything(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<(), OrbitError> {
     ensure_named_branch(process_env, workspace_path)?;
@@ -21,7 +22,7 @@ pub(in crate::executor::automation::vcs) fn stage_everything(
 
 /// The staged paths, relative to the worktree.
 pub(in crate::executor::automation::vcs) fn staged_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<Vec<String>, OrbitError> {
     staged_changed_files(process_env, workspace_path)
@@ -29,7 +30,7 @@ pub(in crate::executor::automation::vcs) fn staged_paths(
 
 /// Commit the staged reviewer repairs under the reviewer's own identity.
 pub(in crate::executor::automation::vcs) fn commit_reviewer_repairs_in(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     reviewer_model: &str,
     message: &str,

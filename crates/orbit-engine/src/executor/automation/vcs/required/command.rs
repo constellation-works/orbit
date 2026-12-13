@@ -76,7 +76,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment, default_python_cache_prefix};
+use crate::context::{HostEnvironment, default_python_cache_prefix};
 use crate::executor::automation::vcs::base::claim::{failure_identities, normalize_output};
 use crate::executor::automation::vcs::baseline::guard::GuardReport;
 use crate::executor::automation::vcs::baseline::{diagnostic, hold_failures};
@@ -477,9 +477,7 @@ pub(crate) fn environment_record(environment: &ValidationEnvironment) -> Value {
 /// [`VALIDATION_TIMEOUT_MS`]).
 /// With configured output bindings, `workspace_path` must belong to a primary
 /// Git checkout for managed host output isolation.
-pub(in crate::executor::automation::vcs) fn run_required_command<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation::vcs) fn run_required_command<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     command: &str,
@@ -494,7 +492,7 @@ pub(in crate::executor::automation::vcs) fn run_required_command<
             "owner required validation contains an empty command".to_string(),
         ));
     }
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.delivery.clone();
     let mut environment = host.validation_subprocess_environment();
     bind_host_output(&process_env, &mut environment, workspace_path)?;
     let validation_path = environment
@@ -563,7 +561,7 @@ pub(in crate::executor::automation::vcs) fn run_required_command<
     ));
     let setup_ms = started.elapsed().as_millis();
     let supervised = run_process_supervised(
-        &process_env,
+        process_env.command_inputs(),
         &ExecRequest {
             program: "/bin/sh".to_string(),
             args: vec!["-c".to_string(), command.to_string()],

@@ -17,7 +17,7 @@ use super::paths::{
 };
 use super::reclaim::reclaim_patterns;
 use super::workers::{map_with_sweep_workers, sweep_scan_workers};
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::git::git_success;
 use crate::executor::automation::vcs::worktree::{
     path_is_registered, registered_worktree_paths, rescue,
@@ -136,7 +136,7 @@ pub(super) fn task_status_permits_deletion(status: TaskStatus) -> bool {
     )
 }
 
-pub fn collect_worktrees<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn collect_worktrees<H: HostEnvironment + ?Sized>(
     repo_root: &Path,
     runs: &[JobRun],
     task_host: &H,
@@ -149,7 +149,7 @@ pub fn collect_worktrees<H: HostEnvironment + RuntimeHostProcessEnvironment + ?S
     // ambiguous when another resolvable run occupies it, and report an
     // in-scope failure instead of returning it. Host validation targets are
     // attributed from the same derivation.
-    let snapshot = task_host.process_env();
+    let snapshot = task_host.run_settings().execution.delivery.clone();
     let process_env = &snapshot;
     let mut reports = Vec::new();
     let mut run_paths = Vec::with_capacity(runs.len());
@@ -327,7 +327,7 @@ pub fn collect_worktrees<H: HostEnvironment + RuntimeHostProcessEnvironment + ?S
 /// Classify one mapped path, and reclaim or measure it as the sweep asks.
 /// A path several runs map is reported once per selected run when one of
 /// them is still live.
-fn classify_candidate<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn classify_candidate<H: HostEnvironment + ?Sized>(
     repo_root: &Path,
     path: &Path,
     matching_runs: &[&JobRun],
@@ -336,7 +336,7 @@ fn classify_candidate<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Size
     options: &WorktreeGcOptions,
     registered: &BTreeSet<PathBuf>,
 ) -> Vec<WorktreeGcReport> {
-    let snapshot = lookups.host.process_env();
+    let snapshot = lookups.host.run_settings().execution.delivery.clone();
     let process_env = &snapshot;
     if matching_runs.len() > 1 && matching_runs.iter().any(|run| !run.state.is_terminal()) {
         return selected_runs

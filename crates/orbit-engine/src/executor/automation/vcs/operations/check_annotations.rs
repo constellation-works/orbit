@@ -19,6 +19,7 @@ use std::path::Path;
 use super::DEFAULT_TIMEOUT_MS;
 use super::input::{number, required_string, same, text, valid_expected_remote_sha};
 use super::process::execute_with_transient_retry;
+use crate::context::VcsEnvironment;
 
 /// The provider's annotation page size.
 const PAGE: u64 = 100;
@@ -156,7 +157,7 @@ fn refused(reason: &str) -> OrbitError {
 
 /// Read one required check run's annotations on a pull request's head.
 pub(super) fn ci_check_annotations(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);

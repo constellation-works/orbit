@@ -8,7 +8,8 @@ use std::path::Path;
 use super::intent::LandingView;
 use super::record::stop;
 use super::run::LandingPass;
-use crate::context::{HandoffLandingContext, ReviewGate, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{HandoffLandingContext, ReviewGate, VcsEnvironment};
 use crate::executor::automation::vcs::checks::verify_published_base_update;
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success, git_output};
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
@@ -19,13 +20,18 @@ use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 /// A rewritten candidate, an unreachable base or a landing branch that no
 /// longer resolves are all the same answer: this owner will not land what it
 /// cannot verify, and the evidence says why.
-pub(super) fn observe_or_stop<H: ReviewGate + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn observe_or_stop<H: ReviewGate + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     context: &LandingPass,
     status: Option<&PullRequestStatus>,
     view: &LandingView,
 ) -> Result<HandoffCandidate, OrbitError> {
-    match observe_candidate(&host.process_env(), context, status, view) {
+    match observe_candidate(
+        &host.run_settings().execution.delivery,
+        context,
+        status,
+        view,
+    ) {
         Ok(observed) => Ok(observed),
         Err(error) => Err(stop(host, context, &error.to_string())?),
     }
@@ -41,7 +47,7 @@ pub(super) fn observe_or_stop<H: ReviewGate + RuntimeHostProcessEnvironment + ?S
 /// `owner/name` when a pull request is involved, and is carried from the
 /// accepted candidate for a checkout with no remote.
 pub(super) fn observe_candidate(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     context: &HandoffLandingContext,
     status: Option<&PullRequestStatus>,
     view: &LandingView,
@@ -109,7 +115,7 @@ pub(super) fn observe_candidate(
 /// owner cannot read a candidate one way when it accepts the work and a
 /// different way when it lands it.
 fn observe_revision(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     accepted: &SourceRevision,
     label: &str,
@@ -127,7 +133,7 @@ fn observe_revision(
 /// when the checkout has one, the local branch for an owner-local candidate. A
 /// landing branch that resolves to neither cannot be verified.
 pub(super) fn resolve_landing_ref(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     landing_branch: &str,
     delivery: &HandoffDelivery,
@@ -166,7 +172,7 @@ pub(super) fn resolve_landing_ref(
 /// the head and base are cached [ORB-15976]. Without `origin`, verification
 /// intentionally uses the owner's local landing branch.
 pub(super) fn adopt_base_update(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     pin: &mut DeliveryPin,
     context: &HandoffLandingContext,
     status: &PullRequestStatus,
@@ -203,7 +209,7 @@ pub(super) fn adopt_base_update(
 /// The landing branch's current commit in the owner checkout, refreshed from
 /// `origin` when the landing reads published delivery.
 pub(super) fn landing_tip(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     context: &HandoffLandingContext,
     view: &LandingView,
 ) -> Option<String> {

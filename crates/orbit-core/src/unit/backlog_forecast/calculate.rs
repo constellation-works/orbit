@@ -27,10 +27,10 @@ pub(super) fn calculate_backlog_forecast(
         items: &prepared.items,
         now,
     });
-    let env = runtime.base().execution_env_policy().process_env();
-    let compute_budget = simulation::arrivals_compute_budget(env);
+    let settings = runtime.base().environment();
+    let compute_budget = simulation::arrivals_compute_budget(settings.forecast_compute_budget);
     let bounds = simulation::SimulationBounds {
-        max_generated: rework::max_generated(env),
+        max_generated: rework::max_generated(settings.forecast_max_generated),
         compute_budget,
         deadline: preparation_started + compute_budget,
     };

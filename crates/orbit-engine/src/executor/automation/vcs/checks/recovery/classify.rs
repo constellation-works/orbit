@@ -10,9 +10,7 @@ use std::ops::ControlFlow;
 
 use super::dependency::{DependencyAuthScope, fold_dependency_waiters};
 use super::state::{CheckRecovery, CheckRecoveryStep};
-use crate::context::{
-    HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::annotations::unanswered_required;
 use crate::executor::automation::vcs::checks::classify::{
     BaseComparison, LoggedJobClassification, classify_logged_job,
@@ -55,7 +53,7 @@ pub(super) struct LandingChecks<'a> {
 /// before any rerun is planned; `Continue` carries the classified jobs.
 pub(super) fn classify_failed_checks<
     'a,
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     checks: LandingChecks<'a>,
@@ -328,7 +326,7 @@ pub(super) fn classify_failed_checks<
                 class,
                 CheckFailureClass::Candidate | CheckFailureClass::Inconclusive
             ) && crate::executor::automation::vcs::checks::suspect::cites_changed_candidate(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 workspace,
                 head,
                 base,

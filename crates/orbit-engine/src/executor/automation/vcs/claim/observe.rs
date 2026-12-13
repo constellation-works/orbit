@@ -7,7 +7,7 @@ use std::path::Path;
 use super::delivery::repository;
 use super::input::refused;
 use super::{delivery, require_clean_checkout};
-use crate::context::ClaimExecutionContext;
+use crate::context::{ClaimExecutionContext, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, GitTimeoutBudget, GitTimeoutBudgetGuard, git_command_success, git_output,
@@ -58,7 +58,7 @@ pub struct CandidateCheckout<'a> {
 /// or unrelated cached refs preserve the transient fetch failure. Refusals
 /// and NoDiff observations always require a successful fetch.
 pub fn observe_candidate(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     checkout: CandidateCheckout<'_>,
 ) -> Result<HandoffCandidate, OrbitError> {
     let CandidateCheckout {
@@ -183,7 +183,7 @@ pub fn observe_candidate(
 /// live `origin/<base>` tip: a later advance of that tip is not a refusal.
 /// A NoDiff candidate must be that `base_sha` itself.
 pub(super) fn observe(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     context: &ClaimExecutionContext,
     input: &Value,
@@ -199,7 +199,7 @@ pub(super) fn observe(
 
 /// [`observe`] with an explicit delivery.
 pub(super) fn observe_with(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     context: &ClaimExecutionContext,
     input: &Value,
@@ -247,7 +247,7 @@ pub(super) fn observe_with(
 
 /// The claimed candidate must still be the clean checkout it was observed as.
 pub(super) fn require_clean_candidate(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     candidate: &HandoffCandidate,
 ) -> Result<(), OrbitError> {

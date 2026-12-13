@@ -13,9 +13,7 @@
 //!   crate root
 //! - [`RuntimeHost`] — the single capability boundary used by job execution,
 //!   the supertrait of [`RunLifecycle`], [`ReviewGate`], [`HostEnvironment`],
-//!   [`Dispatch`], [`Recovery`] and [`RuntimeHostProcessEnvironment`]
-//! - [`RuntimeHostProcessEnvironment`] — the required process environment
-//!   capability inherited by [`RuntimeHost`]
+//!   [`Dispatch`], and [`Recovery`]
 //! - [`RuntimeHostRunSettings`] — the [`RunSettings`] a host resolved once
 //!   when it was built, a supertrait of [`HostEnvironment`]
 //! - [`execute_deterministic_action`] — the built-in automation actions
@@ -59,20 +57,20 @@ pub use activity_job::{
 pub use context::{
     AGENT_STALL_MINUTES, AutoTaskAdmission, AutoTaskObservation, AutoTaskReadiness,
     AutoTaskStepRequest, ClaimExecutionContext, CompletionObservationAdmission,
-    CompletionOwnerLiveness, CrewConfig, FinalRecoveryAdmission, FinalRecoveryAdmissionRequest,
-    FinalRecoveryApplication, FinalRecoveryApplied, GeneratedPath, HandoffLandingContext,
-    HandoffLandingStep, HandoffLandingUpdate, PLUGIN_BROKER_ENV, PluginBrokerHandle,
-    PluginBrokerRun, PrAutoFixAdmission, PrAutoFixRequest, PrConfig,
-    PublishedCompletionObservation, RebaseRecoveryAttemptScope, ResolvedActivityTools,
-    ReviewLandingRequest, ReviewReleaseRequest, ReviewReportCorrectionRequest,
-    ReviewerInvocationRequest, RuntimeHost, RuntimeHostProcessEnvironment, RuntimeHostRunSettings,
-    STEP_RECOVERY_DECISION_SCHEMA_VERSION, ScratchGcEntry, ScratchGcReport, ScriptActEnd,
-    ScriptActLoaded, ScriptActRefusal, ScriptStepEnd, ScriptStepLine, ScriptStepOutputs,
-    ScriptStepRan, ScriptStepRequest, ScriptStepRun, SteeringGateReading, SteeringRoundAdmission,
-    StepRecoveryDecisionRead, StepRecoveryDecisionRequest, StepRecoveryDecisionSlot,
-    StepRecoveryVerdict, TaskActivityUpdate, TaskAutomationUpdate, UnlockedPathValidation,
-    ValidatedTree, WORKFLOW_RUN_FAILED_EVENT, WORKFLOW_RUN_INTERRUPTED_EVENT,
-    WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorktreeGcTaskLookup,
+    CompletionOwnerLiveness, CrewConfig, DeliverySettings, ExecutionSettings,
+    FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
+    FinalRecoveryApplied, GeneratedPath, HandoffLandingContext, HandoffLandingStep,
+    HandoffLandingUpdate, PLUGIN_BROKER_ENV, PluginBrokerHandle, PluginBrokerRun,
+    PrAutoFixAdmission, PrAutoFixRequest, PrConfig, PublishedCompletionObservation,
+    RebaseRecoveryAttemptScope, ResolvedActivityTools, ReviewLandingRequest, ReviewReleaseRequest,
+    ReviewReportCorrectionRequest, ReviewerInvocationRequest, RuntimeHost, RuntimeHostRunSettings,
+    STEP_RECOVERY_DECISION_SCHEMA_VERSION, SUPERVISION_VARIABLES, ScratchGcEntry, ScratchGcReport,
+    ScriptActEnd, ScriptActLoaded, ScriptActRefusal, ScriptStepEnd, ScriptStepLine,
+    ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun, SteeringGateReading,
+    SteeringRoundAdmission, StepRecoveryDecisionRead, StepRecoveryDecisionRequest,
+    StepRecoveryDecisionSlot, StepRecoveryVerdict, TaskActivityUpdate, TaskAutomationUpdate,
+    UnlockedPathValidation, ValidatedTree, VcsEnvironment, WORKFLOW_RUN_FAILED_EVENT,
+    WORKFLOW_RUN_INTERRUPTED_EVENT, WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorktreeGcTaskLookup,
     admit_published_completion_observation, baseline_red_hold_update,
     blocked_workflow_failure_update, blocked_workflow_interruption_update,
     blocked_workflow_owner_signoff_update,

@@ -343,10 +343,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Host {}
-}
-
 /// A claimed leaf whose claim captured `review.before_landing`; the
 /// reviewer commits a fix when `fix` is set.
 struct LeafHost {
@@ -527,10 +523,6 @@ impl_test_host! {
             Ok(None)
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for LeafHost {}
 }
 
 /// An approving review: the PR is open and promoted before the reviewer

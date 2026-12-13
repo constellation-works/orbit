@@ -367,9 +367,7 @@ pub(crate) fn reset_review(
 ) -> Result<serde_json::Value, OrbitError> {
     use orbit_common::protocol::tool_input::required_string;
     use orbit_store::contract::ReviewResetRequest;
-    if orbit_common::governance::authorization::agent_context_declared(
-        runtime.base().execution_env_policy().process_env(),
-    ) {
+    if runtime.base().environment().agent_context_declared {
         return Err(OrbitError::CapabilityDenied(
             "managed agents cannot reset review budgets".into(),
         ));

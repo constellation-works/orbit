@@ -23,7 +23,6 @@ use orbit_store::contract::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{ChildDispatch, ChildDispatchPhase};
 use serde_json::Value;
-use std::ffi::OsStr;
 
 use crate::app::run::PipelineWaitStatus;
 use crate::runtime::Stored;
@@ -328,13 +327,7 @@ fn record_child_audit(
             stdout_truncated: None,
             stderr_truncated: None,
             error_message: error_message.map(ToOwned::to_owned),
-            host: runtime
-                .base()
-                .execution_env_policy()
-                .process_env()
-                .hostname()
-                .and_then(OsStr::to_str)
-                .map(ToOwned::to_owned),
+            host: runtime.base().environment().hostname.clone(),
             pid: std::process::id(),
             session_id: None,
             workspace_id: None,

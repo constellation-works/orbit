@@ -1,6 +1,6 @@
 //! Landing-branch source snapshot for task-pilot prepare/apply.
 
-use orbit_common::fs::git::{GIT_REMOTE_TIMEOUT, run_git, try_with_git_fetch_lock};
+use orbit_common::fs::git::{GIT_REMOTE_TIMEOUT, run_git};
 use orbit_engine::DispatchError;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -448,11 +448,9 @@ pub(crate) fn resolve_source_snapshot(
         let source_ref = format!("refs/heads/{base_branch}");
         // Preserve the workspace-local lock-path probe without waiting on a
         // fetch that does not affect this local branch read.
-        let revision = match try_with_git_fetch_lock(
-            runtime.execution_env_policy().process_env(),
-            workspace_root,
-            || Ok::<_, FetchLockError>(rev_parse_commit(action, workspace_root, &source_ref)),
-        ) {
+        let revision = match runtime.try_with_repository_fetch_lock(workspace_root, || {
+            Ok::<_, FetchLockError>(rev_parse_commit(action, workspace_root, &source_ref))
+        }) {
             Ok(Some(revision)) => revision?,
             Ok(None) => rev_parse_commit(action, workspace_root, &source_ref)?,
             Err(error) => {

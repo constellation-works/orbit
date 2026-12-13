@@ -1,10 +1,7 @@
 //! Monte Carlo scenario aggregation, including synthetic follow-up work.
 
-use orbit_common::Env;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-#[cfg(feature = "test-support")]
-use std::ffi::OsStr;
 use std::time::{Duration, Instant};
 
 use super::correction::{self, Correction};
@@ -516,16 +513,9 @@ pub(super) struct Forecast {
 
 /// The wall-time budget of a scenario with arrivals: [`ARRIVALS_COMPUTE_BUDGET`]
 /// unless a test fixture substituted another through [`COMPUTE_BUDGET_ENV`].
-pub(super) fn arrivals_compute_budget(env: &Env) -> Duration {
-    #[cfg(not(feature = "test-support"))]
-    let _ = env;
-    #[cfg(feature = "test-support")]
-    if let Some(millis) = env
-        .orbit_test_forecast_compute_budget_ms()
-        .and_then(OsStr::to_str)
-        .and_then(|value| value.parse().ok())
-    {
-        return Duration::from_millis(millis);
+pub(super) fn arrivals_compute_budget(override_value: Option<Duration>) -> Duration {
+    if cfg!(feature = "test-support") {
+        return override_value.unwrap_or(ARRIVALS_COMPUTE_BUDGET);
     }
     ARRIVALS_COMPUTE_BUDGET
 }

@@ -173,10 +173,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for TestHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for TestHost {}
-}
-
 /// An audit writer persisting envelopes and blobs to an in-memory store and
 /// `audit_root/blobs`, so tests read back what a real run would keep.
 pub(super) fn persisted_writer(

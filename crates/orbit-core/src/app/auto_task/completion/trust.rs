@@ -327,7 +327,7 @@ pub(super) fn trusted_task_facts(
 pub(super) fn trusted_release_survey(runtime: &Stored, pinned: &str) -> Result<Value, String> {
     let source = Source::new(
         &runtime.base().paths().repo_root,
-        runtime.base().execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     );
     let survey = source
         .release_survey(pinned)

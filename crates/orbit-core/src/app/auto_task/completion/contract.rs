@@ -108,7 +108,7 @@ fn source_freshness_hold(runtime: &Base, step: &StepContext) -> Option<String> {
     let branch = runtime.workflow_base_branch().to_string();
     match Source::new(
         &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        runtime.environment().delivery_environment(),
     )
     .verify_branch(&branch)
     {

@@ -8,13 +8,14 @@ use std::path::Path;
 
 use super::input::{number, same, text};
 use super::prerequisite::{Snapshot, api, unreadable};
+use crate::context::VcsEnvironment;
 use crate::executor::automation::ci::log_signature::{LineKind, classify_log_lines, log_payload};
 use crate::executor::automation::vcs::completion_deadline::Deadline;
 
 /// The run a dependency record is authenticated against: its deadline,
 /// trusted checkout, pull request snapshot, failed jobs and accepted base.
 pub(super) struct DependencyRun<'a> {
-    pub(super) process_env: &'a orbit_common::Env,
+    pub(super) process_env: &'a dyn VcsEnvironment,
     pub(super) deadline: Deadline,
     pub(super) workspace: &'a Path,
     pub(super) snapshot: &'a Snapshot,

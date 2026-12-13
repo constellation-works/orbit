@@ -26,7 +26,7 @@ use super::commit::{commit_snapshot_detached, commit_worktree_detached};
 use super::commit::{is_partial_repair_message, partial_repair_message};
 use super::git::{git_command_success, git_output, git_output_raw, git_run, working_tree_snapshot};
 use super::operations::{CANDIDATE_REF_PREFIX, valid_candidate_ref};
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, VcsEnvironment};
 
 /// The pipeline-state key under which the host that stopped a run records
 /// what [`preserve_interrupted_review`] kept: `run_id`, `step_id`, `attempt_id`,
@@ -121,7 +121,7 @@ pub fn rescue_candidate_ref(run_id: &str) -> Result<String, OrbitError> {
 /// that is only unstaged, and a staged change that matches the working tree
 /// still keep the single documented commit (or `HEAD` when nothing differs).
 pub fn preserve_rescue_candidate(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     run_id: &str,
 ) -> Result<PreservedRescueCandidate, OrbitError> {
@@ -157,7 +157,7 @@ pub fn preserve_rescue_candidate(
 /// cannot be the recovery of both versions, and a ref that named only the
 /// working tree would drop the staged one.
 fn refuse_distinct_staged_candidate(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     head: &str,
     tree: &str,
@@ -210,7 +210,7 @@ pub fn interrupted_review_ref(task_id: &str, run_id: &str) -> String {
 /// repair of `review`, detached from the candidate branch, and point
 /// [`interrupted_review_ref`] at it in the local repository.
 pub fn preserve_interrupted_review(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     task_id: &str,
     commit_type: orbit_types::workflow::CommitType,
@@ -248,7 +248,7 @@ pub fn preserve_interrupted_review(
 
 /// Push a kept repair commit to its ref on `origin`. The error is the
 /// bounded push diagnostic.
-pub fn carry_interrupted_review<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn carry_interrupted_review<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     preserved: &PreservedReviewRepair,
@@ -257,7 +257,7 @@ pub fn carry_interrupted_review<H: HostEnvironment + RuntimeHostProcessEnvironme
         return Ok(());
     };
     let branch = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )
@@ -271,7 +271,7 @@ pub fn carry_interrupted_review<H: HostEnvironment + RuntimeHostProcessEnvironme
 /// to apply: it is missing, or it is not that run's partial repair whose
 /// sole parent is the candidate head.
 pub(in crate::executor::automation::vcs) fn locate_review_repair(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     candidate_head: &str,
     source_run_id: &str,
