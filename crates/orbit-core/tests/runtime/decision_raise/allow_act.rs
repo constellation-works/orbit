@@ -223,6 +223,54 @@ fn a_line_that_does_not_match_waits_and_runs_nothing() {
     assert!(!fx.repo.join("three").exists());
 }
 
+/// Shell-quoted or backslash-escaped spellings of an `ORBIT_*` word parse to
+/// the same words, so the guard rejects them even when an entry spells the
+/// plain line out.
+fn quoted_or_escaped_orbit_words_wait_and_run_nothing() {
+    let fx = Fixture::new();
+    install_worker(&fx);
+    let cwd = src(&fx);
+    allow(
+        &fx,
+        &[&entry(&fx, "env ORBIT_OPERATOR=1 mkdir four", "any")],
+    );
+
+    for (title, command) in [
+        ("Backslash", r"env ORB\IT_OPERATOR=1 mkdir four"),
+        ("Single quotes", "env 'ORB''IT_OPERATOR=1' mkdir four"),
+        ("Double quotes", r#"env "ORB""IT_OPERATOR=1" mkdir four"#),
+    ] {
+        let (holder, raised) = raise_line(&fx, title, command, &cwd);
+        assert_waits(&fx, &holder, &raised);
+    }
+
+    assert!(!cwd.join("four").exists(), "four ran");
+}
+
+/// A `**` entry that would otherwise accept the parsed words still settles
+/// nothing when the line names an `ORBIT_*` variable, however quoted.
+fn star_entry_with_orbit_words_waits_and_runs_nothing() {
+    let fx = Fixture::new();
+    install_worker(&fx);
+    let cwd = src(&fx);
+    allow(&fx, &[&entry(&fx, "env ** mkdir four", "any")]);
+
+    for (title, command) in [
+        ("Star override", "env ORBIT_OPERATOR=1 mkdir four"),
+        ("Star backslash", r"env ORB\IT_OPERATOR=1 mkdir four"),
+        ("Star single quotes", "env 'ORB''IT_OPERATOR=1' mkdir four"),
+        (
+            "Star double quotes",
+            r#"env "ORB""IT_OPERATOR=1" mkdir four"#,
+        ),
+    ] {
+        let (holder, raised) = raise_line(&fx, title, command, &cwd);
+        assert_waits(&fx, &holder, &raised);
+    }
+
+    assert!(!cwd.join("four").exists(), "four ran");
+}
+
 fn only_the_caller_and_approval_the_entry_names_settle() {
     let fx = Fixture::new();
     install_worker(&fx);
@@ -325,6 +373,8 @@ crate::scenario_table!(
     mutable_scenarios,
     a_matching_line_settles_at_its_raise_and_runs_its_words_once_with_no_shell,
     a_line_that_does_not_match_waits_and_runs_nothing,
+    quoted_or_escaped_orbit_words_wait_and_run_nothing,
+    star_entry_with_orbit_words_waits_and_runs_nothing,
     only_the_caller_and_approval_the_entry_names_settle,
     a_failed_run_of_a_settled_line_is_an_attention_item,
 );

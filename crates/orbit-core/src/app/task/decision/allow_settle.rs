@@ -172,6 +172,13 @@ pub(crate) fn live_allowed_line(
             .reason
             .unwrap_or_else(|| "the line matches no entry".to_string()));
     };
+    // The raw-string guard above misses shell-quoted or backslash-escaped
+    // spellings that parse to the same words (e.g. `ORB\IT_OPERATOR=1` or
+    // `'ORB''IT_OPERATOR=1'`), so reject any parsed word that names an
+    // Orbit variable too.
+    if words.iter().any(|word| word.contains("ORBIT_")) {
+        return Err("the line names an ORBIT_* variable, so no entry settles it".to_string());
+    }
     if let AllowApproval::Council(approval) = entry.approval {
         return Err(format!(
             "`{}` asks for `{approval}` approval of each use, so the line waits for its approval",
