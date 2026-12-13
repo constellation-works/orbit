@@ -146,6 +146,16 @@ impl Opening {
         Run::current_worker_invocation(env, global_root)
     }
 
+    /// Execute an owner call using a previously opened run.
+    pub fn execute_owner_coordination_with_run(
+        run: &Run,
+        name: &str,
+        input: Value,
+        session: ToolSessionContext,
+    ) -> Result<Value, OrbitError> {
+        crate::adapter::tool_execution::execute_owner_coordination(run, name, input, session)
+    }
+
     pub fn with_actor(self, actor: ActorIdentity) -> Self {
         self.map(|base| base.with_actor(actor))
     }
@@ -278,12 +288,7 @@ impl Opening {
         input: Value,
         session: ToolSessionContext,
     ) -> Result<Value, OrbitError> {
-        crate::adapter::tool_execution::execute_owner_coordination(
-            &self.clone().into_run()?,
-            name,
-            input,
-            session,
-        )
+        Self::execute_owner_coordination_with_run(&self.clone().into_run()?, name, input, session)
     }
 
     pub(super) fn open_stored(&self) -> Result<Stored, OrbitError> {

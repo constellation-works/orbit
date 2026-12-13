@@ -19,6 +19,7 @@ use orbit_store::contract::{
     ClaimRun, DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA, HandoffObservation, PullDestination,
     distributed_drain_protocol_fingerprint,
 };
+use orbit_tools::OwnerCoordinator;
 use orbit_types::task::TaskStatus;
 use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext, WorkerInvocation};
 use orbit_types::workflow::automation::SourceRevision;
@@ -680,6 +681,38 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             transport.worker_coordinator(),
         )
         .expect("bind repair leaf worker");
+        let route = crate::worker_coordination::WorkerOwner::new(
+            RegisteredRuntimeFactory::open_registered_checkout(
+                &orbit_common::Env::capture(),
+                &global_root,
+                &owner_ws,
+                &owner_checkout,
+            )
+            .expect("open owner route"),
+        );
+        let session = ToolSessionContext {
+            worker_invocation: orbit_core::runtime::worker_invocation(&bound_leaf).cloned(),
+            effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+            ..Default::default()
+        };
+        assert!(route.opened_run().is_none());
+        let show = || {
+            route
+                .call(
+                    "orbit.task.show",
+                    json!({"id": repaired_task}),
+                    session.clone(),
+                )
+                .expect("local worker can read its claimed task")
+        };
+        assert_eq!(show()["id"], repaired_task);
+        let first = route.opened_run().expect("first call opens the owner run");
+        assert_eq!(show()["id"], repaired_task);
+        let second = route
+            .opened_run()
+            .expect("second call retains the owner run");
+        assert!(std::ptr::eq(first.host(), second.host()));
+        assert!(std::ptr::eq(first.stored(), second.stored()));
         bound_leaf
             .stored()
             .register_worker_process(std::process::id())
