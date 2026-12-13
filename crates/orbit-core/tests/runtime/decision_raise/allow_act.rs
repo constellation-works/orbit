@@ -401,6 +401,33 @@ fn assert_edit_between_raise_and_spawn_refuses(
     assert!(!cwd.join(name).exists(), "{name} ran");
 }
 
+/// Raise `command` against `before`, hold the run's worker at its gate, edit
+/// the host's list to `after`, then release the worker: the step must still
+/// run the settled words, applying the act's row.
+fn assert_edit_between_raise_and_spawn_still_runs(
+    fx: &Fixture,
+    gate: &Path,
+    name: &str,
+    before: &[&str],
+    after: &[&str],
+) -> (String, Value) {
+    let cwd = src(fx);
+    allow(fx, before);
+    let (holder, raised) = raise_line(fx, name, &format!("mkdir {name}"), &cwd);
+    assert_eq!(raised["state"], "answered", "{name}: {raised}");
+    let run_id = raised["resolution"]["act_apply"]["rows"][0]["run_id"]
+        .as_str()
+        .expect("the settlement started the act's run")
+        .to_string();
+    allow(fx, after);
+    // Opening the FIFO waits for the worker to read it; closing releases it.
+    drop(std::fs::OpenOptions::new().write(true).open(gate).unwrap());
+    let row = only_row(&settled(fx, &holder, &run_id));
+    assert_eq!(row.state, DecisionActState::Applied, "{name}: {row:?}");
+    assert!(cwd.join(name).is_dir(), "{name} ran");
+    (holder, raised)
+}
+
 fn an_entry_edited_between_the_raise_and_the_spawn_runs_nothing() {
     let fx = Fixture::new();
     let gate = fx.global.join("act-worker-gate");
@@ -472,6 +499,63 @@ fn an_entry_edited_between_the_raise_and_the_spawn_runs_nothing() {
     );
 }
 
+/// A loosened entry still releases the settled words: clearing
+/// `timeout_seconds` keeps the settled limit, and loosening `by` from
+/// `resident` to `any` still runs the settled line.
+fn a_loosened_entry_between_the_raise_and_the_spawn_still_runs() {
+    let fx = Fixture::new();
+    let gate = fx.global.join("act-worker-gate");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&gate)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo {}", gate.display());
+    install_gated_worker(&fx, &gate);
+
+    // A cleared `timeout_seconds` keeps the settled limit: the settlement
+    // records the entry's 60 seconds, and the emptied entry still releases
+    // the line.
+    let limited = format!("{}\ntimeout_seconds = 60", entry(&fx, "mkdir *", "any"));
+    let plain = entry(&fx, "mkdir *", "any");
+    let (_, raised) = assert_edit_between_raise_and_spawn_still_runs(
+        &fx,
+        &gate,
+        "cleared",
+        &[&limited],
+        &[&plain],
+    );
+    assert_eq!(
+        raised["resolution"]["allowed"]["timeout_seconds"], 60,
+        "the settlement recorded the entry's limit, which the cleared entry keeps: {raised}"
+    );
+    let cwd = src(&fx);
+
+    // Loosening `by` from `resident` to `any` still runs the settled words.
+    // The harness raises as a non-resident agent — a brokered resident raise
+    // is crate-private — so the citation records `by_resident: false`. The
+    // pre-spawn check refuses `by = "resident"` only for such an act, so an
+    // entry loosened back to `any` still releases the line; the tightening
+    // direction instead waits for its approval above.
+    let any = entry(&fx, "mkdir *", "any");
+    let resident = entry(&fx, "mkdir *", "resident");
+    allow(&fx, &[&any]);
+    let (holder, raised) = raise_line(&fx, "loosened", "mkdir loosened", &cwd);
+    assert_eq!(raised["state"], "answered", "{raised}");
+    let run_id = raised["resolution"]["act_apply"]["rows"][0]["run_id"]
+        .as_str()
+        .expect("the settlement started the act's run")
+        .to_string();
+    // Tighten, then loosen again before the spawn: the worker reads only the
+    // final list, whose last edit loosens `resident` back to `any`.
+    allow(&fx, &[&resident]);
+    allow(&fx, &[&any]);
+    // Opening the FIFO waits for the worker to read it; closing releases it.
+    drop(std::fs::OpenOptions::new().write(true).open(&gate).unwrap());
+    let row = only_row(&settled(&fx, &holder, &run_id));
+    assert_eq!(row.state, DecisionActState::Applied, "{row:?}");
+    assert!(cwd.join("loosened").is_dir(), "loosened ran");
+}
+
 /// A record written before `by_resident` existed still reads, as not raised
 /// by a resident.
 fn a_citation_without_by_resident_still_reads() {
@@ -501,5 +585,6 @@ crate::scenario_table!(
     only_the_caller_and_approval_the_entry_names_settle,
     a_failed_run_of_a_settled_line_is_an_attention_item,
     an_entry_edited_between_the_raise_and_the_spawn_runs_nothing,
+    a_loosened_entry_between_the_raise_and_the_spawn_still_runs,
     a_citation_without_by_resident_still_reads,
 );
