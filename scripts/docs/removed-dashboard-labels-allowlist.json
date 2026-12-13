@@ -13,5 +13,10 @@
     "label": "tool fails",
     "doc": "plugin/skills/orbit-orchestrate/references/common-failures.md",
     "reason": "Mirrored prose phrase 'a nested Orbit tool fails with', not the removed Jobs history column label."
+  },
+  {
+    "label": "the task",
+    "doc": "*",
+    "reason": "Ordinary prose naming the task a step concerns, not the removed Attention degradation placeholder."
   }
 ]
