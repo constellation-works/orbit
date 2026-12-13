@@ -5,7 +5,7 @@
 - [Built in: final recovery of blocked tasks](#built-in-final-recovery-of-blocked-tasks)
   - [What a block gets: mechanical steps, a recheck, then a decision card](#what-a-block-gets-mechanical-steps-a-recheck-then-a-decision-card)
 - [Built in: re-checking tasks held for a red base](#built-in-re-checking-tasks-held-for-a-red-base)
-- [Built in: Linux CodeQL evidence for held reviews](#built-in-linux-codeql-evidence-for-held-reviews)
+- [Built in: Linux evidence for held reviews](#built-in-linux-evidence-for-held-reviews)
 - [GitHub evidence sweeps](#github-evidence-sweeps)
 
 ## Built in: final recovery of blocked tasks
@@ -131,13 +131,17 @@ without anyone reading worker logs. Its crew is
 `workflow.purpose_crews.baseline_red_repair` when set, else the `medium`
 complexity pool. It never runs on a follower or inside a claimed worker.
 
-## Built in: Linux CodeQL evidence for held reviews
+## Built in: Linux evidence for held reviews
 
-No enablement either. On a Linux owner, every clock sweep looks for in-progress
-tasks whose before-PR review is held only for a `codeql` result (a macOS
-reviewer, local or claimed, cannot complete that check, so it holds). The
-built-in fulfilment runs only `scripts/codeql-rust-local.sh` with optional
-`--ram <mib>` and `--toolchain <version>` and exactly one query selector.
+No enablement either. On a Linux owner, every clock sweep looks for tasks held
+only for `codeql` or Linux `host_sandbox_test` (CodeQL cannot run on macOS;
+Linux agent lanes cannot nest Bubblewrap). Before-landing holds (Linux sandbox
+tests, or CodeQL lacking a hosted check) qualify. The hold must be current.
+
+The CodeQL path runs only `scripts/codeql-rust-local.sh` with optional
+`--ram <mib>`/`--toolchain <version>` and exactly one query selector; the
+host-sandbox path admits only matching `cargo test` forms or an exact
+`workflow.required_validation_commands` entry.
 
 Download the script from
 <https://raw.githubusercontent.com/constellation-works/orbit/v0.54.0/scripts/codeql-rust-local.sh>
@@ -163,13 +167,16 @@ paths-ignore:
 Keep `paths-ignore` one top-level block list (a flow list is refused) containing
 `.orbit/**` and `**/target/**`.
 
-A custom command is not fulfilled by the built-in path: the run attaches its log
-with that refusal and the hold stays.
-
 Per such task the sweep dispatches one `review_evidence_fulfilment_pipeline`
-run, one at a time. It executes an admitted command at the held commit and
-attaches the result, which returns the task to the backlog. A failed or
-incomplete run attaches only its log, with a typed reason, and the hold stays.
+run; unadmitted commands never run. It runs each admitted command at the held
+commit and attaches the result for a fresh review. Ordinary unsuccessful runs
+attach only logs with a typed reason; the hold stays.
+
+Findings: a run reporting CodeQL findings ends `fulfilled: false`
+(`findings_reported`), accepts no result; attaches
+`review-evidence-findings.json` with the logs. Every `findings_reported`
+refusal requeues the task to repair the kept candidate; mixed refusals attach
+findings while the hold stays.
 Each run needs `min_free_mib` free (30 GiB by default; override in a workspace
 copy of the job) and is audited as `review.evidence_fulfilment`.
 

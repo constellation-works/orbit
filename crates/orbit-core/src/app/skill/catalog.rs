@@ -16,6 +16,32 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/SKILL.md"),
     ),
     (
+        "orbit/references/lifecycle-essentials.md",
+        include_str!("../../../assets/skills/orbit/references/lifecycle-essentials.md"),
+    ),
+    (
+        "orbit/references/tool-surface-registry-provenance.md",
+        include_str!("../../../assets/skills/orbit/references/tool-surface-registry-provenance.md"),
+    ),
+    (
+        "orbit/references/resident-cycle-escalate-requests.md",
+        include_str!("../../../assets/skills/orbit/references/resident-cycle-escalate-requests.md"),
+    ),
+    (
+        "orbit/references/tool-surface-decisions-plugins.md",
+        include_str!("../../../assets/skills/orbit/references/tool-surface-decisions-plugins.md"),
+    ),
+    (
+        "orbit/references/task-fields-delivery-criteria.md",
+        include_str!("../../../assets/skills/orbit/references/task-fields-delivery-criteria.md"),
+    ),
+    (
+        "orbit/references/resident-cycle-authority-operations.md",
+        include_str!(
+            "../../../assets/skills/orbit/references/resident-cycle-authority-operations.md"
+        ),
+    ),
+    (
         "orbit/references/task-execution-steps.md",
         include_str!("../../../assets/skills/orbit/references/task-execution-steps.md"),
     ),

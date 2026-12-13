@@ -611,7 +611,7 @@ External settlement preserves the current status of a held `review`, `blocked`, 
 
 ### Let the pipeline prove a partial criterion
 
-A partial criterion may name the pipeline evidence that proves its rest. Set `owed_to` to `required_checks`, `bubblewrap_tests`, `merged` or `base_ci`. See [kinds and observers](../../crates/orbit-core/assets/skills/orbit/references/task-fields-delivery.md#unmet-criteria-owed-to-pipeline-evidence).
+A partial criterion may name the pipeline evidence that proves its rest. Set `owed_to` to `required_checks`, `bubblewrap_tests`, `merged` or `base_ci`. See [kinds and observers](../../crates/orbit-core/assets/skills/orbit/references/task-fields-delivery-criteria.md#unmet-criteria-owed-to-pipeline-evidence).
 
 For `bubblewrap_tests`, give the exact nextest identities in the criterion's `bubblewrap_tests` list. Each identity has the form `binary-id test` and must match a verified nested Bubblewrap deferral from the implementer's validation handoff. Orbit checks that every required check explicitly passed and that hosted Linux CI recorded a pass for every named test on the exact PR head. An omitted test, skip, deferral, or unavailable report keeps the criterion open. Existing native validation and review evidence remain required.
 

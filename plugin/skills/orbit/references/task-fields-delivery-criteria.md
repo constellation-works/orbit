@@ -1,0 +1,81 @@
+# Unmet criteria owed to pipeline evidence
+
+## Unmet criteria owed to pipeline evidence
+
+A `partial` entry in `unmet_criteria` may name pipeline evidence in `owed_to`:
+
+```json
+{"criterion": 2, "status": "partial", "reason": "CI proves it", "owed_to": "required_checks"}
+```
+
+- `required_checks`: every required check passed for the exact PR head
+  merged (at least one passed; none failed, pending or unreported). On
+  `pr_complete` and claimed PR owner landing, skipped/neutral counts only
+  when complete history shows no prior failure. Both read checks on the
+  merged head. `orbit.workflow` action `land` and owner auto-landing check them before
+  merging and record them with that merge, so retries after a failed
+  settlement read count them only for that merge.
+- `bubblewrap_tests`: hosted Linux CI passed the verified deferred tests
+  listed as `"bubblewrap_tests": ["binary-id module::test"]`. The listed tests
+  and all required checks must explicitly pass on the exact merged PR head.
+  Normal PR completion and claimed PR owner landing read hosted evidence; batch
+  PR merge verifies it before merging. Manual and auto-landing anticipate the
+  evidence and verify it before merge.
+- `merged`: the verified PR head merged into its target. Observed by
+  `pr_complete`, confirmed batch PR merge (`git_merge` `pr_merge`), claimed
+  PR owner landing (ordinary and intent reconciliation), `orbit.workflow`
+  action `land`, owner auto-landing, and ordinary external-merge settlement
+  (including rescued claims).
+- `base_ci`: base-branch CI passed after the merge. No step observes it yet,
+  so the criterion always holds.
+
+These paths observe no evidence: local fast-forward (`task_complete`), no-diff
+or already-landed completions, non-PR owner landings (`LocalCandidate`,
+`NoDiff`, `AlreadyLanded`), and settlement of a stopped or revoked
+`handed_off` claim.
+
+Batch preflight also observes `required_checks`.
+External-merge settlement observes `merged` from the forge and can reuse
+required-check and Bubblewrap evidence recorded for a native manual or
+auto-landing merge only when the PR, head and merge commit match.
+
+`owed_to` is refused on `unmet` entries. Matching evidence records each
+partial in `unmet_criteria_met_by_pipeline`, with run, criterion, kind and evidence.
+
+Clearing every reported criterion removes only the unmet-criteria hold (no
+`unmet_criteria_held` entry is written). The task still stays in `review` (or
+its current status on settlement) when an independent hold applies:
+outstanding post-deploy criteria (`owed_criteria`), a matching
+`[[completion.hold]]` rule, or unapplied mutation proposals / non-local
+resolves on settlement.
+
+An `unmet` criterion, a `partial` without `owed_to`, a `partial` whose
+evidence was not observed or could not be read (including absent or malformed
+`post_handoff_evidence` on owner landing), or an unreadable newest report
+(or unreadable task history on settlement) still holds the task in `review`
+(or its current status on external settlement); the hold names only the
+remaining criteria or the unreadability reason.
+
+Operator approval and operator merges follow separate rules:
+
+- Claimed handoff approval (`workflow.distributed_completion = "review"` or
+  **Approve handoff**) is exempt from the unmet-criteria hold and records no
+  `unmet_criteria_met_by_pipeline` entry; outstanding post-deploy criteria
+  still hold completion in `review`.
+- On external-merge settlement of an unclaimed `review` task with no
+  `unmet_criteria_held` entry on its current report whose newest delivery run
+  (single-task or multi-task) never carried completion authority, the
+  operator's merge of the PR releases the unmet-criteria hold; unreadable
+  history and outstanding post-deploy criteria still hold.
+
+On ordinary external-merge settlement of a verified merge, when post-deploy
+criteria are all met and the report is readable, a `merged`-owed partial is
+still recorded in `unmet_criteria_met_by_pipeline` once per merge even when
+another criterion keeps the task held. Stopped or revoked `handed_off` claim
+settlement records no criterion met.
+
+`orbit.workflow` action `land` and owner auto-landing anticipate `required_checks` and
+`merged` at candidate selection so a task whose only partials are owed to
+them is not refused pre-merge, then settle on evidence observed for that
+merge. A skipped or neutral required check withholds `required_checks`, even
+when the merge succeeds.
