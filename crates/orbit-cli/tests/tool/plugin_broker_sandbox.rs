@@ -578,10 +578,10 @@ printf '{{"ok":true,"output":{{"result":"%s"}}}}\n' "$result"
                 namespace,
                 "1.0.0",
                 &Plugin {
-                    job: true,
+                    backend: Backend::Recording,
                     unconfined: false,
                     extra_spec: "  permissions:\n    fs:\n      write: [\"{{plugin_state}}\"]\n",
-                    backend: Backend::Recording,
+                    job: true,
                 },
             );
             write_executable(
