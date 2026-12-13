@@ -4,15 +4,36 @@ use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::{self, JobRun, JobRunState};
 use serde_json::{Value, json};
 
+use super::inherited::records_inherited_failure;
 use super::pass_types::TASK_LEAF_SCAN;
 use super::{PassReads, RepairAuthority, RepairObservation, Verdict};
-use super::{plan_repair, repair_verdict, skip_detail_with_budget, start_repair};
+use super::{
+    plan_repair, repair_verdict, skip_detail_with_budget, start_inherited_refresh, start_repair,
+};
 use crate::app::run::AdoptionAuthority;
 use crate::app::run::OUT_OF_RUN_AUTO_FIX_KEY;
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
+
+/// The task statuses a candidate may be in.
+const CANDIDATE_STATUSES: [TaskStatus; 4] = [
+    TaskStatus::Review,
+    TaskStatus::Blocked,
+    TaskStatus::Backlog,
+    TaskStatus::InProgress,
+];
+
+/// The leaf a candidate's repair decides on, and the held successor it
+/// stands in for.
+pub(in crate::app::run::pr_repair) struct RepairLeaf {
+    pub(in crate::app::run::pr_repair) run: JobRun,
+    /// [ORB-36562] The task's newest own leaf when it is a held successor
+    /// that stopped before it opened the task's pull request; `run` is then
+    /// the newest own leaf that did.
+    pub(in crate::app::run::pr_repair) successor: Option<String>,
+}
 
 /// Start an out-of-run auto-fix for each blocked Orbit pull request whose
 /// task has no live run, at most `budget` of them, within `authority`.
@@ -45,7 +66,8 @@ pub(crate) fn repair_out_of_run_pull_requests(
         let _span = tracing::debug_span!("pr_repair_candidates").entered();
         // A repair needs a stopped, held or review-ended delivery. A leaf that
         // succeeded at review left its pull request unwatched; the task-status
-        // intersection drops every delivered one.
+        // intersection drops every delivered one. An `in-progress` task is a
+        // candidate only behind a held successor ([`repair_leaf`]).
         let tasks = delivery_candidate_tasks(
             rt.stored(),
             vec![
@@ -55,7 +77,7 @@ pub(crate) fn repair_out_of_run_pull_requests(
                 JobRunState::Held,
                 JobRunState::Success,
             ],
-            vec![TaskStatus::Review, TaskStatus::Blocked, TaskStatus::Backlog],
+            CANDIDATE_STATUSES.to_vec(),
         );
         match tasks {
             Ok(tasks) => tasks,
@@ -81,18 +103,17 @@ pub(crate) fn repair_out_of_run_pull_requests(
     let leaf_span = tracing::debug_span!("pr_repair_leaf_lookup").entered();
     let mut leaves = Vec::new();
     for task in tasks.iter().filter(|task| {
-        matches!(
-            task.status,
-            TaskStatus::Review | TaskStatus::Blocked | TaskStatus::Backlog
-        ) && task.github_pr_number().is_some()
+        CANDIDATE_STATUSES.contains(&task.status) && task.github_pr_number().is_some()
     }) {
-        match newest_own_delivery_leaf(rt.stored(), &task.id) {
-            Ok(Some(run)) => leaves.push((
-                task.id.clone(),
-                task.github_pr_number().map(str::to_string),
-                run,
-            )),
-            Ok(None) => {}
+        match repair_leaf(rt.stored(), task) {
+            Ok(Some(leaf)) if task.status != TaskStatus::InProgress || leaf.successor.is_some() => {
+                leaves.push((
+                    task.id.clone(),
+                    task.github_pr_number().map(str::to_string),
+                    leaf,
+                ));
+            }
+            Ok(_) => {}
             Err(error) => {
                 let observation = RepairObservation {
                     pr_number: task.github_pr_number().map(str::to_string),
@@ -114,12 +135,14 @@ pub(crate) fn repair_out_of_run_pull_requests(
     // Newest first, so a pass short of slots serves the freshest leaves.
     leaves.sort_by(|(left_task, _, left), (right_task, _, right)| {
         right
+            .run
             .recency_at()
-            .cmp(&left.recency_at())
-            .then_with(|| left.run_id.cmp(&right.run_id))
+            .cmp(&left.run.recency_at())
+            .then_with(|| left.run.run_id.cmp(&right.run.run_id))
             .then_with(|| left_task.cmp(right_task))
     });
-    for (task_id, known_pr, run) in leaves {
+    for (task_id, known_pr, leaf) in leaves {
+        let run = &leaf.run;
         let task_id = task_id.as_str();
         let hold = if throttled {
             Some((
@@ -140,21 +163,24 @@ pub(crate) fn repair_out_of_run_pull_requests(
         };
         let verdict = match repair_verdict(
             rt.host(),
-            &run,
+            &leaf,
             task_id,
             &repair_authority,
             &mut reads,
             &mut observation,
             hold,
         ) {
-            Verdict::Repair(repair) => match plan_repair(rt, &run, *repair, &mut reads) {
-                Verdict::Repair(repair) => start_repair(rt, &run, &repair_authority, *repair),
+            Verdict::Repair(repair) => match plan_repair(rt, run, *repair, &mut reads) {
+                Verdict::Repair(repair) => start_repair(rt, run, &repair_authority, *repair),
                 verdict => verdict,
             },
+            Verdict::Refresh(refresh) => {
+                start_inherited_refresh(rt, run, &repair_authority, *refresh)
+            }
             verdict => verdict,
         };
         match verdict {
-            Verdict::Ignore(..) | Verdict::Repair(_) => {}
+            Verdict::Ignore(..) | Verdict::Repair(_) | Verdict::Refresh(_) => {}
             Verdict::Started(entry) => started.push(entry),
             Verdict::Skip(reason, detail) => push_repair_skip(
                 rt.stored(),
@@ -258,6 +284,65 @@ pub(in crate::app::run::pr_repair) fn newest_own_delivery_leaf(
     rt: &Stored,
     task_id: &str,
 ) -> Result<Option<JobRun>, OrbitError> {
+    Ok(own_delivery_leaves(rt, task_id)?.into_iter().next())
+}
+
+/// The leaf a repair of `task`'s pull request decides on: its newest own
+/// delivery leaf. When that leaf held before it opened the task's recorded
+/// pull request (a requeued successor refused at candidate resume, say) and
+/// the task records a failure inherited from the base, nothing watches the
+/// pull request: the newest own leaf that opened it stands in, and the
+/// verdict routes only an inherited failure through it.
+pub(in crate::app::run::pr_repair) fn repair_leaf(
+    rt: &Stored,
+    task: &Task,
+) -> Result<Option<RepairLeaf>, OrbitError> {
+    let mut leaves = own_delivery_leaves(rt, &task.id)?.into_iter();
+    let Some(newest) = leaves.next() else {
+        return Ok(None);
+    };
+    let pr = task.github_pr_number();
+    if newest.state != JobRunState::Held
+        || pr.is_none()
+        || opened_pull_request(rt, &newest, pr)?
+        || !records_inherited_failure(&task::get_task_history(rt, &task.id)?)
+    {
+        return Ok(Some(RepairLeaf {
+            run: newest,
+            successor: None,
+        }));
+    }
+    for older in leaves {
+        if opened_pull_request(rt, &older, pr)? {
+            return Ok(Some(RepairLeaf {
+                run: older,
+                successor: Some(newest.run_id),
+            }));
+        }
+    }
+    Ok(Some(RepairLeaf {
+        run: newest,
+        successor: None,
+    }))
+}
+
+/// Whether `run`'s `pr_open` checkpoint opened pull request `pr`.
+fn opened_pull_request(rt: &Stored, run: &JobRun, pr: Option<&str>) -> Result<bool, OrbitError> {
+    Ok(
+        crate::app::run::read_run_state(rt, &run.run_id)?.is_some_and(|state| {
+            state
+                .pipeline
+                .get("pr_open")
+                .and_then(|opened| opened.get("pr_number"))
+                .and_then(Value::as_str)
+                == pr
+        }),
+    )
+}
+
+/// `task_id`'s own `task_pr_pipeline` runs, newest first, among the last
+/// [`TASK_LEAF_SCAN`] that name it.
+fn own_delivery_leaves(rt: &Stored, task_id: &str) -> Result<Vec<JobRun>, OrbitError> {
     Ok(rt
         .stores()
         .jobs()
@@ -270,10 +355,11 @@ pub(in crate::app::run::pr_repair) fn newest_own_delivery_leaf(
             ..JobRunQuery::default()
         })?
         .into_iter()
-        .find(|run| {
+        .filter(|run| {
             let carried = run.input.as_ref().map(carried_task_ids).unwrap_or_default();
             carried.len() == 1 && carried.contains(task_id)
-        }))
+        })
+        .collect())
 }
 
 /// The out-of-run auto-fixes live now, for readiness: each pending or

@@ -6,7 +6,7 @@ use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::routine::{
     DiscoveredWorkspaces, RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions,
 };
-use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
+use orbit_core::runtime::task_pr_forge::{BaseBranchChecks, ForgePullRequest, TaskPrForge};
 use orbit_core::test_support::{EngineHost, run_sweep_at};
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{DecisionRequestState, DecisionRiskTier, TaskHistoryEntry};
@@ -26,15 +26,18 @@ use super::*;
 struct BaseForge(AtomicUsize);
 
 impl TaskPrForge for BaseForge {
-    fn base_branch_green(
+    fn base_branch_checks(
         &self,
         _repo: &Path,
         branch: &str,
         _deadline: Instant,
-    ) -> Result<Option<bool>, OrbitError> {
+    ) -> Result<Option<BaseBranchChecks>, OrbitError> {
         assert_eq!(branch, "main");
         self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(Some(true))
+        Ok(Some(BaseBranchChecks {
+            tip_sha: "0".repeat(40),
+            green: true,
+        }))
     }
 
     fn open_pull_requests(&self, _repo: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {

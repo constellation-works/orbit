@@ -29,7 +29,8 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{
-    ForgePullRequest, GhTaskPrForge, PullRequestBlockers, TaskPrForge,
+    BaseBranchChecks, ForgePullRequest, GhTaskPrForge, LeasePullRequest, PullRequestBlockers,
+    PullRequestRefreshOutcome, TaskPrForge,
 };
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -58,6 +59,13 @@ struct ForgeState {
     blockers: BTreeMap<u64, PullRequestBlockers>,
     blocker_reads: usize,
     gh_blocker_reads: std::collections::BTreeSet<u64>,
+    /// What the forge reports for the base branch's tip and required checks.
+    base: Option<BaseBranchChecks>,
+    /// Every branch refresh requested: pull request, head branch, base
+    /// branch and expected head.
+    refreshes: Vec<(u64, String, String, String)>,
+    /// How a refresh ends; `None` merges the base into a new head.
+    refresh_refusal: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -118,6 +126,56 @@ impl TaskPrForge for FakeForge {
                 .pull_request_blockers(_repo_root, number);
         }
         Ok(state.blockers.get(&number).cloned())
+    }
+
+    fn base_branch_checks(
+        &self,
+        _repo_root: &Path,
+        _branch: &str,
+        _deadline: std::time::Instant,
+    ) -> Result<Option<BaseBranchChecks>, OrbitError> {
+        Ok(self.0.lock().unwrap().base.clone())
+    }
+
+    fn lease_pull_request(
+        &self,
+        _repo_root: &Path,
+        binding: &str,
+    ) -> Result<Option<LeasePullRequest>, OrbitError> {
+        let number = binding.trim_start_matches('#').parse::<u64>().unwrap();
+        Ok(Some(LeasePullRequest {
+            number,
+            base_branch: "main".to_string(),
+            merged: false,
+        }))
+    }
+
+    /// Merges the base into a new head whose required checks start over,
+    /// unless a refusal is set.
+    fn update_pull_request_branch(
+        &self,
+        _repo_root: &Path,
+        number: u64,
+        head_branch: &str,
+        base_branch: &str,
+        expected_head_sha: &str,
+    ) -> Result<PullRequestRefreshOutcome, OrbitError> {
+        let mut state = self.0.lock().unwrap();
+        state.refreshes.push((
+            number,
+            head_branch.to_string(),
+            base_branch.to_string(),
+            expected_head_sha.to_string(),
+        ));
+        if let Some(reason) = state.refresh_refusal.clone() {
+            return Ok(PullRequestRefreshOutcome::Refused { reason });
+        }
+        let head_sha = format!("{expected_head_sha}-refreshed");
+        if let Some(row) = state.blockers.get_mut(&number) {
+            row.head_sha = head_sha.clone();
+            row.pending_required_checks = std::mem::take(&mut row.failed_required_checks);
+        }
+        Ok(PullRequestRefreshOutcome::Updated { head_sha })
     }
 
     fn authenticated_login(&self, _repo_root: &Path) -> Result<String, OrbitError> {

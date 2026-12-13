@@ -22,7 +22,8 @@ use std::fmt;
 
 use super::adoption::{PassReads, RepairAuthority, RepairObservation, Verdict};
 use super::{
-    newest_own_delivery_leaf, plan_repair, repair_verdict, skip_detail_with_budget, start_repair,
+    plan_repair, repair_leaf, repair_verdict, skip_detail_with_budget, start_inherited_refresh,
+    start_repair,
 };
 use crate::app::task;
 use crate::runtime::Run;
@@ -205,8 +206,8 @@ fn task_pr_auto_fix(
             skip_detail_with_budget(rt.stored(), task_id, observation, reason, &detail),
         )
     };
-    let run = match newest_own_delivery_leaf(rt.stored(), task_id) {
-        Ok(Some(run)) => run,
+    let leaf = match repair_leaf(rt.stored(), &task) {
+        Ok(Some(leaf)) => leaf,
         Ok(None) => {
             return refuse(
                 "no_delivery_leaf",
@@ -230,29 +231,31 @@ fn task_pr_auto_fix(
         completion_done,
     };
     let mut reads = PassReads::fresh();
+    let run = &leaf.run;
     let verdict = match repair_verdict(
         rt.host(),
-        &run,
+        &leaf,
         task_id,
         &authority,
         &mut reads,
         observation,
         None,
     ) {
-        Verdict::Repair(repair) => plan_repair(rt, &run, *repair, &mut reads),
+        Verdict::Repair(repair) => plan_repair(rt, run, *repair, &mut reads),
         verdict => verdict,
     };
-    match verdict {
-        Verdict::Repair(repair) if mode == Mode::Check => Ok(repair.summary(&run)),
-        Verdict::Repair(repair) => match start_repair(rt, &run, &authority, *repair) {
-            Verdict::Started(started) => Ok(started),
-            Verdict::Ignore(reason, detail) => refuse(reason, detail),
-            Verdict::Skip(reason, detail) => refuse_skip(observation, reason, detail),
-            Verdict::Repair(_) => refuse(
-                "resume_failed",
-                "the repair was decided but not started".to_string(),
-            ),
-        },
+    let started = match verdict {
+        Verdict::Repair(repair) if mode == Mode::Check => return Ok(repair.summary(run)),
+        Verdict::Refresh(refresh) if mode == Mode::Check => return Ok(refresh.summary(run)),
+        Verdict::Repair(repair) => start_repair(rt, run, &authority, *repair),
+        Verdict::Refresh(refresh) => start_inherited_refresh(rt, run, &authority, *refresh),
+        verdict => verdict,
+    };
+    match started {
+        Verdict::Repair(_) | Verdict::Refresh(_) => refuse(
+            "resume_failed",
+            "the repair was decided but not started".to_string(),
+        ),
         Verdict::Ignore(reason, detail) => refuse(reason, detail),
         Verdict::Skip(reason, detail) => refuse_skip(observation, reason, detail),
         Verdict::Started(started) => Ok(started),

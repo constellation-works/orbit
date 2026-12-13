@@ -116,7 +116,10 @@ pub(crate) use merge_audit::{
 pub use model::ExternalMergeSettlement;
 pub use model::ExternalMergeSettlementProfile;
 pub use refresh::refresh_task_pull_request;
-pub(crate) use refresh::{audited_delivery_refreshes, refresh_run_delivery_pull_request};
+pub(crate) use refresh::{
+    audited_delivery_refreshes, refresh_held_delivery_pull_request,
+    refresh_run_delivery_pull_request,
+};
 pub use rescued::settle_recovered_claim_merge;
 
 #[cfg(feature = "test-support")]

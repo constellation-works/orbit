@@ -89,19 +89,34 @@
 //! backoff), or without backoff once the published head reports complete green
 //! checks. Other holds keep their own documented next step.
 //!
+//! A head whose failed checks the task's history records as inherited from
+//! a red base (`pr_auto_fix_base_red`, `ci_base_suspect`) takes the
+//! [`inherited`] route [ORB-36562]: it waits (`base_red`) while the base is
+//! red, spending no repair; once the base is green, a clean pull request is
+//! refreshed onto the base tip through the audited delivery refresh, once
+//! per head and base tip, and a conflicting one is repaired through the
+//! ledger. An `in-progress` task whose newest delivery held before it
+//! published is a candidate only on that route: the newest delivery that
+//! opened the pull request stands in for the held successor
+//! ([`scan::repair_leaf`]), and any other blocker is skipped as
+//! `held_successor`. Resume never takes over the held successor's claim,
+//! so a conflict it holds is skipped as `successor_bound`.
+//!
 //! The dashboard's Fix PR action starts the same repair for one task through
 //! [`crate::app::run::start_task_pr_auto_fix`] (`task_auto_fix`): the same
 //! verdict, plan, start and history record, with no drain behind it.
 
+mod inherited;
 mod pass_types;
 mod quota;
 mod scan;
 mod start;
 mod verdict;
 
+pub(super) use inherited::start_inherited_refresh;
 pub(super) use pass_types::{PassReads, RepairAuthority, RepairObservation, Verdict};
 pub(crate) use quota::recover_merge_quota_holds;
-pub(super) use scan::newest_own_delivery_leaf;
+pub(super) use scan::{RepairLeaf, repair_leaf};
 pub(crate) use scan::{live_out_of_run_auto_fixes, repair_out_of_run_pull_requests};
 pub(super) use start::{plan_repair, start_repair};
 pub(super) use verdict::{repair_verdict, skip_detail_with_budget};

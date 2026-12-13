@@ -41,6 +41,10 @@ const REFRESH_TOOL_STEP: &str = "workflow.refresh";
 /// The audit step the delivery pipeline's base-inherited refresh names.
 const PIPELINE_REFRESH_STEP: &str = "pipeline.base_inherited_refresh";
 
+/// The audit step an `--auto-fix` drain's refresh of a stopped delivery
+/// names, once the base failure its head inherited has cleared.
+const DRAIN_INHERITED_REFRESH_STEP: &str = "drain.inherited_refresh";
+
 /// Outcome of refreshing a task's open delivery pull request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -295,6 +299,32 @@ pub(crate) fn refresh_run_delivery_pull_request(
     rt: &Host,
     request: &DeliveryRefreshRequest,
 ) -> Result<PullRequestRefreshOutcome, OrbitError> {
+    refresh_pinned_delivery_pull_request(rt, request, PIPELINE_REFRESH_STEP)
+}
+
+/// [ORB-36562] Refresh the open delivery pull request of a stopped delivery
+/// whose head failed only as its base did, once an `--auto-fix` drain has
+/// seen that base turn green. `request.run_id` is the drain run.
+///
+/// The same authority gate as [`refresh_run_delivery_pull_request`]: the
+/// owning host, a non-terminal task, and the open pull request at exactly
+/// the pinned head, head branch and base branch. The audit rows name the
+/// drain's step, so a later completion can adopt the refreshed head as an
+/// Orbit-audited clean refresh.
+pub(crate) fn refresh_held_delivery_pull_request(
+    rt: &Host,
+    request: &DeliveryRefreshRequest,
+) -> Result<PullRequestRefreshOutcome, OrbitError> {
+    refresh_pinned_delivery_pull_request(rt, request, DRAIN_INHERITED_REFRESH_STEP)
+}
+
+/// The gate both pinned refreshes share; every refusal is a
+/// [`PullRequestRefreshOutcome::Refused`] and changes nothing.
+fn refresh_pinned_delivery_pull_request(
+    rt: &Host,
+    request: &DeliveryRefreshRequest,
+    step: &str,
+) -> Result<PullRequestRefreshOutcome, OrbitError> {
     let refused = |reason: String| Ok(PullRequestRefreshOutcome::Refused { reason });
     if rt.base().role().is_worker() {
         return refused(
@@ -345,12 +375,13 @@ pub(crate) fn refresh_run_delivery_pull_request(
             previous_head: &request.expected_head_sha,
         },
         Some(&request.run_id),
-        PIPELINE_REFRESH_STEP,
+        step,
     )
 }
 
-/// The one refresh operation behind `orbit.workflow` action `refresh`
-/// and the delivery pipeline's base-inherited refresh [ORB-26860]: merge
+/// The one refresh operation behind `orbit.workflow` action `refresh`,
+/// the delivery pipeline's base-inherited refresh [ORB-26860] and a drain's
+/// refresh of a stopped delivery whose inherited failure cleared: merge
 /// the tip of `base_branch` into pull request `number`'s head
 /// (`previous_head` on `head_branch`) as one conflict-free merge commit,
 /// recording `pr_refresh` audit rows before and after. Callers own the

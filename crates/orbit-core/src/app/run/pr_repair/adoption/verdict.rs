@@ -11,6 +11,8 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::time::Instant;
 
+use super::RepairLeaf;
+use super::inherited::{InheritedRoute, RouteCandidate, inherited_route};
 use super::pass_types::{BlockerRead, CLEAN_RECHECK, Repair};
 use super::{PassReads, RepairAuthority, RepairObservation, Verdict};
 use crate::app::run::pr_repair::held::{
@@ -52,13 +54,16 @@ struct HeldLeaf {
 struct LocalLeaf {
     /// The pull request number the task records.
     pr_number: String,
-    /// The task's status; only `review`, `blocked` or `backlog` is admitted.
+    /// The task's status; only `review`, `blocked` or `backlog` is admitted,
+    /// or `in-progress` behind a held successor.
     status: TaskStatus,
     history: Vec<TaskHistoryEntry>,
     held: HeldLeaf,
     /// The leaf succeeded at review without `completion: done`, so no step
     /// watches its pull request.
     ended_at_review: bool,
+    /// The held successor this leaf stands in for ([`RepairLeaf`]).
+    successor: Option<String>,
 }
 
 /// The forge's answer for a candidate's pull request, with the checkpoint
@@ -96,21 +101,22 @@ pub(in crate::app::run::pr_repair) fn skip_detail_with_budget(
     format!("{detail}; {note}")
 }
 
-/// Whether the pull request of `task_id`'s newest leaf `run` is repaired,
+/// Whether the pull request of `task_id`'s repair `leaf` is repaired,
 /// and if not, why. A repair still has to be planned
 /// ([`super::plan_repair`]) before it starts.
 pub(in crate::app::run::pr_repair) fn repair_verdict(
     rt: &Host,
-    run: &JobRun,
+    leaf: &RepairLeaf,
     task_id: &str,
     authority: &RepairAuthority<'_>,
     reads: &mut PassReads,
     observation: &mut RepairObservation,
     hold: Option<(&'static str, &str)>,
 ) -> Verdict {
+    let run = &leaf.run;
     let leaf = match admit_local_leaf(
         rt.stored(),
-        run,
+        leaf,
         task_id,
         authority,
         reads,
@@ -124,7 +130,20 @@ pub(in crate::app::run::pr_repair) fn repair_verdict(
         Ok(pull) => pull,
         Err(verdict) => return verdict,
     };
-    repair_or_hand_back(rt, run, task_id, authority, leaf, pull, observation)
+    if let Err(verdict) = guard_publication_identity(rt, run, task_id, authority, &leaf, &pull) {
+        return verdict;
+    }
+    let inherited_conflict = match route_inherited(rt, task_id, &leaf, &pull, observation, reads) {
+        Ok(conflict) => conflict,
+        Err(verdict) => return verdict,
+    };
+    let successor = leaf.successor.clone();
+    let mut verdict = repair_or_hand_back(rt, run, task_id, authority, leaf, pull, observation);
+    if inherited_conflict && let Verdict::Repair(repair) = &mut verdict {
+        repair.marker["reason"] = json!("inherited_base_cleared");
+        repair.marker["held_successor"] = json!(successor);
+    }
+    verdict
 }
 
 /// Local admission of `run`'s newest leaf: the reads that need no forge
@@ -133,13 +152,14 @@ pub(in crate::app::run::pr_repair) fn repair_verdict(
 /// validated leaf.
 fn admit_local_leaf(
     rt: &Stored,
-    run: &JobRun,
+    leaf: &RepairLeaf,
     task_id: &str,
     authority: &RepairAuthority<'_>,
     reads: &PassReads,
     observation: &mut RepairObservation,
     hold: Option<(&'static str, &str)>,
 ) -> Result<LocalLeaf, Verdict> {
+    let RepairLeaf { run, successor } = leaf;
     // A live leaf watches its own pull request; a finished or cancelled
     // one is not resumed.
     if !run.state.is_terminal() {
@@ -192,10 +212,15 @@ fn admit_local_leaf(
         }
         Err(error) => return Err(skip("store_unreadable", format!("read the task: {error}"))),
     };
-    if !matches!(
-        task.status,
-        TaskStatus::Review | TaskStatus::Blocked | TaskStatus::Backlog
-    ) {
+    // [ORB-36562] A held successor that never published leaves its task
+    // `in-progress` with nothing running.
+    let behind_successor = successor.is_some() && task.status == TaskStatus::InProgress;
+    if !behind_successor
+        && !matches!(
+            task.status,
+            TaskStatus::Review | TaskStatus::Blocked | TaskStatus::Backlog
+        )
+    {
         return Err(Verdict::Ignore(
             "task_status",
             format!(
@@ -274,7 +299,7 @@ fn admit_local_leaf(
             ));
         }
     }
-    if task.status != TaskStatus::Review {
+    if task.status != TaskStatus::Review && !behind_successor {
         let lineage = match resume_lineage_run_ids(rt, run) {
             Ok((_, lineage)) => lineage,
             Err(error) => {
@@ -335,6 +360,7 @@ fn admit_local_leaf(
         history,
         held,
         ended_at_review,
+        successor: successor.clone(),
     })
 }
 
@@ -561,20 +587,18 @@ fn observe_pull_request(
     })
 }
 
-/// The repair or hand-back `pull` earns for `leaf`: a blocker repair
-/// through the attempt ledger, a held hand-back for completion, or
-/// `no_blocker`. Emits the repair marker for a repair.
-fn repair_or_hand_back(
+/// Refuse `pull` when `leaf` may be reconsidered only on its own published
+/// head and the pull request carries another one that no Orbit-audited
+/// clean refresh produced.
+fn guard_publication_identity(
     rt: &Host,
     run: &JobRun,
     task_id: &str,
     authority: &RepairAuthority<'_>,
-    leaf: LocalLeaf,
-    pull: ObservedPull,
-    observation: &mut RepairObservation,
-) -> Verdict {
+    leaf: &LocalLeaf,
+    pull: &ObservedPull,
+) -> Result<(), Verdict> {
     let LocalLeaf {
-        status,
         history,
         held,
         ended_at_review,
@@ -582,19 +606,12 @@ fn repair_or_hand_back(
     } = leaf;
     let ObservedPull {
         number,
-        pull_number,
         head,
         base,
         published_sha,
         blockers,
+        ..
     } = pull;
-    let blocker = if blockers.conflicting {
-        Some(PrAutoFixBlocker::Conflict)
-    } else if !blockers.failed_required_checks.is_empty() {
-        Some(PrAutoFixBlocker::FailedChecks)
-    } else {
-        None
-    };
     // A blocker is repaired through the ledger, whether the leaf stopped
     // or held. A held leaf with none is handed back for completion to
     // read the forge again, within its own ceiling.
@@ -613,32 +630,32 @@ fn repair_or_hand_back(
     // Orbit-audited clean refresh of it. Any other head is
     // `publication_identity_changed`. An operator's Fix PR names the task
     // and takes the head as it is.
-    let unwatched_review = ended_at_review && authority.drain_run_id.is_some();
+    let unwatched_review = *ended_at_review && authority.drain_run_id.is_some();
     let identity_guarded = unwatched_review
         || held.auto_fix_hold
         || held.unrepaired_repair_hold
         || check_runs_absent_hold
         || held.stale_check_hold;
     let published_sha = if identity_guarded {
-        match resolve_held_published_sha(rt.stored(), run, &history, &number, published_sha) {
+        match resolve_held_published_sha(rt.stored(), run, history, number, published_sha.clone()) {
             Ok(sha) => sha,
             Err(error) => {
-                return skip(
+                return Err(skip(
                     "store_unreadable",
                     format!("read the run's lineage: {error}"),
-                );
+                ));
             }
         }
     } else {
-        published_sha
+        published_sha.clone()
     };
     if identity_guarded && published_sha.as_deref() != Some(blockers.head_sha.as_str()) {
         let audit = match (base.as_deref(), published_sha.as_deref()) {
             (Some(base), Some(published)) => crate::app::task::audited_delivery_refreshes(
                 rt.stored(),
                 task_id,
-                &number,
-                &head,
+                number,
+                head,
                 base.strip_prefix("origin/").unwrap_or(base),
                 published,
                 &blockers.head_sha,
@@ -648,19 +665,113 @@ fn repair_or_hand_back(
         match audit {
             Ok(heads) if !heads.is_empty() => {}
             Ok(_) => {
-                return skip(
+                return Err(skip(
                     "publication_identity_changed",
                     format!("#{number} no longer matches the run's published head"),
-                );
+                ));
             }
             Err(error) => {
-                return skip(
+                return Err(skip(
                     "store_unreadable",
                     format!("read the PR refresh audit: {error}"),
-                );
+                ));
             }
         }
     }
+    Ok(())
+}
+
+/// [ORB-36562] A head whose failures its delivery recorded as inherited from
+/// the base is refreshed once the base is green, and waits while it is red,
+/// without spending a repair attempt. Behind a held successor only that
+/// route, or a conflict once the base is green, is taken. `Ok(true)` routes
+/// an inherited conflict to the ledger repair; `Ok(false)` leaves `pull` to
+/// the ordinary path.
+fn route_inherited(
+    rt: &Host,
+    task_id: &str,
+    leaf: &LocalLeaf,
+    pull: &ObservedPull,
+    observation: &mut RepairObservation,
+    reads: &mut PassReads,
+) -> Result<bool, Verdict> {
+    let blocker = if pull.blockers.conflicting {
+        Some(PrAutoFixBlocker::Conflict)
+    } else {
+        (!pull.blockers.failed_required_checks.is_empty()).then_some(PrAutoFixBlocker::FailedChecks)
+    };
+    let successor = leaf.successor.as_deref();
+    let route = inherited_route(
+        rt,
+        &RouteCandidate {
+            task_id,
+            status: leaf.status,
+            number: &pull.number,
+            base: pull.base.as_deref(),
+            successor,
+        },
+        &leaf.history,
+        &pull.blockers,
+        reads,
+    );
+    match route {
+        InheritedRoute::Refresh(refresh) => {
+            observation.blocker = blocker;
+            Err(Verdict::Refresh(Box::new(refresh)))
+        }
+        InheritedRoute::Wait(reason, detail) => {
+            observation.blocker = blocker;
+            Err(skip(reason, detail))
+        }
+        InheritedRoute::RepairConflict => Ok(true),
+        InheritedRoute::Ordinary(why) => match successor {
+            Some(successor) => {
+                observation.blocker = blocker;
+                Err(skip(
+                    "held_successor",
+                    format!(
+                        "its newest delivery run {successor} held before it published; only a \
+                         failure inherited from a base that has since turned green is routed \
+                         past it, and {why}"
+                    ),
+                ))
+            }
+            None => Ok(false),
+        },
+    }
+}
+
+/// The repair or hand-back `pull` earns for `leaf`: a blocker repair
+/// through the attempt ledger, a held hand-back for completion, or
+/// `no_blocker`. Emits the repair marker for a repair.
+fn repair_or_hand_back(
+    rt: &Host,
+    run: &JobRun,
+    task_id: &str,
+    authority: &RepairAuthority<'_>,
+    leaf: LocalLeaf,
+    pull: ObservedPull,
+    observation: &mut RepairObservation,
+) -> Verdict {
+    let LocalLeaf {
+        status,
+        history,
+        held,
+        ..
+    } = leaf;
+    let ObservedPull {
+        number,
+        pull_number,
+        blockers,
+        ..
+    } = pull;
+    let blocker = if blockers.conflicting {
+        Some(PrAutoFixBlocker::Conflict)
+    } else if !blockers.failed_required_checks.is_empty() {
+        Some(PrAutoFixBlocker::FailedChecks)
+    } else {
+        None
+    };
     // An auto-fix stop is reconsidered only after positive, complete check
     // evidence. Red, pending, unreported or absent checks must not trigger
     // another repair: a configured required check that has not reported
