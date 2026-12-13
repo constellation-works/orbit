@@ -50,11 +50,16 @@ An option can also carry one to eight acts, which Orbit runs in order after an
 approver chooses that option. An `orbit` act calls a registered write tool with
 its input; a `script` act runs a workspace script with its manifest input as
 its own run; a `free_form` act runs one command line in an absolute checkout
-directory as its own unsandboxed run. A `script` or `free_form` act must be
-last in its option. With acts, `--options` may contain one option; Orbit adds a
-“Leave it” choice. You may omit `--task` only for an act request with no task.
-Orbit files a human-crew holder for that request in the host's configured
-`acts.host_workspace`.
+directory as its own run. A line the operator approves runs unsandboxed; a line
+a council approves runs under the script sandbox at the host's
+`[acts.council_ceiling]` — its directory read-only unless a ceiling write root
+holds it, the ceiling's write roots, the ceiling's network, and only the `env`
+names the ceiling passes — unless the host sets `acts.council_runs = "host"`,
+which runs it on the host like an operator press. A `script` or `free_form` act
+must be last in its option. With acts, `--options` may contain one option;
+Orbit adds a “Leave it” choice. You may omit `--task` only for an act request
+with no task. Orbit files a human-crew holder for that request in the host's
+configured `acts.host_workspace`.
 
 An act request has the `act_request` gate; find it with
 `orbit decision list --gate act_request`. `orbit attention` shows a waiting
@@ -93,7 +98,9 @@ answer` or the dashboard. A configured act council can approve when host
 configuration enables machine approval and the `act-council` routine is enabled
 in the workspace holding the request. The host sets the approval threshold
 separately for `orbit`, `script` and `free_form` acts; the operator can always
-approve directly.
+approve directly. A council-approved `free_form` line runs under the sandbox
+described above, not on the host, unless the host sets
+`acts.council_runs = "host"`.
 
 A single recommended `free_form` act can also settle automatically under the
 operator's [`acts.allow` rules](/reference/config/#task-ids-decisions-seeding-and-housekeeping)

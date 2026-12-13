@@ -84,12 +84,18 @@ A `free_form` act carries one command line and the directory it runs in:
   global `acts.env_pass`; none may start with `ORBIT_`.
 - `at_head` is optional: the full commit id the directory's checkout must be at
   when the line runs.
-- It runs once, as its own run, as the OS user of the Orbit host process, with
-  no sandbox profile, no stdin and no terminal. Its environment is `HOME`,
-  `LANG`, `LC_ALL`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `TMPDIR`, `TZ` and
-  `USER` plus the `env` names, and never an `ORBIT_*` variable. A line that
-  prompts fails. An `orbit` command it starts is an unidentified local caller,
-  not the operator.
+- When the operator approves it, it runs once, as its own run, as the OS user
+  of the Orbit host process, with no sandbox profile, no stdin and no
+  terminal. Its environment is `HOME`, `LANG`, `LC_ALL`, `LOGNAME`, `PATH`,
+  `SHELL`, `TERM`, `TMPDIR`, `TZ` and `USER` plus the `env` names, and never
+  an `ORBIT_*` variable. A line that prompts fails. An `orbit` command it
+  starts is an unidentified local caller, not the operator.
+- A council-approved line instead runs under the script profile at the host's
+  `[acts.council_ceiling]` — its directory read-only unless a ceiling write
+  root holds it, the ceiling's write roots, the ceiling's network, and only
+  the `env` names the ceiling passes — unless the host sets
+  `acts.council_runs = "host"`, which runs it on the host like an operator
+  press (see [Council approval](#council-approval)).
 - It must be the option's last act. A line you would raise twice belongs in a
   script: raise a `script` act instead.
 
