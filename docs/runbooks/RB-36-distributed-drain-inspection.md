@@ -92,7 +92,7 @@ Neither route decides whether the reviewer runs. The review gate does, from the 
   - the passing evidence has arrived for the held tree.
 - **Reviewer runs.** If any condition fails, a fresh `admitted` or `resumed` decision starts the reviewer.
 
-A rebase that changes the base tree never skips the reviewer. When its whole-change patch is unchanged (`git patch-id --stable`), the gate carries the evidence onto the new tree, so the fresh review counts it and the check is not re-run. A changed patch re-requests the check. Carrying evidence and bypassing review are separate decisions.
+A rebase that changes the base tree never skips the reviewer, because bypass needs both the candidate tree and the base tree to match the held certificate. When the candidate tree also changed but its whole-change patch is unchanged (`git patch-id --stable`), the gate carries the evidence onto the new tree, so the fresh review counts it and the check is not re-run. When the candidate tree is unchanged, no carry is needed: passing evidence still matches directly by candidate tree, even when partial base absorption leaves a reduced patch with a different patch ID. A changed patch re-requests the check only when the candidate tree changed. Carrying evidence and bypassing review are separate decisions.
 
 A passed verdict travels in the handoff, and the owner verifies the certificate against its own copy and captured check list. It also verifies exact-run and exact-head validation logs using its own required commands; a command-list mismatch fails closed.
 
