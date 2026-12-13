@@ -1406,7 +1406,18 @@ class NextestShardWorkflowTests(unittest.TestCase):
     MODELED_BUILD = 24
     MODELED_SHARD_WORK = 2
     MODELED_SUCCESSFUL_RETRY = 1
-    WORST_CASE_WAITER_ENTRY = 10
+    MODELED_CHECKS = 10
+    OBSERVATION_MARGIN = 1
+
+    def check_early_deadline_budget(self, jobs, wait_seconds):
+        """Model simultaneous starts, no queue delay, and near-cap successful jobs."""
+        build_cap = jobs["test-build"]["timeout-minutes"]
+        shard_cap = jobs["test-1"]["timeout-minutes"]
+        finish = build_cap - 0.25 + shard_cap - 0.25
+        cutoff = min(jobs["ci"]["timeout-minutes"], wait_seconds / 60)
+        self.assertGreaterEqual(cutoff, finish + self.OBSERVATION_MARGIN,
+                                "an immediately started wait needs time to observe the near-cap shard")
+        return finish, cutoff
 
     def check_deadline_budget(self, jobs, wait_seconds, build_minutes=None):
         """Assert a successful stalled-then-retried archive download reports inside the Check deadline.
@@ -1441,12 +1452,12 @@ class NextestShardWorkflowTests(unittest.TestCase):
         wait_seconds = self.wait_timeout_seconds(jobs)
         finish, cutoff = self.check_deadline_budget(jobs, wait_seconds)
         self.assertGreater(finish, 40, "the modeled recovery must exercise the retry path")
-        # Stalled transfers stay bounded: the whole chain at its caps (the build's, then a
-        # shard's) fits the wait and the job that runs it, which starts waiting after its checks.
+        # No minimum check duration is guaranteed before the wait starts.
         chain = jobs["test-build"]["timeout-minutes"] + jobs["test-1"]["timeout-minutes"]
-        self.assertLessEqual(chain, self.WORST_CASE_WAITER_ENTRY + wait_seconds / 60,
-                             "the Check wait must outlast the build and a shard at their caps")
-        self.assertLess(self.WORST_CASE_WAITER_ENTRY + wait_seconds / 60, jobs["ci"]["timeout-minutes"],
+        self.assertLessEqual(chain + self.OBSERVATION_MARGIN, wait_seconds / 60,
+                             "the immediately started wait must cover both caps and observation")
+        self.check_early_deadline_budget(jobs, wait_seconds)
+        self.assertLess(self.MODELED_CHECKS + wait_seconds / 60, jobs["ci"]["timeout-minutes"],
                         "the wait must end before the Check job cap, so it reports rather than is cancelled")
         for job_id, job in jobs.items():
             if job_id.startswith("test-") and job_id != "test-build":
@@ -1473,6 +1484,13 @@ class NextestShardWorkflowTests(unittest.TestCase):
         # A wait that is too short ends the Check earlier even when its job cap is large.
         with self.assertRaises(AssertionError):
             variant(4, 85, wait=2400)
+
+        # The former 70-minute wait fails even though both jobs finish within their caps.
+        with self.assertRaises(AssertionError):
+            self.check_early_deadline_budget(jobs, 4200)
+        finish, cutoff = self.check_early_deadline_budget(jobs, wait_seconds)
+        self.assertEqual(finish, 74.5)
+        self.assertGreaterEqual(cutoff, finish + self.OBSERVATION_MARGIN)
 
     def test_shard_toolchain_installs_beside_the_checkout_and_download(self):
         # [ORB-28514] The pinned toolchain install runs in the background from
