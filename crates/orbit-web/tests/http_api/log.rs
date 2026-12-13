@@ -996,3 +996,42 @@ fn log_stream_gate_caps_concurrent_acquisitions() {
         drop(streams);
     });
 }
+
+/// A fresh stream anchors both feeds before the response is returned, so a
+/// record appended once the client holds the response is delivered however the
+/// worker thread is scheduled.
+#[test]
+fn fresh_stream_delivers_records_appended_after_the_response_in_both_feeds() {
+    isolated(
+        "log::fresh_stream_delivers_records_appended_after_the_response_in_both_feeds",
+        || {
+            let fixture = Fixture::new();
+            let path = fixture.path("orbit.jsonl");
+            let agent = fixture.path("orbit-agent.jsonl");
+            let relay = |text: &str| {
+                format!(
+                    "{}\n",
+                    json!({
+                        "timestamp":"2026-10-07T01:00:00Z", "level":"INFO",
+                        "target":"orbit_engine::activity_job::cli_runner::supervisor",
+                        "fields":{"provider":"codex", "stream":"stdout", "line":text},
+                    })
+                )
+            };
+            fs::write(&path, line("old-operational")).unwrap();
+            fs::write(&agent, relay("old-agent")).unwrap();
+            let server = fixture.split_log_server();
+            // No cursors: both feeds start at their current end.
+            let mut live = stream(server.get("/api/log/stream"));
+            append(&path, &line("new-operational"));
+            append(&agent, &relay("new-agent"));
+            let (_, first) = feed_event(&mut live);
+            let (_, second) = feed_event(&mut live);
+            let rendered = format!("{} {}", first["message_html"], second["message_html"]);
+            assert!(
+                rendered.contains("new-operational") && rendered.contains("new-agent"),
+                "both feeds deliver their post-response record: {rendered}"
+            );
+        },
+    );
+}
