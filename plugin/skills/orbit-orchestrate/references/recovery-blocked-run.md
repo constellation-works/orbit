@@ -60,10 +60,13 @@ requests so the next run implements fresh.
 
 When a blocked task's failure-handoff pull request is green (for example after a
 transient failure such as `upgrade_pending`), requeue the task
-(`orbit task requeue <task-id>`, or `orbit.task.recover` action `requeue`, which a
-resident cycle reaches under its `dispatch` right) rather than calling
-`resume_delivery`: requeue preserves and adopts the failure-handoff candidate and
-pull request so the next run delivers it without re-implementing.
+(`orbit task requeue <task-id> --reason '<why it can continue>'`, or
+`orbit.task.recover` action `requeue` with `id` and `reason`) rather than calling
+`resume_delivery`.
+
+Requeue preserves and adopts the failure-handoff candidate and pull request so
+the next run delivers it without re-implementing; a resident cycle reaches it
+under its `dispatch` right.
 
 When the finished candidate has a failure-handoff pull request, the operator can
 choose **Approve and land** on its block decision, or run
