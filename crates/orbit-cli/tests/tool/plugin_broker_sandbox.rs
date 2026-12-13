@@ -1343,6 +1343,26 @@ for line in sys.stdin:
         assert_eq!(out["committed"], false);
         host.ok(&["plugin", "enable", "committer", "--scope", "workspace"]);
 
+        // 9b. Revoked — required grants revoked (`--grant none`) between staging
+        //     and commit while the plugin stays enabled.
+        let (_grant_run_id, grant_broker) = start_bound_broker("commit", "committer.probe");
+        let out = run_staged(
+            grant_broker.socket_path(),
+            "grants_revoked",
+            json!({}),
+            &mut || {
+                host.ok(&["plugin", "enable", "committer", "--grant", "none"]);
+            },
+        );
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "revoked"}),
+            "{out}"
+        );
+        assert_eq!(out["committed"], false);
+        drop(grant_broker);
+        host.ok(&["plugin", "enable", "committer", "--grant", "fs"]);
+
         // 10. Unreachable — protected role file corrupt/unreadable between staging and commit.
         let out = run_staged(&sock, "role_corrupt", json!({}), &mut || {
             std::fs::write(&committer_role, "not = [valid toml").unwrap();
