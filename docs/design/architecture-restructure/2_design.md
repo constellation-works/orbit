@@ -2,7 +2,7 @@
 title: Architecture Restructure — Design
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-12
+updated_date: 2026-12-13
 last_validated: 2026-12-04
 status: Accepted
 feature: architecture-restructure
@@ -311,7 +311,7 @@ Where today's 32 modules go. This mapping is by module name; the task that does 
 - **Direction inside the crate.** `base` names none of the others, `stored` names only `base`, `host` only those two, and `run` any of them. `scripts/architecture/check-dependency-direction.sh` gets the four as one more declared chain. A crate for each layer would make the same rule a crate edge, which is the stronger gate (STD-02 §R6). It is not proposed: Daniel's direction keeps the runtime in one crate, and the script already holds the same kind of chain inside `orbit-core`.
 - **Migration.** During the transition a wrapper kept callers compiling while the layers took ownership of the fields, role and task routing. Each app then switched to the lowest layer its operations need.
 
-**Status.** The four layer structs exist [ORB-28387], laid out as `base/`, `stored/`, `host/` and `run/` under `orbit-runtime/src` [ORB-28388], [ORB-28389]. The role is resolved once in `Base` [ORB-28390] and a worker's task reads are chosen when `Stored` is built [ORB-28391]. The remaining worker-role checks are folded [ORB-28393]: outside the runtime a caller asks `Role` for a fact, the task access whether the owner holds its task records, or `Run::claim_owner()` to send its owner a tool call (`run/transport.rs`, [4_decisions.md](4_decisions.md#a-workers-routed-tool-calls-get-their-own-path-in-run)). The six subject-named top-level modules were sorted by [ORB-28394] into their owning layers or moved up to `orbit-core`, lowering `runtime_top_level_modules_outside_layers` from nine to three. `ApplicationPort`, its static, the kernel's `application` field and `from_kernel_ref` were deleted [ORB-28395]: each of the 20 methods' callers moved up into `orbit-core`, was handed the value, or read the kernel's own task access. Pass B moved flows and ports onto their lowest layer [ORB-28451] through [ORB-28454]. Composition now requests layers on demand [ORB-28455]. The four directories and `lib.rs` are the entire runtime source root. Nested tool calls and workers retain a ready `Run`.
+**Status.** The four layer structs exist [ORB-28387], laid out as `base/`, `stored/`, `host/` and `run/` under `orbit-runtime/src` [ORB-28388], [ORB-28389]. The role is resolved once in `Base` [ORB-28390] and a worker's task reads are chosen when `Stored` is built [ORB-28391]. The remaining worker-role checks are folded [ORB-28393]: outside the runtime a caller asks `Role` for a fact, the task access whether the owner holds its task records, or `Run::claim_owner()` to send its owner a tool call (`run/transport.rs`, [4_decisions.md](4_decisions.md#a-workers-routed-tool-calls-get-their-own-path-in-run)). The six subject-named top-level modules were sorted by [ORB-28394] into their owning layers or moved up to `orbit-core`, lowering `runtime_top_level_modules_outside_layers` from nine to three. `ApplicationPort`, its static, the kernel's `application` field and `from_kernel_ref` were deleted [ORB-28395]: each of the 20 methods' callers moved up into `orbit-core`, was handed the value, or read the kernel's own task access. Pass B moved flows and ports onto their lowest layer [ORB-28451] through [ORB-28454]. Composition now requests layers on demand [ORB-28455]. The four directories and `lib.rs` are the entire runtime source root, which `check-dependency-direction.sh` holds [ORB-28456]. Nested tool calls and workers retain a ready `Run`.
 
 ## 5. Calls between apps
 
@@ -486,12 +486,12 @@ Each rule gets the strongest mechanism available (STD-02 §R6).
 | A surface cannot name the runtime, the store or the engine | `orbit-core` exports `app`, `Core`, `Error` only; surfaces have no edge to the lower crates | crate edge and visibility |
 | An app exposes `Command`, `Outcome` and `exec`; its private implementation may use an app-specific `Error`, which the chokepoint converts to shared `orbit_core::Error`; its flows are private | public entry signatures return the shared error; private child modules hold flows | Rust visibility and signatures; `check-architecture-map.py` checks the app-order row, its `Tier`/`Names` metadata, and that each app's `mod.rs` exposes `Command`, `Outcome` and a public `exec`, except a named exempt list with reasons (`drain`, `host`, `inventory`, `update`); it does not check `Error` |
 | Apps and subsystem units follow one declared order | import rule per app and unit: none names an app or unit declared after it; no method name is derived from an `impl` block | `check-dependency-direction.sh` (`app_order.py check-order`) |
-| An app names only apps below it, and a leaf app and the frame name none (§5; the table and tier lines are built, and `app_wrong_direction_places` is zero) | the declared app table, and each app's tier line | `check-dependency-direction.sh` and `check-architecture-map.py`; the zero-baseline ratchet rejects any newly counted wrong-direction app or frame place |
+| An app names only apps below it, and a leaf app and the frame name none (§5; the table and tier lines are built) | the declared app table, and each app's tier line | `check-dependency-direction.sh` (`app_order.py check-order` and `check-names`) and `check-architecture-map.py` |
 | Every operation is authorized and audited once | `app/exec/` is the only caller of the authorization and audit functions | visibility |
 | A write happens in one transaction | the writer connection is private to the driver; writing methods take `&Tx` | visibility |
 | Only stores that own a database use SQLite | `rusqlite` in four manifests | crate edge |
 | A flow reaches its layer and the ones below, nothing above | a layer struct holds only the layers below it; there is no `Deref` between them | visibility |
-| The runtime's layers follow one order | `base`, `stored`, `host`, `run` as a declared chain | `check-dependency-direction.sh` |
+| The runtime's layers follow one order | `base`, `stored`, `host`, `run` as a declared chain, and no other top-level module | `check-dependency-direction.sh` |
 | The process's role is asked once | the worker invocation and the coordination owner are private to `orbit-runtime`: `base/role.rs`, `stored/task_access.rs` and `run/transport.rs`, which hands a worker's binding to the code that sends its owner a call | visibility |
 | The store is opened once | `Store::open` disallowed outside composition | `clippy.toml` |
 | The environment is read once | `std::env` readers disallowed outside `Env::capture` | `clippy.toml` |
@@ -499,7 +499,7 @@ Each rule gets the strongest mechanism available (STD-02 §R6).
 
 **Ratchets while the work is in flight.** Each end-state gate can be switched on when its own count is zero, and Orbit lands many unrelated changes a day. So the first task adds one CI check with a checked-in baseline, the pattern `scripts/dashboard/dashboard-css-literals-baseline.json` already uses: a count may fall, and the baseline is lowered in the same change; it may not rise. The counts: wrong-direction app/frame places; files with an `impl OrbitRuntime` block; files in each surface crate that name `OrbitRuntime`; `ApplicationPort` methods; `*Backend` traits; `Store::open` calls outside composition; writer locks outside `Store::write`; calls of the global environment accessors; `.process_env()` method calls; places that read the worker invocation or the coordination owner; top-level modules of `orbit-runtime` outside the four layers.
 
-**Status of the gates.** The ratchet check and its baseline are in place (`scripts/architecture/check-architecture-ratchet.py`, `scripts/architecture/architecture-ratchet-baseline.json`) [ORB-28362]. The current baseline has zero `app_wrong_direction_places`, so a newly counted wrong-direction app or frame place fails the ratchet. The Clippy ban on environment reads is a gate [ORB-28371]. The surface gate is closed: the crate edge and `orbit-core`'s exports replace the ratchet's per-surface `OrbitRuntime` counts, which are retired [ORB-28417]. The other gates in the table wait for their phase.
+**Status of the gates.** The ratchet check and its baseline are in place (`scripts/architecture/check-architecture-ratchet.py`, `scripts/architecture/architecture-ratchet-baseline.json`) [ORB-28362]. The Clippy ban on environment reads is a gate [ORB-28371]. The surface gate is closed: the crate edge and `orbit-core`'s exports replace the ratchet's per-surface `OrbitRuntime` counts, which are retired [ORB-28417]. The counts that reached zero are retired to their end-state gates [ORB-28456]: wrong-direction app and frame places to `app_order.py check-order`, top-level runtime modules outside the layers to `check-dependency-direction.sh`, and `impl OrbitRuntime` files, `&OrbitRuntime` parameters, `from_kernel_ref` calls and `ApplicationPort` methods to the compiler, since the types they name are deleted [ORB-28395], [ORB-28455]. Three counts stay, each with the task that takes it to zero: `env_global_accessor_calls` [ORB-36432], `env_process_env_method_calls` [ORB-36485] and `worker_or_owner_reads` [ORB-36486]. Two rows are not yet held by the visibility the table names: other apps and the adapter still call the authorization and audit functions [ORB-36487], and the engine still reads the worker invocation through its host [ORB-36486].
 
 ## 11. Order of work
 
@@ -603,6 +603,11 @@ Follow-ups filed while building: [ORB-28488] restored the writer-lock ratchet af
 - [ORB-28453] — narrowed the flows the report puts at `Host` to `&Host`.
 - [ORB-28454] — ended pass B by narrowing the remaining flows to `&Run`.
 - [ORB-28455] — removed the wrapper and opened runtime layers on demand.
+- [ORB-28456] — retired the ratchet counts that reached zero to their end-state gates.
+- [ORB-36432] — will pass the entry environment through composition and delete the static accessors.
+- [ORB-36485] — will replace the remaining `.process_env()` method calls with resolved values.
+- [ORB-36486] — will make the worker invocation and the coordination owner private to `orbit-runtime`.
+- [ORB-36487] — will make `app/exec/` the only caller of the authorization and audit functions.
 - [ORB-28488] — restored the writer-lock ratchet after the schema split.
 - [ORB-28518] — decided who owns the task-index coordination methods.
 - [ORB-28542] — routed task coordination through the task commit boundary.
