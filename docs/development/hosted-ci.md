@@ -158,7 +158,7 @@ The wait prints one `ci-await: <job> succeeded started=... completed=... elapsed
 
 | Aspect | Rule in `scripts/ci-await-jobs.py` |
 |---|---|
-| Absolute timeout | `--timeout-seconds` (default 2400; the `Check / Clippy / Test` step passes 4200, which with its checks and the build and a shard at their job caps stays inside that job's 85-minute cap) bounds the whole wait. Each `gh api` call and sleep clips to remaining time; a blocked listing is killed and reaped within 5 s more |
+| Absolute timeout | `--timeout-seconds` (default 2400; `Check / Clippy / Test` passes 4800) bounds the whole wait. With simultaneous Check and build starts and no queue delay, the 80-minute wait covers the 30-minute build plus a 45-minute shard even if entered immediately, leaving five minutes to observe success. The 95-minute Check cap also allows 10 minutes of checks before the wait and time to report expiry; queue delays or longer checks consume these margins. Each `gh api` call and sleep clips to remaining time; a blocked listing is killed and reaped within 5 s more |
 | Late success | A listing arriving after expiry is never accepted as success; the wait fails with a `timed out` diagnostic naming the unavailable listing or pending jobs |
 | Failed, skipped, or cancelled job | Fails the wait immediately |
 | Unlisted job | Stays pending while any other listed job (except Check itself) is unfinished, then waits `--absent-grace-seconds` (default 120 s) before failing with `ci-await: <job> is absent from the run` (`are` for multiple) |

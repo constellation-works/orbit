@@ -260,11 +260,12 @@ jobs:
     name: Check / Clippy / Test
     runs-on: ubuntu-latest
     # Budget is 400 s p90 over pull request runs (docs/design-patterns/test_strategy.md). The
-    # cap is the worst case, not the budget: Test build (30 min) then a shard (45 min, whose
-    # archive download may spend four attempts' retries), awaited from the end of the checks
-    # (taken as 10 min). That is 75 min of dependency chain inside the wait's 4200 s plus
-    # those 10 min, inside this cap. scripts/ci/test-pr-state-workflows.py checks the chain.
-    timeout-minutes: 85
+    # Test build (30 min) then a shard (45 min, including archive retries) can take
+    # 75 min from simultaneous job starts. The 80 min wait covers that chain even
+    # if entered immediately, with time to observe success. This 95 min job cap
+    # also allows 10 min of checks before the wait and time to report a timeout.
+    # Queue delays or longer checks consume these margins; they are not guaranteed.
+    timeout-minutes: 95
     permissions:
       contents: read
       # Read this run's job states while awaiting the test jobs.
@@ -497,7 +498,7 @@ jobs:
                   producer_bytes = helper.read()
               if object_id("blob", producer_bytes) != tree:
                   raise SystemExit("producer helper differs from its trusted source")
-              sys.argv = [producer, "--timeout-seconds", "4200", "--job", "Test build"]
+              sys.argv = [producer, "--timeout-seconds", "4800", "--job", "Test build"]
               for shard in range(1, int(os.environ["NEXTEST_SHARDS"]) + 1):
                   sys.argv += ["--job", f"Test shard {shard}/{os.environ['NEXTEST_SHARDS']}"]
               sys.argv += ["--job", "Test extra partition", "--job", "Test partition 2",

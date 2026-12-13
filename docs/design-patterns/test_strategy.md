@@ -1466,10 +1466,13 @@ command is hosted `actions/download-artifact`; the local contract test locks the
 four-minute floor.
 The required `Check / Clippy / Test` job waits on the build and every shard, so its
 deadline must cover that chain: a 24-minute build, stalled attempts and third-attempt
-successes reach minute 50, past the former 45-minute Check cap. Check is now 85 minutes
-with a 4200-second wait (a 10-minute allowance for its checks plus the 30-minute build and
-a 45-minute shard at their caps is 75 minutes), and `test-pr-state-workflows.py` replays
-both the modeled path and the caps.
+successes reach minute 50, past the former 45-minute Check cap. Check has a 95-minute
+cap and an 80-minute wait. With simultaneous Check and build starts and no queue delay,
+the wait covers a 30-minute build and 45-minute shard even if it starts immediately,
+with five minutes to observe success. The job cap allows 10 minutes of checks before the
+wait and time to report expiry; queue delays or longer checks consume those margins.
+`test-pr-state-workflows.py` models the retry path and near-cap jobs, and rejects the
+former 70-minute wait for early entry.
 
 ### Thirteenth count partition (2026-11-20)
 
