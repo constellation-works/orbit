@@ -198,7 +198,7 @@ The next run implements fresh, reusing neither the discarded head nor its PR, on
 
 A repair attempt is the reservation `source_repair_reserved`, its link `source_repair_linked` and the repair run they name. When that run stops without publishing a new head, for example because its crew's `[crews.<name>] env` source was unset where it launched, the attempt is spent and the head is unchanged.
 
-Submit first checks that the task's crew can start here. A crew whose env source is unset or empty is refused before a reservation, a repair-budget charge or a task readmission. The refusal names each crew and source, never a value. Export the named source in the shell that runs the request (clock-started runs read `~/.orbit/clock.env`), or select another crew for the task, then submit again. Nothing was reserved, so the same key and binding are still usable.
+Submit first checks that the task's crew can start here. A crew whose env source is unset or empty is refused before a reservation, a repair-budget charge or a task readmission. The refusal names each crew and source, never a value. Export the named source in the launching shell, add it to the owner’s `~/.orbit/clock.env` (mode 600), or select another crew for the task, then submit again. Nothing was reserved, so the same key and binding are still usable.
 
 An attempt that an older binary already linked is not retried by a new key. To recover it:
 

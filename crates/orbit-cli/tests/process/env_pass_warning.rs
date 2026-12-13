@@ -1,4 +1,4 @@
-//! A pass-listed variable or crew `env` source the launching shell does not
+//! A pass-listed variable or crew `env` source the effective environment does not
 //! hold is reported at drain, ship and job start, on the run, and by
 //! `orbit doctor` [ORB-14777].
 //!
@@ -560,7 +560,7 @@ fn doctor_skips_login_authenticated_provider_credentials() {
     );
 }
 
-/// A crew whose `env` source the launching shell does not hold is named
+/// A crew whose `env` source the effective environment lacks is named
 /// (crew and source, never a value) at a job start and on the run, a drain's
 /// window excludes it, and `orbit doctor` reports it until the source is set.
 fn crew_env_source_unset_is_warned_recorded_excluded_and_reported() {
@@ -586,6 +586,19 @@ fn crew_env_source_unset_is_warned_recorded_excluded_and_reported() {
         serde_json::json!([{ "crew": "sol-credits", "env": [entry] }]),
         "the run records the crew and its unset entry, names only"
     );
+
+    #[cfg(unix)]
+    {
+        let supplied = Fixture::new();
+        supplied.crew_env("sol-credits", &format!("OPENAI_API_KEY={CREW_SOURCE}"));
+        supplied.clock_env(&format!("{CREW_SOURCE}={SECRET}\n"), 0o600);
+        let (job, stderr) = supplied.start(&pass_set, &["run", "job", JOB, "--json"]);
+        assert!(!stderr.contains(CREW_SOURCE));
+        let output = supplied.show(job["run_id"].as_str().unwrap());
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(SECRET));
+        let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(shown["run"]["crew_env_unset"], serde_json::json!([]));
+    }
 
     let installed = fixture.home.join(".orbit/bin/orbit");
     fs::create_dir_all(installed.parent().unwrap()).expect("installation directory");
@@ -826,8 +839,6 @@ fn clock_credentials_reach_workers_with_ambient_precedence_and_dry_run_loads_not
 #[test]
 #[ignore = "isolated clock worker credential boundary"]
 fn clock_worker_credentials_child() {
-    use std::time::{Duration, Instant};
-
     let fixture = Fixture::new();
     fixture.pass_list(&["HOME", "PATH", UNSET, SET, EMPTY]);
     fixture.clock_env(
@@ -871,6 +882,23 @@ fn clock_worker_credentials_child() {
     let id = run["run_id"]
         .as_str()
         .unwrap_or_else(|| panic!("probe did not fire: {tick}"));
+    assert_probe_environment(&fixture, id);
+
+    // A non-login CLI launch must pass the same defaults to its detached worker.
+    let (started, stderr) = fixture.start(&ambient, &["run", "job", JOB, "--json"]);
+    assert!(warning_lines(&stderr).is_empty(), "{stderr}");
+    assert!(!stderr.contains(AMBIENT_SECRET));
+    assert_probe_environment(&fixture, started["run_id"].as_str().unwrap());
+
+    fixture.clock_env(&format!("{UNSET}={SECRET}\n"), 0o644);
+    let (started, _) = fixture.start(&ambient, &["run", "job", JOB, "--json"]);
+    assert_recorded(&fixture, &started, &[EMPTY, UNSET]);
+}
+
+#[cfg(unix)]
+fn assert_probe_environment(fixture: &Fixture, id: &str) {
+    use std::time::{Duration, Instant};
+
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         let output = fixture.show(id);

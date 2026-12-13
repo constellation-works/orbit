@@ -358,7 +358,7 @@ fn bootstrap(
         }
         (RuntimeNeed::Forbidden, PreOpenRoute::Selected(_)) => return None,
         (RuntimeNeed::Required, PreOpenRoute::Selected(selection)) => {
-            RegisteredRuntimeFactory::initialize_with_overrides(
+            RegisteredRuntimeFactory::initialize_cli_with_overrides(
                 env,
                 root_override,
                 selection,
@@ -366,7 +366,7 @@ fn bootstrap(
             )
         }
         (RuntimeNeed::SelectedWorkspace { selector }, PreOpenRoute::Selected(_)) => {
-            RegisteredRuntimeFactory::initialize_with_overrides(
+            RegisteredRuntimeFactory::initialize_cli_with_overrides(
                 env,
                 root_override,
                 Some(selector),

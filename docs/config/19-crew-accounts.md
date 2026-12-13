@@ -42,7 +42,7 @@ env = ["ANTHROPIC_API_KEY=file:~/.config/anthropic/credits-key"]   # chmod 600
 | Entry | What this crew's agents receive |
 |---|---|
 | `NAME` | `NAME` from the launching process, whether or not [`pass`](10-execution.md#executionenv--the-agent-subprocess-environment) lists it |
-| `NAME=SOURCE` | `NAME`, set to the value of `SOURCE` from the launching process. For [clock-started runs](10-execution.md#executionenv--the-agent-subprocess-environment), the value can come from `~/.orbit/clock.env`. The agent never receives `SOURCE` itself |
+| `NAME=SOURCE` | `NAME`, set to the value of `SOURCE` from the launching process. For [owner jobs](10-execution.md#executionenv--the-agent-subprocess-environment), the value can come from `~/.orbit/clock.env`. The agent never receives `SOURCE` itself |
 | `NAME=file:PATH` | `NAME`, set to the contents of the file at `PATH`, with the trailing newline trimmed |
 
 Keep a `SOURCE` under a name no CLI reads, such as `ANTHROPIC_CREDITS_API_KEY_1`.
@@ -140,17 +140,17 @@ When a crew stays out of a pool for a while, Orbit warns; see
 ### Make the source reach a service
 
 A `file:` source needs none of this section: the host reads it directly in every
-launcher. A variable source has to be in the environment of whatever starts the drain.
+launcher. A variable source must reach the drain through one of the paths below.
 
 | Drain started from | Inherits |
 |---|---|
 | The dashboard | `orbit-web.service`, or the web LaunchAgent on macOS, then admitted names from `~/.orbit/clock.env` that the service process lacks |
 | MCP on the owner | the MCP server process, then the same `clock.env` fill |
 | The clock | `orbit-sweep.service` or `com.orbit.sweep`, plus `~/.orbit/clock.env` |
-| A shell | that shell only |
+| A shell | the shell, then admitted names from `~/.orbit/clock.env` for missing or empty values |
 
 A variable exported by a login shell does not reach a service that is already running.
-Dashboard and MCP owner jobs can instead take an admitted name from `~/.orbit/clock.env`
+CLI, dashboard and MCP owner jobs can take an admitted name from `~/.orbit/clock.env`
 when that process lacks it. A non-empty value already in the process wins.
 
 - **Linux.** Put the sources in an owner-only environment file. Reference it with
@@ -160,7 +160,7 @@ when that process lacks it. A non-empty value already in the process wins.
 - **Linux, the sweep unit.** Configure it the same way if needed. Clock runs can instead
   read the sources from an owner-only `~/.orbit/clock.env`.
 - **macOS.** Provide the source in the LaunchAgent's `EnvironmentVariables` and reload
-  it. Or use `~/.orbit/clock.env` for clock runs.
+  it. Or use `~/.orbit/clock.env` for owner jobs.
 
 Keep values out of config and command arguments.
 
@@ -174,7 +174,7 @@ On Linux, the check reads the running unit's process environment. On macOS, it r
 launchd's service environment. Clock sources in `~/.orbit/clock.env` are checked
 separately. The web-service process check does not treat the file as part of that
 process: it can warn that the service process lacks a crew source even when a
-dashboard or MCP owner job will read that source from the file. A non-empty value
+CLI, dashboard or MCP owner job will read that source from the file. A non-empty value
 already in the process wins over the file.
 
 ### Where the overlay applies

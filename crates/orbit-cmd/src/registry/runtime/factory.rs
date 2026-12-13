@@ -324,6 +324,29 @@ impl RegisteredRuntimeFactory {
         .map(|opened| command_core(opened, actor))
     }
 
+    /// Open a writable CLI runtime with the owner's admitted job defaults.
+    /// Claimed-owner calls and detached workers keep their launch environment.
+    pub fn initialize_cli_with_overrides(
+        env: &Env,
+        root_override: Option<&Path>,
+        workspace_selector: Option<&str>,
+        actor: ActorIdentity,
+    ) -> Result<orbit_core::Core, OrbitError> {
+        Self::initialize_with_overrides_mode(
+            env,
+            root_override,
+            workspace_selector,
+            OpenAccess::Write,
+            false,
+        )
+        .map(|opened| {
+            command_core(
+                opened.with_clock_env(orbit_config::OwnerJobOrigin::Cli),
+                actor,
+            )
+        })
+    }
+
     /// Construct a workspace runtime for an observation command without the
     /// usual stale-run reconciliation performed during normal runtime open.
     pub fn initialize_read_only_with_overrides(
