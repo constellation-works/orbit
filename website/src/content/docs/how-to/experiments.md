@@ -145,7 +145,10 @@ of the control's mean.
 
 `--min-sample` is the number of tasks every arm needs before a verdict.
 `--max-days` is the number of days after start at which a verdict is given
-whatever the sample. Set at least one, or the verdict stays `collecting`.
+whatever the sample. Set at least one, or a running experiment stays
+`collecting` until you conclude it. Conclusion also counts as reaching the
+horizon: a concluded experiment is judged on its collected sample and never
+reads `collecting`.
 
 ## Start it: shadow and live
 
@@ -269,11 +272,15 @@ Surface-conflict exclusions are counted too.
 
 | Verdict | Meaning |
 |---|---|
-| `collecting` | Not every active arm has reached `min_sample`, and `max_days` has not passed. |
-| `withheld` (shown as `no verdict`) | The sample-ratio check failed, or a treatment did not reach enough of its runs. No winner is named, however the differences look. |
-| `winner <arm>` | The arm's primary-metric interval excludes zero in the better direction, and it breaches no guardrail. When several arms qualify, the largest improvement wins. |
-| `no difference` | Every arm was read and none qualifies. |
-| `inconclusive` | The horizon was reached but something cannot be read: the primary metric is unmeasured, an arm has no interval, or a qualifying arm's guardrail is not `ok`. |
+| `collecting` | Not withheld and not concluded, while the experiment has not started or has not reached the ordinary horizon: not every active arm has reached `min_sample`, and `max_days` has not passed. A concluded experiment is never `collecting`. |
+| `withheld` (shown as `no verdict`) | The sample-ratio check failed, a treatment arm delivered below the `0.9` minimum (even before the horizon), or, at or after the horizon including conclusion, assignments exist but a treatment arm has no settled delivery. No winner is named, however the differences look. |
+| `winner <arm>` | At or after the horizon, including conclusion: the arm's primary-metric interval excludes zero in the better direction, and it breaches no guardrail. When several arms qualify, the largest improvement wins. |
+| `no difference` | At or after the horizon, including conclusion: every arm was read and none qualifies. |
+| `inconclusive` | At or after the horizon, including conclusion, but something cannot be read: the primary metric is unmeasured, an arm has no interval, or a qualifying arm's guardrail is not `ok`. |
+
+Concluding before the ordinary horizon still produces a statistical verdict
+on the collected sample, and its reasons name the early conclusion. A
+`withheld` verdict keeps its withholding reason.
 
 An older experiment whose primary metric is a one-step metric also gets
 `no verdict`.
