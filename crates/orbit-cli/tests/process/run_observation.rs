@@ -907,6 +907,67 @@ fn readiness_reports_total_and_notifies_only_when_backlog_is_truncated(fx: &Fixt
     );
 }
 
+fn job_replay_refuses_persisted_binding_input_with_single_spaced_guidance(fx: &Fixture) {
+    fx.write_sleep_job("fixture_job", None);
+    let input =
+        json!({"seconds": 0, "marker": "persisted-replay-input", "binding": "fixture-binding"});
+    let upd = "UPDATE job_runs SET input_json = ?1 WHERE run_id = ?2";
+    fx.db()
+        .execute(upd, params![input.to_string(), FAILED])
+        .unwrap();
+    let count_runs = || {
+        fx.db()
+            .query_row("SELECT COUNT(*) FROM job_runs", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let runs_before = count_runs();
+    let out = fx
+        .orbit()
+        .args(["job", "replay", FAILED, "--json"])
+        .output()
+        .expect("spawn orbit");
+    assert!(
+        !out.status.success(),
+        "binding replay must exit nonzero: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let err: Value = serde_json::from_slice(&out.stderr).unwrap_or_else(|_| {
+        panic!(
+            "binding replay must render JSON stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    assert_eq!(
+        err["code"], "run_binding_dispatch_unauthorized",
+        "refusal keeps its code: {err}"
+    );
+    let message = err["error"].as_str().expect("refusal message");
+    assert!(
+        message.contains("runs in the foreground"),
+        "refusal names the foreground path: {message}"
+    );
+    assert!(
+        message.contains("run binding; submit it with"),
+        "refusal joins the guidance with one space: {message}"
+    );
+    assert!(
+        !message.contains(";  "),
+        "refusal carries no embedded run of spaces: {message}"
+    );
+    assert_eq!(count_runs(), runs_before, "a refused replay creates no run");
+    let saved: String = fx
+        .db()
+        .query_row(
+            "SELECT input_json FROM job_runs WHERE run_id = ?1",
+            [FAILED],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&saved).unwrap(), input);
+}
+
 fn job_replay_cli_reexecutes_deterministic_fixture_with_persisted_lineage(fx: &Fixture) {
     fx.write_sleep_job("fixture_job", None);
     let input = json!({"seconds": 0, "marker": "persisted-replay-input"});
@@ -2636,6 +2697,7 @@ contract!(
 
 contract!(
     run_observation_contracts_1,
+    job_replay_refuses_persisted_binding_input_with_single_spaced_guidance,
     job_replay_cli_reexecutes_deterministic_fixture_with_persisted_lineage,
     no_reconcile_run_reads_leave_stale_runs_and_reservations_unchanged,
     default_run_reads_still_reconcile_stale_runs,
