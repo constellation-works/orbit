@@ -27,7 +27,7 @@ test("implementer detail stats stay readable at desktop and phone widths", {
     for (const target of [target1440, target375]) {
       await closeTarget(ctx);
       await ctx.openTarget(target, server.baseUrl, server.placeholders);
-      const stats = ctx.page.locator("#agents-detail .agents-stats");
+      const stats = ctx.page.locator(target.viewDef.clip);
       const text = await stats.textContent();
       assert.match(text, /Cost coverage \(counted attempts\)/);
       assert.match(text, /Cost per landed task \(USD\)/);
@@ -38,7 +38,7 @@ test("implementer detail stats stay readable at desktop and phone widths", {
       // Reapply the original production declaration to capture and verify the
       // broken layout on the same candidate, view, data and viewport.
       const baselineStyle = await ctx.page.addStyleTag({ content: `
-        .agents-stats { grid-template-columns: minmax(0, 1fr) auto !important; }
+        .agents-stats { width: 160px !important; grid-template-columns: minmax(0, 1fr) auto !important; }
         .agents-stats dt, .agents-stats dd { min-width: auto !important; overflow-wrap: normal !important; }
       ` });
       const before = await check(ctx);
@@ -181,10 +181,11 @@ test("experiment detail Recorded effort passes and evidence machinery is covered
     const before = await check(ctx);
     assert.equal(before.fingerprint, "ui.cramped-wrap|analytics-experiment-detail|dark|1440|default");
     assert.ok(!(before.measurements.failures || []).some((f) => /^Recorded effort:/.test(f.text)), JSON.stringify(before));
-    const efforts = ctx.page.locator(".ex-crew-rows span.mx-muted", { hasText: "Recorded effort:" });
-    assert.match(await efforts.first().textContent(), /^Recorded effort: unknown crew · model-00/);
-    assert.match(await efforts.first().textContent(), /model-39/);
-    assert.equal((await efforts.nth(1).textContent()).trim(), "Recorded effort: unknown");
+    const effort = ctx.page.locator(".ex-crew-rows details.ex-effort");
+    await effort.locator("summary").click();
+    assert.match(await effort.locator("li").first().textContent(), /^unknown crew · model-00/);
+    assert.match(await effort.locator("li").last().textContent(), /model-39/);
+    assert.equal((await ctx.page.locator(".ex-crew-rows span.ex-effort").textContent()).trim(), "Recorded effort: unknown");
     assert.equal(await handles(), 0, "a passing result stamps no handles");
 
     // The evidence machinery below needs a failing result: stage one with a

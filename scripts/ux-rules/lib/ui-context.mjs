@@ -359,6 +359,7 @@ async function openTarget(ctx, browser, target, baseUrl, placeholders) {
   // deferred renders scheduled with timers still happen, deterministically.
   await page.clock.runFor(3000).catch(() => {});
   if (target.state !== "loading") {
+    if (view.activate) await page.locator(view.activate).first().click({ timeout: 30000 });
     await page
       .locator(view.ready)
       .first()
@@ -769,6 +770,8 @@ const H = {
     };
   },
   activeRoot() {
+    const dialogs = [...document.querySelectorAll("dialog[open]")].filter((dialog) => H.visible(dialog));
+    if (dialogs.length) return dialogs[dialogs.length - 1];
     const panes = [...document.querySelectorAll(".tab-pane")].filter((pane) => H.visible(pane));
     return panes[panes.length - 1] ?? document.body;
   },
