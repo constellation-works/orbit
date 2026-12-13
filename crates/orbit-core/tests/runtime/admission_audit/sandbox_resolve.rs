@@ -50,7 +50,7 @@ fn registered_checkout_denies_live_orbit_versioned_stores() {
         std::fs::create_dir_all(worktree.join(".orbit/resources")).expect("worktree resources");
         std::fs::write(worktree.join(".orbit/config.toml"), "versioned = true")
             .expect("worktree config");
-        let resolved = EngineHost::new(&runtime)
+        let resolved = EngineHost::new(runtime.run())
             .resolve_executor_sandbox("claude", None, Some(&worktree))
             .expect("resolve worktree sandbox")
             .expect("sandbox");
@@ -339,7 +339,7 @@ fn macos_reviewer_profile_grants_no_source_or_workspace_writes() {
             Some(orbit_types::workflow::ExecutorSandboxKind::MacosSandboxExec),
         );
         for cwd in [&inspection_root, &worktree] {
-            let sandbox = EngineHost::new(&runtime)
+            let sandbox = EngineHost::new(runtime.run())
                 .resolve_executor_sandbox(provider, Some("reviewer"), Some(cwd))
                 .expect("resolve reviewer sandbox")
                 .expect("macOS sandbox");
@@ -428,7 +428,7 @@ fn macos_writer_from_a_managed_worktree_keeps_its_policy_inside_the_worktree() {
             Some(orbit_types::workflow::ExecutorSandboxKind::MacosSandboxExec),
         );
         for (profile, writable, denied, not_granted) in &cases {
-            let sandbox = EngineHost::new(&runtime)
+            let sandbox = EngineHost::new(runtime.run())
                 .resolve_executor_sandbox(provider, Some(profile), Some(&worktree))
                 .expect("resolve writer sandbox")
                 .expect("macOS sandbox");

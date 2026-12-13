@@ -301,7 +301,7 @@ fn macos_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
     assert_codex_side_roots_configured(&runtime);
 
     for cwd in [&fixture.worktree, &fixture.recovery] {
-        let resolved = EngineHost::new(&runtime)
+        let resolved = EngineHost::new(runtime.run())
             .resolve_executor_sandbox("codex", None, Some(cwd))
             .expect("resolve Codex sandbox")
             .expect("descriptor");
@@ -354,7 +354,7 @@ fn macos_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
     let semantic_db = seed_indexed_task(&runtime);
     let fixture = CodexSideRootFixture::new(&runtime);
 
-    let resolved = EngineHost::new(&runtime)
+    let resolved = EngineHost::new(runtime.run())
         .resolve_executor_sandbox("claude", Some("reviewer"), Some(&fixture.worktree))
         .expect("resolve reviewer sandbox")
         .expect("descriptor");

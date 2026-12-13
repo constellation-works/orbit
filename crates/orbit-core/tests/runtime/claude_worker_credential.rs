@@ -26,7 +26,7 @@ const REMEDY_MARK: &str = "setup-token";
 
 fn submit(runtime: &OrbitRuntime, allowed: &[String]) -> Result<(), OrbitError> {
     orbit_core::app::run::submit_workspace_auto_run(
-        runtime,
+        runtime.run(),
         orbit_core::app::run::AutoDrainRequest {
             for_seconds: Some(600),
             max_active_leaf_runs: Some(1),
@@ -61,7 +61,7 @@ fn admit(runtime: &OrbitRuntime, allowed: &[String]) {
 /// even though its worker never starts.
 fn drain_input(runtime: &OrbitRuntime) -> Value {
     orbit_core::app::run::list_job_runs(
-        runtime,
+        runtime.run(),
         JobRunListParams {
             job_id: Some("workspace_auto_pipeline".to_string()),
             limit: Some(1),
@@ -80,7 +80,7 @@ fn drain_input(runtime: &OrbitRuntime) -> Value {
 /// admission added its own run rather than reading back an earlier one.
 fn drain_run_count(runtime: &OrbitRuntime) -> usize {
     orbit_core::app::run::list_job_runs(
-        runtime,
+        runtime.run(),
         JobRunListParams {
             job_id: Some("workspace_auto_pipeline".to_string()),
             limit: Some(100),
@@ -92,7 +92,7 @@ fn drain_run_count(runtime: &OrbitRuntime) -> usize {
 }
 
 fn remedy_warnings(runtime: &OrbitRuntime) -> usize {
-    orbit_core::app::run::submission_notices(runtime, SubmissionKind::Drain)
+    orbit_core::app::run::submission_notices(runtime.run(), SubmissionKind::Drain)
         .warnings()
         .iter()
         .filter(|warning| warning.contains(REMEDY_MARK))
@@ -159,7 +159,7 @@ fn a_claude_provider_alias_is_excluded_and_refused_like_its_canonical_provider()
 
     let allowed = ["writer".to_string()];
     let refusal = match orbit_core::unit::distributed::submit_workspace_pull_run(
-        &runtime,
+        runtime.run(),
         WorkspacePullRequest {
             selector: "owner-machine/ws_claude_credential",
             for_seconds: Some(60),
@@ -195,7 +195,7 @@ fn an_allow_crew_naming_only_claude_crews_is_refused_with_the_remediation() {
             "{refusal}"
         );
         assert!(
-            orbit_core::app::run::list_job_runs(&runtime, JobRunListParams::default())
+            orbit_core::app::run::list_job_runs(runtime.run(), JobRunListParams::default())
                 .unwrap()
                 .is_empty(),
             "a refused window persists no run"
@@ -244,7 +244,7 @@ fn a_pull_drain_without_a_worker_credential_refuses_a_claude_only_window_before_
         let allowed = [writer.to_string()];
 
         let refusal = match orbit_core::unit::distributed::submit_workspace_pull_run(
-            &runtime,
+            runtime.run(),
             WorkspacePullRequest {
                 selector: "owner-machine/ws_claude_credential",
                 for_seconds: Some(60),

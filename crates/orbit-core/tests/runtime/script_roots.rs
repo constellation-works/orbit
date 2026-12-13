@@ -301,7 +301,7 @@ fn strict_containment_refuses_every_script_step_on_macos() {
         message,
         record,
     } = Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &request(),
     )
     else {
