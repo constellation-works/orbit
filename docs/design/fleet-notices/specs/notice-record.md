@@ -118,13 +118,22 @@ Every notice has an `expires_at`; there is no "never". Defaults and caps, all fi
 | Cap, `agent` (default = cap) | — (refused) | 24 h | — (refused) | 24 h |
 | Resident cycle | 72 h default, 7 d cap | 24 h | — (refused) | 24 h; the status line is set to twice the heartbeat |
 
-A resident's post renews its expiry from the time of that post, except one that writes nothing: a
-[repeat](#retries), and a `warn` that restates the open warning of the same mandate within 24 hours
-of that warning's `updated_at`. The restatement keeps the same title and evidence, keeps the scope
-and linked task where the post names them, and keeps the body unless the post cites evidence. It
-returns `updated` and leaves `expires_at`, `updated_at` and `reports` as they were. Once 24 hours
-have passed, the same warn is an ordinary update and renews the expiry
-([notice-authority](./notice-authority.md#resident-mandates)).
+An ordinary resident post sets expiry from the time of that post. An exact [repeat](#retries) writes
+nothing. A `warn` restatement of the open warning by the same mandate within 24 hours of its
+`updated_at` also writes nothing when it keeps the same title and evidence, scope and linked task
+where named, and body unless the post cites evidence, and its expiry request matches the latest
+write. Compare the request as sent (`expires_in_hours` or `expires_at`), not the instant a relative
+duration resolves to. A suppressed restatement returns `updated` and leaves `expires_at`,
+`updated_at` and `reports` unchanged. If a valid expiry request changes, including from a relative
+duration to an absolute instant or vice versa, the post follows the ordinary update path: it applies
+the requested expiry, advances `updated_at` and increments `reports`; `revision` changes only if a
+content field changes. After 24 hours, even an otherwise matching valid restatement follows the
+ordinary update path and counts another report ([notice-authority](./notice-authority.md#resident-mandates)).
+
+For example, a sequence that creates a warn with `expires_in_hours: 12`, changes it to
+`expires_in_hours: 3`, repeats that same relative request, changes to an absolute `expires_at`, then
+repeats that same absolute request increments `reports` for the two changed requests; the two
+unchanged requests do not increment it.
 
 A requested expiry beyond the poster's cap is refused (`notice_expiry_exceeds_cap`), never
 clamped silently. An expiry in the past or less than 5 minutes ahead is refused. A non-repeat

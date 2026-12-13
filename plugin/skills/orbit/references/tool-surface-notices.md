@@ -50,11 +50,22 @@ terms: it may also post `warn`, needs no linked task or evidence, and keeps one
 `info` status line under `resident:<mandate>:status` whose expiry Orbit sets to
 twice the mandate's heartbeat (naming an expiry there is refused).
 
-A resident warning lasts 72 h by default, at most 168 h. Repeating the
-same ask and evidence within 24 h does not renew it or count another report.
-Change the title when the ask changes. When a warning cites a decision,
-the sweep checks its answer and any required applications before closing
-it, even if a linked task is already done.
+A resident warning lasts 72 h by default, at most 168 h. Within 24 h of its
+last update, a restatement with the same title and evidence, scope and linked
+task when specified, and body unless evidence is cited is suppressed only
+when its expiry request also matches the latest write.
+
+Compare the request as sent: the relative `expires_in_hours` value or absolute
+`expires_at` value; do not compare a relative request with the instant it
+resolves to. An unchanged request leaves `expires_at`, `updated_at` and
+reports unchanged. A changed, valid relative or absolute expiry request is
+applied as an ordinary post and counts another report, even when the ask and
+evidence stay the same.
+
+After 24 h, a valid restatement is an ordinary post and counts another report.
+Change the title when the ask changes. When a warning cites a decision, the
+sweep checks its answer and any required applications before closing it, even
+if a linked task is already done.
 
 An omitted key on a resident's warn is `resident:<mandate>:` plus
 the usual derived key. Keys under `resident:` are refused for every other
