@@ -249,7 +249,7 @@ and `cancelled` runs fail the source-repair status gate while the task is
 `blocked` (and `blocked` cannot transition back to `review`), so discard the
 candidate with `orbit task update <task-id> --status backlog
 --discard-candidate` (or `orbit task requeue <task-id> --discard-candidate
---reason '<why the candidate should be discarded>')`
+--reason '<why the candidate should be discarded>'`)
 to close the pull request and implement fresh.
 
 #### Field prerequisites (`unmet_acceptance` and `policy_digest`)

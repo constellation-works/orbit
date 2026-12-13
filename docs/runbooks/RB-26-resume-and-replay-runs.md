@@ -348,6 +348,6 @@ The task readout's `resume_command` names the same command. It appears only whil
 - it is an exact owner-local single-task execution of the task;
 - it has no discard recorded since it started.
 
-A block decision raised before this change can still show a requeue. Answering it with a requeue, or with a rewrite that keeps the candidate, is refused without writing anything. The refusal names `orbit job resume <run>` and the explicit `orbit task requeue <task> --discard-candidate --reason '<why the candidate should be discarded>'`.
+A block decision raised before this change can still show a requeue. Answering it with a requeue, or with a rewrite that keeps the candidate, is refused without writing anything. The refusal names `orbit job resume <run>` and the discard form `orbit task requeue <task> --discard-candidate`, without a reason. A runnable operator command must add the required reason, for example `orbit task requeue <task-id> --discard-candidate --reason '<why the candidate should be discarded>'`.
 
 Discarding stays an explicit operator choice. Escalations of other failures keep their **Done — requeue** answer and its guarded requeue.
