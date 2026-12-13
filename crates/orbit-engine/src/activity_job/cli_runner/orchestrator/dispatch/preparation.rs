@@ -319,13 +319,14 @@ fn isolated_checkout() -> Result<(tempfile::TempDir, SourceCheckout), DispatchEr
     let cwd = cwd.join("work");
     std::fs::create_dir(&cwd)
         .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
+    let subprocess_cwd_string = Some(cwd.display().to_string());
     let source = SourceCheckout {
         source_cwd: Some(cwd.clone()),
         inspection: None,
         inspection_input: None,
         inspection_task_ctx: None,
-        subprocess_cwd_string: Some(cwd.display().to_string()),
         subprocess_cwd: Some(cwd),
+        subprocess_cwd_string,
     };
     Ok((scratch, source))
 }
