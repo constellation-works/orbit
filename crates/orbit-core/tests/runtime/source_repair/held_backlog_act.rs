@@ -266,8 +266,29 @@ fn a_refusal_at_the_call_keeps_the_unresolved_state_and_substitutes_nothing() {
     assert_ne!(holder.status, TaskStatus::Done, "the holder stays open");
 }
 
+/// A changed digest cannot reuse an existing preservation of the same run.
+fn a_changed_backlog_return_with_a_preservation_is_refused_at_raise() {
+    let (mut f, _) = escalated_handoff_fixture(None, None);
+    f.add_human_crew();
+    super::handoff_requeue::requeue(&f, false).unwrap();
+    assert_eq!(recorded(&f, "published_owner_requeued"), 1);
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.update",
+        json!({"id": f.task, "status": "blocked"}),
+    )
+    .unwrap();
+    let mut act = backlog_return(&f);
+    act["input"]["complexity"] = json!("hard");
+    let error = raise(&f, vec![act]).unwrap_err().to_string();
+    assert!(error.contains("already preserved on the task"), "{error}");
+    assert!(act_requests(&f).is_empty());
+    assert_eq!(status(&f), TaskStatus::Blocked);
+}
+
 crate::scenario_table!(
     held_backlog_act_scenarios,
+    a_changed_backlog_return_with_a_preservation_is_refused_at_raise,
     a_backlog_return_the_held_delivery_refuses_is_not_raised,
     a_hold_that_arrives_after_the_raise_supersedes_the_approval,
     a_refusal_at_the_call_keeps_the_unresolved_state_and_substitutes_nothing
