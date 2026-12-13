@@ -109,8 +109,8 @@ function trippedBreaker(routine) {
 // update time while a trial runs or a bypass is pending, and an event trial
 // keeps a backoff time that has already passed.
 function breakerTrial(routine, breaker) {
-  if (routineState(routine) !== "active") return { kind: "idle" };
   if (breaker.trial_phase === "in_flight") return { kind: "running" };
+  if (routineState(routine) !== "active") return { kind: "idle" };
   if (breaker.trial_phase !== "armed") return { kind: "none" };
   const at = Date.parse(breaker.trial_expected_at);
   if (!Number.isFinite(at)) return { kind: "event" };
@@ -589,6 +589,11 @@ function routineRow(payload, routine, workspaceId) {
       operationCell("Cadence", [...cadence, routineEditButton({ payload, routine, onOpened: () => { if (routinesRenderOperations) routinesRenderOperations(operationsState.lastOperations || payload, { force: true }); } })]),
       trial.kind !== "idle"
         ? trialCell(trial)
+        : breaker && state !== "active"
+        ? operationCell("Next fire", [
+          el("span", { class: "operation-cell-main muted", text: nextAt ? `would be ${clockHm(nextAt)}` : "Paused", title: nextAt ? time(nextAt) : "" }),
+          el("span", { class: "operation-cell-sub", text: nextAt ? "paused · hypothetical" : "no scheduled fire" }),
+        ])
         : routine.enabled
         ? whenCell("Next fire", nextAt, { fallback: nextEvaluationText(routine.next_evaluation, routine.next_due, routine.trigger) })
         : operationCell("Next fire", [el("span", { class: "operation-cell-main muted", text: nextAt ? `would be ${clockHm(nextAt)}` : "Paused" })]),

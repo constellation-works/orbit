@@ -45,9 +45,14 @@ The strip summary counts trials separately from scheduled fires (for example,
 `2 fires from 1 active routine · 1 breaker trial`).
 
 While the breaker is open the strip hides that routine's repeated cron
-projection and plots only the single trial. An enabled tripped routine's card
-reports **Next trial** instead of **Next fire**. A trial that succeeds closes
-the breaker and the routine fires as scheduled again; see
+projection and plots only the single trial. An active tripped routine's card
+reports **Next trial** instead of **Next fire**: a timed trial shows its
+countdown, and an event trial waits for its next event. If the routine is
+paused or otherwise inactive, its card shows the next fire only as a
+hypothetical slot, without a live countdown. A trial already in flight stays
+visible while the routine is paused. After it resumes, an active routine again
+shows its timed or event trial. A trial that succeeds closes the breaker and
+the routine fires as scheduled again; see
 [Recover a tripped routine](/how-to/recurring-work/#recover-a-tripped-routine).
 
 ### Scheduler clock
