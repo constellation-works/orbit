@@ -98,7 +98,7 @@ Before creating a snapshot, restore root, pristine copy, builds directory or res
 
 For `--candidate-worktree`, `build-pair.sh` checks the filesystem holding the temporary index and objects (`TMPDIR`, or `/tmp` when unset) before creating them. It still checks the builds directory on its own filesystem, which may differ.
 
-Each script removes its scratch directories on exit: exported sources, target directories and `paired.py`'s `.work/` (fixed root, pristine copy and control binary). On failure, each script removes its output directory too, except that a refused parity check keeps `parity.json` for diagnosis. Pass `--keep` to retain everything for debugging.
+Each script removes its scratch directories on exit: exported sources, target directories and `paired.py`'s `.work/` (fixed root, pristine copy and control binary). On failure, each script removes its output directory too. A refused parity check keeps `parity.json`, and a refused fixture reset keeps both `parity.json` and `paired-summary.json` for diagnosis. Pass `--keep` to retain separate full restores for debugging.
 
 ## Choose the baseline and candidate
 
@@ -413,11 +413,17 @@ A command started via `proc.spawn` (Orbit's subprocess tool) inside an activity 
 
 A paired run verifies the complete snapshot, restores and path-rewrites once into `<results>/.work/root` (`<results>` is `--out`), and saves a pristine copy at `<results>/.work/pristine`. That first restore serves the first parity observation without a reset.
 
-Every later parity observation and round resets `<results>/.work/root` synchronously from `<results>/.work/pristine` using `rsync -aX --checksum --delete` (preserving extended attributes and file contents; `rsync` is required on the host). Checksumming reads both trees while copying only changed files and deleting new ones. No reset overlaps sampling.
+Every later parity observation and round resets `<results>/.work/root` synchronously from `<results>/.work/pristine`. The default `--reset-mode checksum` uses `rsync -aX --checksum --delete`. Rsync checksums both trees, copies changed files, removes added entries and restores extended attributes. Each reset finishes before the next arm starts.
+
+`--reset-mode cached-checksum` opts into caching SHA-256 digests of the pristine copy once. Each reset hashes matching-size files in the fixed root. Rsync transfers the files whose bytes differ, then reconciles the full tree for missing or differently sized files, additions and metadata. Before starting the next arm, the harness checks paths, modes, ownership, nanosecond mtimes, extended attributes, content and unchanged file inodes against the baseline and pre-reset root. It reuses the pre-reset digest where the file identity and stat fingerprint still match. This includes SQLite files and their sidecars.
+
+The cached mode requires readable regular files and directories in the initial restore, Python xattr support and rsync with xattrs, nanosecond mtime comparison and NUL-delimited file lists. The pristine tree is private to the harness and must stay immutable. The harness refuses traversal across filesystem devices and rejects hard-linked regular files in cached mode. Arm processes must be stopped before reset, with no other writers. A capability or verification failure refuses the whole run and records the attempted mode and reason in both reports. Start a new run in a fresh output directory with the default checksum mode for the strict fallback. One run always uses one strategy.
+
+Disposable block snapshots and reflink copies were evaluated as alternatives. They depend on filesystem or volume support, and replacing the fixed tree with a clone does not preserve the device and inode identities in warmed envelope proofs. File-by-file reflinking would still need to identify changed files and reconcile deletions and metadata. The cached mode keeps the existing root and uses rsync for that reconciliation. Quick checks based only on size and mtime would miss equal-size, equal-mtime writes. The evaluation used synthetic fixtures and deterministic I/O counts.
 
 Setup and checksum scans still generate heavy disk IO on live-sized fixtures alongside other host activity. In November 2026, a 3 × 10 `doctor` CLI run on a 33.4 GB, 547,840-file `ws_orbit` snapshot took about 62 minutes. That run used binaries `dcd16ce91` and `2c38e9f8` with `paired.py` from `agent-main` `a1082a9f`. One-minute IO-full readings peaked at 27.54%, with two consecutive readings at or above 20%. These host-dependent figures are not a guarantee.
 
-With `--keep`, each parity observation and round gets its own full restore (`root-parity-<arm>` or `root-<arm>-<round>` under `<results>/.work/`), kept for diagnosis at higher IO cost.
+With `--keep`, each parity observation and round gets its own full restore (`root-parity-<arm>` or `root-<arm>-<round>` under `<results>/.work/`), kept for diagnosis at higher IO cost. `--keep` and `--reset-mode` are mutually exclusive.
 
 The protocol does not exempt its IO or change drain throttle thresholds, which are fixed rather than settings. Monitor `/proc/pressure/io` and schedule or investigate runs that sustain pressure.
 
@@ -495,6 +501,7 @@ The global store and task index are copied table by table inside one read transa
 | `command`, `http_path` | `--parity` string (`null` if omitted) and HTTP path (`null` in CLI mode). |
 | `masks`, `row_masks` | `--parity-mask` names and ordered `--parity-mask-row` selectors. |
 | `limits` | `command_timeout_seconds` and `output_limit_bytes`. |
+| `fixture_reset` | Requested mode (or `null`), effective `mode`, selection or refusal `reason`, `setup_bytes_hashed` and per-reset `runs`. |
 | `prepare` | Prepare `commands` and per-root `runs` (`arm`, `label`, `command`, `exit`, `ms`). |
 | `match`, `differing_arms` | `match` is `true` only when `observation_failures` and `differing_arms` are both empty. |
 | `observation_failures` | Map of arm to failure reason; empty when every arm succeeded. |
@@ -503,6 +510,8 @@ The global store and task index are copied table by table inside one read transa
 Each normalized output is `{format: json|text, value}` after masking. A parity command that hit a bound records `exit: null`, `stopped` (naming the flag) and `bound` (`name`, `value`) instead of `output`.
 
 A CLI run without `--parity` leaves every arm record empty (a missing observation). An HTTP-only run without `--parity` has `command: null` and arm records holding `http` alone.
+
+Reset records name the target `label` and report `status`, `bytes_hashed`, `files_copied` and `entries_deleted`. The byte proxy counts logical file bytes hashed for selection and verification. For checksum rsync, it counts sender regular-file bytes plus matching-size receiver regular-file bytes. It excludes transfer checksums, filesystem caching and the initial restore. Cached setup hashes both initial trees once and reports that count separately. Copy and deletion counts come from rsync's itemized regular-file transfers and deleted entries. Full restores have no reset records.
 
 ### `raw.json`
 
@@ -517,12 +526,15 @@ A CLI run without `--parity` leaves every arm record empty (a missing observatio
 | `surface`, `protocol` | Measured surface and protocol settings (`rounds`, `samples`, `warmup`, `gap_ms`, `aggregation`, plus command limits). |
 | `round_order`, `revisions`, `binary_sha256` | Interleaved arm order, base/candidate revision metadata and per-arm binary digests. |
 | `prepare` | Same shape as `parity.json`, covering both parity and round roots. |
+| `fixture_reset` | Same shape as `parity.json`, covering both parity and round resets. |
 | `snapshot` | `path`, `snapshot_epoch`, `source_workspace` and `manifest_summary`. |
 | `round_p95_ms`, `median_p95_ms` | Per-round nearest-rank p95s and per-arm median p95s. |
 | `control_spread_ms` | `value`, `control_range` and `control_vs_base`. |
 | `candidate_minus_base_ms`, `bound_ms`, `verdict`, `reason` | Delta, configured bound, verdict and human-readable reason. |
 | `network`, `host_pressure` | Network isolation (`isolated`, `method` or `reason`) and per-round `before`/`after` `loadavg` and `orbit_leaf_processes`. |
 | `lane`, `host`, `machine_id` | Perf lane holder record, hostname and machine id. |
+
+When setup or reset refuses the run, `paired-summary.json` records `verdict: refused`, the reason and the reset evidence. In that case `parity.json` also includes the reset attempts up to the refusal.
 
 <a id="refusals"></a>
 

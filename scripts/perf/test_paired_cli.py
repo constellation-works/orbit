@@ -17,7 +17,9 @@ import fcntl
 import os
 import selectors
 import shlex
+import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -388,6 +390,9 @@ case "$mode" in
   xattr-parity|xattr-timed)
     exec {python} -I {xattr_driver} "$role" "$marks" "$mode"
     ;;
+  reset-probe)
+    exec {python} -I "$marks/reset_probe.py" "$marks"
+    ;;
   *)
     printf 'unexpected %s\\n' "$mode" >&2
     exit 3
@@ -551,6 +556,96 @@ if "user.original" in observed:
     os.removexattr(target, "user.original")
 os.setxattr(target, "user.fixture_probe", f"{mode}:{role}".encode())
 print(json.dumps(observed, sort_keys=True))
+"""
+
+RESET_FIXTURE_BOOTSTRAP = PASSWD_HOME_PATCH + r"""
+import os, runpy, shutil, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).resolve().parent))
+import fixture
+
+restore = fixture.restore_root
+def restore_with_probe(snapshot, into, manifest):
+    info = restore(snapshot, into, manifest)
+    shutil.copytree(Path(os.environ["PAIRED_TEST_MARKS"]) / "reset-source",
+                    Path(info["cwd"]) / "reset-data")
+    return info
+fixture.restore_root = restore_with_probe
+"""
+
+BROKEN_RESET = r"""
+import fixture_reset
+sync_tree = fixture_reset.sync_tree
+def skip_same_size_repairs(src, dest, *options, **kwargs):
+    if "--files-from=-" not in options:
+        sync_tree(src, dest, *options, **kwargs)
+fixture_reset.sync_tree = skip_same_size_repairs
+"""
+
+RUN_PAIRED = """
+script = sys.argv[1]
+sys.argv = [script] + sys.argv[2:]
+runpy.run_path(script, run_name="__main__")
+"""
+
+RESET_PROBE = r"""
+import hashlib, json, os, sqlite3, stat, sys
+from pathlib import Path
+
+def tree_state(directory, *, include_identity=False):
+    entries = {}
+    for path in sorted(directory.rglob("*")):
+        info = path.lstat()
+        record = {
+            "mode": info.st_mode, "uid": info.st_uid, "gid": info.st_gid,
+            "mtime_ns": info.st_mtime_ns,
+            "xattrs": {name: os.getxattr(path, name).hex() for name in os.listxattr(path)},
+        }
+        if stat.S_ISREG(info.st_mode):
+            record["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        if include_identity:
+            record["identity"] = [info.st_dev, info.st_ino, info.st_ctime_ns]
+        entries[str(path.relative_to(directory))] = record
+    return entries
+
+data = Path.cwd() / "reset-data"
+root = data.parents[1]
+pristine = root.parent / "pristine"
+observed = {
+    "root": str(root), "home": os.environ["HOME"], "cwd": str(Path.cwd()),
+    "state": tree_state(data), "unchanged_inode": (data / "unchanged").stat().st_ino,
+}
+db = sqlite3.connect(data / "store.sqlite")
+observed["rows"] = db.execute("SELECT value FROM fixture ORDER BY value").fetchall()
+assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+db.execute("UPDATE fixture SET value = 'dirty' WHERE value = 'wal'")
+db.commit()
+assert (data / "store.sqlite-wal").stat().st_size > 0
+assert (data / "store.sqlite-shm").exists()
+
+target = data / "same size\nfile"
+info = target.stat()
+target.write_bytes(b"dirty")
+os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+target.chmod(0o600)
+os.removexattr(target, "user.fixture")
+os.setxattr(target, "user.extra", b"mutation")
+(data / "deleted").unlink()
+(data / "added").mkdir()
+(data / "added" / "child").symlink_to(data / "unchanged")
+directory = data / "directory"
+directory_info = directory.stat()
+directory.chmod(0o700)
+os.setxattr(directory, "user.fixture", b"mutation")
+os.utime(directory, ns=(directory_info.st_atime_ns, directory_info.st_mtime_ns + 1))
+
+if pristine.is_dir():
+    observed["pristine"] = tree_state(pristine, include_identity=True)
+with open(Path(sys.argv[1]) / "reset-observations.jsonl", "a") as handle:
+    handle.write(json.dumps(observed) + "\n")
+print("observed", flush=True)
+# Leave committed WAL and SHM on disk without leaving a writer running.
+os._exit(0)
 """
 
 
@@ -1164,6 +1259,137 @@ runpy.run_path(script, run_name="__main__")
         reset_obs = self._run_xattr_check(
             bootstrap=original_xattr_bootstrap, expected_attrs=expected)
         self.assertEqual(reset_obs, keep_obs)
+
+    def stage_reset_fixture(self) -> None:
+        self._require_xattr_support()
+        source = self.marks / "reset-source"
+        source.mkdir()
+        (source / "unchanged").write_bytes(b"u" * (128 * 1024))
+        (source / "deleted").write_bytes(b"restore this file")
+        target = source / "same size\nfile"
+        target.write_bytes(b"clean")
+        target.chmod(0o640)
+        os.setxattr(target, "user.fixture", b"baseline")
+        (source / "directory").mkdir()
+        (source / "directory").chmod(0o750)
+        os.setxattr(source / "directory", "user.fixture", b"baseline")
+
+        # Freeze a checkpointed database and a valid WAL containing a second
+        # row while the seed connection still owns its WAL. Starts without SHM.
+        seed = self.marks / "seed.sqlite"
+        db = sqlite3.connect(seed)
+        try:
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+            db.execute("CREATE TABLE fixture (value TEXT)")
+            db.execute("INSERT INTO fixture VALUES ('main')")
+            db.commit()
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            db.execute("INSERT INTO fixture VALUES ('wal')")
+            db.commit()
+            shutil.copy2(seed, source / "store.sqlite")
+            shutil.copy2(seed.with_name("seed.sqlite-wal"), source / "store.sqlite-wal")
+        finally:
+            db.close()
+        for path in source.iterdir():
+            mtime = 1_700_000_000_000_000_123
+            os.utime(path, ns=(mtime, mtime))
+        (self.marks / "reset_probe.py").write_text(RESET_PROBE)
+
+    def reset_observations(self) -> list[dict]:
+        path = self.marks / "reset-observations.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+    def test_reset_cached_checksums_match_full_restore_with_less_hashing(self) -> None:
+        self.stage_reset_fixture()
+        source = self.marks / "reset-source"
+        original = {path.name: (path.stat(), sha256_file(path))
+                    for path in source.iterdir() if path.is_file()}
+        reports = {}
+        observations = {}
+        for mode, flags in (("full-restore", ("--keep",)), ("checksum", ()),
+                            ("cached-checksum", ("--reset-mode", "cached-checksum"))):
+            with self.subTest(mode=mode):
+                (self.marks / "reset-observations.jsonl").write_text("")
+                result, out = self.run_paired("--parity", "reset-probe", *flags,
+                                              surface=("--cli", "reset-probe"),
+                                              bootstrap=RESET_FIXTURE_BOOTSTRAP + RUN_PAIRED)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                parity = json.loads((out / "parity.json").read_text())
+                self.assertIs(parity["match"], True)
+                report = json.loads((out / "paired-summary.json").read_text())["fixture_reset"]
+                self.assertEqual(report["mode"], mode)
+                self.assertEqual(report["runs"][:2], parity["fixture_reset"]["runs"])
+                self.assertEqual(parity["fixture_reset"]["mode"], mode)
+                self.assertEqual(parity["fixture_reset"]["reason"], report["reason"])
+                reports[mode] = report
+                observations[mode] = self.reset_observations()
+                self.assertEqual(len(observations[mode]), 6)
+                for observation in observations[mode]:
+                    root = Path(observation["root"])
+                    self.assertEqual(Path(observation["home"]), root / "home")
+                    self.assertEqual(Path(observation["cwd"]), root / "checkout")
+                    self.assertEqual(observation["rows"], [["main"], ["wal"]])
+
+        full = observations["full-restore"]
+        self.assertEqual(len({obs["root"] for obs in full}), 6)
+        for mode in ("checksum", "cached-checksum"):
+            fixed = observations[mode]
+            self.assertEqual(len({obs["root"] for obs in fixed}), 1)
+            self.assertEqual(len({obs["unchanged_inode"] for obs in fixed}), 1)
+            self.assertEqual([obs["pristine"] for obs in fixed], [fixed[0]["pristine"]] * 6)
+        cached = observations["cached-checksum"]
+        self.assertEqual([obs["state"] for obs in cached], [obs["state"] for obs in full])
+        self.assertEqual(cached[0]["state"], {
+            name.removeprefix("checkout/reset-data/"): {
+                key: value for key, value in record.items() if key != "identity"
+            }
+            for name, record in cached[0]["pristine"].items()
+            if name.startswith("checkout/reset-data/")
+        })
+        for name, (info, digest) in original.items():
+            current = (source / name).stat()
+            self.assertEqual((current.st_ino, current.st_ctime_ns, sha256_file(source / name)),
+                             (info.st_ino, info.st_ctime_ns, digest))
+
+        strict = reports["checksum"]
+        self.assertEqual(strict["reason"], "default")
+        self.assertEqual(strict["setup_bytes_hashed"], 0)
+        self.assertEqual(reports["full-restore"]["runs"], [])
+        cheaper = reports["cached-checksum"]
+        self.assertGreater(cheaper["setup_bytes_hashed"], 0)
+        self.assertEqual(cheaper["requested_mode"], "cached-checksum")
+        self.assertEqual([run["label"] for run in cheaper["runs"]],
+                         ["parity-candidate", "parity-control", "base-0", "candidate-0", "control-0"])
+        self.assertEqual(len(strict["runs"]), len(cheaper["runs"]))
+        for default_run, cached_run in zip(strict["runs"], cheaper["runs"]):
+            self.assertEqual(cached_run["status"], "passed")
+            self.assertEqual(cached_run["files_copied"], default_run["files_copied"])
+            self.assertEqual(cached_run["entries_deleted"], default_run["entries_deleted"])
+            self.assertGreater(cached_run["files_copied"], 0)
+            self.assertGreater(cached_run["entries_deleted"], 0)
+            self.assertLess(cached_run["bytes_hashed"], default_run["bytes_hashed"])
+
+    def test_reset_cached_checksums_refuse_a_skipped_same_size_repair(self) -> None:
+        self.stage_reset_fixture()
+        result, out = self.run_paired(
+            "--parity", "reset-probe", "--reset-mode", "cached-checksum",
+            surface=("--cli", "reset-probe"),
+            bootstrap=RESET_FIXTURE_BOOTSTRAP + BROKEN_RESET + RUN_PAIRED,
+        )
+        self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
+        self.assertIn("fixture reset content mismatch", result.stderr)
+        self.assertFalse((out / "raw.json").exists())
+        self.assertEqual(len(self.reset_observations()), 1)
+        parity = json.loads((out / "parity.json").read_text())
+        summary = json.loads((out / "paired-summary.json").read_text())
+        self.assertIs(parity["match"], False)
+        self.assertEqual(summary["verdict"], "refused")
+        self.assertEqual(parity["fixture_reset"], summary["fixture_reset"])
+        report = summary["fixture_reset"]
+        self.assertEqual(report["mode"], "cached-checksum")
+        self.assertIn("parity-candidate: fixture reset content mismatch", report["reason"])
+        self.assertEqual([(run["label"], run["status"]) for run in report["runs"]],
+                         [("parity-candidate", "refused")])
 
     def doctor_row_masks(self) -> tuple[str, ...]:
         return (
