@@ -180,6 +180,14 @@ starlight-toc h2 {
   color: var(--orbit-text-2);
 }
 
+.sl-container > h1 {
+  font-weight: 600;
+}
+
+.sl-markdown-content :is(h2, h3, h4, h5, h6) {
+  font-weight: 550;
+}
+
 /* A hairline and a fixed step of space open each section, so a long page
    reads as a list of sections rather than one column of text. */
 .sl-markdown-content .sl-heading-wrapper.level-h2 {
