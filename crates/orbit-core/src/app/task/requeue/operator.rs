@@ -638,8 +638,8 @@ pub(super) fn operator_discard_hint(id: &str, status: TaskStatus) -> String {
             "discard the candidate with `orbit task update {id} --status backlog --discard-candidate` \
              on the operator CLI (orbit.task.update MCP does not accept `discard_candidate`), or \
              requeue the blocked task with the discard option (the dashboard's requeue, or \
-             `orbit task requeue {id} --discard-candidate`), to close it and let the next run \
-             implement fresh"
+             `orbit task requeue {id} --discard-candidate --reason '<why the candidate should be discarded>'`), \
+             to close it and let the next run implement fresh"
         )
     } else {
         format!(

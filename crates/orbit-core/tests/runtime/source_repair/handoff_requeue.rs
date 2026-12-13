@@ -447,6 +447,7 @@ fn changed_or_discarded_candidates_are_refused_with_a_discard_exit() {
         error.contains("--discard-candidate"),
         "the mismatch offers its exit: {error}"
     );
+    super::requeue_command::assert_displayed_requeue_commands(&error, &f.task);
     let forge = delivery_forge(&f);
     f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     let answer = requeue(&f, true).unwrap();
