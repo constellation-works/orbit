@@ -115,11 +115,15 @@ refused until it is answered. An approval request that the
 
 Agent-raised requests have three independent caps, each checked before a new
 request is written. A workspace holds at most 20 open agent-raised requests. One
-filer, the writer label the raise is attributed to (the agent family named by
-`agent` or `model`, otherwise the process actor label), holds at most 5 across
-every session in the workspace. Over MCP, one MCP session holds at most 5 open
-requests; a raise with no MCP session, such as one from the local CLI, skips that
-cap. Past any cap the raise is refused and no new request is created.
+filer—the resolved writer label for the raise—holds at most 5 open requests
+across all sessions in the workspace. An explicit `agent` or `model` supplies
+that label; otherwise Orbit resolves it from the caller. For an MCP raise,
+session provenance can supply the label even when the raise omits both fields.
+If the MCP session does not identify a filer, Orbit refuses the raise rather
+than falling back to the process actor. Separately, one MCP session holds at
+most 5 open requests, regardless of filer; a raise without an MCP session, such
+as one from the local CLI, skips that per-session cap. Past any cap the raise is
+refused and no new request is created.
 
 By default, only the operator approves an act request, from `orbit decision
 answer` or the dashboard. A configured act council can approve when host
