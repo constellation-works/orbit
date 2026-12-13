@@ -79,6 +79,8 @@ pub const ORBIT_PRODUCT_MARKER: &str = ".orbit-product";
 /// read holds the whole global root, so the cache is denied whole here as
 /// well, with nothing granted back [ORB-25955].
 pub(super) const PLUGIN_GLOBAL_READ_DENY_DIRS: &[&str] = &[
+    // Only the owner resolves roles. Backends receive the selected bytes in context.
+    "protected",
     "state/plugin-callbacks",
     "plugins/.grants",
     "state/plugins",
