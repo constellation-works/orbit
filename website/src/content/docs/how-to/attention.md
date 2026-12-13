@@ -104,6 +104,13 @@ with `--since`. The next response returns only new or changed items.
 - An expired or invalid cursor restarts the full list.
 - Check `degraded` on every read.
 
+To block until something changes instead of polling, use `orbit attention wait`
+with the same filters and `--since`. `--timeout` defaults to 30 minutes, at most
+24 hours, and `--interval` sets the gap between polls. It needs a grant: call the
+MCP tool with `wait_grant: true` and export the returned token as
+`ORBIT_ATTENTION_WAIT_TOKEN`. Exit code 0 means new items, 3 a timeout with no
+change, 4 a changed `degraded` set and 5 a failed final read.
+
 ## From an MCP client
 
 The same read is the `orbit.attention` tool in the

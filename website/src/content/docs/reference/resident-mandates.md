@@ -50,6 +50,7 @@ The crew must be a name from your `[crews]` table in
 | `watch` | No | `tasks` (task IDs) and `tags` whose changes wake the resident: any change to these tasks counts. Both default to empty. |
 | `continuity` | No | `prefer` (default) resumes the provider conversation when the adapter can. `off` starts every cycle fresh. See [Continuity](#continuity) for when `prefer` rebuilds. |
 | `probe` | No | Boolean, default `false`: whether the mandate runs interactively as a probe. |
+| `seat` | No | The workspace name of the [standing seat](#standing-seats) this shift fills. The shift keeper sets it. When present, `workspaces` must list only that workspace. |
 
 Unknown keys are refused, also inside `cadence` and `watch`. A mandate that
 fails these rules shows as `invalid` and cannot be widened.
