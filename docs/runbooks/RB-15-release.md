@@ -7,7 +7,7 @@ question: "how do I cut and verify an Orbit release across plugins, npm, GitHub,
 tags: [operations, release, plugins, npm, signing]
 paths: [".github/workflows/release.yml", "plugin/**", "npm/**", "scripts/release/release-check.sh"]
 related_features: [orbit-docs-plugin]
-last_validated: 2026-12-08
+last_validated: 2026-12-13
 ---
 
 # Release Orbit
@@ -159,7 +159,7 @@ For a normal release, once step 10's versioned npm smoke and all applicable step
 
 Confirm `main` holds that commit in the same session with [RELEASING.md §10c](../../RELEASING.md#10c-confirm-main-and-agent-main-agree).
 
-For a hotfix, first land the fix on `agent-main` with review and CI. Then cherry-pick it onto a branch from `origin/main` and open a PR noting any conflict resolution. Release the patch from `main`, then back-port only release bookkeeping.
+For a hotfix, first land the fix on `agent-main` with review and CI. Then cherry-pick it onto a branch from `origin/main` and open a PR noting any conflict resolution. Release the patch from `main`, then back-port only release bookkeeping. The next promotion still conflicts on the version and changelog lines, because that back-port does not join the two histories. Follow [Align bookkeeping, then promote the tag](../../RELEASING.md#align-bookkeeping-then-promote-the-tag), then the normal promotion. Leave `agent-main` unchanged for that conflict.
 
 The main-first exception applies only when `agent-main` is red or a fix cannot wait for its review. State the reason in the hotfix PR and back-port both the fix and bookkeeping. See the [hotfix flow](../../RELEASING.md#hotfix-flow) for the full procedure.
 

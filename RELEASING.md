@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Release checklist: versioning, bumps, tagging, CI, promotion and hotfixes"
-last_validated: 2026-12-08
+last_validated: 2026-12-13
 ---
 
 # Releasing Orbit
@@ -325,7 +325,7 @@ If the gate stops, nothing is pushed. A failed `is-ancestor` means the tag is mi
 
 #### Promoting the first release after a hotfix
 
-After a hotfix release, the gate's merge-tree step conflicts even when the hotfix bookkeeping is already back-ported. The three-way base is the previous promotion, and since then `main` moved to the hotfix version while the tag moved to the new one, on the same version and CHANGELOG lines. Inspect both the conflicted paths and the changes in the merged tree:
+After a hotfix release, the gate's merge-tree step conflicts even when the hotfix bookkeeping is already back-ported. The three-way base is the previous promotion, and since then `main` moved to the hotfix version while the tag moved to the new one, on the same version and CHANGELOG lines. Another release commit on `agent-main` keeps that merge base, so the following tag conflicts on those lines too. Inspect both the conflicted paths and the changes in the merged tree:
 
 ```sh
 if merged=$(git merge-tree --write-tree --name-only origin/main "$release"); then
@@ -342,7 +342,77 @@ echo 'Merged-tree differences:' &&
 git diff --no-renames --name-only "$release" "$tree"
 ```
 
-Use these lists only to diagnose the conflict. Stop even for version files, lockfiles or release notes. Reconcile the hotfix on `agent-main` through review and prepare a new release. Never substitute a conflict-resolution commit for the tag.
+Use these lists only to diagnose the conflict. When every conflicted path and every merged-tree difference is a version file, a lockfile or `CHANGELOG.md`, continue with [Align bookkeeping, then promote the tag](#align-bookkeeping-then-promote-the-tag). Any other path means `main` holds content the release lacks, or the tag is missing a back-port: stop and back-port that path. The promotion pull request still carries the tagged commit.
+
+#### Align bookkeeping, then promote the tag
+
+Run this only after the diagnostic above. Confirm the tag's `CHANGELOG.md` already contains the hotfix section. The script refuses a conflict outside the [version bump table](#4-bump-versions) and `CHANGELOG.md`. It also refuses when preferring the tag on the remaining conflicts would not reproduce the tag's tree, which is what a main-only change or an unbackported hotfix looks like. It then branches from `main`, copies the conflicted paths from the tag, and pushes `align/v<X.Y.Z>` only when a normal merge of that branch with the tag is clean and the merge tree equals the tag.
+
+```sh
+set -eu
+git fetch origin
+tag=v<X.Y.Z>
+release=$(git rev-parse --verify "refs/tags/${tag}^{commit}")
+git merge-base --is-ancestor "$release" origin/agent-main
+set +e
+merged=$(git merge-tree --write-tree --name-only origin/main "$release")
+status=$?
+set -e
+if [ "$status" -eq 0 ]; then
+  printf '%s\n' 'merge is already clean; use the normal promotion gate' >&2
+  exit 1
+fi
+[ "$status" -eq 1 ]
+conflicts=$(printf '%s\n' "$merged" | sed '1d; /^$/,$d')
+[ -n "$conflicts" ]
+while IFS= read -r path; do
+  [ -n "$path" ] || continue
+  case "$path" in
+    CHANGELOG.md|Cargo.toml|Cargo.lock|desktop/Cargo.toml|desktop/Cargo.lock|npm/package.json|server.json|plugin/.claude-plugin/plugin.json|plugin/.codex-plugin/plugin.json|plugin/plugin.json|plugin/mcp.json|plugin/.mcp.json)
+      ;;
+    *)
+      printf 'refusing non-bookkeeping conflict: %s\n' "$path" >&2
+      exit 1
+      ;;
+  esac
+done <<EOF
+$conflicts
+EOF
+set +e
+resolved=$(git merge-tree --write-tree -X theirs origin/main "$release")
+resolved_status=$?
+set -e
+if [ "$resolved_status" -ne 0 ]; then
+  printf '%s\n' 'bookkeeping conflicts do not resolve to the tagged tree' >&2
+  exit 1
+fi
+if [ "$(printf '%s\n' "$resolved" | sed -n '1p')" != "$(git rev-parse "${release}^{tree}")" ]; then
+  printf '%s\n' 'bookkeeping conflicts do not resolve to the tagged tree' >&2
+  exit 1
+fi
+git switch -c "align/${tag}" --no-track origin/main
+while IFS= read -r path; do
+  [ -n "$path" ] || continue
+  if git cat-file -e "$release:$path"; then
+    git checkout "$release" -- "$path"
+  else
+    git rm -f -- "$path"
+  fi
+done <<EOF
+$conflicts
+EOF
+git commit -m "chore: align release bookkeeping with ${tag} before promotion"
+merged=$(git merge-tree --write-tree HEAD "$release")
+if [ "$(printf '%s\n' "$merged" | sed -n '1p')" != "$(git rev-parse "${release}^{tree}")" ]; then
+  printf '%s\n' 'aligned merge tree does not equal the tagged tree' >&2
+  exit 1
+fi
+git push origin "HEAD:refs/heads/align/${tag}"
+```
+
+Open a pull request from `align/v<X.Y.Z>` into `main` and merge it with a merge commit. This commit is the bookkeeping alignment, not a release, so leave it untagged. In the same session, run the [10b](#10b-promote-to-main) gate and merge `promote/v<X.Y.Z>` with **Create a merge commit**. [10c](#10c-confirm-main-and-agent-main-agree) then requires `origin/main^2` to be the tagged commit and `main`'s tree to equal that commit. That merge joins the histories, so later releases use the normal gate.
+
+`git merge-tree --write-tree` needs Git 2.38 or later. `-X theirs` prefers the tagged commit, the second argument, on content conflicts. The script pushes nothing when the checks fail.
 
 ### 10c. Confirm `main` and `agent-main` agree
 
@@ -473,7 +543,7 @@ Use this for a critical fix on a released `main` that can't wait for the next cy
 
    If the hotfix branch combined fix and bookkeeping, instead prepare a commit containing only the release bookkeeping on `backport/<slug>`. Open an ordinary PR into `agent-main` and merge it with squash or rebase. Review the diff to ensure no fix or unrelated development is included. Resolve conflicts on the back-port branch; don't force-push.
 
-5. Don't rebase agent branches onto the new tip. If the 10b gate later reports a conflict on version files or CHANGELOG, don't resolve it on `agent-main`: the hotfix release and the next release both bump those files, so resolving the conflict changes which commit gets promoted. Follow [Promoting the first release after a hotfix](#promoting-the-first-release-after-a-hotfix) instead. If any file other than version files, lockfiles and `CHANGELOG.md` differs, stop and back-port it.
+5. Don't rebase agent branches onto the new tip. If the 10b gate later reports a conflict on version files, lockfiles or `CHANGELOG.md`, leave `agent-main` unchanged and follow [Align bookkeeping, then promote the tag](#align-bookkeeping-then-promote-the-tag). The hotfix release and the next release both bump those files; editing them on `agent-main` would promote a commit other than the tag. If a conflict or a merged-tree difference is any other file, stop and back-port it.
 
 ### Exception: main first
 
