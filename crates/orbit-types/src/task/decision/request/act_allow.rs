@@ -23,4 +23,8 @@ pub struct ActAllowCitation {
     /// The run's limit: the entry's `timeout_seconds` when it sets one,
     /// otherwise the act's.
     pub timeout_seconds: u64,
+    /// Whether the raiser was a resident the entry's `by = "resident"`
+    /// admits. A record written before this field reads `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_resident: bool,
 }

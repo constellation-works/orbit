@@ -81,24 +81,45 @@ fn expire_grant(fx: &Fixture) {
 
 /// Run the act job's runs in a child process, as the detached worker would.
 pub(super) fn install_worker(fx: &Fixture) {
+    install_worker_command(fx, &[]);
+}
+
+/// Like [`install_worker`], but each worker blocks reading the FIFO `gate`
+/// until a test opens it for writing and closes it, so the test can change the
+/// host's config between a raise and the run's first step.
+pub(super) fn install_gated_worker(fx: &Fixture, gate: &std::path::Path) {
+    install_worker_command(
+        fx,
+        &[
+            "sh".to_string(),
+            "-c".to_string(),
+            "read _ < \"$0\"; exec \"$@\"".to_string(),
+            gate.display().to_string(),
+        ],
+    );
+}
+
+fn install_worker_command(fx: &Fixture, prefix: &[String]) {
     orbit_common::test_env::assert_child_test_exists(WORKER);
-    orbit_core::test_support::install_substitute_pipeline_worker([
-        "env".to_string(),
-        format!("ORBIT_TEST_ACT_GLOBAL={}", fx.global.display()),
-        format!(
-            "ORBIT_TEST_ACT_WORKSPACE={}",
-            fx.repo.join(".orbit").display()
-        ),
-        "ORBIT_TEST_ACT_RUN={run_id}".to_string(),
-        std::env::current_exe()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned(),
-        "--exact".into(),
-        WORKER.into(),
-        "--ignored".into(),
-        "--nocapture".into(),
-    ]);
+    orbit_core::test_support::install_substitute_pipeline_worker(
+        prefix.iter().cloned().chain([
+            "env".to_string(),
+            format!("ORBIT_TEST_ACT_GLOBAL={}", fx.global.display()),
+            format!(
+                "ORBIT_TEST_ACT_WORKSPACE={}",
+                fx.repo.join(".orbit").display()
+            ),
+            "ORBIT_TEST_ACT_RUN={run_id}".to_string(),
+            std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            "--exact".into(),
+            WORKER.into(),
+            "--ignored".into(),
+            "--nocapture".into(),
+        ]),
+    );
 }
 
 /// The act job's worker: executes one run of `decision_act_pipeline`.
