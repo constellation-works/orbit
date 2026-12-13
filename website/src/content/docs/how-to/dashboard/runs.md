@@ -126,6 +126,48 @@ its requests and steer it:
 - **Change authority** adds or removes rights and workspaces, and can shorten
   the deadline. A widening needs your words in **Quote**.
 
+## Health incidents and Doctor
+
+Open **Health** from the rail, then choose **Incidents** to investigate
+failures or **Doctor** to work through checks for the selected workspace.
+
+### Triage incidents
+
+In **Incidents**, choose a time window in the header. It offers `1h`, `6h`,
+`24h`, and `7d`, plus the currently selected shared window when that is
+`30d` or **all**. The `6h` option applies only to Incidents; the other
+windows also set the dashboard's shared time scope. The class tiles filter
+the list to **Unexpected failure**, **Expected refusal**,
+**Policy denial**, **Lifecycle diagnostic**, or **Deferred, not failed**. Each
+tile shows incident, event, and affected-run counts for that class and window.
+
+The default **By cause** view groups signatures that share a structured cause;
+choose **By signature** to see a flat list. Use the search box to filter by
+message, surface, actor, or run. Select a signature to see its full message,
+first and last sightings, surface, actor, step, counts, and cause code. Expand
+**Runs** for links to its runs and tasks, or **Audit evidence** to inspect the
+event samples. The event links open **Health → Incidents → Events** with the
+selected incident's events in scope. On a narrow window, the selected detail
+appears below its row. **Events** is the audited-call feed; **Errors** lists
+step and event failures in the selected time window.
+
+### Work through Doctor
+
+**Doctor** is a work queue for the selected workspace. Opening it requests a
+recent report; the host runs `orbit doctor` only when it has no report to
+reuse. The dashboard's background poll reads the cached report, so it does
+not run doctor repeatedly. The report shows when it ran and how long it took.
+Checks with errors and warnings appear first, grouped by status; select a
+check to read its full message and any suggested fix. Passing, informational,
+and skipped checks are folded under the passing-checks disclosure.
+
+For a command remedy, use **copy** beside the command and run it in the
+appropriate terminal. When Doctor offers **run** for an eligible one-call
+Orbit remedy, review and confirm the call in the prompt; the dashboard makes
+that call as the operator. The row shows whether it applied or was refused,
+and an applied remedy triggers a fresh report. Use **Refresh** to run doctor
+again at any time.
+
 ## Runs and errors
 
 **Jobs › History** lists job runs for the selected workspace. It opens on
