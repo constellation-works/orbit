@@ -143,12 +143,16 @@ not pass: a signed number with an optional `pt` or `%` unit, such as `"-5pt"`
 or `"+0"`. For a rate, `pt` means percentage points and `%` means that percent
 of the control's mean.
 
-`--min-sample` is the number of tasks every arm needs before a verdict.
-`--max-days` is the number of days after start at which a verdict is given
-whatever the sample. Set at least one, or a running experiment stays
-`collecting` until you conclude it. Conclusion also counts as reaching the
-horizon: a concluded experiment is judged on its collected sample and never
-reads `collecting`.
+`--min-sample` is the number of measured primary-metric outcomes every active
+arm needs before the ordinary horizon. `n` counts measured outcomes for mean
+and rate metrics, and included task pairs for per-line ratios.
+`--max-days` is the number of days after start at which the ordinary horizon
+is reached whatever the sample. Set at least one, or a running experiment
+stays `collecting` until you conclude it — though the sample-ratio and
+delivery checks can still withhold the verdict before the horizon. Conclusion
+counts as reaching the horizon for the verdict (the effective horizon): a
+concluded experiment is judged on its collected sample when it reaches
+statistical evaluation, and never reads `collecting`.
 
 ## Start it: shadow and live
 
@@ -272,15 +276,17 @@ Surface-conflict exclusions are counted too.
 
 | Verdict | Meaning |
 |---|---|
-| `collecting` | Not withheld and not concluded, while the experiment has not started or has not reached the ordinary horizon: not every active arm has reached `min_sample`, and `max_days` has not passed. A concluded experiment is never `collecting`. |
-| `withheld` (shown as `no verdict`) | The sample-ratio check failed, a treatment arm delivered below the `0.9` minimum (even before the horizon), or, at or after the horizon including conclusion, assignments exist but a treatment arm has no settled delivery. No winner is named, however the differences look. |
+| `collecting` | Not withheld and not concluded, while the experiment has not started or has not reached the ordinary horizon: not every active arm has measured `min_sample` primary outcomes, and `max_days` has not passed. A concluded experiment is never `collecting`. |
+| `withheld` (shown as `no verdict`) | The sample-ratio check failed, a delivery-checked treatment arm delivered below the `0.9` minimum (either can withhold before the horizon), or, at the effective horizon (the ordinary horizon or conclusion), a delivery-checked treatment arm that itself has assignments has no settled delivery. No winner is named, however the differences look. |
 | `winner <arm>` | At or after the horizon, including conclusion: the arm's primary-metric interval excludes zero in the better direction, and it breaches no guardrail. When several arms qualify, the largest improvement wins. |
 | `no difference` | At or after the horizon, including conclusion: every arm was read and none qualifies. |
 | `inconclusive` | At or after the horizon, including conclusion, but something cannot be read: the primary metric is unmeasured, an arm has no interval, or a qualifying arm's guardrail is not `ok`. |
 
 Concluding before the ordinary horizon still produces a statistical verdict
-on the collected sample, and its reasons name the early conclusion. A
-`withheld` verdict keeps its withholding reason.
+(`winner`, `no difference`, or `inconclusive`) on the collected sample when
+the readout reaches statistical evaluation, and those verdicts name the early
+conclusion in their reasons. A `withheld` verdict keeps only its withholding
+reasons, even after conclusion.
 
 An older experiment whose primary metric is a one-step metric also gets
 `no verdict`.
