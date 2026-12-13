@@ -1,7 +1,7 @@
 /* Observe › Agents: role tabs, the ranking with its detail column, the "How
    the score works" and attribution disclosures and the role panel. The body is
    one grid: the detail column sits right of the ranking on a wide screen and
-   under it below 1800px, where the widest ranking (eleven columns) cannot sit
+   in a dialog below 1800px, where the widest ranking (eleven columns) cannot sit
    beside it without clipping its last columns. The panel row is reserved only
    while a role panel is rendered, so a role without one leaves no empty track
    and no gap for it. */
@@ -257,12 +257,7 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 /* The fleet reference row has a label and a value only, so its value takes the
    contribution column. */
 .agents-term-base > .agents-term-value { grid-column: 4; }
-/* Stacked under the ranking (641px to 1800px) the detail spans the whole panel,
-   which left each label a panel away from its value. There the breakdown and
-   the unscored stats keep one 40rem group: a fixed label track, the bar in the
-   middle track and the value at its end, and the fleet reference's value beside
-   its label. Narrower screens keep the full-width rows; beside the ranking the
-   detail column is already narrow. */
+/* In the wider dialog, keep labels and values in a compact group. */
 @media (min-width: 641px) and (max-width: 1800px) {
   .agents-breakdown,
   .agents-stats { max-width: 40rem; }
@@ -318,7 +313,7 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 .agents-outcome-outcome_unresolved { background: var(--hair); border: 1px solid var(--fg-disabled); box-sizing: border-box; }
 .agents-cause-total { text-align: right; color: var(--fg-mute); font-family: var(--font-mono); font-size: var(--text-sm); }
 
-/* The detail column stacks under the ranking below 1800px. The widest ranking
+/* The ranking takes the full width below 1800px. The widest ranking
    (eleven columns) is about 1050px wide; beside the 360px detail column it fits
    from a viewport of about 1700px, and 1800px leaves room for longer crew and
    model names. At 1440px the side-by-side ranking showed about 790px and clipped
@@ -326,21 +321,22 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
    column fits without scrolling down to about 1325px; narrower, it scrolls
    within its own box. */
 @media (max-width: 1800px) {
+  .agents-body > .agents-detail { display: none; }
   .agents-body {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "ranking" "detail" "how" "strip";
+    grid-template-areas: "ranking" "how" "strip";
     grid-template-rows: none;
   }
   .agents-body:has(> .agents-role-panel) {
-    grid-template-areas: "ranking" "detail" "panel" "how" "strip";
+    grid-template-areas: "ranking" "panel" "how" "strip";
     grid-template-rows: none;
   }
   .agents-body:has(> .agents-banner) {
-    grid-template-areas: "banner" "ranking" "detail" "how" "strip";
+    grid-template-areas: "banner" "ranking" "how" "strip";
     grid-template-rows: none;
   }
   .agents-body:has(> .agents-banner):has(> .agents-role-panel) {
-    grid-template-areas: "banner" "ranking" "detail" "panel" "how" "strip";
+    grid-template-areas: "banner" "ranking" "panel" "how" "strip";
     grid-template-rows: none;
   }
 }
@@ -774,3 +770,11 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 .agents-curves-table .agents-num { text-align: right; font-variant-numeric: tabular-nums; }
 .agents-curves-table .agents-row-below td { color: var(--fg-mute); }
 .agents-curves-data summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--fg-dim); }
+
+/* The modal owns its scrolling so the ranking stays in place. */
+.agents-detail-dialog { box-sizing: border-box; width: min(40rem, calc(100vw - 2rem)); max-width: calc(100vw - 2rem); max-height: calc(100dvh - 2rem); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-xs); padding: var(--space-12); background: var(--bg-elev); color: var(--fg); }
+.agents-detail-dialog::backdrop { background: var(--scrim); }
+.agents-detail-dialog .agents-detail { border: 0; padding: 0; overflow-wrap: anywhere; }
+.agents-detail-dialog h3 { margin: 0; }
+.agents-detail-close { display: block; margin: 0 0 var(--space-8) auto; min-height: 44px; padding: 0 var(--space-12); cursor: pointer; }
+.agents-detail-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
