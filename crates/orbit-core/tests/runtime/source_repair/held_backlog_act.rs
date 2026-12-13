@@ -1,0 +1,274 @@
+//! An act that proposes returning a task to the backlog while its delivery
+//! is held on the forge (observed on ORB-36511): `orbit.task.update` refuses
+//! that move, so the proposal is refused before anyone is asked, naming the
+//! resume that keeps the candidate and what it waits on. An approval reads
+//! the same judgment again on the task as it stands, so a hold that arrived
+//! after the raise supersedes the request and nothing is applied.
+
+use orbit_common::governance::decision::DecisionVerb;
+use orbit_common::{DecisionRefusalCode, OrbitError};
+use orbit_core::app::task::{self, Command, Input};
+use orbit_core::composition::core_for_command;
+use orbit_core::runtime::context::ActorIdentity;
+use orbit_types::task::{
+    DecisionActState, DecisionGate, DecisionRequest, DecisionRequestState, TaskRelation,
+    TaskRelationType,
+};
+
+use super::failed_publication::escalated_handoff_fixture;
+use super::handoff_requeue::{recorded, status};
+use super::held_observation::{held_observation_fixture, hold_on_forge_observation};
+use super::*;
+
+/// The act the incident proposed: return the held task to the backlog.
+fn backlog_return(f: &Fixture) -> Value {
+    json!({
+        "kind": "orbit",
+        "tool": "orbit.task.update",
+        "input": {"id": f.task, "status": "backlog"},
+        "reason": "Requeue the held delivery.",
+    })
+}
+
+/// A second act that is fine to apply: reject an unrelated task.
+fn reject_other(id: &str) -> Value {
+    json!({
+        "kind": "orbit",
+        "tool": "orbit.task.update",
+        "input": {"id": id, "status": "rejected"},
+        "reason": "Withdrawn.",
+    })
+}
+
+/// An agent's `orbit.decision.raise` of one act-carrying option.
+fn raise(f: &Fixture, acts: Vec<Value>) -> Result<Value, OrbitError> {
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.decision.raise",
+        json!({
+            "model": "codex",
+            "question": "Return the held task to the backlog?",
+            "options": [
+                {
+                    "label": "Return it",
+                    "consequence": "The task is queued again.",
+                    "recommended": true,
+                    "acts": acts,
+                },
+                {"label": "Leave it", "consequence": "Nothing changes."},
+            ],
+        }),
+    )
+}
+
+/// The operator's `orbit decision answer <id> 1` from their terminal.
+fn approve(f: &Fixture, request_id: &str) -> Result<DecisionRequest, OrbitError> {
+    let operator =
+        orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:operator"));
+    let fields = json!({"id": request_id, "answer": "1"})
+        .as_object()
+        .unwrap()
+        .clone();
+    task::exec(
+        &core_for_command(operator),
+        Command::Decision(DecisionVerb::Answer, Input::new(fields)),
+    )
+    .and_then(|outcome| outcome.into_decision_request())
+    .map(|request| *request)
+}
+
+fn act_requests(f: &Fixture) -> Vec<DecisionRequest> {
+    task::list_decision_requests(&f.runtime, None, None, false)
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.gate == DecisionGate::ActRequest)
+        .collect()
+}
+
+fn depend_on_an_open_task(f: &Fixture) -> String {
+    let dependency = task::add_task(
+        &f.runtime,
+        task::TaskAddParams {
+            title: "Dependency".into(),
+            description: "Must land first.".into(),
+            acceptance_criteria: vec!["Landed.".into()],
+            complexity: orbit_types::task::TaskComplexity::Low,
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        task::TaskUpdateParams {
+            relations: Some(vec![TaskRelation {
+                relation_type: TaskRelationType::BlockedBy,
+                target: dependency.clone(),
+                regression: None,
+            }]),
+            ..Default::default()
+        },
+        "human:operator".into(),
+    )
+    .unwrap();
+    dependency
+}
+
+/// The proposal is refused before a request exists, with the resume that
+/// keeps the candidate and the dependencies it still waits on. The route it
+/// names can itself be raised.
+fn a_backlog_return_the_held_delivery_refuses_is_not_raised() {
+    let mut f = held_observation_fixture();
+    f.add_human_crew();
+    let dependency = depend_on_an_open_task(&f);
+    let run = f.source.run_id.clone();
+
+    let error = raise(&f, vec![backlog_return(&f)]).unwrap_err().to_string();
+
+    assert!(
+        error.contains("act 1 of option \"Return it\" is refused"),
+        "{error}"
+    );
+    assert!(error.contains("Nothing was raised"), "{error}");
+    assert!(
+        error.contains(&format!("`orbit.run` action `resume` with id `{run}`")),
+        "the refusal names the resume that keeps the candidate: {error}"
+    );
+    assert!(
+        error.contains(&dependency) && error.contains("delivered into the base"),
+        "the refusal names the dependency constraint: {error}"
+    );
+    assert!(act_requests(&f).is_empty(), "no request was raised");
+    assert_eq!(status(&f), TaskStatus::Blocked);
+
+    let resume = json!({
+        "kind": "orbit",
+        "tool": "orbit.run",
+        "input": {"action": "resume", "id": run},
+        "reason": "Resume the held delivery on its candidate.",
+    });
+    let raised = raise(&f, vec![resume]).unwrap();
+    assert_eq!(raised["gate"], "act_request", "{raised}");
+}
+
+/// A fresh backlog task, for acts that have nothing to do with the delivery.
+fn unrelated_task(f: &Fixture, title: &str) -> String {
+    task::add_task(
+        &f.runtime,
+        task::TaskAddParams {
+            title: title.into(),
+            description: format!("{title} work."),
+            acceptance_criteria: vec!["Done.".into()],
+            complexity: orbit_types::task::TaskComplexity::Low,
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
+}
+
+fn status_of(f: &Fixture, id: &str) -> TaskStatus {
+    task::get_task(f.runtime.stored(), id).unwrap().status
+}
+
+/// A request raised while the stopped delivery's candidate could be kept is
+/// superseded when the run is held before the approval: no act is called,
+/// the act before the refused one is untouched, the answer is not recorded
+/// and the request stays open.
+fn a_hold_that_arrives_after_the_raise_supersedes_the_approval() {
+    let (mut f, _) = escalated_handoff_fixture(None, None);
+    f.add_human_crew();
+    let other = unrelated_task(&f, "Unrelated");
+    let raised = raise(&f, vec![reject_other(&other), backlog_return(&f)]).unwrap();
+    let request_id = raised["id"].as_str().unwrap().to_string();
+
+    hold_on_forge_observation(&mut f);
+    let error = approve(&f, &request_id).unwrap_err();
+
+    let OrbitError::DecisionRefused { code, message } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(*code, DecisionRefusalCode::RequestSuperseded, "{message}");
+    assert!(
+        message.contains("`orbit.task.update` can no longer apply")
+            && message.contains(&format!(
+                "`orbit.run` action `resume` with id `{}`",
+                f.source.run_id
+            )),
+        "{message}"
+    );
+    assert!(message.contains("Nothing was applied"), "{message}");
+    assert_eq!(
+        status_of(&f, &other),
+        TaskStatus::Backlog,
+        "the act before the refused one did not run"
+    );
+    assert_eq!(status(&f), TaskStatus::Blocked);
+    assert_eq!(recorded(&f, "published_owner_requeued"), 0);
+    let request = act_requests(&f).remove(0);
+    assert_eq!(request.state, DecisionRequestState::Open);
+    assert!(request.resolution.is_none());
+}
+
+/// A refusal at the call itself, after the backlog return applied on its
+/// kept candidate, ends the answer as before: the failed row carries the
+/// refusal, later acts are not run, and nothing is substituted for the
+/// refused act: the candidate is not discarded and the holder stays open.
+fn a_refusal_at_the_call_keeps_the_unresolved_state_and_substitutes_nothing() {
+    let (mut f, _) = escalated_handoff_fixture(None, None);
+    f.add_human_crew();
+    let refused = unrelated_task(&f, "Refused");
+    let last = unrelated_task(&f, "Last");
+    // A backlog task cannot be completed without a review, so the task tool
+    // refuses this call whoever makes it.
+    let off_table = json!({
+        "kind": "orbit",
+        "tool": "orbit.task.update",
+        "input": {"id": refused, "status": "done"},
+        "reason": "Complete it.",
+    });
+    let raised = raise(&f, vec![backlog_return(&f), off_table, reject_other(&last)]).unwrap();
+
+    let answered = approve(&f, raised["id"].as_str().unwrap()).unwrap();
+
+    assert_eq!(answered.state, DecisionRequestState::Answered);
+    let rows = &answered
+        .resolution
+        .as_ref()
+        .unwrap()
+        .act_apply
+        .as_ref()
+        .unwrap()
+        .rows;
+    assert_eq!(
+        rows.iter().map(|row| row.state).collect::<Vec<_>>(),
+        [
+            DecisionActState::Applied,
+            DecisionActState::Failed,
+            DecisionActState::NotRun
+        ]
+    );
+    assert!(rows[1].message.is_some());
+    assert_eq!(status(&f), TaskStatus::Backlog);
+    assert_eq!(recorded(&f, "published_owner_requeued"), 1);
+    assert_eq!(
+        recorded(&f, orbit_types::task::CANDIDATE_DISCARDED_EVENT),
+        0
+    );
+    assert_eq!(status_of(&f, &refused), TaskStatus::Backlog);
+    assert_eq!(status_of(&f, &last), TaskStatus::Backlog);
+    let holder = task::get_task(f.runtime.stored(), &answered.task_id).unwrap();
+    assert_ne!(holder.status, TaskStatus::Done, "the holder stays open");
+}
+
+crate::scenario_table!(
+    held_backlog_act_scenarios,
+    a_backlog_return_the_held_delivery_refuses_is_not_raised,
+    a_hold_that_arrives_after_the_raise_supersedes_the_approval,
+    a_refusal_at_the_call_keeps_the_unresolved_state_and_substitutes_nothing
+);

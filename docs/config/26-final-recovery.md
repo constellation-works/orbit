@@ -107,6 +107,12 @@ before final recovery, are under [Completion and final recovery](28-crew-recover
 A final-recovery `requeue` is bounded to two per task in 24 hours. Past that, the decision
 is refused and the task stays blocked. The bound has no configuration key.
 
+A completion retry can inherit a pull request while the task still names the original
+publisher. If the recovering run and the latest delivery do not both match the bound
+publisher, final recovery keeps the task blocked and preserves the existing pull request.
+After the runs stop and claims clear, verify the pull request and its head. If only the
+base needs updating, use `orbit.workflow` action `refresh` on the blocked task.
+
 Before it escalates, final recovery runs bounded mechanical steps: resume the run, rerun
 CI, requeue. A deterministic recheck settles a block whose pull request merged outside
 Orbit, whose base check went green, or whose infrastructure cleared. It also archives a

@@ -399,8 +399,12 @@ fn torn_rebind_retry_survives_registry_normalization() {
 /// The observational and writable factory opens must fail as one error while
 /// the decision is pending.
 fn refusal_message(global: &Path) -> String {
-    let selected = RegisteredRuntimeFactory::resolve_workspace_selector(global, WORKSPACE)
-        .expect("resolve the workspace the rebind left registered");
+    let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
+        &orbit_common::Env::capture(),
+        global,
+        WORKSPACE,
+    )
+    .expect("resolve the workspace the rebind left registered");
     let observational = expect_refused(
         orbit_cmd::test_support::open_registered_checkout_observational(
             global,
@@ -434,8 +438,12 @@ fn expect_refused(result: Result<Run, OrbitError>, label: &str) -> String {
 }
 
 fn open_normally(global: &Path) {
-    let selected = RegisteredRuntimeFactory::resolve_workspace_selector(global, WORKSPACE)
-        .expect("resolve the recovered workspace");
+    let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
+        &orbit_common::Env::capture(),
+        global,
+        WORKSPACE,
+    )
+    .expect("resolve the recovered workspace");
     expect_opened(
         orbit_cmd::test_support::open_registered_checkout_observational(
             global,

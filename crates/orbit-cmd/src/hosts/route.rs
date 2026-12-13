@@ -93,6 +93,7 @@ pub fn remote_task_holder(
 /// unreachable [ORB-28012]. `authority` is the caller's own; the SSH argv
 /// downgrades an operator request from an agent process again.
 pub fn routed_client(
+    env: &orbit_common::Env,
     global_root: &Path,
     caller_machine_id: &str,
     authority: McpSessionAuthority,
@@ -107,7 +108,7 @@ pub fn routed_client(
     .filter(|destination| !destination.is_local())
     .collect::<Vec<_>>();
     let probe = SshDestinationProbe::new(
-        &super::host_route_env(),
+        env,
         caller_machine_id.to_string(),
         DEFAULT_PROBE_TIMEOUT,
         DEFAULT_ROUTED_DELIVERY_TIMEOUT,
@@ -139,6 +140,7 @@ pub fn local_mirror_workspace(global_root: &Path, task_id: &str) -> Option<Strin
 /// read and the matching descriptor's `selector` copied; it is never built by
 /// concatenation.
 pub fn resolve_host_workspace(
+    env: &orbit_common::Env,
     global_root: &Path,
     host: &str,
     workspace: &str,
@@ -152,7 +154,7 @@ pub fn resolve_host_workspace(
         ResolvedHost::Entry(entry) => entry.clone(),
     };
     // Discovery only: the probe that reads the list asks for no authority.
-    let client = routed_client(global_root, &local.id, McpSessionAuthority::Agent)?;
+    let client = routed_client(env, global_root, &local.id, McpSessionAuthority::Agent)?;
     let selector = client.host_workspace_selector(&entry.machine_id, workspace)?;
     Ok(HostWorkspaceRoute::Remote {
         selector,
@@ -165,6 +167,7 @@ pub fn resolve_host_workspace(
 /// value must already be host-qualified, and a `--host` naming this machine is
 /// refused because a local backlog drains with plain `orbit run auto`.
 pub fn pull_selector(
+    env: &orbit_common::Env,
     global_root: &Path,
     host: Option<&str>,
     pull: &str,
@@ -183,7 +186,7 @@ pub fn pull_selector(
         }
         return Ok(pull.trim().to_string());
     };
-    match resolve_host_workspace(global_root, host, pull)? {
+    match resolve_host_workspace(env, global_root, host, pull)? {
         HostWorkspaceRoute::Remote { selector, .. } => Ok(selector),
         HostWorkspaceRoute::Local { .. } => Err(OrbitError::CapabilityRefused(format!(
             "`--pull` pulls from another host's workspace, and '{host}' is this machine; run \
@@ -286,6 +289,7 @@ pub fn resolve_acts_host_workspace(
         ));
     };
     let selected = crate::registry_runtime::RegisteredRuntimeFactory::resolve_workspace_selector(
+        env,
         global_root,
         selector,
     )

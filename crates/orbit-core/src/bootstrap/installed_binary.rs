@@ -36,12 +36,11 @@ struct Advance {
 /// installed executable. Without an installed executable, or when it does not
 /// report its compatibility, nothing is refused.
 pub(crate) fn verify_installed_binary_keeps_state(
+    env: &orbit_common::Env,
     global_root: &Path,
     shared_root: &Path,
 ) -> Result<(), OrbitError> {
-    let Some(installed) =
-        installed_executable_other_than_this_process(&orbit_common::Env::capture())
-    else {
+    let Some(installed) = installed_executable_other_than_this_process(env) else {
         return Ok(());
     };
     let compiled = compiled_compatibility();

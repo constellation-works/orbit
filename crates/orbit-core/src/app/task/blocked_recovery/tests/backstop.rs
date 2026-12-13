@@ -1116,6 +1116,7 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     }
     let (root, runtime) = recovery_runtime(r#"["implementer"]"#);
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &runtime.base().global_root(),
         InitOptions {
             refresh_defaults: true,

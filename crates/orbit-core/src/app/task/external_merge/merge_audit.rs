@@ -145,7 +145,10 @@ pub(crate) fn audited_private_vcs_merge(
     );
     let (phase, status, detail, error_message) = match &outcome {
         Ok(response) => {
-            let (phase, status) = if response.get("ambiguous_merge").is_some() {
+            let (phase, status) = if response.get("merge_not_sent").is_some() {
+                // Connection establishment failed before the merge was sent.
+                ("failed", AuditEventStatus::Failure)
+            } else if response.get("ambiguous_merge").is_some() {
                 // The forge's reply was lost: the merge may or may not exist.
                 ("ambiguous", AuditEventStatus::Failure)
             } else if response.get("merged").and_then(Value::as_bool) == Some(false) {
@@ -164,9 +167,11 @@ pub(crate) fn audited_private_vcs_merge(
                     "merge_commit": response.get("landed_commit"),
                     "refusal": response.get("refusal"),
                     "ambiguous_merge": response.get("ambiguous_merge"),
+                    "merge_not_sent": response.get("merge_not_sent"),
                 }),
                 response
-                    .get("ambiguous_merge")
+                    .get("merge_not_sent")
+                    .or_else(|| response.get("ambiguous_merge"))
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
             )

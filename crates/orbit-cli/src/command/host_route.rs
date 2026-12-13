@@ -109,6 +109,7 @@ pub(crate) fn preflight(
         && let Some(selector) = workspace_value(cli)?
     {
         orbit_cmd::registry_runtime::refuse_cli_callback_workspace(
+            env,
             resolved.generation_root()?,
             &args.name,
             &selector,
@@ -145,7 +146,7 @@ pub(crate) fn preflight(
         && let RunSubcommand::Auto(auto) = &mut run.command
     {
         if let Some(pull) = auto.pull.as_mut() {
-            *pull = hosts::pull_selector(global_root, auto.host.as_deref(), pull)?;
+            *pull = hosts::pull_selector(env, global_root, auto.host.as_deref(), pull)?;
             *command_changed = true;
         }
         return Ok(Preflight::Local);
@@ -167,7 +168,7 @@ pub(crate) fn preflight(
                     .into(),
             )
         })?;
-        let resolved = match hosts::resolve_host_workspace(global_root, &host, &value)? {
+        let resolved = match hosts::resolve_host_workspace(env, global_root, &host, &value)? {
             HostWorkspaceRoute::Local { workspace_id } => workspace_id,
             HostWorkspaceRoute::Remote { selector, .. } => selector,
         };
@@ -325,7 +326,7 @@ fn workspace_less(cli: &Cli, env: &Env) -> Result<bool, OrbitError> {
     let cwd = std::env::current_dir()?;
     Ok(
         orbit_cmd::registry_runtime::RegisteredRuntimeFactory::try_resolve_initialized_cwd_roots(
-            &cwd,
+            env, &cwd,
         )?
         .is_none(),
     )
@@ -388,7 +389,7 @@ fn decision_raise_preflight(
 
     if let Some(selector) = workspace_value(cli)? {
         if let Some(ref host) = requested_host {
-            match hosts::resolve_host_workspace(global_root, host, &selector)? {
+            match hosts::resolve_host_workspace(env, global_root, host, &selector)? {
                 HostWorkspaceRoute::Local { workspace_id } => {
                     set_workspace_value(cli, workspace_id)?;
                     *command_changed = true;
@@ -520,12 +521,12 @@ fn decision_raise_preflight(
     use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 
     if let Ok(cwd) = std::env::current_dir()
-        && let Some(roots) = RegisteredRuntimeFactory::try_resolve_initialized_cwd_roots(&cwd)?
+        && let Some(roots) = RegisteredRuntimeFactory::try_resolve_initialized_cwd_roots(env, &cwd)?
     {
         let local_root = roots.shared_root;
         let repo_path = local_root.parent().unwrap_or(&local_root).to_string_lossy();
         if let Ok(selected) =
-            RegisteredRuntimeFactory::resolve_workspace_selector(global_root, &repo_path)
+            RegisteredRuntimeFactory::resolve_workspace_selector(env, global_root, &repo_path)
         {
             if hosts::checkout_owned_by_local_host(global_root, &selected)? {
                 return Ok(Preflight::Local);
@@ -1047,7 +1048,7 @@ fn deliver(
     };
     let authority =
         caller_authority_for_declared_model(input_declared_model(&call.input).as_deref(), env);
-    let client = hosts::routed_client(global_root, &caller, authority)?;
+    let client = hosts::routed_client(env, global_root, &caller, authority)?;
     let mut input = call.input;
     if let Some(selector) = selector
         && let Some(object) = input.as_object_mut()

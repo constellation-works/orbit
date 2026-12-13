@@ -160,7 +160,7 @@ pub(in crate::repository::invocation) fn list_accounting_facts(
         "SELECT i.id, i.ts, i.model, i.input_tokens, i.cache_read_tokens, \
                 i.cache_create_tokens, i.cache_create_1h_tokens, i.output_tokens, \
                 i.provider_cost_usd, i.activity_id, i.duration_ms, i.job_run_id, \
-                i.long_prompt_requests_json, e.identity_json \
+                i.long_prompt_requests_json, e.identity_json, COALESCE(i.provider, e.provider) \
          FROM invocations i LEFT JOIN agent_executions e ON e.id = i.agent_execution_id AND e.workspace_id = i.workspace_id AND e.run_id = i.job_run_id AND e.activity_id = i.activity_id {} ORDER BY i.ts ASC, i.id ASC",
         filters.where_clause()
     );

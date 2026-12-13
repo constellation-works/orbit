@@ -607,6 +607,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
         let repo = workers.path().join(route).join("repo");
         std::fs::create_dir_all(repo.join(".orbit")).unwrap();
         orbit_core::bootstrap::init::init_workspace_at_root(
+            &orbit_common::Env::capture(),
             &global,
             orbit_core::bootstrap::init::InitOptions {
                 global_only: true,

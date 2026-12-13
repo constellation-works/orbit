@@ -12,10 +12,17 @@ pub struct RoutineResumeArgs {
 }
 
 impl RoutineResumeArgs {
-    pub fn execute_without_runtime(self, global_root: &Path) -> CommandOut {
+    pub fn execute_without_runtime(
+        self,
+        env: &orbit_common::Env,
+        global_root: &Path,
+    ) -> CommandOut {
         let changed = resume_routine(
-            orbit_core::app::workspace::store_opener(),
-            global_root,
+            orbit_core::app::routine::RoutineStore {
+                env,
+                opener: orbit_core::app::workspace::store_opener(),
+                global_root,
+            },
             &self.name,
         )?;
         let text = if changed {

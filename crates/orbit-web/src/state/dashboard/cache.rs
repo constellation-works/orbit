@@ -129,6 +129,7 @@ impl StateInner {
         // repairable there with its 400 + path.
         let runtime = Arc::new(
             RegisteredRuntimeFactory::open_resolved_checkout_core_for(
+                &self.env,
                 &self.global_root,
                 &orbit_dir,
                 &orbit_dir,
@@ -182,6 +183,7 @@ impl StateInner {
             return Ok(runtime);
         }
         RegisteredRuntimeFactory::open_resolved_checkout_observational_core(
+            &self.env,
             &self.global_root,
             &orbit_dir,
             binding,
@@ -220,6 +222,7 @@ impl StateInner {
             return Ok(runtime);
         }
         match RegisteredRuntimeFactory::open_resolved_checkout_core_for(
+            &self.env,
             &self.global_root,
             &orbit_dir,
             &orbit_dir,

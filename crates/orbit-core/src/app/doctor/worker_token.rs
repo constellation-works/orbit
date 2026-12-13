@@ -289,7 +289,7 @@ pub(super) fn doctor_check_claude_worker_token(runtime: &Base) -> WorkspaceDocto
     let global_root = runtime.global_root();
     let (claude_routed, crew_credentialed, crew_credentials, config_load_error) = if macos {
         match ResolvedConfig::load(
-            &crate::composition::composition_env(),
+            runtime.env(),
             &ConfigRoots::new(&global_root, runtime.shared_root()),
         ) {
             Ok(config) => {

@@ -1,7 +1,6 @@
 {
   "schema_version": 1,
   "counts": {
-    "env_global_accessor_calls": 40,
     "env_process_env_method_calls": 492,
     "worker_or_owner_reads": 18
   }

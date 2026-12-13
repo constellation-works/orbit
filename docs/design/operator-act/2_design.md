@@ -135,8 +135,11 @@ saying so above the label.
 
 The raise is refused, naming the act, when the tool is not registered, is a read, or is
 `orbit.decision.answer`; when the input fails the operation's own validation, unknown fields
-included; when a target is not on this host; or when an act repeats within the option. The
-raiser learns at once that the ask cannot run as written.
+included; when a target is not on this host; when an act repeats within the option; or when an
+`orbit.task.update` act returns a blocked or review task to the backlog that its delivery would
+refuse, such as a run held on the forge. That refusal carries the route that keeps the candidate:
+for a held forge observation, `orbit.run` action `resume`, with the dependencies the readmission
+still waits on. The raiser learns at once that the ask cannot run as written.
 
 ### 3.3 What binds the approval
 
@@ -148,8 +151,10 @@ target, the revision and status at the raise (`DecisionBinding::TaskRevision`,
 
 An approval names the request and the option. Under the holder's write lock core reads each
 target fresh. If a binding has moved, the answer is refused as `request_superseded`, naming what
-changed, and nothing is applied. An approval is for those bytes, once
-(STD-05 §R21).
+changed, and nothing is applied. A backlog return is judged again the same way, on the task as it
+stands then, since no binding records what held it at the raise. A hold that arrived after the
+raise supersedes the request before any act is called, so no earlier act applies alone. An approval
+is for those bytes, once (STD-05 §R21).
 
 ### 3.4 What an approval does
 

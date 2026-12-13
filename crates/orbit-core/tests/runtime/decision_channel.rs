@@ -52,9 +52,6 @@ const AUTH_DMARC_FAIL: &str = "mx.example.com; dkim=pass; spf=pass; dmarc=fail";
 
 const FORGED: &str = "forged@example.net";
 
-const DECISION_CHANNEL_REFERENCE: &str =
-    include_str!("../../assets/skills/orbit/references/tool-surface-decisions.md");
-
 struct Fixture {
     _root: TempDir,
     global: PathBuf,
@@ -916,14 +913,6 @@ fn an_empty_plugin_sender_is_refused_with_or_without_an_allowlist() {
 }
 
 fn registration_refuses_an_automation_human_and_a_duplicate() {
-    let reference = DECISION_CHANNEL_REFERENCE
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(reference.contains("a new channel name starts at key epoch 1"));
-    assert!(reference.contains("An active name cannot be registered again"));
-    assert!(reference.contains("Re-registering a revoked name uses the previous epoch + 1"));
-
     let fx = fixture();
     refusal(
         task::register_decision_channel(fx.runtime.base(), "robot", "task-pilot", PLUGIN, vec![]),

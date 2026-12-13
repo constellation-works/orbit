@@ -3,7 +3,7 @@
 //!
 //! A local provider capacity, usage-limit, unavailability or refusal hold,
 //! a local upgrade-admission refusal (`upgrade_pending`),
-//! a busy-footprint hold, a pilot's Git object link escape, or a claimed leaf's usage limit,
+//! a busy-footprint hold, an agent's Git object link escape, or a claimed leaf's usage limit,
 //! ends `held`, and a CI sweep whose only
 //! gaps were run-scoped retryable errors ends `success`.
 //! Neither leaves a failed run behind, so each records one
@@ -46,7 +46,7 @@ pub(crate) fn record_run_deferral(
 }
 
 /// Record deferrals for local provider conditions, upgrade refusals, busy
-/// footprints and pilot sandbox setup blocked on Git object links.
+/// footprints and agent sandbox setup blocked on Git object links.
 pub(crate) fn record_held_deferral(
     rt: &Stored,
     run: &JobRun,

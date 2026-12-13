@@ -7,8 +7,8 @@ so the old shape can regrow. This check holds the counts of that shape still
 falling at or below scripts/architecture/architecture-ratchet-baseline.json, the
 pattern of scripts/dashboard/check-dashboard-css-literals.py. Each count names
 the open task that takes it to zero; at zero the count is removed and its
-end-state gate in §10 holds the rule. The script and its baseline are deleted
-with the last count.
+end-state gate in §10 holds the rule. Global accessor calls are forbidden even during baseline
+updates. Keep that gate when the last count is retired.
 
   check-architecture-ratchet.py                    check against the baseline
   check-architecture-ratchet.py --list            also print every counted location
@@ -42,11 +42,6 @@ BASELINE = "scripts/architecture/architecture-ratchet-baseline.json"
 CRATES = "crates"
 # Each count and the open task that takes it to zero.
 DEFINITIONS = {
-    # ORB-36432
-    "env_global_accessor_calls":
-        "calls of `composition_env()`, `captured_env()` and the free `process_env()` "
-        "that return the captured `Env` from the static `CAPTURED_ENV` "
-        "(their definitions are not counted)",
     # ORB-36485
     "env_process_env_method_calls":
         "calls of a `process_env()` method on a runtime or host value (`.process_env()`)",
@@ -105,15 +100,17 @@ def rust_sources(root):
     return sources
 
 
-def measure(root):
-    """Return {count key: [location, ...]}; each count is the length of its list."""
-    sources = rust_sources(root)
-    counts = {}
-    counts["env_global_accessor_calls"] = [
+def global_accessor_calls(sources):
+    return [
         source.location(match.start(), match.group(1))
         for source in sources for match in ENV_GLOBAL_ACCESSOR.finditer(source.masked)
         if not preceded_by_fn(source.masked, match.start())
         and not preceded_by_dot(source.masked, match.start())]
+
+
+def measure(sources):
+    """Return {count key: [location, ...]}; each count is the length of its list."""
+    counts = {}
     counts["env_process_env_method_calls"] = [
         source.location(match.start())
         for source in sources for match in ENV_METHOD.finditer(source.masked)]
@@ -159,7 +156,14 @@ def main(argv=None):
     baseline_path = root / BASELINE
 
     try:
-        counts = measure(root)
+        sources = rust_sources(root)
+        forbidden = global_accessor_calls(sources)
+        if forbidden:
+            for location in forbidden:
+                print(f"{location}: pass the entry environment through composition "
+                      "instead of calling a global accessor", file=sys.stderr)
+            return 1
+        counts = measure(sources)
     except (OSError, ValueError) as error:
         print(f"architecture ratchet: cannot scan: {error}", file=sys.stderr)
         return 2

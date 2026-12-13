@@ -776,6 +776,7 @@ fn init_seeds_host_os_and_preserves_operator_constraints() {
     let global = root.path().join("global");
     let seed = || {
         init_workspace_at_root(
+            &orbit_common::Env::capture(),
             &global,
             InitOptions {
                 global_only: true,

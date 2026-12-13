@@ -30,6 +30,8 @@ pub(crate) enum OwnerSourceIdentityRefusal {
     /// so the next run's adoption has no pull request to resume. Not an
     /// identity predicate: only a requeue checks it.
     PrCheckpointMissing,
+    /// Admission would look up another run or find conflicting preservation evidence.
+    PublicationBinding,
 }
 
 impl OwnerSourceIdentityRefusal {
@@ -45,6 +47,7 @@ impl OwnerSourceIdentityRefusal {
             Self::LocalPull => "local_pull",
             Self::ExecutionClaim => "execution_claim",
             Self::PrCheckpointMissing => "pr_checkpoint_missing",
+            Self::PublicationBinding => "publication_binding",
         }
     }
 
@@ -60,6 +63,7 @@ impl OwnerSourceIdentityRefusal {
             Self::LocalPull => "the source run was admitted through a local pull",
             Self::ExecutionClaim => "the task holds an execution claim",
             Self::PrCheckpointMissing => "the source run pushed but opened no pull request",
+            Self::PublicationBinding => "the source is not the unique current publication owner",
         }
     }
 }

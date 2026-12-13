@@ -30,6 +30,7 @@ pub struct WorkspaceSyncArgs {
 impl WorkspaceSyncArgs {
     pub fn execute_without_runtime(
         self,
+        env: &orbit_common::Env,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         resolved: &Resolved,
@@ -48,10 +49,11 @@ impl WorkspaceSyncArgs {
             return sync_all::execute_sync_all(mode, resolved);
         }
         let cwd = std::env::current_dir().map_err(|error| OrbitError::Io(error.to_string()))?;
-        let roots = RegisteredRuntimeFactory::try_resolve_initialized_roots(&cwd, root_override)?
-            .ok_or_else(workspace_init_required)?;
+        let roots =
+            RegisteredRuntimeFactory::try_resolve_initialized_roots(env, &cwd, root_override)?
+                .ok_or_else(workspace_init_required)?;
         let bootstrap_roots =
-            RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(&cwd, root_override)?;
+            RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(env, &cwd, root_override)?;
         let global_root = bootstrap_roots.global_root;
         let registry = workspace_registry::load_registry_from(
             &workspace_registry::registry_path_for(&global_root),

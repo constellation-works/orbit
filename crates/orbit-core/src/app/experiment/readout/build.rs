@@ -40,6 +40,16 @@ pub fn experiment_readout(
     id_or_name: &str,
     metric: Option<&str>,
 ) -> Result<ExperimentReadout, OrbitError> {
+    experiment_readout_at(rt, id_or_name, metric, Utc::now())
+}
+
+/// [`experiment_readout`] as of `now`, the read clock.
+pub fn experiment_readout_at(
+    rt: &Stored,
+    id_or_name: &str,
+    metric: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<ExperimentReadout, OrbitError> {
     if let Some(metric) = metric {
         validate_metric("metric", metric)?;
     }
@@ -56,7 +66,6 @@ pub fn experiment_readout(
         .experiment_assignment()
         .list_for_experiment(&workspace, &record.experiment.id)?;
     drop(snapshot);
-    let now = Utc::now();
     let enrolled: Vec<_> = rows
         .iter()
         .filter(|row| row.arm.is_some() && !row.forced)
@@ -409,7 +418,13 @@ fn build_readout(
         }
     }
     let concluded = record.experiment.status == "concluded";
-    let horizon_reached = verdict::horizon_reached(record, primary, horizon_at, now);
+    // A concluded experiment is judged as of its conclusion, so whether it
+    // ended early does not change with the read clock.
+    let horizon_reached = if concluded {
+        verdict::horizon_reached_at_conclusion(record, horizon_at)
+    } else {
+        verdict::horizon_reached(record, primary, horizon_at, now)
+    };
     // Conclusion ends enrollment permanently: judge the collected sample
     // even when neither the sample nor the time horizon was reached.
     let effective_horizon = horizon_reached || concluded;

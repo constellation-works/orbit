@@ -30,6 +30,8 @@ use crate::registry_runtime::{RegisteredRuntimeFactory, ResolvedWorkspaceSelecti
 
 /// Host coordinates for an unbound local `orbit.attention` read.
 pub struct LocalAttentionHost<'a> {
+    /// Entry snapshot for selector resolution.
+    pub env: &'a Env,
     /// Global Orbit root holding the workspace registry.
     pub global_root: &'a Path,
     /// Machine ID stamped on the tool session context.
@@ -52,6 +54,7 @@ pub struct LocalAttentionRead {
 /// `orbit.attention` candidate/direct reads for the dashboard's attention
 /// aggregator without spawning SSH to this machine.
 struct LocalAttentionMcpHost {
+    env: Env,
     global_root: PathBuf,
     process_machine_id: String,
     process_machine_name: String,
@@ -80,6 +83,7 @@ impl LocalAttentionMcpHost {
     ) -> Result<Value, OrbitError> {
         read_local_attention(
             LocalAttentionHost {
+                env: &self.env,
                 global_root: &self.global_root,
                 process_machine_id: &self.process_machine_id,
                 process_machine_name: &self.process_machine_name,
@@ -88,6 +92,7 @@ impl LocalAttentionMcpHost {
             context,
             |selected| {
                 RegisteredRuntimeFactory::open_registered_checkout_observational(
+                    &self.env,
                     &self.global_root,
                     &selected.workspace,
                     &selected.checkout,
@@ -170,6 +175,7 @@ pub fn read_local_attention<C: Borrow<Core>>(
     let mut forward_warnings = Vec::new();
     let (selected, core) = if candidate_read && !selectors.is_empty() {
         open_candidate_attention_core(
+            host.env,
             host.global_root,
             &selectors,
             &mut forward_warnings,
@@ -177,8 +183,11 @@ pub fn read_local_attention<C: Borrow<Core>>(
             no_workspace_error,
         )?
     } else if let Some(selector) = selectors.first() {
-        let selected =
-            RegisteredRuntimeFactory::resolve_workspace_selector(host.global_root, selector)?;
+        let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
+            host.env,
+            host.global_root,
+            selector,
+        )?;
         if let Some(warning) = selected.forward_warning() {
             forward_warnings.push(warning);
         }
@@ -230,6 +239,7 @@ pub fn attention_read(
     };
     let identity = orbit_mcp::mcp_server_identity(global_root, None, authority, env)?;
     let local_host = Arc::new(LocalAttentionMcpHost {
+        env: env.clone(),
         global_root: global_root.to_path_buf(),
         process_machine_id: identity.process_machine_id.clone(),
         process_machine_name: identity.process_machine_name.clone(),
@@ -264,6 +274,7 @@ pub fn attention_read(
 }
 
 fn open_candidate_attention_core<C>(
+    env: &Env,
     global_root: &Path,
     selectors: &[String],
     forward_warnings: &mut Vec<String>,
@@ -272,14 +283,17 @@ fn open_candidate_attention_core<C>(
 ) -> Result<(ResolvedWorkspaceSelection, C), OrbitError> {
     let mut first_error: Option<OrbitError> = None;
     for selector in selectors {
-        let selected =
-            match RegisteredRuntimeFactory::resolve_workspace_selector(global_root, selector) {
-                Ok(selected) => selected,
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                    continue;
-                }
-            };
+        let selected = match RegisteredRuntimeFactory::resolve_workspace_selector(
+            env,
+            global_root,
+            selector,
+        ) {
+            Ok(selected) => selected,
+            Err(error) => {
+                first_error.get_or_insert(error);
+                continue;
+            }
+        };
         match open_core(&selected) {
             Ok(core) => {
                 if let Some(warning) = selected.forward_warning() {

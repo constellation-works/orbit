@@ -6,7 +6,9 @@ use orbit_types::policy::{DEFAULT_POLICY_NAME, FsOperation};
 use std::time::Instant;
 
 use super::report::{provider_limit_findings, run_doctor_report};
-use super::{Host, Outcome, Providers, Repaired, Repairs};
+use super::{
+    Host, Outcome, Providers, Repaired, Repairs, WorkspaceDoctorResult, WorkspaceDoctorStatus,
+};
 use crate::Core;
 
 /// One `orbit doctor` run's inputs.
@@ -36,7 +38,43 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
                 .to_string(),
         ));
     }
-    let runtime = core.run()?;
+    let runtime = match core.run() {
+        Ok(runtime) => runtime,
+        Err(error)
+            if !repairs.missing_pr_refs
+                && !repairs.state_directory_permissions
+                && !repairs.stale_locks
+                && !repairs.stale_task_locks
+                && !repairs.graph
+                && !repairs.stale_artifacts
+                && !repairs.orphan_task_stores
+                && !repairs.automation_pins
+                && !repairs.retired_config_keys =>
+        {
+            let message = error.to_string();
+            let remediation = if message.contains("requires a writable migration") {
+                "Run `orbit task list` once from writable storage to migrate the registry, then rerun `orbit doctor`."
+            } else {
+                "Follow the recovery steps in this diagnostic, then rerun `orbit doctor`."
+            };
+            return Ok(Outcome::Report {
+                cpu_source: core
+                    .base()
+                    .resource_throttle_settings()
+                    .cpu_source
+                    .to_string(),
+                rows: vec![WorkspaceDoctorResult {
+                    check_name: "runtime".to_string(),
+                    status: WorkspaceDoctorStatus::Error,
+                    message,
+                    remediation: Some(remediation.to_string()),
+                    call: None,
+                    duration_ms: 0,
+                }],
+            });
+        }
+        Err(error) => return Err(error),
+    };
     let cpu_source = runtime
         .base()
         .resource_throttle_settings()

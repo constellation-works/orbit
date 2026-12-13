@@ -12,6 +12,8 @@
 //! inspection checkout (no source or workspace writes), and a leaf worker
 //! whose host cache store is a symlink out of the global root (the redirected
 //! store must not reach the plan).
+//! The goldens use an absent lexical index. A second fixture indexes a task
+//! and checks the scope of the database and sidecar mounts for all three cases.
 //!
 //! Resolution is platform-gated, so these goldens are Linux-only. The compiled
 //! SBPL for the same policy shapes is pinned beside the `orbit-exec`
@@ -31,21 +33,23 @@
 
 orbit_common::isolate_test_process!();
 
+use orbit_core::app::task::{TaskAddParams, add_task};
 use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::ResolvedSandbox;
 use orbit_exec::{
-    LinuxBwrapCommand, LinuxBwrapMask, LinuxBwrapMountAuthority, compile_linux_bwrap_scoped_argv,
-    prepare_linux_bwrap_write_grants,
+    LinuxBwrapCommand, LinuxBwrapMask, LinuxBwrapMountAuthority, LinuxBwrapPlan,
+    compile_linux_bwrap_scoped_argv, prepare_linux_bwrap_write_grants,
 };
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
 use std::io::Read;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const UPDATE_ENV: &str = "ORBIT_UPDATE_SANDBOX_GOLDENS";
 
-/// Set on the child only: where it writes the rendered cases.
+/// Set on the golden child only, where it writes the rendered cases.
 const OUTPUT_ENV: &str = "ORBIT_TEST_SANDBOX_GOLDEN_OUTPUT";
 
 /// Set on the child only: the fixture root, which also holds its `HOME`.
@@ -104,7 +108,7 @@ impl Fixture {
         }
     }
 
-    fn render(&self, case: &str) -> String {
+    fn resolve(&self, case: &str) -> (&'static str, &Path, ResolvedSandbox) {
         let (provider, fs_profile, cwd) = match case {
             "leaf_worker" => ("codex", Some("implementer"), &self.worktree),
             "reviewer" => ("claude", Some("reviewer"), &self.inspection),
@@ -122,6 +126,11 @@ impl Fixture {
             .resolve_executor_sandbox(provider, fs_profile, Some(cwd))
             .expect("resolve sandbox")
             .expect("a Linux executor resolves a sandbox");
+        (provider, cwd, sandbox)
+    }
+
+    fn render(&self, case: &str) -> String {
+        let (provider, cwd, sandbox) = self.resolve(case);
         let mut lines = vec![
             format!("provider: {provider}"),
             format!("fs_profile: {}", sandbox.fs_profile.name),
@@ -152,8 +161,66 @@ impl Fixture {
                 .map(|grant| format!("  {}", grant.path.display())),
         );
         lines.push("bwrap:".to_string());
-        lines.extend(bwrap_lines(&sandbox, cwd));
+        lines.extend(bwrap_lines(&bwrap_plan(&sandbox, cwd)));
         normalize(&self.root, &(lines.join("\n") + "\n"))
+    }
+
+    fn check_populated_index_mounts(&self) {
+        add_task(
+            &self.runtime,
+            TaskAddParams {
+                title: "Workspace lexical index sandbox fixture".into(),
+                ..Default::default()
+            },
+        )
+        .expect("seed an indexed task through writable storage");
+
+        let state = &self.runtime.base().paths().state_dir;
+        let index_files = ["semantic.db", "semantic.db-wal", "semantic.db-shm"].map(|name| {
+            let path = state.join(name);
+            let metadata = std::fs::metadata(&path)
+                .unwrap_or_else(|error| panic!("writable setup did not create {name}: {error}"));
+            assert!(metadata.is_file(), "{name} must be a regular file");
+            (path, metadata)
+        });
+        let index = self
+            .runtime
+            .stored()
+            .stores()
+            .lexical_index()
+            .expect("search index");
+        assert_eq!(index.store().unwrap().stats().unwrap().tasks, 1);
+
+        let sibling = state.join("semantic.db.backup");
+        std::fs::write(&sibling, "fixture").expect("create an unrelated index sibling");
+        let outside = self.root.join("outside");
+        for case in CASES {
+            let (_, cwd, sandbox) = self.resolve(case);
+            let plan = bwrap_plan(&sandbox, cwd);
+            for (path, metadata) in &index_files {
+                let mount = plan
+                    .mount_evidence()
+                    .iter()
+                    .find(|mount| mount.destination == *path)
+                    .unwrap_or_else(|| panic!("{case} lacks a writable descriptor for {path:?}"));
+                assert_eq!(
+                    (mount.device, mount.inode),
+                    (metadata.dev(), metadata.ino()),
+                    "{case} must bind the index file opened by fixture setup at {path:?}",
+                );
+            }
+
+            for protected in [state, &sibling, &outside] {
+                assert!(
+                    !plan.args.windows(3).any(|args| {
+                        matches!(args[0].as_str(), "--bind" | "--bind-try" | "--bind-fd")
+                            && protected.starts_with(&args[2])
+                    }),
+                    "{case} grants a writable bind covering {protected:?}: {:?}",
+                    plan.args,
+                );
+            }
+        }
     }
 }
 
@@ -163,7 +230,7 @@ fn resolved_linux_sandboxes_match_their_goldens() {
     // whatever its `TMPDIR`.
     let root = tempfile::tempdir_in("/tmp").expect("fixture root");
     let output = tempfile::tempdir().expect("render output");
-    run_child(root.path(), output.path());
+    run_child(root.path(), Some(output.path()));
 
     let mut drifted = Vec::new();
     for case in CASES {
@@ -191,6 +258,9 @@ fn resolved_linux_sandboxes_match_their_goldens() {
             "{name} has no case any more; delete it"
         );
     }
+
+    let populated_root = tempfile::tempdir_in("/tmp").expect("populated index fixture root");
+    run_child(populated_root.path(), None);
 }
 
 /// Re-executed by [`resolved_linux_sandboxes_match_their_goldens`] with a
@@ -198,19 +268,22 @@ fn resolved_linux_sandboxes_match_their_goldens() {
 #[test]
 #[ignore = "child of resolved_linux_sandboxes_match_their_goldens"]
 fn render_resolved_sandboxes_in_a_pinned_environment() {
-    let (Some(output), Some(root)) = (std::env::var_os(OUTPUT_ENV), std::env::var_os(ROOT_ENV))
-    else {
+    let Some(root) = std::env::var_os(ROOT_ENV) else {
         return;
     };
-    let output = PathBuf::from(output);
     let fixture = Fixture::create(Path::new(&root));
-    for case in CASES {
-        let text = fixture.render(case);
-        std::fs::write(output.join(format!("{case}.txt")), text).expect("write case");
+    if let Some(output) = std::env::var_os(OUTPUT_ENV) {
+        let output = PathBuf::from(output);
+        for case in CASES {
+            let text = fixture.render(case);
+            std::fs::write(output.join(format!("{case}.txt")), text).expect("write case");
+        }
+    } else {
+        fixture.check_populated_index_mounts();
     }
 }
 
-fn run_child(root: &Path, output: &Path) {
+fn run_child(root: &Path, output: Option<&Path>) {
     let root = root.canonicalize().expect("canonical fixture root");
     let logs = tempfile::tempdir().expect("child logs");
     let stdout_path = logs.path().join("stdout.log");
@@ -221,7 +294,6 @@ fn run_child(root: &Path, output: &Path) {
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("HOME", root.join("home"))
         .env("XDG_RUNTIME_DIR", root.join("runtime"))
-        .env(OUTPUT_ENV, output)
         .env(ROOT_ENV, &root)
         .args([
             "--exact",
@@ -234,6 +306,9 @@ fn run_child(root: &Path, output: &Path) {
         .stdin(std::process::Stdio::null())
         .stdout(std::fs::File::create(&stdout_path).expect("stdout log"))
         .stderr(std::fs::File::create(&stderr_path).expect("stderr log"));
+    if let Some(output) = output {
+        command.env(OUTPUT_ENV, output);
+    }
     let mut child = ChildGuard(command.spawn().expect("spawn renderer"));
     let started = Instant::now();
     let status = loop {
@@ -318,8 +393,8 @@ fn seed_linux_executor(runtime: &Run, provider: &str) {
         .expect("seed executor");
 }
 
-/// The plan the spawn path compiles for `sandbox`, one option per line.
-fn bwrap_lines(sandbox: &ResolvedSandbox, cwd: &Path) -> Vec<String> {
+/// The plan the spawn path compiles for `sandbox`.
+fn bwrap_plan(sandbox: &ResolvedSandbox, cwd: &Path) -> LinuxBwrapPlan {
     if sandbox.managed_worktree {
         prepare_linux_bwrap_write_grants(&sandbox.fs_profile, cwd).expect("prepare write anchors");
     }
@@ -336,7 +411,7 @@ fn bwrap_lines(sandbox: &ResolvedSandbox, cwd: &Path) -> Vec<String> {
         targets: mask.targets.clone(),
         files: mask.files.clone(),
     });
-    let plan = compile_linux_bwrap_scoped_argv(
+    compile_linux_bwrap_scoped_argv(
         &orbit_common::Env::capture(),
         &sandbox.fs_profile,
         &LinuxBwrapCommand {
@@ -349,7 +424,10 @@ fn bwrap_lines(sandbox: &ResolvedSandbox, cwd: &Path) -> Vec<String> {
         mask.as_ref(),
         sandbox.workspace_write_scope.as_ref(),
     )
-    .expect("compile Bubblewrap plan");
+    .expect("compile Bubblewrap plan")
+}
+
+fn bwrap_lines(plan: &LinuxBwrapPlan) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut after_separator = false;
     let mut previous = "";

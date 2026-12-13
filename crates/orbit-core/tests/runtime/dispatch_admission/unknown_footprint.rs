@@ -139,8 +139,11 @@ fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
 
     assert!(
         orbit_core::app::routine::pause_routine(
-            orbit_core::composition::store_opener(),
-            &runtime.base().global_root(),
+            orbit_core::app::routine::RoutineStore {
+                env: runtime.base().env(),
+                opener: orbit_core::composition::store_opener(),
+                global_root: &runtime.base().global_root()
+            },
             PILOT,
             "fixture",
         )
@@ -150,8 +153,11 @@ fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
     assert_eq!(deferred(&paused, &first)["reason"], "awaiting_footprint");
     assert!(
         orbit_core::app::routine::resume_routine(
-            orbit_core::composition::store_opener(),
-            &runtime.base().global_root(),
+            orbit_core::app::routine::RoutineStore {
+                env: runtime.base().env(),
+                opener: orbit_core::composition::store_opener(),
+                global_root: &runtime.base().global_root()
+            },
             PILOT,
         )
         .unwrap()

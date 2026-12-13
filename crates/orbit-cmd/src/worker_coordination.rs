@@ -13,12 +13,39 @@ use orbit_tools::{DrainOwnerTransport, OwnerCoordinator};
 use orbit_types::tool::{McpToolDefinition, ToolSessionContext, tool_operation_name};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-struct WorkerOwner {
+pub(crate) struct WorkerOwner {
     runtime: Opening,
-    env: Env,
+    opened: Mutex<Option<orbit_runtime::Run>>,
+}
+
+impl WorkerOwner {
+    pub(crate) fn new(runtime: Opening) -> Self {
+        Self {
+            runtime,
+            opened: Mutex::new(None),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn opened_run(&self) -> Option<orbit_runtime::Run> {
+        self.opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn owner_run(&self) -> Result<orbit_runtime::Run, OrbitError> {
+        let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(run) = opened.as_ref() {
+            return Ok(run.clone());
+        }
+        let run = self.runtime.clone().into_run()?;
+        *opened = Some(run.clone());
+        Ok(run)
+    }
 }
 
 impl OwnerCoordinator for WorkerOwner {
@@ -48,9 +75,12 @@ impl OwnerCoordinator for WorkerOwner {
                 );
             }
             session.workspace = Some(binding.owner_workspace_id);
-            return self
-                .runtime
-                .execute_owner_coordination(name, input, session);
+            return Opening::execute_owner_coordination_with_run(
+                &self.owner_run()?,
+                name,
+                input,
+                session,
+            );
         }
         // [ORB-14260] Inside a masked agent sandbox the SSH route can only
         // fail on the masked `~/.ssh`. The nested `orbit` hands the calls
@@ -67,7 +97,7 @@ impl OwnerCoordinator for WorkerOwner {
         let remotes = federated::load_destinations(&self.runtime.global_root())?;
         let destinations = federated::federated_membership(local, local, remotes);
         let probe = SshDestinationProbe::new(
-            &self.env,
+            self.runtime.env(),
             local.into(),
             federated::DEFAULT_PROBE_TIMEOUT,
             federated::DEFAULT_ROUTED_DELIVERY_TIMEOUT,
@@ -122,6 +152,7 @@ impl FederatedDrainOwner {
             ));
         }
         let local_host = Arc::new(LocalDrainMcpHost {
+            env: self.env.clone(),
             global_root: self.global_root.clone(),
             process_machine_id: identity.process_machine_id,
             process_machine_name: identity.process_machine_name,
@@ -183,6 +214,7 @@ impl DrainOwnerTransport for FederatedDrainOwner {
 
     fn show_task_by_id(&self, input: Value) -> Result<Value, OrbitError> {
         crate::hosts::routed_client(
+            &self.env,
             &self.global_root,
             &self.machine_id,
             orbit_mcp::McpSessionAuthority::Agent,
@@ -205,6 +237,7 @@ impl DrainOwnerTransport for FederatedDrainOwner {
 /// same workspace-registry resolution, capability-class gate and local
 /// `agent`-scoped session context as the federated MCP server.
 struct LocalDrainMcpHost {
+    env: Env,
     global_root: PathBuf,
     process_machine_id: String,
     process_machine_name: String,
@@ -252,6 +285,7 @@ impl LocalDrainMcpHost {
             })?;
         let selected =
             crate::registry_runtime::RegisteredRuntimeFactory::resolve_workspace_selector(
+                &self.env,
                 &self.global_root,
                 selector,
             )?;
@@ -265,6 +299,7 @@ impl LocalDrainMcpHost {
         // executes against its own store rather than re-entering worker
         // routing.
         let core = crate::registry_runtime::RegisteredRuntimeFactory::open_registered_checkout(
+            &self.env,
             &self.global_root,
             &selected.workspace,
             &selected.checkout,
@@ -363,10 +398,7 @@ pub(crate) fn attach(runtime: Opening) -> Opening {
     if !runtime.is_worker() {
         return runtime;
     }
-    let transport = Arc::new(WorkerOwner {
-        runtime: runtime.clone(),
-        env: crate::hosts::host_route_env(),
-    });
+    let transport = Arc::new(WorkerOwner::new(runtime.clone()));
     runtime.with_owner_coordinator(transport)
 }
 
@@ -375,12 +407,13 @@ pub(crate) fn attach(runtime: Opening) -> Opening {
 /// when a pull drain actually calls, so a host that never pulls pays nothing
 /// and one whose destinations change picks them up on the next call.
 pub(crate) fn drain_owner_transport(
+    env: &Env,
     global_root: PathBuf,
     machine_id: String,
 ) -> Arc<dyn DrainOwnerTransport> {
     Arc::new(FederatedDrainOwner {
         global_root,
         machine_id,
-        env: crate::hosts::host_route_env(),
+        env: env.clone(),
     })
 }

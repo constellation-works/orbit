@@ -28,6 +28,7 @@ pub struct WorkspaceRebindArgs {
 impl WorkspaceRebindArgs {
     pub fn execute_workspace_rebind_without_runtime(
         self,
+        env: &orbit_common::Env,
         workspace_selector: Option<&str>,
         resolved: &Resolved,
     ) -> CommandOut {
@@ -38,6 +39,7 @@ impl WorkspaceRebindArgs {
         })?;
         let global_root = resolved.generation_root()?;
         let result = workspace_rebind::rebind_checkout_directory(
+            env,
             global_root,
             selector,
             &self.path,

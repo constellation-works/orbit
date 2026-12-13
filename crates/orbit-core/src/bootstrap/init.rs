@@ -108,12 +108,14 @@ struct InitTarget {
 /// claim. The workspace side stays unconditional: it only creates directories
 /// and reaps skill trees that older releases seeded into a workspace root.
 pub(crate) fn ensure_orbit_root_initialized(
+    env: &orbit_common::Env,
     global_root: &Path,
     workspace_root: &Path,
 ) -> Result<(), OrbitError> {
     validate_roots(&[global_root, workspace_root])?;
     if !global_defaults_are_current(global_root) {
         let global_init = init_workspace_at_root(
+            env,
             global_root,
             InitOptions {
                 global_only: true,
@@ -184,14 +186,16 @@ fn ignore_denied_implicit_bootstrap_write<T>(
 /// Initialize the global `~/.orbit/` root. Always targets `~/.orbit/`
 /// regardless of cwd, unless `--root` override is provided.
 pub fn init_global(
+    env: &orbit_common::Env,
     root_override: Option<&Path>,
     options: InitOptions,
 ) -> Result<InitResult, OrbitError> {
     let global_root = match root_override {
         Some(root) => root.to_path_buf(),
-        None => resolve_global_root(&crate::runtime::process_env())?,
+        None => resolve_global_root(env)?,
     };
     init_workspace_at_root(
+        env,
         &global_root,
         InitOptions {
             global_only: true,
@@ -202,6 +206,7 @@ pub fn init_global(
 }
 
 pub fn init_workspace_at_root(
+    env: &orbit_common::Env,
     orbit_root: &Path,
     options: InitOptions,
 ) -> Result<InitResult, OrbitError> {
@@ -213,10 +218,12 @@ pub fn init_workspace_at_root(
     let workspace_global_root = if options.global_only {
         None
     } else {
-        Some(options.global_root_override.clone().map_or_else(
-            || resolve_global_root(&crate::runtime::process_env()),
-            Ok::<PathBuf, OrbitError>,
-        )?)
+        Some(
+            options
+                .global_root_override
+                .clone()
+                .map_or_else(|| resolve_global_root(env), Ok::<PathBuf, OrbitError>)?,
+        )
     };
     validate_roots(&[&orbit_root])?;
     if let Some(global_root) = workspace_global_root.as_deref() {
@@ -305,6 +312,7 @@ pub fn init_workspace_at_root(
         }
         Some(global_root) => {
             let global_result = init_workspace_at_root(
+                env,
                 &global_root,
                 InitOptions {
                     refresh_defaults: options.refresh_defaults,
@@ -318,7 +326,7 @@ pub fn init_workspace_at_root(
             created_skills_symlink = global_result.created_skills_symlink;
             if let Some(ship_mode) = options.workspace_ship_mode {
                 seed_workspace_review(
-                    &orbit_common::Env::capture(),
+                    env,
                     &ConfigRoots::new(&global_root, &orbit_root),
                     ship_mode,
                 )?;
@@ -327,7 +335,7 @@ pub fn init_workspace_at_root(
             // first workspace layer; before reconciliation, which reads the
             // seeding policy this writes.
             if let Some(preset) = &options.workspace_preset {
-                preset.apply_config(&global_root, &orbit_root)?;
+                preset.apply_config(env, &global_root, &orbit_root)?;
             }
             // Routines and auto-tasks are workspace-scoped, so their managed-asset
             // reconciliation happens here rather than in the global branch; fold

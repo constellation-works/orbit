@@ -4,9 +4,6 @@ mod builders;
 mod forwarders;
 mod permalink;
 
-use orbit_common::Env;
-use std::sync::OnceLock;
-
 pub use builders::*;
 pub use forwarders::*;
 #[cfg(not(feature = "test-support"))]
@@ -21,10 +18,6 @@ pub(crate) use tests::isolation::run_isolated_test;
 
 #[cfg(feature = "test-support")]
 pub use orbit_runtime::*;
-
-/// The environment `main` captured, kept where runtimes and core operations
-/// resolve it.
-static CAPTURED_ENV: OnceLock<Env> = OnceLock::new();
 
 /// Run the sandbox's Git protection scan on the registered checkout.
 pub(crate) fn check_git_protection(rt: &Base) -> Result<(), orbit_common::OrbitError> {
@@ -141,30 +134,6 @@ fn resolve_run_workspace_id(rt: &Base, workspace_override: Option<&str>) -> Opti
                 .map(|id| id.trim().to_owned())
                 .filter(|id| !id.is_empty())
         })
-}
-
-/// Keep the environment `main` captured with [`Env::capture`] for
-/// composition. The first snapshot is retained. A repeated call fails a
-/// debug assertion in debug builds; in release builds, it returns without
-/// replacing that snapshot.
-pub fn install_captured_env(env: Env) {
-    let installed = CAPTURED_ENV.set(env).is_ok();
-    debug_assert!(
-        installed,
-        "the process environment is captured once, in main"
-    );
-}
-
-/// The environment `main` captured, or `None` in a process that never ran
-/// `main`, such as a test binary.
-pub fn captured_env() -> Option<&'static Env> {
-    CAPTURED_ENV.get()
-}
-
-/// The environment captured by Orbit's entry point, or the current process
-/// environment for a process without an installed entry-point snapshot.
-pub(crate) fn process_env() -> Env {
-    captured_env().cloned().unwrap_or_else(Env::capture)
 }
 
 #[cfg(test)]

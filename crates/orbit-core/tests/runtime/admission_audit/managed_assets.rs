@@ -9,6 +9,7 @@ mod artifacts {
         let workspace_root = root.join("repo/.orbit");
         init_global(&global_root);
         init_workspace_at_root(
+            &orbit_common::Env::capture(),
             &workspace_root,
             InitOptions {
                 refresh_defaults: true,
@@ -129,6 +130,7 @@ const MANAGED_ASSET_MANIFEST_FILE: &str = ".orbit-managed-assets.json";
 
 fn init_global(root: &Path) -> InitResult {
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         root,
         InitOptions {
             global_only: true,

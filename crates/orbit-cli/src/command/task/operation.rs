@@ -191,6 +191,7 @@ fn prepare(
                 .into_cli_workspace_binding()?;
                 let owner = binding.workspace_id?;
                 let workspace = RegisteredRuntimeFactory::resolve_cli_owner_workspace_at(
+                    env,
                     &binding.global_root,
                     &binding.repo_root,
                     &owner,

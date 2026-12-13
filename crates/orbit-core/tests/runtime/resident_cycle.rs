@@ -1491,7 +1491,12 @@ fn a_cycle_with_dispatch_ships_a_leaf_run_and_every_other_caller_is_refused() {
         global_only: true,
         ..Default::default()
     };
-    orbit_core::bootstrap::init::init_workspace_at_root(&fx.global, init).unwrap();
+    orbit_core::bootstrap::init::init_workspace_at_root(
+        &orbit_common::Env::capture(),
+        &fx.global,
+        init,
+    )
+    .unwrap();
     // Avoid `*.env` / `*.env.*`, which the shipped policy denies.
     const CAPTURE: &str = "{ echo worker-started; \
         if [ -n \"${ORBIT_MANAGED_RUN_CONTEXT+x}\" ]; then echo \"ORBIT_MANAGED_RUN_CONTEXT=$ORBIT_MANAGED_RUN_CONTEXT\"; fi; \

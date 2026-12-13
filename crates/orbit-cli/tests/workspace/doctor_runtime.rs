@@ -286,9 +286,13 @@ fn retired_graph_cleanup_unlinks_boundaries_without_following_them() {
     for root in [&global_root, &shared_root, &local_root] {
         fs::create_dir_all(root).expect("create runtime root");
     }
-    let runtime =
-        orbit_core::composition::from_resolved_roots(&global_root, &shared_root, &local_root)
-            .expect("build split-root runtime");
+    let runtime = orbit_core::composition::from_resolved_roots(
+        &orbit_common::Env::capture(),
+        &global_root,
+        &shared_root,
+        &local_root,
+    )
+    .expect("build split-root runtime");
     let outside = temp.path().join("outside");
     fs::create_dir_all(&outside).expect("create outside");
     let outside_marker = outside.join("keep.db");

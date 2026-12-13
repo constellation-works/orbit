@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use orbit_store::contract::ExperimentRecord;
+use serde_json::Value;
 use std::collections::BTreeSet;
 
 use super::model::{GuardrailArm, GuardrailReadout, ReadoutArm, ReadoutMetric, Verdict};
@@ -117,6 +118,29 @@ pub(super) fn horizon_reached(
         })
 }
 
+/// Whether the horizon had been reached when the experiment concluded. The
+/// conclusion event keeps the readout taken at that moment, and its verdict
+/// records the horizon as it stood then, so every later read gives the same
+/// answer whatever its clock. A conclusion without that readout is judged by
+/// its own timestamp against the ordinary deadline.
+pub(super) fn horizon_reached_at_conclusion(
+    record: &ExperimentRecord,
+    horizon_at: Option<DateTime<Utc>>,
+) -> bool {
+    // No conclusion event means there is no early conclusion to name.
+    let Some(conclusion) = record.events.iter().find(|event| event.kind == "concluded") else {
+        return true;
+    };
+    serde_json::from_str::<Value>(&conclusion.detail_json)
+        .ok()
+        .and_then(|detail| {
+            detail
+                .pointer("/readout/verdict/horizon_reached")?
+                .as_bool()
+        })
+        .unwrap_or_else(|| horizon_at.is_some_and(|horizon| conclusion.at >= horizon))
+}
+
 /// One reason per treatment arm whose delivered rate is below
 /// `min_delivered_rate`, or that has no settled task once the horizon is
 /// reached: its runs did not receive the treatment, so no comparison can
@@ -145,6 +169,8 @@ pub(super) fn undelivered_reasons(
         .collect()
 }
 
+/// The verdict. `horizon_reached` is the horizon the verdict reads: for a
+/// concluded experiment, the horizon as it stood at conclusion.
 pub(super) fn verdict(
     horizon_reached: bool,
     concluded: bool,

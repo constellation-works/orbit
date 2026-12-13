@@ -21,7 +21,7 @@ use super::*;
 /// could not read the forge. Final recovery parks it through the host with
 /// the engine's completion-observation report, and the run ends `held` as
 /// `delivery_forge_observation_unavailable` (observed on ORB-28400).
-fn held_observation_fixture() -> Fixture {
+pub(super) fn held_observation_fixture() -> Fixture {
     use orbit_engine::{
         FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
         FinalRecoveryApplied, Recovery,
@@ -80,7 +80,7 @@ fn held_observation_fixture() -> Fixture {
 
 /// End the fixture's run `held` on the forge observation, as the engine does
 /// after the park.
-fn hold_on_forge_observation(f: &mut Fixture) {
+pub(super) fn hold_on_forge_observation(f: &mut Fixture) {
     park_source(f, JobRunState::Held, false);
     let code = orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable.error_code();
     assert!(

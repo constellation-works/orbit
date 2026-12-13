@@ -30,7 +30,12 @@ const CONFIG: &str =
 pub(super) struct NoHost;
 
 impl Host for NoHost {
-    fn hosts_row(&self, _global_root: &Path, _owner: Option<&str>) -> WorkspaceDoctorResult {
+    fn hosts_row(
+        &self,
+        _env: &orbit_common::Env,
+        _global_root: &Path,
+        _owner: Option<&str>,
+    ) -> WorkspaceDoctorResult {
         WorkspaceDoctorResult {
             check_name: "hosts".into(),
             status: WorkspaceDoctorStatus::Skipped,
@@ -51,7 +56,11 @@ impl Host for NoHost {
         Vec::new()
     }
 
-    fn routine_statuses(&self, _global_root: &Path) -> Result<RoutineStatusReport, OrbitError> {
+    fn routine_statuses(
+        &self,
+        _env: &orbit_common::Env,
+        _global_root: &Path,
+    ) -> Result<RoutineStatusReport, OrbitError> {
         Err(OrbitError::Execution("no routines in this fixture".into()))
     }
 

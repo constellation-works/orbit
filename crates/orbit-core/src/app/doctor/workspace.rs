@@ -214,7 +214,7 @@ pub(super) fn doctor_check_config(runtime: &Base) -> Vec<WorkspaceDoctorResult> 
         }
     };
     match orbit_config::ResolvedConfig::load(
-        &crate::composition::composition_env(),
+        runtime.env(),
         &orbit_config::ConfigRoots::new(runtime.global_root(), crate::runtime::data_root(runtime)),
     ) {
         Ok(config) => {

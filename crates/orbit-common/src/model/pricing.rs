@@ -70,3 +70,18 @@ pub fn normalize_token_usage(
 ) -> Option<TokenUsage> {
     normalize_token_usage_from_rows(&price_table().prices, model, at, usage)
 }
+
+/// Normalize using the provider's reporting convention when known, independently
+/// of whether a model has a published price. Other providers use the price table.
+pub fn normalize_provider_token_usage(
+    provider: Option<&str>,
+    model: &str,
+    at: DateTime<Utc>,
+    usage: &TokenUsage,
+) -> Option<TokenUsage> {
+    if provider == Some("antigravity") {
+        Some(usage.clone())
+    } else {
+        normalize_token_usage(model, at, usage)
+    }
+}

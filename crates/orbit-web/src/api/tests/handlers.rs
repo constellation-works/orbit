@@ -72,10 +72,12 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
         }
     }));
     state.set_clock_mutation_hook(Arc::new(|| Ok(())));
-    let machine_name =
-        orbit_cmd::registry_routines::routine_statuses(&runtime.base().global_root())
-            .expect("routine status")
-            .machine_name;
+    let machine_name = orbit_cmd::registry_routines::routine_statuses(
+        runtime.base().env(),
+        &runtime.base().global_root(),
+    )
+    .expect("routine status")
+    .machine_name;
     let request = Request::builder()
         .method(Method::POST)
         .uri("/routines/clock?workspace=default")
@@ -241,10 +243,12 @@ fn clock_fixture(operator: bool) -> (Arc<FixtureRuntime>, DashboardState, String
         })
     }));
     state.set_clock_mutation_hook(Arc::new(|| Ok(())));
-    let machine_name =
-        orbit_cmd::registry_routines::routine_statuses(&runtime.base().global_root())
-            .expect("routine status")
-            .machine_name;
+    let machine_name = orbit_cmd::registry_routines::routine_statuses(
+        runtime.base().env(),
+        &runtime.base().global_root(),
+    )
+    .expect("routine status")
+    .machine_name;
     (runtime, state, machine_name)
 }
 

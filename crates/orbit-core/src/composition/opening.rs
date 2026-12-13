@@ -52,51 +52,58 @@ impl Opening {
     }
 
     pub fn initialize(
+        env: &Env,
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::bootstrap(&roots)?;
-        super::runtime::prepare(&roots, binding, StateAccess::Write, task_prefix)
+        super::runtime::bootstrap(env, &roots)?;
+        super::runtime::prepare(env, &roots, binding, StateAccess::Write, task_prefix)
     }
 
     pub fn initialize_read_only(
+        env: &Env,
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(&roots, binding, StateAccess::ReadOnly, None)
+        super::runtime::prepare(env, &roots, binding, StateAccess::ReadOnly, None)
     }
 
     pub fn initialize_observational(
+        env: &Env,
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(&roots, binding, StateAccess::WriteFree, None)
+        super::runtime::prepare(env, &roots, binding, StateAccess::WriteFree, None)
     }
 
     pub fn unbound(
+        env: &Env,
         roots: &OrbitRuntimeRoots,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(roots, None, StateAccess::Write, task_prefix)
+        super::runtime::prepare(env, roots, None, StateAccess::Write, task_prefix)
     }
 
     pub fn bound(
+        env: &Env,
         roots: &OrbitRuntimeRoots,
         binding: WorkspaceRuntimeBinding,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(roots, Some(binding), StateAccess::Write, task_prefix)
+        super::runtime::prepare(env, roots, Some(binding), StateAccess::Write, task_prefix)
     }
 
     pub fn bound_read_only(
+        env: &Env,
         roots: &OrbitRuntimeRoots,
         binding: WorkspaceRuntimeBinding,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(roots, Some(binding), StateAccess::ReadOnly, None)
+        super::runtime::prepare(env, roots, Some(binding), StateAccess::ReadOnly, None)
     }
 
     pub fn bound_observational(
+        env: &Env,
         global_root: &Path,
         shared_root: &Path,
         binding: WorkspaceRuntimeBinding,
@@ -106,26 +113,28 @@ impl Opening {
             shared_root: shared_root.into(),
             local_root: shared_root.into(),
         };
-        Self::initialize_observational(roots, Some(binding))
+        Self::initialize_observational(env, roots, Some(binding))
     }
 
     /// The roots a command opens from `cwd`, with the catalog `hint`.
     pub fn resolve_roots_for_cwd(
+        env: &Env,
         cwd: &Path,
         root_override: Option<&Path>,
         hint: Option<&WorkspaceRootHint>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        crate::composition::resolve_roots_for_cwd_with_hint(cwd, root_override, hint)
+        crate::composition::resolve_roots_for_cwd_with_hint(env, cwd, root_override, hint)
     }
 
     /// The roots a bootstrap command (`init`, `migrate`) opens from `cwd`,
     /// with the catalog `hint`.
     pub fn resolve_bootstrap_roots_for_cwd(
+        env: &Env,
         cwd: &Path,
         root_override: Option<&Path>,
         hint: Option<&WorkspaceRootHint>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        crate::composition::resolve_bootstrap_roots_for_cwd_with_hint(cwd, root_override, hint)
+        crate::composition::resolve_bootstrap_roots_for_cwd_with_hint(env, cwd, root_override, hint)
     }
 
     /// The worker binding recorded under `global_root`, read before any
@@ -135,6 +144,16 @@ impl Opening {
         global_root: &Path,
     ) -> Result<Option<WorkerInvocation>, OrbitError> {
         Run::current_worker_invocation(env, global_root)
+    }
+
+    /// Execute an owner call using a previously opened run.
+    pub fn execute_owner_coordination_with_run(
+        run: &Run,
+        name: &str,
+        input: Value,
+        session: ToolSessionContext,
+    ) -> Result<Value, OrbitError> {
+        crate::adapter::tool_execution::execute_owner_coordination(run, name, input, session)
     }
 
     pub fn with_actor(self, actor: ActorIdentity) -> Self {
@@ -269,12 +288,7 @@ impl Opening {
         input: Value,
         session: ToolSessionContext,
     ) -> Result<Value, OrbitError> {
-        crate::adapter::tool_execution::execute_owner_coordination(
-            &self.clone().into_run()?,
-            name,
-            input,
-            session,
-        )
+        Self::execute_owner_coordination_with_run(&self.clone().into_run()?, name, input, session)
     }
 
     pub(super) fn open_stored(&self) -> Result<Stored, OrbitError> {

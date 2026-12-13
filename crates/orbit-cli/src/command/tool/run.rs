@@ -221,6 +221,7 @@ impl ToolRunArgs {
             CliToolWorkspaceBinding::default()
         } else {
             RegisteredRuntimeFactory::bind_cli_tool_workspace_for_core(
+                env,
                 &initial_binding.global_root,
                 &initial_binding.repo_root,
                 initial_binding.composition_snapshot.as_deref(),

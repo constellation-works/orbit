@@ -119,6 +119,8 @@ pub(super) struct LandingPass {
     context: HandoffLandingContext,
     /// A stop or completion is recorded: the attempt is settled.
     pub(super) settled: Cell<bool>,
+    /// A retryable hold whose stop could not be recorded due to a store lock.
+    pub(super) hold_without_stop: Cell<bool>,
     /// A merge intent was recorded or a check recovery requested, so an
     /// external write may have happened and the pass is not retried.
     pub(super) wrote: Cell<bool>,
@@ -134,6 +136,7 @@ impl LandingPass {
         Self {
             context,
             settled: Cell::new(false),
+            hold_without_stop: Cell::new(false),
             wrote: Cell::new(false),
             intent_open: Cell::new(intent_open),
             merge_attribution,
@@ -175,7 +178,7 @@ pub fn handoff_land<
             Ok(landed) => return Ok(landed),
             Err(error) => error,
         };
-        if pass.settled.get() {
+        if pass.settled.get() || pass.hold_without_stop.get() {
             return Err(error);
         }
         if passes < TRANSPORT_PASSES
@@ -378,7 +381,7 @@ fn recorded_stop_recovery(pass: &LandingPass) -> &'static str {
 /// the candidate. The recorded stop carries the typed waiting gate for a pull
 /// request; when that stop cannot be recorded, the hold names the recovery that
 /// actually exists instead.
-fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
+pub(super) fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
     host: &H,
     pass: &LandingPass,
     observation: &Value,
@@ -400,6 +403,7 @@ fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
         // reconciliation: the hold is still the retryable outcome, and the
         // next attempt rechecks the pinned candidate before it may merge.
         Err(refused) if refused.is_lock_busy() && !pass.intent_open.get() => {
+            pass.hold_without_stop.set(true);
             tracing::warn!(
                 %refused,
                 %error,

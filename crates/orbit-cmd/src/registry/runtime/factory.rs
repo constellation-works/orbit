@@ -1,4 +1,4 @@
-use orbit_common::OrbitError;
+use orbit_common::{Env, OrbitError};
 use orbit_core::app::plugin::host_plugin_rows;
 use orbit_core::app::workspace::Opening;
 use orbit_core::app::workspace::{
@@ -214,6 +214,7 @@ impl RegisteredRuntimeFactory {
 
     /// Bootstrap the hidden detached worker with lock-only bounded recovery.
     pub fn initialize_pipeline_worker_with_overrides(
+        env: &Env,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         actor: ActorIdentity,
@@ -221,6 +222,7 @@ impl RegisteredRuntimeFactory {
         retry_pipeline_worker_bootstrap(
             || {
                 Self::initialize_with_overrides_mode(
+                    env,
                     root_override,
                     workspace_selector,
                     OpenAccess::Write,
@@ -234,31 +236,31 @@ impl RegisteredRuntimeFactory {
     }
 
     pub fn resolve_roots_for_cwd(
+        env: &Env,
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        let env = orbit_core::app::host::composition_env();
-        let hint = workspace_root_hint(&env, cwd);
-        Opening::resolve_roots_for_cwd(cwd, root_override, hint.as_ref())
+        let hint = workspace_root_hint(env, cwd);
+        Opening::resolve_roots_for_cwd(env, cwd, root_override, hint.as_ref())
     }
 
     pub fn resolve_bootstrap_roots_for_cwd(
+        env: &Env,
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        let env = orbit_core::app::host::composition_env();
-        let hint = bootstrap_workspace_root_hint(&env, cwd);
-        Opening::resolve_bootstrap_roots_for_cwd(cwd, root_override, hint.as_ref())
+        let hint = bootstrap_workspace_root_hint(env, cwd);
+        Opening::resolve_bootstrap_roots_for_cwd(env, cwd, root_override, hint.as_ref())
     }
 
     pub fn try_resolve_initialized_roots(
+        env: &Env,
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
-        let env = orbit_core::app::host::composition_env();
-        let hint = workspace_root_hint(&env, cwd);
+        let hint = workspace_root_hint(env, cwd);
         orbit_runtime::try_resolve_initialized_roots_with_hint(
-            &env,
+            env,
             cwd,
             root_override,
             hint.as_ref(),
@@ -270,14 +272,11 @@ impl RegisteredRuntimeFactory {
     /// `Ok(None)` does not relax [`Self::try_resolve_initialized_roots`]: that
     /// entry point still errors when the same explicit path is not initialized.
     pub fn try_initialized_explicit_root(
+        env: &Env,
         cwd: &Path,
         raw: &str,
     ) -> Result<Option<PathBuf>, OrbitError> {
-        orbit_runtime::initialized_explicit_workspace_root(
-            &orbit_core::app::host::composition_env(),
-            raw,
-            cwd,
-        )
+        orbit_runtime::initialized_explicit_workspace_root(env, raw, cwd)
     }
 
     /// Initialized workspace discovered from `cwd`, ignoring `--root` and `ORBIT_ROOT`.
@@ -286,11 +285,11 @@ impl RegisteredRuntimeFactory {
     /// Returns `Ok(None)` when nothing initialized is found. A broken workspace
     /// config is still an error.
     pub fn try_resolve_initialized_cwd_roots(
+        env: &Env,
         cwd: &Path,
     ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
-        let env = orbit_core::app::host::composition_env();
-        let hint = workspace_root_hint(&env, cwd);
-        orbit_runtime::try_resolve_initialized_cwd_roots_with_hint(&env, cwd, hint.as_ref())
+        let hint = workspace_root_hint(env, cwd);
+        orbit_runtime::try_resolve_initialized_cwd_roots_with_hint(env, cwd, hint.as_ref())
     }
 
     /// Bootstrap a CLI runtime from `--root` and/or `--workspace`.
@@ -310,11 +309,13 @@ impl RegisteredRuntimeFactory {
     /// state stays on the registered primary. A logical selector from a cwd that
     /// is not such a worktree still opens the primary as `local_root`.
     pub fn initialize_with_overrides(
+        env: &Env,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         actor: ActorIdentity,
     ) -> Result<orbit_core::Core, OrbitError> {
         Self::initialize_with_overrides_mode(
+            env,
             root_override,
             workspace_selector,
             OpenAccess::Write,
@@ -326,11 +327,13 @@ impl RegisteredRuntimeFactory {
     /// Construct a workspace runtime for an observation command without the
     /// usual stale-run reconciliation performed during normal runtime open.
     pub fn initialize_read_only_with_overrides(
+        env: &Env,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         actor: ActorIdentity,
     ) -> Result<orbit_core::Core, OrbitError> {
         Self::initialize_with_overrides_mode(
+            env,
             root_override,
             workspace_selector,
             OpenAccess::ReadOnly,
@@ -344,11 +347,13 @@ impl RegisteredRuntimeFactory {
     /// first (`orbit doctor`, STD-01 §R31). A store that is missing or needs
     /// migration fails the open, and the report names the setup step.
     pub fn initialize_observational_with_overrides(
+        env: &Env,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         actor: ActorIdentity,
     ) -> Result<orbit_core::Core, OrbitError> {
         Self::initialize_with_overrides_mode(
+            env,
             root_override,
             workspace_selector,
             OpenAccess::Observational,
@@ -363,11 +368,13 @@ impl RegisteredRuntimeFactory {
     /// side effect, and a foreign-generation join must not open the shared
     /// unbound task partition for it [ORB-19676].
     pub fn initialize_host_read_only_with_overrides(
+        env: &Env,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         actor: ActorIdentity,
     ) -> Result<orbit_core::Core, OrbitError> {
         Self::initialize_with_overrides_mode(
+            env,
             root_override,
             workspace_selector,
             OpenAccess::ReadOnly,
@@ -381,11 +388,12 @@ impl RegisteredRuntimeFactory {
     /// This open does not read `clock.env`. `orbit mcp serve` uses
     /// [`Self::open_mcp_serve_checkout_core_for`].
     pub fn open_registered_checkout_core_for(
+        env: &Env,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
     ) -> Result<orbit_core::Core, OrbitError> {
-        Self::open_registered_checkout_for(global_root, workspace, checkout)
+        Self::open_registered_checkout_for(env, global_root, workspace, checkout)
             .map(Opening::into_service_core)
     }
 
@@ -395,11 +403,12 @@ impl RegisteredRuntimeFactory {
     /// defaults a clock tick would give them. A missing file changes nothing.
     /// A refused file is logged and the open still returns the core.
     pub fn open_mcp_serve_checkout_core_for(
+        env: &Env,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
     ) -> Result<orbit_core::Core, OrbitError> {
-        Self::open_registered_checkout_for(global_root, workspace, checkout).map(|opened| {
+        Self::open_registered_checkout_for(env, global_root, workspace, checkout).map(|opened| {
             opened
                 .with_clock_env(orbit_config::OwnerJobOrigin::Mcp)
                 .into_service_core()
@@ -409,11 +418,12 @@ impl RegisteredRuntimeFactory {
     /// Open an explicitly selected registered checkout for observational
     /// service reads as an [`orbit_core::Core`].
     pub fn open_registered_checkout_observational_core(
+        env: &Env,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
     ) -> Result<orbit_core::Core, OrbitError> {
-        Self::open_registered_checkout_observational(global_root, workspace, checkout).map(
+        Self::open_registered_checkout_observational(env, global_root, workspace, checkout).map(
             |opened| {
                 opened
                     .with_workspace_explicitly_selected(true)
@@ -429,12 +439,13 @@ impl RegisteredRuntimeFactory {
     /// defaults a clock tick would give them. A missing file changes nothing.
     /// A refused file is logged and the open still returns the core.
     pub fn open_resolved_checkout_core_for(
+        env: &Env,
         global_root: &Path,
         shared_root: &Path,
         local_root: &Path,
         binding: WorkspaceRuntimeBinding,
     ) -> Result<orbit_core::Core, OrbitError> {
-        Self::open_resolved_checkout_for(global_root, shared_root, local_root, binding).map(
+        Self::open_resolved_checkout_for(env, global_root, shared_root, local_root, binding).map(
             |opened| {
                 opened
                     .with_clock_env(orbit_config::OwnerJobOrigin::Service)
@@ -449,6 +460,7 @@ impl RegisteredRuntimeFactory {
     /// needs migration fails the open. The core is the caller's, never a
     /// server's cached writable runtime.
     pub fn open_resolved_checkout_observational_core(
+        env: &Env,
         global_root: &Path,
         shared_root: &Path,
         binding: WorkspaceRuntimeBinding,
@@ -456,7 +468,7 @@ impl RegisteredRuntimeFactory {
         crate::workspace_rebind::refuse_pending_checkout_rebind(global_root, shared_root)?;
         let identity = inspect_machine_identity(global_root)?;
         let replica_owner = replica_owner_for_binding(&binding);
-        Opening::bound_observational(global_root, shared_root, binding)
+        Opening::bound_observational(env, global_root, shared_root, binding)
             .map(|runtime| {
                 attach_registry_context(
                     runtime.with_coordination_write_owner(replica_owner),
@@ -476,6 +488,7 @@ impl RegisteredRuntimeFactory {
     /// does not select another registered workspace. Core retains responsibility
     /// for operator admission and the owner partition guard.
     pub fn resolve_cli_owner_workspace_at(
+        env: &Env,
         global_root: &Path,
         repo_root: &Path,
         owner: &str,
@@ -486,6 +499,7 @@ impl RegisteredRuntimeFactory {
             return Ok(owner.to_string());
         }
         let selected = Self::resolve_selector_in(
+            env,
             &registry,
             selector,
             inspect_machine_identity(global_root)?.id(),
@@ -506,6 +520,7 @@ impl RegisteredRuntimeFactory {
     /// selectors independently on the accepting server and never falls back to
     /// process cwd.
     pub fn bind_cli_tool_workspace_for_core(
+        env: &Env,
         global_root: &Path,
         repo_root: &Path,
         composition_snapshot: Option<&(dyn std::any::Any + Send + Sync)>,
@@ -515,9 +530,9 @@ impl RegisteredRuntimeFactory {
         let Some(selector) = cli_workspace_selector(input)? else {
             return Ok(CliToolWorkspaceBinding::default());
         };
-        super::refuse_cli_callback_workspace(global_root, tool, &selector)?;
+        super::refuse_cli_callback_workspace(env, global_root, tool, &selector)?;
         let (identity, registry) = cli_tool_bind_inputs(global_root, composition_snapshot)?;
-        match resolve_cli_workspace_target(&registry, repo_root, &selector, identity.id())? {
+        match resolve_cli_workspace_target(env, &registry, repo_root, &selector, identity.id())? {
             CliWorkspaceTarget::CurrentRuntime => Ok(CliToolWorkspaceBinding::default()),
             CliWorkspaceTarget::Checkout {
                 workspace,
@@ -542,6 +557,7 @@ impl RegisteredRuntimeFactory {
                     });
                 }
                 let core = Self::open_registered_checkout_with_identity(
+                    env,
                     global_root,
                     workspace,
                     checkout,
@@ -570,6 +586,7 @@ impl RegisteredRuntimeFactory {
     /// `doctor`), even if the Orbit root is still readable. The command fails
     /// closed naming the status and recorded checkout path.
     pub fn resolve_workspace_selector(
+        env: &Env,
         global_root: &Path,
         selector: &str,
     ) -> Result<ResolvedWorkspaceSelection, OrbitError> {
@@ -578,7 +595,7 @@ impl RegisteredRuntimeFactory {
             &workspace_registry::registry_path_for(global_root),
             &identity,
         )?;
-        Self::resolve_selector_in(&registry, selector, identity.id())
+        Self::resolve_selector_in(env, &registry, selector, identity.id())
     }
 
     /// The registry read [`Self::resolve_workspace_selector`] performs, exposed
@@ -595,12 +612,13 @@ impl RegisteredRuntimeFactory {
 
     /// [`Self::resolve_workspace_selector`] against a registry already loaded.
     pub(crate) fn resolve_selector_in(
+        env: &Env,
         registry: &WorkspaceRegistry,
         selector: &str,
         local_machine_id: Option<&str>,
     ) -> Result<ResolvedWorkspaceSelection, OrbitError> {
         let (workspace, checkout, local_root, forwarded_from) =
-            resolve_cli_workspace_binding(registry, selector, local_machine_id)?;
+            resolve_cli_workspace_binding(env, registry, selector, local_machine_id)?;
         if workspace.status != WorkspaceStatus::Active {
             return Err(inactive_cli_workspace(workspace, checkout));
         }
@@ -618,6 +636,7 @@ impl RegisteredRuntimeFactory {
     /// the registration Core requires as evidence of its claim; see
     /// [`adopt_workspace_layout_authority`] for what else is validated.
     pub fn adopt_workspace_authority(
+        env: &Env,
         global_root: &Path,
         shared_root: &Path,
         claimed: &Path,
@@ -626,13 +645,16 @@ impl RegisteredRuntimeFactory {
         let registered =
             registered_checkout_for_shared_root(&inputs.registry, &canonical_path(shared_root))
                 .is_some();
-        adopt_workspace_layout_authority(global_root, shared_root, claimed, registered)
+        adopt_workspace_layout_authority(env, global_root, shared_root, claimed, registered)
     }
 
     /// Open resolved roots with the registry context of their registered
     /// checkout, if any. Only downstream tests open this way.
     #[cfg(feature = "test-support")]
-    pub(crate) fn open_resolved_roots(roots: OrbitRuntimeRoots) -> Result<Opening, OrbitError> {
+    pub(crate) fn open_resolved_roots(
+        env: &Env,
+        roots: OrbitRuntimeRoots,
+    ) -> Result<Opening, OrbitError> {
         crate::workspace_rebind::refuse_pending_checkout_rebind(
             &roots.global_root,
             &roots.shared_root,
@@ -645,13 +667,13 @@ impl RegisteredRuntimeFactory {
         let binding = registered
             .map(|(workspace, checkout)| workspace_runtime_binding(workspace, checkout))
             .transpose()?;
-        verify_workspace_layout_authority(&roots.global_root, &roots.shared_root)?;
+        verify_workspace_layout_authority(env, &roots.global_root, &roots.shared_root)?;
         let task_prefix = sync_task_prefix_for_identity(&inputs.identity);
         let replica_owner =
             registered.and_then(|(_, checkout)| replica_owner_for_checkout(checkout));
         let runtime = match binding {
-            Some(binding) => Opening::bound(&roots, binding, task_prefix),
-            None => Opening::unbound(&roots, task_prefix),
+            Some(binding) => Opening::bound(env, &roots, binding, task_prefix),
+            None => Opening::unbound(env, &roots, task_prefix),
         }?;
         Ok(attach_registry_context(
             runtime.with_coordination_write_owner(replica_owner),
@@ -662,22 +684,25 @@ impl RegisteredRuntimeFactory {
     }
 
     pub(crate) fn open_registered_checkout(
+        env: &Env,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
     ) -> Result<Opening, OrbitError> {
-        Self::open_registered_checkout_for(global_root, workspace, checkout)
+        Self::open_registered_checkout_for(env, global_root, workspace, checkout)
     }
 
     /// Open a registered checkout for an observation command without stale-run
     /// reconciliation or other normal runtime-open writes.
     pub(crate) fn open_registered_checkout_read_only(
+        env: &Env,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
     ) -> Result<Opening, OrbitError> {
         let identity = inspect_machine_identity(global_root)?;
         Self::open_registered_checkout_read_only_with_identity(
+            env,
             global_root,
             workspace,
             checkout,
@@ -690,6 +715,7 @@ impl RegisteredRuntimeFactory {
     /// Open existing registered state for routine inspection with no incidental
     /// database or task-index writes. Scheduling keeps its normal writable open.
     pub(crate) fn open_registered_checkout_observational(
+        env: &Env,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -697,6 +723,7 @@ impl RegisteredRuntimeFactory {
         crate::workspace_rebind::refuse_pending_checkout_rebind(global_root, &checkout.orbit_dir)?;
         let identity = inspect_machine_identity(global_root)?;
         Opening::bound_observational(
+            env,
             global_root,
             &checkout.orbit_dir,
             workspace_runtime_binding(workspace, checkout)?,
@@ -712,13 +739,13 @@ impl RegisteredRuntimeFactory {
     }
 
     fn initialize_with_overrides_mode(
+        env: &Env,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
         access: OpenAccess,
         host_fallback: bool,
     ) -> Result<Opening, OrbitError> {
         let read_only = access != OpenAccess::Write;
-        let env = orbit_core::app::host::composition_env();
         let explicit_selector = workspace_selector
             .map(str::trim)
             .filter(|value| !value.is_empty())
@@ -727,7 +754,7 @@ impl RegisteredRuntimeFactory {
             if root_override.is_some() {
                 None
             } else {
-                managed_workspace_selector_from_env(&env)
+                managed_workspace_selector_from_env(env)
             }
         });
         let Some(selector) = selector else {
@@ -738,7 +765,7 @@ impl RegisteredRuntimeFactory {
             // before; the error surfaces from the re-read once roots resolve.
             let preloaded = match root_override {
                 Some(_) => None,
-                None => orbit_runtime::resolve_global_root(&env)
+                None => orbit_runtime::resolve_global_root(env)
                     .and_then(|global_root| RuntimeOpenInputs::read(&global_root))
                     .ok(),
             };
@@ -760,7 +787,7 @@ impl RegisteredRuntimeFactory {
                     local_root: inputs.global_root.clone(),
                 }
             } else {
-                Opening::resolve_roots_for_cwd(&cwd, root_override, hint.as_ref())?
+                Opening::resolve_roots_for_cwd(env, &cwd, root_override, hint.as_ref())?
             };
             let inputs = match preloaded {
                 Some(inputs) if inputs.global_root == roots.global_root => inputs,
@@ -787,18 +814,19 @@ impl RegisteredRuntimeFactory {
             if !read_only {
                 // A discovered workspace may belong to another generation
                 // authority: refuse before this open writes anything.
-                verify_workspace_layout_authority(&roots.global_root, &roots.shared_root)?;
+                verify_workspace_layout_authority(env, &roots.global_root, &roots.shared_root)?;
             }
             let replica_owner = selection
                 .as_ref()
                 .and_then(|selection| replica_owner_for_checkout(&selection.checkout));
             let global_root = roots.global_root.clone();
             let runtime = if access == OpenAccess::Observational {
-                Opening::initialize_observational(roots, binding)
+                Opening::initialize_observational(env, roots, binding)
             } else if read_only {
-                Opening::initialize_read_only(roots, binding)
+                Opening::initialize_read_only(env, roots, binding)
             } else {
                 Opening::initialize(
+                    env,
                     roots,
                     binding,
                     sync_task_prefix_for_identity(&inputs.identity),
@@ -814,24 +842,26 @@ impl RegisteredRuntimeFactory {
             });
         };
 
-        let global_root = global_root_for(root_override)?;
+        let global_root = global_root_for(env, root_override)?;
         let identity = inspect_machine_identity(&global_root)?;
         let registry = load_registry_for_selector_resolution(
             &workspace_registry::registry_path_for(&global_root),
             &identity,
         )?;
-        let selected = Self::resolve_selector_in(&registry, &selector, identity.id())?;
+        let selected = Self::resolve_selector_in(env, &registry, &selector, identity.id())?;
         let forward_warning = selected.forward_warning();
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let local_root = local_root_for_runtime_open(&selected, &cwd, read_only);
+        let local_root = local_root_for_runtime_open(env, &selected, &cwd, read_only);
         let opened = if access == OpenAccess::Observational {
             Self::open_registered_checkout_observational(
+                env,
                 &global_root,
                 &selected.workspace,
                 &selected.checkout,
             )
         } else if read_only {
             Self::open_registered_checkout_read_only_with_identity(
+                env,
                 &global_root,
                 &selected.workspace,
                 &selected.checkout,
@@ -841,6 +871,7 @@ impl RegisteredRuntimeFactory {
             )
         } else {
             Self::open_registered_checkout_with_identity_and_local_root(
+                env,
                 &global_root,
                 &selected.workspace,
                 &selected.checkout,
@@ -853,6 +884,7 @@ impl RegisteredRuntimeFactory {
     }
 
     fn open_registered_checkout_for(
+        env: &Env,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -862,6 +894,7 @@ impl RegisteredRuntimeFactory {
         // for a second resolution of the same global config to be pure overhead.
         let identity = inspect_machine_identity(global_root)?;
         Self::open_registered_checkout_with_identity(
+            env,
             global_root,
             workspace,
             checkout,
@@ -877,6 +910,7 @@ impl RegisteredRuntimeFactory {
     /// `registry`, when the caller already loaded it, is the snapshot later
     /// CLI binds reuse. `None` leaves that fallback reading `workspaces.json`.
     fn open_registered_checkout_with_identity(
+        env: &Env,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -884,6 +918,7 @@ impl RegisteredRuntimeFactory {
         registry: Option<&WorkspaceRegistry>,
     ) -> Result<Opening, OrbitError> {
         Self::open_registered_checkout_with_identity_and_local_root(
+            env,
             global_root,
             workspace,
             checkout,
@@ -900,6 +935,7 @@ impl RegisteredRuntimeFactory {
     /// tracked definitions (auto-task YAML) write there instead of the
     /// registered primary [ORB-12665].
     fn open_registered_checkout_with_identity_and_local_root(
+        env: &Env,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -908,9 +944,10 @@ impl RegisteredRuntimeFactory {
         registry: Option<&WorkspaceRegistry>,
     ) -> Result<Opening, OrbitError> {
         crate::workspace_rebind::refuse_pending_checkout_rebind(global_root, &checkout.orbit_dir)?;
-        verify_workspace_layout_authority(global_root, &checkout.orbit_dir)?;
+        verify_workspace_layout_authority(env, global_root, &checkout.orbit_dir)?;
         let binding = workspace_runtime_binding(workspace, checkout)?;
         Opening::bound(
+            env,
             &OrbitRuntimeRoots {
                 global_root: global_root.to_path_buf(),
                 shared_root: checkout.orbit_dir.clone(),
@@ -932,6 +969,7 @@ impl RegisteredRuntimeFactory {
     }
 
     fn open_registered_checkout_read_only_with_identity(
+        env: &Env,
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
@@ -942,6 +980,7 @@ impl RegisteredRuntimeFactory {
         crate::workspace_rebind::refuse_pending_checkout_rebind(global_root, &checkout.orbit_dir)?;
         let binding = workspace_runtime_binding(workspace, checkout)?;
         Opening::bound_read_only(
+            env,
             &OrbitRuntimeRoots {
                 global_root: global_root.to_path_buf(),
                 shared_root: checkout.orbit_dir.clone(),
@@ -962,6 +1001,7 @@ impl RegisteredRuntimeFactory {
     }
 
     fn open_resolved_checkout_for(
+        env: &Env,
         global_root: &Path,
         shared_root: &Path,
         local_root: &Path,
@@ -971,6 +1011,7 @@ impl RegisteredRuntimeFactory {
         let identity = inspect_machine_identity(global_root)?;
         let replica_owner = replica_owner_for_binding(&binding);
         Opening::bound(
+            env,
             &OrbitRuntimeRoots {
                 global_root: global_root.to_path_buf(),
                 shared_root: shared_root.to_path_buf(),

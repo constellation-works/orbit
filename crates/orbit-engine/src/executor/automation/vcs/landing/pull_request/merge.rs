@@ -15,6 +15,7 @@ use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::landing::intent::reconcile_intent;
 use crate::executor::automation::vcs::landing::observe::observe_candidate;
 use crate::executor::automation::vcs::landing::record::{behind_base, complete, record, refuse_pr};
+use crate::executor::automation::vcs::landing::run::hold_forge_unavailable;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::{draft_recovery, resolve_permitted_merge};
 use crate::executor::automation::vcs::pr_answers::answers::{
@@ -351,6 +352,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             "auto": false,
             "reviewed_head_sha": head,
             "report_base_modified": true,
+            "report_merge_not_sent": true,
             "workspace_path": self.workspace_path,
             (PR_MERGE_ATTRIBUTION_FIELD): context.merge_attribution,
         });
@@ -405,6 +407,26 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             }
             Err(error) => return Err(error),
         };
+        if let Some(diagnostic) = response.get("merge_not_sent").and_then(Value::as_str) {
+            self.resolve_merge_intent(
+                false,
+                &json!({
+                    "reconciled": "merge_unsent",
+                    "pull_request": number,
+                    "diagnostic": diagnostic,
+                }),
+            )?;
+            let reason = format!(
+                "pull request #{number} could not be merged: {diagnostic}; no merge request reached GitHub, so the candidate stays in review; retry landing when the forge is available"
+            );
+            return Err(hold_forge_unavailable(
+                host,
+                context,
+                &json!({"transport_retry_exhausted": true}),
+                &reason,
+                OrbitError::Execution(reason.clone()),
+            ));
+        }
         let refusal = match ReviewedMergeOutcome::from_response(&response) {
             // Merged is what the provider reports, not what we asked for.
             ReviewedMergeOutcome::Accepted { .. } => {
