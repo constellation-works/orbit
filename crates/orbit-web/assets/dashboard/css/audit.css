@@ -378,8 +378,8 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
   .codebase-box-head, .codebase-box-body, .codebase-task, .codebase-pair-row, .codebase-release-row, .codebase-lock-row, .codebase-list-footer { padding-left: var(--space-12); padding-right: var(--space-12); }
 }
 
-/* Reliability > Tools summary: one column of cards. On a wide screen the
-   long tool-call failure card (By tool and By model tabs) keeps the left column
+/* Reliability > Tools summary: one column of cards. On a desktop-width screen,
+   the long tool-call failure card (By tool and By model tabs) keeps the left column
    and the shorter cards (unexpected failures by tool, categories, lifecycle
    diagnostics, durations) form a second column beside it instead of sitting
    below it. */
@@ -391,7 +391,7 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
   overflow-y: auto;
   background: var(--bg);
 }
-@media (min-width: 1500px) {
+@media (min-width: 1280px) {
   /* Rows: status note, one row per side card, then a flexible row that takes
      the rest of the table's height. The table and last present side card
      stretch to the shared bottom; earlier side cards keep their own heights.
