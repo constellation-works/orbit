@@ -92,10 +92,23 @@ warning — drain start, the admission pass, run show and readiness (readiness c
 last pass, so it carries the same names) — naming up to eight problems as
 `<workspace-relative path>: <message>`, joined with `; `. Problems sort by path, then
 message, so the warning names the first eight in that order and appends `and N more`
-for the rest instead of growing with the catalog. A file that cannot be read or parsed
+for the rest instead of growing with the catalog.
+
+The catalog is read from the workspace's data root, the shared Orbit directory. That is
+`.orbit/` in the checkout by default, or the directory a `--root` option names when the
+workspace was initialized with one. Definitions are read from `<data root>/routines` and
+`<data root>/routines/local`; the examples in this section use the default, `.orbit/routines`.
+When the data root is inside the Git checkout, each problem path is rendered relative to the
+checkout. With `--root <checkout>/scratch-root`, the warning names
+`scratch-root/routines/task_pilot.yaml: parse failed: …` or
+`scratch-root/routines: failed to list routines: …`. A data root outside the checkout cannot be
+rendered relative, so the same paths render as absolute paths. The eight-problem limit and the
+`and N more` count apply in both forms.
+
+A file that cannot be read or parsed
 is named by its definition path with `read failed: …` or `parse failed: …`; a routines
-directory that cannot be listed is named by the directory path (`.orbit/routines` or
-`.orbit/routines/local`) with `failed to list routines: …`. It does not report the pilot as off, it does not mark the gaps
+directory that cannot be listed is named by the directory path (`<data root>/routines` or
+`<data root>/routines/local`, `.orbit/routines` by default) with `failed to list routines: …`. It does not report the pilot as off, it does not mark the gaps
 waived, and it does not record `admitted_unprepared`. Fixing the definition applies the
 ordinary rule on the next pass: a parsed `enabled: false` pilot waives, and an enabled one
 waits for preparation.
