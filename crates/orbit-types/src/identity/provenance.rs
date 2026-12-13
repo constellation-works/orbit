@@ -35,11 +35,12 @@ pub struct RecordActor {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine: Option<String>,
-    /// The write route when recorded with the actor, including on comments
-    /// that have no separate surface field.
+    /// The write route recorded with the actor. Task comment projections expose
+    /// it separately from actor identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_surface: Option<crate::task::TaskWriteSurface>,
-    /// The caller recorded by the write boundary.
+    /// The caller recorded by the write boundary. Task comment projections
+    /// expose it separately from actor identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_caller: Option<String>,
 }
