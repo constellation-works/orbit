@@ -11,12 +11,11 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (18)
+### Building (17)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
 | [Orbit](./0-orbit/1_overview.md) | Owner reviews the vision; ids for the feature designs follow the STD-06 amendment. | claude |
-| [Architecture Restructure](./architecture-restructure/1_overview.md) | Delete the runtime wrapper and build layers on demand: ORB-28455 (backlog) | claude |
 | [Backlog Forecast](./backlog-forecast/1_overview.md) | Residual rules (review phases, shadow resource-fit, follower capacity, richer calibration) are not filed | claude |
 | [Claude Code Mod](./claude-code-mod/1_overview.md) | Trial peer-message links in Claude Code [ORB-28918] | claude |
 | [Condition Triggers](./condition-triggers/1_overview.md) | File phase 3: host scope and notifications | claude |
@@ -48,13 +47,14 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Symbol Risk Index](./symbol-risk-index/1_overview.md) | Daniel reviews this overview and 2_design.md; implementation tasks are filed after acceptance | claude |
 | [Task Risk](./task-risk/1_overview.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
 
-### Shipped (42)
+### Shipped (43)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
 | [Activity / Job](./activity-job/1_overview.md) | File the instruction-sections build; design approved in [ORB-33786] | codex |
 | [Agent Families](./agent-families/1_overview.md) | — | grok |
 | [Agent Scorecards](./agent-scorecards/1_overview.md) | — | claude |
+| [Architecture Restructure](./architecture-restructure/1_overview.md) | Retire the three remaining gate follow-ups: ORB-36485, ORB-36486, ORB-36487 | claude |
 | [Auditability](./auditability/1_overview.md) | — | codex |
 | [Auto-concurrency](./auto-concurrency/1_overview.md) | Operator decides when admission moves from shadow to forecast mode | claude |
 | [Auto-tasks](./auto-tasks/1_overview.md) | — | claude |

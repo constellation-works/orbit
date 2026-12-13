@@ -2,8 +2,8 @@
 title: Architecture Restructure — Decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-10
-last_validated: 2026-11-27
+updated_date: 2026-12-13
+last_validated: 2026-12-13
 status: Accepted
 feature: architecture-restructure
 doc_role: decisions
@@ -352,7 +352,6 @@ Routed tool calls do not go through the task access. `Run::claim_owner()` return
 - The engine still reads the invocation through `RuntimeHost::worker_invocation`: 18 calls in `orbit-engine` and the one implementation in `orbit-core`. The engine-host phase removes them, and `OrbitRuntime::worker_invocation` stays until then for that implementation and the drain tests.
 - Cost: each site that writes keeps a branch, the owner call for a worker and the local use case otherwise. One write access behind one type would remove the branch, and needs the callback this design deletes.
 - Cost: `held_by_owner()` and `is_worker()` are true in the same processes, so which of the two a site asks is a judgement made per site.
->
 
 ## Composition routes the workspace before it opens
 
@@ -371,11 +370,11 @@ The CLI entry read the worker binding itself (`OrbitRuntime::current_worker_invo
 
 - Both root choices, lazy first use per root, the existing refusals and the commands that open no workspace are unchanged.
 - The MCP server and host routing read the binding through the same composition type, so the read has one home outside the runtime.
-- The read still calls the runtime's forwarder; it leaves when `orbit-core` closes its exports [ORB-28417].
+- The read called the runtime's forwarder until `orbit-core` closed its exports in [ORB-28417] (`9e01a28836`).
 
 ## Apps sit in three tiers above a frame
 
-**Recorded:** 2026-11-30 · [ORB-31016] · approved by the operator on 2026-11-30; not built
+**Recorded:** 2026-11-30 · [ORB-31016] · approved by the operator on 2026-11-30; built in [ORB-31022]–[ORB-31738] and gated in [ORB-28456]
 **Code anchors:** `crates/orbit-core/src/app/`, `scripts/architecture/check-dependency-direction.sh`, `scripts/architecture/check-architecture-ratchet.py`
 
 ### Context
@@ -580,7 +579,7 @@ Other phase 5 landings also raised the count by hand; `git log -p -- scripts/arc
 
 **Approved source.** Daniel approved the design as proposed on 2026-11-25 [ORB-28318]. The design does not name a count rise. The rise follows from decision 2 above, "Operations are functions in one app per subject", and Pass A as approved. The formation chief's audit receipt 104 judged that the temporary increase fits that approval.
 
-**Retirement.** Phase 5, Pass B: [ORB-28451] to [ORB-28454] change each `&OrbitRuntime` parameter to the lowest layer it reaches (`&Base`, `&Stored`, `&Host` or `&Run`). Phase 7, [ORB-28455], deletes the wrapper, and with it both counts reach zero. Until then each pass lowers its baseline with `--write-baseline` as it lands.
+**Retirement.** Phase 5, Pass B: [ORB-28451] to [ORB-28454] changed each `&OrbitRuntime` parameter to the lowest layer it reaches (`&Base`, `&Stored`, `&Host` or `&Run`). Phase 7, [ORB-28455] (`b8fa69bd54`), deleted the wrapper, and [ORB-28456] (`bad6e4e869`) removed both zeroed counts from the ratchet.
 
 ### Consequences
 
@@ -642,9 +641,15 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 - [ORB-28675] — carried the pre-open routing question to Daniel.
 - [ORB-28647] — resolved the root, worker invocation and actor once in the CLI entry.
 - [ORB-28390] — resolved the process role once in `Base`.
-- [ORB-28417] — will close `orbit-core`'s exports.
+- [ORB-28417] — closed `orbit-core`'s exports to `app`, `Core` and `Error`.
 - [ORB-28427] — moved the notice, search, evolution and crew memory operations into `app/` at `4022037bf`; the ratchet change and the 13 exemptions above are its record. A commit with the same subject, `6425e2200`, is not an ancestor of `f1df352b3`.
+- [ORB-28451] — narrowed flows reaching only `Base` to `&Base`.
+- [ORB-28454] — narrowed the remaining flows to `&Run`, ending Pass B.
+- [ORB-28455] — deleted `OrbitRuntime` and `RuntimeKernel` and built runtime layers on demand.
+- [ORB-28456] — retired zeroed ratchet counts to hard gates.
 - [ORB-29440] — recorded the count changes, the approved source, the retirement condition and the 13 exemptions.
+- [ORB-31022] — declared `orbit-core`'s app order, tiers and tier-line gate.
+- [ORB-31738] — eliminated the last wrong-direction app edges.
 - [ORB-34246] — retired STD-12@10 R12 on the whole tree but for six files in flight; ORB-34452 finishes it.
 - [ORB-34460] — made R12 accept R20's trailing test module after one blank line (STD-12@11).
 - [ORB-34248] — gated STD-12@6 R27 on the whole tree and removed its deviation; the regroup that fixed its last finding was ORB-34246's.

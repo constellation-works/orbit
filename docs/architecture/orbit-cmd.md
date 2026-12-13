@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-cmd: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-12-05
+last_validated: 2026-12-13
 tags: [architecture, orbit-cmd]
 ---
 
@@ -9,7 +9,7 @@ tags: [architecture, orbit-cmd]
 
 ## What it owns
 
-Composes the application for CLI and web: given flags and an optional workspace selection, it opens a `Core` for the selected registered checkout and returns nothing else that holds the runtime. It also holds command groups, routines, managed-worker transports, the doctor and host apps' ports, host routing and update.
+Composes the application for CLI and web: given flags and an optional workspace selection, it routes any claimed-worker binding (`PreOpenWorkerBinding`), opens a `Core` for the selected registered checkout, and returns nothing else that holds the runtime. It also holds command groups, routines, managed-worker transports, the doctor and host apps' ports, host routing and update.
 
 The CLI captures one `Env` before logging. Registry selection, Git checkout matching, host probes and generation admission use that snapshot. `Opening` carries it into the runtime and its configuration loader. The workspace catalog, worker routes, MCP server and dashboard keep it for later opens. Owner jobs apply `clock.env` defaults to the child execution policy only.
 

@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Layered crate graph, dependency rules, stability tiers and scoping; per-crate detail lives in docs/architecture/"
-last_validated: 2026-12-06
+last_validated: 2026-12-13
 ---
 
 # Architecture
@@ -89,14 +89,24 @@ Edge rules the guard enforces beyond the table:
 - **Composition names the kernel.** `orbit-cmd` → `orbit-runtime` exists because `orbit-cmd`
   implements the kernel's workspace-catalog trait and resolves roots before a workspace opens.
 - **Other dev-edges** (CLI → Exec/Tools) exist for the sandbox broker integration test.
+- **`rusqlite` in production** (`[dependencies]`) is confined to `orbit-store`, `orbit-search`,
+  `orbit-auth` and `orbit-common`; other crates may list it in `[dev-dependencies]` only.
+- **Internal layer and app chains.** `orbit-runtime` enforces `base < stored < host < run` with no
+  other top-level module in `crates/orbit-runtime/src`; `orbit-core` enforces the declared total
+  order and declared app-to-app names in [`docs/architecture/orbit-core.md`](docs/architecture/orbit-core.md#app-order)
+  via `scripts/architecture/app_order.py`.
+- **Single environment capture and composition-only store opens.** `clippy.toml` disallows
+  `std::env` readers outside `Env::capture` and `Store::open` outside composition;
+  [`scripts/architecture/check-architecture-ratchet.py`](scripts/architecture/check-architecture-ratchet.py)
+  unconditionally bans global environment accessors and ratchets the two remaining non-zero counts
+  (`.process_env()` method calls and `worker_or_owner_reads`).
 - Dependencies declared in `[workspace.dependencies]` are inherited in member manifests with
   `workspace = true`.
 
 Inside `orbit-store`, `crates/orbit-store/src/driver/file` and `crates/orbit-store/src/driver/sqlite` are private, implement one technology
-each and never import each other; SQLite writer connections stay private to their driver. Record shapes live in `contract` and concrete records live in `repository`. Only `boundary`
-sequences writes across the canonical task files, the registry index and host reservations.
+each and never import each other; SQLite writer connections stay private to their driver. Record shapes live in `contract`, concrete per-record repositories live in `repository`, `boundary` holds only the task commit protocol across canonical files, the registry index and host reservations, `claim` owns `TaskCoordination` execution-claim rules, and `task` exposes `TaskV2Store` and its handles.
 The `migrate` layer runs import, export, repair and layout upgrades, and each store type provides its constructors. The same
-guard enforces these arrows; see [orbit-store](docs/architecture/orbit-store.md).
+guard enforces the acyclic order `contract < fs < driver < store, file_store < repository < boundary < claim < task < migrate`; see [orbit-store](docs/architecture/orbit-store.md).
 
 ## Stability tiers
 
