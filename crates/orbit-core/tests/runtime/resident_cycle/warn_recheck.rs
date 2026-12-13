@@ -175,3 +175,143 @@ fn a_warn_whose_condition_is_met_is_closed_on_the_next_cycle() {
         .unwrap_or_else(|| panic!("the closed warn is still quoted: {third}"));
     assert_eq!(quoted["status"], "closed", "{quoted}");
 }
+
+/// Replay the same asks across cycles, then settle them while paused. The
+/// decision holder can differ from the task and PR cited for context.
+#[test]
+fn reconcile_warning_applications_without_a_cycle() {
+    use orbit_types::task::{
+        DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding,
+        DecisionGate, DecisionRequest,
+    };
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::warn_recheck::reconcile_warning_applications_without_a_cycle",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (context, mandate) = fx.watched_mandate("Recover a held delivery");
+    let mut asks = Vec::new();
+    for state in ["applied", "failed", "open", "choice"] {
+        let holder = fx.task(&format!("Review delivery {state}"));
+        let mut answer = DecisionAnswer::plain("1", "Proceed", "Requeue delivery");
+        let gate = if state == "choice" {
+            DecisionGate::AgentRequest
+        } else {
+            answer.acts.push(
+                serde_json::from_value(json!({
+                    "kind":"orbit", "tool":"orbit.task.recover", "input":{"id":context},
+                    "reason":"Requeue delivery", "digest":"digest"
+                }))
+                .unwrap(),
+            );
+            DecisionGate::ActRequest
+        };
+        let request = DecisionRequest::new(
+            holder.clone(),
+            gate,
+            vec![answer],
+            DecisionBinding::for_task(&task::get_task(fx.runtime.stored(), &holder).unwrap(), None),
+            "agent_request".into(),
+            Utc::now(),
+        );
+        fx.append_history(
+            &holder,
+            DECISION_REQUESTED_EVENT,
+            serde_json::to_string(&request).unwrap(),
+        );
+        let key = format!("{}warn:{state}", resident_notice_key_prefix(&mandate));
+        asks.push((state, holder, request.id, key));
+    }
+    let mut ids = Vec::new();
+    let now = Utc::now();
+    for index in 1..=2 {
+        cycle(&fx, &mandate, index, |_| {
+            let mut actions = Vec::new();
+            for (state, _, decision, key) in &asks {
+                let title = format!("Review delivery {state}");
+                let input = json!({
+                    "kind": "warn", "title": title, "dedupe_key": key,
+                    "body": format!("Observed at cycle {index}"),
+                    "evidence": [
+                        {"type": "decision", "value": decision},
+                        {"type": "task", "value": context},
+                        {"type": "pull_request", "value": "#42"}
+                    ]
+                });
+                let reminder = *state == "open";
+                let at = if reminder && index == 1 {
+                    now - Duration::days(1)
+                } else {
+                    now
+                };
+                let post = orbit_core::test_support::with_notice_post_time(at, || {
+                    fx.agent_call("orbit.notice.post", input).unwrap()
+                });
+                let expected = if reminder { index } else { 1 };
+                assert_eq!(post["notice"]["reports"]["count"], expected, "{post}");
+                if index == 1 {
+                    ids.push(post["notice"]["id"].clone());
+                }
+                actions.push((key.clone(), title));
+            }
+            actions
+        });
+    }
+    fx.operator_call(
+        "orbit.resident.control",
+        json!({"task_id":mandate,"action":"pause","reason":"Operator handoff"}),
+    );
+    for (state, holder, id, _) in &asks {
+        if *state == "open" {
+            continue;
+        }
+        let mut resolution = json!({"request_id":id, "answer_id":"1", "answered_by":"human",
+            "answered_at":Utc::now()});
+        if *state != "choice" {
+            resolution["act_apply"] = json!({"rows":[{"tool":"orbit.task.recover","digest":"digest",
+                "state":state,"finished_at":Utc::now()}]});
+        }
+        fx.append_history(holder, DECISION_ANSWERED_EVENT, resolution.to_string());
+    }
+    let count = fx.comment_count(&mandate);
+    for _ in 0..2 {
+        orbit_core::app::notice::run_notice_closure_tick(&fx.runtime).unwrap();
+        for ((state, ..), id) in asks.iter().zip(&ids) {
+            let shown = fx.operator_call("orbit.notice.show", json!({"id":id}));
+            let notice = &shown["notice"];
+            match *state {
+                "failed" => {
+                    assert_eq!(notice["status"], "open");
+                    assert_eq!(notice["revision"], 2);
+                    assert!(notice["body"].as_str().unwrap().contains("failed"));
+                }
+                "open" => {
+                    assert_eq!(notice["status"], "open");
+                    assert_eq!(notice["revision"], 2);
+                }
+                _ => assert_eq!(
+                    notice["closed"]["cause"], "resident_warning_resolved",
+                    "{shown}"
+                ),
+            }
+        }
+    }
+    assert_eq!(count, fx.comment_count(&mandate));
+    let metrics = resident::resident_metrics(&fx.runtime, Some(&mandate), None, None).unwrap();
+    assert_eq!(
+        metrics["totals"]["warnings"],
+        json!({"actions":8,"unique_issues":4})
+    );
+    fx.operator_call(
+        "orbit.resident.control",
+        json!({
+            "task_id": mandate, "action": "resume", "reason": "Inspect remaining asks"
+        }),
+    );
+    cycle(&fx, &mandate, 3, |brief| {
+        assert_eq!(brief["standing_warns"].as_array().unwrap().len(), 2);
+        assert_eq!(brief["open_warns"].as_array().unwrap().len(), 2);
+        Vec::new()
+    });
+}

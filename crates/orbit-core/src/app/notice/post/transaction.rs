@@ -2,8 +2,8 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_common::{NoticeRefusalCode, OrbitError};
 use orbit_store::contract::{NoticeEventRow, NoticeRow};
 use orbit_types::record::{
-    AuthorClass, EffectiveStatus, Notice, NoticeReports, NoticeScope, NoticeWorkspace, PostOutcome,
-    RESIDENT_NOTICE_KEY_PREFIX,
+    AuthorClass, EffectiveStatus, Notice, NoticeKind, NoticeReports, NoticeScope, NoticeWorkspace,
+    PostOutcome, RESIDENT_NOTICE_KEY_PREFIX,
 };
 use std::collections::BTreeSet;
 
@@ -56,10 +56,7 @@ fn effective_open(row: &NoticeRow, now: DateTime<Utc>, linked_done: &LinkedDone)
     row.closed_at.is_none()
         && row.expires_at > now
         && !(row.close_on_linked_done
-            && row
-                .linked_task_id
-                .as_ref()
-                .is_some_and(|task| linked_done.contains_key(task)))
+            && crate::app::notice::linked_done_at(row, linked_done).is_some())
 }
 
 /// The ask a dedupe key speaks for. Only a resident's standing warn and the
@@ -142,6 +139,39 @@ pub(super) fn decide_post(
         ));
     }
     let expires_at = post.resolve_expiry(poster, now)?;
+    // A new cycle has a different run identity. Keep the exact retry check
+    // above, then compare the standing ask independently of that identity.
+    if let Some(row) = matched
+        && poster.resident.is_some()
+        && post.kind == NoticeKind::Warn
+        && poster.may_edit(&row.author_class, row.author_task_id.as_deref())
+        && now < row.updated_at + Duration::days(1)
+    {
+        let notice = parse_notice_row(row)?;
+        if notice.kind == post.kind
+            && notice.title == post.title
+            && notice.scope == post.scope.unwrap_or(notice.scope)
+            && (post.linked_task.is_none()
+                || (notice.linked_task == post.linked_task
+                    && notice.close_on_linked_done == post.close_on_linked_done))
+            && notice
+                .evidence
+                .iter()
+                .all(|item| post.evidence.contains(item))
+            && post
+                .evidence
+                .iter()
+                .all(|item| notice.evidence.contains(item))
+            && (notice.body == post.body || !post.evidence.is_empty())
+        {
+            return Ok((
+                NoticePostPlan::Unchanged {
+                    row: (*row).clone(),
+                },
+                PostOutcome::Updated,
+            ));
+        }
+    }
     match poster.class {
         AuthorClass::Agent
             if poster.resident.is_some()
@@ -314,6 +344,12 @@ pub(super) fn decide_post(
     notice.body = post.body.clone();
     notice.evidence = post.evidence.clone();
     notice.hosts = post.hosts.clone();
+    if poster.resident.is_some()
+        && post.kind == NoticeKind::Warn
+        && post.evidence.iter().any(|item| item.kind == "decision")
+    {
+        notice.close_on_linked_done = false;
+    }
     if post.linked_task.is_some() {
         notice.linked_task = post.linked_task.clone();
         notice.close_on_linked_done = post.close_on_linked_done;

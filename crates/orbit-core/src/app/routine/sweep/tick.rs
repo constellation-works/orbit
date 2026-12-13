@@ -423,7 +423,7 @@ fn run_pre_admission_maintenance(
         Some("sweep.notice_closure_failed"),
         |_, runtime| {
             if !runtime.base().role().is_replica() {
-                crate::app::notice::run_notice_closure_tick(runtime.stored())?;
+                crate::app::notice::run_notice_closure_tick(runtime)?;
             }
             Ok(())
         },

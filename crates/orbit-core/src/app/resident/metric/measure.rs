@@ -39,6 +39,8 @@ enum MetricsReference {
 /// One mandate's (or one baseline task's) four measures over the window.
 pub(super) struct MeasureInputs {
     pub(super) cycles: Vec<Value>,
+    pub(super) warning_actions: usize,
+    pub(super) warning_keys: BTreeSet<String>,
     pub(super) interventions: Vec<Value>,
     intervention_times: Vec<DateTime<Utc>>,
     pub(super) escalations: Vec<orbit_types::task::DecisionRequest>,
@@ -102,6 +104,8 @@ pub fn resident_metrics(
     let mut mandates = Vec::new();
     let mut totals = MeasureInputs {
         cycles: Vec::new(),
+        warning_actions: 0,
+        warning_keys: BTreeSet::new(),
         interventions: Vec::new(),
         intervention_times: Vec::new(),
         escalations: Vec::new(),
@@ -158,6 +162,8 @@ pub fn resident_metrics(
             &inputs,
             MetricsReportKind::Mandate,
         ));
+        totals.warning_actions += inputs.warning_actions;
+        totals.warning_keys.extend(inputs.warning_keys);
         totals.cycles.extend(inputs.cycles);
         totals.interventions.extend(inputs.interventions);
         totals.escalations.extend(inputs.escalations);
@@ -281,9 +287,19 @@ fn measure_task(
     );
     let (foreign_references, unreachable_references) = reference_summary(&references);
     let mut cycles = Vec::new();
+    let mut warning_actions = 0;
+    let mut warning_keys = BTreeSet::new();
     for (at, checkpoint) in &timed_checkpoints {
         if *at < span_start || *at > span_end {
             continue;
+        }
+        for action in checkpoint
+            .actions
+            .iter()
+            .filter(|action| action.kind == "warn")
+        {
+            warning_actions += 1;
+            warning_keys.insert(action.subject.clone());
         }
         let evidence =
             crate::app::run::activity_invocation_evidence(rt.stored(), &checkpoint.run_id)?;
@@ -313,6 +329,8 @@ fn measure_task(
     }
     Ok(MeasureInputs {
         cycles,
+        warning_actions,
+        warning_keys,
         interventions,
         intervention_times,
         escalations,

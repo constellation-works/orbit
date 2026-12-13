@@ -1,4 +1,6 @@
-//! Manual and linked-task notice closure.
+//! Manual and automatic notice closure.
+
+mod resident;
 
 use chrono::{DateTime, Utc};
 use orbit_common::{NoticeRefusalCode, OrbitError};
@@ -25,6 +27,7 @@ const MAX_CLOSE_REASON_CHARS: usize = 240;
 enum SystemNoticeCloseCause {
     LinkedTaskDone,
     ResidentMandateEnded,
+    ResidentWarningResolved,
 }
 
 impl SystemNoticeCloseCause {
@@ -32,6 +35,7 @@ impl SystemNoticeCloseCause {
         match self {
             Self::LinkedTaskDone => "linked_task_done",
             Self::ResidentMandateEnded => "resident_mandate_ended",
+            Self::ResidentWarningResolved => "resident_warning_resolved",
         }
     }
 
@@ -39,6 +43,7 @@ impl SystemNoticeCloseCause {
         match self {
             Self::LinkedTaskDone => NoticeCloseCause::LinkedTaskDone,
             Self::ResidentMandateEnded => NoticeCloseCause::ResidentMandateEnded,
+            Self::ResidentWarningResolved => NoticeCloseCause::ResidentWarningResolved,
         }
     }
 }
@@ -295,8 +300,10 @@ pub(crate) fn materialize_notice_closures_for_done_task(rt: &Stored, task_id: &s
 /// task already done when the notice was posted, a transition another
 /// workspace's runtime made). Reads already report these notices
 /// closed either way. Returns how many linked tasks it closed
-/// notices for.
-pub fn run_notice_closure_tick(rt: &Stored) -> Result<usize, OrbitError> {
+/// notices for. Also reconcile local resident warnings independently of
+/// cycle admission, even when the mandate is paused or disabled.
+pub fn run_notice_closure_tick(runtime: &Run) -> Result<usize, OrbitError> {
+    let rt = runtime.stored();
     if rt.base().role().is_replica() {
         return Ok(0);
     }
@@ -310,6 +317,7 @@ pub fn run_notice_closure_tick(rt: &Stored) -> Result<usize, OrbitError> {
     for task_id in done.keys() {
         materialize_notice_closures(rt, task_id)?;
     }
+    resident::reconcile(runtime, &store, &rows)?;
     Ok(done.len())
 }
 
@@ -321,7 +329,7 @@ fn materialize_notice_closures(rt: &Stored, task_id: &str) -> Result<(), OrbitEr
     let now = Utc::now();
     let linked = store.read()?.notice().list_linked(task_id)?;
     for row in linked {
-        if !row.close_on_linked_done {
+        if !row.close_on_linked_done || requires_decision(&row) {
             continue;
         }
         let notice = parse_notice_row(&row)?;
@@ -406,9 +414,23 @@ fn closing_record_with_stored_reports(
     })
 }
 
+// Older warnings could link a context task before decision evidence
+// took precedence. Guard both stored and effective linked-task closures.
+fn requires_decision(row: &NoticeRow) -> bool {
+    row.kind == "warn"
+        && row.author_class == "agent"
+        && row.author_task_id.as_ref().is_some_and(|id| {
+            row.dedupe_key
+                .starts_with(&orbit_types::record::resident_notice_key_prefix(id))
+        })
+        && parse_notice_row(row)
+            .is_ok_and(|notice| notice.evidence.iter().any(|item| item.kind == "decision"))
+}
+
 /// When a row's linked task became done, for its effective state.
 pub(super) fn linked_done_at(row: &NoticeRow, done: &LinkedDone) -> Option<DateTime<Utc>> {
     row.linked_task_id
         .as_ref()
         .and_then(|task| done.get(task).copied())
+        .filter(|_| !requires_decision(row))
 }

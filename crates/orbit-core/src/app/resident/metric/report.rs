@@ -191,6 +191,7 @@ pub(super) fn mandate_json(
             "reversal_rate": "not_derivable",
             "recovery": "not_derivable",
             "recovery_cost": "not_derivable",
+            "warnings": "not_derivable",
             "usage": "not_derivable",
             "references": references,
         });
@@ -208,6 +209,7 @@ pub(super) fn mandate_json(
         "reversal_rate": reversals,
         "recovery": recovery.clone(),
         "recovery_cost": recovery,
+        "warnings": {"actions": inputs.warning_actions, "unique_issues": inputs.warning_keys.len()},
         "usage": usage_json(&inputs.cycles),
         "references": references,
     })
