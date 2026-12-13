@@ -380,13 +380,21 @@ pub(super) fn decide_post(
     if let Some(expires_at) = expires_at {
         notice.expires_at = expires_at;
     }
+    let content_changed = before.scope != notice.scope
+        || before.kind != notice.kind
+        || before.title != notice.title
+        || before.body != notice.body
+        || before.evidence != notice.evidence
+        || before.hosts != notice.hosts;
     let changed = {
         let mut compare = before.clone();
         compare.reports = notice.reports.clone();
         compare != notice
     };
-    if changed {
+    if content_changed {
         notice.revision = notice.revision.saturating_add(1);
+    }
+    if changed {
         notice.updated_at = now;
     }
     let row = notice_row(&notice)?;

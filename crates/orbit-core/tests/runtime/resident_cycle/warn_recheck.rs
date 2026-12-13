@@ -373,19 +373,25 @@ fn a_changed_explicit_expiry_on_a_repost_applies_and_an_unchanged_repeat_stays_s
     // cycle, the third cycle repeats that unchanged, then the fourth and
     // fifth cycles move the expiry to an absolute instant nine hours out.
     let expected = [
-        (1, at_hours(12)),
-        (2, at_hours(4)),
-        (2, at_hours(4)),
-        (3, at_hours(9)),
-        (3, at_hours(9)),
+        (1, at_hours(12), at_hours(0)),
+        (1, at_hours(4), at_hours(1)),
+        (1, at_hours(4), at_hours(1)),
+        (1, at_hours(9), at_hours(3)),
+        (1, at_hours(9), at_hours(3)),
     ];
-    for (post, (revision, expires)) in posts.iter().zip(expected) {
+    for (post, (revision, expires, updated)) in posts.iter().zip(expected) {
         assert_eq!(post["notice"]["revision"], json!(revision), "{post}");
         let shown: DateTime<Utc> =
             serde_json::from_value(post["notice"]["expires_at"].clone()).unwrap();
         assert!(
             (shown - expires).num_milliseconds().abs() < 1000,
             "expires {shown}, wanted {expires}: {post}"
+        );
+        let updated_at: DateTime<Utc> =
+            serde_json::from_value(post["notice"]["updated_at"].clone()).unwrap();
+        assert!(
+            (updated_at - updated).num_milliseconds().abs() < 1000,
+            "updated {updated_at}, wanted {updated}: {post}"
         );
     }
 }
