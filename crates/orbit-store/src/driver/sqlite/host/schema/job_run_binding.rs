@@ -9,9 +9,14 @@ use rusqlite::Connection;
 /// crew resolves. Additive: an older binary never reads the table, and a run
 /// marked as bound must have a matching row.
 pub(super) fn apply_job_run_bindings(conn: &Connection) -> Result<(), OrbitError> {
+    super::introspect::add_column_if_missing(
+        conn,
+        "job_runs",
+        "binding_required",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
     conn.execute_batch(
         r#"
-            ALTER TABLE job_runs ADD COLUMN binding_required INTEGER NOT NULL DEFAULT 0;
             CREATE TABLE IF NOT EXISTS job_run_bindings (
                 workspace_id TEXT NOT NULL,
                 run_id TEXT NOT NULL,

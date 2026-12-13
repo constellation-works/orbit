@@ -51,9 +51,7 @@ pub struct JobRunArgs {
     /// Example: --input task_id=T123 --input base=main
     #[arg(long)]
     pub input: Vec<String>,
-    /// Issue the run an owner-declared run binding from the global config's
-    /// `[run_bindings.<NAME>]`. Only the operator's own terminal may pass it,
-    /// and only when the binding lists `operator` among its dispatchers.
+    /// Issue a global run binding that permits operator dispatch (operator terminal only)
     #[arg(long, value_name = "NAME")]
     pub binding: Option<String>,
     #[command(flatten)]

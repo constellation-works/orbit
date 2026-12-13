@@ -874,6 +874,14 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0111".to_string(),
                 "drain_start_cutoff".to_string()
             ),
+            (
+                "migration.v0112".to_string(),
+                "job_run_bindings".to_string()
+            ),
+            (
+                "migration.v0113".to_string(),
+                "audit_plugin_binding".to_string()
+            ),
         ]
     );
 }
