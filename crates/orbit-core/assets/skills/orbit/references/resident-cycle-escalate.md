@@ -69,7 +69,8 @@ To escalate, in this order:
    refused until answered. Do not file another human-crew task for that question.
 2. If this question has no recorded request id, read the latest checkpoint's
    `actions[]` for an entry of kind `open-request-cap` whose `subject` names a
-   human-crew task id for this question. Retry the raise on that same task.
+   human-crew task id for this question. Retry the raise on that same task. The
+   entry covers a refusal by any cap.
    - Do not file another human-crew task. If the cap still refuses,
      carry that same entry on this cycle's one checkpoint. One retry of that raise per
      wake. An answer frees a slot. Until then the same question still dedupes,
@@ -96,8 +97,8 @@ To escalate, in this order:
    1–2 sentence question and 2–4 options (or one option with `acts`, which gains
    `"Leave it"`). Each option has `{label, consequence, recommended, risk_tier}`
    (one-line label/consequence, one `recommended: true` listed first; `acts`
-   options are `authority`-tiered). Keep `topic` stable on retries; filer is the
-   session, not `model`.
+   options are `authority`-tiered). Keep `topic` stable on retries; the filer and
+   session caps apply.
 6. Only an `id` the raise returns is an answerable decision. Cite it even
    when `deduplicated` is true. Write a `resident.request` comment on the
    assignment (an `orbit.task.update` comment carrying that JSON record, shaped
@@ -112,10 +113,10 @@ To escalate, in this order:
      - Every escalation that needs the operator also gets a warn notice ([Status
        line and warns](resident-cycle-checkpoint.md#6-status-line-and-warns)) whose decision evidence is
        that same id.
-7. When the open-request cap refuses the raise after the human task was filed
-   (5 open agent-raised requests per filer, 20 per workspace; the message
-   says nothing was raised), nothing was written and no request id exists.
-   Keep the filed task.
+7. When an open-request cap refuses the raise after the human task was filed
+   (20 open agent-raised requests per workspace, 5 per filer, or 5 per MCP
+   session; the message says nothing was raised), no new request was created
+   and no request id exists. Keep the filed task.
    - Record an `actions[]` entry with kind `open-request-cap`, result
      `refused` and `subject` set to the human-crew task id (no decision
      request id exists).
