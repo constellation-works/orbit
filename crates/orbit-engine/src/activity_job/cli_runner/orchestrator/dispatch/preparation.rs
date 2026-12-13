@@ -317,7 +317,7 @@ fn isolated_checkout() -> Result<(tempfile::TempDir, SourceCheckout), DispatchEr
     }
     // Provider bookkeeping belongs beside the empty working directory.
     let cwd = cwd.join("work");
-    std::fs::create_dir(&cwd)
+    orbit_common::fs::io::create_private_dir(&cwd)
         .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
     let subprocess_cwd_string = Some(cwd.display().to_string());
     let source = SourceCheckout {
