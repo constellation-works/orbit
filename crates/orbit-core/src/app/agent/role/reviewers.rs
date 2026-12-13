@@ -44,7 +44,7 @@ pub(super) const ROLE: RoleSpec = RoleSpec {
 
 /// How long after a review a `review_missed` regression is still expected;
 /// a review younger than this is provisional.
-const MISS_LOOKBACK_DAYS: i64 = 30;
+const MISS_LOOKBACK_DAYS: i64 = 14;
 
 /// Accept-rate points above peers on the same tiers that tag a row
 /// `accepts often`.

@@ -224,6 +224,7 @@
         "app/agent/tests/api.rs::provider_default_report_survives_stored_facts_reuse",
         "app/agent/tests/api.rs::recorded_effort_wins_over_a_crew_label_effort",
         "app/agent/tests/api.rs::reviewer_interval_resamples_review_units_not_task_groups",
+        "app/agent/tests/api.rs::reviewer_miss_lookback_leaves_settled_reviews_in_a_30d_window",
         "app/agent/tests/api.rs::reviewer_ranks_are_dense_over_ranked_rows",
         "app/agent/tests/api.rs::reviewer_rows_keep_each_settlements_own_effort",
         "app/agent/tests/api.rs::sparse_tier_scorecard_retains_own_evidence_and_conserves_fleet",

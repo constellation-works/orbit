@@ -1170,7 +1170,7 @@ function radarNode(row) {
     if (each.unjudged) return role === "pilots" ? "no assessed tasks or supported term" : "not judged yet";
     if (below(each)) return "too little evidence to compare";
     if (noReviewedDeliveries(axis, each)) return "no reviewed deliveries";
-    if (provisionalTerm(axis, each) || (axis.key === "missed_regressions" && each.provisional > 0)) return "provisional";
+    if (provisionalTerm(axis, each)) return "provisional";
     if (axis.key === "missed_scope_blocks" && scorecard.sources?.missed_scope_blocks?.available === false) return "unmeasured";
     if (!(units(axis, each) > 0)) return "no units";
     if (axis.unit && !(role === "implementers" && REVIEW_RATE_TERMS.has(axis.key)) && units(axis, each) < (scorecard.warning_min_support ?? scorecard.min_support)) return "below term support";
@@ -1306,7 +1306,10 @@ function radarNode(row) {
       ? `${number(count(axis, row))} raw (${referenceRate == null ? "expected unavailable" : `${number(expectedAxisCount)} expected`}); ${number(units(axis, row))} ${termUnit(axis)}`
       : `${number(count(axis, row))} raw; ${number(units(axis, row))} ${termUnit(axis)}`;
     const contribLabel = usesExpected ? "contribution" : "contribution vs fleet median";
-    const info = `${label}: agent ${ownText}; ${refBasis} ${refRateText}; weight ${weightText}; ${contribLabel} ${contributionText}; ${evidence}${reason ? `; gap: ${reason}` : ""}.`;
+    const provisionalNote = axis.key === "missed_regressions" && row.provisional > 0
+      ? `; ${row.provisional} of ${plural(row.units, "review")} provisional`
+      : "";
+    const info = `${label}: agent ${ownText}; ${refBasis} ${refRateText}; weight ${weightText}; ${contribLabel} ${contributionText}; ${evidence}${provisionalNote}${reason ? `; gap: ${reason}` : ""}.`;
     evidenceSlot.append(el("p", { class: "agents-radar-tooltip is-evidence agents-radar-measure", "aria-hidden": "true", text: info }));
     // A gap has no value, so it gets no marker on the scale: not the rim, where
     // a best score sits, nor the centre, where a worst one does. Its hover and
