@@ -490,3 +490,28 @@ fn check_standalone_routes() {
             }
         });
 }
+
+#[test]
+fn dashboard_notice_stream_limit_returns_retryable_json() {
+    isolated(
+        "leases::dashboard_notice_stream_limit_returns_retryable_json",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server_with_leases(true);
+            let streams: Vec<_> = (0..8)
+                .map(|_| {
+                    let response = server.get("/api/leases/events");
+                    assert_eq!(response.status(), 200);
+                    response
+                })
+                .collect();
+            let response = server.get("/api/leases/events");
+            assert_eq!(response.status(), 503);
+            assert_eq!(response.headers()["retry-after"], "5");
+            assert_eq!(response.headers()["content-type"], "application/json");
+            let body: Value = response.json().unwrap();
+            assert!(body["error"].is_string());
+            drop(streams);
+        },
+    );
+}

@@ -302,9 +302,15 @@ pub(super) async fn stream_log(
             q.agent_from.map(FeedCursor::legacy),
         ),
     };
-    let stream = ReceiverSseStream {
-        rx: spawn_log_sse_frames(path, filters, permit, resume, agent_resume, home),
+    let rx = match spawn_log_sse_frames(path, filters, permit, resume, agent_resume, home) {
+        Ok(rx) => rx,
+        Err(error) => {
+            return server_error(orbit_common::OrbitError::Execution(format!(
+                "start log stream: {error}"
+            )));
+        }
     };
+    let stream = ReceiverSseStream { rx };
     match Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/event-stream")
@@ -467,117 +473,119 @@ fn spawn_log_sse_frames(
     resume_offset: Option<FeedCursor>,
     agent_resume_offset: Option<FeedCursor>,
     home: Option<String>,
-) -> mpsc::Receiver<String> {
+) -> std::io::Result<mpsc::Receiver<String>> {
     let (tx, rx) = mpsc::channel(LOG_STREAM_CHANNEL_DEPTH);
-    let start = resume_offset.unwrap_or_else(|| FeedCursor::at_end(&path));
-    let agent_path = orbit_common::observability::logging::agent_jsonl_log_path(&path);
-    let agent_start = agent_resume_offset.unwrap_or_else(|| {
-        agent_path
-            .as_ref()
-            .map_or_else(|| FeedCursor::legacy(0), |path| FeedCursor::at_end(path))
-    });
-    thread::spawn(move || {
-        // Permit is dropped when this thread exits, which happens within one
-        // idle poll interval — or one batch of a replay — of the client
-        // disconnecting (tx.is_closed()).
-        let _permit = permit;
-        let mut offset = start.offset;
-        let mut agent_offset = agent_start.offset;
-        let mut complete = start.clone();
-        let mut complete_agent = agent_start.clone();
-        let mut lines = LogLineBuffer {
-            identity: start.generation,
-            ..LogLineBuffer::default()
-        };
-        let mut agent_lines = LogLineBuffer {
-            identity: agent_start.generation,
-            ..LogLineBuffer::default()
-        };
-        let mut backoff = PollBackoff::new();
-        loop {
-            if tx.is_closed() || SHUTTING_DOWN.load(Ordering::Relaxed) {
-                return;
-            }
-            // A replay (`from=0` over a large log) drains batch by batch with
-            // no sleep between them, re-checking disconnect and shutdown each
-            // time; only a caught-up stream waits for the next poll.
-            let scanned_from = offset;
-            let mut progressed = false;
-            let mut caught_up = match read_appended_log_events(
-                &path,
-                &filters,
-                &mut offset,
-                &mut lines,
-                home.as_deref(),
-            ) {
-                Ok(batch) => {
-                    complete = FeedCursor {
-                        offset: batch.cursor,
-                        generation: lines.identity.clone(),
-                    };
-                    for (event, event_offset) in batch.events {
-                        let frame = match format_feed_sse_frame(
-                            &event,
-                            &FeedCursor {
-                                offset: event_offset,
-                                generation: lines.identity.clone(),
-                            },
-                            agent_path.as_ref().map(|_| &complete_agent),
-                        ) {
-                            Ok(frame) => frame,
-                            Err(_) => continue,
-                        };
-                        if tx.blocking_send(frame).is_err() {
-                            return;
-                        }
-                    }
-                    !batch.more
-                }
-                Err(_) => true,
+    thread::Builder::new()
+        .name("orbit-web-log".into())
+        .spawn(move || {
+            let start = resume_offset.unwrap_or_else(|| FeedCursor::at_end(&path));
+            let agent_path = orbit_common::observability::logging::agent_jsonl_log_path(&path);
+            let agent_start = agent_resume_offset.unwrap_or_else(|| {
+                agent_path
+                    .as_ref()
+                    .map_or_else(|| FeedCursor::legacy(0), |path| FeedCursor::at_end(path))
+            });
+            // Permit is dropped when this thread exits, which happens within one
+            // idle poll interval — or one batch of a replay — of the client
+            // disconnecting (tx.is_closed()).
+            let _permit = permit;
+            let mut offset = start.offset;
+            let mut agent_offset = agent_start.offset;
+            let mut complete = start.clone();
+            let mut complete_agent = agent_start.clone();
+            let mut lines = LogLineBuffer {
+                identity: start.generation,
+                ..LogLineBuffer::default()
             };
-            progressed |= offset != scanned_from;
-            if let Some(agent_path) = &agent_path {
-                let scanned_from = agent_offset;
-                if let Ok(batch) = read_appended_log_events(
-                    agent_path,
+            let mut agent_lines = LogLineBuffer {
+                identity: agent_start.generation,
+                ..LogLineBuffer::default()
+            };
+            let mut backoff = PollBackoff::new();
+            loop {
+                if tx.is_closed() || SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    return;
+                }
+                // A replay (`from=0` over a large log) drains batch by batch with
+                // no sleep between them, re-checking disconnect and shutdown each
+                // time; only a caught-up stream waits for the next poll.
+                let scanned_from = offset;
+                let mut progressed = false;
+                let mut caught_up = match read_appended_log_events(
+                    &path,
                     &filters,
-                    &mut agent_offset,
-                    &mut agent_lines,
+                    &mut offset,
+                    &mut lines,
                     home.as_deref(),
                 ) {
-                    caught_up &= !batch.more;
-                    complete_agent = FeedCursor {
-                        offset: batch.cursor,
-                        generation: agent_lines.identity.clone(),
-                    };
-                    for (event, event_offset) in batch.events {
-                        let frame = match format_feed_sse_frame(
-                            &event,
-                            &complete,
-                            Some(&FeedCursor {
-                                offset: event_offset,
-                                generation: agent_lines.identity.clone(),
-                            }),
-                        ) {
-                            Ok(frame) => frame,
-                            Err(_) => continue,
+                    Ok(batch) => {
+                        complete = FeedCursor {
+                            offset: batch.cursor,
+                            generation: lines.identity.clone(),
                         };
-                        if tx.blocking_send(frame).is_err() {
-                            return;
+                        for (event, event_offset) in batch.events {
+                            let frame = match format_feed_sse_frame(
+                                &event,
+                                &FeedCursor {
+                                    offset: event_offset,
+                                    generation: lines.identity.clone(),
+                                },
+                                agent_path.as_ref().map(|_| &complete_agent),
+                            ) {
+                                Ok(frame) => frame,
+                                Err(_) => continue,
+                            };
+                            if !super::helpers::send_sse_frame(&tx, frame, &SHUTTING_DOWN) {
+                                return;
+                            }
+                        }
+                        !batch.more
+                    }
+                    Err(_) => true,
+                };
+                progressed |= offset != scanned_from;
+                if let Some(agent_path) = &agent_path {
+                    let scanned_from = agent_offset;
+                    if let Ok(batch) = read_appended_log_events(
+                        agent_path,
+                        &filters,
+                        &mut agent_offset,
+                        &mut agent_lines,
+                        home.as_deref(),
+                    ) {
+                        caught_up &= !batch.more;
+                        complete_agent = FeedCursor {
+                            offset: batch.cursor,
+                            generation: agent_lines.identity.clone(),
+                        };
+                        for (event, event_offset) in batch.events {
+                            let frame = match format_feed_sse_frame(
+                                &event,
+                                &complete,
+                                Some(&FeedCursor {
+                                    offset: event_offset,
+                                    generation: agent_lines.identity.clone(),
+                                }),
+                            ) {
+                                Ok(frame) => frame,
+                                Err(_) => continue,
+                            };
+                            if !super::helpers::send_sse_frame(&tx, frame, &SHUTTING_DOWN) {
+                                return;
+                            }
                         }
                     }
+                    progressed |= agent_offset != scanned_from;
                 }
-                progressed |= agent_offset != scanned_from;
+                // Progress means bytes were consumed (even if the filter matched
+                // none of them), so a busy log with a narrow filter stays fast.
+                let delay = backoff.next_delay(progressed);
+                if caught_up {
+                    thread::sleep(delay);
+                }
             }
-            // Progress means bytes were consumed (even if the filter matched
-            // none of them), so a busy log with a narrow filter stays fast.
-            let delay = backoff.next_delay(progressed);
-            if caught_up {
-                thread::sleep(delay);
-            }
-        }
-    });
-    rx
+        })?;
+    Ok(rx)
 }
 
 /// Read complete lines appended since `offset`, keeping a trailing partial

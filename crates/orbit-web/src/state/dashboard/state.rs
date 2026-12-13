@@ -274,7 +274,7 @@ impl DashboardState {
                 last_checkout_fingerprints: Mutex::new(checkout_fingerprints),
                 // Next successful refresh allocates INITIAL_GENERATION + 1.
                 generation_counter: AtomicU64::new(INITIAL_GENERATION + 1),
-                audit_summary: RuntimeMemo::new("audit summary aggregation"),
+                audit_summary: RuntimeMemo::bounded("audit summary aggregation", 128),
                 cost: RuntimeMemo::new("managed-execution cost"),
                 routines: RuntimeMemo::new("routine health"),
                 plugin_panels: RuntimeMemo::new("plugin panel execution"),

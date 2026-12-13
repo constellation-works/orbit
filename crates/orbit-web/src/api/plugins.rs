@@ -525,6 +525,7 @@ pub(super) async fn run_page_action(
     State(state): State<DashboardState>,
     workspace: CachedWs,
     Path((namespace, page)): Path<(String, String)>,
+    caller: super::write_caller::WebWriteCaller,
     Json(body): Json<Value>,
 ) -> Response {
     for (label, value) in [("plugin", &namespace), ("page", &page)] {
@@ -558,7 +559,11 @@ pub(super) async fn run_page_action(
         tool,
         input,
         confirmation,
-        session: Some(state.web_session_id().to_string()),
+        session: Some(
+            caller
+                .0
+                .unwrap_or_else(|| state.web_session_id().to_string()),
+        ),
         host: state
             .env()
             .hostname()

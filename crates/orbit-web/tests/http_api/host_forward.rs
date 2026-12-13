@@ -1227,6 +1227,28 @@ fn forwarded_task_audit_follows_the_private_transport() {
             expected.push(a_session.clone());
             expected.sort();
             assert_eq!(recorded, expected);
+
+            let response = a_server.send(
+                "POST",
+                &format!("/api/on/hostb/plugins/sample/pages/overview/actions/run{WS}"),
+                json!({"tool": "mutate", "input": {}}),
+            );
+            assert_eq!(response.status(), 403);
+            let page_rows = orbit_core::app::audit::list_audit_events_with_kind(
+                b.runtime.stored(),
+                None,
+                None,
+                Some("plugin.page_action".into()),
+                None,
+                None,
+                10,
+            )
+            .unwrap();
+            assert_eq!(
+                page_rows.first().and_then(|row| row.session_id.as_deref()),
+                Some(a_session.as_str())
+            );
+
             let local_run = format!("{}/", a.path(".orbit/run").display());
             let remote_run = format!(":{}/", b.path(".orbit/run").display());
             assert!(
@@ -2610,6 +2632,105 @@ fn a_valid_remote_page_with_many_files_exceeding_former_allowance_renders() {
                 let message = payload["error"].as_str().unwrap();
                 assert!(message.contains(expected), "{id}: {message}");
             }
+        },
+    );
+}
+
+#[test]
+fn rewritten_forwarded_error_drops_encoding_and_preserves_vary() {
+    isolated(
+        "host_forward::rewritten_forwarded_error_drops_encoding_and_preserves_vary",
+        || {
+            let b = Fixture::host("hostb", "HB");
+            let b_server = b.server(false);
+            let identity = json_ok(b_server.get("/api/hosts?probe=false")).to_string();
+            let remote = serve_routes(
+                identity,
+                vec![(
+                    "/api/error".into(),
+                    (
+                        400,
+                        concat!(
+                            "Content-Type: text/plain\r\nContent-Encoding: gzip\r\n",
+                            "Vary: Accept\r\nVary: Origin\r\n"
+                        )
+                        .into(),
+                        "broken".into(),
+                    ),
+                )],
+            );
+            let (_a, _stub, server) = attached_dashboard(&b, remote, false);
+            let response = server.get(&format!("/api/on/hostb/error{WS}"));
+            assert_eq!(response.status(), 400);
+            assert!(response.headers().get("content-encoding").is_none());
+            let vary: Vec<_> = response
+                .headers()
+                .get_all("vary")
+                .iter()
+                .map(|v| v.to_str().unwrap().to_string())
+                .collect();
+            assert!(vary.iter().any(|v| v == "Accept"));
+            assert!(vary.iter().any(|v| v == "Origin"));
+            let body: Value = response.json().unwrap();
+            assert_eq!(body["error"], "broken");
+        },
+    );
+}
+
+#[test]
+fn forwarded_uppercase_event_stream_closes_on_shutdown() {
+    isolated(
+        "host_forward::forwarded_uppercase_event_stream_closes_on_shutdown",
+        || {
+            let b = Fixture::host("hostb", "HB");
+            let b_server = b.server(false);
+            let identity = json_ok(b_server.get("/api/hosts?probe=false")).to_string();
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let remote = listener.local_addr().unwrap().port();
+            thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let identity = identity.clone();
+                    thread::spawn(move || {
+                        let mut stream = stream;
+                        let mut reader = BufReader::new(stream.try_clone().unwrap());
+                        let mut first = String::new();
+                        if reader.read_line(&mut first).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        loop {
+                            let mut line = String::new();
+                            if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                                break;
+                            }
+                        }
+                        if first.starts_with("GET /api/events") {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 200 OK\r\nContent-Type: TEXT/EVENT-STREAM\r\n\r\n: ready\n\n",
+                            );
+                            let mut byte = [0];
+                            let _ = stream.read(&mut byte);
+                        } else {
+                            let body = if first.starts_with("GET /api/hosts") {
+                                identity.as_str()
+                            } else {
+                                ""
+                            };
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                        }
+                    });
+                }
+            });
+            let (_a, _stub, mut server) = attached_dashboard(&b, remote, false);
+            let response = server.get(&format!("/api/on/hostb/events{WS}"));
+            assert_eq!(response.status(), 200);
+            let started = Instant::now();
+            assert!(server.terminate().success());
+            assert!(started.elapsed() < Duration::from_secs(8));
+            drop(response);
         },
     );
 }

@@ -629,8 +629,15 @@ pub(super) async fn json_client_error(response: Response) -> Response {
     let mut json_response = (parts.status, Json(json!({ "error": message }))).into_response();
 
     for (name, value) in &parts.headers {
-        if name != header::CONTENT_TYPE {
-            json_response.headers_mut().insert(name, value.clone());
+        if ![
+            header::CONTENT_TYPE,
+            header::CONTENT_LENGTH,
+            header::CONTENT_ENCODING,
+            header::TRANSFER_ENCODING,
+        ]
+        .contains(name)
+        {
+            json_response.headers_mut().append(name, value.clone());
         }
     }
 
@@ -669,4 +676,25 @@ where
             "{label} panicked: {join_err}"
         ))))
     })
+}
+
+/// Send from a polling thread without holding it through shutdown.
+pub(super) fn send_sse_frame(
+    tx: &tokio::sync::mpsc::Sender<String>,
+    mut frame: String,
+    shutting_down: &std::sync::atomic::AtomicBool,
+) -> bool {
+    loop {
+        if shutting_down.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        match tx.try_send(frame) {
+            Ok(()) => return true,
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return false,
+            Err(tokio::sync::mpsc::error::TrySendError::Full(pending)) => {
+                frame = pending;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
 }

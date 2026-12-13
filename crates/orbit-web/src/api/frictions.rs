@@ -282,7 +282,11 @@ pub(super) async fn list_frictions(
             friction::exec(&list_core, Command::DashboardList(list_input))?.into_dashboard_listed()
         }),
         async {
-            if query.has_explicit_scope() {
+            if query.has_explicit_scope()
+                || query.month.is_some()
+                || query.from.is_some()
+                || query.to.is_some()
+            {
                 filtered_stats(&ws, &query).await
             } else {
                 stats(&state, &ws)
