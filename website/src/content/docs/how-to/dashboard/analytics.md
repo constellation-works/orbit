@@ -158,7 +158,7 @@ term with its weight.
 | A greyed, unranked row | Fewer than 10 units of work. |
 | **p10–p90** | How much the score moves when the row's own work is resampled. A narrow band means a stable score. |
 | A dash for cost | Missing or unpriced telemetry, not free work. Cost never changes the score. |
-| **Provisional** (Reviewers) | Reviews younger than 30 days can still be charged a regression filed later, so those scores can fall. |
+| **Provisional** (Reviewers) | Reviews younger than 14 days at scan time can still be charged a regression filed later, so those scores can fall. |
 | **accepts often** (Reviewers) | The reviewer's accept rate is 10 or more points above other reviewers' on the same task tiers. Shown, never scored. |
 | **unjudged** (Reviewers or Pilots) | No score or rank; the row is left out of the fleet average. |
 
