@@ -664,7 +664,7 @@ its rules. Host evidence, tag instructions and review-skip tags are written in
 | Setting | What it does | Where the rules are |
 |---|---|---|
 | <a id="unknown-settings"></a><a id="retired-settings"></a>Unknown and retired keys | An unknown or retired key loads with a warning. `orbit doctor --fix-retired-config-keys` removes or rewrites it. | [Validation and errors](https://github.com/constellation-works/orbit/blob/main/docs/config/15-validation.md) |
-| <a id="github-quota-reserve"></a>GitHub quota reserve | Agent and background reads use their own per-resource reserves; the delivery threshold applies only to Core polling and is a Core-only floor for classes with nonzero reserves. | [Machine configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/02-machine.md) |
+| [GitHub quota reserve](#github-quota-reserve) | Agent and background reads use their own per-resource reserves; the delivery threshold applies only to Core polling and is a Core-only floor for classes with nonzero reserves. | [Machine configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/02-machine.md) |
 | [Host evidence](#host-evidence) | `[[review.host_evidence]]` declares checks that run on one OS only, so a leaf on another OS owes them. | [Review and completion](https://github.com/constellation-works/orbit/blob/main/docs/config/11-review.md#owed-host-evidence) |
 | [Tag instructions](#tag-instructions) | `[workflow.tag_instructions.<tag>]` adds a committed file's guidance to every task carrying a tag. | [Workflow tags](https://github.com/constellation-works/orbit/blob/main/docs/config/04-workflow-tags.md) |
 | [Review-skip tags](#review-skip-tags) | `[workflow.review_skip_tags.<tag>]` lets a tag skip agent review for changes within its paths. | [Workflow tags](https://github.com/constellation-works/orbit/blob/main/docs/config/04-workflow-tags.md) |
@@ -841,3 +841,111 @@ and hosted CI run either way.
 `orbit task show`, each decision appears in the history as
 `light_delivery_applied` or `light_delivery_ignored`, with the failed condition
 when the skip did not apply.
+
+## GitHub quota reserve
+
+Orbit spends the GitHub API quota of the account the host's `gh` CLI signs in
+as. The reserves keep part of that quota back for delivery, so agent and
+background reads cannot use up the calls a merge needs. Set the reserves in the
+global config, then check the host with `orbit tool run github.auth.status`.
+
+### Set the reserves
+
+Sign the host's `gh` CLI in with `gh auth login` first. Without a credential,
+Orbit cannot read the quota: it allows every read and reports the quota as
+`unknown`.
+
+The `machine.github_quota` keys live only in the global config, so write them
+with `--global`:
+
+```bash
+orbit config set --global machine.github_quota.agent_reserve_percent 20
+orbit config set --global machine.github_quota.background_reserve_percent 10
+orbit config set --global machine.github_quota.delivery_reserve_percent 2
+```
+
+Each reserve is a percentage of the resource's limit, from `0` to `100`. A `0`
+turns that reserve off. The [This machine](#this-machine) table under Settable
+keys lists these keys with their defaults and the refresh interval.
+
+### Caller classes
+
+Each guarded `gh` call belongs to one class, and each class has its own reserve.
+
+| Class | What it covers | Reserve |
+|---|---|---|
+| Delivery mutation | Merge and auto-merge requests, CI reruns, and the reads that confirm a merge | None. Only an exhaustion hold stops it. |
+| Delivery | Other delivery calls: opening pull requests, completion polling and landing | `delivery_reserve_percent` on `core`. None on `graphql`. |
+| Background | CI and security-alert sweeps, auto-task sources, and `github.*` calls from deterministic job steps | `background_reserve_percent` |
+| Agent | `github.*` tool calls from agents, including attention's CI reads | `agent_reserve_percent` |
+
+### Core and GraphQL thresholds
+
+`core` (REST) and `graphql` each have their own limit and remaining count. A
+read is refused locally once the remaining count is at or below its class's
+reserve, and it stays refused until GitHub resets the limit. A reserve is its
+percentage of the limit, rounded up. With the defaults and a user token's limit
+of 5,000 calls an hour per resource:
+
+| Class | `core` refused at or below | `graphql` refused at or below |
+|---|---|---|
+| Delivery mutation | Never by reserve | Never by reserve |
+| Delivery | 100 remaining (2%) | Never by reserve |
+| Background | 500 remaining (10%) | 500 remaining (10%) |
+| Agent | 1,000 remaining (20%) | 1,000 remaining (20%) |
+
+- On `core`, a nonzero agent or background reserve is never lower than the
+  delivery reserve. A `0` reserve turns that class's refusal off, delivery
+  reserve included.
+- Delivery polling stops at the delivery reserve, so the calls below it stay for
+  merge and rerun requests.
+- `graphql` has no delivery reserve. Agent and background reads use their own
+  reserves there, separately from `core`.
+
+### Exhaustion holds
+
+A hold is stronger than a reserve. When GitHub's authenticated rate-limit answer
+shows a resource exhausted, with no calls left or a primary rate-limit error,
+Orbit holds every read of that resource on the host until a reset time. The reset
+is the one GitHub names, else `Retry-After`, else the recorded reset, else one
+refresh interval from now. A later answer never shortens an active hold.
+
+- A hold refuses every class, delivery mutations included. Lowering a reserve
+  does not lift it.
+- The other resource keeps working. A `core` hold does not stop `graphql` reads.
+- Completion and landing wait for the reset under their normal deferral. Sweeps
+  defer. An agent's `github.*` call returns an error that names the resource and
+  the time reads resume, and the agent should not retry before then.
+- An answer that cannot be read, or a host that is not signed in, leaves reads
+  allowed and the quota `unknown`. Orbit never treats `unknown` as zero calls
+  left.
+- Orbit reads the rate-limit endpoint at most once per
+  `machine.github_quota.refresh_interval_seconds` (default 60). That endpoint does
+  not count against the quota.
+
+### Inspect the host's quota
+
+```bash
+orbit tool run github.auth.status
+```
+
+The output is JSON. `authenticated` is `true` when the host's `gh` CLI holds a
+usable credential. The `quota` object holds the host's quota record:
+
+| Field | Meaning |
+|---|---|
+| `refreshed_at`, `refresh_error` | When Orbit last read GitHub's rate limits, and why the last read failed |
+| `agent_reserve_percent`, `background_reserve_percent`, `delivery_reserve_percent` | The reserves in effect |
+| `resources[].state` | `known`, or `unknown` when no current answer exists |
+| `resources[].limit`, `remaining`, `reset_at` | GitHub's count for the resource |
+| `resources[].held_until` | When an exhaustion hold ends, if one is active |
+| `resources[].agent_reads_refused`, `background_reads_refused`, `delivery_reads_refused` | Whether that class is refused now |
+| `resources[].delivery_mutations_refused` | Whether merge and rerun requests are refused now. True only under a hold. |
+| `resources[].calls`, `refused` | Calls and refusals per class in the current window |
+| `resources[].consumers` | Calls per call site, highest first |
+| `resources[].untracked_calls` | Calls GitHub counted that Orbit did not make, such as `gh` run by hand |
+| `resources[].last_exhausted_window` | Spend in the last window that ran out. `estimated: true` means Orbit reached zero without GitHub confirming it. |
+
+Orbit keeps one record per host account in the state directory; see
+[Where state lives](/reference/scoping/#where-state-lives). The record holds no
+token, so read it with the command above.
