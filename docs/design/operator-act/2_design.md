@@ -2,8 +2,8 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-12
-last_validated: 2026-12-12
+updated_date: 2026-12-13
+last_validated: 2026-12-13
 status: Accepted
 feature: operator-act
 doc_role: design
@@ -746,11 +746,14 @@ provenance is the entry's name and the resolution's `allowed` record names the e
 pattern, the line, the words and the timeout (the entry's, else the act's). Then the act's run
 starts as a pressed line's does. Its step reads the entry and the checkout again before it
 spawns, and runs nothing (`script_act_unavailable`) when the entry no longer releases the line
-or now names other words, or when the settled entry changed: another `line` pattern, a
-`timeout_seconds` that names another limit than the settled one, or `by = "resident"` for an
-act no resident raised. Clearing `timeout_seconds` keeps the settled limit, and loosening `by`
-to `"any"` still runs (the citation records whether a resident raised the act as `by_resident`;
-a record without it reads `false`). It runs the words as a program and its arguments through the same
+or now names other words, or when the settled entry changed: another `line` pattern, or a
+`timeout_seconds` that names another limit than the settled one. Clearing `timeout_seconds`
+keeps the settled limit, and loosening `by` to `"any"` still runs. A `by = "resident"` entry
+runs only when the citation stores `by_resident` as true. Missing and false are the same stored
+bit (false is omitted on write), so the step does not infer who raised the act from the live
+entry: both refuse, including when the slot was tightened to `resident`, and the refusal says
+resident origin could not be verified and that fresh settlement is required. It runs the words
+as a program and its arguments through the same
 supervisor, environment and record as a pressed line; the record's `argv` is the words and it
 names no interpreter. A failed or unknown row is a task-level `act_failed` attention item,
 severity high, while the holder is open. These points stand short of the text above:

@@ -27,6 +27,8 @@
 //! §5.1) never meets a shell: its words run directly, with the same
 //! environment and supervision. The step reads the entry again before it
 //! spawns, and runs nothing when the entry no longer releases the line.
+//! A `by = "resident"` entry also runs nothing unless the stored citation
+//! records that a resident raised the act.
 //!
 //! A line a council approved never gets the `host` capability on the
 //! council's word: it runs under the script profile at the host's
@@ -636,6 +638,9 @@ fn prepare_and_run(
 /// Refuse, with nothing run, a pre-approved line whose entry no longer
 /// releases it: the host's list or the checkout changed since the raise, or
 /// the first entry the line matches now is another, or names other words.
+/// A `by = "resident"` entry also refuses unless the citation stores that a
+/// resident raised the act. Missing and false are the same stored bit, so
+/// the live entry is not that evidence.
 fn still_allowed(
     rt: &Base,
     line: &ScriptStepLine,
@@ -663,25 +668,40 @@ fn still_allowed(
     }
     // The entry's place in the list names it, so an edit in place keeps the
     // name: compare what settled the line with what the entry says now.
-    let changed = if live.entry.line != allowed.pattern {
-        Some(format!("its pattern is now `{}`", live.entry.line))
-    } else if live
+    if live.entry.line != allowed.pattern {
+        return Err(refuse(
+            script_refusal::ACT_UNAVAILABLE,
+            format!(
+                "`{}` changed since it settled the line: its pattern is now `{}`; nothing was run",
+                allowed.entry, live.entry.line
+            ),
+        ));
+    }
+    if live
         .entry
         .timeout_seconds
         .unwrap_or(allowed.timeout_seconds)
         != allowed.timeout_seconds
     {
-        Some("its `timeout_seconds` changed".to_string())
-    } else if live.entry.by == AllowBy::Resident && !allowed.by_resident {
-        Some("it is now for a resident, and the act was not raised by one".to_string())
-    } else {
-        None
-    };
-    if let Some(changed) = changed {
         return Err(refuse(
             script_refusal::ACT_UNAVAILABLE,
             format!(
-                "`{}` changed since it settled the line: {changed}; nothing was run",
+                "`{}` changed since it settled the line: its `timeout_seconds` changed; nothing \
+                 was run",
+                allowed.entry
+            ),
+        ));
+    }
+    // A citation this binary writes for a non-resident omits the flag, and
+    // so does one written before the flag existed. Both read false. The
+    // live `by` does not say which, including when the entry was already
+    // `resident` and nothing else changed.
+    if live.entry.by == AllowBy::Resident && !allowed.by_resident {
+        return Err(refuse(
+            script_refusal::ACT_UNAVAILABLE,
+            format!(
+                "`{}` cannot run this line: resident origin could not be verified, and fresh \
+                 settlement is required; nothing was run",
                 allowed.entry
             ),
         ));
