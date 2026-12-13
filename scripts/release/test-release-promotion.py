@@ -1220,6 +1220,36 @@ class HotfixBookkeepingAlignmentTests(PromotionFixture):
         self.git(self.operator, "fetch", "origin")
         return release
 
+    def test_alignment_refuses_unsupported_strategy_options_without_pushing(self):
+        self.land_divergent_bookkeeping()
+        before = self.push_log()
+        branch_before = self.git(self.operator, "branch", "--show-current").stdout
+        real_git = shutil.which("git", path=self.env["PATH"])
+        self.assertIsNotNone(real_git)
+        bin_dir = self.root / "old-git-bin"
+        bin_dir.mkdir()
+        stub = bin_dir / "git"
+        stub.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = merge-tree ]; then\n'
+            '  for arg in "$@"; do\n'
+            '    if [ "$arg" = -X ]; then echo "error: unknown switch X" >&2; exit 129; fi\n'
+            "  done\n"
+            "fi\n"
+            f"exec {shlex.quote(real_git)} \"$@\"\n"
+        )
+        stub.chmod(0o755)
+        self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env['PATH']}"
+
+        result = self.alignment("0.3.0")
+
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertIn("upgrade to Git 2.43 or later", result.stderr)
+        self.assertNotIn("bookkeeping conflicts do not resolve", result.stderr)
+        self.assertEqual(self.push_log(), before)
+        self.assertEqual(self.git(self.operator, "branch", "--show-current").stdout, branch_before)
+        self.assertFalse(self.ref_exists("refs/heads/align/v0.3.0"))
+
     def test_alignment_promotes_the_exact_tag(self):
         release = self.land_divergent_bookkeeping()
         refused = self.promote("0.3.0")

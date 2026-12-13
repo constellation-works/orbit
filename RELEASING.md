@@ -346,7 +346,7 @@ Use these lists only to diagnose the conflict. When every conflicted path and ev
 
 #### Align bookkeeping, then promote the tag
 
-Run this only after the diagnostic above, in a clean checkout and a shell that may exit on failure. Confirm the tag's `CHANGELOG.md` already contains the hotfix section. The script refuses a conflict outside the [version bump table](#4-bump-versions) and `CHANGELOG.md`. It also refuses when preferring the tag on the remaining conflicts would not reproduce the tag's tree, which is what a main-only change or an unbackported hotfix looks like. It then branches from `main`, copies the conflicted paths from the tag, and pushes `align/v<X.Y.Z>` only when a normal merge of that branch with the tag is clean and the merge tree equals the tag.
+Run this only after the diagnostic above, in a clean checkout and a shell that may exit on failure. Alignment needs Git 2.43 or later for `merge-tree -X`, unlike the normal promotion gate's Git 2.38 requirement. If strategy options are unavailable, upgrade Git and rerun the alignment. Confirm the tag's `CHANGELOG.md` already contains the hotfix section. The script refuses a conflict outside the [version bump table](#4-bump-versions) and `CHANGELOG.md`. It also refuses when preferring the tag on the remaining conflicts would not reproduce the tag's tree, which is what a main-only change or an unbackported hotfix looks like. It then branches from `main`, copies the conflicted paths from the tag, and pushes `align/v<X.Y.Z>` only when a normal merge of that branch with the tag is clean and the merge tree equals the tag.
 
 ```sh
 set -eu
@@ -354,6 +354,10 @@ git fetch origin
 tag=v<X.Y.Z>
 release=$(git rev-parse --verify "refs/tags/${tag}^{commit}")
 git merge-base --is-ancestor "$release" origin/agent-main
+if ! git merge-tree --write-tree -X theirs origin/main origin/main >/dev/null; then
+  printf '%s\n' 'cannot use merge-tree strategy options; upgrade to Git 2.43 or later and retry' >&2
+  exit 1
+fi
 set +e
 merged=$(git merge-tree --write-tree --name-only origin/main "$release")
 status=$?
@@ -412,7 +416,7 @@ git push origin "HEAD:refs/heads/align/${tag}"
 
 Open a pull request from `align/v<X.Y.Z>` into `main` and merge it with a merge commit. This commit is the bookkeeping alignment, not a release, so leave it untagged. In the same session, run the [10b](#10b-promote-to-main) gate and merge `promote/v<X.Y.Z>` with **Create a merge commit**. [10c](#10c-confirm-main-and-agent-main-agree) then requires `origin/main^2` to be the tagged commit and `main`'s tree to equal that commit. That merge joins the histories, so later releases use the normal gate.
 
-`git merge-tree --write-tree` needs Git 2.38 or later. `-X theirs` prefers the tagged commit, the second argument, on content conflicts. The script pushes nothing when the checks fail.
+`-X theirs` prefers the tagged commit, the second argument, on content conflicts. The script pushes nothing when the checks fail.
 
 ### 10c. Confirm `main` and `agent-main` agree
 
