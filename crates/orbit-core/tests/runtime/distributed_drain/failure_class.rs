@@ -930,6 +930,124 @@ fn provider_limit_settlement_accounting_uses_recorded_root() {
     );
 }
 
+fn git_object_link_hold_releases_without_failure_and_suppresses_host() {
+    let ctx = Claimed::sol();
+    ctx.end_settle(
+        (0, "implement_one"),
+        JobRunState::Held,
+        Some("git_object_link_escape"),
+        "Git object has an external hard link".into(),
+    );
+    assert_eq!(ctx.status(), "backlog");
+    let record = ctx.only_settlement();
+    assert_eq!(record.kind, Some(ClaimSettlementKind::Release));
+    assert_eq!(record.failure_class, Some(ClaimFailureClass::Transient));
+    assert!(window(&ctx.pair, &ctx.drain).host_suppressed.is_some());
+    assert_acct(
+        &record,
+        "git_object_link_hold",
+        false,
+        "git_object_link_escape",
+        "Git hold",
+    );
+    forget_leaf_evidence(&ctx.pair, 1);
+    assert_acct(
+        &ctx.only_settlement(),
+        "failure",
+        true,
+        "settlement_failure",
+        "missing evidence",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn claimed_implement_git_link_refusal_finalizes_as_hold() {
+    if !isolated(
+        module_path!(),
+        "claimed_implement_git_link_refusal_finalizes_as_hold",
+    ) {
+        return;
+    }
+    use orbit_types::workflow::ExecutorSandboxKind;
+    let pair = Pair::with_crews(&[Some("sol")]);
+    init_origin_and_worktree_job(&pair);
+    let drain = pair.run_drain();
+    let (leaf, task, bound, seeded) = seed_worktree(&pair, &drain, "create assigned checkout");
+    let repo = serde_json::to_string(seeded["workspace_path"].as_str().unwrap()).unwrap();
+    let task_json = serde_json::to_string(&task).unwrap();
+    let job = format!(
+        "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_claimed_pr_pipeline\nspec:\n  state: enabled\n  final_recovery_activity: final_recovery\n  failure_activity: claim_candidate_carry\n  steps:\n    - id: implement_one\n      target: activity:agent_implement\n      default_input:\n        task_id: {task_json}\n        claimed: true\n        workspace_path: {repo}\n        repo_root: {repo}\n"
+    );
+    std::fs::create_dir_all(&pair.follower.base().paths().job_runs_dir).unwrap();
+    std::fs::write(
+        pair.follower
+            .base()
+            .paths()
+            .job_runs_dir
+            .join(format!("{leaf}.job.yaml")),
+        job,
+    )
+    .unwrap();
+    let mut executor = pair
+        .follower
+        .stored()
+        .list_executor_defs()
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "codex")
+        .unwrap();
+    executor.sandbox = Some(if cfg!(target_os = "linux") {
+        ExecutorSandboxKind::LinuxBwrap
+    } else {
+        ExecutorSandboxKind::MacosSandboxExec
+    });
+    executor.allow_fallback = true;
+    pair.follower
+        .stored()
+        .upsert_executor_def(&executor)
+        .unwrap();
+    let object = git(&pair.follower_repo, &["rev-parse", "HEAD:base.txt"]);
+    let object = object.trim();
+    let object_path = pair
+        .follower_repo
+        .join(".git/objects")
+        .join(&object[..2])
+        .join(&object[2..]);
+    std::fs::hard_link(object_path, pair._root.path().join("outside-object")).unwrap();
+    let result = orbit_core::app::run::execute_pipeline_run_worker(&bound, &leaf);
+    assert!(
+        matches!(result, Err(OrbitError::GitObjectLinkEscape(_))),
+        "{result:?}"
+    );
+    let run = orbit_core::app::run::show_job_run(&pair.follower, &leaf).unwrap();
+    assert_eq!(run.state, JobRunState::Held, "{:?}", run.steps);
+    assert!(
+        run.steps
+            .iter()
+            .any(|step| step.error_code.as_deref() == Some("git_object_link_escape")),
+        "{:?}",
+        run.steps
+    );
+    let state = orbit_core::app::run::read_run_state(pair.follower.stored(), &leaf)
+        .unwrap()
+        .unwrap();
+    assert!(state.final_recovery.is_none());
+    assert!(state.failure_activity_checkpoint.is_none());
+    settle_only(&pair, &drain);
+    let record = only_settlement(&pair);
+    assert_eq!(record.kind, Some(ClaimSettlementKind::Release));
+    assert_eq!(record.failure_class, Some(ClaimFailureClass::Transient));
+    assert_acct(
+        &record,
+        "git_object_link_hold",
+        false,
+        "git_object_link_escape",
+        "claimed implement",
+    );
+    assert!(window(&pair, &drain).host_suppressed.is_some());
+}
+
 /// Policy holds require a failed candidate and a valid recorded blocker root.
 #[test]
 fn policy_decision_settlement_accounting_uses_recorded_root() {
@@ -2940,5 +3058,6 @@ crate::scenario_table!(
     a_lost_owner_route_fails_the_step_as_owner_route,
     a_lost_owner_route_during_envelope_loading_fails_as_owner_route,
     a_provider_limit_releases_the_claim_outside_the_release_budget,
-    provider_limit_settlement_accounting_uses_recorded_root
+    provider_limit_settlement_accounting_uses_recorded_root,
+    git_object_link_hold_releases_without_failure_and_suppresses_host
 );

@@ -201,7 +201,7 @@ Each row in `rows` reports one `outcome`:
 | `hydrated` | The record was stored as the claim's evidence. |
 | `replayed` | The claim already held the same record. |
 | `conflict` | The claim holds a different record and keeps it. |
-| `mismatch` | The replica answered with a record that does not belong to this claim. |
+| `mismatch` | The replica answered with a record that does not belong to this claim, or the run is still live. Hydrate after the task ends. |
 | `absent` | The replica holds no such run. |
 | `unreachable` | The replica did not answer. Retry later. |
 | `no_leaf_run` | The claim never started a run. |

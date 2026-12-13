@@ -218,9 +218,9 @@ Many hosts never run UI checks, so a missing headless browser kit reports `info`
 - For a hard-linked metadata file, replace it with an independent copy.
 - For an object shared with a local clone, delete the clone or re-clone with `--no-hardlinks`.
 
-A **task pilot** is the routine that assesses new tasks before work starts. A sandboxed task-pilot run stops as `held` with code `git_object_link_escape` when a Git object has a hard link outside the object store. Orbit leaves the Git objects and their links untouched.
+A sandboxed agent run stops as `held` with code `git_object_link_escape` when a Git object has a hard link outside the object store. A claimed leaf releases its claim, and its pull drain stops claiming on that host for the rest of its window. Orbit leaves the Git objects and their links untouched.
 
-Read the run diagnostic for the affected object and repair that host. For objects shared with a local clone, remove the clone or recreate it with `--no-hardlinks`, then run `orbit doctor` to confirm. Scheduled pilots and drains wait for a clean scan automatically; rerun an explicit pilot yourself.
+Read the run diagnostic for the affected object and repair that host. For objects shared with a local clone, remove the clone or recreate it with `--no-hardlinks`, then run `orbit doctor` to confirm. Scheduled pilots wait for a clean scan; start a new pull drain or rerun an explicit pilot after repair.
 
 `worker-containment` reports configured `machine.worker_*` values only, not whether the Linux systemd user manager delegates the `cpu` controller:
 

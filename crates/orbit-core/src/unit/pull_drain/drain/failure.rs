@@ -11,12 +11,12 @@ use orbit_types::task::HostOs;
 use orbit_types::workflow::{
     AgentBlocker, BASELINE_RED_MARKER, BaselineRedHold, CandidateCarry, CandidateCarryOutput,
     ClaimFailureClass, DeliveryRefusal, FORGE_UNAVAILABLE_MARKER, FinalRecoveryDecision,
-    ForgeUnavailableHold, JobRunState, OWNER_BUSY_MARKER, OWNER_ROUTE_UNAVAILABLE_MARKER,
-    PROVIDER_CAPACITY_MARKER, PROVIDER_LIMIT_MARKER, PROVIDER_UNAVAILABLE_MARKER, PipelineState,
-    REVIEW_LANDING_DECISION_PENDING, ReviewEvidenceHold, TRANSIENT_FAILURE_MARKER,
-    UPGRADE_PENDING_MARKER, VALIDATION_ENVIRONMENT_MARKER, is_baseline_red_failure,
-    is_forge_unavailable, is_owner_busy, is_provider_limit, is_provider_refusal,
-    is_task_blocked_by_agent, is_upgrade_pending,
+    ForgeUnavailableHold, GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, JobRunState, OWNER_BUSY_MARKER,
+    OWNER_ROUTE_UNAVAILABLE_MARKER, PROVIDER_CAPACITY_MARKER, PROVIDER_LIMIT_MARKER,
+    PROVIDER_UNAVAILABLE_MARKER, PipelineState, REVIEW_LANDING_DECISION_PENDING,
+    ReviewEvidenceHold, TRANSIENT_FAILURE_MARKER, UPGRADE_PENDING_MARKER,
+    VALIDATION_ENVIRONMENT_MARKER, is_baseline_red_failure, is_forge_unavailable, is_owner_busy,
+    is_provider_limit, is_provider_refusal, is_task_blocked_by_agent, is_upgrade_pending,
 };
 use std::path::Path;
 
@@ -129,17 +129,31 @@ pub(crate) fn leaf_run_report(
     diagnostic: Option<(&str, &str)>,
 ) -> LeafRunReport {
     let has_cause = |cause: &LeafRootCause| cause.code.is_some() || cause.message.is_some();
-    let root_cause = crate::app::run::run_error_step(run)
-        .map(|step| LeafRootCause {
-            step: Some(step.target_id.to_string()),
-            code: step
-                .error_code
-                .clone()
-                .or_else(|| step.failure_code.as_ref().map(ToString::to_string)),
-            message: step.error_message.clone(),
+    let git_hold = diagnostic.filter(|(code, _)| {
+        run.state == JobRunState::Held && *code == GIT_OBJECT_LINK_ESCAPE_ERROR_CODE
+    });
+    let root_cause = git_hold
+        .map(|(code, message)| {
+            LeafRootCause {
+                step: Some(run.job_id.to_string()),
+                code: Some(code.to_string()),
+                message: Some(message.to_string()),
+            }
+            .bounded()
         })
-        .map(LeafRootCause::bounded)
-        .filter(has_cause)
+        .or_else(|| {
+            crate::app::run::run_error_step(run)
+                .map(|step| LeafRootCause {
+                    step: Some(step.target_id.to_string()),
+                    code: step
+                        .error_code
+                        .clone()
+                        .or_else(|| step.failure_code.as_ref().map(ToString::to_string)),
+                    message: step.error_message.clone(),
+                })
+                .map(LeafRootCause::bounded)
+                .filter(has_cause)
+        })
         .or_else(|| {
             diagnostic.map(|(code, message)| {
                 LeafRootCause {
@@ -400,7 +414,21 @@ fn leaf_failure(
         )
         .map(|class| (class, step.error_message.clone().unwrap_or_default()))
     };
-    let typed = if run.state == JobRunState::Cancelled {
+    let git_link_hold = run.state == JobRunState::Held
+        && (diagnostic.is_some_and(|(code, _)| code == GIT_OBJECT_LINK_ESCAPE_ERROR_CODE)
+            || run.steps.iter().any(|step| {
+                step.state == JobRunState::Held
+                    && step.error_code.as_deref() == Some(GIT_OBJECT_LINK_ESCAPE_ERROR_CODE)
+            }));
+    let typed = if git_link_hold {
+        Some((
+            ClaimFailureClass::Transient,
+            diagnostic
+                .map(|(_, message)| message.to_string())
+                .or_else(|| last_failed.and_then(|step| step.error_message.clone()))
+                .unwrap_or_default(),
+        ))
+    } else if run.state == JobRunState::Cancelled {
         // The operator's recorded cancel note names who stopped it and why.
         let reason = state
             .and_then(|state| state.task_cancellation_policy.as_ref())
