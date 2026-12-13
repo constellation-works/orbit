@@ -509,6 +509,8 @@ The binding name is 1-64 ASCII letters, digits, `-`, `_` or `.`, starting with a
 
 A `binding` key in the input of any other submission is refused, including `orbit run job --input binding=…`, `orbit.pipeline.invoke` and a foreground run. Admission removes the key before the run is stored, so a resume, replay or child of a bound run is not bound. Other refusals: `run_binding_unknown` (no such binding), `run_binding_missing` (its role definition is missing) and `run_binding_workspace_mismatch` (declared for another workspace).
 
+**Tool limits.** Set `tools = ["policy.memory-show", "policy.memory-note"]` inside the owner binding to restrict calls to these two registered verbs. Each entry is a tool in the selected namespace, an explicit Orbit tool, or one family action such as `orbit.run:show`. Wildcards and bare families are refused. The activity and callback permissions still apply. An empty list grants nothing. Omission preserves the existing activity policy. A scoped run must have a resolved actor and execute on the owner.
+
 **What a bound run records.** The run records the binding's name, revision, workspace, plugin, subject, role, mandate, `issued_at` and `expires_at`. The actor is the run's resolved crew, model and provider, recorded once that crew resolves. `orbit run show` prints a `Binding:` line with its state. `orbit run show --json` carries it as `run.binding` with a `state` of `active`, `expired`, `revision_changed`, `missing` or `run_ended`.
 
 **Calls.** A call from a bound run to the binding's plugin is refused, never served unbound, when:

@@ -22,6 +22,16 @@ use crate::app::resident;
 use crate::app::task;
 
 impl Dispatch for EngineHost<'_> {
+    fn checkout_none(&self, run_id: &str) -> Result<bool, DispatchError> {
+        self.runtime
+            .stored()
+            .stores()
+            .jobs()
+            .get_run_binding(run_id)
+            .map(|binding| binding.is_some_and(|binding| binding.checkout_none))
+            .map_err(|error| DispatchError::JobExecution(error.to_string()))
+    }
+
     fn run_script_step(
         &self,
         request: &orbit_engine::ScriptStepRequest,

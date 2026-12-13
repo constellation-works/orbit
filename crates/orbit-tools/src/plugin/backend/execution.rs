@@ -546,6 +546,12 @@ impl PluginBackendSpec {
             .orbit_tools
             .iter()
             .filter(|tool| {
+                ctx.run_binding
+                    .as_ref()
+                    .and_then(|binding| binding.tools.as_ref())
+                    .is_none_or(|tools| orbit_types::workflow::tool_allowed(tool, tools))
+            })
+            .filter(|tool| {
                 // Entries are tools, families or `family:action` names.
                 ctx.allowed_tools.is_empty()
                     || orbit_types::workflow::tool_allowed(tool, &ctx.allowed_tools)

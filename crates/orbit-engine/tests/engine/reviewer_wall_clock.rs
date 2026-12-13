@@ -115,6 +115,7 @@ fn single_step_job(activity: &str) -> JobV2 {
         schema_version: 2,
         state: JobScheduleState::Enabled,
         owns_task_worktree: false,
+        checkout: None,
         task_delivery: None,
         default_input: None,
         recovery_activity: None,

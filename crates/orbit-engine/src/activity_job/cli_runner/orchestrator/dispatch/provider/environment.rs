@@ -272,22 +272,13 @@ pub(super) fn prepare_provider_environment<
     }
     // Canonical before the provider starts, so the Linux post-run guard's
     // scratch exemption cannot be redirected by the child.
-    let scratch_dir = match subprocess_cwd.as_ref() {
-        Some(cwd) => {
-            let scratch =
-                orbit_common::fs::path::ensure_orbit_scratch_dir(cwd).map_err(|error| {
-                    DispatchError::CliInvocationPermanent(format!(
-                        "failed to create worker scratch dir: {error}"
-                    ))
-                })?;
-            dispatch_env.push((
-                orbit_common::fs::path::ORBIT_SCRATCH_DIR_ENV.to_string(),
-                scratch.display().to_string(),
-            ));
-            Some(scratch)
-        }
-        None => None,
-    };
+    let scratch_dir = subprocess_cwd.as_ref().map(|_| {
+        dispatch_env.push((
+            orbit_common::fs::path::ORBIT_SCRATCH_DIR_ENV.to_string(),
+            scratch.display().to_string(),
+        ));
+        scratch.to_path_buf()
+    });
     // [ORB-21352] A write-granting sandboxed agent gets a per-run writable
     // cargo-deny advisory database under its scratch dir; `dispatch_env` is
     // appended to the child environment last, so this value overrides any

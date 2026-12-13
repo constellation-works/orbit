@@ -295,6 +295,20 @@ impl BrokerDispatch for RunDispatch {
                 audit,
                 |input| {
                     checked?;
+                    // Owner routes and broker built-ins can return before the
+                    // registered-tool dispatcher. Apply the same ceiling first.
+                    if self.runtime.host().tool_registry().plugin_binding(&tool).is_none()
+                        && let Some(id) = &run.job_run_id {
+                        let activity = ActivityBinding {
+                            job_run_id: id.clone(),
+                            task_id: run.task_id.clone(),
+                        };
+                        crate::app::run::plugin_call_binding(
+                            &self.runtime, Some(&activity), None,
+                            orbit_types::tool::tool_operation_name(&tool, &input),
+                            crate::adapter::command::stamp_plugin_call_binding,
+                        )?;
+                    }
                     let notice_write = super::is_notice_mutation(&tool);
                     // A claimed worker's owner calls reach the owner over
                     // the claim's route, which the sandbox cannot open; the

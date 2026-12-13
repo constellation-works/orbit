@@ -101,8 +101,11 @@ pub(super) fn prepare_provider_envelope<'a>(
     let staged_images = image_input
         .as_ref()
         .map(|plan| {
-            let root = subprocess_cwd
-                .clone()
+            let root = prepared
+                .isolated_root
+                .as_ref()
+                .map(|dir| dir.path().to_path_buf())
+                .or_else(|| subprocess_cwd.clone())
                 .or_else(|| std::env::current_dir().ok())
                 .ok_or_else(|| {
                     DispatchError::CliInvocationPermanent(

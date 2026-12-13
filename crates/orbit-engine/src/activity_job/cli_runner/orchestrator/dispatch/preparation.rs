@@ -53,6 +53,7 @@ pub(super) struct PreparedCliDispatch<'a> {
     pub(super) tool_ctx: ToolContext,
     pub(super) declared_worktree_pair: Option<DeclaredWorktreePair>,
     pub(super) bound_claim: bool,
+    pub(super) isolated_root: Option<tempfile::TempDir>,
     pub(super) source_checkout: SourceCheckout,
     pub(super) experiment_overlays: Vec<ExperimentActivityOverlay>,
     pub(super) experiment_records: Vec<ExperimentOverlayRecord>,
@@ -255,13 +256,21 @@ pub(crate) fn dispatch_cli_invocation(
         &provider,
         tool_ctx.workspace_root.as_deref(),
     )?;
-    let source_checkout = prepare_source_checkout(
-        &process_env,
-        input,
-        task_ctx.as_ref(),
-        tool_ctx.workspace_root.as_deref(),
-        fs_profile,
-    )?;
+    // Keep the directory guard alive across the invocation and all retries.
+    let mut isolated_root = None;
+    let source_checkout = if host.checkout_none(run_id)? {
+        let (guard, source) = isolated_checkout()?;
+        isolated_root = Some(guard);
+        source
+    } else {
+        prepare_source_checkout(
+            &process_env,
+            input,
+            task_ctx.as_ref(),
+            tool_ctx.workspace_root.as_deref(),
+            fs_profile,
+        )?
+    };
     super::provider::dispatch_prepared_provider(
         &process_env,
         context,
@@ -284,9 +293,39 @@ pub(crate) fn dispatch_cli_invocation(
             tool_ctx,
             declared_worktree_pair,
             bound_claim,
+            isolated_root,
             source_checkout,
             experiment_overlays,
             experiment_records,
         },
     )
+}
+
+fn isolated_checkout() -> Result<(tempfile::TempDir, SourceCheckout), DispatchError> {
+    let scratch = tempfile::Builder::new()
+        .prefix("orbit-bound-")
+        .tempdir()
+        .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
+    let cwd = scratch
+        .path()
+        .canonicalize()
+        .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
+    if cwd.ancestors().any(|dir| dir.join(".git").exists()) {
+        return Err(DispatchError::CliInvocationPermanent(
+            "scratch directory inside a checkout".into(),
+        ));
+    }
+    // Provider bookkeeping belongs beside the empty working directory.
+    let cwd = cwd.join("work");
+    std::fs::create_dir(&cwd)
+        .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
+    let source = SourceCheckout {
+        source_cwd: Some(cwd.clone()),
+        inspection: None,
+        inspection_input: None,
+        inspection_task_ctx: None,
+        subprocess_cwd_string: Some(cwd.display().to_string()),
+        subprocess_cwd: Some(cwd),
+    };
+    Ok((scratch, source))
 }

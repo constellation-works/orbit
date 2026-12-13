@@ -210,6 +210,7 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         tool_ctx,
         declared_worktree_pair,
         bound_claim,
+        isolated_root,
         source_checkout,
         experiment_overlays,
         experiment_records,
@@ -335,8 +336,10 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         None
     };
 
-    let scratch_root = subprocess_cwd
-        .clone()
+    let scratch_root = isolated_root
+        .as_ref()
+        .map(|dir| dir.path().to_path_buf())
+        .or_else(|| subprocess_cwd.clone())
         .or_else(|| std::env::current_dir().ok())
         .ok_or_else(|| {
             DispatchError::CliInvocationPermanent("cannot locate invocation scratch root".into())
@@ -535,6 +538,9 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
     let plugin_broker = RunPluginBroker::start(host, run_id, broker_run.as_ref(), sandbox);
     child_env.retain(|(key, _)| key != crate::context::PLUGIN_BROKER_ENV);
     child_env.extend(plugin_broker.env());
+    if isolated_root.is_some() {
+        child_env.retain(|(name, _)| !forge_variable(name));
+    }
     let agent_execution_id = host
         .begin_agent_execution(
             run_id,
@@ -672,4 +678,21 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         build_wait_directory: &build_wait_directory,
         process_exit,
     })
+}
+
+fn forge_variable(name: &str) -> bool {
+    let key = name.to_ascii_uppercase();
+    [
+        "GIT_",
+        "GH_",
+        "GITHUB_",
+        "GITLAB_",
+        "GLAB_",
+        "BITBUCKET_",
+        "FORGEJO_",
+        "GITEA_",
+        "SSH_",
+    ]
+    .iter()
+    .any(|prefix| key.starts_with(prefix))
 }

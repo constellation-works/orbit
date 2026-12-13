@@ -649,71 +649,111 @@ dispatchers = ["operator"]
             r#"{"may":["read"]}"#
         );
         std::fs::remove_file(log("graph")).unwrap();
-        let issued = orbit_config::load_run_bindings(&global)
-            .unwrap()
-            .resolve("reader")
-            .unwrap()
-            .issue(chrono::Utc::now());
-        let jobs = runtime.stored().stores().jobs();
-        let id = jobs
-            .with_run_binding(Some(issued))
-            .insert_job_run("fixture", 1, chrono::Utc::now(), None, None)
-            .unwrap()
-            .run_id;
-        let run = PluginBrokerRun {
-            run_id: id.clone(),
-            job_run_id: Some(id.clone()),
-            task_id: None,
-            activity_name: "probe".into(),
-            agent_name: Some("demo".into()),
-            model_name: None,
-            workspace: Some(workspace),
-            allowed_tools: vec!["graph.probe".into(), "other.probe".into()],
-            tool_deny_policy: None,
-            caller: BrokeredCaller {
-                worktree: host.work.clone(),
-                fs_profile: ResolvedFsProfile {
-                    name: "probe".into(),
-                    read: vec!["/**".into()],
-                    modify: vec![],
+        for scoped in [false, true] {
+            if scoped {
+                writeln!(owner, "tools = ['graph.probe']").unwrap();
+                let refused = host.run(&args, &operator);
+                assert!(!refused.status.success(), "{}", text(&refused));
+                assert!(
+                    text(&refused).contains("resolved run actor"),
+                    "{}",
+                    text(&refused)
+                );
+            }
+            let issued = orbit_config::load_run_bindings(&global)
+                .unwrap()
+                .resolve("reader")
+                .unwrap()
+                .issue(chrono::Utc::now());
+            let jobs = runtime.stored().stores().jobs();
+            let id = jobs
+                .with_run_binding(Some(issued))
+                .insert_job_run("fixture", 1, chrono::Utc::now(), None, None)
+                .unwrap()
+                .run_id;
+            let run = PluginBrokerRun {
+                run_id: id.clone(),
+                job_run_id: Some(id.clone()),
+                task_id: None,
+                activity_name: "probe".into(),
+                agent_name: Some("demo".into()),
+                model_name: None,
+                workspace: Some(workspace.clone()),
+                allowed_tools: vec![
+                    "graph.probe".into(),
+                    "other.probe".into(),
+                    "orbit.task.show".into(),
+                ],
+                tool_deny_policy: None,
+                caller: BrokeredCaller {
+                    worktree: host.work.clone(),
+                    fs_profile: ResolvedFsProfile {
+                        name: "probe".into(),
+                        read: vec!["/**".into()],
+                        modify: vec![],
+                    },
+                    proc_allowed_programs: vec![],
+                    proc_disallowed_programs: None,
                 },
-                proc_allowed_programs: vec![],
-                proc_disallowed_programs: None,
-            },
-        };
-        let broker = start_test_run_broker(runtime.run(), run).unwrap();
-        let call = |tool: &str| {
-            let request = json!({
-                "schema_version": 1, "tool": tool, "input": {"binding":{"role":"forged"}},
-                "cwd": host.work, "workspace": null, "entry_point":"cli", "dry_run":false
-            });
-            let mut stream = UnixStream::connect(broker.socket_path()).unwrap();
-            stream.set_read_timeout(Some(CHILD_TIMEOUT)).unwrap();
-            let body = request.to_string().into_bytes();
-            stream
-                .write_all(&u32::try_from(body.len()).unwrap().to_be_bytes())
+            };
+            let broker = start_test_run_broker(runtime.run(), run).unwrap();
+            let call = |tool: &str| {
+                let request = json!({
+                    "schema_version": 1, "tool": tool, "input": {"binding":{"role":"forged"}},
+                    "cwd": host.work, "workspace": null, "entry_point":"cli", "dry_run":false
+                });
+                let mut stream = UnixStream::connect(broker.socket_path()).unwrap();
+                stream.set_read_timeout(Some(CHILD_TIMEOUT)).unwrap();
+                let body = request.to_string().into_bytes();
+                stream
+                    .write_all(&u32::try_from(body.len()).unwrap().to_be_bytes())
+                    .unwrap();
+                stream.write_all(&body).unwrap();
+                let mut header = [0; 4];
+                stream.read_exact(&mut header).unwrap();
+                let mut response = vec![0; u32::from_be_bytes(header) as usize];
+                stream.read_exact(&mut response).unwrap();
+                serde_json::from_slice::<Value>(&response).unwrap()
+            };
+            if scoped {
+                assert_eq!(
+                    call("graph.probe")["error"]["code"],
+                    "run_binding_dispatch_unauthorized"
+                );
+                let crew = serde_json::from_value(
+                    json!({"name":"demo","assignment":{"provider":"local","model":"test"}}),
+                )
                 .unwrap();
-            stream.write_all(&body).unwrap();
-            let mut header = [0; 4];
-            stream.read_exact(&mut header).unwrap();
-            let mut response = vec![0; u32::from_be_bytes(header) as usize];
-            stream.read_exact(&mut response).unwrap();
-            serde_json::from_slice::<Value>(&response).unwrap()
-        };
-        let response = call("graph.probe");
-        assert_eq!(response["ok"], true, "{response}");
-        assert_eq!(envelope("graph")["context"]["binding"]["role"], "reader");
-        assert_eq!(call("other.probe")["ok"], true);
-        assert!(envelope("other")["context"]["binding"].is_null());
-        std::fs::write(&role, "[roles.reader]\nmay = ['write']\n").unwrap();
-        assert_eq!(
-            call("graph.probe")["error"]["code"],
-            "run_binding_revision_changed"
-        );
-        host.db()
-            .execute("DELETE FROM job_run_bindings WHERE run_id=?1", [&id])
-            .unwrap();
-        assert_eq!(call("graph.probe")["error"]["code"], "run_binding_missing");
+                jobs.record_job_run_crew(&id, &crew).unwrap();
+            }
+            let response = call("graph.probe");
+            assert_eq!(response["ok"], true, "{response}");
+            assert_eq!(envelope("graph")["context"]["binding"]["role"], "reader");
+            if scoped {
+                assert_eq!(
+                    call("orbit.task.show")["error"]["code"],
+                    "run_binding_dispatch_unauthorized"
+                );
+                assert_eq!(
+                    call("other.probe")["error"]["code"],
+                    "run_binding_dispatch_unauthorized"
+                );
+            } else {
+                assert_eq!(call("other.probe")["ok"], true);
+                assert!(envelope("other")["context"]["binding"].is_null());
+            }
+            // A later publication attempt must re-enter with a fresh owner check.
+            std::fs::write(&role, "[roles.reader]\nmay = ['write']\n").unwrap();
+            assert_eq!(
+                call("graph.probe")["error"]["code"],
+                "run_binding_revision_changed"
+            );
+            host.db()
+                .execute("DELETE FROM job_run_bindings WHERE run_id=?1", [&id])
+                .unwrap();
+            assert_eq!(call("graph.probe")["error"]["code"], "run_binding_missing");
+            std::fs::write(&role, "[roles.reader]\nmay = ['read']\n").unwrap();
+        }
     }
 
     #[test]
