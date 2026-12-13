@@ -72,7 +72,7 @@ pub use assignment::{force_experiment_assignment, task_experiments};
 pub use lifecycle::{change_experiment, create_experiment, experiment_view, update_experiment};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use readout::experiment_readout;
+pub use readout::{experiment_readout, experiment_readout_at};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use record::{AssignmentMode, assign_experiments, write_experiment};
