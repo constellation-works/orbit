@@ -177,6 +177,14 @@ Starting a pull requires an [operator session](/how-to/dashboard/access/#authori
 On success, the report shows the run state and selector, with the run ID linked
 to that run as the receipt.
 
+If Fleet cannot confirm whether a start succeeded, it marks the outcome as
+unknown: the target may already have started the pull, and Fleet does not
+retry the request. Open that target's **Run history** and check this
+workspace's runs before choosing **I checked, start again**. That
+acknowledgment permits another start request, which can queue another window
+behind the first. If a started receipt has no run ID, its end cannot be read
+from the row either; check the target's run history before starting again.
+
 An info icon at the end of the receipt line holds the start's `Warning:` and
 `Note:` lines, one per line. Open it on hover, focus or tap to read them in
 full. After the run ends, the receipt reads as the last run and keeps the
