@@ -206,7 +206,8 @@ fn is_delivery_outcome(message: &str) -> bool {
 /// the action name is read from the message rather than listed. The match is
 /// anchored at the refusal's start (past the `execution failed: ` wrapper), so
 /// the sentence quoted inside another failure's text does not match. Recovery may
-/// append the original error after the sentence; the hold stands either way.
+/// append the original error, or a CI retry diagnostic, after the sentence; the
+/// hold stands either way.
 fn is_completion_deadline_hold(message: &str) -> bool {
     let message = message.trim_start();
     let message = message
@@ -224,7 +225,9 @@ fn is_completion_deadline_hold(message: &str) -> bool {
         && reason
             .strip_prefix(COMPLETION_DEADLINE_REASON)
             .is_some_and(|tail| {
-                tail.is_empty() || tail.starts_with("; original error before recovery: ")
+                tail.is_empty()
+                    || tail.starts_with("; original error before recovery: ")
+                    || tail.starts_with("; ci retry diagnostic: ")
             })
 }
 
