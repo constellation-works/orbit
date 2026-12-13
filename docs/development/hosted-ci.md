@@ -134,7 +134,17 @@ After any change to this job layout, re-measure the 400-second budget over the l
 
 Because `CI guardrails` builds no workspace target, it carries the `sccache` and Bubblewrap setup needed by the compiler-cache namespace regression. Its shared Bubblewrap step calls `scripts/ci/ci-probe-bubblewrap.sh` from the workflow revision, keeping repeated setup out of workflow YAML without changing its probes or bounds.
 
-On a pull request (`CI_SELF_TESTS=changed`), hosted guardrails run the `scripts/*/test-*` self-tests only when their inputs changed against the PR base, matching `make ci-fast`. A push runs every self-test.
+On a pull request (`CI_SELF_TESTS=changed`), hosted guardrails run the `scripts/*/test-*` self-tests only when their inputs changed against the PR base. A push runs every self-test.
+
+`CI guardrails` then selects per self-test. Each suite declares the repository paths it reads in `SELF_TEST_INPUTS` (`scripts/ci/self_test_inventory.py`). A changed input runs only the suites whose declarations match it, and the job log prints `ci-guardrails: SKIPPED <suite> (declared inputs unchanged)` for each other suite. Repository guards always run.
+
+Every self-test still runs in these cases:
+
+- a changed input that no declaration claims;
+- a guarded suite with no declaration;
+- a selector failure or an unresolvable diff base.
+
+The registration guard fails on a missing declaration (see [Declared self-test inputs](repository-guards.md#declared-self-test-inputs)). `CI QA guardrails`, `make ci-fast`, local `--guards` and full `make ci` do not narrow: any trigger input below runs every self-test there.
 
 Self-test trigger inputs are:
 
@@ -142,7 +152,7 @@ Self-test trigger inputs are:
 - `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/agents/records/qa/path-leases-listener-sudo.md`, `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, and `docs/development/examples/release-readiness/scripts/release-readiness.yaml`;
 - `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`, `crates/orbit-core/assets/activities/task_pilot.yaml`, and `docs/design/task-pilot/specs/instruction-core.md`.
 
-In `--guards-core`, changing only `scripts/docs/removed-dashboard-labels-allowlist.json` runs `test-ci-fast-guards.py` without running every other self-test; `--guards-qa` and unsplit modes still run all self-tests for it.
+In `--guards-core`, changing only `scripts/docs/removed-dashboard-labels-allowlist.json` runs `test-ci-fast-guards.py` without the other self-tests; `--guards-qa` and unsplit modes still run all self-tests for it.
 
 `test-qa-full-sweep.py --check` always runs its inventory check and runs its fixture self-test under the same input rule. Its process fixture sends an identity-bound `pidfd` signal only on Linux. On macOS and other hosts, it records an unsupported identity-signal result and sends no numeric kill.
 

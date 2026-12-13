@@ -30,6 +30,9 @@ done
 # as --fast does. Hosted CI splits that work with --guards-core (everything
 # except the QA sweep) and --guards-qa (the QA inventory and selected fixture
 # self-test). Both jobs are awaited by Check; local --guards keeps both.
+# --guards-core with CI_SELF_TESTS=changed narrows further: it runs only the
+# self-tests whose declared inputs (SELF_TEST_INPUTS in self_test_inventory.py)
+# match a changed self-test input.
 # --test-archive PATH
 # runs only the workspace test build and archives its test binaries for the
 # parallel nextest shards. --test-partitions PATH proves the shards' count
@@ -277,6 +280,10 @@ fi
 
 run_self_tests=true
 run_dashboard_fixture=false
+# Per-self-test selection: when true, only the scripts/-relative self-tests
+# listed in selected_self_tests (newline-delimited) run.
+select_by_inputs=false
+selected_self_tests=""
 if [[ "$static" == true ]]; then
   run_self_tests=false
 elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == changed) ]]; then
@@ -299,6 +306,7 @@ elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == chan
     git ls-files --others --exclude-standard -z >>"$guard_logs/paths"; then
     run_self_tests=false
     . "$repo_root/scripts/ci/ci-self-test-inputs.sh"
+    : >"$guard_logs/inputs"
     while IFS= read -r -d '' path; do
       if [[ "$path" == scripts/docs/removed-dashboard-labels-allowlist.json && "$separate_qa" == true ]]; then
         # The live core guard needs only its owning fixture for this allowlist.
@@ -306,9 +314,28 @@ elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == chan
         run_dashboard_fixture=true
       elif is_self_test_input "$path"; then
         run_self_tests=true
-        break
+        # Only the hosted core route selects per self-test; it needs every input.
+        if [[ "$separate_qa" == false ]]; then break; fi
+        printf '%s\0' "$path" >>"$guard_logs/inputs"
       fi
     done <"$guard_logs/paths"
+    # The hosted core route runs only the self-tests whose declared inputs
+    # match a changed input. A path no declaration claims, an undeclared
+    # self-test or a selector failure runs every self-test.
+    if [[ "$run_self_tests" == true && "$separate_qa" == true ]]; then
+      if selection="$(python3 "$repo_root/scripts/ci/self_test_inventory.py" --select "$guard_logs/inputs")" &&
+        [[ -n "$selection" ]]; then
+        if [[ "$selection" == all ]]; then
+          echo "ci-guardrails: a changed input or a self-test has no input declaration; running all self-tests"
+        else
+          select_by_inputs=true
+          selected_self_tests=$'\n'"$selection"$'\n'
+          echo "ci-guardrails: running the self-tests whose declared inputs changed: ${selection//$'\n'/ }"
+        fi
+      else
+        echo "ci-guardrails: cannot select self-tests by declared inputs; running all self-tests" >&2
+      fi
+    fi
   else
     echo "ci-guardrails: cannot resolve changed inputs; running all self-tests" >&2
   fi
@@ -507,8 +534,9 @@ reap_waiting_guard() {
   waiting_pid=""
 }
 
-# Self-tests run only when their inputs changed. The QA sweep's --check is also
-# a live CLI/MCP/web inventory check; it must still run for crates-only changes,
+# Self-tests run only when their inputs changed; on the hosted core route, only
+# those whose declared inputs changed. The QA sweep's --check is also a live
+# CLI/MCP/web inventory check; it must still run for crates-only changes,
 # unlike fixture-only self-tests.
 skipped() {
   local name="${1##*/}"
@@ -528,6 +556,11 @@ skipped() {
     if [[ "$static" == false ]]; then
       echo "ci-guardrails: SKIPPED $name (self-test inputs unchanged)"
     fi
+    return 0
+  fi
+  if [[ "$name" == test-* && "$name" != test-qa-full-sweep.py && "$select_by_inputs" == true &&
+    "$selected_self_tests" != *$'\n'"${1#"$repo_root/scripts/"}"$'\n'* ]]; then
+    echo "ci-guardrails: SKIPPED $name (declared inputs unchanged)"
     return 0
   fi
   return 1
