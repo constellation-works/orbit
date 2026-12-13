@@ -13,6 +13,25 @@ use crate::runtime::Run;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::unit::crew_pool;
 
+/// Why a pool crew is excluded. It picks the advice its friction gives: only an
+/// env-source exclusion needs an env repair and a service restart.
+enum Remedy {
+    /// An unset or unreadable `[crews.<name>] env` source.
+    EnvSource,
+    /// The crew is disabled on this host; `crew` is its configured name.
+    Disabled { crew: String },
+    /// A provider usage limit, which lifts by itself.
+    ProviderLimit,
+    /// Any other cause; the run shows the detail.
+    Other,
+}
+
+/// One excluded pool crew: the reason its streak records, and the friction advice.
+struct Exclusion {
+    reason: String,
+    remedy: String,
+}
+
 pub(crate) fn record_pool_crew_health(
     runtime: &Run,
     run_id: &str,
@@ -21,7 +40,7 @@ pub(crate) fn record_pool_crew_health(
     exclusions: &[CrewExclusion],
 ) {
     let result = (|| {
-        let members = crew_pool::pool_health_crew_names(runtime.host(), input)?;
+        let members = crew_pool::pool_health_crew_pools(runtime.host(), input)?;
         let recorded = crate::app::run::read_run_state(runtime.stored(), run_id)?;
         if members.is_empty()
             && recorded
@@ -59,7 +78,7 @@ pub(crate) fn record_pool_crew_health(
         // failure. A crew that is also unset or window-excluded keeps its
         // actionable reason and still files.
         let mut allowlist_restricted = BTreeSet::new();
-        for name in members {
+        for (name, pool_keys) in members {
             let unset_reason = unset
                 .iter()
                 .find(|unset| same_crew_family(&unset.crew, &name))
@@ -69,32 +88,61 @@ pub(crate) fn record_pool_crew_health(
                 .find(|entry| same_crew_family(&entry.crew, &name));
             let quota =
                 unset_reason.is_none() && window_exclusion.is_some_and(lifts_with_provider_quota);
+            let configured = resolve_crew(&name, crews).ok();
+            let disabled = configured
+                .as_ref()
+                .filter(|crew| !crew.enabled)
+                .map(|crew| crew.name.clone());
             let allowlist_excluded = unset_reason.is_none()
                 && window_exclusion.is_none()
-                && resolve_crew(&name, crews).is_ok_and(|crew| {
-                    crew.enabled && allowed.is_some_and(|allowed| !allowed.permits(&crew))
+                && configured.as_ref().is_some_and(|crew| {
+                    crew.enabled && allowed.is_some_and(|allowed| !allowed.permits(crew))
                 });
-            let reason = unset_reason
-                .or_else(|| window_exclusion.map(|entry| entry.reason.clone()))
+            // The reason and its remedy come from the same cause: an unset env
+            // source first, then the window's exclusion, then the host's own
+            // disabled or out-of-window state.
+            let cause = unset_reason
+                .map(|reason| (reason, Remedy::EnvSource))
                 .or_else(|| {
-                    resolve_crew(&name, crews).ok().and_then(|crew| {
-                        if !crew.enabled {
-                            Some("crew is disabled on this host".to_string())
-                        } else if allowed.is_some_and(|allowed| !allowed.permits(&crew)) {
-                            Some("crew is outside this drain's allowed window".to_string())
+                    window_exclusion.map(|entry| {
+                        let remedy = if entry.source == CrewExclusionSource::ProviderLimit {
+                            Remedy::ProviderLimit
+                        } else if let Some(crew) = &disabled {
+                            Remedy::Disabled { crew: crew.clone() }
                         } else {
-                            None
-                        }
+                            Remedy::Other
+                        };
+                        (entry.reason.clone(), remedy)
                     })
+                })
+                .or_else(|| {
+                    disabled.as_ref().map(|crew| {
+                        (
+                            "crew is disabled on this host".to_string(),
+                            Remedy::Disabled { crew: crew.clone() },
+                        )
+                    })
+                })
+                .or_else(|| {
+                    configured
+                        .as_ref()
+                        .is_some_and(|crew| allowed.is_some_and(|allowed| !allowed.permits(crew)))
+                        .then(|| {
+                            (
+                                "crew is outside this drain's allowed window".to_string(),
+                                Remedy::Other,
+                            )
+                        })
                 });
-            if let Some(reason) = reason {
+            if let Some((reason, remedy)) = cause {
                 if quota {
                     quota_limited.insert(name.clone());
                 }
                 if allowlist_excluded {
                     allowlist_restricted.insert(name.clone());
                 }
-                excluded.insert(name, reason);
+                let remedy = remedy_line(remedy, run_id, &pool_keys);
+                excluded.insert(name, Exclusion { reason, remedy });
             }
         }
         let now = Utc::now();
@@ -108,7 +156,7 @@ pub(crate) fn record_pool_crew_health(
                     .pull_drain
                     .crew_pool_exclusions
                     .retain(|crew, _| excluded.contains_key(crew));
-                for (crew, reason) in &excluded {
+                for (crew, exclusion) in &excluded {
                     let streak = state
                         .pull_drain
                         .crew_pool_exclusions
@@ -117,18 +165,18 @@ pub(crate) fn record_pool_crew_health(
                             since: now,
                             last_observed_at: now,
                             passes: 0,
-                            reason: reason.clone(),
+                            reason: exclusion.reason.clone(),
                         });
                     streak.passes = streak.passes.saturating_add(1);
                     streak.last_observed_at = now;
-                    streak.reason = reason.clone();
+                    streak.reason = exclusion.reason.clone();
                     if streak.sustained() {
-                        warnings.push((crew.clone(), streak.clone()));
+                        warnings.push((crew.clone(), streak.clone(), exclusion.remedy.clone()));
                     }
                 }
                 Ok(())
             })?;
-        for (crew, streak) in warnings {
+        for (crew, streak, remedy) in warnings {
             if runtime.stored().task().writer().is_err() {
                 tracing::warn!(target: "orbit.core.job_run", signal = "crew_pool_excluded", run_id, crew, warning = %streak.describe(&crew), "configured pool crew is excluded on every admission pass");
                 continue;
@@ -155,14 +203,24 @@ pub(crate) fn record_pool_crew_health(
             // so concurrent drains cannot both file [ORB-22391].
             frictions.add_unless_duplicate(
                 &open_pool_crew_filter(&crew),
-                &|row| exclusion_reason_from_body(&row.record.body, &crew).as_deref() == Some(streak.reason.as_str()),
+                &|row| {
+                    exclusion_reason_from_body(&row.record.body, &crew).as_deref()
+                        == Some(streak.reason.as_str())
+                },
                 FrictionAddParams {
-                actor: Some(Box::new(runtime.host().automated_record_actor(Some(run_id)))),
-                model: "system".into(),
-                title: Some(format!("Pool crew `{crew}` excluded on every admission pass")),
-                body: format!("{}\nInspect `orbit run show {run_id}` and the managed launcher's environment; after repairing an env source, restart the service and start a new drain.\ndedupe-key: {key}\n", streak.describe(&crew)),
-                tags, status: FrictionStatus::Open, during_task: None,
-                applicable_workspace_ids: Vec::new(), created_at: now,
+                    actor: Some(Box::new(
+                        runtime.host().automated_record_actor(Some(run_id)),
+                    )),
+                    model: "system".into(),
+                    title: Some(format!(
+                        "Pool crew `{crew}` excluded on every admission pass"
+                    )),
+                    body: format!("{}\n{remedy}\ndedupe-key: {key}\n", streak.describe(&crew)),
+                    tags,
+                    status: FrictionStatus::Open,
+                    during_task: None,
+                    applicable_workspace_ids: Vec::new(),
+                    created_at: now,
                 },
             )?;
         }
@@ -170,6 +228,31 @@ pub(crate) fn record_pool_crew_health(
     })();
     if let Err(error) = result {
         tracing::warn!(target: "orbit.core.job_run", run_id, %error, "could not record sustained pool crew exclusions");
+    }
+}
+
+/// The friction advice for one exclusion cause.
+fn remedy_line(remedy: Remedy, run_id: &str, pool_keys: &BTreeSet<String>) -> String {
+    match remedy {
+        Remedy::EnvSource => format!(
+            "Inspect `orbit run show {run_id}` and the managed launcher's environment; after repairing an env source, restart the service and start a new drain."
+        ),
+        Remedy::Disabled { crew } => {
+            let keys = pool_keys
+                .iter()
+                .map(|key| format!("`{key}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "Enable the crew with `orbit config set crews.{crew}.enabled true`, or remove it from the pool key(s) that still list it: {keys}. No restart is needed."
+            )
+        }
+        Remedy::ProviderLimit => format!(
+            "The provider usage limit lifts by itself; no env repair or restart is needed. `orbit run show {run_id}` shows the exclusion."
+        ),
+        Remedy::Other => {
+            format!("Inspect `orbit run show {run_id}` for the cause of the exclusion.")
+        }
     }
 }
 
