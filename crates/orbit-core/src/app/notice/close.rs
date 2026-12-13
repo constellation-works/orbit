@@ -81,7 +81,16 @@ impl TaskPort<'_> {
             poster_task_id: None,
             detail_json: serde_json::json!({ "task": task_id }).to_string(),
         };
-        if commit_notice_close(store, &notice_row(&notice)?, row.revision, &event)?.is_some() {
+        let linked_done = matches!(cause, SystemNoticeCloseCause::LinkedTaskDone);
+        if commit_notice_close(
+            store,
+            &notice_row(&notice)?,
+            row.revision,
+            &event,
+            linked_done,
+        )?
+        .is_some()
+        {
             let mut audit = NoticeAudit::new("close", Some(row.id.clone()));
             audit.poster = Some(AuthorClass::System);
             audit.detail = serde_json::json!({ "cause": cause_name, "task": task_id });
@@ -264,13 +273,15 @@ fn close_notice_unaudited(
         poster_task_id: poster.task_id.clone(),
         detail_json: serde_json::json!({ "reason": reason }).to_string(),
     };
-    // A corroboration can commit after this snapshot. It does not move
-    // `revision`, so the closing transaction must keep its reports.
+    // A corroboration, expiry renewal or task-link edit can commit after this
+    // snapshot without moving `revision`, so the closing transaction closes
+    // the stored document, not this one.
     #[cfg(feature = "test-support")]
     test_support::after_notice_close_snapshot();
     // The snapshot above can omit a corroboration that committed before
     // the write. The stored row is what the close returns.
-    let Some(stored) = commit_notice_close(&store, &notice_row(&notice)?, row.revision, &event)?
+    let Some(stored) =
+        commit_notice_close(&store, &notice_row(&notice)?, row.revision, &event, false)?
     else {
         return Err(OrbitError::Execution(format!(
             "notice {} changed while closing it; read it again",
@@ -333,8 +344,8 @@ fn materialize_notice_closures(rt: &Stored, task_id: &str) -> Result<(), OrbitEr
             continue;
         }
         let notice = parse_notice_row(&row)?;
-        // Same snapshot window as a manual close: a corroboration committed
-        // after this read shares `revision` and must survive the write.
+        // Same snapshot window as a manual close: a post committed after this
+        // read shares `revision` and must survive the write.
         #[cfg(feature = "test-support")]
         test_support::after_notice_close_snapshot();
         TaskPort(rt).materialize_system_notice_close(
@@ -349,15 +360,20 @@ fn materialize_notice_closures(rt: &Stored, task_id: &str) -> Result<(), OrbitEr
     Ok(())
 }
 
-/// Close `row` at `expected_revision` inside one IMMEDIATE transaction,
-/// preserving any corroboration `reports` committed since the snapshot read.
-/// Returns the stored closed row, or `None` when the notice is already closed
-/// or no longer at `expected_revision`.
+/// Close `row` at `expected_revision` inside one IMMEDIATE transaction.
+/// The stored document is the base of the closed record, so a post that
+/// committed after the snapshot read without moving `revision` (a
+/// corroboration, an expiry renewal or a task-link edit) survives the close.
+/// With `requires_link`, the stored link must still close the notice on its
+/// done task as the snapshot saw it. Returns the stored closed row, or `None`
+/// when the notice is already closed, no longer at `expected_revision` or no
+/// longer has the link the closure relies on.
 fn commit_notice_close(
     store: &Store,
     row: &NoticeRow,
     expected_revision: u32,
     event: &NoticeEventRow,
+    requires_link: bool,
 ) -> Result<Option<NoticeRow>, OrbitError> {
     let Some(closed_at) = row.closed_at else {
         return Err(OrbitError::Store(format!(
@@ -367,17 +383,19 @@ fn commit_notice_close(
     };
     store.write(|tx| {
         let notices = tx.notice();
-        // Read inside the write lock. A corroboration that committed after
-        // the caller snapped the row still matches `revision`, and its
-        // `reports` must survive the replacement of `record_json`.
+        // Read inside the write lock; the caller's snapshot may be older.
         let Some(stored) = notices.get(&row.id)? else {
             return Ok(None);
         };
         if stored.closed_at.is_some() || stored.revision != expected_revision {
             return Ok(None);
         }
-        let record_json =
-            closing_record_with_stored_reports(&stored.record_json, &row.record_json)?;
+        if requires_link
+            && (!stored.close_on_linked_done || stored.linked_task_id != row.linked_task_id)
+        {
+            return Ok(None);
+        }
+        let record_json = closing_record_over_stored(&stored.record_json, &row.record_json)?;
         if !notices.close(&row.id, expected_revision, closed_at, &record_json)? {
             return Ok(None);
         }
@@ -389,27 +407,26 @@ fn commit_notice_close(
     })
 }
 
-/// The closing document, with `reports` taken from the row locked for the
-/// close. A post can change `reports` without moving `revision`.
-fn closing_record_with_stored_reports(
-    stored_json: &str,
-    closing_json: &str,
-) -> Result<String, OrbitError> {
-    let mut closing: serde_json::Value = serde_json::from_str(closing_json).map_err(|error| {
+/// The stored document with only the closure (`closed`, `status`) taken from
+/// the closing one. A post can change every other field, `reports`, `expires_at`,
+/// `updated_at` and the task link included, without moving `revision`.
+fn closing_record_over_stored(stored_json: &str, closing_json: &str) -> Result<String, OrbitError> {
+    let closing: serde_json::Value = serde_json::from_str(closing_json).map_err(|error| {
         OrbitError::Store(format!("closing notice document is unreadable: {error}"))
     })?;
-    let stored: serde_json::Value = serde_json::from_str(stored_json).map_err(|error| {
+    let mut stored: serde_json::Value = serde_json::from_str(stored_json).map_err(|error| {
         OrbitError::Store(format!("stored notice document is unreadable: {error}"))
     })?;
-    let Some(document) = closing.as_object_mut() else {
-        return Err(OrbitError::Store(
-            "closing notice document is not an object".into(),
-        ));
+    let (Some(document), Some(closing)) = (stored.as_object_mut(), closing.as_object()) else {
+        return Err(OrbitError::Store("notice document is not an object".into()));
     };
-    if let Some(reports) = stored.get("reports").cloned() {
-        document.insert("reports".to_string(), reports);
+    for field in ["closed", "status"] {
+        match closing.get(field) {
+            Some(value) => document.insert(field.to_string(), value.clone()),
+            None => document.remove(field),
+        };
     }
-    serde_json::to_string(&closing).map_err(|error| {
+    serde_json::to_string(&stored).map_err(|error| {
         OrbitError::Store(format!("closing notice document is unreadable: {error}"))
     })
 }

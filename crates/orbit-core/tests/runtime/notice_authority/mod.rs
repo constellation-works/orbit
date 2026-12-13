@@ -919,6 +919,185 @@ fn close_preserves_corroboration_committed_after_close_read() {
     assert_eq!(shown["notice"]["closed"]["cause"], "linked_task_done");
 }
 
+/// Close reads the notice, its author renews the expiry at that same revision,
+/// then the close writes. The close keeps the renewed expiry and update time,
+/// the revision stays put, and later reads agree with the stored columns.
+fn close_preserves_expiry_renewed_after_close_read() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use chrono::{Duration, Utc};
+    use orbit_core::test_support;
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    let operator = session(McpCapability::Operator);
+    let later = Utc::now() + Duration::hours(1);
+    let post = |hours: u32| {
+        json!({"kind": "incident", "title": "Disk shelf",
+               "dedupe_key": "incident:disk-shelf", "expires_in_hours": hours})
+    };
+
+    let posted = call(&runtime, "orbit.notice.post", post(2), &operator).unwrap();
+    let id = posted["notice"]["id"].as_str().unwrap().to_string();
+    let revision = posted["notice"]["revision"].clone();
+    let seen = Rc::new(RefCell::new(None));
+    let seen_hook = Rc::clone(&seen);
+    let hooked = runtime.clone();
+    let hook_operator = operator.clone();
+    let closed = test_support::with_notice_close_snapshot_hook(
+        move || {
+            let renewed = test_support::with_notice_post_time(later, || {
+                call(&hooked, "orbit.notice.post", post(48), &hook_operator).unwrap()
+            });
+            *seen_hook.borrow_mut() = Some(renewed);
+        },
+        || {
+            call(
+                &runtime,
+                "orbit.notice.close",
+                json!({"id": id, "reason": "shelf replaced"}),
+                &operator,
+            )
+            .unwrap()
+        },
+    );
+    let renewed = seen.borrow().clone().unwrap();
+    assert_eq!(
+        renewed["notice"]["revision"], revision,
+        "an expiry-only renewal leaves the content revision unchanged"
+    );
+    assert_ne!(
+        renewed["notice"]["expires_at"],
+        posted["notice"]["expires_at"]
+    );
+    let shown = call(&runtime, "orbit.notice.show", json!({"id": id}), &operator).unwrap();
+    for read in [&closed, &shown] {
+        assert_eq!(read["notice"]["status"], "closed");
+        assert_eq!(read["notice"]["closed"]["cause"], "manual");
+        assert_eq!(read["notice"]["revision"], revision);
+        assert_eq!(
+            read["notice"]["expires_at"],
+            renewed["notice"]["expires_at"]
+        );
+        assert_eq!(
+            read["notice"]["updated_at"],
+            renewed["notice"]["updated_at"]
+        );
+    }
+
+    let store = runtime.stored().sqlite_store().unwrap();
+    let row = store.read().unwrap().notice().get(&id).unwrap().unwrap();
+    let document: Value = serde_json::from_str(&row.record_json).unwrap();
+    // The indexed columns keep microseconds; the document keeps nanoseconds.
+    let micros = |value: &Value| {
+        chrono::DateTime::parse_from_rfc3339(value.as_str().unwrap())
+            .unwrap()
+            .timestamp_micros()
+    };
+    assert_eq!(
+        micros(&document["expires_at"]),
+        row.expires_at.timestamp_micros()
+    );
+    assert_eq!(
+        micros(&document["updated_at"]),
+        row.updated_at.timestamp_micros()
+    );
+    assert_eq!(
+        micros(&shown["notice"]["expires_at"]),
+        row.expires_at.timestamp_micros()
+    );
+}
+
+/// The done-task closure reads a notice that closes on its linked task. The
+/// author then opts it out at the same revision, and the closure must not
+/// write: the stored link no longer asks for it.
+fn linked_close_skips_notice_whose_link_changed_after_the_read() {
+    use chrono::Utc;
+    use orbit_core::test_support;
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    let operator = session(McpCapability::Operator);
+    let workspace = root.path().join("repo").to_string_lossy().into_owned();
+    let task = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({"title": "Replace the shelf", "description": "Fixture fix.",
+               "acceptance_criteria": ["Shelf replaced."], "complexity": "low",
+               "workspace": workspace, "type": "bug", "model": "codex"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let linked = call(
+        &runtime,
+        "orbit.notice.post",
+        json!({"kind": "incident", "title": "Shelf still dead",
+               "dedupe_key": "incident:shelf-still-dead", "linked_task": task,
+               "close_on_linked_done": true}),
+        &operator,
+    )
+    .unwrap();
+    let id = linked["notice"]["id"].as_str().unwrap().to_string();
+    for input in [
+        json!({"id": task, "plan": "Replace it.", "model": "codex"}),
+        json!({"id": task, "status": "backlog", "model": "codex"}),
+        json!({"id": task, "status": "in_progress", "model": "codex"}),
+        json!({"id": task, "status": "review", "execution_summary": "Replaced.", "model": "codex"}),
+    ] {
+        orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.update", input)
+            .unwrap();
+    }
+    let hooked = runtime.clone();
+    let hooked_id = id.clone();
+    test_support::with_notice_close_snapshot_hook(
+        move || {
+            let store = hooked.stored().sqlite_store().unwrap();
+            store
+                .write(|tx| {
+                    let notices = tx.notice();
+                    let mut row = notices.get(&hooked_id)?.expect("the notice is stored");
+                    let mut document: Value = serde_json::from_str(&row.record_json).unwrap();
+                    document["close_on_linked_done"] = json!(false);
+                    document["updated_at"] = json!(Utc::now());
+                    row.close_on_linked_done = false;
+                    row.record_json = serde_json::to_string(&document).unwrap();
+                    let expected_revision = row.revision;
+                    assert!(notices.replace_open(&row, expected_revision)?);
+                    Ok(())
+                })
+                .unwrap();
+        },
+        || {
+            orbit_core::test_support::EngineHost::new(&runtime)
+                .apply_task_automation_update(
+                    &task,
+                    orbit_engine::TaskAutomationUpdate {
+                        status: Some(orbit_types::task::TaskStatus::Done),
+                        status_note: Some("completion authorized by run jrun-notice".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        },
+    );
+    let row = runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .read()
+        .unwrap()
+        .notice()
+        .get(&id)
+        .unwrap()
+        .unwrap();
+    assert!(row.closed_at.is_none(), "the opted-out notice stays open");
+    let shown = call(&runtime, "orbit.notice.show", json!({"id": id}), &operator).unwrap();
+    assert_eq!(shown["notice"]["status"], "open");
+}
+
 fn agent_posting_baseline_governs_managed_runs() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(root.path());
@@ -1393,6 +1572,8 @@ crate::scenario_table!(
     lost_reply_retries_preserve_editor_and_corroborator_state,
     lost_reply_retries_bypass_a_reached_post_rate_only_for_the_latest_request,
     close_preserves_corroboration_committed_after_close_read,
+    close_preserves_expiry_renewed_after_close_read,
+    linked_close_skips_notice_whose_link_changed_after_the_read,
     linked_task_this_owner_does_not_hold_is_refused,
     post_parse_refusals_come_from_core,
     post_refuses_bad_evidence_type_long_title_and_placeholder_title,
