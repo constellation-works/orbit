@@ -112,6 +112,16 @@ function dismissResidentDetail() {
   }
 }
 
+/// Drop the selected resident detail when the dock leaves Residents. A dock
+/// switch rewrites the address without a hashchange, so a link whose first
+/// Residents read is still pending would otherwise mount its dialog over the
+/// view the operator chose once the reply lands.
+export function dropResidentDetailSelection() {
+  ui.selected = null;
+  ui.pending = null;
+  closeResidentDetailProgrammatic();
+}
+
 function openResidentDetailRoute(taskId) {
   ui.lastOpenedBy = taskId;
   const target = `#tasks/residents/${encodeURIComponent(taskId)}`;

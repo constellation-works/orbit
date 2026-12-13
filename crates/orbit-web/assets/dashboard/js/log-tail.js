@@ -9,6 +9,7 @@
 // and `setDockMode` for the router to select the Drain, Notices, Residents or Log view.
 
 import { bindTaskLink, el, fetchJson, formatClock, formatDateTime, onClockZoneChange, onWorkspaceChange, getHost, isHostUnavailable, isAggregateView, withHost } from './common.js';
+import { dropResidentDetailSelection } from './operations-residents.js';
 import { recordRoutedHref, syncDockNavigation } from './router.js';
 
 const $ = (id) => document.getElementById(id);
@@ -280,6 +281,9 @@ export function setDockMode(mode) {
     const dialog = $(id);
     if (mode !== view && dialog?.open) dialog.close();
   }
+  // A detail link still waiting on its first Residents read has no open dialog
+  // to close; drop the selection so the reply cannot mount it over this view.
+  if (mode !== "residents") dropResidentDetailSelection();
 }
 
 export function revealDockStart() {
