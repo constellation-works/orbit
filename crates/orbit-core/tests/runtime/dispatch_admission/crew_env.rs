@@ -938,10 +938,19 @@ fn disabled_pool_crew_names_its_enable_command() {
     if !isolated("dispatch_admission::crew_env::disabled_pool_crew_names_its_enable_command") {
         return;
     }
-    let config = r#"
+    // A bare member and an effort-qualified one: the enable command names the
+    // base `[crews.off]` table in both, since the config key takes no `@`.
+    for crew in ["off", "off@high"] {
+        check_disabled_pool_crew_names_its_enable_command(crew);
+    }
+}
+
+fn check_disabled_pool_crew_names_its_enable_command(crew: &str) {
+    let config = format!(
+        r#"
 [workflow]
 default_crew = "sol"
-medium_complexity_crews = ["sol", "off"]
+medium_complexity_crews = ["sol", "{crew}"]
 [crews.sol]
 provider = "codex"
 model = "fixture-shared"
@@ -949,8 +958,9 @@ model = "fixture-shared"
 provider = "codex"
 model = "fixture-off"
 enabled = false
-"#;
-    let (_root, runtime, _) = configured_runtime(config, &["src/fixture.rs"]);
+"#
+    );
+    let (_root, runtime, _) = configured_runtime(&config, &["src/fixture.rs"]);
     task::add_task(
         runtime.run(),
         TaskAddParams {
@@ -994,27 +1004,26 @@ enabled = false
         .into_iter()
         .map(|row| row.record.body)
         .collect();
-    let off: Vec<&String> = filed
-        .iter()
-        .filter(|body| body.contains("Pool crew `off`"))
-        .collect();
+    let member = format!("Pool crew `{crew}`");
+    let matched: Vec<&String> = filed.iter().filter(|body| body.contains(&member)).collect();
     assert_eq!(
-        off.len(),
+        matched.len(),
         1,
-        "ORB-35965: the disabled pool crew files one friction: {filed:?}"
+        "ORB-35965: the disabled pool crew {crew} files one friction: {filed:?}"
     );
-    let body = off[0];
+    let body = matched[0];
     assert!(
         body.contains("orbit config set crews.off.enabled true")
+            && !body.contains("crews.off@high")
             && body.contains("`workflow.medium_complexity_crews`"),
-        "ORB-35965: the friction names the enable command and the pool key: {body}"
+        "ORB-36271: the friction names the base crew's enable command and the pool key: {body}"
     );
     assert!(
         !body.contains("restart the service") && !body.contains("repairing an env source"),
         "ORB-35965: a disabled crew needs no env repair or restart: {body}"
     );
     assert!(
-        body.contains("dedupe-key: crew-pool-excluded:off:"),
+        body.contains(&format!("dedupe-key: crew-pool-excluded:{crew}:")),
         "ORB-35965: the dedupe key keeps its crew-and-cause form: {body}"
     );
 }
