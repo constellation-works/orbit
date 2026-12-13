@@ -2,7 +2,7 @@
 title: Automation Triggers — Design
 owner: codex
 created_date: 2026-09-05
-updated_date: 2026-11-28
+updated_date: 2026-12-13
 last_validated: 2026-11-28
 status: Draft
 feature: automation-triggers
@@ -19,7 +19,7 @@ related_artifacts: [ORB-11315, ORB-11314, ORB-11316]
 
 **Delivery triggers are implemented in [ORB-11330]; bounded state consumers in [ORB-11331].**
 The supported configuration, evidence contract and operational limits are in
-[Operations](references/operations.md). Later sections retain the broader design intent;
+[Operations](references/operations.md). The broader design intent, specified in [ORB-11315], is retained in later sections;
 the schema-v2 YAML in section 8 is illustrative and is not accepted configuration.
 Historical ADRs are not inputs to this design.
 
@@ -742,8 +742,9 @@ enabled somewhere, an unwaived task runs only alone once no pilot here will
 supply selectors (`awaiting_exclusive_slot`) [ORB-15191]. A pilot assessment that
 leaves the task without selectors ends the wait.
 
-The operator's `readiness-waived` tag or the absence of any enabled
-`preparation_eligible` routine waives the footprint rule and complexity gate.
+The operator's `readiness-waived` tag ([ORB-25084]) or the absence of any enabled
+`preparation_eligible` routine waives the footprint rule and complexity gate
+([ORB-30077] designed the pilot-off waiver; [ORB-30082] implemented it).
 Absence counts only when every routine definition was read and parsed. A
 definition that cannot be read or parsed keeps both guards, and the drain
 reports the configuration problem instead of the pilot-off waiver.
@@ -753,7 +754,7 @@ readiness reports the waiver source, the write warning uses the same gap text,
 and the local drain records an `admitted_unprepared` history event for a task
 admitted under the pilot-off rule ([spec](specs/unprepared-admission.md)).
 `orbit run readiness`, `GET /api/workflows/auto/readiness` and the dashboard Drain card
-report the pilot-off state and the unprepared backlog tasks the drain admits under it. A
+report the pilot-off state and the unprepared backlog tasks the drain admits under it ([ORB-30083]). A
 multi-slot drain prints one line at start, and `orbit routine disable` on the last enabled
 preparation routine and `orbit routine enable` on the first print what changes for admission; the dashboard toggle API (`POST /api/routines/toggle`) and MCP `orbit.routine.control` toggle include `task_pilot: "off"` or `"on"` only when the edit switches that state.
 A live pilot's preparation reservation or successful checkpoint still holds
@@ -793,7 +794,7 @@ drift from task completion time. No OR/AND trigger language is proposed.
 ## 10. Compatibility and migration
 
 Cadence, thresholds and batch/resource defaults come from the definition
-itself. Operation mode, which once proposed supplying them as global →
+itself. Operation mode ([ORB-11314], [ORB-11316]), which once proposed supplying them as global →
 workspace → run defaults plus scoped grants, was removed on 2026-09-21
 ([orbit-core decisions](../orbit-core/4_decisions.md)). An explicit operator
 invocation may provide an audited override for that invocation, subject to the
@@ -925,6 +926,7 @@ to change; future implementation scope and changes to live defaults still requir
 - [ORB-25084] — lets an operator waive a backlog task's readiness gaps with the `readiness-waived` tag.
 - [ORB-30077] — designed the workspace-wide backlog waiver when the task pilot is off.
 - [ORB-30082] — implemented the waiver, task warnings and admission history.
+- [ORB-30083] — added the drain readiness readout, routine notices and dashboard cards for the pilot-off state.
 - [ORB-11314] — designed the operation-mode presets for automated preparation and delivery; the mode concept was later removed.
 - [ORB-11316] — extended the operation-mode design with review timing and repair policy; the mode concept was later removed.
 - [ORB-21238] — let an operator skip a stale pilot with the `no-pilot` tag, which admission honors even when a receipt exists.
