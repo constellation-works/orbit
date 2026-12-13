@@ -400,6 +400,34 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
     };
 
     let human_input = json!({ "task_ids": [human] });
+    // The holder identifies the decision. Only the seated members dispatch.
+    let council = orbit_types::task::ACT_COUNCIL_JOB;
+    let council_yaml =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/act_council_pipeline.yaml");
+    let (council_run, result) = record(&human_input, &council_yaml, council);
+    result.expect("a human decision holder must not prevent seating");
+    let stored = fx
+        .runtime
+        .stored()
+        .stores()
+        .jobs()
+        .get_job_run(&council_run)
+        .unwrap()
+        .unwrap();
+    assert!(stored.resolved_crew.is_none());
+    let (_, denied) = record(
+        &json!({"task_ids": [human], "crew": "dk"}),
+        &council_yaml,
+        council,
+    );
+    assert!(matches!(denied, Err(OrbitError::PolicyDenied(_))));
+    let (_, spoofed) = record(
+        &json!({"task_ids": [human], "automation_origin": "act_council"}),
+        &other_yaml,
+        "task_local_pipeline",
+    );
+    assert!(matches!(spoofed, Err(OrbitError::PolicyDenied(_))));
+
     let (human_run, resolved) = record(&human_input, &pilot_yaml, "task_pilot_pipeline");
     resolved.expect("a human task crew does not deny the pilot run");
     let stored = fx
