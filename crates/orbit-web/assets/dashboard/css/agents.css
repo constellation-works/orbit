@@ -776,5 +776,9 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 .agents-detail-dialog::backdrop { background: var(--scrim); }
 .agents-detail-dialog .agents-detail { border: 0; padding: 0; overflow-wrap: anywhere; }
 .agents-detail-dialog h3 { margin: 0; }
-.agents-detail-close { display: block; margin: 0 0 var(--space-8) auto; min-height: 44px; padding: 0 var(--space-12); cursor: pointer; }
-.agents-detail-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agents-detail-dialog .agents-detail-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; }
+.agents-detail-dialog .agents-detail-head > .agents-detail-rank { grid-column: 1; }
+.agents-detail-dialog .agents-detail-head > h3 { grid-column: 2; min-width: 0; }
+.agents-detail-dialog .agents-detail-head > .agents-detail-close { grid-column: 3; justify-self: end; }
+.agents-detail-dialog .agents-detail-head > .agents-model,
+.agents-detail-dialog .agents-detail-head > .agents-effort { grid-column: 1 / -1; }
