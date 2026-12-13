@@ -153,6 +153,8 @@ A variable exported by a login shell does not reach a service that is already ru
 CLI, dashboard and MCP owner jobs can take an admitted name from `~/.orbit/clock.env`
 when that process lacks it. A non-empty value already in the process wins.
 
+A CLI job does not borrow the live web-service environment; it uses the launching process plus admitted defaults from `clock.env`. If the intended credential is absent or empty in the launching process and `clock.env` is missing or refused, no default is supplied. Fix the launch source before considering credential rotation. Older Orbit binaries without CLI fallback need a login shell when the credential is exported only by the login profile, for example `bash -lc 'orbit run auto'` from the workspace. Never copy service credentials into an arbitrary caller environment.
+
 - **Linux.** Put the sources in an owner-only environment file. Reference it with
   `EnvironmentFile=/absolute/path/to/crew.env` in a `[Service]` drop-in, created with
   `systemctl --user edit orbit-web.service`. Run `systemctl --user daemon-reload`,
