@@ -47,11 +47,12 @@ orbit decision raise --task '<task-id>' \
 ```
 
 An option can also carry one to eight acts, which Orbit runs in order after an
-approver chooses that option. An `orbit` act calls a registered write tool with
-its input; a `script` act runs a workspace script with its manifest input as
-its own run; a `free_form` act runs one command line in an absolute checkout
-directory as its own run. A line the operator approves runs unsandboxed; a line
-a council approves runs under the script sandbox at the host's
+approver chooses that option. If an act fails, Orbit stops and leaves later
+acts unrun. An `orbit` act calls a registered write tool with its input; a
+`script` act runs a workspace script with its manifest input as its own run; a
+`free_form` act runs one command line in an absolute checkout directory as its
+own run. A line the operator approves runs unsandboxed; a line a council
+approves runs under the script sandbox at the host's
 `[acts.council_ceiling]` — its directory read-only unless a ceiling write root
 holds it, the ceiling's write roots, the ceiling's network, and only the `env`
 names the ceiling passes — unless the host sets `acts.council_runs = "host"`,
@@ -132,9 +133,15 @@ recommended option is always `1`:
 orbit decision answer '<request-id>' 1 --note 'Confirmed with billing.'
 ```
 
-You can also press the matching button on the task's dashboard detail. Answering
-completes the task, which unblocks any task waiting on it. If the task has left
-its human crew since the raise, the answer is refused and the request stays open.
+You can also press the matching button on the task's dashboard detail.
+Answering records the selected option. If it has no acts, the holder completes
+immediately and unblocks any task waiting on it. If it carries acts, the
+request is recorded as answered while Orbit runs them, but the holder completes
+and unblocks dependents only after every selected act succeeds. If an act
+fails, the holder task stays incomplete and dependent tasks stay blocked. Use
+`orbit decision show` to inspect the recorded result of each act. If the task
+has left its human crew since the request was raised, Orbit refuses the answer
+and keeps the request open.
 
 ### Precedent for repeated decisions
 
