@@ -232,6 +232,50 @@ fn completion_deadline_holds_are_expected_but_other_evidence_stays_unexpected() 
         "the original error recorded before a completion-deadline hold does not change it"
     );
 
+    for deadline_hold in [
+        "deterministic action `pr_complete` refused: workflow prerequisite evidence is unavailable \
+         (completion deadline expired); CI retry diagnostic: {\"stage\":\"jobs\",\"kind\":\"evidence_unavailable\"}",
+        "execution failed: deterministic action `pr_complete` refused: workflow prerequisite \
+         evidence is unavailable (completion deadline expired); CI retry diagnostic: \
+         {\"stage\":\"jobs\",\"kind\":\"evidence_unavailable\"}",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(deadline_hold),
+            ),
+            FailureClass::Expected,
+            "a CI retry diagnostic after a completion-deadline hold is expected: {deadline_hold}"
+        );
+    }
+
+    let arbitrary_deadline_tail = "deterministic action `pr_complete` refused: workflow \
+                                  prerequisite evidence is unavailable \
+                                  (completion deadline expired); unrelated detail";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(arbitrary_deadline_tail),
+        ),
+        FailureClass::Unexpected,
+        "an arbitrary tail after the completion-deadline sentence is not an accepted hold"
+    );
+
+    let diagnostic_after_other_refusal = "deterministic action `pr_complete` refused: workflow \
+                                          prerequisite evidence is unavailable (invalid API JSON); \
+                                          CI retry diagnostic: {\"stage\":\"jobs\"}";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(diagnostic_after_other_refusal),
+        ),
+        FailureClass::Unexpected,
+        "a CI retry diagnostic does not make another prerequisite refusal a deadline hold"
+    );
+
     // Other prerequisite-evidence failures are real evidence failures.
     let invalid_json = "deterministic action `pr_complete` refused: workflow prerequisite \
                         evidence is unavailable (invalid API JSON)";
