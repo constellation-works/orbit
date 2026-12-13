@@ -10,6 +10,9 @@ Options:
       --input <INPUT>
           Input key=value pairs passed to all job steps (repeatable). Example: --input task_id=T123 --input base=main
 
+      --binding <NAME>
+          Issue the run an owner-declared run binding from the global config's `[run_bindings.<NAME>]`. Only the operator's own terminal may pass it, and only when the binding lists `operator` among its dispatchers
+
       --wait
           Wait for a terminal run state, up to 3600 seconds by default
           
