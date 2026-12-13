@@ -189,7 +189,7 @@ An operator recovering a held or blocked delivery may meet two common refusals.
 
 Green requeue of a `held` run needs a finished run, a stopped worker, and recorded steps that identify the before-landing review-decision hold.
 
-In that case, `orbit task requeue <task-id>` authenticates the candidate. It resumes its pull request when it stays open at the authenticated published head. That head is the recorded head, or a head advanced by recorded auto-fix (`pr_auto_fix_pushed`) or an attested reviewer commit ([review-gate.md](./RB-16-review-gate.md)).
+In that case, `orbit task requeue <task-id> --reason '<why the candidate can continue>'` authenticates the candidate. It resumes its pull request when it stays open at the authenticated published head. That head is the recorded head, or a head advanced by recorded auto-fix (`pr_auto_fix_pushed`) or an attested reviewer commit ([review-gate.md](./RB-16-review-gate.md)).
 
 Every required check must pass, or the forge must confirm a zero-required-check base. An unfinished run, an unexplained moved head, or a held run without that recorded decision still refuses candidate preservation.
 

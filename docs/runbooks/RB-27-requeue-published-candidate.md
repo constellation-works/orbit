@@ -130,7 +130,7 @@ That command records the discard, returns the task to `backlog` and closes the t
 
 It is the equivalent route to a requeue's discard, without a recorded requeue decision.
 
-An operator requeue carries the same discard across CLI, MCP, remote and dashboard (`orbit task requeue <task-id> --discard-candidate --reason ...`, `orbit.task.recover` action `requeue` with `discard_candidate: true`, or the dashboard's requeue), including for any other open task carrying a stopped published or retained candidate; terminal tasks (`done`/`archived`), live local runs, unsettled claims, and non-blocked tasks with no discardable candidate are refused without changing history.
+An operator requeue carries the same discard across CLI, MCP, remote and dashboard (`orbit task requeue <task-id> --discard-candidate --reason '<why the candidate should be discarded>'`, `orbit.task.recover` action `requeue` with `discard_candidate: true`, or the dashboard's requeue), including for any other open task carrying a stopped published or retained candidate; terminal tasks (`done`/`archived`), live local runs, unsettled claims, and non-blocked tasks with no discardable candidate are refused without changing history.
 
 In the dashboard, a task with a published or retained candidate offers **Discard candidate** in open statuses by requesting `detail_candidate=true` for the open task.
 
@@ -192,7 +192,7 @@ The blocked-task backstop is stricter: its decision is recorded under the recove
 
 When that episode still holds a published candidate — the publisher's own `push`/`pr_open` checkpoints, a failure-handoff checkpoint with any decision other than `no_candidate` (an unknown or missing decision stays fail-closed as a possibly published candidate), or a pull request recorded for its pipeline run — a backstop `requeue`, and a backstop `rerun_ci` that would requeue, are refused before any forge rerun.
 
-The task stays `blocked`, no publication-preservation or requeued record is written, and the escalation names the publishing run and the supported route: an operator requeue (`orbit task requeue <task-id>`), which preserves the publication under the publisher's own binding, or explicit source repair (`orbit run` action `resume` with `source_repair` for the publishing run), with `--discard-candidate` only to implement fresh.
+The task stays `blocked`, no publication-preservation or requeued record is written, and the escalation names the publishing run and the supported route: an operator requeue (`orbit task requeue <task-id> --reason '<why the candidate can continue>'`), which preserves the publication under the publisher's own binding, or explicit source repair (`orbit run` action `resume` with `source_repair` for the publishing run), with `--discard-candidate` only to implement fresh.
 
 A backstop requeue of an episode that published nothing — including a stopped delivery whose failure handoff recorded `no_candidate` with no `push`/`pr_open` or task pull request — is unchanged, as is in-run final recovery of the publishing run itself.
 
@@ -248,7 +248,8 @@ Normally bound `success`
 and `cancelled` runs fail the source-repair status gate while the task is
 `blocked` (and `blocked` cannot transition back to `review`), so discard the
 candidate with `orbit task update <task-id> --status backlog
---discard-candidate` (or `orbit task requeue <task-id> --discard-candidate`)
+--discard-candidate` (or `orbit task requeue <task-id> --discard-candidate
+--reason '<why the candidate should be discarded>')`
 to close the pull request and implement fresh.
 
 #### Field prerequisites (`unmet_acceptance` and `policy_digest`)
