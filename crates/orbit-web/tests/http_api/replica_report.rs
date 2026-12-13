@@ -202,6 +202,7 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
                     &registry.workspaces[1],
                     &replica,
                 )
+                .and_then(orbit_core::composition::Opening::into_run)
                 .expect("initialize the replica's stores"),
             );
             #[cfg(unix)]
@@ -366,6 +367,14 @@ fn replica_readiness_names_a_missing_store_and_creates_nothing() {
                 &global.join("workspaces.json"),
             )
             .expect("save registry");
+            drop(
+                orbit_cmd::test_support::open_registered_checkout(
+                    &global,
+                    &registry.workspaces[0],
+                    registry.checkouts.last().expect("replica checkout"),
+                )
+                .expect("seed host defaults before observing the missing audit store"),
+            );
             let server = spawn_server(
                 tmp.path(),
                 false,
