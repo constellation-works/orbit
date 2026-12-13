@@ -111,7 +111,7 @@ impl_test_host! {
 struct DispatchOptions<'a> {
     stderr: &'a str,
     exit_code: i32,
-    /// Runs under the fake's `--print /usage` quota read only.
+    /// Runs under the fake's `usage --json` quota read only.
     prelude: &'a str,
     /// Runs on every model-turn invocation of the fake.
     before: &'a str,
@@ -291,8 +291,8 @@ fn antigravity_records_native_quota_and_unavailable_readings_are_advisory() {
     fs::write(&response, fixture).unwrap();
     // Same launcher and child's HOME, with a fixed native command and no prompt.
     let prelude = r#"
-if [ "$1" = '--print' ]; then
-  [ "$#" = 6 ] && [ "$2" = '/usage' ] && [ "$3" = '--output-format' ] && [ "$4" = 'json' ] && [ "$5" = '--print-timeout' ] && [ "$6" = '3s' ] || exit 9
+if [ "$1" = 'usage' ]; then
+  [ "$#" = 2 ] && [ "$2" = '--json' ] || exit 9
   cat "$HOME/usage.json"
   exit $?
 fi
@@ -371,7 +371,7 @@ fn antigravity_later_usage_reading_retires_windows_it_no_longer_reports() {
         .unwrap()
         .retain(|group| group["name"] != "Gemini 4 Argon");
     let prelude = r#"
-if [ "$1" = '--print' ]; then
+if [ "$1" = 'usage' ]; then
   cat "$HOME/usage.json"
   exit $?
 fi
@@ -539,8 +539,8 @@ fn antigravity_preserves_launcher_prefix_arguments_in_quota_reads() {
     );
     fs::write(&response, fixture).unwrap();
     let prelude = r#"
-if [ "$1" = '--print' ]; then
-  [ "$#" = 6 ] && [ "$2" = '/usage' ] && [ "$3" = '--output-format' ] && [ "$4" = 'json' ] && [ "$5" = '--print-timeout' ] && [ "$6" = '3s' ] || exit 9
+if [ "$1" = 'usage' ]; then
+  [ "$#" = 2 ] && [ "$2" = '--json' ] || exit 9
   cat "$HOME/usage.json"
   exit $?
 fi
@@ -567,6 +567,10 @@ fi
                     "stream-json".to_string(),
                     "--print-timeout".to_string(),
                     "10m".to_string(),
+                    "--dangerously-skip-permissions".to_string(),
+                    "--prompt=ignored".to_string(),
+                    "-p".to_string(),
+                    "ignored".to_string(),
                 ],
             )),
             None,
@@ -574,7 +578,7 @@ fi
     };
     let (outcome, limits) = run(&success);
     assert!(outcome.success, "{:?}", outcome.message);
-    // The prelude exits 9 on any `--print` call that is not exactly the fixed
+    // The prelude exits 9 on any `usage` call that is not exactly the fixed
     // quota command, so these readings prove the launcher's turn flags were replaced.
     assert_eq!(limits.len(), 15);
 }

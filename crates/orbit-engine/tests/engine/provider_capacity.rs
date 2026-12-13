@@ -85,7 +85,7 @@ impl FakeProvider {
             &path,
             format!(
                 "#!/bin/sh\ncat > /dev/null\n\
-                 if [ \"$1\" = '--print' ] && [ \"$2\" = '/usage' ]; then\n{usage_command}\nexit 1\nfi\n\
+                 if [ \"$1\" = 'usage' ] && [ \"$2\" = '--json' ]; then\n{usage_command}\nexit 1\nfi\n\
                  echo invoked >> '{}'\n{before}\n\
                  cat <<'STDOUT'\n{stdout}\nSTDOUT\ncat >&2 <<'STDERR'\n{stderr}\nSTDERR\n\
                  exit {exit_code}\n",

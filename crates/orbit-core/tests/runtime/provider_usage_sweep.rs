@@ -1,4 +1,4 @@
-//! Sweep-clock direct usage reads for Antigravity (`/usage`) and Grok (billing
+//! Sweep-clock direct usage reads for Antigravity (`usage --json`) and Grok (billing
 //! API): reads without a run, throttled to at most once every five minutes per
 //! enabled provider account, skipping providers without an enabled crew, and
 //! leaving stored rows untouched when a read fails, times out or is unreadable.
@@ -162,7 +162,7 @@ mod unix {
         write_script(
             &fake_bin.join("agy"),
             &format!(
-                "#!/bin/sh\nprintf 'call\\n' >> '{}'\ncat '{}'\n",
+                "#!/bin/sh\n[ \"$*\" = 'usage --json' ] || exit 9\nprintf 'call\\n' >> '{}'\ncat '{}'\n",
                 agy_calls.display(),
                 agy_response.display()
             ),
@@ -282,7 +282,7 @@ enabled = false
         write_script(
             &fake_bin.join("agy"),
             &format!(
-                "#!/bin/sh\nprintf 'call\\n' >> '{}'\nmode=\"$(cat '{}')\"\ncase \"$mode\" in\n\
+                "#!/bin/sh\n[ \"$*\" = 'usage --json' ] || exit 9\nprintf 'call\\n' >> '{}'\nmode=\"$(cat '{}')\"\ncase \"$mode\" in\n\
                  fail) exit 1 ;;\n\
                  unreadable) printf 'not json' ;;\n\
                  timeout) exec sleep 10 ;;\n\

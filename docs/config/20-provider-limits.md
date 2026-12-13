@@ -231,7 +231,7 @@ What usage pressure covers, and what it records, are under
 ## Set a budget for a provider that reports no usage
 
 Gemini does not report how close an account is to its limit. Orbit learns of the limit
-only from the failure. Antigravity's structured `/usage` command and Grok's CLI billing
+only from the failure. Antigravity's `agy usage --json` command and Grok's CLI billing
 API provide live windows when available. Accounts or CLI versions without a reading can
 use the same fallback.
 
