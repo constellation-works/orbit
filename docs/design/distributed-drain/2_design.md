@@ -3,7 +3,7 @@ title: Distributed Drain — Design
 owner: claude
 created_date: 2026-09-18
 updated_date: 2026-12-13
-last_validated: 2026-11-16
+last_validated: 2026-12-13
 status: Draft
 feature: distributed-drain
 doc_role: design
@@ -150,10 +150,10 @@ ordinary entry using its own `context_files`, and sequencing is expressed with d
   repository boundaries, but selectors for not-yet-created files and symbols are preserved;
   `allow_missing_context` governs explicit operator existence checks and records the exact
   creation intent task-pilot honours; it never affects admission. Admission, reservation,
-  status locks and task reads share `runtime/task/mod.rs::declared_context_files` [ORB-12490].
+  status locks and task reads share `orbit-runtime` `base/path/declared_context.rs::declared_context_files` [ORB-12490].
 - An entry matching `workflow.unlocked_context_paths` (default `["**/*.md"]`, matched against
   the selector's anchor path) stays in the task's context, so the agent envelope still lists
-  it, but takes no context lock. `runtime/task/locks/index.rs::lock_context_files_for_task`
+  it, but takes no context lock. `orbit-runtime` `stored/locks/index.rs::lock_context_files_for_task`
   and the indexed reservation surface leave it out, so local drain waves, readiness,
   `list_backlog_tasks`, `orbit task eligible`, surface reservations, lock contention and
   `reserve_locks` never conflict on it. Two tasks sharing only such a file beside their own
@@ -445,7 +445,7 @@ claimed leaves pass `claimed: true` to `agent_implement`, and in that mode:
   can deduplicate with search/list, file findings with `task.add`, and return
   dedupe evidence and their execution summary in the step output.
 - The CLI runner denies `orbit.task.update` on top of the activity's own
-  list (`CLAIMED_MODE_DENIED_TOOLS` in `cli_runner/orchestrator/policy.rs`; an allowlisted activity has
+  list (`orbit-types` `CLAIMED_MODE_DENIED_TOOLS`, applied in `cli_runner/orchestrator/policy.rs`; an allowlisted activity has
   it removed instead). The prompt is not the only guard. The runner treats an invocation as
   claimed when the host carries the claim's trusted worker binding, or the step input says
   `claimed: true`. The binding covers every agent the leaf launches, so `step_failure_recovery`
@@ -1572,7 +1572,7 @@ the probe reports the first refusal admission would raise by running the same or
   intermediate development writer, rolling back its transaction before publication.
   Store v57 atomically relocates inline handoff records from pre-repair development
   builds without rewriting authority, receipts or bundle recovery intents;
-  see [state compatibility](../state-compatibility/2_design.md#10-handoff-settlement-attribution-and-older-lifecycle-readers).
+  see [state compatibility](../state-compatibility/2_design.md#9-handoff-settlement-attribution-and-older-lifecycle-readers).
 - Their governed-operation rows allow `agent` or `operator` — an identification floor, not an
   operator gate ([ORB-12582]). Cross-attempt receipt inspection requires `operator`, resolved by
   `runtime::authorization::resolved_caller_capabilities`, not read off the session.
@@ -1591,8 +1591,8 @@ The label grants no capability and authenticates no machine: local account acces
 are already owner access in this single-user model. The fence prevents mixed attempts among
 cooperating executors, not impersonation by a caller able to start a server with another label,
 including locally from a managed agent context.
-Followers initiate federated MCP over SSH stdio, locating the owner through their destinations
-file. SSH connection reuse is an optimization, not a delivery guarantee; every coordination
+Followers initiate federated MCP over SSH stdio, locating the owner through their host file
+(`~/.orbit/hosts.toml`). SSH connection reuse is an optimization, not a delivery guarantee; every coordination
 mutation has an idempotency or reconciliation contract before step recovery retries it.
 
 | Data or operation | Authority and execution location |

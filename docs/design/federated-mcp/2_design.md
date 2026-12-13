@@ -3,7 +3,7 @@ title: Federated MCP — Design
 owner: grok
 created_date: 2026-08-23
 updated_date: 2026-12-13
-last_validated: 2026-11-17
+last_validated: 2026-12-13
 status: Draft
 feature: federated-mcp
 doc_role: design
@@ -60,9 +60,9 @@ A workspace with absent `owner_machine_id` cannot advertise `control_plane`.
 
 A destination Core that does not hold a class **refuses** tools of that class with a named error (`capability_refused`). The gateway may advertise the destination's capabilities; it does not enforce by rewriting the destination or failing over to the owner.
 
-Tool class is assigned by what the tool does, not by a per-tool registry field:
+Tool class is assigned by what the tool does, not by a per-tool registry field; one name match, `mcp_tool_class` in `orbit-mcp` `federated/capability.rs`, holds the assignment:
 
-- task issuance, coordination-store writes, and task reads (`orbit_task_add`, `orbit.task.update`, `orbit.task.list`, `orbit.task.show`, …) → `control_plane`
+- task issuance, coordination-store writes, and task reads (`orbit_task_add`, `orbit.task.update`, `orbit.task.list`, `orbit.task.show`, …) → `control_plane`; so are the other owner-store answers: `orbit.search`, friction filing, auto-task tools, the internal drain and claim tools, and `orbit.workflow` actions `land`, `refresh` and `ship`
 - fleet notices (`orbit.notice.post`, `orbit.notice.close`, and the workspace-scoped `orbit.notice.list` / `orbit.notice.show` reads) → `control_plane`: a notice lives in its home workspace's owner store, so a replica refuses with `capability_refused` and the gateway never redirects to the owner. The workspace-less `orbit.notice.list` is aggregated by the caller instead — one owner-local aggregate read (`all: true`) per owner machine, merged, deduplicated by id, ordered, then limited once, with each unreachable owner reported as `degraded` ([fleet-notices notice-federation](../fleet-notices/specs/notice-federation.md) [ORB-21214]).
 - anything touching runs, logs, or scheduler state → `execute`
 - discovery / list tools (`orbit_workspace_list`, …) → unclassified, not subject to `capability_refused`

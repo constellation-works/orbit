@@ -3,7 +3,7 @@ title: Automation Triggers — Design
 owner: codex
 created_date: 2026-09-05
 updated_date: 2026-12-13
-last_validated: 2026-11-28
+last_validated: 2026-12-13
 status: Draft
 feature: automation-triggers
 doc_role: design
@@ -97,10 +97,10 @@ reject ambiguous multi-host placement rather than imply distributed exactly-once
 Existing multi-pin time routines continue their independent per-host behavior.
 
 Each pass captures `now`, effective definition revision, source head and scan
-ceiling. Proposed initial limits: 200 source records per workspace/pass, 10 remote
-evidence lookups, 50 batch members, one active batch per consumer, and a 30-second
-evaluation deadline. A batch is also capped at 1 MiB, and the pending commit set at
-5,000 IDs;
+ceiling. The delivery trigger ships these limits: 200 first-parent commits per
+pass, 10 provider lookups, 50 batch members, one active batch per consumer, and a
+30-second source deadline. A batch is also capped at 1 MiB, and the pending commit
+set at 5,000 IDs;
 oversized indivisible deliveries defer with an explicit reason until an operator
 selects a supported larger-work path. Limits never silently shorten coverage.
 Persist continuations and rotate consumers/sources for
@@ -367,8 +367,9 @@ reorder candidates; comments, summaries, timestamps, run linkage and
 instrumentation never invalidate. Proposed/backlog share an eligibility class
 so authorized promotion alone does not cause a pilot loop.
 
-Use proposed defaults of a two-minute quiet period, ten-minute maximum wait and
-50 tasks per batch, preserving partitions of at most five. Coalesce repeated
+The seeded `task_pilot` routine defaults to a two-minute quiet period, a
+ten-minute maximum wait, 50 candidates per evaluation (`max_items`) and five
+tasks per run (`batch_size`), preserving partitions of at most five. Coalesce repeated
 changes to a pending task into its newest fingerprint. One in-flight assessment
 per task/fingerprint; changes during execution remain pending and do not mutate
 the captured snapshot. Any active pilot run also holds its tasks across
@@ -766,9 +767,10 @@ Exempt and waived tasks use their configured or default crew. Missing
 validation permission still holds admission. The low/medium/hard examples in the activity contract are
 deterministic policy fixtures, not a claim about live-model accuracy.
 
-For the routine example Core supplies a reserved `trigger_batch` input plus
-explicit `task_ids` members; templates or arbitrary run input cannot
-override the server-issued batch. Auto-task creation attaches the same manifest
+For the routine example Core supplies a reserved `automation` run input (the
+batch, its input digest, attempt and action key) plus explicit `task_ids`
+members; templates or arbitrary run input cannot override the server-issued
+batch. Auto-task creation attaches the same manifest
 as task input evidence without invoking a job. [ORB-11330] implemented delivery
 batch attachment, and [ORB-11331] implemented
 state preparation input; [ORB-12746] extended it to batches of explicit task IDs.
@@ -807,8 +809,7 @@ host ownership, local pause, job availability, capacity,
 task approval and repository rules all constrain action. A lower threshold
 creates no permission to promote/commit/merge. Current
 `--complete` is default-off; triggers do not alter it. Orbit task PRs target
-`agent-main`; this task's PR is left unmerged, with no auto-merge or scheduled
-agent review. A finding task is not authorization to implement it. Routine
+`agent-main`; a trigger never merges one. A finding task is not authorization to implement it. Routine
 enablement remains deliberate and worker tool/sandbox/crew restrictions survive.
 
 Preserve schema v1 bytes and behavior, including user-edited schedules, disabled
