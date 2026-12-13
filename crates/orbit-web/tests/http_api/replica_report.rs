@@ -375,12 +375,24 @@ fn replica_readiness_names_a_missing_store_and_creates_nothing() {
             );
             replica.role = Some(WorkspaceCheckoutRole::Replica);
             replica.owner_machine_id = Some(OWNER_MACHINE.to_string());
-            registry.checkouts.push(replica);
+            registry.checkouts.push(replica.clone());
             orbit_registry::workspace_registry::save_registry_to(
                 &registry,
                 &global.join("workspaces.json"),
             )
             .expect("save registry");
+            // Only the host audit database is missing here: the replica's own
+            // stores are created with the explicit writable open before the
+            // dashboard starts, as in the sibling test, so the refusal reaches
+            // the host store instead of an uninitialized replica's policy read.
+            drop(
+                orbit_cmd::test_support::open_registered_checkout(
+                    &global,
+                    &registry.workspaces[0],
+                    &replica,
+                )
+                .expect("initialize the replica's stores"),
+            );
             let server = spawn_server(
                 tmp.path(),
                 false,
