@@ -137,8 +137,8 @@ In **Incidents**, choose a time window in the header. It offers `1h`, `6h`,
 `24h`, and `7d`, plus the currently selected shared window when that is
 `30d` or **all**. The `6h` option applies only to Incidents; the other
 windows also set the dashboard's shared time scope. The class tiles filter
-the list to **Unexpected failure**, **Expected refusal**,
-**Policy denial**, **Lifecycle diagnostic**, or **Deferred, not failed**. Each
+the list to **Unexpected failures**, **Expected refusals**,
+**Policy denials**, **Lifecycle diagnostics**, or **Deferred, not failed**. Each
 tile shows incident, event, and affected-run counts for that class and window.
 
 The default **By cause** view groups signatures that share a structured cause;
