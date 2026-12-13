@@ -137,10 +137,15 @@ fn scoped_binding_requires_exact_verbs_and_rechecks_each_effect() {
         "policy.*",
         "other.memory-show",
         "orbit.run",
+        "orbit.decision.raise",
     ] {
         assert!(scoped(&[refused]).is_err(), "{refused}");
     }
-    assert!(scoped(&["orbit.run:show"]).is_ok());
+    let policy = scoped(&["orbit.decision:raise", "orbit.task.show"]).unwrap();
+    let allowed = policy.declaration().tools.as_ref().unwrap();
+    assert!(tool_allowed("orbit.decision.raise", allowed));
+    assert!(tool_allowed("orbit.task.show", allowed));
+    assert!(!tool_allowed("orbit.decision.list", allowed));
     let current = scoped(&["policy.memory-show", "policy.memory-note"]).unwrap();
     let reordered = scoped(&["policy.memory-note", "policy.memory-show"]).unwrap();
     assert_eq!(current.revision(), reordered.revision());

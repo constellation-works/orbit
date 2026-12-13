@@ -165,6 +165,7 @@ impl RunBindingDefinition {
                     && !tool.chars().any(char::is_whitespace)
                     && !tool.ends_with('.')
                     && crate::tool::tool_family(tool).is_none()
+                    && !crate::tool::is_tool_family_operation(tool)
                     && (!tool.contains(':') || crate::tool::tool_family_action(tool).is_some());
                 if !plugin_tool && !orbit_tool {
                     return Err(format!(

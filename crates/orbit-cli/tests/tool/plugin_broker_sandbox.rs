@@ -666,9 +666,15 @@ dispatchers = ["operator"]
                 .unwrap()
                 .issue(chrono::Utc::now());
             let jobs = runtime.stored().stores().jobs();
+            // Leave the graph job's only slot available for the next CLI invocation.
+            let job = if scoped {
+                "graph_refresh_pipeline"
+            } else {
+                "other_refresh_pipeline"
+            };
             let id = jobs
                 .with_run_binding(Some(issued))
-                .insert_job_run("fixture", 1, chrono::Utc::now(), None, None)
+                .insert_job_run(job, 1, chrono::Utc::now(), None, None)
                 .unwrap()
                 .run_id;
             let run = PluginBrokerRun {
@@ -725,6 +731,36 @@ dispatchers = ["operator"]
                 )
                 .unwrap();
                 jobs.record_job_run_crew(&id, &crew).unwrap();
+                let dispatch = |name: &str| {
+                    let mut context = orbit_tools::ToolContext {
+                        activity_binding: Some(orbit_tools::ActivityBinding {
+                            job_run_id: id.clone(),
+                            task_id: None,
+                        }),
+                        ..Default::default()
+                    };
+                    context
+                        .session_context
+                        .effective_capabilities
+                        .insert(orbit_types::tool::McpCapability::Agent);
+                    orbit_core::test_support::fixture_engine::Dispatch::run_deterministic(
+                        &orbit_core::test_support::EngineHost::new(runtime.run()),
+                        "plugin.tool_call",
+                        &json!({"tool":name}),
+                        &json!({"input":{"tools":["other.probe"]}}),
+                        context,
+                    )
+                };
+                dispatch("graph.probe").unwrap();
+                assert_eq!(envelope("graph")["context"]["binding"]["role"], "reader");
+                let denied = dispatch("other.probe").unwrap_err();
+                assert!(
+                    denied
+                        .to_string()
+                        .contains("run_binding_dispatch_unauthorized"),
+                    "{denied}"
+                );
+                std::fs::remove_file(log("graph")).unwrap();
             }
             let response = call("graph.probe");
             assert_eq!(response["ok"], true, "{response}");
