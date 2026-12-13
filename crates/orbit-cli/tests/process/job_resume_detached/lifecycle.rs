@@ -245,11 +245,14 @@ impl Delivery {
     fn resume(&self, source: &str, expected: &str) -> String {
         let submitted = self.cli.json(&["job", "resume", source, "--json"]);
         let run = submitted["run_id"].as_str().unwrap().to_string();
-        let deadline = Instant::now() + Duration::from_secs(20);
         // These workers write their own terminal state. Keep killed-worker
         // reconciliation on the shared CLI poll path used by the other cases.
         let expected_state: JobRunState = expected.parse().unwrap();
-        let poll_deadline = Instant::now() + Duration::from_secs(20);
+        // Each phase owns its budget. A budget shared across both phases would
+        // be spent by a slow terminal write, leaving the exit wait only the
+        // remainder (down to nothing) even though cleanup had barely begun.
+        let submitted_at = Instant::now();
+        let state_deadline = submitted_at + Duration::from_secs(20);
         loop {
             let shown =
                 orbit_core::app::run::show_job_run_observed(self.runtime.stored(), &run).unwrap();
@@ -257,25 +260,31 @@ impl Delivery {
                 break;
             }
             assert!(
-                Instant::now() < poll_deadline,
-                "run did not reach {expected}: {shown:?}"
+                Instant::now() < state_deadline,
+                "run did not reach {expected} within {:?}: {shown:?}",
+                submitted_at.elapsed()
             );
             std::thread::sleep(Duration::from_millis(100));
         }
+        let terminal_at = Instant::now();
         let completed = orbit_core::app::run::show_job_run(&self.runtime, &run).unwrap();
         assert_eq!(completed.retry_source_run_id.as_deref(), Some(source));
         // The terminal run write precedes task cleanup. Wait for the worker
         // to finish that cleanup before asserting task status or history;
         // observing `failed` alone can still find the task readmitted.
         let pid = completed.pid.expect("resumed run has a detached worker");
+        let exit_deadline = terminal_at + Duration::from_secs(20);
         loop {
             let liveness = probe_process_liveness(pid, completed.pid_start_time.as_deref());
             if liveness == ProcessLiveness::Exited {
                 break;
             }
             assert!(
-                Instant::now() < deadline,
-                "resumed worker did not exit after {expected}: {completed:?}; {liveness:?}"
+                Instant::now() < exit_deadline,
+                "resumed worker {pid} did not exit within {:?} of reaching {expected} \
+                 ({:?} after submission): {completed:?}; {liveness:?}",
+                terminal_at.elapsed(),
+                submitted_at.elapsed()
             );
             std::thread::sleep(Duration::from_millis(10));
         }
