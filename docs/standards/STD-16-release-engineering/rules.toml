@@ -1,0 +1,79 @@
+[R1]
+state = "live"
+cluster = "Release candidate"
+added = { version = 1, date = "2026-12-12" }
+origin = "direction"
+refs = ["ORB-35874"]
+check = "review"
+
+[R2]
+state = "live"
+cluster = "Release candidate"
+added = { version = 1, date = "2026-12-12" }
+origin = "direction"
+refs = ["ORB-35874"]
+check = "review"
+
+[R3]
+state = "live"
+cluster = "Release candidate"
+added = { version = 1, date = "2026-12-12" }
+origin = "direction"
+refs = ["ORB-35874"]
+check = "review"
+
+[R4]
+state = "live"
+cluster = "Publication"
+added = { version = 1, date = "2026-12-12" }
+origin = "direction"
+refs = ["ORB-35874"]
+check = "review"
+
+[R5]
+state = "live"
+cluster = "Publication"
+added = { version = 1, date = "2026-12-12" }
+origin = "direction"
+refs = ["ORB-35874"]
+check = "review"
+
+[R6]
+state = "live"
+cluster = "Publication"
+added = { version = 1, date = "2026-12-12" }
+origin = "direction"
+refs = ["ORB-35874"]
+check = "review"
+
+[R7]
+state = "live"
+cluster = "Publication"
+added = { version = 1, date = "2026-12-12" }
+origin = "direction"
+refs = ["ORB-35874"]
+check = "review"
+
+[R8]
+state = "live"
+cluster = "Promotion"
+added = { version = 1, date = "2026-12-12" }
+origin = "direction"
+refs = ["ORB-35874"]
+check = "review"
+
+[R9]
+state = "live"
+cluster = "Promotion"
+added = { version = 1, date = "2026-12-12" }
+origin = "direction"
+refs = ["ORB-35874"]
+check = "review"
+
+[R10]
+state = "live"
+cluster = "Promotion"
+added = { version = 1, date = "2026-12-12" }
+origin = "direction"
+refs = ["ORB-35874"]
+check = "review"
