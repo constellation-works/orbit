@@ -788,3 +788,90 @@ fn rank_keeps_partly_measured_model_out_of_top_band() {
         assert!(row["top_band_ineligible_reason"].is_null());
     }
 }
+
+/// A graded fleet: each model rejects `N` of its first tasks and regresses
+/// `N / 2` times, so scores fall in even steps down the board.
+fn graded<const N: usize>(index: usize) -> ReviewVerdict {
+    if index < N {
+        ReviewVerdict::Reject
+    } else {
+        ReviewVerdict::Accept
+    }
+}
+
+fn graded_work<'a>(
+    model: &'a str,
+    verdict: fn(usize) -> ReviewVerdict,
+    regressed: usize,
+) -> Work<'a> {
+    Work {
+        model: Some(model),
+        crews: &["graded"],
+        tasks: 40,
+        verdict,
+        regressed,
+        cost: 1.0,
+        days_ago: 20,
+        reviewed: true,
+    }
+}
+
+/// Non-rejection is not transitive: a run of closely spaced models can each
+/// stay under the band probability against the one above while the first
+/// clearly beats the last. Complete linkage keeps those apart, so no two
+/// models sharing a band differ at the band probability.
+#[test]
+fn rank_bands_do_not_chain_models_that_differ_at_the_band_probability() {
+    let facts = facts(&[
+        graded_work("g0", graded::<0>, 0),
+        graded_work("g1", graded::<4>, 1),
+        graded_work("g2", graded::<8>, 2),
+        graded_work("g3", graded::<12>, 3),
+        graded_work("g4", graded::<16>, 4),
+        graded_work("g5", graded::<20>, 5),
+        graded_work("g6", graded::<24>, 6),
+    ]);
+    let payload = agent_rank(&facts, &settled(), &RankSeasons::default(), Duration::ZERO);
+    assert_eq!(payload["qualified"], true);
+    let limit = f(&payload["rules"]["band_probability"]);
+    let paired = |a: &str, b: &str| f(&payload["paired_probabilities"][a][b]);
+    let models: Vec<&str> = payload["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["model"].as_str().unwrap())
+        .collect();
+
+    // The fixture must hold a chain: three models in board order whose
+    // adjacent pairs stay under the limit while the first beats the last.
+    let chains: Vec<(&str, &str)> = models
+        .windows(3)
+        .filter(|trio| {
+            paired(trio[0], trio[1]) < limit
+                && paired(trio[1], trio[2]) < limit
+                && paired(trio[0], trio[2]) >= limit
+        })
+        .map(|trio| (trio[0], trio[2]))
+        .collect();
+    assert!(!chains.is_empty(), "no chain in the fixture: {models:?}");
+    for (first, last) in chains {
+        assert_ne!(
+            row(&payload, first)["rank"],
+            row(&payload, last)["rank"],
+            "{first} and {last} share a band although {first} beats {last} at the band probability"
+        );
+    }
+
+    // No two models sharing a band differ at the band probability.
+    for a in &models {
+        for b in &models {
+            if a != b && row(&payload, a)["rank"] == row(&payload, b)["rank"] {
+                assert!(
+                    paired(a, b) < limit,
+                    "{a} and {b} share a band with P({a} > {b}) = {}",
+                    paired(a, b)
+                );
+            }
+        }
+    }
+}

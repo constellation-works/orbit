@@ -172,8 +172,13 @@ for every pair of models.
 **Bands** are formed top-down:
 
 1. Sort by `score`.
-2. A model joins the band of the model directly above it when `P(above > it) < 0.95`.
+2. A model joins the current band only when `P(member > it) < 0.95` for **every** model
+   already in that band (complete linkage). Checking only the model directly above would
+   chain closely spaced models into one band, because non-rejection is not transitive
+   (ORB-36418).
 3. Otherwise it starts a new band.
+
+So no two models sharing a band have `P(higher > lower) >= 0.95`.
 
 Bands are displayed as shared ranks: `1=`, `1=`, `3`.
 
@@ -190,7 +195,7 @@ measured weight points and held band 1 alone). Rows are therefore compared as fo
   weight (`weights_measured`, the largest among eligible rows). A model below that weight
   cannot hold band 1, whatever its score, and its row carries `top_band_ineligible_reason`
   naming the measures it was not scored on and its measured weight. It is still banded
-  and ranked below, by the same `P(above > it)` rule, so the MVP is always a model scored
+  and ranked below, by the same band rule, so the MVP is always a model scored
   on the full set.
 - Lower bands take the remaining models in score order by the same rule; a partly
   measured model can share a band or rank below a fully measured one.
