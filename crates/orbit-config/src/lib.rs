@@ -133,7 +133,7 @@ use document::{io as config_io, parse as config_toml, paths as config_document};
 
 pub use act_allow::{
     ACTS_ALLOW_KEY, ActAllowCheck, ActAllowEntry, ActAllowList, ActAllowMiss, AllowApproval,
-    AllowBy, NotPlain, read_plain_words,
+    AllowBy, NotPlain, read_plain_words, read_shell_words,
 };
 pub use alias::{WorkerContainmentMode, deprecated_key_rewrites};
 pub use consensus_policy::{CONSENSUS_KEY, ConsensusQuorum, ConsensusSettings};

@@ -17,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 
 use pattern::LinePattern;
 
-pub use word::{NotPlain, read_plain_words};
+pub use word::{NotPlain, read_plain_words, read_shell_words};
 
 /// The dotted key of the list, for messages.
 pub const ACTS_ALLOW_KEY: &str = "acts.allow";

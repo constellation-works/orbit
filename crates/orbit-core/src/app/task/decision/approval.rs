@@ -104,7 +104,9 @@ pub(crate) fn council_release(
 /// Why `act` is on the floor, if it is: an `orbit` call that makes
 /// authority, a `script` act whose approval would grant the script, or a
 /// line that names an `ORBIT_*` variable, which could spell the operator
-/// override (operator acts §9, stage 4).
+/// override (operator acts §9, stage 4). A free-form name is read after
+/// the shell removes quotes and backslashes. A line whose words cannot be
+/// read is on the floor too: its eligibility is not established.
 fn floor_reason(rt: &Host, act: &DecisionAct) -> Option<&'static str> {
     match act {
         DecisionAct::Orbit(act) => {
@@ -115,9 +117,21 @@ fn floor_reason(rt: &Host, act: &DecisionAct) -> Option<&'static str> {
             act_floor_reason(&operation, &call_inputs(&operation, &call))
         }
         DecisionAct::Script(script) => script.grant_and_run.then_some("granting a script"),
-        DecisionAct::FreeForm(act) => act
-            .command
-            .contains("ORBIT_")
-            .then_some("a line that names an ORBIT_* variable"),
+        DecisionAct::FreeForm(act) => free_form_floor_reason(&act.command),
+    }
+}
+
+/// Why a free-form line is on the floor. Quote and backslash removal can
+/// spell a reserved name the raw text does not contain. A line the reader
+/// cannot finish stays on the floor, and a raw `ORBIT_` spelling keeps the
+/// naming reason when the reader stops on expansion.
+fn free_form_floor_reason(command: &str) -> Option<&'static str> {
+    const NAMES: &str = "a line that names an ORBIT_* variable";
+    const UNREAD: &str = "a line whose shell words cannot be read";
+    match orbit_config::read_shell_words(command) {
+        Ok(words) if words.iter().any(|word| word.contains("ORBIT_")) => Some(NAMES),
+        Ok(_) => None,
+        Err(_) if command.contains("ORBIT_") => Some(NAMES),
+        Err(_) => Some(UNREAD),
     }
 }

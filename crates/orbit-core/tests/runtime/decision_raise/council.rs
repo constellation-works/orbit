@@ -1570,6 +1570,84 @@ fn the_trigger_yields_one_council_for_each_request_a_council_may_approve() {
     assert!(operators.batch.is_empty(), "{operators:?}");
 }
 
+/// A free-form line that names an `ORBIT_*` variable only after quote and
+/// backslash removal stays the operator's at council admission, as does a
+/// line whose words cannot be read. An ordinary line keeps the configured
+/// threshold. Seating does not run the line.
+fn a_normalized_orbit_line_stays_with_the_operator_and_an_ordinary_line_keeps_its_threshold() {
+    let council = Council::new(
+        "machine_approval = \"on\"\nfree_form = \"quorum\"\ncouncil_runs = \"host\"\n",
+    );
+    let cwd = council.fx.repo.canonicalize().unwrap();
+    let marker = cwd.join("orbit-floor-marker");
+    let ready = cwd.join("orbit-floor-ready");
+    let line = |command: &str| {
+        json!([{
+            "kind": "free_form",
+            "command": command,
+            "cwd": cwd,
+            "reason": "Rebuild the index.",
+        }])
+    };
+    let marker_arg = marker.display().to_string();
+    let ready_arg = ready.display().to_string();
+    for arg in [&marker_arg, &ready_arg] {
+        assert!(
+            !arg.contains([' ', '\'', '"', '\\', '$', '`', ';', '&', '|', '<', '>']),
+            "the path must be one shell word: {arg}"
+        );
+    }
+
+    // Five open raises is the filer's cap. The three spellings are the
+    // quote and backslash bypass; one unreadable line is the fail-closed
+    // case. The shell-word reader pins the other unreadable forms.
+    let operator_only = [
+        (
+            format!(r"ORB\IT_OPERATOR=1 mkdir {marker_arg}"),
+            "a line that names an ORBIT_* variable",
+        ),
+        (
+            format!("'ORB''IT_OPERATOR=1' mkdir {marker_arg}"),
+            "a line that names an ORBIT_* variable",
+        ),
+        (
+            format!(r#""ORB""IT_OPERATOR=1" mkdir {marker_arg}"#),
+            "a line that names an ORBIT_* variable",
+        ),
+        (
+            "echo \"$HOME\"".to_string(),
+            "a line whose shell words cannot be read",
+        ),
+    ];
+    for (index, (command, reason)) in operator_only.into_iter().enumerate() {
+        let holder = council.fx.task(&format!("Quoted override {index}"), "dk");
+        council.raise(&holder, line(&command));
+        let run = council.council_run(&holder, &format!("council-floor-{index}"));
+        let seated = council.seat(&run, &holder);
+        assert_eq!(seated["seated"], false, "{command}: {seated}");
+        let shown = seated["reason"].as_str().unwrap();
+        assert!(shown.contains(reason), "{command}: {shown}");
+        let open = council.request(&holder);
+        assert_eq!(open.state, DecisionRequestState::Open, "{command}");
+        assert!(open.act_council.is_none(), "{command}");
+        assert!(open.resolution.is_none(), "{command}");
+    }
+    assert!(!marker.exists(), "a disputed line ran");
+
+    let command = format!("echo ready > {ready_arg}");
+    let holder = council.fx.task("Ordinary rebuild", "dk");
+    council.raise(&holder, line(&command));
+    let run = council.council_run(&holder, "council-floor-ordinary");
+    let seated = council.seat(&run, &holder);
+    assert_eq!(seated["seated"], true, "{command}: {seated}");
+    assert_eq!(seated["approval"], "quorum", "{command}: {seated}");
+    let open = council.request(&holder);
+    assert_eq!(open.state, DecisionRequestState::Open, "{command}");
+    assert!(open.resolution.is_none(), "{command}: seating answered it");
+    assert!(!ready.exists(), "the ordinary line ran");
+    assert!(!marker.exists(), "a disputed line ran");
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     under_all_one_decline_sends_the_request_to_the_operator_with_the_tally,
@@ -1578,6 +1656,7 @@ crate::scenario_table!(
     a_council_approved_act_on_a_floor_operation_is_refused,
     a_pass_up_or_two_hours_sends_the_request_to_the_operator,
     a_council_approved_line_cannot_write_the_global_root,
+    a_normalized_orbit_line_stays_with_the_operator_and_an_ordinary_line_keeps_its_threshold,
     in_shadow_the_ballots_are_recorded_and_the_operator_still_decides,
     a_member_reads_no_identity_through_a_task_show,
     the_trigger_yields_one_council_for_each_request_a_council_may_approve,
