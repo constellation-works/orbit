@@ -230,7 +230,7 @@ function capacityDefault(payload) {
   return payload.capacity?.default_max_active_leaf_runs ?? 5;
 }
 
-function autoDrainConcurrencyControl(payload, form) {
+function autoDrainConcurrencyControl(payload, form, retainedInput = null) {
   const capacity = payload.capacity || {};
   const limit = autoDrainNumber(capacity.max_active_leaf_runs);
   const fallback = Number.isFinite(limit) && limit >= 1 ? String(Math.trunc(limit)) : "5";
@@ -240,12 +240,12 @@ function autoDrainConcurrencyControl(payload, form) {
   }
   const label = el("label", { class: "drain-field-label", text: "Parallel tasks" });
   label.htmlFor = "auto-drain-concurrency";
-  const input = el("input", { class: "drain-stepper-value mono", title: "Leaf-run concurrency (blank = runtime default)" });
+  const input = retainedInput || el("input", { class: "drain-stepper-value mono", title: "Leaf-run concurrency (blank = runtime default)" });
   input.id = "auto-drain-concurrency";
   input.type = "number";
   input.min = "1";
   input.placeholder = `auto (${capacity.default_max_active_leaf_runs ?? 5})`;
-  input.value = autoDrainHostForm().concurrency;
+  if (!retainedInput) input.value = autoDrainHostForm().concurrency;
   input.dataset.drainFocus = "concurrency";
   // The message sits under the whole settings row, not in this narrow column.
   const problem = el("div", { class: "operation-control-note drain-stop-note disabled-reason" });
@@ -264,7 +264,7 @@ function autoDrainConcurrencyControl(payload, form) {
     problem.hidden = valid;
     if (form.start) form.start.disabled = autoDrainStartBlocked(payload, form);
   };
-  input.addEventListener("input", () => {
+  input.oninput = () => {
     // Invalid text in <input type="number"> (such as "--" or "e") reports
     // value === "" with validity.badInput === true; keep the stored value
     // intact so it does not validate as blank/default.
@@ -272,7 +272,7 @@ function autoDrainConcurrencyControl(payload, form) {
       autoDrainHostForm().concurrency = input.value.trim();
     }
     form.syncConcurrency();
-  });
+  };
   const step = (delta, name) => {
     const button = el("button", { class: "drain-step", text: delta < 0 ? "−" : "+" });
     button.type = "button";
@@ -683,6 +683,12 @@ export function renderAutoDrainStart(payload, reasons) {
   const card = $("auto-drain-quick-start");
   const body = $("auto-drain-quick-start-body");
   if (!card || !body) return;
+  // A number input hides an unfinished exponent from its value property.
+  // Keep that editor itself across a repaint of the same visit so its text
+  // and badInput state survive until the operator corrects or clears it.
+  const oldInput = body.querySelector("#auto-drain-concurrency");
+  const visitKey = autoDrainOperationKey(payload, "editor");
+  const retainedInput = oldInput?.validity.badInput && oldInput.dataset.drainVisit === visitKey ? oldInput : null;
   body.textContent = "";
   const scope = autoDrainControlScope(payload);
   card.hidden = Boolean(reasons.submit) && !scope;
@@ -704,7 +710,7 @@ export function renderAutoDrainStart(payload, reasons) {
   body.append(
     autoDrainDurationControl(payload, form),
     form.durationProblem,
-    autoDrainConcurrencyControl(payload, form),
+    autoDrainConcurrencyControl(payload, form, retainedInput),
     form.problem,
     autoDrainCompletionControl(payload, reasons),
     autoDrainApproveControl(payload, reasons),
@@ -712,6 +718,7 @@ export function renderAutoDrainStart(payload, reasons) {
     autoDrainReviewControl(payload, reasons),
     autoDrainStartFoot(payload, form),
   );
+  form.concurrencyInput.dataset.drainVisit = visitKey;
   revealDockStart();
 }
 
