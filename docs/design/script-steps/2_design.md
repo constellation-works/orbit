@@ -777,15 +777,16 @@ set (§4 Files out).
   `orbit script history <name>` round it out.
 - **Doctor.** A `script sandbox` row, plus one finding per `stale` or `revoked` script
   that a job still references.
-- **Dashboard.** A Scripts view in the Automation area with grant state and diffs, and
-  the operator-only grant and revoke actions. Phase 4 ([ORB-21299]) shipped the view
-  (`GET /api/scripts`) with each script's state (granted, stale with the commit
-  that changed it, ungranted, revoked), digests, requested against granted
-  capabilities, the open `script_grant` request and the diff, plus the grant action
-  (`POST /api/scripts/<name>/grant`). The grant action is bound to the digest the
-  operator reviewed and answers the open request when there is one. Revoke stays on
-  the CLI. Answering a `script_grant` request from the dashboard's decision
-  surface also takes an operator session. The run view shows `script_execution`.
+- **Dashboard.** The Automation › Scripts view displays grant state and diffs,
+  including revoked status, and offers an operator-only grant action. Phase 4
+  ([ORB-21299]) shipped the view (`GET /api/scripts`) with each script's state
+  (granted, stale with the commit that changed it, ungranted, revoked), digests,
+  requested against granted capabilities, the open `script_grant` request and the
+  diff, plus the grant action (`POST /api/scripts/<name>/grant`). The grant action is
+  bound to the digest the operator reviewed and answers the open request when there
+  is one. Revocation is available through `orbit script revoke <name>` on the CLI.
+  Answering a `script_grant` request from the dashboard's decision surface also takes
+  an operator session. The run view shows `script_execution`.
 - **MCP.** `orbit.script.list` and `orbit.script.show` are read-only and grantable to
   agents. Grant and revoke are operator-only (§2).
 
