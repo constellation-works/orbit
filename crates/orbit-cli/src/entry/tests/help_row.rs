@@ -11,6 +11,17 @@ use crate::entry::discover::cli_command;
 /// `[possible values]`, `[default]` and `[env]` suffixes are not part of it.
 const MAX_SHORT_HELP_CHARS: usize = 120;
 
+/// Long-help prose is measured per paragraph, before clap appends metadata.
+const MAX_LONG_HELP_PARAGRAPH_CHARS: usize = 300;
+
+// Existing exceptions awaiting focused documentation work. Entries identify the
+// command and argument, so new oversized paragraphs do not silently pass.
+const LONG_HELP_ALLOWLIST: &[(&str, &str)] = &[
+    ("orbit plugin upgrade", "grant"),
+    ("orbit plugin enable", "scope"),
+    ("orbit doctor", "fix-orphan-task-stores"),
+];
+
 #[test]
 fn every_short_help_row_fits_one_short_line() {
     let mut tree = cli_command(&[], &orbit_common::Env::default());
@@ -56,5 +67,43 @@ fn record(path: &str, row: &str, text: &str, offenders: &mut Vec<String>) {
     let len = text.chars().count();
     if len > MAX_SHORT_HELP_CHARS {
         offenders.push(format!("{len:>4}  {path} {row}"));
+    }
+}
+
+#[test]
+fn every_long_help_argument_paragraph_is_bounded() {
+    let mut tree = cli_command(&[], &orbit_common::Env::default());
+    tree.build();
+    let mut offenders = Vec::new();
+    collect_long_help(&tree, "orbit", &mut offenders);
+    assert!(
+        offenders.is_empty(),
+        "long help paragraphs over {MAX_LONG_HELP_PARAGRAPH_CHARS} chars:\n{}",
+        offenders.join("\n")
+    );
+}
+
+fn collect_long_help(command: &Command, path: &str, offenders: &mut Vec<String>) {
+    for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
+        let name = arg.get_long().unwrap_or(arg.get_id().as_str());
+        let text = arg
+            .get_long_help()
+            .or_else(|| arg.get_help())
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        for paragraph in text.split("\n\n") {
+            let len = paragraph
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .count();
+            if len > MAX_LONG_HELP_PARAGRAPH_CHARS && !LONG_HELP_ALLOWLIST.contains(&(path, name)) {
+                offenders.push(format!("{len:>4}  {path} {name}"));
+            }
+        }
+    }
+    for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+        collect_long_help(sub, &format!("{path} {}", sub.get_name()), offenders);
     }
 }

@@ -32,7 +32,8 @@ pub struct MigrateCommand {
     /// Explicitly request the default non-destructive inspection mode
     #[arg(long, conflicts_with_all = ["confirm", "backfill_diff_stats", "backfill_task_crews", "backfill_dispatch_effort", "backfill_claimed_effort"])]
     pub dry_run: bool,
-    /// Apply pending migrations, then record diff stats for done tasks that landed before they were recorded
+    /// Apply pending migrations, then record diff stats for done tasks that landed before they
+    /// were recorded
     #[arg(long)]
     pub backfill_diff_stats: bool,
     /// Most done tasks one diff-stats backfill records (1-5000)
@@ -51,21 +52,14 @@ pub struct MigrateCommand {
     pub backfill_task_crews: bool,
     /// Apply pending migrations, then record the launch effort of agent invocations missing it
     ///
-    /// Reads the reasoning effort each agent invocation without a recorded
-    /// dispatch identity was launched with from its audited launch command, so
-    /// agent scorecards stop showing it as effort unknown. Invocations whose
-    /// launch cannot be matched, or whose matching launches disagree, stay
-    /// unknown; running it again changes nothing
+    /// Recover recorded launch effort. See the installed Orbit skill reference
+    /// `cli-flag-details.md` for details.
     #[arg(long, conflicts_with_all = ["backfill_diff_stats", "backfill_task_crews"])]
     pub backfill_dispatch_effort: bool,
     /// On a pull follower: migrate, then report claimed-leaf effort and model to the owner
     ///
-    /// Reports the reasoning effort and implementing model of each claimed leaf
-    /// this host settled, read from this host's own records, so the owner's
-    /// agent scorecards stop showing those attempts as effort unknown or model
-    /// unknown. Run --backfill-dispatch-effort here first when this host's
-    /// invocations predate dispatch identity. The owner never overwrites an
-    /// effort or model it holds; running it again records nothing new
+    /// Report settled leaf effort and model to the owner. See the installed Orbit skill reference
+    /// `cli-flag-details.md` for details.
     #[arg(long, conflicts_with_all = ["backfill_diff_stats", "backfill_task_crews", "backfill_dispatch_effort"])]
     pub backfill_claimed_effort: bool,
     /// Record the generation authority this command runs under as the workspace's protector

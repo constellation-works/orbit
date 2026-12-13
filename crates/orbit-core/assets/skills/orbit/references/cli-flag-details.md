@@ -1,0 +1,82 @@
+# CLI flag details
+
+## Flag details
+
+### Plugin enable grants
+
+Complete permission grant set to record (repeatable, comma-separated): fs, network, env_pass, orbit_tools, unsandboxed,
+agent_tools — or one of the reserved words `none` (revoke every grant), `all` (every grant) or `requested` (exactly what
+the manifest asks for). Replaces the recorded set when present; omitting --grant preserves it. A tool whose plugin
+requests a grant it has not been given registers inactive.
+
+Scope fs to particular roots with `fs=<root>[,<root>]`, in the manifest's template language ({{workspace}},
+{{plugin_state}}, absolute, or relative to the plugin root); the sandbox then opens only where those roots and the
+manifest's request overlap. Write a bare relative root after the first as `./<root>`, so it is not read as a mistyped
+grant name. Plain fs grants every root the manifest requests.
+
+### Plugin test grants
+
+Consent to these grants for this run (repeatable, comma-separated): fs, network, env_pass, orbit_tools, unsandboxed,
+agent_tools. Same names as `orbit plugin enable --grant`. Required when the manifest asks for an unconfined backend, a
+write root that resolves outside the run's temp directory, `network: any`, or `env_pass`, unless `--accept-requested` is
+set. Does not record a host grant.
+
+### Tool output fields
+
+For `orbit.task.list`, fields project each task row inside the `{tasks, total, truncated}` envelope, and the envelope's
+own keys stay. Other object output, such as the `orbit.search` response, keeps the named top-level keys of the object
+itself, so `--fields results` keeps the search records.
+
+Task writes (add/update/reject) return the record without append-heavy `comments` and `history`; naming those fields
+here requests them from the tool. A present `audit_warning` is retained because it reports a committed write whose audit
+row could not be saved.
+
+### Dispatch effort backfill
+
+Reads the reasoning effort each agent invocation without a recorded dispatch identity was launched with from its audited
+launch command, so agent scorecards stop showing it as effort unknown. Invocations whose launch cannot be matched, or
+whose matching launches disagree, stay unknown; running it again changes nothing
+
+### Claimed effort backfill
+
+Reports the reasoning effort and implementing model of each claimed leaf this host settled, read from this host's own
+records, so the owner's agent scorecards stop showing those attempts as effort unknown or model unknown. Run
+--backfill-dispatch-effort here first when this host's invocations predate dispatch identity. The owner never overwrites
+an effort or model it holds; running it again records nothing new
+
+### Workspace initialization force
+
+A missing or malformed identity is restored only for that exact binding; malformed bytes are archived first. Also
+replaces a checkout identity that no registration claims. On the declared owner's checkout, records a first source
+identity from a portable Git origin. An existing source identity requires `workspace source-remote rebind` to change.
+
+### Workspace initialization preset
+
+The file may set which shipped default routines and auto-tasks this workspace seeds (`[seeding]`), enable definitions an
+enabled plugin already seeded here (`[enable]`), and set workspace config keys `orbit config set` accepts (`[config]`).
+It never grants plugin permissions or enables a plugin. The whole file is validated before anything is written, and its
+name and digest are recorded.
+
+### Decision options
+
+JSON options for the decision request (2-4, or 1 with acts).
+
+Each option has a label, consequence and recommended flag. Optional risk_tier values are routine, reversible,
+irreversible, authority or spend; omitted means unknown, and any other value is refused.
+
+An option may include one to eight acts: Orbit runs these calls in order when the operator approves it. An orbit act
+names a registered tool that writes and its input object. A script act names a workspace script and its manifest input;
+it runs once as its own run and must be the option's last act.
+
+A free_form act carries one command line and the directory it runs in, with an optional timeout, environment names and
+head commit; it runs once as its own run, unsandboxed, on the operator's approval, and must be the option's last act.
+
+### Task artifact source
+
+Source file to store as a task artifact, up to 1 MiB, inside the workspace
+
+Any content is accepted; the media type comes from the file name, and unknown extensions are stored as
+application/octet-stream. Resolved against the current directory, not the checkout root, so a file that exists only at
+the checkout root is refused with the absolute path to pass. Then confined to the workspace checkout after symlink
+resolution: sources that escape it, including under `/tmp`, are refused, so write evidence under `.orbit/tmp/`
+(`$ORBIT_SCRATCH_DIR`)
