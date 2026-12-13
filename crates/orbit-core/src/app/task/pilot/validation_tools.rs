@@ -1178,14 +1178,21 @@ fn names_mcp_transport(sentence: &str) -> bool {
 
 /// `mcp` is the transport only as its own word (`over MCP`, `via MCP`,
 /// `over MCP/JSON-RPC`). Inside a path or identifier (`orbit-mcp`,
-/// `orbit_mcp`, `crates/orbit-mcp/...`) it names the crate. A `/` before
-/// `mcp` still marks a path segment, but a `/` after it starts a
-/// slash-delimited transport label, not a path.
+/// `orbit_mcp`, `crates/orbit-mcp/...`, `mcp/mod.rs`) it names the crate.
+/// A `/` before `mcp` still marks a path segment; a `/` after it marks a
+/// path too, except for the slash-delimited transport label `MCP/JSON-RPC`.
 fn mcp_transport_word(lowered: &str) -> bool {
     lowered.match_indices("mcp").any(|(index, matched)| {
         let before = lowered[..index].chars().next_back();
-        let after = lowered[index + matched.len()..].chars().next();
-        !before.is_some_and(is_path_or_identifier_char) && !after.is_some_and(is_mcp_trailing_char)
+        if before.is_some_and(is_path_or_identifier_char) {
+            return false;
+        }
+        let rest = &lowered[index + matched.len()..];
+        match rest.chars().next() {
+            None => true,
+            Some('/') => is_mcp_slash_transport_label(rest),
+            Some(character) => !is_mcp_trailing_char(character),
+        }
     })
 }
 
@@ -1194,9 +1201,19 @@ fn is_path_or_identifier_char(character: char) -> bool {
 }
 
 /// Characters that continue `mcp` as a path or identifier. Unlike
-/// [`is_path_or_identifier_char`], `/` is excluded: `MCP/JSON-RPC` names the
-/// transport with a slash-delimited label, while a crate path still fails on
+/// [`is_path_or_identifier_char`], `/` is excluded: it is handled by
+/// [`is_mcp_slash_transport_label`], while a crate path still fails on
 /// the separator before `mcp` (`crates/orbit-mcp/...`).
 fn is_mcp_trailing_char(character: char) -> bool {
     character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
+}
+
+/// A `/` after `mcp` is the transport only for the `MCP/JSON-RPC` label
+/// (`/json-rpc`, `/jsonrpc`). Any other slash continuation
+/// (`mcp/mod.rs`, `mcp/server/...`) is a relative path, not a transport.
+fn is_mcp_slash_transport_label(rest: &str) -> bool {
+    let Some(suffix) = rest.strip_prefix('/') else {
+        return false;
+    };
+    suffix.starts_with("json-rpc") || suffix.starts_with("jsonrpc")
 }
