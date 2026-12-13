@@ -22,8 +22,10 @@ use super::comment::{
     format_checkpoint_refusal_error, is_checkpoint_comment_json, sanitize_refusal_message,
 };
 use super::cycle::live_cycle_from_history;
-use super::due::{checkpoints, cycle_grant, started_cycles};
+use super::due::{checkpoints, cycle_grant, resident_wake_baseline, started_cycles};
 use super::guard::action_rows;
+use super::wake::ResidentWakeObservation;
+use super::would_wake::ConditionWakeBrief;
 use super::{ResidentDue, ResidentEffectiveAuthority, ResidentMandateState};
 use crate::app::notice::resident_cycle_mandate_of_run;
 use crate::app::task;
@@ -45,6 +47,17 @@ pub(crate) enum ResidentCycleEvent {
     ContinuityRebuilt { reason: String },
     /// The run ended with this provider conversation.
     ConversationCaptured { reference: String },
+}
+
+struct ResidentBriefInput<'a> {
+    task_id: &'a str,
+    mandate: &'a ResidentMandate,
+    effective: &'a ResidentEffectiveAuthority,
+    grant: &'a ResidentCycleGrant,
+    history: &'a [TaskHistoryEntry],
+    notices: Option<&'a [Notice]>,
+    condition_items: Option<&'a ConditionWakeBrief>,
+    now: DateTime<Utc>,
 }
 
 /// The cycle agent runs the mandate's crew, an explicit activity crew, while
@@ -101,19 +114,32 @@ pub fn begin_resident_cycle(
         && let Some(grant) = cycle_grant(&history, &live.cycle)
     {
         record_resident_cycle_run_crew(rt.host(), run_id, &mandate)?;
-        return launch_resident_cycle_brief(rt, &task_id, run_id, &mandate, &grant, &history, None);
+        return launch_resident_cycle_brief(
+            rt,
+            run_id,
+            ResidentBriefInput {
+                task_id: &task_id,
+                mandate: &mandate,
+                effective: &effective,
+                grant: &grant,
+                history: &history,
+                notices: None,
+                condition_items: None,
+                now,
+            },
+        );
     }
-    let mut due = super::due::resident_due(rt, &task, mandate.clone(), &history, now)?;
+    let mut due = super::due::resident_due(rt, &task, mandate.clone(), &effective, &history, now)?;
     if let Some(skip) =
         try_skip_resident_cycle_before_start(rt, &task_id, run_id, live.as_ref(), &due, now)?
     {
         return Ok(skip);
     }
-    // A sweep is the one wake that reads workspace attention: a heartbeat
-    // coinciding with it skips only while that read is unchanged.
+    // A heartbeat coinciding with a sweep skips only while the full qualifying
+    // attention read is complete and unchanged since the last sweep.
     let attention_moved = due.reasons.iter().any(|reason| reason == "sweep")
         && super::would_wake::ResidentWouldWake(rt)
-            .sweep_moved(&effective, &mut due.wake_observation);
+            .sweep_moved_from_read(due.qualifying_attention.as_ref(), &mut due.wake_observation);
     let may_skip =
         !attention_moved && may_skip_unchanged_heartbeat(rt, &task_id, &mandate, &due, now)?;
     record_resident_cycle_run_crew(rt.host(), run_id, &mandate)?;
@@ -141,12 +167,17 @@ pub fn begin_resident_cycle(
     let history = task::get_task_history(rt.stored(), &task_id)?;
     let brief = launch_resident_cycle_brief(
         rt,
-        &task_id,
         run_id,
-        &mandate,
-        &grant,
-        &history,
-        Some(&due.notices),
+        ResidentBriefInput {
+            task_id: &task_id,
+            mandate: &mandate,
+            effective: &effective,
+            grant: &grant,
+            history: &history,
+            notices: Some(&due.notices),
+            condition_items: Some(&due.condition_items),
+            now,
+        },
     )?;
     Ok(with_worktree_removal_error(brief, worktree_removal_error))
 }
@@ -243,7 +274,7 @@ fn try_skip_resident_cycle_before_start(
 /// Whether `reasons` are the heartbeat alone or the heartbeat with a sweep
 /// due in the same check. The sweep's findings are the wake baseline, which
 /// `baseline_unchanged` compares, plus the qualifying attention its read
-/// compares (`ResidentWouldWake::sweep_moved`). A sweep due alone, or with
+/// compares (`ResidentWouldWake::sweep_moved_from_read`). A sweep due alone, or with
 /// any other reason, still runs one.
 fn heartbeat_wake(reasons: &[String]) -> bool {
     reasons.iter().any(|reason| reason == "heartbeat")
@@ -440,19 +471,15 @@ fn record_unchanged_heartbeat_skip(
 
 fn launch_resident_cycle_brief(
     rt: &Run,
-    task_id: &str,
     run_id: &str,
-    mandate: &ResidentMandate,
-    grant: &ResidentCycleGrant,
-    history: &[TaskHistoryEntry],
-    notices: Option<&[Notice]>,
+    input: ResidentBriefInput<'_>,
 ) -> Result<Value, OrbitError> {
     let (worktree, worktree_error) =
         super::worktree::create_resident_cycle_worktree(rt.base(), run_id);
     let worktree_sha = worktree
         .as_ref()
         .and_then(|path| crate::app::task::commit_at(path, "HEAD").ok());
-    let mut brief = resident_brief(rt, task_id, mandate, grant, history, notices, worktree)?;
+    let mut brief = resident_brief(rt, input, worktree)?;
     brief["worktree_sha"] = json!(worktree_sha);
     if let Some(error) = worktree_error {
         brief["worktree_error"] = json!(error);
@@ -594,13 +621,19 @@ pub(super) fn synthesized_cycles(
 /// The brief a cycle's agent reads, in the checkpoint contract's order.
 fn resident_brief(
     rt: &Run,
-    task_id: &str,
-    mandate: &orbit_types::workflow::ResidentMandate,
-    grant: &ResidentCycleGrant,
-    history: &[TaskHistoryEntry],
-    notices: Option<&[orbit_types::record::Notice]>,
+    input: ResidentBriefInput<'_>,
     worktree: Option<std::path::PathBuf>,
 ) -> Result<Value, OrbitError> {
+    let ResidentBriefInput {
+        task_id,
+        mandate,
+        effective,
+        grant,
+        history,
+        notices,
+        condition_items,
+        now,
+    } = input;
     let comments = task::get_task_comments(rt.stored(), task_id)?;
     let all = checkpoints(task_id, &comments);
     // Heartbeat skips record scheduling state, not a new agent observation.
@@ -741,6 +774,15 @@ fn resident_brief(
         &observed,
         in_scope_notices,
     )?;
+    let resolved_conditions;
+    let condition_items = match condition_items {
+        Some(items) => items,
+        None => {
+            resolved_conditions =
+                rebuild_resumed_condition_brief(rt, effective, grant, &all, history, now);
+            &resolved_conditions
+        }
+    };
     let mut brief = json!({
         "task_id": task_id,
         "cycle_count": 1,
@@ -769,6 +811,9 @@ fn resident_brief(
         "open_requests": open_requests,
         "comments_since_last_cycle": messages,
         "wake": {"reasons": grant.reasons, "digest": grant.digest},
+        "condition_items": condition_items.items,
+        "condition_items_total": condition_items.total,
+        "condition_items_omitted": condition_items.omitted,
         // A manager asked for status: checkpoint even when idle.
         "status_request": grant.reasons.iter().any(|reason| reason == "status_request"),
         "notices": quoted_notices.entries,
@@ -785,6 +830,33 @@ fn resident_brief(
     }
     super::BlindSeats(rt.host()).project_consensus(&mut brief);
     Ok(brief)
+}
+
+fn rebuild_resumed_condition_brief(
+    rt: &Run,
+    effective: &ResidentEffectiveAuthority,
+    grant: &ResidentCycleGrant,
+    all_checkpoints: &[ResidentCheckpoint],
+    history: &[TaskHistoryEntry],
+    now: DateTime<Utc>,
+) -> ConditionWakeBrief {
+    let previous_baseline = all_checkpoints
+        .iter()
+        .rev()
+        .find(|checkpoint| checkpoint.cycle != grant.cycle)
+        .and_then(|checkpoint| resident_wake_baseline(history, &checkpoint.cycle));
+    let Ok(attention) =
+        super::would_wake::ResidentWouldWake(rt).qualifying_attention_at(effective, now)
+    else {
+        return ConditionWakeBrief::default();
+    };
+    let mut scratch = ResidentWakeObservation::default();
+    super::would_wake::apply_condition_wakes(
+        &attention.items,
+        previous_baseline.as_ref(),
+        now,
+        &mut scratch,
+    )
 }
 
 pub(super) fn resident_open_requests(

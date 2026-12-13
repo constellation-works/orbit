@@ -1,4 +1,4 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::attention::cursor;
 use orbit_common::governance::attention::filter::{AttentionFilter, attention_strings};
@@ -74,12 +74,25 @@ pub struct ResidentDueAttention<'a>(pub &'a Run);
 
 impl ResidentDueAttention<'_> {
     /// Execute a cache-only resident due attention read scoped to
-    /// `covered_workspaces`, returning the full candidate envelope including
-    /// `degraded` and `counts.truncated`.
+    /// `covered_workspaces` at the current clock time, returning the full
+    /// candidate envelope including `degraded` and `counts.truncated`.
+    #[cfg(feature = "test-support")]
     pub fn query(
+        &self,
+        input: Value,
+        covered_workspaces: &BTreeSet<String>,
+    ) -> Result<AttentionEnvelope, OrbitError> {
+        self.query_at(input, covered_workspaces, Utc::now())
+    }
+
+    /// Execute a cache-only resident due attention read scoped to
+    /// `covered_workspaces` at `now`, returning the full candidate envelope
+    /// including `degraded` and `counts.truncated`.
+    pub fn query_at(
         &self,
         mut input: Value,
         covered_workspaces: &BTreeSet<String>,
+        now: DateTime<Utc>,
     ) -> Result<AttentionEnvelope, OrbitError> {
         if let Some(object) = input.as_object_mut() {
             object.insert("candidate_read".into(), Value::Bool(true));
@@ -90,6 +103,7 @@ impl ResidentDueAttention<'_> {
             Some(covered_workspaces),
             source::ProviderRead::CacheOnly,
             Duration::from_secs(ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS),
+            now,
         )
     }
 }
@@ -110,6 +124,7 @@ impl AttentionQueryExec<'_> {
             resident_scope,
             source::ProviderRead::Live,
             workspace_read_timeout,
+            Utc::now(),
         )?;
         serde_json::to_value(response).map_err(|error| {
             OrbitError::Execution(format!("serialize attention response: {error}"))
@@ -123,6 +138,7 @@ impl AttentionQueryExec<'_> {
         resident_scope: Option<&BTreeSet<String>>,
         provider_read: source::ProviderRead,
         workspace_read_timeout: Duration,
+        now: DateTime<Utc>,
     ) -> Result<AttentionEnvelope, OrbitError> {
         let runtime = self.0;
         let filter = AttentionFilter::parse(input)?;
@@ -198,7 +214,6 @@ impl AttentionQueryExec<'_> {
         let mut workspaces = Vec::new();
         let mut items = Vec::new();
         let mut degraded = Vec::new();
-        let now = Utc::now();
         let acknowledged = known_hosts
             .into_iter()
             .filter(|peer| {

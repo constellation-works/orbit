@@ -49,10 +49,13 @@ impl AutomationResidentPort for AutomationPort<'_> {
         let Ok(mandate) = view.mandate else {
             return Ok(MandateDue::NotMember("mandate_invalid".into()));
         };
-        let due = resident_due(self.0, &task, mandate, &history, now)?;
+        let due = resident_due(self.0, &task, mandate, &effective, &history, now)?;
         if mode == MandateEvaluationMode::Live {
-            super::would_wake::ResidentWouldWake(self.0)
-                .record_if_changed(&task.id, &effective, now);
+            super::would_wake::ResidentWouldWake(self.0).record_if_changed_from_read(
+                &task.id,
+                due.qualifying_attention.as_ref(),
+                now,
+            );
         }
         let fingerprint = due.fingerprint();
         let crew = bundle_crew(Some(&due.mandate.crew));
