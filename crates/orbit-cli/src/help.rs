@@ -676,7 +676,7 @@ pub(crate) fn run_help_template(term_width: u16) -> String {
     let column = template_column(&[RUN_WORKFLOWS, RUN_AUDITS, RUN_MAINTENANCE], &[]);
     let width = width_option(term_width);
     format!(
-        "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\nOptions:\n{{options}}\n{{after-help}}",
+        "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\nOptions:\n{{options}}{{after-help}}",
         render_section("Workflows", RUN_WORKFLOWS, column, width),
         render_section("Audits", RUN_AUDITS, column, width),
         render_section("Maintenance", RUN_MAINTENANCE, column, width),
@@ -688,7 +688,7 @@ pub(crate) fn task_help_template(term_width: u16) -> String {
     let column = template_column(&[TASK_TASKS, TASK_HEALTH, TASK_BUNDLES], &[]);
     let width = width_option(term_width);
     format!(
-        "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\nOptions:\n{{options}}\n{{after-help}}",
+        "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\nOptions:\n{{options}}{{after-help}}",
         render_section("Tasks", TASK_TASKS, column, width),
         render_section("Health", TASK_HEALTH, column, width),
         render_section("Bundles", TASK_BUNDLES, column, width),
