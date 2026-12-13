@@ -886,6 +886,7 @@ function returnFocus(session) {
 function cancelOnEscape(node) {
   node.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || editing?.pending) return;
+    event.preventDefault();
     event.stopPropagation();
     closeEditor();
   });

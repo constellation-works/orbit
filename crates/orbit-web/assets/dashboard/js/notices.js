@@ -788,6 +788,7 @@ export async function fetchAndRenderNotices({ shareRecent = false } = {}) {
 
 function renderNotices(payload) {
   if (!$("notices-body")) return;
+  if (!admitBannerPaint(payload)) return;
   lastPayload = payload;
   renderNoticeBanner(payload);
   const open = noticesOf(payload, "open");

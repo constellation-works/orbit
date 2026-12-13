@@ -233,7 +233,7 @@ export function chooseDockMode(mode) {
   if (isResidentsRoute && mode === "residents") {
     if (route !== "tasks/residents") {
       url.hash = "tasks/residents";
-      window.history.replaceState(null, "", url);
+      window.history.replaceState(window.history.state, "", url);
       recordRoutedHref();
     }
     return;
@@ -252,7 +252,7 @@ export function chooseDockMode(mode) {
   }
   const rest = params.toString();
   url.hash = rest ? `tasks?${rest}` : "tasks";
-  window.history.replaceState(null, "", url);
+  window.history.replaceState(window.history.state, "", url);
   // replaceState bypasses the router, so mirror its Tasks-branch dock-route sync.
   setDockRouteShown(params.has("dock"));
   // ORB-19783: the router's last-routed address must follow this rewrite, or a
@@ -1025,11 +1025,28 @@ function wireLogVisibility() {
   document.addEventListener("visibilitychange", handleLogVisibilityChange);
 }
 
+function scheduleLogStreamRetry() {
+  if (logStreamRetryTimer !== null) return;
+  const delay = logStreamRetryMs;
+  logStreamRetryMs = Math.min(logStreamRetryMs * 2, LOG_STREAM_RETRY_MAX_MS);
+  logStreamRetryTimer = setTimeout(() => {
+    logStreamRetryTimer = null;
+    connectLogStream();
+  }, delay);
+}
+
 function connectLogStream() {
   logStreamWanted = true;
   closeLogStream();
   // A hidden tab opens nothing; becoming visible reconnects from the offset.
   if (document.hidden) return;
+  // A selected host that cannot be shown is not asked again until a refresh
+  // finds it reachable; keep a backed-off retry so recovery reconnects.
+  if (isHostUnavailable()) {
+    setLogStreamConnected(false);
+    scheduleLogStreamRetry();
+    return;
+  }
   const query = new URLSearchParams({ from: String(logStreamOffset), agent_from: String(logAgentStreamOffset) });
   if (logStreamCursor !== null) query.set("cursor", logStreamCursor);
   logStream = new EventSource(withHost(`/api/log/stream?${query}`));
@@ -1074,14 +1091,10 @@ function connectLogStream() {
   };
   logStream.onerror = () => {
     setLogStreamConnected(false);
-    if (!logStream || logStream.readyState !== EventSource.CLOSED) return;
+    if (!logStream) return;
+    if (logStream.readyState !== EventSource.CLOSED && !isHostUnavailable()) return;
     logStream.close();
     logStream = null;
-    const delay = logStreamRetryMs;
-    logStreamRetryMs = Math.min(logStreamRetryMs * 2, LOG_STREAM_RETRY_MAX_MS);
-    logStreamRetryTimer = setTimeout(() => {
-      logStreamRetryTimer = null;
-      connectLogStream();
-    }, delay);
+    scheduleLogStreamRetry();
   };
 }

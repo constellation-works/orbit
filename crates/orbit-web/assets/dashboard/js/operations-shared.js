@@ -436,9 +436,12 @@ export function cronText(cron, instant) {
   const every = /^\*\/(\d+)$/.exec(minute);
   // Steps restart at the hour: */45 alternates 45- and 15-minute gaps.
   if (every && Number(every[1]) > 0 && 60 % Number(every[1]) === 0 && hour === "*" && dow === "*") return `every ${every[1]} min`;
-  if (/^\d+$/.test(minute) && hour === "*" && dow === "*") return `hourly at :${pad(minute)}`;
-  if (/^\d+$/.test(minute) && /^\d+$/.test(hour) && dow === "*") return `daily ${pad(hour)}:${pad(minute)}${zone}`;
-  if (/^\d+$/.test(minute) && /^\d+$/.test(hour) && /^\d$/.test(dow)) {
+  const validMinute = /^\d+$/.test(minute) && Number(minute) <= 59;
+  const validHour = /^\d+$/.test(hour) && Number(hour) <= 23;
+  const validDow = /^\d$/.test(dow) && Number(dow) <= 7;
+  if (validMinute && hour === "*" && dow === "*") return `hourly at :${pad(minute)}`;
+  if (validMinute && validHour && dow === "*") return `daily ${pad(hour)}:${pad(minute)}${zone}`;
+  if (validMinute && validHour && validDow) {
     // Cron day-of-week runs 0-7 with both 0 and 7 naming Sunday.
     return `weekly ${CRON_DAYS[Number(dow) % 7] || dow} ${pad(hour)}:${pad(minute)}${zone}`;
   }

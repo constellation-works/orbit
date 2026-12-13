@@ -560,9 +560,10 @@ function renderReliability(payload) {
   if (!payload) return;
   const rel = reliabilityWindowFor(getWindow());
   if (!payloadHonorsWindow(payload, rel.window)) {
-    console.error(
-      `reliability payload window ${(payload.window || {}).label} rejected under ${rel.window} selection`,
-    );
+    const message = `Reliability payload window ${(payload.window || {}).label || "missing"} did not match ${rel.window}.`;
+    console.error(message);
+    const status = $("reliability-status");
+    if (status) status.textContent = message;
     return;
   }
   syncWindowSelectors();
@@ -644,9 +645,16 @@ function syncReliabilityScope(path = reliabilityPath()) {
 // under a green connection line. A same-scope refresh keeps the report under
 // "Refreshing…" or "Refresh failed; showing stale data".
 function fetchAndRenderReliability() {
-  const path = reliabilityPath();
+  const rel = reliabilityWindowFor(getWindow());
+  const path = `/api/metrics/reliability?window=${encodeURIComponent(rel.window)}`;
   syncReliabilityScope(path);
-  return requestPanel("reliability-status", path, () => fetchJson(path), renderReliability, "reliability-count");
+  return requestPanel("reliability-status", path, async () => {
+    const payload = await fetchJson(path);
+    if (!payload || !payloadHonorsWindow(payload, rel.window)) {
+      throw new Error(`Reliability payload window ${(payload?.window || {}).label || "missing"} did not match requested ${rel.window}`);
+    }
+    return payload;
+  }, renderReliability, "reliability-count");
 }
 
 // Idempotent attach, matching the scoreboard selector's contract. The scope

@@ -61,7 +61,7 @@ function renderSessionAccess(payload) {
   note.hidden = false;
 }
 
-function renderOperations(payload, { force = false } = {}) {
+function renderOperations(payload, { force = false, clock = true } = {}) {
   noteCronZone(payload);
   operationsState.lastOperations = payload;
   renderSessionAccess(payload);
@@ -84,7 +84,7 @@ function renderOperations(payload, { force = false } = {}) {
   const activeCount = routines.filter((routine) => routine.enabled).length;
   $("routines-count").textContent = workspace ? `${activeCount} active of ${routines.length} · ${workspace}` : "read-only";
   setRailSubtabCount("rail-count-ops-routines", workspace && routines.length ? `${activeCount}/${routines.length}` : "");
-  renderClock(payload);
+  if (clock) renderClock(payload);
   syncAutoTaskSchedulerNote();
   if (lastJobs) renderJobs(lastJobs);
 }
@@ -108,8 +108,11 @@ export async function fetchAndRenderOperations(subtab = operationsState.context.
   }
   const routines = fetchJson(withInactivePlugins("/api/routines"));
   throwFirstPanelError(await Promise.allSettled([
-    requestPanel("routines-body", "routines", () => routines, renderOperations, "routines-count"),
-    requestPanel("clock-body", "clock", () => routines, renderClock, "clock-host"),
+    requestPanel("routines-body", "routines", () => routines, (payload) => renderOperations(payload, { clock: false }), "routines-count"),
+    requestPanel("clock-body", "clock", () => routines, (payload) => {
+      noteCronZone(payload);
+      renderClock(payload);
+    }, "clock-host"),
   ]));
 }
 

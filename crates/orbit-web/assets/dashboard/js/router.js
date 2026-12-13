@@ -47,7 +47,7 @@ function markWorkspaceSelectorScope(fleetWide) {
 
 // Retired Drain and auto-drain links are
 // normalized in place so Back never gets trapped on a redirect.
-const TABS = ["tasks", "attention", "jobs", "leases", "fleet", "diagnostics", "analytics", "operations", "knowledge", "plugins", "config", "run-detail"];
+const TABS = ["tasks", "attention", "jobs", "leases", "fleet", "diagnostics", "analytics", "operations", "knowledge", "plugins", "config"];
 const DIAG_SUBTABS = ["incidents", "doctor"];
 // Health › Incidents views: `#diagnostics/incidents[/events|/errors]`.
 const INCIDENTS_VIEWS = ["incidents", "events", "errors"];
@@ -308,8 +308,7 @@ function setDiagSubtabImpl(ctx, name, view = ctx.getIncidentsView()) {
   if (diagMain) diagMain.style.display = fullWidthMain ? "none" : "";
   if (fullWidthMain) {
     $("diag-body").style.display = "none";
-    // Doctor runs on open, not on the poll: show the cached report or read one.
-    if (shown === "doctor" && ctx.openDoctor) ctx.openDoctor();
+    // Doctor runs via refreshDashboard once the route and scope settle.
     return;
   }
 
@@ -336,26 +335,20 @@ function setAnalyticsSubtabImpl(ctx, name, view = ctx.getReliabilityView()) {
   document.body.classList.toggle("reliability-active", shown === "pipeline");
   markWorkspaceSelectorScope(shown === "pipeline");
   // Pipeline aggregates across workspaces server-side, so it stays live in the
-  // aggregate view; Cost is per-workspace and does not.
+  // aggregate view; Cost is per-workspace and does not. The active subtab's
+  // fetch runs once through refreshDashboard after routing and scope settle.
   if (name === "cost" && isAggregateView()) {
     renderPanelPlaceholder("scoreboard-orchestration");
   }
-  // Metrics, Pipeline, Resources and Forecast read as soon as they open, not on the next tick.
-  if (shown === "metrics" && ctx.fetchMetrics) ctx.fetchMetrics();
-  if (shown === "pipeline" && ctx.fetchReliability) ctx.fetchReliability();
-  if (shown === "resources" && ctx.fetchResources) ctx.fetchResources();
-  if (shown === "forecast" && ctx.fetchForecast) ctx.fetchForecast();
-  if (shown === "experiments" && ctx.fetchExperiments) ctx.fetchExperiments();
 }
 
-// Agents shows one role at a time behind its secondary tabs, and reads it as
-// soon as it opens rather than on the next tick.
+// Agents shows one role at a time behind its secondary tabs; refreshDashboard
+// reads it once routing and scope settle.
 function setAgentsRoleImpl(ctx, name) {
   if (!AGENT_ROLES.includes(name)) name = AGENT_ROLES[0];
   ctx.setAgentsRole(name);
   const shown = typeof ctx.getAnalyticsSubtab === "function" ? ctx.getAnalyticsSubtab() === "agents" : true;
   syncViewTabs("agents-roles", name, shown);
-  if (ctx.fetchAgents) ctx.fetchAgents();
 }
 
 function setOperationsSubtabImpl(ctx, name) {
@@ -671,6 +664,7 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
   } else if (TABS.includes(head)) {
     top = head;
   } else {
+    if (head === "run-detail") legacyRoute = true;
     top = "tasks";
   }
   if (top !== "fleet") ctx.resetFleetView?.();
@@ -914,7 +908,6 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     const sub = ctx.setFleetTab ? ctx.setFleetTab(segments[1]) : null;
     hash = sub ? `#fleet/${sub}` : "#fleet";
   } else if (top === "attention") {
-    ctx.openAttention?.();
     hash = "#attention";
   } else {
     hash = `#${top}`;

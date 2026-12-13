@@ -340,27 +340,13 @@ function routerContext() {
     // callbacks (close over app.js scope)
     refreshDashboard,
     renderDiagnostics: () => renderDiagnostics(diagnosticsContext()),
-    // ORB-10588: Reliability › Pipeline aggregates server-side across
-    // workspaces, so opening it can fetch straight away instead of waiting
-    // for the next refresh tick (and without the aggregate-view guard the
-    // per-workspace views need).
-    fetchReliability: () => fetchAndRenderReliability().catch((e) => console.error("Failed to fetch reliability metrics", e)),
-    fetchMetrics: () => fetchAndRenderMetrics().catch((e) => console.error("Failed to fetch metrics", e)),
-    fetchResources: () => fetchAndRenderResources().catch((e) => console.error("Failed to fetch resource profiles", e)),
-    fetchForecast: () => fetchForecastView().catch((e) => console.error("Failed to fetch the forecast", e)),
     forecastTabRoute,
     setForecastTab,
     onForecastTabPick,
     // The experiment on screen is owned by experiments.js, which renders it.
-    fetchExperiments: () => fetchAndRenderExperiments().catch((e) => console.error("Failed to fetch experiments", e)),
     setExperimentId,
     experimentsRoute: () => experimentsRoute(),
     onExperimentTabPick,
-    fetchAgents: () => fetchAndRenderAgents().catch((e) => console.error("Failed to fetch the agent scorecard", e)),
-    // ORB-14830: Doctor reads its report when the view opens, never per tick.
-    openDoctor: () => openDoctor().catch((e) => console.error("Failed to run doctor", e)),
-    // Attention reads once per scope visit and on explicit Refresh, never per tick.
-    openAttention: () => openAttention().catch((e) => console.error("Failed to read attention", e)),
     fitLogPanelToViewport,
     setDrainView: (mode) => setDockMode(mode),
     setDockRouteShown,

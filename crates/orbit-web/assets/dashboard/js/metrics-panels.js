@@ -5,7 +5,7 @@ import { COMPLEXITY_LABELS, delta, fmtMs, previousLabel, seriesLabel, tasks } fr
 import { fmtTokens } from './metrics-tokens.js';
 import { fmtTurns } from './metrics-turns.js';
 import { diffCrewLabel, fmtLines } from './metrics-diff.js';
-import { coverageText, fmtAmount } from './metrics-friction.js';
+import { coverageText, fmtAmount, hasMeasuredAmount } from './metrics-friction.js';
 
 const LOW_ACTOR_SAMPLE = 5;
 const ACTORS_SHOWN = 7;
@@ -363,9 +363,12 @@ function frictionFamilyCard(payload) {
   // totals rather than only in a tooltip.
   const hasCoverage = families.some(({ total }) => total.excluded_invocations != null);
   const rows = families.map(({ label, unit, total, previous }) => {
-    const format = (count) => `${fmtAmount(unit, count)}${unit === "tokens" ? " tokens" : ""}`;
+    const format = (cell) => {
+      if (!hasMeasuredAmount(cell) || cell?.count == null) return "—";
+      return `${fmtAmount(unit, cell.count)}${unit === "tokens" ? " tokens" : ""}`;
+    };
     const coverage = total.excluded_invocations == null ? null : (coverageText(unit, total) || "complete");
-    return [label, format(total.count), ...(previous ? [format(previous.count)] : []), ...(hasCoverage ? [coverage] : [])];
+    return [label, format(total), ...(previous ? [format(previous)] : []), ...(hasCoverage ? [coverage] : [])];
   });
   const hasFriction = families.some(({ total, previous }) => total.count || previous?.count || total.excluded_invocations || previous?.excluded_invocations);
   const hasPrevious = families.some(({ previous }) => previous);
@@ -412,6 +415,10 @@ export function metricsPanelRows(trend, payload, rerender, { originLabels, linea
         [diff?.crews?.map(({ key, total }) => [key, total]), diff?.overall?.total.n, diff?.overall?.points.map(({ thin }) => thin), diff?.unavailable]]];
     case "friction":
       return [["metrics-friction", frictionFamilyCard(friction),
-        [friction?.families?.map(({ label, unit, total, previous }) => [label, unit, total.count, previous?.count, total.excluded_invocations, total.covered_invocations]), friction?.unavailable]]];
+        [friction?.families?.map(({ label, unit, total, previous }) => [
+          label, unit, total.count, previous?.count,
+          total.excluded_invocations, total.covered_invocations,
+          previous?.excluded_invocations, previous?.covered_invocations,
+        ]), friction?.unavailable]]];
   }
 }
