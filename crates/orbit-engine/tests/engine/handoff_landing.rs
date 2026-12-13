@@ -443,6 +443,7 @@ struct FakeForge {
     ops: Mutex<Vec<(String, Value)>>,
     updates: Mutex<Vec<HandoffLandingUpdate>>,
     history: Mutex<Vec<TaskHistoryEntry>>,
+    fail_stop: Mutex<bool>,
     ci_retry_policy: CiInfrastructureRetryPolicy,
 }
 
@@ -464,6 +465,7 @@ impl FakeForge {
             ops: Mutex::default(),
             updates: Mutex::default(),
             history: Mutex::default(),
+            fail_stop: Mutex::default(),
             ci_retry_policy: Default::default(),
         }
     }
@@ -1052,6 +1054,9 @@ impl_test_host! {
         }
 
         fn record_handoff_landing(&self, update: &HandoffLandingUpdate) -> Result<(), OrbitError> {
+            if is_stop(&update.step) && std::mem::take(&mut *self.fail_stop.lock().unwrap()) {
+                return Err(task_boundary_busy());
+            }
             let record_intent = |intent_id: &str, resolved: bool| {
                 let note = serde_json::to_string(&(intent_id, resolved, &update.evidence))
                     .expect("serialize claim_merge_intent note");
@@ -3648,6 +3653,50 @@ scenario_family! {
 }
 
 fn unsent_merge_holds_and_next_attempt_lands() {
+    let (_sb, forge, head, _) = forge_fixture(false, false);
+    forge.job(&head, passed(1, 11));
+    forge.with_state(|s| s.merge_not_sent = true);
+    *forge.fail_stop.lock().unwrap() = true;
+    let error = land_now(&forge).expect_err("unrecorded stop holds");
+    let message = error.to_string();
+    assert!(
+        matches!(
+            error,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                ..
+            }
+        ),
+        "{message}"
+    );
+    assert!(message.contains("candidate stays in review"), "{message}");
+    assert!(
+        message.contains("no stop or waiting gate was recorded"),
+        "{message}"
+    );
+    assert!(
+        message.contains("owner's landing outbox reopens"),
+        "{message}"
+    );
+    assert!(message.contains("`orbit task retry-handoff`"), "{message}");
+    let steps = forge.steps();
+    assert!(matches!(
+        steps.as_slice(),
+        [PublishIntent { .. }, ResolveIntent { merged: false, .. }]
+    ));
+    let before = forge.ops.lock().unwrap().len();
+    assert_landed(land_now(&forge), "retry after unrecorded stop");
+    let ops = forge.ops.lock().unwrap();
+    let retry = &ops[before..];
+    let status = retry.iter().position(|(op, _)| op == "pr.status").unwrap();
+    let merge = retry.iter().position(|(op, _)| op == "pr.merge").unwrap();
+    assert!(
+        status < merge,
+        "retry rechecks candidate before merging: {retry:?}"
+    );
+    drop(ops);
+    forge.assert_sent("pr.merge", 2, "one unsent merge and one retry");
+
     let (_sb, forge, head, _) = forge_fixture(false, false);
     forge.job(&head, passed(1, 11));
     forge.with_state(|s| s.merge_not_sent = true);
