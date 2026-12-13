@@ -163,14 +163,20 @@ recorded head is still the pull request's head, and every failed check is one th
 record names (a base-red hold that names none covers the whole head), the pass handles
 the pull request as follows:
 
-- **The base is still red.** The pass skips the task as `base_red` and spends no repair.
+- **The base is still red.** A clean pull request waits: the pass skips the task as
+  `base_red` and spends no repair. The same wait applies to a conflicting pull request
+  behind a held successor (see below). A conflicting pull request with no held successor
+  is repaired through the ledger at once, whatever the base reports, with the ordinary
+  repair reason.
 - **The base is green and the pull request is clean.** The pass merges the base into
   the branch through the same audited refresh delivery uses, so new checks start. This
   needs no agent and spends no repair. Each head is refreshed at most once per base tip.
   The pass output, task history (`pr_inherited_refresh`) and the drain log record the
   seconds from the failure being recorded to the new checks (`seconds_to_new_checks`).
-- **The base is green and the pull request conflicts.** The pass repairs it through the
-  ledger as for any conflict.
+- **The base is green and the pull request conflicts behind a held successor.** The pass
+  repairs it through the ledger as for any conflict, with `reason: inherited_base_cleared`.
+  A conflict with no held successor never waits for the base, so its ledger repair keeps
+  the ordinary reason.
 
 A failed check that no record names is repaired as usual.
 

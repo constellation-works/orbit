@@ -258,6 +258,29 @@ fn a_held_successor_routes_a_clean_pull_request_to_refresh_and_a_conflict_to_rep
 }
 
 #[test]
+fn a_conflict_without_a_held_successor_is_repaired_while_the_base_is_red() {
+    let fx = fixture();
+    let drain = fx.drain();
+    let leaf = fx.stopped_leaf(151, "review", Shelf::Review);
+    fx.blocked(&leaf, PUBLISHED, BOT, true, &[SHARD]);
+    record_inherited(&fx, &leaf, PUBLISHED, true);
+
+    // No held successor stands in: the conflict is repaired at once, whatever
+    // the base reports, with the ordinary repair reason.
+    base(&fx, "base-1", false);
+    let pass = fx.pass(&drain, "review", true);
+    let repaired = started_of(&pass, &leaf.task);
+    assert_eq!(repaired["blocker"], "conflict", "{pass}");
+    assert_eq!(repaired["source_run_id"], leaf.run, "{pass}");
+    assert!(
+        repaired.get("reason").is_none() || repaired["reason"].is_null(),
+        "{repaired}"
+    );
+    fx.assert_resumed(&leaf, 1);
+    assert!(refreshes(&fx).is_empty(), "{pass}");
+}
+
+#[test]
 fn a_stopped_drain_and_an_opted_out_task_refresh_nothing() {
     let fx = fixture();
     let drain = fx.drain();

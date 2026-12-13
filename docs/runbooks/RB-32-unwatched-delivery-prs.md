@@ -134,9 +134,9 @@ Completion then merges only when the run holds `--complete`. A review-only run l
 
 A head can fail a required check only because the base failed it too. The leaf records this as `pr_auto_fix_base_red` or `ci_base_suspect` in task history. When that record names the pull request's current head, and covers every failed check, the pass reads the base branch's required checks first:
 
-- While the base is red, the task is skipped as `base_red` and no repair is spent.
+- While the base is red, a clean pull request waits: the task is skipped as `base_red` and no repair is spent. The same wait applies to a conflicting pull request behind a held successor (see below). A conflicting pull request with no held successor is repaired through the ledger at once, whatever the base reports, with the ordinary repair reason.
 - Once the base is green, a clean pull request is refreshed: the pass merges the base into the branch through the audited refresh, and new checks start. No agent runs and no repair is spent. The refresh is recorded as `pr_inherited_refresh` (`reserved`, then its outcome), at most once per head and base tip. The pass's `auto_fix.started` entry has `action: "inherited_refresh"` and `seconds_to_new_checks`, the time from the recorded failure to the new checks.
-- Once the base is green, a conflicting pull request is repaired through the ledger, as any conflict is.
+- Once the base is green, a conflicting pull request behind a held successor is repaired through the ledger, as any conflict is, with `reason: "inherited_base_cleared"`. A conflict with no held successor never waits for the base, so its ledger repair keeps the ordinary reason.
 
 A failed check that the record does not name is repaired as usual.
 
