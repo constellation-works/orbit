@@ -133,6 +133,16 @@ export function setResidentDetailId(taskId) {
   }
 }
 
+/// Hash of the open resident detail when it names a mandate. Null while the
+/// dialog is closed or still on an empty-seat route (`seat:<name>`), which
+/// the router spells itself. A filled seat settles `ui.selected` on the live
+/// mandate inside the render above, so the router can keep that hash instead
+/// of writing the empty-seat URL back over the same history entry.
+export function residentDetailHash() {
+  if (!ui.selected || String(ui.selected).startsWith(SEAT_ROUTE)) return null;
+  return `#tasks/residents/${encodeURIComponent(ui.selected)}`;
+}
+
 function focusDetailsButton(taskId) {
   if (!taskId) return;
   document.querySelector(
