@@ -3038,8 +3038,8 @@ class RelativeImportTests(unittest.TestCase):
         with self.fixture_files(self.root, self.app_order_files(rows, sources)):
             return self.run_guard()
 
-    def ratchet_places(self, rows, sources):
-        """The wrong-direction places check-architecture-ratchet.py counts over the fixture."""
+    def wrong_direction_places(self, rows, sources):
+        """The wrong-direction places `app_order.py check-order` refuses over the fixture."""
         with self.fixture_files(self.root, self.app_order_files(rows, sources)):
             return app_order.wrong_direction(app_order.read_order(self.root),
                                              app_order.scan(self.root))
@@ -3152,14 +3152,14 @@ class RelativeImportTests(unittest.TestCase):
         self.assertIn("dependency direction guard passed", result.stdout)
 
     def test_app_glob_re_export_counts_one_wrong_direction_place_per_spelling(self):
-        # [ORB-31316] While resident sits above notice, check-architecture-ratchet.py
+        # [ORB-31316] While resident sits above notice, `app_order.py check-order`
         # counts a glob re-export as one wrong-direction place, grouped or not.
         rows = [("notice", "core", "`resident`"),
                 ("resident", "composing", app_order.NO_NAMES)]
         for relative, source in (("notice/plain.rs", "pub use crate::app::resident::*;\n"),
                                  ("notice/grouped.rs", "pub use crate::app::resident::{*};\n")):
             with self.subTest(path=relative):
-                places = self.ratchet_places(rows, {relative: source})
+                places = self.wrong_direction_places(rows, {relative: source})
                 self.assertEqual([(place.source, place.target, place.line) for place in places],
                                  [("notice", "resident", 1)])
 
@@ -4858,6 +4858,14 @@ class RunnerReportingTests(unittest.TestCase):
                                 super().__init__(args, *rest, **kwargs)
                                 if self.mine:
                                     spawned.append(self)
+
+                            def poll(self):
+                                # On Darwin a zombie-only group can yield EPERM.
+                                # Popen.send_signal then polls the leader, which
+                                # would reap our simulated unreapable child.
+                                if stubborn and self.mine:
+                                    return None
+                                return super().poll()
 
                             def wait(self, timeout=None):
                                 if not (stubborn and self.mine):

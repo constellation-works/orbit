@@ -4,13 +4,12 @@
 docs/architecture/orbit-core.md, section "App order", holds one table of the
 apps and subsystem units in order, lowest first, with each one's tier and, for
 an app or frame module, the apps it names
-(docs/design/architecture-restructure/2_design.md §5, "App tiers"). Three gates
+(docs/design/architecture-restructure/2_design.md §5, "App tiers"). Two gates
 read it through this module:
 
   check-architecture-map.py       every app has a row, and its mod.rs line matches it
   check-dependency-direction.sh   nothing names an app or unit above it, and an
                                   app names only the apps its row lists
-  check-architecture-ratchet.py   counts the places that name upward
 
   app_order.py check-order   fail when an app, frame module or unit names an
                              app or unit above it, or a leaf app names an app

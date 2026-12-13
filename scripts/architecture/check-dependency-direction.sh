@@ -2650,6 +2650,19 @@ if ! super_chains_into "$runtime_src" host "$runtime_run_names" crate-root; then
   fail=1
 fi
 
+# [ORB-28456] The chain is the whole crate: beside `lib.rs`, a top-level module
+# is one of the four layers, or test code (`tests`, `tests.rs`, `*_tests.rs`).
+for runtime_entry in "$runtime_src"/*; do
+  [[ -d "$runtime_entry" || "$runtime_entry" == *.rs ]] || continue
+  runtime_module="${runtime_entry##*/}"
+  case "$runtime_module" in
+    base | stored | host | run | base.rs | stored.rs | host.rs | run.rs | lib.rs) continue ;;
+    tests | tests.rs | *_tests.rs) continue ;;
+  esac
+  echo "orbit-runtime ${runtime_module} is outside the base, stored, host and run layers; move it into the layer it belongs to"
+  fail=1
+done
+
 # The builder is composition-only: a lower layer must not name it, nor an item
 # it owns that `lib.rs` re-exports at the crate root (`crate::Name` resolves to
 # `builder::Name`). An alias of the builder module itself (`pub use
