@@ -182,7 +182,8 @@ pub(crate) fn held_forge_observation_source(
 /// run published, but is not the exact owner-local single-task execution
 /// the next run's candidate resume authenticates, or pushed without an
 /// authenticated `pr_open` checkpoint, so a successor would only fail
-/// there. `None` when nothing is published or the source passes both.
+/// there. The source must also be the latest delivery bound to the task.
+/// `None` when nothing is published or the source passes all checks.
 pub(crate) fn published_owner_requeue_refusal(
     rt: &Host,
     task: &Task,
@@ -194,7 +195,18 @@ pub(crate) fn published_owner_requeue_refusal(
     if let Some(reason) = owner_source_identity_refusal(rt.stored(), &source, task)? {
         return Ok(Some(reason));
     }
-    Ok((!pr_open).then_some(OwnerSourceIdentityRefusal::PrCheckpointMissing))
+    if !pr_open {
+        return Ok(Some(OwnerSourceIdentityRefusal::PrCheckpointMissing));
+    }
+    // Completion retries inherit pr_open without rebinding the task. Setup
+    // passes the bound id to adoption, which also requires the immediate
+    // predecessor. A record under any other id would strand the successor.
+    if task.job_run_id.as_deref() != Some(run_id)
+        || newest_delivery(rt.stored(), task)?.is_none_or(|run| run.run_id != run_id)
+    {
+        return Ok(Some(OwnerSourceIdentityRefusal::PublicationBinding));
+    }
+    Ok(None)
 }
 
 /// Called under the final-recovery task lock; stored atomically with its
@@ -589,6 +601,17 @@ pub(in crate::app::run::resume::source_repair) fn stopped_failed_requeue_source_
     Ok((source_id.to_string(), source))
 }
 
+fn newest_delivery(rt: &Stored, task: &Task) -> Result<Option<JobRun>, OrbitError> {
+    let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
+        job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
+        task_id: Some(task.id.clone()),
+        limit: Some(1),
+        include_steps: false,
+        ..Default::default()
+    })?;
+    Ok(newest.into_iter().next())
+}
+
 /// Refuse on a discard at/after `source` creation or a newer run.
 /// `entries` is already-read history, preserving each path's read timing.
 pub(in crate::app::run::resume::source_repair) fn require_current_requeue_source(
@@ -603,15 +626,9 @@ pub(in crate::app::run::resume::source_repair) fn require_current_requeue_source
     }) {
         return Err(refuse("an operator discarded this run's candidate"));
     }
-    let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
-        task_id: Some(task.id.clone()),
-        limit: Some(1),
-        include_steps: false,
-        ..Default::default()
-    })?;
-    if newest.first().is_none_or(|run| run.run_id != source_id) {
-        if let Some(run) = newest.first().filter(|run| run.state == JobRunState::Held)
+    let newest = newest_delivery(rt, task)?;
+    if newest.as_ref().is_none_or(|run| run.run_id != source_id) {
+        if let Some(run) = newest.as_ref().filter(|run| run.state == JobRunState::Held)
             && let Some(held) = crate::app::run::get_job_run_backend(rt, &run.run_id)?
         {
             let in_held_lineage = held_completion_retry_lineage(rt, &held, task, Some(source_id))

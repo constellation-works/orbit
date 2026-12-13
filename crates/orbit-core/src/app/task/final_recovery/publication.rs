@@ -7,17 +7,17 @@ use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::FinalRecoveryAct;
 
 use super::FINAL_RECOVERY_UNRESUMABLE_PUBLICATION_EVENT;
-use super::plan::Plan;
+use super::plan::{Plan, RaisedDecision};
 use super::request::FinalRecoveryRequest;
-use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskPublicationPort};
+use crate::app::task::{OwnerSourceIdentityRefusal, SYSTEM_ACTOR_LABEL, TaskPublicationPort};
 use crate::runtime::Run;
 
 /// The escalation a requeue of `task` (by `step`) takes instead when the
 /// failed run published a candidate whose source the next run's
 /// candidate resume would refuse: preserving it would only admit a
 /// successor that fails before implementation. The plan records the
-/// failed identity predicate as a typed history entry and asks for a
-/// discard. `None` when nothing is published or the source passes.
+/// failed identity predicate as a typed history entry and identifies the
+/// recovery route. `None` when nothing is published or the source passes.
 pub(super) fn unresumable_publication(
     rt: &Run,
     task: &Task,
@@ -53,8 +53,18 @@ pub(super) fn unresumable_publication(
          source fails the check candidate resume applies: {reason}",
         request.run_id
     );
-    let human_action =
-        if reason == crate::app::task::OwnerSourceIdentityRefusal::PrCheckpointMissing {
+    let raise = if reason == OwnerSourceIdentityRefusal::PublicationBinding {
+        let owner = task.job_run_id.as_deref().unwrap_or("missing");
+        let action = format!(
+            "Keep the task blocked. Recovery run {} cannot requeue the publication bound to {owner}. \
+             Once all attempts have stopped and claims have cleared, verify the open pull request \
+             and its recorded head. If only the base needs updating, use `orbit.workflow` action \
+             `refresh` on {} to update that pull request.",
+            request.run_id, task.id
+        );
+        RaisedDecision::keep_blocked(&diagnosis, action, Vec::new())
+    } else {
+        let human_action = if reason == OwnerSourceIdentityRefusal::PrCheckpointMissing {
             format!(
                 "Discard the candidate (orbit task update {} --status backlog --discard-candidate) \
              so the next run implements fresh. This push has no authenticated pull request. \
@@ -71,19 +81,24 @@ pub(super) fn unresumable_publication(
                 task.id
             )
         };
+        RaisedDecision::asking_action(
+            &diagnosis,
+            Some(FinalRecoveryAct::Reversible),
+            &human_action,
+        )
+    };
     let note = serde_json::json!({
         "source_run_id": request.run_id,
         "step": step,
         "reason": reason.code(),
     });
-    let mut plan = Plan::escalated_asking_action(
+    let mut plan = Plan::escalated_with_decision(
         request,
         header,
         &diagnosis,
         "",
         Some(diagnosis.clone()),
-        &diagnosis,
-        (Some(FinalRecoveryAct::Reversible), &human_action),
+        raise,
     );
     plan.history.push(
         TaskHistoryEntry::new(

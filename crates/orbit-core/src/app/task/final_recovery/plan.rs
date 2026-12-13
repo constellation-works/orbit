@@ -390,6 +390,14 @@ impl RaisedDecision {
                 id = task.id
             ),
         };
+        Self::keep_blocked(summary, human_action, wait_history)
+    }
+
+    pub(super) fn keep_blocked(
+        summary: &str,
+        human_action: String,
+        wait_history: Vec<String>,
+    ) -> Self {
         Self {
             summary: summary.to_string(),
             answers: vec![DecisionAnswer {
