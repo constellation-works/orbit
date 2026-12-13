@@ -264,5 +264,5 @@ Process audit maps `ORBIT_AGENT_NAME` and `ORBIT_AGENT_MODEL` to an agent family
 
 - An invalid pair, such as `copilot` with a `claude-*` model, records `unknown` with a warning.
 - An agent envelope with no identity records `unknown` with a warning.
-- An **agent envelope** is a non-empty name and model, a truthy `ORBIT_MANAGED_RUN_CONTEXT` and `ORBIT_TASK_ACTOR_KIND=agent`.
+- An **agent envelope** is any one of a non-empty `ORBIT_AGENT_NAME`, a non-empty `ORBIT_AGENT_MODEL`, a truthy `ORBIT_MANAGED_RUN_CONTEXT` or `ORBIT_TASK_ACTOR_KIND=agent`.
 - An agent envelope takes precedence over `ORBIT_ACTOR`, the operator override and the OS username.

@@ -51,7 +51,7 @@ At most 3 experiments run at once in a workspace. `start` and `resume` refuse wh
 
 A readout gives a verdict only when at least 0.9 of each treatment arm's settled tasks received its treatment. Below 0.9, the verdict is `withheld` with reason `arm <arm> treatment delivered on <n>/<m> runs`.
 
-Both bounds are fixed [ORB-22808]. `experiments.max_running` and `experiments.min_delivered_rate` are [deprecated](15-validation.md#validation-and-errors).
+Both bounds are fixed. `experiments.max_running` and `experiments.min_delivered_rate` are now ordinary unknown settings ([unknown keys](15-validation.md#unknown-keys-and-tables)).
 
 ## Define, run, and delete experiments
 
@@ -189,7 +189,7 @@ Claimed leaves freeze the follower's draw and its evidence in pipeline state's `
 | Key | JSON type and bounds | Per-run effect |
 |---|---|---|
 | `workflow.explore.max_calls_per_run` | Integer, `1`–`100` | Compatibility only: retained for historical records; ignored since explorer removal. |
-| `visual_review.reviewer` | Boolean | Compatibility only: retained for historical records; ignored since visual review was removed [ORB-22807]. |
+| `visual_review.reviewer` | Boolean | Compatibility only: retained for historical records; ignored since visual review was removed. |
 
 Neither key has a per-run effect today. Values and their overlay digest travel in the task-bound `experiment_capture` on owner runs and in claim receipts. Workspace config is never rewritten.
 
@@ -526,4 +526,4 @@ A `binding` key in the input of any other submission is refused, including `orbi
 
 The intended plugin receives the selected role as compact `context.binding.role_json` and the lowercase SHA-256 of those exact UTF-8 bytes as `role_revision`. Orbit sorts object keys recursively, keeps array order and rejects datetimes and non-finite numbers. No path is forwarded. Role bodies stay out of run records and audits.
 
-A bound call to the intended plugin has an audit row that records the binding's name and revision in `plugin_binding`, whether the call was served or refused. This change configures no binding. Without a `[run_bindings]` table, every plugin call gets `context.binding: null`.
+A bound call to the intended plugin has an audit row that records the binding's name and revision in `plugin_binding`, whether the call was served or refused. Without a `[run_bindings]` table, every plugin call gets `context.binding: null`.

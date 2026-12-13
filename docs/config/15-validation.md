@@ -31,7 +31,7 @@ Config is parsed at startup, and invalid entries fail loudly.
 | ``crew `<x>`, which is disabled ([crews.<x>] enabled = false)`` | Run `orbit config set crews.<x>.enabled true`, or select an enabled crew |
 | `invalid type: string "…", expected a boolean` for `enabled` | Write `enabled = true` or `enabled = false`, unquoted |
 | `execution.codex.sandbox has invalid value '<x>'` | Use `read-only`, `workspace-write` or `danger-full-access` |
-| `operation.review_policy has invalid value '<x>'` | Use a supported legacy value or migrate to `[review]` |
+| `operation.review_policy (deprecated) has invalid value '<x>'` | Use a supported legacy value or migrate to `[review]` |
 
 A crew is a named provider and model; see [Crews and crew selection](06-crews.md).
 

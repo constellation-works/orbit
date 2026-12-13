@@ -222,6 +222,8 @@ request, head and code. The pass then lists the task under `auto_fix.skipped`, w
 hold code as its `reason`.
 
 - A task that a `completion.hold` rule keeps in review is skipped as `completion_held`.
+- A `delivery_repair_dispatched` hold left by an unsuccessful check repair (`pr_auto_fix_check_repair:`) is handed back through the repair ledger while a blocker remains, or to completion once the published head reports green required checks ([details](30-validation-holds.md#delivery_repair_dispatched)).
+- An auto-fix stop (`auto_fix_stopped:`) that no code above covers is handed back to completion once required checks are green.
 - Other holds keep their own next step.
 - The held leaf still counts as `held` in run history.
 

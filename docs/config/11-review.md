@@ -535,9 +535,9 @@ paths = [
   "crates/orbit-core/src/adapter/engine_host/actions/sandbox/**",
   "crates/orbit-core/src/app/run/pipeline/claude_credential.rs",
   "crates/orbit-core/src/app/plugin/secret.rs",
-  "crates/orbit-runtime/src/git_sandbox.rs",
-  "crates/orbit-runtime/src/plugin/sandbox_mask.rs",
-  "crates/orbit-runtime/src/plugin/secrets.rs",
+  "crates/orbit-runtime/src/host/exec/git_sandbox.rs",
+  "crates/orbit-runtime/src/host/plugin/sandbox_mask.rs",
+  "crates/orbit-runtime/src/host/plugin/secrets.rs",
 ]
 
 # The hardest tasks.

@@ -52,7 +52,7 @@ Two details of `execution.codex.sandbox`:
 
 **Stalled provider process.** A provider process that produces no stdout or stderr and uses no CPU for 30 minutes is ended. Its step fails as stalled, so the usual retry and recovery path runs. The wall-clock timeout still applies.
 
-Both limits are fixed (ORB-22808). `execution.proc_spawn_max_timeout_minutes` and `execution.agent_stall_minutes` are now ordinary unknown settings. See [validation and errors](15-validation.md#validation-and-errors).
+Both limits are fixed. `execution.proc_spawn_max_timeout_minutes` and `execution.agent_stall_minutes` are now ordinary unknown settings. See [validation and errors](15-validation.md#validation-and-errors).
 
 <a id="executionenv--the-agent-subprocess-environment"></a>
 

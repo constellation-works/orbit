@@ -97,9 +97,9 @@ from.
 | The task's crew | At a limit |
 |---|---|
 | From a purpose pool (`purpose:<purpose>`) | Drawn again from the pool's unlimited, enabled, positive-weight members, keeping their weights and the run's allowlist. With none left, it continues as a pool task does |
-| From a pool or the default (`pool:<tier>`, `type:<type>/<tier>`, `default`), or none | Limited members are removed and the rest renormalized, as with `--allow-crew`. Drawn again from the unlimited members of the current complexity pool |
-| From a type pool (`type:`) | Drawn first from its type pool's other unlimited members; see [Type pools at admission](21-crew-details.md#type-pools-at-admission) |
-| Named (`explicit`, or an older pin) | `wait`, the default, keeps the task in the backlog. `pool` draws from the unlimited members of its complexity pool |
+| From a pool or the default (`pool:<tier>`, `default`), or none | Limited members are removed and the rest renormalized, as with `--allow-crew`. Drawn again from the unlimited members of the current complexity pool |
+| From a type pool (`type:<type>/<tier>`) | Drawn first from its type pool's other unlimited members; see [Type pools at admission](21-crew-details.md#type-pools-at-admission) |
+| Named (`explicit`, or an older pin) | `wait`, the default, keeps the task in the backlog, except that an `auto-task:*` task is still redrawn from its complexity pool unless an operator changed its crew after an earlier reassignment. `pool` draws from the unlimited members of its complexity pool |
 | An explicit run crew (`--input crew=<name>` on `orbit run job`) | Not gated. It is the operator's decision. `crew_selection.provider_limit` records the limit |
 
 Admission writes a changed crew back to the task as `redraw:provider_limit`. A weighted

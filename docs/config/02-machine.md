@@ -242,7 +242,7 @@ Memory limits accept bytes with an optional `K`, `M`, `G` or `T` suffix, a perce
 
 Legacy booleans still load with a deprecation warning: `true` reads as `warn` (or `strict` beside `worker_containment_strict = true`), and `false` reads as `off`. Combining `worker_containment = false` with `worker_containment_strict = true` fails config load.
 
-Pass `--strict-worker-containment` on `orbit run ship` or `orbit run auto` to require strict mode for one invocation. The auto coordinator forwards it to leaf workers via `ORBIT_WORKER_CONTAINMENT_STRICT`.
+Pass `--strict-worker-containment` on `orbit run ship` or `orbit run auto` to require strict mode for one invocation. It is refused when `machine.worker_containment = "off"`, and it cannot be combined with `--pull`. The auto coordinator forwards it to leaf workers via `ORBIT_WORKER_CONTAINMENT_STRICT`.
 
 ### Linux systemd scopes
 
@@ -334,7 +334,7 @@ See [auto-concurrency §6](../design/auto-concurrency/2_design.md#6-pull-drains)
 
 ### Fixed auto-concurrency limits and removed keys
 
-These bounds are fixed [ORB-22808]:
+These bounds are fixed:
 
 | Limit | Fixed value | Rule |
 |---|---|---|
