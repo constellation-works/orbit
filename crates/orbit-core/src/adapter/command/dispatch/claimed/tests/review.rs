@@ -35,12 +35,12 @@ use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 use super::owner::broker::raw_call;
-use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
 };
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::runtime::Run;
 use crate::runtime::plugin::broker::{PeerAnchor, PluginBroker};
 
 pub(super) const FOLLOWER: &str = "hm_follower";
@@ -159,7 +159,7 @@ pub(super) struct Fixture {
     pub(super) global_root: PathBuf,
     pub(super) worktree: PathBuf,
     pub(super) owner: Arc<Owner>,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) attempt_id: String,
     pub(super) binding: WorkerInvocation,
 }
@@ -200,8 +200,8 @@ impl Fixture {
             owner.clone(),
         )
         .unwrap();
-        let workspace = runtime.workspace_id().unwrap();
-        let store = runtime.sqlite_store().unwrap();
+        let workspace = runtime.base().workspace_id().unwrap();
+        let store = runtime.stored().sqlite_store().unwrap();
         let (reservation, _) = store
             .write(|tx| {
                 crate::app::review::ledger::reserve(
@@ -245,12 +245,13 @@ impl Fixture {
 
     fn reviewer_at(&self, event: ReviewerInvocationEvent, now: chrono::DateTime<Utc>) {
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 crate::app::review::ledger::record_invocation(
                     tx,
-                    &self.runtime.workspace_id().unwrap(),
+                    &self.runtime.base().workspace_id().unwrap(),
                     &ReviewInvocationRecord {
                         lineage_key: LINEAGE,
                         attempt_id: &self.attempt_id,
@@ -311,7 +312,7 @@ impl Fixture {
 
     pub(super) fn serve(&self, activity: &str) -> PluginBroker {
         let run = self.run(activity);
-        let dispatch = Arc::new(RunDispatch::new(self.runtime.run().clone(), run.clone()));
+        let dispatch = Arc::new(RunDispatch::new(self.runtime.clone(), run.clone()));
         let broker = PluginBroker::start(&self.global_root, &run.run_id, dispatch).unwrap();
         broker.bind_anchor(PeerAnchor::Ancestor(
             process_start_key(std::process::id()).unwrap(),
@@ -363,7 +364,7 @@ impl Fixture {
             ..Default::default()
         };
         crate::adapter::command::dispatch::claimed::review::execute_brokered(
-            self.runtime.run(),
+            &self.runtime,
             &self.run("agent_review_repair"),
             &self.binding,
             GET,
@@ -561,7 +562,7 @@ fn the_broker_refuses_what_its_records_do_not_admit_without_reaching_the_owner()
     // What no nested `orbit` sends: fields that would widen the scope, a
     // certificate, and a tool outside the two.
     let serving = crate::adapter::command::dispatch::brokered::RunDispatch::new(
-        fixture.runtime.run().clone(),
+        fixture.runtime.clone(),
         fixture.run("agent_review_repair"),
     );
     for (case, tool, input) in [
@@ -846,8 +847,8 @@ fn a_reviewer_past_its_deadline_without_finishing_reaches_nothing() {
 fn a_run_two_open_attempts_name_reaches_nothing() {
     let fixture = Fixture::new();
     let broker = fixture.serve("agent_review_repair");
-    let store = fixture.runtime.sqlite_store().unwrap();
-    let workspace = fixture.runtime.workspace_id().unwrap();
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
+    let workspace = fixture.runtime.base().workspace_id().unwrap();
     let (reservation, _) = store
         .write(|tx| {
             crate::app::review::ledger::reserve(

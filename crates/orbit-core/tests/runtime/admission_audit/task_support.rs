@@ -1,6 +1,6 @@
 #![allow(missing_docs)]
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use std::process::Command;
 use tempfile::tempdir_in;
 
@@ -61,7 +61,7 @@ pub(crate) fn assert_isolated_child() {
     );
 }
 
-pub(crate) fn test_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+pub(crate) fn test_runtime() -> (tempfile::TempDir, Run) {
     assert_isolated_child();
     let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("create tempdir");
     let global_root = root.path().join("global");

@@ -10,7 +10,7 @@ use super::races::apply_input;
 
 fn target(workspace: &Workspace, status: TaskStatus) -> Task {
     task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: format!("Prerequisite in {status}"),
             description: "A local prerequisite.".into(),
@@ -39,7 +39,7 @@ fn apply(workspace: &Workspace, task: &Task, warnings: &[String]) -> Value {
 
 fn readiness(workspace: &Workspace, task: &Task) -> Value {
     let result = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &[],
         None,
         50,
@@ -68,7 +68,7 @@ fn named_unfinished_blockers_survive_approval_and_repilot_until_done() {
         let existing = target(&workspace, TaskStatus::Done);
         let task = workspace.task("Repair after the prerequisite");
         task::update_task_as_human(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             TaskUpdateParams {
                 dependencies: Some(vec![existing.id.clone()]),
@@ -104,7 +104,7 @@ fn named_unfinished_blockers_survive_approval_and_repilot_until_done() {
                 .dependencies(),
             [existing.id, blocker.id.clone()]
         );
-        task::approve_task(workspace.runtime.run(), &task.id, None, None).unwrap();
+        task::approve_task(&workspace.runtime, &task.id, None, None).unwrap();
         let waiting = readiness(&workspace, &task);
         assert_eq!(waiting["eligible"], false, "{waiting}");
         assert_eq!(waiting["reason"], "unmet_dependency", "{waiting}");
@@ -117,7 +117,7 @@ fn named_unfinished_blockers_survive_approval_and_repilot_until_done() {
             warnings
         );
         if status == TaskStatus::Review {
-            task::approve_task(workspace.runtime.run(), &blocker.id, None, None).unwrap();
+            task::approve_task(&workspace.runtime, &blocker.id, None, None).unwrap();
             let ready = readiness(&workspace, &task);
             assert_eq!(ready["eligible"], true, "{ready}");
             assert_eq!(ready["reason"], "ready", "{ready}");
@@ -130,9 +130,9 @@ fn terminal_missing_foreign_and_free_text_blockers_remain_warnings() {
     let done = target(&workspace, TaskStatus::Done);
     let rejected = target(&workspace, TaskStatus::Rejected);
     let archived = target(&workspace, TaskStatus::Proposed);
-    task::archive_task_as_operator(workspace.runtime.run(), &archived.id, false).unwrap();
+    task::archive_task_as_operator(&workspace.runtime, &archived.id, false).unwrap();
     let foreign = task::add_task(
-        workspace.linked_workspace().run(),
+        &workspace.linked_workspace(),
         TaskAddParams {
             title: "Other workspace prerequisite".into(),
             ..Default::default()
@@ -179,7 +179,7 @@ fn self_blockers_are_dropped_with_a_warning_and_other_metadata_applies() {
     for case in 0..4 {
         let task = workspace.task(&format!("Self-reference case {case}"));
         task::update_task_as_human(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             TaskUpdateParams {
                 dependencies: Some(vec![existing.id.clone()]),
@@ -291,7 +291,7 @@ fn a_pilot_dependency_cycle_refuses_the_entire_assessment() {
     let task = workspace.task("Cyclic assessment");
     let blocker = target(&workspace, TaskStatus::Backlog);
     task::update_task_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &blocker.id,
         TaskUpdateParams {
             dependencies: Some(vec![task.id.clone()]),
@@ -325,7 +325,7 @@ fn non_orb_prefixed_blockers_become_dependencies_in_a_non_orb_workspace() {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 
     let workspace = Workspace::new();
-    TaskRegistryStore::open(&task_registry_path(&workspace.runtime.global_root()))
+    TaskRegistryStore::open(&task_registry_path(&workspace.runtime.base().global_root()))
         .unwrap()
         .set_task_prefix("DANI")
         .unwrap();
@@ -351,7 +351,7 @@ fn non_orb_prefixed_blockers_become_dependencies_in_a_non_orb_workspace() {
             .unwrap(),
         warnings
     );
-    task::approve_task(workspace.runtime.run(), &task.id, None, None).unwrap();
+    task::approve_task(&workspace.runtime, &task.id, None, None).unwrap();
     let waiting = readiness(&workspace, &task);
     assert_eq!(waiting["eligible"], false, "{waiting}");
     assert_eq!(waiting["reason"], "unmet_dependency", "{waiting}");

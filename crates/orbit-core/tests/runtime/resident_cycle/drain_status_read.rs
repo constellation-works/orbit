@@ -16,7 +16,7 @@ use super::*;
 
 struct HostWorkspaces {
     targets: Vec<FederatedWorkspaceTarget>,
-    runtimes: OnceLock<Vec<OrbitRuntime>>,
+    runtimes: OnceLock<Vec<Run>>,
 }
 
 impl WorkspaceCatalog for HostWorkspaces {
@@ -41,37 +41,29 @@ impl WorkspaceCatalog for HostWorkspaces {
         })
     }
 
-    fn open(
-        &self,
-        target: &FederatedWorkspaceTarget,
-    ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
+    fn open(&self, target: &FederatedWorkspaceTarget) -> Result<orbit_runtime::Stored, OrbitError> {
         let index = self
             .targets
             .iter()
             .position(|known| known.workspace_id == target.workspace_id)
             .expect("the catalog opens only workspaces it resolved");
-        Ok(orbit_core::runtime::into_kernel(
-            self.runtimes.get().unwrap()[index].clone(),
-        ))
+        Ok(self.runtimes.get().unwrap()[index].stored().clone())
     }
 }
 
 /// Attach a second registered workspace sharing the host's `global` store.
-pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, OrbitRuntime, TempDir) {
+pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, Run, TempDir) {
     let (mut peers, root) = add_host_workspaces(fx, &["other"]);
     let other = peers.pop().unwrap();
-    (other.workspace_id().unwrap(), other, root)
+    (other.base().workspace_id().unwrap(), other, root)
 }
 
 /// Attach registered peers on the same owner host.
-pub(super) fn add_host_workspaces(
-    fx: &mut Fixture,
-    names: &[&str],
-) -> (Vec<OrbitRuntime>, TempDir) {
+pub(super) fn add_host_workspaces(fx: &mut Fixture, names: &[&str]) -> (Vec<Run>, TempDir) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let mut targets = vec![FederatedWorkspaceTarget {
-        workspace_id: fx.runtime.workspace_id().unwrap(),
-        name: fx.runtime.workspace_label(),
+        workspace_id: fx.runtime.base().workspace_id().unwrap(),
+        name: fx.runtime.base().workspace_label(),
         repo_root: fx.repo.clone(),
     }];
     let mut peers = Vec::new();
@@ -81,7 +73,7 @@ pub(super) fn add_host_workspaces(
         std::fs::write(repo.join(".orbit/config.toml"), CONFIG).unwrap();
         let runtime =
             orbit_core::composition::from_roots(&fx.global, &repo.join(".orbit")).unwrap();
-        let workspace_id = runtime.workspace_id().unwrap();
+        let workspace_id = runtime.base().workspace_id().unwrap();
         assert!(
             targets
                 .iter()
@@ -111,7 +103,7 @@ pub(super) fn add_host_workspaces(
 }
 
 fn drain_status(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     workspace: &str,
     capability: McpCapability,
 ) -> Result<Value, String> {
@@ -144,7 +136,7 @@ fn a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right(
     }
     let mut fx = fixture();
     let (other_id, other_runtime, _keep_other) = add_host_workspace(&mut fx);
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
 
     // Mandate with NO rights granted at all (never called `orbit resident grant`).
@@ -158,7 +150,7 @@ fn a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right(
             .expect("a cycle with no granted rights still reads its own workspace drain status");
         assert_status_payload(&reply, &home_id, false);
     });
-    resident::finish_resident_cycle(fx.runtime.run(), &run_no_grant).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run_no_grant).unwrap();
 
     // Mandate covering both `home` and `other`, with `workspaces` granted and
     // zero rights (`add: []`).
@@ -204,7 +196,7 @@ fn a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right(
             .expect("reads covered workspace drain status without rights");
         assert_status_payload(&other_reply, &other_id, false);
     });
-    resident::finish_resident_cycle(fx.runtime.run(), &run_multi).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run_multi).unwrap();
 
     // Also succeeds when the cycle holds a right (e.g. `dispatch`).
     let dispatch_mandate = fx.mandate(&watched);
@@ -266,7 +258,7 @@ fn drain_controls_from_a_cycle_and_status_outside_a_cycle_keep_operator_requirem
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     fx.grant(&mandate, &["dispatch"]);
@@ -331,7 +323,7 @@ fn drain_controls_from_a_cycle_and_status_outside_a_cycle_keep_operator_requirem
     });
 
     // (c) A finished (no longer live) resident cycle run.
-    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     fx.as_cycle_agent(&run, || {
         let error = drain_status(&fx.runtime, &workspace, McpCapability::Agent)
             .expect_err("finished resident cycle is refused");
@@ -362,7 +354,7 @@ struct RegisteredWorkspace {
     id: String,
     name: String,
     repo_root: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     _keep: TempDir,
 }
 
@@ -376,7 +368,7 @@ fn add_colliding_basename_workspaces(
     RegisteredWorkspace,
     RegisteredWorkspace,
 ) {
-    let label = fx.runtime.workspace_label();
+    let label = fx.runtime.base().workspace_label();
     let create = |registered_name: &str| {
         let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
         let repo_root = root.path().join(&label);
@@ -384,12 +376,12 @@ fn add_colliding_basename_workspaces(
         std::fs::write(repo_root.join(".orbit/config.toml"), CONFIG).unwrap();
         let runtime =
             orbit_core::composition::from_roots(&fx.global, &repo_root.join(".orbit")).unwrap();
-        assert_eq!(runtime.workspace_label(), label);
-        let id = runtime.workspace_id().unwrap();
+        assert_eq!(runtime.base().workspace_label(), label);
+        let id = runtime.base().workspace_id().unwrap();
         (id, registered_name.to_string(), repo_root, runtime, root)
     };
 
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let (covered_id, covered_name, covered_root, covered_raw, covered_keep) =
         create("covered-registered");
     let (label_id, label_name, label_root, label_raw, label_keep) = create(&label);
@@ -471,7 +463,7 @@ fn colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_drain_stat
     let mut fx = fixture();
     let (covered_other, uncovered_label_collision, uncovered_distinct_name) =
         add_colliding_basename_workspaces(&mut fx);
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let home_path = fx.repo.to_string_lossy().into_owned();
     let covered_path = covered_other.repo_root.to_string_lossy().into_owned();
     let label_collision_path = uncovered_label_collision
@@ -640,7 +632,7 @@ fn local_cli_route_reads_drain_status_for_a_live_cycle() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     let run = fx.cycle_run(&mandate, "resident-drain-status-cli");
@@ -712,7 +704,7 @@ fn denied_workflow_auto_without_mode_records_action_mode_and_liveness() {
     const FREE_TEXT: &str = "please dump this prompt into the audit row";
 
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     let run = fx.cycle_run(&mandate, "resident-drain-status-denial-audit");
@@ -785,7 +777,7 @@ fn denial_liveness_is_read_from_the_dispatching_env_not_the_runtime_env() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     let run = fx.cycle_run(&mandate, "resident-denial-liveness-dispatching-env");
@@ -804,7 +796,7 @@ fn denial_liveness_is_read_from_the_dispatching_env_not_the_runtime_env() {
     );
     let error =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-            fx.runtime.run(),
+            &fx.runtime,
             &dispatching,
             orbit_core::adapter::command::ToolCommandCall {
                 name: &tool,

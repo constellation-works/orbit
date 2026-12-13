@@ -3,7 +3,6 @@ use orbit_types::identity::{Crew, find_human_crew, resolve_crew};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use crate::RuntimeKernel;
 use crate::base::managed_env::non_empty;
 use crate::host::Host;
 
@@ -58,23 +57,6 @@ impl CrewAllowlist {
 
 /// A crew's provider, model and provider account.
 type CrewIdentity = (String, String, Option<String>);
-
-impl RuntimeKernel {
-    pub fn crew_allowlist(&self, names: &[String]) -> Result<Option<CrewAllowlist>, OrbitError> {
-        self.host().crew_allowlist(names)
-    }
-
-    pub fn crew_allowlist_permits(&self, allowlist: &CrewAllowlist, name: &str) -> bool {
-        self.host().crew_allowlist_permits(allowlist, name)
-    }
-
-    pub fn crew_allowlist_from_input(
-        &self,
-        input: &Value,
-    ) -> Result<Option<CrewAllowlist>, OrbitError> {
-        self.host().crew_allowlist_from_input(input)
-    }
-}
 
 impl Host {
     /// Build the run-scoped allowlist for `names` [ORB-11242].

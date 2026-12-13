@@ -87,8 +87,11 @@ enum ProviderFinalizationGuard {
 /// [ORB-10070] The same scan finalizes orphaned `pending` runs (claimed
 /// worker conclusively gone, or never claimed past the grace window) so a
 /// terminal parent's queued children cannot stay `pending` forever.
-pub(crate) fn reconcile_stale_job_runs_on_open(rt: &Run) {
-    match reconcile_stale_job_runs(rt, None) {
+pub(crate) fn reconcile_stale_job_runs_on_open<'a>(
+    stored: &Stored,
+    run: impl Fn() -> Result<&'a Run, OrbitError>,
+) {
+    match reconcile_candidates(stored, run, None, &mut ReconcilePass::default()) {
         Ok(0) => {}
         Ok(reconciled) => {
             tracing::info!(
@@ -318,6 +321,15 @@ pub(super) fn reconcile_stale_job_runs_with_pass(
     job_id: Option<&str>,
     pass: &mut ReconcilePass,
 ) -> Result<usize, OrbitError> {
+    reconcile_candidates(rt.stored(), || Ok(rt), job_id, pass)
+}
+
+fn reconcile_candidates<'a>(
+    stored: &Stored,
+    runtime: impl Fn() -> Result<&'a Run, OrbitError>,
+    job_id: Option<&str>,
+    pass: &mut ReconcilePass,
+) -> Result<usize, OrbitError> {
     let _scan = tracing::debug_span!(
         target: "orbit.core.job_run.reconcile",
         "stale_job_run_scan",
@@ -325,20 +337,17 @@ pub(super) fn reconcile_stale_job_runs_with_pass(
     )
     .entered();
     let runs = if let Some(job_id) = job_id {
-        rt.stored()
+        stored
             .stores()
             .jobs()
             .list_pending_or_running_job_runs(job_id)?
     } else {
-        rt.stored()
-            .stores()
-            .jobs()
-            .list_all_pending_or_running_runs()?
+        stored.stores().jobs().list_all_pending_or_running_runs()?
     };
 
     let mut reconciled = 0usize;
     for run in runs {
-        if reconcile_stale_job_run_with_pass(rt, &run, pass)? {
+        if reconcile_candidate(stored, &runtime, &run, pass)? {
             reconciled += 1;
         }
     }
@@ -354,62 +363,40 @@ fn reconcile_stale_job_run_with_pass(
     run: &JobRun,
     pass: &mut ReconcilePass,
 ) -> Result<bool, OrbitError> {
-    reconcile_stale_job_run_before_revalidation(rt, run, pass, || {})
+    reconcile_candidate(rt.stored(), || Ok(rt), run, pass)
 }
 
-fn reconcile_stale_job_run_before_revalidation<F>(
-    rt: &Run,
+/// Only finalization needs the engine and delivery ports. In particular a
+/// healthy, parked or still provider-owned row leaves those layers unopened.
+fn reconcile_candidate<'a>(
+    stored: &Stored,
+    runtime: impl FnOnce() -> Result<&'a Run, OrbitError>,
     run: &JobRun,
     pass: &mut ReconcilePass,
-    before_revalidation: F,
-) -> Result<bool, OrbitError>
-where
-    F: FnOnce(),
-{
-    reconcile_stale_job_run_before_revalidation_with_provider_probe(
-        rt,
-        run,
-        pass,
-        probe_process_liveness,
-        before_revalidation,
-    )
-}
-
-fn reconcile_stale_job_run_before_revalidation_with_provider_probe<F, P>(
-    rt: &Run,
-    run: &JobRun,
-    pass: &mut ReconcilePass,
-    provider_probe: P,
-    before_revalidation: F,
-) -> Result<bool, OrbitError>
-where
-    F: FnOnce(),
-    P: Fn(u32, Option<&str>) -> ProcessLiveness,
-{
+) -> Result<bool, OrbitError> {
     // Reconciliation finalizes orphans and repairs timing: it writes. A
     // write-free process can only read what the run record already says,
     // and attempting the write would fail the whole read command.
-    if rt.stored().is_write_free() {
+    if stored.is_write_free() {
         return Ok(false);
     }
     if terminal_run_timing_is_incomplete(run) {
-        return repair_terminal_job_run_timing(rt.stored(), run);
+        return repair_terminal_job_run_timing(stored, run);
     }
     if pass.has_healthy(run) {
         return Ok(false);
     }
-    if stale_job_run_diagnostic(run).is_none() || job_run_is_parked(rt.stored(), run) {
+    if stale_job_run_diagnostic(run).is_none() || job_run_is_parked(stored, run) {
         if !run.state.is_terminal() {
             pass.remember_healthy(run);
         }
         return Ok(false);
     }
-    if !provider_evidence_allows_orphan_finalization(rt.stored(), &run.run_id, &provider_probe) {
+    if !provider_evidence_allows_orphan_finalization(stored, &run.run_id, &probe_process_liveness) {
         return Ok(false);
     }
 
-    before_revalidation();
-    finalize_orphaned_job_run_with_provider_probe(rt, &run.run_id, &provider_probe)
+    finalize_orphaned_job_run_with_provider_probe(runtime()?, &run.run_id, &probe_process_liveness)
 }
 
 /// [ORB-10002] Orphaned runs (owner process conclusively gone) become

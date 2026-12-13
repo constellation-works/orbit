@@ -129,10 +129,10 @@ impl Command<'_, (ExperimentSettings, ConfiguredCrewRegistryProjection)> {
     /// Settings and the host crew registry for the authoring form.
     pub fn experiment_authoring() -> Self {
         Self::dashboard("experiment-authoring", |core| {
-            let runtime = core.runtime();
+            let runtime = core.base();
             Ok((
-                runtime.base().experiment_settings().clone(),
-                runtime.base().configured_crew_registry_projection(),
+                runtime.experiment_settings().clone(),
+                runtime.configured_crew_registry_projection(),
             ))
         })
     }
@@ -142,7 +142,7 @@ impl Command<'_, Vec<ExperimentProgress>> {
     /// Each experiment's progress.
     pub fn experiment_progress() -> Self {
         Self::dashboard("experiment-progress", |core| {
-            enrollment::experiment_progress(core.runtime().stored())
+            enrollment::experiment_progress(core.stored()?)
         })
     }
 }
@@ -151,7 +151,7 @@ impl<'a> Command<'a, ExperimentView> {
     /// The view of one experiment.
     pub fn experiment_view(id_or_name: &'a str) -> Self {
         Self::dashboard("experiment-view", move |core| {
-            lifecycle::experiment_view(core.runtime().stored(), id_or_name)
+            lifecycle::experiment_view(core.stored()?, id_or_name)
         })
     }
 
@@ -163,7 +163,7 @@ impl<'a> Command<'a, ExperimentView> {
         origin: DashboardOrigin,
     ) -> Self {
         Self::dashboard_write(DashboardOperation::Create, name, origin, move |core| {
-            lifecycle::create_experiment(core.runtime().stored(), name, input, by)
+            lifecycle::create_experiment(core.stored()?, name, input, by)
         })
     }
 
@@ -178,9 +178,7 @@ impl<'a> Command<'a, ExperimentView> {
             DashboardOperation::Update,
             id_or_name,
             origin,
-            move |core| {
-                lifecycle::update_experiment(core.runtime().stored(), id_or_name, input, by)
-            },
+            move |core| lifecycle::update_experiment(core.stored()?, id_or_name, input, by),
         )
     }
 
@@ -192,7 +190,7 @@ impl<'a> Command<'a, ExperimentView> {
         origin: DashboardOrigin,
     ) -> Self {
         Self::dashboard_write(change.operation(), id_or_name, origin, move |core| {
-            lifecycle::change_experiment(core.runtime(), id_or_name, change.into_change(), by)
+            lifecycle::change_experiment(core.run()?, id_or_name, change.into_change(), by)
         })
     }
 }
@@ -201,7 +199,7 @@ impl<'a> Command<'a, ExperimentReadout> {
     /// One experiment's readout.
     pub fn experiment_readout(id_or_name: &'a str, metric: Option<&'a str>) -> Self {
         Self::dashboard("experiment-readout", move |core| {
-            readout::experiment_readout(core.runtime().stored(), id_or_name, metric)
+            readout::experiment_readout(core.stored()?, id_or_name, metric)
         })
     }
 }

@@ -6,7 +6,7 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::{JobRun, JobRunState};
@@ -21,7 +21,7 @@ use crate::isolated_cli_fixture::Fixture;
 pub(crate) struct AgentsFixture {
     pub(crate) fixture: Fixture,
     pub(crate) workspace_root: PathBuf,
-    pub(crate) runtime: OrbitRuntime,
+    pub(crate) runtime: Run,
     pub(crate) workspace: String,
 }
 
@@ -41,7 +41,7 @@ impl AgentsFixture {
             orbit_core::composition::from_roots(&fixture.root, &workspace_root).unwrap(),
             ActorIdentity::human("agents-fixture"),
         );
-        let workspace = runtime.workspace_id().unwrap();
+        let workspace = runtime.base().workspace_id().unwrap();
         Self {
             fixture,
             workspace_root,
@@ -50,7 +50,7 @@ impl AgentsFixture {
         }
     }
 
-    pub(crate) fn reopen(&self) -> OrbitRuntime {
+    pub(crate) fn reopen(&self) -> Run {
         let _authority = orbit_common::test_env::unset(
             orbit_common::test_env::INHERITED_AUTHORITY_ENV
                 .iter()
@@ -61,7 +61,7 @@ impl AgentsFixture {
 
     pub(crate) fn add_task(&self, seed: &SeedRun<'_>) -> String {
         task::add_task(
-            self.runtime.run(),
+            &self.runtime,
             TaskAddParams {
                 title: seed.title.clone(),
                 description: seed.description.into(),
@@ -79,7 +79,7 @@ impl AgentsFixture {
     /// An agent's move into in-progress starts the attempt the run worked.
     pub(crate) fn start_task(&self, id: &str, model: &str) {
         task::update_task_with_identity(
-            self.runtime.run(),
+            &self.runtime,
             id,
             TaskUpdateParams {
                 status: Some(TaskStatus::InProgress),
@@ -93,7 +93,7 @@ impl AgentsFixture {
 
     pub(crate) fn finish_task(&self, id: &str, status: TaskStatus) {
         task::force_update_task_with_identity(
-            self.runtime.run(),
+            &self.runtime,
             id,
             TaskUpdateParams {
                 status: Some(status),
@@ -116,6 +116,7 @@ impl AgentsFixture {
     ) {
         let (started, finished) = window;
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
@@ -229,6 +230,7 @@ impl AgentsFixture {
         effort: Option<orbit_types::identity::ReasoningEffort>,
     ) -> i64 {
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
@@ -256,6 +258,7 @@ impl AgentsFixture {
         execution: Option<i64>,
     ) {
         self.runtime
+            .stored()
             .insert_invocation_trace_record(
                 &orbit_core::test_support::fixture_store::InvocationInsertParams {
                     agent_execution_id: execution,
@@ -297,6 +300,7 @@ impl AgentsFixture {
         payload: Value,
     ) {
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {

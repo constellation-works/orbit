@@ -20,11 +20,7 @@ pub fn accuracy<'a>(
         Operation::command("run", "profiles")
             .target(Some("host"), Some("resource_profiles".into())),
         move |core| {
-            crate::unit::workspace_auto::forecast_accuracy_selected(
-                core.runtime().stored(),
-                selection,
-                at,
-            )
+            crate::unit::workspace_auto::forecast_accuracy_selected(core.stored()?, selection, at)
         },
     )
 }
@@ -36,9 +32,7 @@ pub fn settlements<'a>(
 ) -> Command<'a, Vec<LeafSettlement>> {
     Command::new(
         Operation::command("run", "settlements").target(Some("execution_claim"), None),
-        move |core| {
-            crate::unit::distributed::leaf_settlements(core.runtime().stored(), since, reconcile)
-        },
+        move |core| crate::unit::distributed::leaf_settlements(core.stored()?, since, reconcile),
     )
 }
 
@@ -53,7 +47,7 @@ pub fn readiness<'a>(
         Operation::command("run", "readiness")
             .target(Some("workspace"), Some("auto_readiness".into())),
         move |core| {
-            let rt = core.runtime();
+            let rt = core.run()?;
             let (payload, statuses) =
                 crate::unit::workspace_auto::workspace_auto_readiness_with_statuses(
                     rt,
@@ -90,7 +84,7 @@ pub fn hydrate<'a, O: FollowerRunObserver>(
              instead",
             ),
         move |core| {
-            let rt = core.runtime();
+            let rt = core.stored()?;
             let root = rt.base().global_root();
             let caller = match inspect_machine_identity(&root)? {
                 MachineIdentityState::Present(identity) => identity.id,
@@ -101,7 +95,7 @@ pub fn hydrate<'a, O: FollowerRunObserver>(
                 }
             };
             let (request, observer) = make_observer(root, caller)?;
-            crate::unit::distributed::hydrate_leaf_run_evidence(rt.stored(), &request, &observer)
+            crate::unit::distributed::hydrate_leaf_run_evidence(rt, &request, &observer)
         },
     )
 }

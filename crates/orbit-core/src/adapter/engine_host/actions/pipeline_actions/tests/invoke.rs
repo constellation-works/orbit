@@ -18,7 +18,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::OrbitRuntime;
 use crate::adapter::engine_host::actions::pipeline_actions::invoke::invoke_and_wait_with;
 use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::run::PipelineWaitClock;
@@ -26,6 +25,7 @@ use crate::app::run::pipeline_success_guard;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::composition::tests::fixture::runtime_with_workspace_config;
+use crate::runtime::Run;
 
 /// A finished four-pilot `ci_failure_sweep_pipeline` run in the encoding
 /// before compaction: each pilot's wait entry carries the child's whole
@@ -61,7 +61,7 @@ impl PipelineWaitClock for FakeClock<'_> {
 #[test]
 fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
     let (_root, runtime, _) = runtime_with_workspace_config(None);
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let parent = jobs
         .insert_job_run("ci_failure_sweep_pipeline", 1, Utc::now(), None, None)
         .expect("insert sweep");
@@ -87,7 +87,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
         .map(|entry| {
             assert!(entry["pipeline"].is_object(), "recorded entry: {entry}");
             invoke_and_wait_with(
-                runtime.run(),
+                &runtime,
                 "invoke_and_wait",
                 &json!({
                     "job_name": "task_pilot_pipeline",
@@ -122,7 +122,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
 
     // The fan-in checkpoint and the terminal write, as the engine makes them.
     let collected = Value::Array(summaries);
-    crate::adapter::engine_host::EngineHost::new(runtime.run())
+    crate::adapter::engine_host::EngineHost::new(&runtime)
         .checkpoint_step(
             &parent.run_id,
             2,
@@ -136,6 +136,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
         .expect("finish sweep");
 
     let stored_bytes = runtime
+        .stored()
         .sqlite_store()
         .expect("store")
         .connection()
@@ -201,8 +202,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 /// A running parent gate and a running child, both owned by this process, so
 /// cancelling the child signals nothing.
-fn running_run(runtime: &OrbitRuntime, job: &str, input: Option<Value>) -> String {
-    let jobs = runtime.stores().jobs();
+fn running_run(runtime: &Run, job: &str, input: Option<Value>) -> String {
+    let jobs = runtime.stored().stores().jobs();
     let run = jobs
         .insert_job_run(job, 1, Utc::now(), input, None)
         .expect("insert run");
@@ -220,7 +221,7 @@ fn running_run(runtime: &OrbitRuntime, job: &str, input: Option<Value>) -> Strin
 /// Run the gate's `dispatch_child` against `child`, its wait expiring at the
 /// gate's dispatch timeout unless `on_sleep` settles the child first.
 fn dispatch_child(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     parent: &str,
     child: &str,
     on_timeout: Option<&str>,
@@ -242,13 +243,13 @@ fn dispatch_child(
         on_sleep,
     };
     let summary = invoke_and_wait_with(
-        runtime.run(),
+        runtime,
         "invoke_and_wait",
         &input,
         |_| Ok(json!({"run_id": child, "queued": false})),
         |_| {
             let result = crate::app::run::wait_pipeline_runs_readout(
-                runtime.run(),
+                runtime,
                 &[child.to_string()],
                 GATE_TIMEOUT_SECONDS,
                 GATE_POLL_SECONDS,
@@ -265,7 +266,7 @@ fn dispatch_child(
 
 /// The parent's dispatch record of `child`: its phase and the status it closed on.
 fn dispatch_record(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     parent: &str,
     child: &str,
 ) -> (ChildDispatchPhase, Option<String>) {
@@ -280,7 +281,7 @@ fn dispatch_record(
     (dispatch.phase, dispatch.child_status.clone())
 }
 
-fn run_state(runtime: &OrbitRuntime, run_id: &str) -> JobRunState {
+fn run_state(runtime: &Run, run_id: &str) -> JobRunState {
     crate::app::run::get_job_run_backend(runtime.stored(), run_id)
         .expect("read run")
         .expect("run exists")
@@ -303,7 +304,7 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "base"]);
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Deliver past the gate deadline".into(),
             description: "A delivery still validating when its gate stops waiting.".into(),
@@ -357,14 +358,15 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
         child_run.pid_start_time = None;
     }
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &child_run, None)
+                .put(&runtime.base().workspace_id().unwrap(), &child_run, None)
         })
         .unwrap();
-    crate::adapter::engine_host::EngineHost::new(runtime.run())
+    crate::adapter::engine_host::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -377,6 +379,7 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     // The child got as far as `validate`: everything before it recorded an
     // output, and the implementation is still uncommitted in its worktree.
     runtime
+        .stored()
         .stores()
         .jobs()
         .update_run_state(&child, &mut |_, state| {
@@ -480,6 +483,7 @@ fn a_child_that_finishes_as_the_wait_expires_reports_its_own_outcome() {
             >= Duration::from_secs(GATE_TIMEOUT_SECONDS)
         {
             runtime
+                .stored()
                 .stores()
                 .jobs()
                 .finalize_job_run(&child, JobRunState::Success, Utc::now(), Some(1))

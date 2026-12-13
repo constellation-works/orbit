@@ -12,7 +12,7 @@ use orbit_core::app::experiment::{
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::DispatchError;
 use orbit_store::contract::{ExperimentAssignment, V2AuditEventInsertParams};
@@ -30,7 +30,7 @@ use crate::git_test_support;
 struct Fixture {
     _root: TempDir,
     repo: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
 }
 
@@ -51,8 +51,8 @@ impl Fixture {
         git(&repo, &["config", "user.name", "Fixture"]);
         let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             _root: root,
@@ -74,7 +74,7 @@ impl Fixture {
 
     fn task(&self, tags: &[&str]) -> String {
         task::add_task(
-            self.runtime.run(),
+            &self.runtime,
             TaskAddParams {
                 title: "Tag instruction fixture".into(),
                 description: "A task whose tags select instructions.".into(),
@@ -114,7 +114,7 @@ impl Fixture {
         task: &str,
     ) -> Result<Vec<TagInstruction>, DispatchError> {
         Dispatch::tag_instructions_for_activity(
-            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
             run,
             activity,
             &json!({ "task_id": task }),
@@ -283,7 +283,11 @@ fn the_run_record_lists_the_instructions_each_dispatch_received() {
     let task = fx.task(&["ui"]);
     let run = fx.run(&task, None);
     assert_eq!(
-        fx.runtime.collect_run_tag_instructions(&run).unwrap().state,
+        fx.runtime
+            .stored()
+            .collect_run_tag_instructions(&run)
+            .unwrap()
+            .state,
         "unavailable",
         "a run without v2 audit evidence cannot say what it received"
     );
@@ -301,8 +305,9 @@ fn the_run_record_lists_the_instructions_each_dispatch_received() {
     .enumerate()
     {
         fx.runtime
+            .stored()
             .insert_v2_audit_event(&V2AuditEventInsertParams {
-                workspace_id: fx.runtime.workspace_id().unwrap(),
+                workspace_id: fx.runtime.base().workspace_id().unwrap(),
                 event_id: format!("invalid-{index}"),
                 source: "v2_envelope".into(),
                 schema_version: 1,
@@ -316,11 +321,16 @@ fn the_run_record_lists_the_instructions_each_dispatch_received() {
             })
             .unwrap();
         assert_eq!(
-            fx.runtime.collect_run_tag_instructions(&run).unwrap().state,
+            fx.runtime
+                .stored()
+                .collect_run_tag_instructions(&run)
+                .unwrap()
+                .state,
             "unavailable"
         );
         assert_eq!(
             fx.runtime
+                .stored()
                 .collect_run_recovery_attempts(&run)
                 .unwrap()
                 .state,
@@ -328,6 +338,7 @@ fn the_run_record_lists_the_instructions_each_dispatch_received() {
         );
         assert_eq!(
             fx.runtime
+                .stored()
                 .collect_bounded_run_detail(&run, 0, 10, 128)
                 .unwrap()
                 .state,
@@ -355,8 +366,9 @@ fn the_run_record_lists_the_instructions_each_dispatch_received() {
         },
     };
     fx.runtime
+        .stored()
         .insert_v2_audit_event(&V2AuditEventInsertParams {
-            workspace_id: fx.runtime.workspace_id().unwrap(),
+            workspace_id: fx.runtime.base().workspace_id().unwrap(),
             event_id: event.envelope.event_id.clone(),
             source: "v2_envelope".into(),
             schema_version: 1,
@@ -370,10 +382,15 @@ fn the_run_record_lists_the_instructions_each_dispatch_received() {
         })
         .unwrap();
 
-    let listed = fx.runtime.collect_run_tag_instructions(&run).unwrap();
+    let listed = fx
+        .runtime
+        .stored()
+        .collect_run_tag_instructions(&run)
+        .unwrap();
     assert_eq!(listed.state, "observed");
     assert_eq!(
         fx.runtime
+            .stored()
             .collect_run_recovery_attempts(&run)
             .unwrap()
             .state,
@@ -381,6 +398,7 @@ fn the_run_record_lists_the_instructions_each_dispatch_received() {
     );
     assert_eq!(
         fx.runtime
+            .stored()
             .collect_bounded_run_detail(&run, 0, 10, 128)
             .unwrap()
             .state,
@@ -446,22 +464,18 @@ fn experiment_suppression_applies_before_prompt_budget_on_owner() {
         actor.clone(),
     )
     .unwrap();
-    experiment::change_experiment(
-        fx.runtime.run(),
-        &created.id,
-        ExperimentChange::Start,
-        actor,
-    )
-    .unwrap();
+    experiment::change_experiment(&fx.runtime, &created.id, ExperimentChange::Start, actor)
+        .unwrap();
 
     let assign = |task_id: &str, arm_name: &str| {
         fx.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 experiment::assign_experiments(
                     tx,
-                    &fx.runtime.workspace_id().unwrap(),
+                    &fx.runtime.base().workspace_id().unwrap(),
                     task_id,
                     AssignmentMode::AdmitEnabled,
                     &|records, _, _| {

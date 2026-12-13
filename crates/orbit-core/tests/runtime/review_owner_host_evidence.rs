@@ -288,7 +288,7 @@ fn owner_landing_host_replay_refuses_candidate_and_task_drift() {
         fixture.put_report(&report(&fixture));
         if case == "meaning" {
             orbit_core::app::task::update_task_with_identity(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 &fixture.task_id,
                 orbit_core::app::task::TaskUpdateParams {
                     description: Some("The operator changed the task's intent".into()),

@@ -238,7 +238,7 @@ impl Recovery for EngineHost<'_> {
         step_id: &str,
         scope: &RebaseRecoveryAttemptScope,
     ) -> Result<u64, DispatchError> {
-        checkpoints::begin_rebase_recovery_attempt(self.runtime.base(), run_id, step_id, scope)
+        checkpoints::begin_rebase_recovery_attempt(self.runtime.stored(), run_id, step_id, scope)
     }
 
     fn checkpoint_rebase_recovery(
@@ -256,7 +256,7 @@ impl Recovery for EngineHost<'_> {
         step_id: &str,
         checkpoint: &Value,
     ) -> Result<bool, OrbitError> {
-        checkpoints::verify_rebase_recovery(self.runtime.base(), run_id, step_id, checkpoint)
+        checkpoints::verify_rebase_recovery(self.runtime.stored(), run_id, step_id, checkpoint)
     }
 
     fn rebase_recovery_attempts(
@@ -264,7 +264,7 @@ impl Recovery for EngineHost<'_> {
         run_id: &str,
         step_id: &str,
     ) -> Result<Vec<RebaseRecoveryAttemptScope>, OrbitError> {
-        checkpoints::rebase_recovery_attempts(self.runtime.base(), run_id, step_id)
+        checkpoints::rebase_recovery_attempts(self.runtime.stored(), run_id, step_id)
     }
 
     fn tool_context_for_activity(

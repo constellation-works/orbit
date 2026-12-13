@@ -1849,7 +1849,11 @@ fn read_only_doctor_leaves_stale_runs_and_pull_reservations_as_found() {
     let seed = |fx: &Fx, ws_name: &str, rid: &str, job: &str| {
         fx.ok(&format!("workspace init --name {ws_name}"));
         let rt = orbit_core::composition::from_roots(&fx.0.home.join(".orbit"), &fx.ws());
-        let ws_id = rt.expect("runtime").workspace_id().expect("workspace id");
+        let ws_id = rt
+            .expect("runtime")
+            .base()
+            .workspace_id()
+            .expect("workspace id");
         let mut gone = std::process::Command::new("true").spawn().expect("spawn");
         let dead_pid = gone.id();
         gone.wait().expect("wait");

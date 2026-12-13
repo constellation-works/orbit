@@ -8,7 +8,7 @@
 mod outcomes {
     use chrono::Utc;
     use orbit_core::app::agent::VisionProbeResult;
-    use orbit_core::runtime::OrbitRuntime;
+    use orbit_core::runtime::Run;
     use orbit_core::test_support::{
         RUN_ID_PLACEHOLDER, install_substitute_pipeline_worker, pipeline_worker_observer_completed,
     };
@@ -81,15 +81,14 @@ mod outcomes {
             crate::dispatch_admission::PressureProbe::calm(),
         );
         let crews: Vec<_> = cases.iter().map(|(crew, _)| crew.to_string()).collect();
-        let report = orbit_core::app::agent::vision_probe(runtime.run(), &crews, 60).unwrap();
+        let report = orbit_core::app::agent::vision_probe(&runtime, &crews, 60).unwrap();
         // Reap every substitute before inspecting results or dropping its roots.
         let deadline = Instant::now() + Duration::from_secs(60);
         for row in &report.rows {
-            let run =
-                orbit_core::app::run::show_job_run(runtime.run(), row.run_id.as_deref().unwrap())
-                    .unwrap();
+            let run = orbit_core::app::run::show_job_run(&runtime, row.run_id.as_deref().unwrap())
+                .unwrap();
             while !pipeline_worker_observer_completed(
-                &runtime.paths().repo_root,
+                &runtime.base().paths().repo_root,
                 &run.run_id,
                 run.pid.unwrap(),
             ) {
@@ -130,8 +129,8 @@ mod outcomes {
             orbit_core::composition::from_roots(&root.join("global"), &root.join("repo/.orbit"))
                 .unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         let run = jobs.get_job_run(&run_id).unwrap().unwrap();
         let crew = run.input.as_ref().unwrap()["crew"].as_str().unwrap();
@@ -151,9 +150,10 @@ mod outcomes {
         // Exceed the per-query window with unrelated canary events after the
         // probe's check so per-run lookup cannot be crowded out.
         if crew == "checked_seen" {
-            let workspace_id = runtime.workspace_id().unwrap();
+            let workspace_id = runtime.base().workspace_id().unwrap();
             let base = Utc::now() + chrono::Duration::seconds(1);
             runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
@@ -256,17 +256,12 @@ mod outcomes {
         }
     }
 
-    fn write_check(
-        runtime: &OrbitRuntime,
-        run_id: &str,
-        crew: &str,
-        seen: bool,
-        ts: chrono::DateTime<Utc>,
-    ) {
+    fn write_check(runtime: &Run, run_id: &str, crew: &str, seen: bool, ts: chrono::DateTime<Utc>) {
         let event = canary_event(run_id, &format!("evt-{run_id}"), crew, seen, ts);
-        let workspace_id = runtime.workspace_id().unwrap();
+        let workspace_id = runtime.base().workspace_id().unwrap();
         let payload_json = serde_json::to_string(&event).unwrap();
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
@@ -367,7 +362,7 @@ fn explicit_able_then_incapable_crew_submits_no_probe_run() {
         let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
 
         let error = orbit_core::app::agent::vision_probe(
-            runtime.run(),
+            &runtime,
             &["able".to_string(), "blind".to_string()],
             1,
         )
@@ -381,8 +376,8 @@ fn explicit_able_then_incapable_crew_submits_no_probe_run() {
             "refusal should name the incapable executor and its reason: {message}"
         );
 
-        let runs = orbit_core::app::run::list_job_runs(runtime.run(), JobRunListParams::default())
-            .unwrap();
+        let runs =
+            orbit_core::app::run::list_job_runs(&runtime, JobRunListParams::default()).unwrap();
         assert!(
             runs.is_empty(),
             "refused probe submitted {} pipeline run(s) before failing",
@@ -409,7 +404,7 @@ fn visual_hold_survives_more_than_500_unrelated_canary_events() {
     )
     .unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
     let now = chrono::Utc::now();
     let insert_check =
         |tx: &orbit_store::Tx<'_>, event_id: &str, run_id: &str, crew: &str, seen: bool, ts| {
@@ -450,6 +445,7 @@ fn visual_hold_survives_more_than_500_unrelated_canary_events() {
                 })
         };
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {

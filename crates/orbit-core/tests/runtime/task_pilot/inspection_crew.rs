@@ -17,14 +17,13 @@ fn a_pilot_without_an_inspection_capable_crew_records_the_typed_step_code() {
     let job = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets/jobs/task_pilot_pipeline.yaml");
     let outcome = orbit_core::app::run::run_job_v2_from_yaml(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &job,
         json!({"task_ids": [task.id], "workspace_path": workspace.repo, "base_branch": "main"}),
     )
     .unwrap();
     assert!(!outcome.success, "no crew can inspect: {outcome:?}");
-    let stored =
-        orbit_core::app::run::show_job_run(workspace.runtime.run(), &outcome.run_id).unwrap();
+    let stored = orbit_core::app::run::show_job_run(&workspace.runtime, &outcome.run_id).unwrap();
     assert_eq!(stored.state, JobRunState::Failed, "{:?}", stored.steps);
     let step = stored.steps.last().expect("a failure step");
     assert_eq!(

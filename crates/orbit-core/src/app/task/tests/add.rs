@@ -36,7 +36,7 @@ fn creation_provenance_failure_keeps_one_task() {
         let before = task::list_tasks(runtime.stored()).expect("tasks").len();
         fail_next_update();
         let id = match task::add_task_with_options(
-            runtime.run(),
+            &runtime,
             params.clone(),
             task::TaskAddOptions {
                 action_key: key,
@@ -63,7 +63,7 @@ fn creation_provenance_failure_keeps_one_task() {
 
         if key.is_some() {
             let retry = task::add_task_with_options(
-                runtime.run(),
+                &runtime,
                 params,
                 task::TaskAddOptions {
                     action_key: key,
@@ -107,7 +107,7 @@ fn keyed_creation_lost_reply_replays_without_history_changes() {
         };
         let create = || {
             task::add_task_with_options(
-                runtime.run(),
+                &runtime,
                 params.clone(),
                 task::TaskAddOptions {
                     action_key: Some(key),
@@ -137,7 +137,7 @@ fn keyed_creation_lost_reply_replays_without_history_changes() {
         );
 
         let reassigned = task::update_task(
-            runtime.run(),
+            &runtime,
             &task.id,
             TaskUpdateParams {
                 crew: Some(Some("orchestration".to_string())),
@@ -160,8 +160,8 @@ fn keyed_creation_lost_reply_replays_without_history_changes() {
     assert_eq!(task::list_tasks(runtime.stored()).expect("tasks").len(), 2);
 }
 
-fn seed_implement_activity(runtime: &crate::OrbitRuntime) -> std::path::PathBuf {
-    let dir = runtime.global_root().join("resources/activities");
+fn seed_implement_activity(runtime: &crate::runtime::Run) -> std::path::PathBuf {
+    let dir = runtime.base().global_root().join("resources/activities");
     std::fs::create_dir_all(&dir).expect("activity dir");
     let dest = dir.join("agent_implement.yaml");
     std::fs::copy(
@@ -192,7 +192,7 @@ fn filing_accepts_an_allowed_required_tool() {
     let (_root, runtime) = test_runtime();
     seed_implement_activity(&runtime);
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Allowed requirement".into(),
             required_tools: vec!["orbit.task.show".into()],
@@ -215,7 +215,7 @@ fn filing_refuses_an_unliftable_disallowed_required_tool() {
     let (_root, runtime) = test_runtime();
     seed_implement_activity(&runtime);
     let error = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Disallowed mutating requirement".into(),
             required_tools: vec!["orbit.auto_task:update".into()],
@@ -258,7 +258,7 @@ fn filing_accepts_a_disallowed_read_only_tool_a_grant_can_lift() {
     .expect("deny orbit.task.show");
 
     let refused = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Denied until classified read-only".into(),
             required_tools: vec!["orbit.task.show".into()],
@@ -276,7 +276,7 @@ fn filing_accepts_a_disallowed_read_only_tool_a_grant_can_lift() {
         },
     );
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Liftable read-only requirement".into(),
             required_tools: vec!["orbit.task.show".into()],
@@ -303,12 +303,13 @@ fn filing_without_required_tools_survives_a_malformed_global_activity() {
     let (_root, runtime) = test_runtime();
     seed_implement_activity(&runtime);
     let broken = runtime
+        .base()
         .global_root()
         .join("resources/activities/malformed-activity.yaml");
     std::fs::write(&broken, "{{{\n  not: [valid, yaml\n").expect("write malformed activity");
 
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "No requirements to check".into(),
             ..Default::default()
@@ -322,7 +323,7 @@ fn filing_without_required_tools_survives_a_malformed_global_activity() {
 
     let before = task::list_tasks(runtime.stored()).expect("tasks").len();
     let error = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Requirement still needs the catalog".into(),
             required_tools: vec!["orbit.task.show".into()],

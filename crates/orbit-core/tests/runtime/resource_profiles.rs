@@ -8,7 +8,7 @@ use orbit_config::AUTO_CONCURRENCY_PROFILE_WINDOW as WINDOW;
 use orbit_core::app::gc::test_support as gc;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::host_resource::profile::{
     BaseClass, ProfileLookup, ProfileSource, ResourceProfile,
 };
@@ -59,7 +59,7 @@ impl RunSeed {
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     store: Store,
     workspace: String,
     /// Admission times are spaced so every delivery is distinct.
@@ -84,8 +84,8 @@ impl Fixture {
         )
         .unwrap();
         let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-        let store = runtime.sqlite_store().unwrap();
-        let workspace = runtime.workspace_id().unwrap();
+        let store = runtime.stored().sqlite_store().unwrap();
+        let workspace = runtime.base().workspace_id().unwrap();
         Self {
             _root: root,
             runtime,
@@ -128,7 +128,7 @@ impl Fixture {
         seed: RunSeed,
     ) -> String {
         let started = admitted + Duration::minutes(seed.start_minute);
-        let mut run = orbit_core::test_support::EngineHost::new(self.runtime.run())
+        let mut run = orbit_core::test_support::EngineHost::new(&self.runtime)
             .insert_job_run(seed.job, 1, started, Some(json!({"task_id": task})), None)
             .unwrap();
         run.created_at = started;
@@ -169,7 +169,7 @@ impl Fixture {
 
     /// Mark a seeded live run finished `minutes` after it started.
     fn finish(&self, workspace: &str, run_id: &str, minutes: i64) {
-        let mut run = orbit_core::test_support::EngineHost::new(self.runtime.run())
+        let mut run = orbit_core::test_support::EngineHost::new(&self.runtime)
             .get_job_run(run_id)
             .unwrap()
             .unwrap();
@@ -190,7 +190,7 @@ impl Fixture {
         class: &str,
         complexity: Option<&str>,
     ) -> Arc<ResourceProfile> {
-        let profiles = self.runtime.resource_profiles().unwrap();
+        let profiles = self.runtime.host().resource_profiles().unwrap();
         profiles
             .profiles
             .iter()
@@ -209,7 +209,7 @@ impl Fixture {
             tags.push("no-diff-expected".to_string());
         }
         task::add_task(
-            self.runtime.run(),
+            &self.runtime,
             TaskAddParams {
                 title: format!("{template} fixture"),
                 description: "Profile fixture task.".into(),
@@ -354,6 +354,7 @@ fn lookups_walk_the_fallback_chain_and_keep_no_diff_work_off_change_profiles() {
     let fixture = Fixture::new("min_profile_deliveries = 2\n");
     let empty = fixture
         .runtime
+        .host()
         .resource_profile_for(&ProfileLookup::new(
             "ws_new",
             "no-diff",
@@ -424,6 +425,7 @@ fn lookups_walk_the_fallback_chain_and_keep_no_diff_work_off_change_profiles() {
     let lookup = |workspace: &str, class: &str, complexity: Option<&str>, no_diff: bool| {
         fixture
             .runtime
+            .host()
             .resource_profile_for(&ProfileLookup::new(
                 workspace,
                 class,
@@ -530,6 +532,7 @@ fn host_fallback_uses_template_history_with_or_without_opposite_class_history() 
         for class in ["no-diff", "auto-task:delivery-code-review"] {
             let answer = fixture
                 .runtime
+                .host()
                 .resource_profile_for(&ProfileLookup::new(
                     &fixture.workspace,
                     class,
@@ -565,6 +568,7 @@ fn sparse_or_opposite_class_templates_do_not_answer_the_same_class_fallback() {
         }
         let answer = fixture
             .runtime
+            .host()
             .resource_profile_for(&ProfileLookup::new(
                 &fixture.workspace,
                 "no-diff",
@@ -627,6 +631,7 @@ fn host_fallback_ranks_templates_and_class_profiles_by_cpu_then_memory() {
         }
         let answer = fixture
             .runtime
+            .host()
             .resource_profile_for(&ProfileLookup::new("ws_new", "no-diff", None, false))
             .unwrap();
         assert_eq!(answer.source, ProfileSource::HeaviestOfClass);
@@ -680,6 +685,7 @@ fn local_base_class_rollups_include_template_only_history() {
     ] {
         let answer = fixture
             .runtime
+            .host()
             .resource_profile_for(&ProfileLookup::new(&fixture.workspace, class, None, true))
             .unwrap();
         assert_eq!(answer.source, source);
@@ -707,6 +713,7 @@ fn a_class_with_no_profile_borrows_the_heaviest_on_the_host() {
     );
     let answer = fixture
         .runtime
+        .host()
         .resource_profile_for(&ProfileLookup::new(&workspace, "no-diff", None, false))
         .unwrap();
     assert_eq!(answer.source, ProfileSource::HeaviestOnHost);
@@ -727,14 +734,14 @@ fn profiles_stay_cached_until_a_delivery_finishes() {
         Some("hard"),
         vec![RunSeed::flat(2, 1.0, GIB)],
     );
-    let first = fixture.runtime.resource_profiles().unwrap();
+    let first = fixture.runtime.host().resource_profiles().unwrap();
     assert!(Arc::ptr_eq(
         &first,
-        &fixture.runtime.resource_profiles().unwrap()
+        &fixture.runtime.host().resource_profiles().unwrap()
     ));
     assert!(Arc::ptr_eq(
         &first,
-        &fixture.runtime.clone().resource_profiles().unwrap()
+        &fixture.runtime.clone().host().resource_profiles().unwrap()
     ));
 
     let live = fixture.delivery(
@@ -748,12 +755,12 @@ fn profiles_stay_cached_until_a_delivery_finishes() {
         }],
     );
     assert!(
-        Arc::ptr_eq(&first, &fixture.runtime.resource_profiles().unwrap()),
+        Arc::ptr_eq(&first, &fixture.runtime.host().resource_profiles().unwrap()),
         "a live delivery's minutes do not rebuild profiles"
     );
 
     fixture.finish(&workspace, &live[0], 3);
-    let rebuilt = fixture.runtime.resource_profiles().unwrap();
+    let rebuilt = fixture.runtime.host().resource_profiles().unwrap();
     assert!(!Arc::ptr_eq(&first, &rebuilt));
     assert_eq!(fixture.profile("change", Some("hard")).delivery_count, 2);
 }
@@ -778,15 +785,18 @@ fn no_diff_tag_edit_reclassifies_a_template_on_the_next_read() {
         ..Default::default()
     };
 
-    let cached = fixture.runtime.resource_profiles().unwrap();
+    let cached = fixture.runtime.host().resource_profiles().unwrap();
     assert_eq!(fixture.profile(class, None).base_class, BaseClass::Change);
     assert!(
-        Arc::ptr_eq(&cached, &fixture.runtime.resource_profiles().unwrap()),
+        Arc::ptr_eq(
+            &cached,
+            &fixture.runtime.host().resource_profiles().unwrap()
+        ),
         "an untouched template keeps the cached profiles"
     );
 
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &template,
         tags_with(&["auto-task:docs-audit", "no-diff-expected"]),
         None,
@@ -796,7 +806,7 @@ fn no_diff_tag_edit_reclassifies_a_template_on_the_next_read() {
     assert_eq!(fixture.profile(class, None).base_class, BaseClass::NoDiff);
 
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &template,
         tags_with(&["auto-task:docs-audit"]),
         None,
@@ -894,7 +904,7 @@ fn no_diff_profiles_flag_build_like_deliveries_except_templates_that_build_by_de
     assert_eq!(audit_profile.build_like.len(), 1);
     assert_eq!(audit_profile.build_like[0].task_id, audit);
 
-    let profiles = fixture.runtime.resource_profiles().unwrap();
+    let profiles = fixture.runtime.host().resource_profiles().unwrap();
     let rollup = profiles
         .class_profiles
         .iter()
@@ -989,7 +999,13 @@ fn profiles_exclude_untrusted_cpu_without_rewriting_raw_minutes() {
             if eligible { 3.0 } else { 1.0 },
             "{accounting:?}"
         );
-        let rollup = fixture.runtime.resource_profiles().unwrap().class_profiles[0].clone();
+        let rollup = fixture
+            .runtime
+            .host()
+            .resource_profiles()
+            .unwrap()
+            .class_profiles[0]
+            .clone();
         assert_eq!(rollup.delivery_count, profile.delivery_count);
         assert_eq!(rollup.series, profile.series);
     }
@@ -1046,6 +1062,7 @@ fn profiles_keep_their_newest_deliveries_after_a_month_without_any() {
     );
     let found = fixture
         .runtime
+        .host()
         .resource_profile_for(&ProfileLookup::new(
             workspace.clone(),
             "change",
@@ -1112,6 +1129,7 @@ fn gc_preserves_profiles_behind_ineligible_deliveries() {
     );
     let found = fixture
         .runtime
+        .host()
         .resource_profile_for(&ProfileLookup::new(
             workspace,
             "change",
@@ -1178,6 +1196,7 @@ fn gc_keeps_each_crew_models_newest_window() {
     gc::gc_runs(fixture.runtime.stored(), true, Some(30)).unwrap();
     let found = fixture
         .runtime
+        .host()
         .resource_profile_for(
             &ProfileLookup::new(workspace, "change", Some("medium".into()), false)
                 .with_crew_model(Some("model-a".into())),
@@ -1243,6 +1262,7 @@ fn interleaved_crew_models_keep_their_own_history_beside_a_union() {
     let lookup = ProfileLookup::new(workspace.clone(), "change", Some("medium".into()), false);
     let major = fixture
         .runtime
+        .host()
         .resource_profile_for(&lookup.clone().with_crew_model(Some("model-major".into())))
         .unwrap();
     assert_eq!(major.source, ProfileSource::Crew);
@@ -1253,6 +1273,7 @@ fn interleaved_crew_models_keep_their_own_history_beside_a_union() {
     for crew_model in [Some("model-minor"), Some("model-unseen"), None] {
         let found = fixture
             .runtime
+            .host()
             .resource_profile_for(&lookup.clone().with_crew_model(crew_model.map(Into::into)))
             .unwrap();
         assert_eq!(
@@ -1263,7 +1284,7 @@ fn interleaved_crew_models_keep_their_own_history_beside_a_union() {
         assert_eq!(found.profile.unwrap().delivery_count, 8);
     }
 
-    let profiles = fixture.runtime.resource_profiles().unwrap();
+    let profiles = fixture.runtime.host().resource_profiles().unwrap();
     assert_eq!(
         profiles.crew_model(Some("major")),
         Some("model-major"),
@@ -1307,6 +1328,7 @@ fn an_orbit_version_change_keeps_every_delivery() {
     );
     let crew = fixture
         .runtime
+        .host()
         .resource_profile_for(
             &ProfileLookup::new(workspace.clone(), "change", Some("hard".into()), false)
                 .with_crew_model(Some("model-a".into())),

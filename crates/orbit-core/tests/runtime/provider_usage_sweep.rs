@@ -10,7 +10,7 @@ mod unix {
     use orbit_core::app::routine::{
         DiscoveredWorkspaces, RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions,
     };
-    use orbit_core::runtime::OrbitRuntime;
+    use orbit_core::runtime::Run;
     use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
     use orbit_types::workspace::{Workspace, WorkspaceStatus};
     use serde_json::json;
@@ -29,12 +29,12 @@ mod unix {
 
     const ANTIGRAVITY_EXECUTOR: &str = include_str!("../../assets/executors/antigravity.yaml");
 
-    struct SingleWorkspace(OrbitRuntime);
+    struct SingleWorkspace(Run);
 
     impl RoutineWorkspaceProvider for SingleWorkspace {
         fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
             let workspace = Workspace {
-                id: self.0.workspace_id()?,
+                id: self.0.base().workspace_id()?,
                 name: "usage-sweep-workspace".into(),
                 retired_names: Vec::new(),
                 owner_machine_id: None,
@@ -46,7 +46,7 @@ mod unix {
                 updated_at: Utc::now(),
             };
             Ok(DiscoveredWorkspaces {
-                entries: vec![(workspace, self.0.run().clone())],
+                entries: vec![(workspace, self.0.clone())],
                 ..DiscoveredWorkspaces::default()
             })
         }
@@ -112,7 +112,7 @@ mod unix {
         fs::write(grok_dir.join("auth.json"), credential.to_string()).unwrap();
     }
 
-    fn open_workspace(global: &Path, repo: &Path, config: &str) -> OrbitRuntime {
+    fn open_workspace(global: &Path, repo: &Path, config: &str) -> Run {
         fs::create_dir_all(global.join("resources/executors")).unwrap();
         fs::create_dir_all(repo.join(".orbit")).unwrap();
         fs::write(
@@ -124,7 +124,7 @@ mod unix {
         orbit_core::composition::from_roots(global, &repo.join(".orbit")).unwrap()
     }
 
-    fn tick(global: &Path, runtime: &OrbitRuntime, now: DateTime<Utc>) {
+    fn tick(global: &Path, runtime: &Run, now: DateTime<Utc>) {
         orbit_core::test_support::run_sweep_at(
             global,
             SweepOptions::default(),
@@ -197,7 +197,7 @@ model = "grok-code-fast-1"
         assert_eq!(call_count(&agy_calls), 1);
         assert_eq!(call_count(&curl_calls), 1);
 
-        let limits = runtime.provider_limits().unwrap();
+        let limits = runtime.stored().provider_limits().unwrap();
         let flash = limits
             .iter()
             .find(|obs| {
@@ -356,7 +356,7 @@ model = "grok-code-fast-1"
         };
         orbit_core::runtime::record_provider_limit(runtime.stored(), &seeded_agy).unwrap();
         orbit_core::runtime::record_provider_limit(runtime.stored(), &seeded_grok).unwrap();
-        let expected = runtime.provider_limits().unwrap();
+        let expected = runtime.stored().provider_limits().unwrap();
 
         for (index, mode) in ["fail", "unreadable", "timeout"].into_iter().enumerate() {
             fs::write(&mode_file, mode).unwrap();
@@ -369,7 +369,7 @@ model = "grok-code-fast-1"
                 "curl invoked for {mode}"
             );
             assert_eq!(
-                runtime.provider_limits().unwrap(),
+                runtime.stored().provider_limits().unwrap(),
                 expected,
                 "stored rows unchanged after {mode}"
             );

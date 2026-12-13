@@ -31,7 +31,7 @@ fn requeue() -> Value {
 /// Apply `decision` as `RUN`'s final recovery, through the task applier.
 fn apply(fixture: &Fixture, task: &str, decision: Value) -> FinalRecoveryOutcome {
     task::apply_final_recovery(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &recovery_request(fixture, task, RUN),
         Some(&decision),
     )
@@ -73,7 +73,7 @@ fn typed_decisions(fixture: &Fixture, task: &str) -> Vec<(String, RecordedFinalR
 /// decision wrote its record.
 fn system_comment(fixture: &Fixture, task: &str, message: String) {
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         task,
         TaskAutomationUpdate {
             append_comments: vec![TaskComment {
@@ -130,7 +130,7 @@ fn untrusted_legacy_outcomes_do_not_suppress_a_fresh_decision() {
         ] {
             let task = fixture.task();
             RunLifecycle::apply_task_automation_update(
-                &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&fixture.runtime),
                 &task,
                 TaskAutomationUpdate {
                     append_comments: vec![TaskComment {
@@ -165,7 +165,7 @@ fn untrusted_legacy_outcomes_do_not_suppress_a_fresh_decision() {
 /// The `final_recovery` projection `orbit.task.show` and `orbit.task.list` answer.
 fn shown_final_recovery(fixture: &Fixture, task: &str) -> Value {
     orbit_core::adapter::tool_execution::run_tool(
-        fixture.runtime.run(),
+        &fixture.runtime,
         "orbit.task.show",
         json!({"id": task, "fields": ["id", "final_recovery"]}),
     )
@@ -255,7 +255,7 @@ fn a_failed_decision_request_read_leaves_the_escalation_retryable() {
         FinalRecoveryDecision::parse(&decision).expect("valid recovery decision");
         let id = fixture.task();
         let run = fixture.running_run(&id);
-        let host = orbit_core::test_support::EngineHost::new(fixture.runtime.run());
+        let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
         let set_status = |status| {
             host.apply_task_automation_update(
                 &id,
@@ -269,7 +269,7 @@ fn a_failed_decision_request_read_leaves_the_escalation_retryable() {
         };
         set_status(initial_status);
         let request = recovery_request(&fixture, &id, &run);
-        let apply = || task::apply_final_recovery(fixture.runtime.run(), &request, Some(&decision));
+        let apply = || task::apply_final_recovery(&fixture.runtime, &request, Some(&decision));
         let history = || task::get_task_history(fixture.runtime.stored(), &id).unwrap();
         let comments = || task::get_task_comments(fixture.runtime.stored(), &id).unwrap();
         let before_history = history();
@@ -356,7 +356,7 @@ fn a_failed_decision_request_read_leaves_the_escalation_retryable() {
             )]
         );
         assert_eq!(
-            task::get_task_decision_requests(fixture.runtime.run(), &id).unwrap()[0].state,
+            task::get_task_decision_requests(&fixture.runtime, &id).unwrap()[0].state,
             DecisionRequestState::Open
         );
         assert_eq!(apply().unwrap(), outcome);
@@ -370,7 +370,7 @@ fn a_failed_decision_request_read_leaves_the_escalation_retryable() {
         assert_eq!(history(), reblocked);
         assert_eq!(comments(), committed_comments);
         assert_eq!(
-            task::get_task_decision_requests(fixture.runtime.run(), &id).unwrap()[0].state,
+            task::get_task_decision_requests(&fixture.runtime, &id).unwrap()[0].state,
             DecisionRequestState::Superseded
         );
     }

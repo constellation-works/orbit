@@ -6,7 +6,7 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::pilot_persist::{Workspace, workspace};
 
 /// A running run of `job`, as the drain and its pilot child are.
-fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
+fn running(runtime: &Run, job: &str, input: Value) -> String {
     let jobs = crate::admission_audit::store_support::jobs(runtime);
     let run = jobs
         .insert_job_run(job, 1, Utc::now(), Some(input), None)
@@ -33,7 +33,7 @@ fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
 }
 
 /// An `--approve-proposed` drain and the detached pilot child it dispatched.
-fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
+fn drain_with_pilot(runtime: &Run, task_id: &str) -> (String, String) {
     let drain = running(
         runtime,
         "workspace_auto_pipeline",
@@ -60,9 +60,9 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
     (drain, pilot)
 }
 
-fn qualifying_task(runtime: &OrbitRuntime) -> Task {
+fn qualifying_task(runtime: &Run) -> Task {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: "scoped".to_string(),
             description: "Ship the README change.".to_string(),
@@ -77,8 +77,8 @@ fn qualifying_task(runtime: &OrbitRuntime) -> Task {
     .expect("add task")
 }
 
-fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+fn action(runtime: &Run, action: &str, input: Value) -> Value {
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
 }
@@ -119,7 +119,7 @@ fn pilot_clean_assessment(workspace: &Workspace, task: &Task, drain: &str, pilot
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_string()
     };
-    let applied = orbit_core::test_support::EngineHost::new(runtime.run()).run_deterministic(
+    let applied = orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
         "apply_task_pilot_results",
         &json!({}),
         &json!({

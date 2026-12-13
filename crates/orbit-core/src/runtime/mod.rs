@@ -1,20 +1,10 @@
-//! The runtime kernel, re-exported from `orbit-runtime`, and the
-//! [`OrbitRuntime`] that wraps it.
-//!
-//! `crate::runtime::…` paths resolve to the kernel crate's items; outside
-//! this crate they are reachable only under the dev-only `test-support`
-//! feature, as `orbit_core::runtime::…`. [`OrbitRuntime`] owns a [`RuntimeKernel`] and
-//! dereferences to it, so kernel methods are called on it directly. Use cases
-//! and adapter operations are functions that take it. The kernel never calls
-//! them: a mechanism that needs a use case's answer takes it as an argument,
-//! or the flow that needs both lives in this crate.
+//! Runtime layers and the operations Core builds on them.
 
 mod builders;
 mod forwarders;
 mod permalink;
 
 use orbit_common::Env;
-use std::ops::{Deref, DerefMut};
 use std::sync::OnceLock;
 
 pub use builders::*;
@@ -35,42 +25,6 @@ pub use orbit_runtime::*;
 /// The environment `main` captured, kept where runtimes and core operations
 /// resolve it.
 static CAPTURED_ENV: OnceLock<Env> = OnceLock::new();
-
-/// The fully initialized Orbit runtime: the [`RuntimeKernel`] this crate's
-/// use cases and adapter operations take.
-#[derive(Clone)]
-pub struct OrbitRuntime {
-    kernel: RuntimeKernel,
-}
-
-impl Deref for OrbitRuntime {
-    type Target = RuntimeKernel;
-
-    fn deref(&self) -> &RuntimeKernel {
-        &self.kernel
-    }
-}
-
-impl DerefMut for OrbitRuntime {
-    fn deref_mut(&mut self) -> &mut RuntimeKernel {
-        &mut self.kernel
-    }
-}
-
-/// The runtime that owns `kernel`, for a kernel a kernel interface
-/// handed over: the one
-/// [`WorkspaceCatalog::open`](workspace::catalog::WorkspaceCatalog::open)
-/// returned, or a clone of the one a
-/// [`WorkspaceCatalog`](workspace::catalog::WorkspaceCatalog) hook was lent.
-pub fn from_kernel(kernel: RuntimeKernel) -> OrbitRuntime {
-    OrbitRuntime { kernel }
-}
-
-/// The runtime `run` is the top layer of, for a flow that holds `&Run` and
-/// hands an owned runtime to a builder or a surface.
-pub fn from_run(run: Run) -> OrbitRuntime {
-    from_kernel(RuntimeKernel::from(run))
-}
 
 /// Run the sandbox's Git protection scan on the registered checkout.
 pub(crate) fn check_git_protection(rt: &Base) -> Result<(), orbit_common::OrbitError> {
@@ -187,18 +141,6 @@ fn resolve_run_workspace_id(rt: &Base, workspace_override: Option<&str>) -> Opti
                 .map(|id| id.trim().to_owned())
                 .filter(|id| !id.is_empty())
         })
-}
-
-/// The kernel this runtime owns, for a kernel interface such as
-/// [`WorkspaceCatalog::open`](workspace::catalog::WorkspaceCatalog::open)
-/// that returns one.
-pub fn into_kernel(rt: OrbitRuntime) -> RuntimeKernel {
-    rt.kernel
-}
-
-/// The top layer this runtime owns, for the `Core` that holds it.
-pub(crate) fn into_run(rt: OrbitRuntime) -> Run {
-    rt.kernel.into_run()
 }
 
 /// Keep the environment `main` captured with [`Env::capture`] for

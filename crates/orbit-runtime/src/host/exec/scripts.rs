@@ -30,7 +30,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::stored::Stored;
 
@@ -169,45 +168,6 @@ pub struct ScriptGrantOptions {
     /// digest to anything else is refused instead of granted, so consent
     /// is never applied to bytes nobody reviewed.
     pub expected_digest: Option<String>,
-}
-
-impl RuntimeKernel {
-    pub fn v2_script_catalog(&self) -> Result<V2ScriptCatalog, OrbitError> {
-        self.base().v2_script_catalog()
-    }
-
-    pub fn script_statuses(&self) -> Result<Vec<ScriptStatus>, OrbitError> {
-        self.stored().script_statuses()
-    }
-
-    pub fn script_status(&self, name: &str) -> Result<Option<ScriptStatus>, OrbitError> {
-        self.stored().script_status(name)
-    }
-
-    /// [`Stored::verified_script_grant`].
-    pub fn verified_script_grant(&self, name: &str) -> Result<Option<ScriptGrant>, OrbitError> {
-        self.stored().verified_script_grant(name)
-    }
-
-    /// [`Stored::granted_script_bytes`].
-    pub fn granted_script_bytes(
-        &self,
-        name: &str,
-    ) -> Result<Option<GrantedScriptBytes>, OrbitError> {
-        self.stored().granted_script_bytes(name)
-    }
-
-    pub fn grant_script(
-        &self,
-        name: &str,
-        options: &ScriptGrantOptions,
-    ) -> Result<ScriptGrant, OrbitError> {
-        self.stored().grant_script(name, options)
-    }
-
-    pub fn revoke_script(&self, name: &str) -> Result<bool, OrbitError> {
-        self.stored().revoke_script(name)
-    }
 }
 
 impl Base {

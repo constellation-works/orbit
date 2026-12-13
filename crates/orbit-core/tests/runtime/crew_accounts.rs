@@ -98,6 +98,7 @@ fn exhausted(account: Option<&str>, crew: &str) -> ProviderLimitObservation {
 /// Record a Claude invocation costing `cost` dollars under `account`.
 fn spend(fx: &Fixture, account: Option<&str>, cost: f64) {
     fx.runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: "fixture-run".into(),
@@ -218,7 +219,7 @@ fn mixed_account_auth_failure(run_crew: &str, account: Option<&str>, excluded: &
         "the run's healthy account can take the held task"
     );
 
-    let store = fx.runtime.sqlite_store().unwrap();
+    let store = fx.runtime.stored().sqlite_store().unwrap();
     let outages = store
         .read()
         .unwrap()
@@ -245,7 +246,7 @@ fn mixed_account_auth_failure(run_crew: &str, account: Option<&str>, excluded: &
 
     // Remove the task hold from admission: later tasks must still avoid
     // the failing account because its outage is stored on this host.
-    orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -285,7 +286,7 @@ fn a_hold_stored_before_accounts_were_named_applies_as_written() {
             Some(legacy),
         ),
     ] {
-        orbit_core::test_support::EngineHost::new(fx.runtime.run())
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {

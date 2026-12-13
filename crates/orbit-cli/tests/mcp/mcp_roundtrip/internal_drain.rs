@@ -583,7 +583,7 @@ fn follower_internal_transport_reconciles_lost_admission_and_fences_claims() {
     )
     .unwrap();
     RunLifecycle::register_worker_process(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&runtime),
         std::process::id(),
     )
     .unwrap();

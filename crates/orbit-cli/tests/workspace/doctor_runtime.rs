@@ -8,7 +8,7 @@ use orbit_core::app::doctor::{
 };
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::task::{TaskRelation, TaskRelationType};
 use std::fs;
 
@@ -16,7 +16,7 @@ const FOREIGN_TARGET: &str = "ZZZ-00001";
 
 const ADR_TARGET: &str = "ADR-0001";
 
-fn workspace_runtime(temp: &tempfile::TempDir) -> OrbitRuntime {
+fn workspace_runtime(temp: &tempfile::TempDir) -> Run {
     let global_root = temp.path().join("global");
     let workspace_root = temp.path().join("repo").join(".orbit");
     fs::create_dir_all(&global_root).expect("create global root");
@@ -39,9 +39,9 @@ fn allowed_relations() -> Vec<TaskRelation> {
     ]
 }
 
-fn add_task(runtime: &OrbitRuntime, title: &str, relations: Vec<TaskRelation>) -> String {
+fn add_task(runtime: &Run, title: &str, relations: Vec<TaskRelation>) -> String {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.to_string(),
             description: "Relation audit fixture.".to_string(),
@@ -55,7 +55,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str, relations: Vec<TaskRelation>) -
     .id
 }
 
-fn audit(runtime: &OrbitRuntime, workspace_id: &str) -> Vec<(String, String, String, bool)> {
+fn audit(runtime: &Run, workspace_id: &str) -> Vec<(String, String, String, bool)> {
     orbit_core::migrate::task_bundle::audit_dangling_relations(runtime.base(), Some(workspace_id))
         .expect("audit relations")
         .dangling
@@ -71,12 +71,12 @@ fn audit(runtime: &OrbitRuntime, workspace_id: &str) -> Vec<(String, String, Str
         .collect()
 }
 
-fn task_relations_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+fn task_relations_row(runtime: &Run) -> WorkspaceDoctorResult {
     let mut rows = doctor_report_probes()
         .find(|probe| probe.name == "task-relations")
         .expect("task-relations probe")
         .run(
-            runtime.run(),
+            runtime,
             &orbit_common::Env::default(),
             false,
             orbit_cmd::doctor_host().as_ref(),
@@ -96,7 +96,7 @@ fn task_relations_reports_a_canonical_dangling_edge_the_index_lost() {
     relations.push(relation(TaskRelationType::SpawnedFrom, &target));
     let source = add_task(&runtime, "Spawned", relations);
     task::delete_task(runtime.stored(), &target).expect("delete target");
-    let workspace_id = runtime.workspace_id().expect("workspace id");
+    let workspace_id = runtime.base().workspace_id().expect("workspace id");
 
     // Deleting the target drops the generated rows that named it, so the
     // edge survives only in the source's canonical bundle.
@@ -127,7 +127,7 @@ fn task_relations_reports_a_canonical_dangling_edge_the_index_lost() {
     assert!(row.remediation.is_some());
 
     task::update_task_as_human(
-        runtime.run(),
+        &runtime,
         &source,
         TaskUpdateParams {
             relations: Some(allowed_relations()),
@@ -156,7 +156,7 @@ fn task_relations_probe_warns_when_a_pending_writer_hides_the_dangling_source() 
     relations.push(relation(TaskRelationType::SpawnedFrom, &target));
     let source = add_task(&runtime, "Spawned", relations);
     task::delete_task(runtime.stored(), &target).expect("delete target");
-    let workspace_id = runtime.workspace_id().expect("workspace id");
+    let workspace_id = runtime.base().workspace_id().expect("workspace id");
     let bundle = orbit_cmd::task_store_partition_path(&temp.path().join("global"), &workspace_id)
         .join(&source);
     let pending = bundle.join(".pending-write.yaml");
@@ -179,7 +179,7 @@ fn task_relations_probe_warns_when_a_pending_writer_hides_the_dangling_source() 
                 },
             );
             task::update_task_as_human(
-                runtime.run(),
+                runtime,
                 source,
                 TaskUpdateParams {
                     status: Some(orbit_types::task::TaskStatus::InProgress),
@@ -259,7 +259,7 @@ fn task_relations_probe_reports_corrupt_bundle_without_registry_setup_advice() {
     let temp = tempfile::tempdir().expect("tempdir");
     let runtime = workspace_runtime(&temp);
     let task = add_task(&runtime, "Corrupt bundle", Vec::new());
-    let workspace_id = runtime.workspace_id().expect("workspace id");
+    let workspace_id = runtime.base().workspace_id().expect("workspace id");
     let envelope = orbit_cmd::task_store_partition_path(&temp.path().join("global"), &workspace_id)
         .join(task)
         .join("task.yaml");
@@ -293,15 +293,15 @@ fn retired_graph_cleanup_unlinks_boundaries_without_following_them() {
     fs::create_dir_all(&outside).expect("create outside");
     let outside_marker = outside.join("keep.db");
     fs::write(&outside_marker, b"keep").expect("write outside marker");
-    let local_graph = runtime.local_root().join("graph");
-    let shared_graph = runtime.shared_root().join("knowledge/graph");
+    let local_graph = runtime.base().local_root().join("graph");
+    let shared_graph = runtime.base().shared_root().join("knowledge/graph");
     fs::create_dir_all(shared_graph.parent().expect("knowledge parent"))
         .expect("create knowledge parent");
     std::os::unix::fs::symlink(&outside, &local_graph).expect("link local graph");
     std::os::unix::fs::symlink(&outside, &shared_graph).expect("link shared graph");
 
     assert_eq!(
-        remove_retired_graph_state(&runtime.local_root(), &runtime.shared_root())
+        remove_retired_graph_state(&runtime.base().local_root(), &runtime.base().shared_root())
             .expect("remove graph links"),
         2
     );
@@ -319,7 +319,7 @@ fn cleanup_preserves_a_lock_held_by_a_live_process() {
 
     let temp = tempfile::tempdir().expect("tempdir");
     let runtime = workspace_runtime(&temp);
-    let lock_path = runtime.paths().state_dir.join(".held-op.lock");
+    let lock_path = runtime.base().paths().state_dir.join(".held-op.lock");
     fs::create_dir_all(lock_path.parent().expect("lock dir")).expect("create lock dir");
     // The recorded holder has exited, so only the held lock keeps the file.
     let mut holder = std::process::Command::new("true")
@@ -347,7 +347,7 @@ fn cleanup_preserves_a_lock_held_by_a_live_process() {
     assert_eq!(rc, 0, "hold lock: {}", std::io::Error::last_os_error());
 
     assert_eq!(
-        remove_stale_lock_files(runtime.paths()).expect("clean stale locks"),
+        remove_stale_lock_files(runtime.base().paths()).expect("clean stale locks"),
         0
     );
     assert!(lock_path.exists(), "a held lock file must remain");
@@ -364,9 +364,9 @@ fn browser_kit_backlog_warns_while_ui_tasks_wait_for_this_hosts_kit() {
     let runtime = orbit_core::runtime::with_browser_kit_home(workspace_runtime(&temp), &kit_home);
     let backlog = |title: &str, tag: &str| {
         let file = format!("{title}.txt");
-        fs::write(runtime.paths().repo_root.join(&file), "fixture\n").expect("context file");
+        fs::write(runtime.base().paths().repo_root.join(&file), "fixture\n").expect("context file");
         task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: title.to_string(),
                 description: "Browser-kit routing fixture.".to_string(),
@@ -389,7 +389,7 @@ fn browser_kit_backlog_warns_while_ui_tasks_wait_for_this_hosts_kit() {
         .find(|probe| probe.name == "browser-kit")
         .expect("browser-kit probe")
         .run(
-            runtime.run(),
+            &runtime,
             &orbit_common::Env::capture(),
             false,
             orbit_cmd::doctor_host().as_ref(),
@@ -414,12 +414,12 @@ fn browser_kit_backlog_warns_while_ui_tasks_wait_for_this_hosts_kit() {
     );
 }
 
-fn standing_drain_probe_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+fn standing_drain_probe_row(runtime: &Run) -> WorkspaceDoctorResult {
     let mut rows = doctor_report_probes()
         .find(|probe| probe.name == "standing-drain")
         .expect("standing-drain probe")
         .run(
-            runtime.run(),
+            runtime,
             &orbit_common::Env::default(),
             false,
             orbit_cmd::doctor_host().as_ref(),
@@ -434,10 +434,10 @@ fn standing_drain_probe_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
 fn standing_drain_warns_when_the_drain_intent_row_is_unreadable() {
     let temp = tempfile::tempdir().expect("tempdir");
     let runtime = workspace_runtime(&temp);
-    let workspace_id = runtime.workspace_id().expect("workspace id");
+    let workspace_id = runtime.base().workspace_id().expect("workspace id");
     // No Orbit surface can record an unknown token, so the row is written
     // directly, the way a newer binary would have written it.
-    let store = rusqlite::Connection::open(runtime.global_root().join("orbit.db"))
+    let store = rusqlite::Connection::open(runtime.base().global_root().join("orbit.db"))
         .expect("open host store");
     store
         .execute(

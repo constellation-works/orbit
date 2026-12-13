@@ -382,7 +382,7 @@ fn unprefixed_markdown_table_rows_do_not_share_resolution_cues() {
 
 fn filed(workspace: &Workspace, description: &str) -> Task {
     task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Consequential decision fixture".into(),
             description: description.into(),

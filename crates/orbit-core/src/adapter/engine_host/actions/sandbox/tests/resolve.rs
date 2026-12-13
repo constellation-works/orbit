@@ -33,10 +33,10 @@ struct CodexSideRootFixture {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl CodexSideRootFixture {
-    fn new(runtime: &crate::OrbitRuntime) -> Self {
+    fn new(runtime: &crate::runtime::Run) -> Self {
         let canonical = |path: &std::path::Path| path.canonicalize().expect("canonical root");
-        let orbit = canonical(&runtime.paths().orbit_dir);
-        let global = canonical(&runtime.paths().global_dir);
+        let orbit = canonical(&runtime.base().paths().orbit_dir);
+        let global = canonical(&runtime.base().paths().global_dir);
         let file = |path: std::path::PathBuf| {
             std::fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
             std::fs::write(&path, "host").expect("write fixture file");
@@ -77,7 +77,12 @@ impl CodexSideRootFixture {
             global.join("cache/artifact"),
         ];
         let root = orbit_common::fs::physical::physical_with_missing_tail(
-            runtime.paths().repo_root.parent().expect("fixture root"),
+            runtime
+                .base()
+                .paths()
+                .repo_root
+                .parent()
+                .expect("fixture root"),
         );
         Self {
             root,
@@ -171,10 +176,11 @@ fn macos_child_profile_denies_registered_auto_task_definitions() {
     deny_registered_checkout_host_stores(runtime.base(), &mut resolved);
 
     let workspace_orbit = runtime
+        .base()
         .paths()
         .orbit_dir
         .canonicalize()
-        .unwrap_or_else(|_| runtime.paths().orbit_dir.clone())
+        .unwrap_or_else(|_| runtime.base().paths().orbit_dir.clone())
         .display()
         .to_string();
     assert!(
@@ -188,6 +194,7 @@ fn macos_child_profile_denies_registered_auto_task_definitions() {
     #[cfg(target_os = "linux")]
     {
         let auto_task = runtime
+            .base()
             .paths()
             .orbit_dir
             .join("auto_tasks/scheduled-job.yaml");
@@ -197,7 +204,11 @@ fn macos_child_profile_denies_registered_auto_task_definitions() {
                 .is_some(),
             "registered scheduler definitions must remain unwritable"
         );
-        let task_store = runtime.paths().orbit_dir.join("tasks/ORB-00001.yaml");
+        let task_store = runtime
+            .base()
+            .paths()
+            .orbit_dir
+            .join("tasks/ORB-00001.yaml");
         assert!(
             linux_bwrap_write_grant_diagnostic(&resolved, &task_store)
                 .expect("diagnose admitted task-store write")
@@ -286,7 +297,7 @@ fn linux_worktree_sandbox_preparation_revalidates_disappearing_git_entries() {
             }
             Ok(())
         });
-        let sandbox = EngineHost::new(runtime.run())
+        let sandbox = EngineHost::new(&runtime)
             .resolve_executor_sandbox("claude", None, Some(&worktree))
             .expect("a genuinely vanished Git lock must not deny sandbox preparation")
             .unwrap();
@@ -359,7 +370,7 @@ fn linux_worktree_sandbox_preparation_refuses_git_aliases_when_scan_workers_cann
         Some(orbit_types::workflow::ExecutorSandboxKind::LinuxBwrap),
     );
     let refusal = GitWorkerSpawnRefusal::install();
-    EngineHost::new(runtime.run())
+    EngineHost::new(&runtime)
         .resolve_executor_sandbox("claude", None, None)
         .expect("a clean store prepares without scan workers");
     assert!(refusal.refused() > 0, "the spawn failure must be exercised");
@@ -367,7 +378,7 @@ fn linux_worktree_sandbox_preparation_refuses_git_aliases_when_scan_workers_cann
     let outside = repo_root.join("outside-object");
     std::fs::write(&outside, "host state").unwrap();
     std::fs::hard_link(&outside, objects.join("62/escaped")).unwrap();
-    let error = EngineHost::new(runtime.run())
+    let error = EngineHost::new(&runtime)
         .resolve_executor_sandbox("claude", None, None)
         .expect_err("an aliased object must refuse preparation, not pass unscanned");
     assert!(
@@ -378,9 +389,9 @@ fn linux_worktree_sandbox_preparation_refuses_git_aliases_when_scan_workers_cann
 
 /// Seed Orbit's shipped executors as `orbit init` would on `target_os`.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn seed_shipped_executors(runtime: &crate::OrbitRuntime, target_os: &str) {
+fn seed_shipped_executors(runtime: &crate::runtime::Run, target_os: &str) {
     crate::unit::executor::seed_default_executors_for_platform(
-        runtime.stores().executors(),
+        runtime.stored().stores().executors(),
         false,
         target_os,
     )
@@ -489,8 +500,8 @@ fn undeclared_sandbox_still_resolves_to_none_on_every_os() {
 
 /// The side roots must be in play, or the reachability assertions are vacuous.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn assert_codex_side_roots_configured(runtime: &crate::OrbitRuntime) {
-    let config = HostEnvironment::agent_provider_config(&EngineHost::new(runtime.run()));
+fn assert_codex_side_roots_configured(runtime: &crate::runtime::Run) {
+    let config = HostEnvironment::agent_provider_config(&EngineHost::new(runtime));
     let dirs: Vec<String> = serde_json::from_str(
         config
             .get("writable_dirs_json")

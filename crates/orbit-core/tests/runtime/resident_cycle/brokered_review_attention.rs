@@ -20,7 +20,7 @@ const PR: &str = "42";
 // Opening a selected workspace captures the caller's current broker environment.
 struct ReviewWorkspaces {
     targets: Vec<orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget>,
-    runtimes: Vec<OrbitRuntime>,
+    runtimes: Vec<Run>,
 }
 
 impl orbit_core::runtime::workspace::catalog::WorkspaceCatalog for ReviewWorkspaces {
@@ -48,7 +48,7 @@ impl orbit_core::runtime::workspace::catalog::WorkspaceCatalog for ReviewWorkspa
     fn open(
         &self,
         target: &orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget,
-    ) -> Result<orbit_runtime::RuntimeKernel, orbit_common::OrbitError> {
+    ) -> Result<orbit_runtime::Stored, orbit_common::OrbitError> {
         let index = self
             .targets
             .iter()
@@ -58,7 +58,7 @@ impl orbit_core::runtime::workspace::catalog::WorkspaceCatalog for ReviewWorkspa
             self.runtimes[index].clone(),
             orbit_common::Env::capture(),
         );
-        Ok(orbit_core::runtime::into_kernel(runtime))
+        Ok(runtime.stored().clone())
     }
 }
 
@@ -246,9 +246,9 @@ fn a_sandboxed_cycle_reads_review_delivery_through_its_host_broker() {
         external_refs: vec![orbit_types::task::ExternalRef::github_pr(PR).unwrap()],
         ..Default::default()
     });
-    let covered = BTreeSet::from([fx.runtime.workspace_id().unwrap()]);
+    let covered = BTreeSet::from([fx.runtime.base().workspace_id().unwrap()]);
     let due_check = |label: &str| {
-        let items = orbit_core::app::attention::ResidentDueAttention(fx.runtime.run())
+        let items = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
             .query(json!({"kind": ["review_delivery_stalled"]}), &covered)
             .unwrap()
             .items;
@@ -269,7 +269,7 @@ fn a_sandboxed_cycle_reads_review_delivery_through_its_host_broker() {
     assert_source_unavailable(&refused, &review, "not in the activity allowlist");
     assert!(read_calls(&host_calls).is_empty() && read_calls(&local_calls).is_empty());
     assert!(due_check("after a refusal").is_empty());
-    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 
     // The shipped cycle policy admits the read; a host whose `gh` cannot
     // authenticate fails it, and that failure is reported, not hidden.
@@ -321,7 +321,7 @@ fn a_sandboxed_cycle_reads_review_delivery_through_its_host_broker() {
     );
     assert!(read_calls(&local_calls).is_empty(), "no local `gh` ran");
     assert!(!read.to_string().contains(HOST_TOKEN));
-    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 
     // The read filled the cache the due check reads, which still calls
     // nothing.
@@ -413,7 +413,7 @@ fn stalled_broker_read_preserves_other_attention() {
             .any(|item| item["kind"] == "run_failed"),
         "{response}"
     );
-    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 }
 
 #[cfg(target_os = "linux")]
@@ -495,7 +495,7 @@ fn full_broker_queue_degrades_review_and_preserves_other_attention() {
             .any(|item| item["kind"] == "run_failed"),
         "{response}"
     );
-    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 }
 
 #[test]
@@ -511,13 +511,13 @@ fn brokered_review_is_bound_to_the_selected_workspace() {
         &["remote", "add", "origin", "git@github.com:home/repo.git"],
     );
     let (other_id, other, _root) = super::drain_status_read::add_host_workspace(&mut fx);
-    let other_repo = other.paths().repo_root.clone();
+    let other_repo = other.base().paths().repo_root.clone();
     use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
     let catalog = ReviewWorkspaces {
         targets: vec![
             FederatedWorkspaceTarget {
-                workspace_id: fx.runtime.workspace_id().unwrap(),
-                name: fx.runtime.workspace_label(),
+                workspace_id: fx.runtime.base().workspace_id().unwrap(),
+                name: fx.runtime.base().workspace_label(),
                 repo_root: fx.repo.clone(),
             },
             FederatedWorkspaceTarget {
@@ -540,7 +540,7 @@ fn brokered_review_is_bound_to_the_selected_workspace() {
         ],
     );
     let review = task::add_task(
-        other.run(),
+        &other,
         TaskAddParams {
             title: "Target review".into(),
             description: "Review in the other workspace".into(),
@@ -560,7 +560,7 @@ fn brokered_review_is_bound_to_the_selected_workspace() {
     });
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
-    let home = fx.runtime.workspace_id().unwrap();
+    let home = fx.runtime.base().workspace_id().unwrap();
     let body = json!({"schema":"resident.mandate/v1", "goal":"Observe both",
         "exit_criteria":["Done"],
         "workspaces":[home, other_id], "watch":{"tasks":[watched],"tags":[]}, "crew":"sol",
@@ -626,7 +626,7 @@ fn brokered_review_is_bound_to_the_selected_workspace() {
     );
     assert_source_unavailable(&response, &review, "repository mismatch");
     assert_eq!(read_calls(&state.join("calls")).lines().count(), 2);
-    let cached = orbit_core::app::attention::ResidentDueAttention(fx.runtime.run())
+    let cached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
         .query(
             json!({"kind":["review_delivery_stalled"],"workspace":other_id}),
             &BTreeSet::from([other_id]),
@@ -634,5 +634,5 @@ fn brokered_review_is_bound_to_the_selected_workspace() {
         .unwrap();
     assert!(cached.items.is_empty());
     drop(broker);
-    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 }

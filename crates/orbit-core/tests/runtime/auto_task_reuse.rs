@@ -7,7 +7,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::AutoTaskAdmission;
 use orbit_engine::Recovery;
 use orbit_types::task::TaskStatus;
@@ -28,25 +28,26 @@ const REUSE_QA: &str = "    - id: qa\n      target: auto-task:full-qa-sweep\n   
 
 const PREP: &str = "    - id: prep\n      target: auto-task:prepare-release\n";
 
-fn admit(runtime: &OrbitRuntime, run: &str, step: &str) -> AutoTaskAdmission {
+fn admit(runtime: &Run, run: &str, step: &str) -> AutoTaskAdmission {
     Recovery::admit_auto_task_step(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(runtime),
         run,
         step,
     )
     .unwrap()
 }
 
-fn history_path(runtime: &OrbitRuntime) -> std::path::PathBuf {
+fn history_path(runtime: &Run) -> std::path::PathBuf {
     runtime
+        .base()
         .paths()
         .state_dir
         .join("auto-task-accepted-results.json")
 }
 
-fn archive(runtime: &OrbitRuntime, task: &str) {
+fn archive(runtime: &Run, task: &str) {
     task::force_update_task_with_identity(
-        runtime.run(),
+        runtime,
         task,
         TaskUpdateParams {
             status: Some(TaskStatus::Archived),
@@ -80,7 +81,7 @@ fn reuse_when_settles_on_a_revalidated_receipt_and_otherwise_mints_or_holds() {
         record.minted = true;
         record.status = AutoTaskStepStatus::Queued;
         Recovery::checkpoint_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(runtime),
             &first,
             "qa",
             &record,
@@ -93,7 +94,7 @@ fn reuse_when_settles_on_a_revalidated_receipt_and_otherwise_mints_or_holds() {
         record.status = AutoTaskStepStatus::Done;
         record.settled_at = Some(Utc::now());
         Recovery::checkpoint_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(runtime),
             &first,
             "qa",
             &record,
@@ -122,7 +123,7 @@ fn reuse_when_settles_on_a_revalidated_receipt_and_otherwise_mints_or_holds() {
         record.status = AutoTaskStepStatus::Done;
         record.settled_at = Some(Utc::now());
         Recovery::checkpoint_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(runtime),
             &reuse,
             "qa",
             &record,

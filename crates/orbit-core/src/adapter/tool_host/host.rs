@@ -64,7 +64,7 @@ impl OrbitToolHost for CoreOrbitToolHost {
         model: Option<String>,
         reservation_owner: Option<ReservationOwnerContext>,
     ) -> Result<Value, OrbitError> {
-        let runtime = self.core.runtime();
+        let runtime = self.core.run()?;
         let (agent, model) = runtime
             .base()
             .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
@@ -91,11 +91,13 @@ impl OrbitToolHost for CoreOrbitToolHost {
     }
 
     fn allows_resident_drain_status(&self) -> bool {
-        let runtime = self.core.runtime();
+        let Ok(runtime) = self.core.stored() else {
+            return false;
+        };
         self.task_scope
             .run_id
             .as_deref()
-            .is_some_and(|run_id| resident::is_live_resident_cycle_run(runtime.stored(), run_id))
+            .is_some_and(|run_id| resident::is_live_resident_cycle_run(runtime, run_id))
     }
 
     /// A routed decision-channel callback runs here, outside the plugin
@@ -119,7 +121,7 @@ impl OrbitToolHost for CoreOrbitToolHost {
         // as its family call, the only name the dispatcher accepts for it.
         let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
         let provenance = orbit_types::task::TaskWriteProvenance {
-            actor: Some(Box::new(self.core.runtime().host().session_record_actor(
+            actor: Some(Box::new(self.core.host()?.session_record_actor(
                 &self.session_context,
                 self.task_scope.run_id.as_deref(),
                 self.task_scope.task_id.as_deref(),
@@ -150,7 +152,7 @@ impl OrbitToolHost for CoreOrbitToolHost {
         fields: &[String],
         actor: Option<&str>,
     ) -> Result<(), OrbitError> {
-        let runtime = self.core.runtime();
+        let runtime = self.core.run()?;
         let actor = actor.unwrap_or_else(|| runtime.base().actor_label());
         for field in fields {
             record_system_audit_event(
@@ -190,10 +192,7 @@ impl OrbitToolHost for CoreOrbitToolHost {
         reservation_owner: Option<ReservationOwnerContext>,
     ) -> Result<Value, OrbitError> {
         let mut session = self.session_context.clone();
-        self.core
-            .runtime()
-            .stored()
-            .bind_worker_session(&mut session)?;
+        self.core.stored()?.bind_worker_session(&mut session)?;
         super::dispatch::execute(
             &self.core,
             &self.task_scope,
@@ -222,14 +221,14 @@ pub(crate) fn build_orbit_tool_host(
             activity
                 .as_ref()
                 .map(|binding| binding.job_run_id.clone())
-                .or_else(|| managed_run_context_run_id_from_env(core.runtime().base().env())),
+                .or_else(|| managed_run_context_run_id_from_env(core.base().env())),
             activity,
             false,
         ),
         #[cfg(unix)]
         ToolHostRun::BrokeredResident(run_id) => (Some(run_id), None, true),
     };
-    let orbit_root = Some(core.runtime().base().data_root_path().to_path_buf());
+    let orbit_root = Some(core.base().data_root_path().to_path_buf());
     Arc::new(CoreOrbitToolHost {
         core,
         task_scope: OrbitTaskScope {

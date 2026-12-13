@@ -27,11 +27,11 @@ const LOW: &str = "workflow.low_complexity_crews";
 fn workspace_with(config: &str) -> Workspace {
     let mut workspace = Workspace::new();
     std::fs::write(workspace.repo.join(".orbit/config.toml"), config).unwrap();
-    let global = workspace.runtime.global_root();
+    let global = workspace.runtime.base().global_root();
     workspace.runtime = runtime_at(&global, &workspace.repo.join(".orbit"));
     workspace.jobs = orbit_core::runtime::JobRuns::shared(
-        workspace.runtime.sqlite_store().unwrap(),
-        workspace.runtime.workspace_id().unwrap(),
+        workspace.runtime.stored().sqlite_store().unwrap(),
+        workspace.runtime.base().workspace_id().unwrap(),
     );
     workspace
 }
@@ -53,11 +53,15 @@ fn other_host() -> ExecutionLocation {
 fn save_run(workspace: &Workspace, run: &JobRun, state: Option<&PipelineState>) {
     workspace
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
-            tx.job_run()
-                .put(&workspace.runtime.workspace_id().unwrap(), run, state)
+            tx.job_run().put(
+                &workspace.runtime.base().workspace_id().unwrap(),
+                run,
+                state,
+            )
         })
         .unwrap();
 }
@@ -86,11 +90,15 @@ fn save_step(
     };
     workspace
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
-            tx.job_run()
-                .put_step(&workspace.runtime.workspace_id().unwrap(), run_id, &step)
+            tx.job_run().put_step(
+                &workspace.runtime.base().workspace_id().unwrap(),
+                run_id,
+                &step,
+            )
         })
         .unwrap();
 }
@@ -255,6 +263,7 @@ fn install_logged_out_codex(workspace: &Workspace) {
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 }
@@ -298,12 +307,12 @@ fn save_probe(
 }
 
 fn evaluate(workspace: &Workspace, at: DateTime<Utc>, dry_run: bool) -> AutomationDiagnostic {
-    evaluate_routine(workspace.runtime.run(), &pilot_routine(), dry_run, at).unwrap()
+    evaluate_routine(&workspace.runtime, &pilot_routine(), dry_run, at).unwrap()
 }
 
 fn pilot_count(workspace: &Workspace) -> usize {
     orbit_core::app::run::list_job_runs(
-        workspace.runtime.run(),
+        &workspace.runtime,
         JobRunListParams {
             job_id: Some("task_pilot_pipeline".into()),
             ..Default::default()
@@ -371,7 +380,7 @@ fn low_draw(workspace: &Workspace) -> (String, ActivityCrewDraw) {
         .unwrap();
     let state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
     workspace.jobs.write_run_state(&run.run_id, &state).unwrap();
-    let model = orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+    let model = orbit_core::test_support::EngineHost::new(&workspace.runtime)
         .agent_crew_config_for_input(&json!({
             "job_run_id": run.run_id,
             "crew_config_key": LOW,
@@ -460,11 +469,15 @@ fn an_old_pipeline_repair_failure_holds_until_its_finish_backoff() {
         };
         workspace
             .runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
-                tx.job_run()
-                    .put_step(&workspace.runtime.workspace_id().unwrap(), run_id, &step)
+                tx.job_run().put_step(
+                    &workspace.runtime.base().workspace_id().unwrap(),
+                    run_id,
+                    &step,
+                )
             })
             .unwrap();
 
@@ -899,7 +912,7 @@ fn a_pilot_that_fails_on_the_provider_login_withholds_the_next_tick() {
     let job = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets/jobs/task_pilot_pipeline.yaml");
     let outcome = orbit_core::app::run::run_job_v2_from_yaml(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &job,
         json!({"task_ids": [task.id], "workspace_path": workspace.repo, "base_branch": "main"}),
     )

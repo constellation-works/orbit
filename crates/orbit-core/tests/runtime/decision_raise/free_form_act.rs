@@ -93,7 +93,7 @@ fn raised(fx: &Fixture, holder: &str, act: Value) -> String {
 }
 
 fn card(fx: &Fixture, request_id: &str) -> Value {
-    task::decision_request_shown(fx.runtime.run(), request_id, None).unwrap()["answers"][0]["acts"]
+    task::decision_request_shown(&fx.runtime, request_id, None).unwrap()["answers"][0]["acts"]
         [0]["card"]
         .clone()
 }
@@ -106,7 +106,7 @@ fn lines(path: &Path) -> Vec<String> {
 
 /// The one `script_execution` entry of `run_id`.
 fn execution(fx: &Fixture, run_id: &str) -> ScriptExecutionRecord {
-    let view = fx.runtime.collect_run_audit_view(run_id).unwrap();
+    let view = fx.runtime.stored().collect_run_audit_view(run_id).unwrap();
     let [execution] = view.script_executions.as_slice() else {
         panic!("one script execution: {:?}", view.script_executions);
     };
@@ -115,7 +115,7 @@ fn execution(fx: &Fixture, run_id: &str) -> ScriptExecutionRecord {
 
 /// The operator-facing audit description for the one `script_execution` entry.
 fn execution_description(fx: &Fixture, run_id: &str) -> String {
-    let view = fx.runtime.collect_run_audit_view(run_id).unwrap();
+    let view = fx.runtime.stored().collect_run_audit_view(run_id).unwrap();
     let [execution] = view.script_executions.as_slice() else {
         panic!("one script execution: {:?}", view.script_executions);
     };
@@ -333,7 +333,7 @@ fn a_killed_worker_leaves_the_line_unknown_and_nothing_runs_it_again() {
     // worker die, and a read reconciles it otherwise.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
     let run = loop {
-        let run = orbit_core::app::run::show_job_run(fx.runtime.run(), &run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&fx.runtime, &run_id).unwrap();
         if run.state.is_terminal() {
             break run;
         }
@@ -351,7 +351,7 @@ fn a_killed_worker_leaves_the_line_unknown_and_nothing_runs_it_again() {
     assert_eq!(lines(&out.join("runs")), ["started"]);
 
     let unknown = |fx: &Fixture| {
-        let request = task::get_task_decision_requests(fx.runtime.run(), &holder)
+        let request = task::get_task_decision_requests(&fx.runtime, &holder)
             .unwrap()
             .remove(0);
         let row = only_row(&request);
@@ -364,7 +364,7 @@ fn a_killed_worker_leaves_the_line_unknown_and_nothing_runs_it_again() {
 
     // Nothing runs it again: not its own worker started once more, not
     // another answer, not a run of the act job that names the request.
-    orbit_core::app::run::execute_pipeline_run_worker(fx.runtime.run(), &run_id).unwrap();
+    orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run_id).unwrap();
     assert!(approve(&fx, &request_id).is_err());
     assert!(press(&fx, &request_id, true).is_err());
     let by_hand = submit_by_hand(&fx, &request_id);
@@ -380,7 +380,7 @@ fn a_killed_worker_leaves_the_line_unknown_and_nothing_runs_it_again() {
 /// A run of the act job submitted by hand for `request_id`, once it ended.
 fn submit_by_hand(fx: &Fixture, request_id: &str) -> orbit_types::workflow::JobRun {
     let submitted = orbit_core::app::run::submit_job_run(
-        fx.operator().run(),
+        &fx.operator(),
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/assets/jobs/decision_act_pipeline.yaml"
@@ -390,7 +390,7 @@ fn submit_by_hand(fx: &Fixture, request_id: &str) -> orbit_types::workflow::JobR
     )
     .unwrap();
     orbit_core::app::run::wait_pipeline_runs(
-        fx.runtime.run(),
+        &fx.runtime,
         std::slice::from_ref(&submitted.run_id),
         120,
         1,
@@ -398,6 +398,7 @@ fn submit_by_hand(fx: &Fixture, request_id: &str) -> orbit_types::workflow::JobR
     )
     .unwrap();
     fx.runtime
+        .stored()
         .stores()
         .jobs()
         .get_job_run(&submitted.run_id)
@@ -437,10 +438,15 @@ fn no_standing_script_grant_carries_the_host_capability() {
         manifest(name, requests);
         let error = fx
             .runtime
+            .stored()
             .grant_script(name, &ScriptGrantOptions::default())
             .expect_err("a manifest asking for `host` cannot be granted");
         assert!(
-            fx.runtime.verified_script_grant(name).unwrap().is_none(),
+            fx.runtime
+                .stored()
+                .verified_script_grant(name)
+                .unwrap()
+                .is_none(),
             "{name}: {error}"
         );
     }
@@ -449,10 +455,12 @@ fn no_standing_script_grant_carries_the_host_capability() {
     // and a grant record that names it does not read back with one.
     manifest("plain", "  requests:\n    network: https\n");
     fx.runtime
+        .stored()
         .grant_script("plain", &ScriptGrantOptions::default())
         .expect("grant the plain script");
     let grant = fx
         .runtime
+        .stored()
         .verified_script_grant("plain")
         .unwrap()
         .expect("the plain script is granted");
@@ -627,7 +635,7 @@ fn a_raise_refuses_a_line_that_cannot_run_as_written() {
         assert!(message.contains(why), "{case}: {message}");
         assert!(message.contains("Nothing was raised"), "{case}: {message}");
         assert!(
-            task::get_task_decision_requests(fx.runtime.run(), &holder)
+            task::get_task_decision_requests(&fx.runtime, &holder)
                 .unwrap()
                 .is_empty(),
             "{case} raised a request"
@@ -655,7 +663,7 @@ fn a_raise_binds_a_line_to_a_registered_directory() {
     act["timeout_seconds"] = json!(3_600);
     act["at_head"] = json!(head(&cwd).to_uppercase());
     let request_id = raised(&fx, &holder, act);
-    let request = task::get_task_decision_requests(fx.runtime.run(), &holder)
+    let request = task::get_task_decision_requests(&fx.runtime, &holder)
         .unwrap()
         .remove(0);
     let stored = serde_json::to_value(&request.answers[0].acts[0]).unwrap();
@@ -689,7 +697,7 @@ fn a_raise_binds_a_line_to_a_registered_directory() {
         "{error}"
     );
     let registry_path =
-        orbit_registry::workspace_registry::registry_path_for(&fx.runtime.global_root());
+        orbit_registry::workspace_registry::registry_path_for(&fx.runtime.base().global_root());
     let mut registry = orbit_registry::workspace_registry::load_validated_registry_from(
         &registry_path,
         orbit_registry::workspace_registry::WorkspaceValidationMode::ReadOnly,

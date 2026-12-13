@@ -10,7 +10,7 @@ use chrono::{DateTime, Duration, SubsecRound, Utc};
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_store::contract::{TaskDocumentUpdateParams, TaskHistoryUpdateParams};
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
@@ -55,7 +55,7 @@ impl Fixture {
     }
 
     /// The runtime over the current configuration.
-    fn runtime(&self) -> OrbitRuntime {
+    fn runtime(&self) -> Run {
         let repo = self.root.path().join("repo");
         orbit_core::runtime::with_host_resource_probe(
             orbit_core::composition::from_roots_with_binding(
@@ -84,7 +84,7 @@ impl Fixture {
     /// An admissible backlog task of `complexity`, on `crew` when one is named.
     fn task_of(&self, crew: Option<&str>, complexity: TaskComplexity) -> String {
         task::add_task(
-            self.runtime().run(),
+            &self.runtime(),
             TaskAddParams {
                 title: "Provider limit fixture".into(),
                 description: "A task whose crew's provider is near its limit.".into(),
@@ -150,7 +150,7 @@ impl Fixture {
     /// Every live reading in `orbit run readiness --json`.
     fn limits(&self) -> Vec<Value> {
         orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            self.runtime().run(),
+            &self.runtime(),
             &[],
             None,
             50,
@@ -201,7 +201,7 @@ impl Fixture {
             .map(|crew| (*crew).to_string())
             .collect::<Vec<_>>();
         let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            self.runtime().run(),
+            &self.runtime(),
             &[],
             None,
             50,
@@ -237,7 +237,7 @@ impl Fixture {
         }
         std::fs::write(&path, "fixture\n").unwrap();
         task::add_task(
-            self.runtime().run(),
+            &self.runtime(),
             TaskAddParams {
                 title: "Purpose limit fixture".into(),
                 description: "A baseline-red repair whose provider can hit a limit.".into(),
@@ -268,8 +268,8 @@ impl Fixture {
         .unwrap();
         let runtime = self.runtime();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         let source = jobs
             .insert_job_run("task_auto_pipeline", 1, Utc::now(), Some(input), None)
@@ -279,7 +279,7 @@ impl Fixture {
         jobs.finalize_job_run(&source.run_id, JobRunState::Failed, Utc::now(), Some(1))
             .unwrap();
         let replay = orbit_core::app::run::submit_replay_run(
-            runtime.run(),
+            &runtime,
             &source.run_id,
             None,
             None,
@@ -797,8 +797,8 @@ fn live_provider_policy_reloads_and_keeps_the_last_good_config() {
     fx.read_claude(93.0, false, Utc::now() + Duration::hours(2));
     let runtime = fx.runtime();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -818,7 +818,7 @@ fn live_provider_policy_reloads_and_keeps_the_last_good_config() {
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .unwrap();
     let pass = || {
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .run_deterministic(
                 "classify_workspace_auto_tasks",
                 &json!({}),
@@ -828,7 +828,7 @@ fn live_provider_policy_reloads_and_keeps_the_last_good_config() {
             .unwrap()
     };
     assert_eq!(pass()["loose_task_ids"], json!([]));
-    let global_config = runtime.global_root().join("config.toml");
+    let global_config = runtime.base().global_root().join("config.toml");
     std::fs::write(
         &global_config,
         "[workflow]\nprovider_limit_overrides = [\"claude:100\"]\n",
@@ -1002,9 +1002,10 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     // Rewording the display comment does not weaken the typed reassignment:
     // an operator crew change after it is still respected by planning and
     // admission.
-    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
+    let registry =
+        TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root())).unwrap();
     let comments_path = registry
-        .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), &task)
+        .canonical_task_bundle_path(&runtime.base().workspace_id().unwrap(), &task)
         .unwrap()
         .join(TASK_COMMENTS_FILE_NAME);
     let reworded_comments = std::fs::read_to_string(&comments_path)
@@ -1031,7 +1032,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
 
     // An operator crew change after the typed reassignment is left alone.
     task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &task,
         TaskUpdateParams {
             crew: Some(Some("opus".to_string())),
@@ -1059,6 +1060,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     );
     let prior_reassignment_at = Utc::now() + Duration::seconds(1);
     runtime
+        .stored()
         .stores()
         .task_history()
         .update_task_history(
@@ -1134,6 +1136,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
             let reassigned_at = Utc::now() + Duration::seconds(1);
             let override_at = reassigned_at + Duration::seconds(1);
             runtime_in_hook
+                .stored()
                 .stores()
                 .task_history()
                 .update_task_history(
@@ -1259,6 +1262,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         .unwrap();
     let legacy_at = Utc::now().max(legacy_created_at + Duration::microseconds(1));
     runtime
+        .stored()
         .stores()
         .task_history()
         .update_task_history(
@@ -1315,6 +1319,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         "legacy same-timestamp crew_assigned does not count as an override: {entry}"
     );
     runtime
+        .stored()
         .stores()
         .task_documents()
         .update_task_document(
@@ -1328,7 +1333,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         )
         .unwrap();
     task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &legacy.id,
         TaskUpdateParams {
             crew: Some(Some("opus".to_string())),
@@ -1377,7 +1382,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         "file:auto-running.txt",
     );
     task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &running.id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -1561,7 +1566,7 @@ fn allowlist_redraws_a_purpose_assignment() {
         |pool: &str| purpose_limit_config(pool, "").replace("baseline_red_repair =", "review =");
     let fx = Fixture::new(&config(r#"["opus"]"#));
     let task = task::add_task(
-        fx.runtime().run(),
+        &fx.runtime(),
         TaskAddParams {
             title: "Review fixture".into(),
             description: "Review a delivery.".into(),
@@ -1683,9 +1688,9 @@ fn creation_pool_draws_skip_provider_limited_crews() {
         };
         orbit_core::runtime::record_provider_limit(runtime.stored(), &reading)
             .expect("record quota");
-        let add = |runtime: &OrbitRuntime, crew| {
+        let add = |runtime: &Run, crew| {
             task::add_task(
-                runtime.run(),
+                runtime,
                 TaskAddParams {
                     title: "Creation provider limit fixture".into(),
                     complexity: TaskComplexity::Medium,

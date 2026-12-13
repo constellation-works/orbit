@@ -90,7 +90,7 @@ fn kind(notice: &Value) -> &str {
 
 fn set_status(fixture: &Fixture, id: &str, status: TaskStatus) {
     task::update_task_as_human(
-        fixture.runtime.run(),
+        &fixture.runtime,
         id,
         TaskUpdateParams {
             status: Some(status),
@@ -138,7 +138,7 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
         || {
             let fixture = Fixture::new();
             let task = task::add_task(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 TaskAddParams {
                     title: "Watched task".into(),
                     description: "Changes from outside the server.".into(),
@@ -266,6 +266,7 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
             for age in [0, 601] {
                 fixture
                     .runtime
+                    .stored()
                     .stores()
                     .tasks()
                     .record_executor_census(&fixture_store::contract::ExecutorCensusEntry {
@@ -279,11 +280,15 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
                     })
                     .unwrap();
                 if age != 0 {
-                    let connection =
-                        rusqlite::Connection::open(fixture.runtime.global_root().join("orbit.db"))
-                            .unwrap();
+                    let connection = rusqlite::Connection::open(
+                        fixture.runtime.base().global_root().join("orbit.db"),
+                    )
+                    .unwrap();
                     connection.execute("UPDATE executor_census SET seen_at = ?1 WHERE workspace_id = ?2 AND machine_id = 'hm_remote_mac'",
-                        rusqlite::params![(chrono::Utc::now() - chrono::Duration::seconds(age)).to_rfc3339(), fixture.runtime.workspace_id().unwrap()]).unwrap();
+                        rusqlite::params![
+                            (chrono::Utc::now() - chrono::Duration::seconds(age)).to_rfc3339(),
+                             fixture.runtime.base().workspace_id().unwrap()
+                        ]).unwrap();
                 }
                 let (_, changed, _) =
                     await_notice(&mut stream, "remote executor", |n| kind(n) == "drain");
@@ -337,7 +342,7 @@ fn active_triage_scan_reads_run_state_once_and_skips_a_bad_checkpoint() {
         || {
             let fixture = Fixture::new();
             let task = task::add_task(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 TaskAddParams {
                     title: "Watched task".into(),
                     description: "Triage reads are batched.".into(),

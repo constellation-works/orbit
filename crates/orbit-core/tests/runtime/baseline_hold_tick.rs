@@ -11,7 +11,7 @@ use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions, SweepOutcome};
 use orbit_core::app::task;
 use orbit_core::app::task::BASELINE_HOLD_REFRESH_JOB;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::workflow::JobRunState;
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
@@ -38,12 +38,12 @@ const RELEASE: &str = "base-check-release";
 
 const RUNS: &str = "base-check-runs.log";
 
-struct SingleWorkspace(OrbitRuntime);
+struct SingleWorkspace(Run);
 
 impl RoutineWorkspaceProvider for SingleWorkspace {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         let workspace = Workspace {
-            id: self.0.workspace_id()?,
+            id: self.0.base().workspace_id()?,
             name: "hold-workspace".into(),
             retired_names: Vec::new(),
             owner_machine_id: None,
@@ -55,7 +55,7 @@ impl RoutineWorkspaceProvider for SingleWorkspace {
             updated_at: Utc::now(),
         };
         Ok(DiscoveredWorkspaces {
-            entries: vec![(workspace, self.0.run().clone())],
+            entries: vec![(workspace, self.0.clone())],
             ..DiscoveredWorkspaces::default()
         })
     }
@@ -127,7 +127,7 @@ impl WorkerGuard {
                 workers: std::sync::Mutex::new(Vec::new()),
                 accept_lock: std::sync::Mutex::new(()),
                 root: fixture._root.path().to_path_buf(),
-                repo_root: fixture.runtime.paths().repo_root.clone(),
+                repo_root: fixture.runtime.base().paths().repo_root.clone(),
             }
         }
         #[cfg(not(unix))]
@@ -316,7 +316,7 @@ impl Drop for WorkerGuard {
 /// the test has executed the run in process.
 fn install_refresh_job(fixture: &Fixture) -> WorkerGuard {
     let guard = WorkerGuard::install(fixture);
-    let resources = fixture.runtime.paths().global_dir.join("resources");
+    let resources = fixture.runtime.base().paths().global_dir.join("resources");
     std::fs::create_dir_all(resources.join("activities")).unwrap();
     std::fs::create_dir_all(resources.join("jobs")).unwrap();
     std::fs::write(
@@ -334,13 +334,13 @@ fn install_refresh_job(fixture: &Fixture) -> WorkerGuard {
 
 /// An every-minute routine and a one-minute auto-task, the clock's own work.
 fn install_clock_work(fixture: &Fixture) {
-    let resources = fixture.runtime.paths().global_dir.join("resources");
+    let resources = fixture.runtime.base().paths().global_dir.join("resources");
     std::fs::write(
         resources.join("jobs/fixture_pipeline.yaml"),
         "schemaVersion: 2\nkind: Job\nmetadata:\n  name: fixture_pipeline\nspec:\n  state: enabled\n  steps: []\n",
     )
     .unwrap();
-    let routines = fixture.runtime.shared_root().join("routines");
+    let routines = fixture.runtime.base().shared_root().join("routines");
     std::fs::create_dir_all(&routines).unwrap();
     std::fs::write(
         routines.join(format!("{ROUTINE}.yaml")),
@@ -351,7 +351,7 @@ fn install_clock_work(fixture: &Fixture) {
         ),
     )
     .unwrap();
-    let auto_tasks = fixture.runtime.paths().local_dir.join("auto_tasks");
+    let auto_tasks = fixture.runtime.base().paths().local_dir.join("auto_tasks");
     std::fs::create_dir_all(&auto_tasks).unwrap();
     std::fs::write(
         auto_tasks.join(format!("{AUTO_TASK}.yaml")),
@@ -366,7 +366,7 @@ fn install_clock_work(fixture: &Fixture) {
 
 fn tick(fixture: &Fixture, now: DateTime<Utc>) -> SweepOutcome {
     orbit_core::test_support::run_sweep_at(
-        &fixture.runtime.paths().global_dir,
+        &fixture.runtime.base().paths().global_dir,
         SweepOptions::default(),
         RoutineMachineIdentity {
             machine_id: "hold-machine".into(),
@@ -381,8 +381,8 @@ fn tick(fixture: &Fixture, now: DateTime<Utc>) -> SweepOutcome {
 /// Every refresh run, read from the store without reconciling any.
 fn refresh_runs(fixture: &Fixture) -> Vec<String> {
     orbit_core::runtime::JobRuns::shared(
-        fixture.runtime.sqlite_store().unwrap(),
-        fixture.runtime.workspace_id().unwrap(),
+        fixture.runtime.stored().sqlite_store().unwrap(),
+        fixture.runtime.base().workspace_id().unwrap(),
     )
     .list_job_runs_filtered(&JobRunQuery {
         job_id: Some(BASELINE_HOLD_REFRESH_JOB.to_string()),
@@ -409,13 +409,13 @@ fn verdicts(fixture: &Fixture) -> Vec<Value> {
 /// substitute.
 fn execute(fixture: &Fixture, workers: &WorkerGuard, run_id: &str) {
     workers.own(run_id);
-    let executed = orbit_core::app::run::execute_pipeline_run_worker(fixture.runtime.run(), run_id);
+    let executed = orbit_core::app::run::execute_pipeline_run_worker(&fixture.runtime, run_id);
     // Release and reap the substitute even when execution failed, before
     // propagating the failure or checking the run state.
     workers.release(run_id);
     executed.unwrap();
     assert_eq!(
-        orbit_core::app::run::show_job_run(fixture.runtime.run(), run_id)
+        orbit_core::app::run::show_job_run(&fixture.runtime, run_id)
             .unwrap()
             .state,
         JobRunState::Success
@@ -536,7 +536,7 @@ fn a_checked_tip_is_judged_from_its_recorded_result_without_another_run() {
     move_base(&fixture, "echo 'test suite::other ... FAILED'\nexit 1\n");
     let deadline = || Instant::now() + Duration::from_secs(60);
 
-    let first = task::run_baseline_hold_tick(fixture.runtime.run(), deadline()).unwrap();
+    let first = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     assert_eq!(first.unchecked, vec![fixture.task_id.clone()], "{first:?}");
     let run_id = first.dispatched.clone().expect("a refresh run");
     assert_eq!(base_check_runs(&fixture), 0, "the tick ran the command");
@@ -553,7 +553,7 @@ fn a_checked_tip_is_judged_from_its_recorded_result_without_another_run() {
 
     // The tip's result is recorded now: the tick judges it the same way,
     // records nothing new and starts no run.
-    let next = task::run_baseline_hold_tick(fixture.runtime.run(), deadline()).unwrap();
+    let next = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     assert!(next.unchecked.is_empty(), "{next:?}");
     assert_eq!(next.dispatched, None, "{next:?}");
     assert!(
@@ -573,10 +573,10 @@ fn an_inconclusive_tip_waits_for_backoff_or_a_new_tip_before_another_refresh() {
     move_base(&fixture, "exit 127\n");
     let deadline = || Instant::now() + Duration::from_secs(60);
 
-    let first = task::run_baseline_hold_tick(fixture.runtime.run(), deadline()).unwrap();
+    let first = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     assert_eq!(first.unchecked, vec![fixture.task_id.clone()], "{first:?}");
     let first_run = first.dispatched.expect("an unattempted tip gets a refresh");
-    let live = task::run_baseline_hold_tick(fixture.runtime.run(), deadline()).unwrap();
+    let live = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     assert_eq!(live.dispatched, None, "one refresh at a time: {live:?}");
     execute(&fixture, &workers, &first_run);
     assert_eq!(base_check_runs(&fixture), 1);
@@ -585,7 +585,7 @@ fn an_inconclusive_tip_waits_for_backoff_or_a_new_tip_before_another_refresh() {
     assert_eq!(recorded[0]["lifted"], false, "inconclusive keeps the hold");
 
     for _ in 0..3 {
-        let next = task::run_baseline_hold_tick(fixture.runtime.run(), deadline()).unwrap();
+        let next = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
         assert!(
             next.unchecked.is_empty(),
             "attempt already recorded: {next:?}"
@@ -593,7 +593,7 @@ fn an_inconclusive_tip_waits_for_backoff_or_a_new_tip_before_another_refresh() {
         assert_eq!(next.dispatched, None, "inconclusive back-off: {next:?}");
     }
     // A refresh submitted for another hold must respect the same back-off.
-    task::refresh_baseline_holds(fixture.runtime.run(), None).unwrap();
+    task::refresh_baseline_holds(&fixture.runtime, None).unwrap();
     assert_eq!(base_check_runs(&fixture), 1);
     assert_eq!(refresh_runs(&fixture), vec![first_run]);
     assert_eq!(verdicts(&fixture), recorded);
@@ -607,7 +607,7 @@ fn an_inconclusive_tip_waits_for_backoff_or_a_new_tip_before_another_refresh() {
     let mut attempt: Value = serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
     attempt["recorded_at"] = serde_json::to_value(Utc::now() - chrono::Duration::days(1)).unwrap();
     std::fs::write(&marker, serde_json::to_vec(&attempt).unwrap()).unwrap();
-    let expired = task::run_baseline_hold_tick(fixture.runtime.run(), deadline()).unwrap();
+    let expired = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     assert_eq!(
         expired.unchecked,
         vec![fixture.task_id.clone()],
@@ -619,13 +619,13 @@ fn an_inconclusive_tip_waits_for_backoff_or_a_new_tip_before_another_refresh() {
     execute(&fixture, &workers, &retry);
     assert_eq!(base_check_runs(&fixture), 2);
     assert_eq!(verdicts(&fixture), recorded, "the verdict stays unchanged");
-    let after_retry = task::run_baseline_hold_tick(fixture.runtime.run(), deadline()).unwrap();
+    let after_retry = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     assert_eq!(after_retry.dispatched, None, "retry renews back-off");
     assert_eq!(refresh_runs(&fixture).len(), 2);
 
     // A different tip bypasses the recent inconclusive marker immediately.
     move_base(&fixture, "exit 0\n");
-    let moved = task::run_baseline_hold_tick(fixture.runtime.run(), deadline()).unwrap();
+    let moved = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     let new_tip = moved.dispatched.expect("a new tip is checked immediately");
     execute(&fixture, &workers, &new_tip);
     assert_eq!(base_check_runs(&fixture), 3);

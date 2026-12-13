@@ -54,7 +54,10 @@ fn single_task_and_run_urls_match_configured_origin_and_execution_location() {
         &workspace.work.join(".orbit"),
     )
     .expect("fixture runtime");
-    let partition_workspace_id = runtime.workspace_id().expect("partition workspace id");
+    let partition_workspace_id = runtime
+        .base()
+        .workspace_id()
+        .expect("partition workspace id");
     let machine_id = orbit_registry::inspect_machine_identity(&workspace.home.join(".orbit"))
         .expect("inspect local machine identity")
         .id()

@@ -66,7 +66,7 @@ fn resumed_fixture() -> Resumed {
 
     let input =
         json!({"task_ids":[f.task],"base_branch":"main","completion":"review","auto_fix":false});
-    let mut owner = orbit_core::test_support::EngineHost::new(f.runtime.run())
+    let mut owner = orbit_core::test_support::EngineHost::new(&f.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     owner.state = JobRunState::Running;
@@ -79,7 +79,7 @@ fn resumed_fixture() -> Resumed {
         &PipelineState::new(owner_id.clone(), owner.job_id.clone(), input.clone()),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -102,7 +102,7 @@ fn resumed_fixture() -> Resumed {
         "inventory awaiting repair\n",
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(&f.task, TaskAutomationUpdate {
         execution_summary: Some("Outcome: success\nChanges: prepare candidate inventory.\nAssessment: host checks required.".into()),
         ..Default::default()
@@ -115,7 +115,7 @@ fn resumed_fixture() -> Resumed {
     stop(&f, &owner_id, JobRunState::Interrupted);
 
     // Generic resume: checkpoints are copied and the worktree keeps naming O.
-    let resumed = orbit_core::test_support::EngineHost::new(f.runtime.run())
+    let resumed = orbit_core::test_support::EngineHost::new(&f.runtime)
         .insert_job_run(
             "task_pr_pipeline",
             2,
@@ -125,7 +125,7 @@ fn resumed_fixture() -> Resumed {
         )
         .unwrap()
         .run_id;
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .mark_job_run_running(&resumed, Utc::now(), std::process::id())
         .unwrap();
     let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &owner_id)
@@ -147,7 +147,7 @@ fn resumed_fixture() -> Resumed {
         base_ref: Some("origin/main".into()),
     };
     assert_eq!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .admit_final_recovery(&resumed, &admission)
             .unwrap(),
         FinalRecoveryAdmission::Admitted
@@ -187,7 +187,7 @@ fn resumed_fixture() -> Resumed {
     };
     assert_eq!(
         Recovery::apply_final_recovery(
-            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
             &resumed,
             &application
         )
@@ -197,7 +197,7 @@ fn resumed_fixture() -> Resumed {
 
     // The commit boundary of the time read only the owner's state.
     let error = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
         "git_commit",
         &json!({}),
         &commit_input,
@@ -228,7 +228,7 @@ fn resumed_fixture() -> Resumed {
     state.record_failure_activity("pr_failure_handoff".into(), "commit".into(), handoff);
     orbit_core::app::run::write_run_state(f.runtime.stored(), &resumed, &state).unwrap();
     stop(&f, &resumed, JobRunState::Failed);
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -260,7 +260,7 @@ fn resumed_fixture() -> Resumed {
 /// stopped worker no longer holds it.
 fn stop(f: &Fixture, id: &str, state: JobRunState) {
     RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
         id,
         state,
         Utc::now(),
@@ -293,7 +293,7 @@ fn stopped_resumed_repair_is_recovered_under_its_checkpoint_owner() {
     let owner_before = r.owner_state();
     let input = f.submit(binding);
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -301,7 +301,7 @@ fn stopped_resumed_repair_is_recovered_under_its_checkpoint_owner() {
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -312,7 +312,7 @@ fn stopped_resumed_repair_is_recovered_under_its_checkpoint_owner() {
     changed["source_repair"]["diagnosis"] = json!("different authority");
     assert!(
         orbit_core::adapter::tool_execution::run_tool_as_human(
-            f.runtime.run(),
+            &f.runtime,
             "orbit.workflow.run.resume",
             changed
         )
@@ -442,7 +442,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
     // Lineage: the resume must reach its owner through stopped same-job runs.
     let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &source).unwrap();
     let owner = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &r.owner).unwrap();
-    let foreign = orbit_core::test_support::EngineHost::new(f.runtime.run())
+    let foreign = orbit_core::test_support::EngineHost::new(&f.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), run.input.clone(), None)
         .unwrap();
     stop(f, &foreign.run_id, JobRunState::Interrupted);
@@ -473,7 +473,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
 
     // A status or binding edit alone grants no authority.
     for rebound in [source.clone(), foreign.run_id.clone()] {
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -484,7 +484,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
             .unwrap();
         refused_without_writes(f, &source, &binding, "rebound");
     }
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -496,7 +496,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
     provider_refusals(f, &source, &binding);
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     task::update_task_with_identity(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("changed mandate".into()),
@@ -508,7 +508,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
     .unwrap();
     refused_without_writes(f, &source, &binding, "task meaning");
     task::update_task_with_identity(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some(task.description.clone()),
@@ -528,7 +528,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
     changed.pipeline["commit"]["note"] = json!("rewritten after inspection");
     orbit_core::app::run::write_run_state(f.runtime.stored(), &r.owner, &changed).unwrap();
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         f.submit(binding.clone()),
     )
@@ -553,7 +553,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
         let submit = || {
             barrier.wait();
             orbit_core::adapter::tool_execution::run_tool_as_human(
-                f.runtime.run(),
+                &f.runtime,
                 "orbit.workflow.run.resume",
                 input.clone(),
             )
@@ -580,7 +580,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
     collision["source_repair"]["request_key"] = json!("repair-2");
     assert!(
         orbit_core::adapter::tool_execution::run_tool_as_human(
-            f.runtime.run(),
+            &f.runtime,
             "orbit.workflow.run.resume",
             collision
         )
@@ -598,7 +598,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
     );
     orbit_core::app::run::write_run_state(f.runtime.stored(), &r.owner, &changed).unwrap();
     let error = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
         "candidate_resume",
         &json!({}),
         &json!({"job_run_id":id,"task_ids":[f.task],

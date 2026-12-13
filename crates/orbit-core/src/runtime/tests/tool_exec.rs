@@ -5,12 +5,12 @@ use orbit_tools::ToolContext;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::tool_exec::populate_filesystem_policy_context;
 
 struct GitRuntimeFixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo_root: PathBuf,
     unrelated: PathBuf,
 }
@@ -192,7 +192,7 @@ fn install_fail_first_git(root: &Path) -> PathBuf {
     count
 }
 
-fn resolved_root(runtime: &OrbitRuntime, cwd: &Path) -> Option<PathBuf> {
+fn resolved_root(runtime: &Run, cwd: &Path) -> Option<PathBuf> {
     let mut context = cwd_context(cwd, None, None);
     populate_filesystem_policy_context(runtime.base(), &mut context).expect("populate context");
     context.workspace_root

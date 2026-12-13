@@ -29,7 +29,7 @@ pub(super) fn assess(pair: &Pair, typed: bool) {
     let owner = &pair.wire.owner;
     let task = &pair.tasks[0];
     let action = |name: &str, input: Value| {
-        orbit_core::test_support::EngineHost::new(owner.run())
+        orbit_core::test_support::EngineHost::new(owner)
             .run_deterministic(name, &json!({}), &input, ToolContext::default())
             .unwrap()
     };
@@ -154,7 +154,7 @@ fn a_claimed_handoff_owing_a_typed_criterion_lands_in_review() {
     let owner = &pair.wire.owner;
     let (handoff_id, _) = authorize_landing(&pair, &delivered);
     ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(owner.run()),
+        &orbit_core::test_support::EngineHost::new(owner),
         &orbit_engine::HandoffLandingUpdate {
         handoff_id,
         step: orbit_engine::HandoffLandingStep::Complete,
@@ -207,7 +207,7 @@ fn a_done_recovery_is_refused_while_a_post_deploy_criterion_is_owed() {
     assert!(settled["error"].is_null(), "{settled}");
     let owner = &pair.wire.owner;
     assert_eq!(pair.owner_status(&delivered.task_id), "review");
-    let console = orbit_core::app::review::distributed_claim_console(owner.run()).unwrap();
+    let console = orbit_core::app::review::distributed_claim_console(owner).unwrap();
     let targets = &console["claims"][0]["recover_targets"];
     assert_eq!(
         targets,
@@ -216,7 +216,7 @@ fn a_done_recovery_is_refused_while_a_post_deploy_criterion_is_owed() {
     );
 
     let refused = orbit_core::app::review::recover_claim_as_operator(
-        owner.run(),
+        owner,
         &delivered.claim_id,
         "handed_off",
         orbit_types::task::TaskStatus::Done,
@@ -251,7 +251,7 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
         let (first_id, _) = authorize_landing(&pair, &first);
         if outcome == "owed" {
             ReviewGate::record_handoff_landing(
-                &orbit_core::test_support::EngineHost::new(owner.run()),
+                &orbit_core::test_support::EngineHost::new(owner),
                 &orbit_engine::HandoffLandingUpdate {
                     handoff_id: first_id,
                     step: orbit_engine::HandoffLandingStep::Stop { repairable: true },
@@ -263,7 +263,7 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
             assert_eq!(pair.owner_status(&first.task_id), "in-progress");
         } else {
             ReviewGate::record_handoff_landing(
-                &orbit_core::test_support::EngineHost::new(owner.run()),
+                &orbit_core::test_support::EngineHost::new(owner),
                 &orbit_engine::HandoffLandingUpdate {
                 handoff_id: first_id,
                 step: orbit_engine::HandoffLandingStep::Complete,
@@ -273,7 +273,7 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
             assert_eq!(pair.owner_status(&first.task_id), "review");
             record_measurement(&pair, &first.task_id, outcome);
             task::update_task_as_human(
-                owner.run(),
+                owner,
                 &first.task_id,
                 orbit_core::app::task::TaskUpdateParams {
                     status: Some(orbit_types::task::TaskStatus::Backlog),
@@ -315,7 +315,7 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
         assert!(settled["error"].is_null(), "{settled}");
         let (handoff_id, _) = authorize_landing(&pair, &replacement);
         ReviewGate::record_handoff_landing(
-            &orbit_core::test_support::EngineHost::new(owner.run()),
+            &orbit_core::test_support::EngineHost::new(owner),
             &orbit_engine::HandoffLandingUpdate {
             handoff_id,
             step: orbit_engine::HandoffLandingStep::Complete,
@@ -336,7 +336,7 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
         if outcome != "met" {
             record_measurement(&pair, &first.task_id, "met");
             let completed = orbit_engine::execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(owner.run()),
+                &orbit_core::test_support::EngineHost::new(owner),
                 "task_complete",
                 &json!({}),
                 &json!({"run_id": replacement.run_id, "task_id": first.task_id}),
@@ -359,7 +359,7 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
 
 fn record_measurement(pair: &Pair, task: &str, outcome: &str) {
     task::update_task_as_human(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         task,
         orbit_core::app::task::TaskUpdateParams {
             comment: Some(format!(

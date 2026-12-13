@@ -8,7 +8,7 @@
 //! `orbit-exec` compiler. [ORB-16577]
 #![cfg(target_os = "linux")]
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
@@ -160,7 +160,7 @@ fn only_the_muse_lane_may_write_muse_state_roots() {
         ]);
         orbit_core::composition::from_roots(&global, &workspace).expect("runtime with composed XDG")
     };
-    let child_environment = orbit_core::test_support::EngineHost::new(composed_runtime.run())
+    let child_environment = orbit_core::test_support::EngineHost::new(&composed_runtime)
         .agent_subprocess_environment(&[]);
     for (name, expected) in [
         ("XDG_CONFIG_HOME", &composed_config),
@@ -207,9 +207,9 @@ fn only_the_muse_lane_may_write_muse_state_roots() {
     }
 }
 
-fn resolved_modify(runtime: &OrbitRuntime, provider: &str, worktree: &Path) -> Vec<String> {
+fn resolved_modify(runtime: &Run, provider: &str, worktree: &Path) -> Vec<String> {
     seed_executor(runtime, provider);
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(runtime)
         .resolve_executor_sandbox(provider, None, Some(worktree))
         .unwrap_or_else(|error| panic!("{provider} sandbox must resolve: {error}"))
         .unwrap_or_else(|| panic!("{provider} must resolve a sandbox"))
@@ -217,8 +217,9 @@ fn resolved_modify(runtime: &OrbitRuntime, provider: &str, worktree: &Path) -> V
         .modify
 }
 
-fn seed_executor(runtime: &OrbitRuntime, provider: &str) {
+fn seed_executor(runtime: &Run, provider: &str) {
     runtime
+        .stored()
         .upsert_executor_def(&ExecutorDef {
             name: provider.to_string(),
             executor_type: ExecutorType::DirectAgent,

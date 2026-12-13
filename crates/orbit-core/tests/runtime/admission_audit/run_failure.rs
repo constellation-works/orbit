@@ -6,7 +6,7 @@
 
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::{Dispatch, RunLifecycle};
 use orbit_engine::{TaskAutomationUpdate, WORKFLOW_RUN_FAILED_EVENT};
 use orbit_store::{JobRunStepParams, TaskCreateParams};
@@ -20,7 +20,7 @@ const PIPELINE_JOB: &str = "task_pr_pipeline";
 
 const FAILING_STEP_MESSAGE: &str = "step `implement_one` completed with success=false";
 
-fn test_runtime() -> (tempfile::TempDir, OrbitRuntime, std::path::PathBuf) {
+fn test_runtime() -> (tempfile::TempDir, Run, std::path::PathBuf) {
     let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("create tempdir");
     let global_root = root.path().join("global");
     let repo_root = root.path().join("repo");
@@ -32,17 +32,13 @@ fn test_runtime() -> (tempfile::TempDir, OrbitRuntime, std::path::PathBuf) {
     (root, runtime, repo_root)
 }
 
-fn create_backlog_task(
-    runtime: &OrbitRuntime,
-    _repo_root: &std::path::Path,
-    id_hint: &str,
-) -> String {
+fn create_backlog_task(runtime: &Run, _repo_root: &std::path::Path, id_hint: &str) -> String {
     create_task(runtime, id_hint, None, Vec::new())
 }
 
 /// A backlog task, with `complexity` when admission needs one assessed.
 fn create_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     id_hint: &str,
     complexity: Option<TaskComplexity>,
     context_files: Vec<String>,
@@ -59,8 +55,8 @@ fn create_task(
 
 /// Mirror `worktree_setup`'s coupling-in: stamp the run's `job_run_id` and move
 /// the task to `status`.
-fn couple_task(runtime: &OrbitRuntime, task_id: &str, run_id: &str, status: TaskStatus) {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+fn couple_task(runtime: &Run, task_id: &str, run_id: &str, status: TaskStatus) {
+    orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             task_id,
             TaskAutomationUpdate {
@@ -72,7 +68,7 @@ fn couple_task(runtime: &OrbitRuntime, task_id: &str, run_id: &str, status: Task
         .expect("couple task to run");
 }
 
-fn insert_running_pipeline_run(runtime: &OrbitRuntime) -> JobRun {
+fn insert_running_pipeline_run(runtime: &Run) -> JobRun {
     let run = crate::admission_audit::store_support::jobs(runtime)
         .insert_job_run(PIPELINE_JOB, 1, Utc::now(), None, None)
         .expect("insert pipeline run");
@@ -84,11 +80,11 @@ fn insert_running_pipeline_run(runtime: &OrbitRuntime) -> JobRun {
 
 /// Record the single job-level diagnostic step the pipeline emits when
 /// `implement_one` fails, so the block note has real error context to surface.
-fn record_failing_step(runtime: &OrbitRuntime, run_id: &str) {
+fn record_failing_step(runtime: &Run, run_id: &str) {
     record_failing_step_with_message(runtime, run_id, FAILING_STEP_MESSAGE);
 }
 
-fn record_failing_step_with_message(runtime: &OrbitRuntime, run_id: &str, message: &str) {
+fn record_failing_step_with_message(runtime: &Run, run_id: &str, message: &str) {
     let now = Utc::now();
     crate::admission_audit::store_support::jobs(runtime)
         .complete_job_run_step(
@@ -111,14 +107,14 @@ fn record_failing_step_with_message(runtime: &OrbitRuntime, run_id: &str, messag
         .expect("record failing step");
 }
 
-fn finalize_failed(runtime: &OrbitRuntime, run_id: &str) -> bool {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+fn finalize_failed(runtime: &Run, run_id: &str) -> bool {
+    orbit_core::test_support::EngineHost::new(runtime)
         .finalize_job_run(run_id, JobRunState::Failed, Utc::now(), Some(1))
         .expect("finalize failed run")
 }
 
 fn failure_history_entries(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
 ) -> Vec<orbit_types::task::TaskHistoryEntry> {
     task::get_task_history(runtime.stored(), task_id)
@@ -288,8 +284,8 @@ fn a_red_base_failure_holds_the_task_until_the_command_passes() {
     assert_eq!(recorded.run_id, run.run_id);
     assert_eq!(recorded.base_sha, hold.base_sha);
 
-    let backlog = |runtime: &OrbitRuntime| {
-        orbit_core::test_support::EngineHost::new(runtime.run())
+    let backlog = |runtime: &Run| {
+        orbit_core::test_support::EngineHost::new(runtime)
             .run_deterministic(
                 "list_backlog_tasks",
                 &serde_json::json!({}),
@@ -316,7 +312,7 @@ fn a_red_base_failure_holds_the_task_until_the_command_passes() {
     .expect("write still-red base command");
     git(&repo_root, &["add", "Makefile"]);
     git(&repo_root, &["commit", "-q", "-m", "still red"]);
-    let refresh = task::refresh_baseline_holds(runtime.run(), None).expect("refresh holds");
+    let refresh = task::refresh_baseline_holds(&runtime, None).expect("refresh holds");
     assert_eq!(refresh.held, vec![task_id.clone()], "{refresh:?}");
     let still_held = backlog(&runtime);
     assert_eq!(
@@ -342,7 +338,7 @@ fn a_red_base_failure_holds_the_task_until_the_command_passes() {
         serde_json::json!([]),
         "the snapshot waits for the tick's verdict"
     );
-    let refresh = task::refresh_baseline_holds(runtime.run(), None).expect("refresh holds");
+    let refresh = task::refresh_baseline_holds(&runtime, None).expect("refresh holds");
     assert_eq!(refresh.lifted, vec![task_id.clone()], "{refresh:?}");
     let lifted = backlog(&runtime);
     assert_eq!(lifted["task_ids"], serde_json::json!([task_id]), "{lifted}");

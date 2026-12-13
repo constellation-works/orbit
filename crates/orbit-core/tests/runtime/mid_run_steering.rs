@@ -19,7 +19,7 @@ use chrono::{DateTime, Utc};
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{CommentLogMark, PipelineState, SteeringWatermark};
 use serde_json::{Value, json};
@@ -33,7 +33,7 @@ struct Fixture {
     _root: TempDir,
     global: PathBuf,
     workspace: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
     task: String,
 }
@@ -48,7 +48,7 @@ impl Fixture {
         std::fs::write(workspace.join("config.toml"), config).unwrap();
         let (runtime, jobs) = open(&global, &workspace);
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Steering fixture".into(),
                 description: "A task an operator comments on after dispatch.".into(),
@@ -103,7 +103,7 @@ impl Fixture {
     /// Append an operator's comment and return its recorded timestamp.
     fn operator_comment(&self, message: &str) -> DateTime<Utc> {
         task::update_task_as_human(
-            self.runtime.run(),
+            &self.runtime,
             &self.task,
             TaskUpdateParams {
                 comment: Some(message.into()),
@@ -135,7 +135,7 @@ impl Fixture {
     /// Append an agent's comment and return its recorded timestamp.
     fn comment(&self, message: &str) -> DateTime<Utc> {
         task::update_task_with_identity(
-            self.runtime.run(),
+            &self.runtime,
             &self.task,
             TaskUpdateParams {
                 comment: Some(message.into()),
@@ -155,7 +155,7 @@ impl Fixture {
     /// The task context `step` of `run` embeds in its agent prompt.
     fn prompt(&self, run: &str, step: &str) -> Value {
         Dispatch::task_context_for_agent_input(
-            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
             run,
             step,
             &json!({ "task_id": self.task }),
@@ -182,11 +182,11 @@ impl Fixture {
     }
 }
 
-fn open(global: &Path, workspace: &Path) -> (OrbitRuntime, Arc<JobRuns>) {
+fn open(global: &Path, workspace: &Path) -> (Run, Arc<JobRuns>) {
     let runtime = orbit_core::composition::from_roots(global, workspace).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     (runtime, jobs)
 }
@@ -291,7 +291,7 @@ fn two_runs_of_one_task_hold_independent_watermarks() {
     // A dispatch outside any persisted run has no record to hold a
     // watermark: the prompt fails rather than silently losing it.
     let refused = Dispatch::task_context_for_agent_input(
-        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
         "jrun-without-state",
         "implement",
         &json!({ "task_id": fx.task }),
@@ -313,7 +313,7 @@ fn a_prompt_whose_run_has_no_state_fails_instead_of_dropping_the_watermark() {
         )
         .unwrap();
     let refused = Dispatch::task_context_for_agent_input(
-        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
         &run.run_id,
         "implement",
         &json!({ "task_id": fx.task }),
@@ -367,7 +367,7 @@ fn a_safe_point_delivers_operator_comments_once_oldest_first() {
     // automation comment, a history-only write and an agent's comment.
     fx.operator_comment("STEER-ONE: name the config key `max_rounds`.");
     task::update_task_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &fx.task,
         TaskUpdateParams {
             comment: Some("PILOT-NOISE: assessment refreshed.".into()),
@@ -377,7 +377,7 @@ fn a_safe_point_delivers_operator_comments_once_oldest_first() {
     )
     .unwrap();
     task::update_task_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &fx.task,
         TaskUpdateParams {
             plan: Some("HISTORY-NOISE: a plan edit.".into()),

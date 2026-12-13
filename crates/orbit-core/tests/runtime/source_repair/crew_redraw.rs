@@ -36,7 +36,7 @@ fn redraw_crew(f: &Fixture, to: &str, recorded: Recorded) {
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let from = task.crew.clone().expect("an assigned crew");
     let source = task.crew_source.clone().expect("an automatic crew source");
-    let stores = f.runtime.stores();
+    let stores = f.runtime.stored().stores();
     stores
         .task_documents()
         .update_task_document(
@@ -88,7 +88,7 @@ fn redraw_crew(f: &Fixture, to: &str, recorded: Recorded) {
 fn resume(f: &Fixture) -> (orbit_types::workflow::JobRun, Value, Result<Value, String>) {
     let (run, setup) = next(f);
     let resumed = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
         "candidate_resume",
         &json!({}),
         &json!({"job_run_id":run.run_id,"task_ids":[f.task],"workspace_path":setup["workspace_path"],"base_sha":setup["base_sha"]}),
@@ -151,7 +151,7 @@ pub(super) fn crew_redraws_keep_every_other_adoption_refusal() {
         requeue(&mut f);
         redraw_crew(&f, "sol", Recorded::LegacyNote);
         let human = |params: TaskUpdateParams| {
-            task::update_task_as_human(f.runtime.run(), &f.task, params, "human".into())
+            task::update_task_as_human(&f.runtime, &f.task, params, "human".into())
                 .unwrap_or_else(|error| panic!("{case}: {error}"));
         };
         match case {
@@ -170,7 +170,8 @@ pub(super) fn crew_redraws_keep_every_other_adoption_refusal() {
             // No update surface changes required tools; persisted state can.
             "required_tools" => {
                 let registry =
-                    TaskRegistryStore::open(&task_registry_path(&f.runtime.global_root())).unwrap();
+                    TaskRegistryStore::open(&task_registry_path(&f.runtime.base().global_root()))
+                        .unwrap();
                 let path = registry
                     .find_task_binding(&f.task)
                     .unwrap()
@@ -283,7 +284,7 @@ pub(super) fn assign_system_crew_to(
         recorded.unknown.push(CrewAssignmentField::BeforeCrew);
     }
     let note = format!("crew changed from `{from}` to `{to}` at admission ({after_source})");
-    let stores = f.runtime.stores();
+    let stores = f.runtime.stored().stores();
     stores
         .task_documents()
         .update_task_document(
@@ -412,7 +413,7 @@ pub(super) fn provider_limit_write_back_refuses_unrelated_crew_and_meaning_chang
             "title" => {
                 write_provider_limit_crew(&f);
                 task::update_task_as_human(
-                    f.runtime.run(),
+                    &f.runtime,
                     &f.task,
                     TaskUpdateParams {
                         title: Some("Published repair, renamed".into()),
@@ -425,7 +426,7 @@ pub(super) fn provider_limit_write_back_refuses_unrelated_crew_and_meaning_chang
             "operator_crew" => {
                 write_provider_limit_crew(&f);
                 task::update_task_as_human(
-                    f.runtime.run(),
+                    &f.runtime,
                     &f.task,
                     TaskUpdateParams {
                         crew: Some(Some("fixture".into())),

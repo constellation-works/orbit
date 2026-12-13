@@ -28,7 +28,7 @@ fn embedded_serve_preserves_workspace_after_config_changes() {
         || {
             let fixture = Fixture::new();
             let task = task::add_task(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 TaskAddParams {
                     title: "Embedded workspace task".into(),
                     description: "Must remain in the supplied storage partition".into(),

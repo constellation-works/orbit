@@ -1,7 +1,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::process::identity::{STABLE_TOKEN_PREFIX, current_pid_namespace};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::V2AuditEventInsertParams;
 use orbit_engine::HostEnvironment;
 use orbit_tools::ToolContext;
@@ -23,8 +23,8 @@ const SHIP_TASK_IDS: [&str; 2] = ["TST-00001", "TST-00002"];
 /// Seed the stub sleep workflow under `<global root>/resources/jobs` so a ship
 /// submission resolves a real, enabled job asset without dragging in git or
 /// agent machinery.
-fn write_ship_job_asset(runtime: &OrbitRuntime) {
-    let jobs_dir = runtime.global_root().join("resources/jobs");
+fn write_ship_job_asset(runtime: &Run) {
+    let jobs_dir = runtime.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs_dir).expect("create jobs dir");
     std::fs::write(
         jobs_dir.join(format!("{SHIP_JOB}.yaml")),
@@ -50,7 +50,7 @@ spec:
 
 /// A terminal, resumable source run for the `run.resume` half of each
 /// direction. `resume` requires an interrupted/failed/timed-out source.
-fn seed_failed_run(runtime: &OrbitRuntime) -> String {
+fn seed_failed_run(runtime: &Run) -> String {
     let now = Utc::now();
     let run = crate::admission_audit::store_support::jobs(runtime)
         .insert_job_run(SHIP_JOB, 1, now, Some(json!({"mode": "pr"})), None)
@@ -83,7 +83,7 @@ fn capability_denial(result: Result<Value, OrbitError>) -> String {
 /// Seed one v2 audit event for `run_id`. `body` supplies the event-specific
 /// fields; the envelope keys every reader needs are filled in here.
 fn seed_v2_event(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     event_id: &str,
     ts: &str,
@@ -104,8 +104,9 @@ fn seed_v2_event(
         object.insert(key, value);
     }
     runtime
+        .stored()
         .insert_v2_audit_event(&V2AuditEventInsertParams {
-            workspace_id: runtime.workspace_id().expect("workspace id"),
+            workspace_id: runtime.base().workspace_id().expect("workspace id"),
             event_id: event_id.to_string(),
             source: "v2_envelope".to_string(),
             schema_version: 1,
@@ -122,7 +123,7 @@ fn seed_v2_event(
         .expect("seed v2 audit event");
 }
 
-fn seed_running_run(runtime: &OrbitRuntime) -> String {
+fn seed_running_run(runtime: &Run) -> String {
     let run = crate::admission_audit::store_support::jobs(runtime)
         .insert_job_run("task_auto_pipeline", 1, Utc::now(), None, None)
         .expect("insert run");
@@ -165,18 +166,17 @@ fn managed_run_environment_denies_ship_and_resume_end_to_end() {
     ));
     assert!(resume.contains("managed runs cannot dispatch"), "{resume}");
 
-    let managed_show = orbit_core::test_support::EngineHost::new(runtime.run())
-        .run_tool_with_context(
-            "orbit.workflow.run.show",
-            json!({"id": source_run_id}),
-            ToolContext {
-                session_context: ToolSessionContext {
-                    effective_capabilities: BTreeSet::from([McpCapability::Agent]),
-                    ..ToolSessionContext::default()
-                },
-                ..ToolContext::default()
+    let managed_show = orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
+        "orbit.workflow.run.show",
+        json!({"id": source_run_id}),
+        ToolContext {
+            session_context: ToolSessionContext {
+                effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+                ..ToolSessionContext::default()
             },
-        );
+            ..ToolContext::default()
+        },
+    );
     assert!(
         matches!(managed_show, Err(OrbitError::CapabilityDenied(_))),
         "{managed_show:?}"
@@ -191,7 +191,7 @@ fn managed_run_environment_denies_ship_and_resume_end_to_end() {
     // The denial is the guard's, so nothing was dispatched: the seeded source
     // run is still the only run in the workspace.
     let runs = orbit_core::app::run::list_job_runs(
-        runtime.run(),
+        &runtime,
         orbit_core::app::run::JobRunListParams::default(),
     )
     .expect("list runs");
@@ -391,10 +391,10 @@ fn workflow_auto_stop_records_the_calling_surface_as_drain_intent_source() {
             origin_session_id,
             ..ToolSessionContext::default()
         };
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .run_tool_with_context(
                 "orbit.workflow.auto",
-                json!({"workspace": runtime.workspace_id().unwrap(), "action": "stop"}),
+                json!({"workspace": runtime.base().workspace_id().unwrap(), "action": "stop"}),
                 ToolContext {
                     session_context,
                     ..ToolContext::default()

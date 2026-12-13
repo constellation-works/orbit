@@ -6,7 +6,7 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::contract::{DrainIntentRecord, DrainIntentState};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{
@@ -20,7 +20,7 @@ const KEEPER: &str = "standing-drain-keeper";
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
 }
 
@@ -38,8 +38,8 @@ impl Fixture {
         .unwrap();
         let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             _root: root,
@@ -99,7 +99,7 @@ impl Fixture {
         };
         let response =
             orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-                self.runtime.run(),
+                &self.runtime,
                 "orbit.attention",
                 json!({"kind": "drain_breaker_open"}),
                 None,
@@ -129,7 +129,7 @@ fn three_failures_in_an_hour_stay_open_after_the_hour_passes() {
         "breaker must stay open past the hour: {items:?}"
     );
     assert_eq!(items[0]["detail"]["failed_in_last_hour"], 3, "{items:?}");
-    let workspace_id = fixture.runtime.workspace_id().unwrap();
+    let workspace_id = fixture.runtime.base().workspace_id().unwrap();
     assert_eq!(items[0]["next"]["tool"], "orbit.workflow", "{items:?}");
     assert_eq!(
         items[0]["next"]["input"],
@@ -145,7 +145,7 @@ fn three_failures_in_an_hour_stay_open_after_the_hour_passes() {
         items[0]["next"]["command"], "orbit run auto --for 24h",
         "{items:?}"
     );
-    let registry = fixture.runtime.tool_registry();
+    let registry = fixture.runtime.host().tool_registry();
     let (op, call) = registry
         .resolve_tool_call(
             items[0]["next"]["tool"].as_str().unwrap(),
@@ -199,7 +199,7 @@ fn a_pause_after_a_hand_start_does_not_reopen_the_closed_breaker() {
         fixture.intent_paused(Utc::now() + Duration::seconds(2));
         assert!(fixture.breaker_items().is_empty());
         let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &[],
             None,
             50,
@@ -214,7 +214,7 @@ fn a_pause_after_a_hand_start_does_not_reopen_the_closed_breaker() {
             .find(|probe| probe.name == "standing-drain")
             .unwrap();
         let rows = probe.run(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &orbit_common::Env::capture(),
             false,
             &super::attention_host_health::NoHost,
@@ -269,7 +269,7 @@ fn stop_returns_persisted_last_started_at_cutoff() {
     assert!(hand_start.last_started_at.is_some());
 
     let stopped = orbit_core::app::run::stop_workspace_auto_admissions(
-        fixture.runtime.run(),
+        &fixture.runtime,
         orbit_core::app::run::DrainAdmissionsStopRequest {
             actor: "cli",
             source: "cli",

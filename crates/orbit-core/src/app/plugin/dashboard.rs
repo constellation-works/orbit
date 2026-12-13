@@ -60,7 +60,7 @@ pub struct PanelRead {
 
 impl PanelRead {
     pub(super) fn new(core: &Core, namespace: String, panel: String) -> Result<Self, OrbitError> {
-        let runtime = core.runtime();
+        let runtime = core.run()?;
         let refresh_ms = plugin_panel_refresh_ms(runtime.host(), &namespace, &panel)?;
         Ok(Self {
             runtime: runtime.clone(),
@@ -86,7 +86,7 @@ pub(super) fn toggle(
     core: &Core,
     toggle: DashboardToggle,
 ) -> Result<Option<PluginSummary>, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.host()?;
     let DashboardToggle {
         namespace,
         scope,
@@ -94,20 +94,18 @@ pub(super) fn toggle(
         ..
     } = toggle;
     let scope = scope?;
-    if !list_plugins(runtime.host())?
+    if !list_plugins(runtime)?
         .iter()
         .any(|plugin| plugin.name == namespace)
     {
         return Ok(None);
     }
     let summary = match (enable, scope) {
-        (true, DashboardScope::Host) => {
-            enable_plugin_from_dashboard(runtime.host(), &namespace)?.summary
-        }
+        (true, DashboardScope::Host) => enable_plugin_from_dashboard(runtime, &namespace)?.summary,
         (true, DashboardScope::Workspace) => {
-            enable_plugin_in_workspace(runtime.host(), &namespace, false)?.summary
+            enable_plugin_in_workspace(runtime, &namespace, false)?.summary
         }
-        (false, DashboardScope::Host) => disable_plugin(runtime.host(), &namespace)?,
+        (false, DashboardScope::Host) => disable_plugin(runtime, &namespace)?,
         (false, DashboardScope::Workspace) => {
             disable_plugin_in_workspace(runtime.stored(), &namespace)?
         }

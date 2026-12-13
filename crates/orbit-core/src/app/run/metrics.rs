@@ -21,7 +21,7 @@ impl<'a> Command<'a, ManagedExecutionCost> {
     /// Read execution costs in the given window.
     pub fn cost(window: MetricsWindow) -> Self {
         Self::new(Operation::command("run", "cost"), move |core| {
-            core.runtime().stored().managed_execution_cost(window)
+            core.stored()?.managed_execution_cost(window)
         })
     }
 }
@@ -45,7 +45,7 @@ impl<'a> Command<'a, KnowledgeStatsSummary> {
             Operation::dashboard_read("run", "knowledge-metrics"),
             move |core| {
                 let runs = crate::app::run::list_job_runs(
-                    core.runtime(),
+                    core.run()?,
                     JobRunListParams {
                         limit: Some(limit),
                         ..Default::default()

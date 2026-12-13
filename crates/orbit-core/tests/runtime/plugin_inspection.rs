@@ -8,7 +8,7 @@ use orbit_core::app::plugin::{
     list_plugins, plugin_doctor, show_plugin, sync_plugins, upgrade_plugin,
 };
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::plugin::PluginStatus;
 use std::path::{Path, PathBuf};
 
@@ -66,9 +66,9 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
     std::fs::write(shared_root.join("plugins.yaml"), malformed_pins).unwrap();
     std::env::set_current_dir(&linked).unwrap();
     let runtime = orbit_core::composition::initialize().expect("initialize from a linked worktree");
-    assert_eq!(runtime.shared_root(), shared_root);
-    assert_eq!(runtime.paths().orbit_dir, shared_root);
-    assert_eq!(runtime.paths().local_dir, local_root);
+    assert_eq!(runtime.base().shared_root(), shared_root);
+    assert_eq!(runtime.base().paths().orbit_dir, shared_root);
+    assert_eq!(runtime.base().paths().local_dir, local_root);
 
     let sync_error = sync_plugins(runtime.host(), true, &[]).expect_err("shared pins do not parse");
     assert!(matches!(sync_error, OrbitError::InvalidInput(_)));
@@ -215,9 +215,12 @@ fn linked_worktree_doctor_reports_faulty_routine_in_shared_catalog() {
 
     std::env::set_current_dir(&linked).unwrap();
     let runtime = orbit_core::composition::initialize().expect("initialize from a linked worktree");
-    assert_eq!(runtime.shared_root(), shared_root);
-    assert_eq!(runtime.paths().local_dir, local_root);
-    assert_ne!(runtime.shared_root(), runtime.paths().local_dir);
+    assert_eq!(runtime.base().shared_root(), shared_root);
+    assert_eq!(runtime.base().paths().local_dir, local_root);
+    assert_ne!(
+        runtime.base().shared_root(),
+        runtime.base().paths().local_dir
+    );
 
     let report = inspect_definition_artifacts(runtime.host())
         .expect("definition-artifact health from the linked worktree");
@@ -251,7 +254,7 @@ fn linked_worktree_doctor_reports_faulty_routine_in_shared_catalog() {
 
 struct SkillPluginFixture {
     root: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl SkillPluginFixture {
@@ -407,8 +410,8 @@ fn doctor_reports_dangling_skill_links_across_namespace_versions() {
     .unwrap();
     let current = PathBuf::from(installed.install_path);
     let runtime = orbit_core::composition::from_roots(
-        &fixture.runtime.global_root(),
-        &fixture.runtime.shared_root(),
+        &fixture.runtime.base().global_root(),
+        &fixture.runtime.base().shared_root(),
     )
     .unwrap();
     let baseline = plugin_doctor(runtime.host()).unwrap();

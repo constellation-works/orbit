@@ -32,7 +32,7 @@ const RUN: &str = "jrun-post-deploy-fixture";
 
 fn backlog_task(workspace: &Workspace) -> Task {
     task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Readiness latency".into(),
             description: "Repair the README fixture.".into(),
@@ -104,7 +104,7 @@ fn owed(criterion: usize, host: &str) -> OwedCriterion {
 
 fn in_review(workspace: &Workspace, task: &Task) {
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
-        orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -118,7 +118,7 @@ fn in_review(workspace: &Workspace, task: &Task) {
 
 fn complete(workspace: &Workspace, task: &Task) -> Value {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         "task_complete",
         &json!({}),
         &json!({"run_id": RUN, "task_id": task.id}),
@@ -131,7 +131,7 @@ fn complete(workspace: &Workspace, task: &Task) -> Value {
 
 fn show(workspace: &Workspace, task: &Task) -> Value {
     orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.show",
         json!({"id": task.id}),
     )
@@ -140,7 +140,7 @@ fn show(workspace: &Workspace, task: &Task) -> Value {
 
 fn record(workspace: &Workspace, task: &Task, comment: &str) -> Result<(), OrbitError> {
     task::update_task_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             comment: Some(comment.into()),
@@ -188,7 +188,7 @@ fn a_post_deploy_finding_is_recorded_without_holding_admission() {
 fn a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning() {
     let workspace = Workspace::new();
     let task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Dashboard routing".into(),
             description: "Repair the README fixture.".into(),
@@ -260,7 +260,7 @@ fn a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning() {
 fn a_mixed_multi_host_warning_keeps_holding_for_its_pre_delivery_criterion() {
     let workspace = Workspace::new();
     let task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Dashboard host routing".into(),
             description: "Repair the README fixture.".into(),
@@ -319,7 +319,7 @@ fn a_mixed_multi_host_warning_keeps_holding_for_its_pre_delivery_criterion() {
 fn a_mixed_multi_host_warning_with_oxford_comma_keeps_holding_for_its_pre_delivery_criterion() {
     let workspace = Workspace::new();
     let task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Dashboard host routing".into(),
             description: "Repair the README fixture.".into(),
@@ -410,7 +410,7 @@ fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it(
     // other unmet criterion still fails the implementer's step.
     for refused in [vec![owed(1, HOST)], vec![owed(2, "another-host")]] {
         let error = HostEnvironment::admit_owed_criteria(
-            &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&workspace.runtime),
             &task.id,
             RUN,
             &refused,
@@ -420,21 +420,21 @@ fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it(
     }
     assert!(show(&workspace, &task).get("owed_criteria").is_none());
     HostEnvironment::admit_owed_criteria(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &task.id,
         RUN,
         &[owed(2, HOST)],
     )
     .unwrap();
 
-    let refused = task::settle_externally_merged_task(workspace.runtime.run(), &task.id)
+    let refused = task::settle_externally_merged_task(&workspace.runtime, &task.id)
         .expect_err("an external merge cannot discharge an owed host measurement");
     assert!(
         refused.to_string().contains("post-deploy met record"),
         "{refused}"
     );
     assert!(
-        task::settle_externally_merged_tasks(workspace.runtime.run())
+        task::settle_externally_merged_tasks(&workspace.runtime)
             .unwrap()
             .is_empty()
     );
@@ -466,7 +466,7 @@ fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it(
     // An agent's comment of the same shape records nothing; an operator's
     // record needs evidence and an owed criterion.
     task::update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             comment: Some("post-deploy: met 2\nThe agent says it is fast.".into()),
@@ -509,7 +509,7 @@ fn a_reused_candidate_keeps_its_previous_runs_post_deploy_obligation() {
     assert_eq!(applied["status"], "succeeded", "{applied}");
     in_review(&workspace, &task);
     HostEnvironment::admit_owed_criteria(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &task.id,
         "jrun-previous-delivery",
         &[owed(2, HOST)],
@@ -567,7 +567,7 @@ fn unreadable_newest_post_deploy_history_refuses_completion_and_show() {
     })
     .collect();
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &task.id,
         TaskAutomationUpdate {
             append_history: history,
@@ -578,7 +578,7 @@ fn unreadable_newest_post_deploy_history_refuses_completion_and_show() {
     for result in [
         attempt_completion(&workspace, &task, CompletionBoundary::Automation),
         orbit_core::adapter::tool_execution::run_tool(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "orbit.task.show",
             json!({"id": task.id}),
         )
@@ -607,7 +607,7 @@ fn post_deploy_operator_measurements_do_not_hold_candidate_admission() {
     let task = backlog_task(&workspace);
     let post_deploy = "After deploy, run the live evaluation with `orbit.pipeline.invoke`.";
     let task = task::update_task_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             acceptance_criteria: Some(vec![
@@ -622,7 +622,7 @@ fn post_deploy_operator_measurements_do_not_hold_candidate_admission() {
     let applied = apply(&workspace, &task, latency_after_deploy());
     assert_eq!(applied["status"], "succeeded", "{applied}");
     RunLifecycle::admit_task_for_workflow(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &task.id,
         "worktree_setup",
     )
@@ -640,7 +640,7 @@ fn post_deploy_operator_measurements_do_not_hold_candidate_admission() {
     // candidate: typing criterion 2 never exempts criterion 1. Successful
     // admission moved this task in progress; return it for reassessment.
     let task = task::update_task_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -656,7 +656,7 @@ fn post_deploy_operator_measurements_do_not_hold_candidate_admission() {
     let applied = apply(&workspace, &task, latency_after_deploy());
     assert_eq!(applied["status"], "succeeded", "{applied}");
     let error = RunLifecycle::admit_task_for_workflow(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &task.id,
         "worktree_setup",
     )
@@ -709,7 +709,7 @@ fn stopped_delivery_owing_measurement(workspace: &Workspace) -> Task {
         .finalize_job_run(&run.run_id, JobRunState::Success, Utc::now(), None)
         .unwrap();
     let task = task::update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             job_run_id: Some(Some(run.run_id.clone())),
@@ -721,7 +721,7 @@ fn stopped_delivery_owing_measurement(workspace: &Workspace) -> Task {
     )
     .unwrap();
     HostEnvironment::admit_owed_criteria(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &task.id,
         &run.run_id,
         &[owed(2, HOST)],
@@ -738,7 +738,7 @@ fn attempt_completion(
     let runtime = &workspace.runtime;
     match boundary {
         CompletionBoundary::AgentTool => orbit_core::adapter::tool_execution::run_tool(
-            runtime.run(),
+            runtime,
             "orbit.task.update",
             json!({
                 "id": task.id, "status": "done", "model": "gpt-6.1-sol",
@@ -749,16 +749,16 @@ fn attempt_completion(
         )
         .map(|_| ()),
         CompletionBoundary::Approval => {
-            task::approve_task(runtime.run(), &task.id, None, None).map(|_| ())
+            task::approve_task(runtime, &task.id, None, None).map(|_| ())
         }
         CompletionBoundary::Desktop => {
             let mut session = ToolSessionContext::default();
             session
                 .effective_capabilities
                 .insert(McpCapability::Operator);
-            let revision = task::desktop_task_snapshot(runtime.run(), &task.id, &session)?.revision;
+            let revision = task::desktop_task_snapshot(runtime, &task.id, &session)?.revision;
             task::desktop_task_write(
-                runtime.run(),
+                runtime,
                 DesktopTaskRequest {
                     request_id: format!("complete-{revision}"),
                     operation: DesktopTaskOperation::Review {
@@ -790,7 +790,7 @@ fn attempt_completion(
             .map(|_| ())
         }
         CompletionBoundary::Activity => RunLifecycle::update_task_from_activity(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(runtime),
             &task.id,
             TaskActivityUpdate {
                 status: TaskStatus::Done,
@@ -805,7 +805,7 @@ fn attempt_completion(
         )
         .map(|_| ()),
         CompletionBoundary::Automation => RunLifecycle::apply_task_automation_update(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(runtime),
             &task.id,
             TaskAutomationUpdate {
                 status: Some(TaskStatus::Done),
@@ -829,7 +829,7 @@ fn attempt_completion(
                 "evidence_commit": workspace.git(&["rev-parse", "HEAD"]),
                 "rationale": "Delivered on base.",
             });
-            let outcome = task::apply_final_recovery(runtime.run(), &request, Some(&decision))?;
+            let outcome = task::apply_final_recovery(runtime, &request, Some(&decision))?;
             assert!(
                 matches!(
                     outcome,
@@ -912,7 +912,7 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
     let task = stopped_delivery_owing_measurement(&workspace);
     assert!(
         orbit_core::adapter::tool_execution::run_tool(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "orbit.task.update",
             json!({
                 "id": task.id, "status": "done", "model": "gpt-6.1-sol", "force": true,
@@ -923,7 +923,7 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
     );
     assert!(
         task::force_update_task_with_identity(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             TaskUpdateParams {
                 status: Some(TaskStatus::Done),
@@ -936,7 +936,7 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
         "an agent identity cannot bypass the measurement precondition"
     );
     task::force_update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -971,7 +971,7 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
         "rationale": "Delivered on base.",
     });
     let outcome =
-        task::apply_final_recovery(workspace.runtime.run(), &request, Some(&decision)).unwrap();
+        task::apply_final_recovery(&workspace.runtime, &request, Some(&decision)).unwrap();
     assert!(
         matches!(outcome, FinalRecoveryOutcome::Refused { ref reason } if reason.contains("already done")),
         "{outcome:?}"
@@ -990,7 +990,7 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
     assert!(history.iter().any(|entry| matches!(&entry.decision,
         Some(orbit_types::task::TaskDecision::FinalRecovery { run_id, .. }) if run_id == &request.run_id)));
     assert_eq!(
-        task::apply_final_recovery(workspace.runtime.run(), &request, Some(&decision)).unwrap(),
+        task::apply_final_recovery(&workspace.runtime, &request, Some(&decision)).unwrap(),
         outcome
     );
 }

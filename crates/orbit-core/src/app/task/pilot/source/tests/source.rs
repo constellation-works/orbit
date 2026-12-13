@@ -18,7 +18,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
@@ -28,6 +27,7 @@ use crate::app::task::pilot::source::{
 };
 use crate::composition::tests::fixture::runtime_with_workspace_config;
 use crate::git_test_support::run as run_git;
+use crate::runtime::Run;
 
 const FETCH_COUNT_FILE: &str = "fetch.count";
 
@@ -41,7 +41,7 @@ const TEST_FETCH_RETRY_DEADLINE: Duration = Duration::from_secs(30);
 
 struct PreparedOriginFixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
     origin_commit: String,
     task_id: String,
@@ -101,7 +101,7 @@ impl PreparedOriginFixture {
         assert!(add_remote.success, "git remote add: {}", add_remote.stderr);
 
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Origin fetch retry fixture".to_string(),
                 description: "Verify pilot source snapshot origin fetch retry.".to_string(),
@@ -139,7 +139,7 @@ impl PreparedOriginFixture {
 
     fn prepare_inner(&self, base_branch: &str) -> Result<Value, DispatchError> {
         let path = self.repo.canonicalize().expect("canonicalize repo");
-        self.runtime.run().engine_host().run_deterministic(
+        self.runtime.engine_host().run_deterministic(
             "prepare_task_pilot",
             &json!({}),
             &json!({

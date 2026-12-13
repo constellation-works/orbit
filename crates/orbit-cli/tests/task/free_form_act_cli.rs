@@ -34,7 +34,7 @@ fn tasks(fixture: &Fixture, holders: usize) -> (Vec<String>, String) {
     );
     let add = |title: &str, crew: Option<&str>| {
         task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: title.into(),
                 crew: crew.map(str::to_string),

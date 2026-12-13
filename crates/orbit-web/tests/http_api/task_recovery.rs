@@ -75,7 +75,7 @@ fn task_mutation_audits(
 
 fn blocked(fixture: &Fixture, title: &str) -> String {
     task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: title.into(),
             description: "recovery fixture".into(),
@@ -349,7 +349,7 @@ fn settle_merged_settles_only_when_pr_merged() {
             let fixture = Fixture::new();
             let mk = |title: &str, pr: u64| {
                 task::add_task(
-                    fixture.runtime.run(),
+                    &fixture.runtime,
                     TaskAddParams {
                         title: title.into(),
                         description: "settle fixture".into(),

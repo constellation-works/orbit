@@ -95,7 +95,7 @@ use orbit_core::app::routine::{
 };
 use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
 use orbit_store::contract::{
@@ -135,7 +135,7 @@ struct Pair {
     _root: Arc<TempDir>,
     wire: Arc<Wire>,
     owner_repo: PathBuf,
-    follower: OrbitRuntime,
+    follower: Run,
     follower_repo: PathBuf,
     follower_jobs: Arc<JobRuns>,
     destination: Value,
@@ -174,7 +174,7 @@ impl Pair {
     /// [`Self::new`] with the owner's runtime passed through `host` before
     /// any task exists, say to sample its host pressure from a test probe
     /// [ORB-15637].
-    fn with_owner(tasks: usize, host: impl FnOnce(OrbitRuntime) -> OrbitRuntime) -> Self {
+    fn with_owner(tasks: usize, host: impl FnOnce(Run) -> Run) -> Self {
         Self::with_owner_host("", "", &vec![None; tasks], host)
     }
 
@@ -220,7 +220,7 @@ impl Pair {
         owner_config: &str,
         follower_config: &str,
         crews: &[Option<&str>],
-        host: impl FnOnce(OrbitRuntime) -> OrbitRuntime,
+        host: impl FnOnce(Run) -> Run,
     ) -> Self {
         let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
         let orbit = root.path().join(OWNER).join("repo/.orbit");
@@ -257,12 +257,12 @@ impl Pair {
     /// A replica follower `machine` routed to `owner`.
     fn follower_of(
         root: Arc<TempDir>,
-        owner: OrbitRuntime,
+        owner: Run,
         owner_repo: PathBuf,
         tasks: Vec<String>,
         machine: &str,
     ) -> Self {
-        let workspace_id = owner.workspace_id().unwrap();
+        let workspace_id = owner.base().workspace_id().unwrap();
         let wire = Arc::new(Wire {
             owner,
             caller: machine.to_string(),
@@ -293,8 +293,8 @@ impl Pair {
             wire.clone(),
         );
         let follower_jobs = orbit_core::runtime::JobRuns::shared(
-            follower.sqlite_store().unwrap(),
-            follower.workspace_id().unwrap(),
+            follower.stored().sqlite_store().unwrap(),
+            follower.base().workspace_id().unwrap(),
         );
         launchable_providers(&follower);
         Self {
@@ -425,7 +425,7 @@ impl Pair {
         for (key, value) in overrides.as_object().expect("override object") {
             input[key] = value.clone();
         }
-        orbit_core::test_support::EngineHost::new(self.follower.run())
+        orbit_core::test_support::EngineHost::new(&self.follower)
             .run_deterministic("pull_refill", &json!({}), &input, ToolContext::default())
             .expect("a pass reports its errors instead of failing the drain")
     }
@@ -607,7 +607,7 @@ impl Pair {
 
     fn owner_task(&self, id: &str) -> Value {
         orbit_core::adapter::tool_execution::run_tool(
-            self.wire.owner.run(),
+            &self.wire.owner,
             "orbit.task.show",
             json!({"id": id}),
         )
@@ -796,20 +796,15 @@ impl Drop for Worker {
 /// These fixtures exercise landing evidence, not elapsed subprocess budgets.
 /// Real commands still must exit and all size/identity guards still apply.
 fn evaluate_landing(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &orbit_types::workflow::AutoTaskDefinition,
 ) -> orbit_types::workflow::automation::AutomationDiagnostic {
     let now = std::time::Instant::now();
     orbit_core::test_support::with_delivery_source_clock(
         move || now,
         || {
-            orbit_core::app::automation::evaluate_auto_task(
-                runtime.run(),
-                definition,
-                false,
-                Utc::now(),
-            )
-            .unwrap()
+            orbit_core::app::automation::evaluate_auto_task(runtime, definition, false, Utc::now())
+                .unwrap()
         },
     )
 }
@@ -864,7 +859,7 @@ type PullBarrier = Box<dyn FnOnce() -> Result<(), OrbitError> + Send>;
 /// boundary as the follower's SSH session would; a reply marked lost is
 /// dropped after the owner committed it.
 struct Wire {
-    owner: OrbitRuntime,
+    owner: Run,
     /// The machine whose trusted SSH session every call arrives under.
     caller: String,
     calls: Mutex<Vec<(String, Value)>>,
@@ -905,7 +900,7 @@ struct Wire {
     local: Mutex<bool>,
     /// Hosts other than the owner the host file registers, by task prefix:
     /// their machine id and the runtime that answers for them.
-    prefix_hosts: Mutex<BTreeMap<String, (String, OrbitRuntime)>>,
+    prefix_hosts: Mutex<BTreeMap<String, (String, Run)>>,
     /// The id of every task read routed by prefix to a non-owner host.
     by_id_reads: Mutex<Vec<String>>,
     /// An older owner fixture: its `TaskHandoff` decoder uses
@@ -924,7 +919,11 @@ impl Wire {
     /// owner captures its own required commands; when it has any, the leaf
     /// first published a passing log of each for its exact candidate.
     fn accept(&self, mut handoff: TaskHandoff) -> Result<(), OrbitError> {
-        let required_commands = self.owner.workflow_required_validation_commands().to_vec();
+        let required_commands = self
+            .owner
+            .base()
+            .workflow_required_validation_commands()
+            .to_vec();
         let context = ClaimInvocation::trusted_worker(
             handoff.task_id.clone(),
             handoff.claim_id.clone(),
@@ -990,7 +989,7 @@ impl Wire {
         };
         let request = format!("handoff:{}", handoff.claim_id);
         orbit_core::app::review::accept_task_handoff(
-            self.owner.run(),
+            &self.owner,
             &context,
             &request,
             handoff,
@@ -1126,7 +1125,7 @@ impl DrainOwnerTransport for Wire {
             effective_capabilities: BTreeSet::from([McpCapability::Agent]),
             ..ToolSessionContext::default()
         };
-        let mut answer = orbit_core::test_support::EngineHost::new(self.owner.run())
+        let mut answer = orbit_core::test_support::EngineHost::new(&self.owner)
             .run_tool_with_context(
                 name,
                 input,
@@ -1182,7 +1181,7 @@ impl DrainOwnerTransport for Wire {
                 payload: json!({"code": code, "message": message}),
             });
         }
-        orbit_core::adapter::tool_execution::run_tool(self.owner.run(), "orbit.task.show", input)
+        orbit_core::adapter::tool_execution::run_tool(&self.owner, "orbit.task.show", input)
     }
 
     fn task_prefix_host(&self, prefix: &str) -> Result<Option<String>, OrbitError> {
@@ -1190,7 +1189,9 @@ impl DrainOwnerTransport for Wire {
             return Ok(Some(machine.clone()));
         }
         let owner_prefix = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-            &orbit_store::maintenance::task_registry::task_registry_path(&self.owner.global_root()),
+            &orbit_store::maintenance::task_registry::task_registry_path(
+                &self.owner.base().global_root(),
+            ),
         )?
         .local_task_prefix()
         .unwrap_or_else(|_| "ORB".to_string());
@@ -1203,11 +1204,9 @@ impl DrainOwnerTransport for Wire {
         let prefix = orbit_types::task::task_id_prefix(&id).unwrap_or_default();
         let host = self.prefix_hosts.lock().unwrap().get(prefix).cloned();
         match host {
-            Some((_, runtime)) => orbit_core::adapter::tool_execution::run_tool(
-                runtime.run(),
-                "orbit.task.show",
-                input,
-            ),
+            Some((_, runtime)) => {
+                orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.show", input)
+            }
             None => Err(OrbitError::UnreachableDestination(format!(
                 "no host answers for prefix {prefix}"
             ))),
@@ -1230,7 +1229,7 @@ impl OwnerCoordinator for NoWorkerRoute {
     }
 }
 
-fn open_runtime(root: &Path, machine: &str) -> (OrbitRuntime, PathBuf) {
+fn open_runtime(root: &Path, machine: &str) -> (Run, PathBuf) {
     let global = root.join(machine).join("global");
     let repo = root.join(machine).join("repo");
     std::fs::create_dir_all(&global).unwrap();
@@ -1271,7 +1270,7 @@ fn git_boundary() -> &'static crate::fixture_template::TreeTemplate {
 /// (ORB-14659). Every fixture runtime, including one reopened over the same
 /// roots, goes through here; a test of throttling installs its own probe and
 /// drives the pressure.
-fn calm_host(runtime: OrbitRuntime) -> OrbitRuntime {
+fn calm_host(runtime: Run) -> Run {
     orbit_core::runtime::with_host_resource_probe(
         runtime,
         crate::dispatch_admission::PressureProbe::calm(),
@@ -1280,14 +1279,14 @@ fn calm_host(runtime: OrbitRuntime) -> OrbitRuntime {
 
 /// An approved owner task scoped to `file`, ready for admission, on `crew`
 /// when one is named.
-fn backlog_task(owner: &OrbitRuntime, repo: &Path, file: &str, crew: Option<&str>) -> String {
+fn backlog_task(owner: &Run, repo: &Path, file: &str, crew: Option<&str>) -> String {
     backlog_task_with_input(owner, repo, file, crew, json!({}))
 }
 
 /// Create requirements and provenance atomically with the task; requirements
 /// cannot be revised later through task updates.
 fn backlog_task_with_input(
-    owner: &OrbitRuntime,
+    owner: &Run,
     repo: &Path,
     file: &str,
     crew: Option<&str>,
@@ -1311,17 +1310,17 @@ fn backlog_task_with_input(
     for (key, value) in extra.as_object().expect("extra task fields") {
         input[key] = value.clone();
     }
-    let task = orbit_core::adapter::tool_execution::run_tool(owner.run(), "orbit.task.add", input)
+    let task = orbit_core::adapter::tool_execution::run_tool(owner, "orbit.task.add", input)
         .expect("add task");
     let id = task["id"].as_str().unwrap().to_string();
     orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.update",
         json!({"id": id, "plan": "1. Change it.", "model": "codex"}),
     )
     .expect("plan");
     task::update_task_as_human(
-        owner.run(),
+        owner,
         &id,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(orbit_types::task::TaskStatus::Backlog),
@@ -1335,8 +1334,9 @@ fn backlog_task_with_input(
 
 /// Give each configured crew provider a local shell stand-in so fixture
 /// preflight does not depend on provider CLIs installed on the host.
-fn launchable_providers(runtime: &OrbitRuntime) {
+fn launchable_providers(runtime: &Run) {
     let providers = runtime
+        .base()
         .configured_crew_registry_projection()
         .crews
         .into_iter()
@@ -1348,15 +1348,17 @@ fn launchable_providers(runtime: &OrbitRuntime) {
 }
 
 /// Point `provider` at `command`, as an operator's executor definition does.
-fn follower_cli(runtime: &OrbitRuntime, provider: &str, command: &str) {
+fn follower_cli(runtime: &Run, provider: &str, command: &str) {
     // Rewriting the command must keep a declared `host_os`. Dropping it would
     // make a Mac-only executor look unrestricted on this stand-in.
     let host_os = runtime
+        .stored()
         .get_executor_def(provider)
         .ok()
         .flatten()
         .and_then(|def| def.host_os);
     runtime
+        .stored()
         .upsert_executor_def(&ExecutorDef {
             name: provider.to_string(),
             executor_type: ExecutorType::DirectAgent,
@@ -1438,9 +1440,9 @@ fn launch_refused(pass: &Value) -> bool {
 /// Move a run into the runner's transient retry sleep state. The public run
 /// API treats this state as live, but its general `active_only` query is
 /// intentionally limited to pending/running rows.
-fn set_run_state(owner: &OrbitRuntime, run_id: &str, state: &str) {
-    let store = owner.sqlite_store().unwrap();
-    let workspace_id = owner.workspace_id().unwrap();
+fn set_run_state(owner: &Run, run_id: &str, state: &str) {
+    let store = owner.stored().sqlite_store().unwrap();
+    let workspace_id = owner.base().workspace_id().unwrap();
     store
         .with_transaction(|tx| {
             let changed = tx

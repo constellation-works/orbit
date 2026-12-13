@@ -167,7 +167,7 @@ fn sustained_pool_warning_reaches_run_show_and_readiness_text() {
         &fixture.repo.join(".orbit"),
     )
     .unwrap();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let run = jobs
         .insert_job_run(
             "workspace_auto_pipeline",

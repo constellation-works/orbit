@@ -11,7 +11,7 @@ use orbit_core::app::review::review_switches;
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
@@ -22,7 +22,7 @@ use tempfile::TempDir;
 
 const REFUSAL_MARK: &str = "no meaning on the local-only delivery route";
 
-fn open(ship_mode: ShipMode, global: &str, workspace: &str) -> (TempDir, OrbitRuntime) {
+fn open(ship_mode: ShipMode, global: &str, workspace: &str) -> (TempDir, Run) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global_root = root.path().join("home/.orbit");
     let repo = root.path().join("repo");
@@ -52,13 +52,13 @@ fn open(ship_mode: ShipMode, global: &str, workspace: &str) -> (TempDir, OrbitRu
     (root, runtime)
 }
 
-fn seed(runtime: &OrbitRuntime, title: &str) -> String {
+fn seed(runtime: &Run, title: &str) -> String {
     seed_with_tags(runtime, title, &[])
 }
 
-fn seed_with_tags(runtime: &OrbitRuntime, title: &str, tags: &[&str]) -> String {
+fn seed_with_tags(runtime: &Run, title: &str, tags: &[&str]) -> String {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
@@ -77,8 +77,9 @@ fn seed_with_tags(runtime: &OrbitRuntime, title: &str, tags: &[&str]) -> String 
     .to_string()
 }
 
-fn install_local_delivery_plugin(runtime: &OrbitRuntime) -> OrbitRuntime {
+fn install_local_delivery_plugin(runtime: &Run) -> Run {
     let source = runtime
+        .base()
         .global_root()
         .parent()
         .expect("fixture global root parent")
@@ -127,9 +128,10 @@ fn install_local_delivery_plugin(runtime: &OrbitRuntime) -> OrbitRuntime {
     .expect("install local delivery plugin");
     orbit_core::runtime::with_host_resource_probe(
         orbit_core::composition::from_roots_with_binding(
-            &runtime.global_root(),
-            &runtime.paths().orbit_dir,
+            &runtime.base().global_root(),
+            &runtime.base().paths().orbit_dir,
             runtime
+                .base()
                 .workspace_runtime_binding()
                 .expect("bound fixture workspace")
                 .clone(),
@@ -139,8 +141,8 @@ fn install_local_delivery_plugin(runtime: &OrbitRuntime) -> OrbitRuntime {
     )
 }
 
-fn backlog(runtime: &OrbitRuntime, input: Value) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+fn backlog(runtime: &Run, input: Value) -> Value {
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -168,15 +170,10 @@ fn excluded<'a>(output: &'a Value, task: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{task} was not excluded: {output}"))
 }
 
-fn readiness_entry(runtime: &OrbitRuntime, task: &str) -> Value {
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        None,
-        50,
-        &[],
-    )
-    .unwrap();
+fn readiness_entry(runtime: &Run, task: &str) -> Value {
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], None, 50, &[])
+            .unwrap();
     readiness["tasks"]
         .as_array()
         .unwrap()
@@ -186,10 +183,10 @@ fn readiness_entry(runtime: &OrbitRuntime, task: &str) -> Value {
         .unwrap_or_else(|| panic!("{task} missing from readiness: {readiness}"))
 }
 
-fn running_drain(runtime: &OrbitRuntime) -> String {
+fn running_drain(runtime: &Run) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -221,7 +218,7 @@ fn conflict(source: &str) -> String {
     )
 }
 
-fn assert_held(runtime: &OrbitRuntime, task: &str, source: &str) {
+fn assert_held(runtime: &Run, task: &str, source: &str) {
     let detail = conflict(source);
     let discovered = backlog(runtime, json!({}));
     assert!(
@@ -237,7 +234,7 @@ fn assert_held(runtime: &OrbitRuntime, task: &str, source: &str) {
     assert_eq!(admitted(&as_pr), vec![task.to_string()], "{as_pr}");
 
     let drain = running_drain(runtime);
-    let wave = orbit_core::test_support::EngineHost::new(runtime.run())
+    let wave = orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -265,7 +262,7 @@ fn assert_held(runtime: &OrbitRuntime, task: &str, source: &str) {
     assert_eq!(entry["reason"], "local_route_before_pr", "{entry}");
     assert_eq!(entry["detail"], detail, "{entry}");
 
-    let switches = review_switches(runtime.run(), chrono::Utc::now()).expect("review switches");
+    let switches = review_switches(runtime, chrono::Utc::now()).expect("review switches");
     assert!(switches.before_pr.local_route_incompatible);
     assert!(!switches.healthy());
     assert!(
@@ -279,7 +276,7 @@ fn assert_held(runtime: &OrbitRuntime, task: &str, source: &str) {
     );
 }
 
-fn assert_ready(runtime: &OrbitRuntime, task: &str) {
+fn assert_ready(runtime: &Run, task: &str) {
     let discovered = backlog(runtime, json!({}));
     assert_eq!(
         admitted(&discovered),
@@ -290,7 +287,7 @@ fn assert_ready(runtime: &OrbitRuntime, task: &str) {
     let entry = readiness_entry(runtime, task);
     assert_eq!(entry["eligible"], true, "{entry}");
     assert_eq!(entry["reason"], "ready", "{entry}");
-    let switches = review_switches(runtime.run(), chrono::Utc::now()).expect("review switches");
+    let switches = review_switches(runtime, chrono::Utc::now()).expect("review switches");
     assert!(!switches.before_pr.local_route_incompatible);
 }
 
@@ -302,9 +299,9 @@ fn excluded_absent(output: &Value, task: &str) -> bool {
         .all(|entry| entry["id"] != task)
 }
 
-fn local_pipeline_error(runtime: &OrbitRuntime, task: &str) -> OrbitError {
+fn local_pipeline_error(runtime: &Run, task: &str) -> OrbitError {
     orbit_core::app::run::submit_pipeline_run(
-        runtime.run(),
+        runtime,
         "task_local_pipeline",
         json!({"task_ids": [task]}),
         None,
@@ -323,6 +320,7 @@ fn local_route_holds_before_pr_and_the_pr_route_stays_eligible() {
     let inherited = seed(&local_global, "inherited");
     assert_eq!(
         local_global
+            .base()
             .operation_policy()
             .review_before_pr
             .source
@@ -344,7 +342,7 @@ fn local_route_holds_before_pr_and_the_pr_route_stays_eligible() {
     );
     let cleared = seed(&overridden, "workspace off");
     assert!(
-        !overridden.operation_policy().review_before_pr.value,
+        !overridden.base().operation_policy().review_before_pr.value,
         "workspace off overrides global before_pr"
     );
     assert_ready(&overridden, &cleared);
@@ -358,6 +356,7 @@ fn local_route_holds_before_pr_and_the_pr_route_stays_eligible() {
     let workspace_set = seed(&local_workspace, "workspace on");
     assert_eq!(
         local_workspace
+            .base()
             .operation_policy()
             .review_before_pr
             .source
@@ -419,7 +418,7 @@ fn local_route_holds_before_landing_under_its_own_code() {
     assert_eq!(entry["reason"], "local_route_before_landing", "{entry}");
     assert_eq!(entry["detail"], detail.as_str(), "{entry}");
 
-    let switches = review_switches(local.run(), chrono::Utc::now()).expect("review switches");
+    let switches = review_switches(&local, chrono::Utc::now()).expect("review switches");
     assert!(switches.before_landing.local_route_incompatible);
     assert!(!switches.before_pr.local_route_incompatible);
     assert!(!switches.healthy());
@@ -445,7 +444,7 @@ fn local_ship_review_holds_local_delivery_but_allows_plugin_route() {
     let plugin_task = seed_with_tags(&local, "plugin delivery", &["delivery:routeproof_delivery"]);
     let local_task = seed(&local, "default local delivery");
 
-    let route = orbit_core::test_support::EngineHost::new(local.run())
+    let route = orbit_core::test_support::EngineHost::new(&local)
         .run_deterministic(
             "resolve_delivery_job",
             &json!({}),
@@ -454,7 +453,7 @@ fn local_ship_review_holds_local_delivery_but_allows_plugin_route() {
         )
         .expect("resolve plugin delivery route");
     assert_eq!(route["job_name"], "routeproof_delivery", "{route}");
-    let local_route = orbit_core::test_support::EngineHost::new(local.run())
+    let local_route = orbit_core::test_support::EngineHost::new(&local)
         .run_deterministic(
             "resolve_delivery_job",
             &json!({}),

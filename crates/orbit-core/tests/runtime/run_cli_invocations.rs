@@ -3,7 +3,7 @@
 
 use chrono::Utc;
 use orbit_common::storage::blob_store::BlobStore;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::contract::V2AuditEventInsertParams;
 use orbit_store::maintenance::task_registry::{WorkspaceConfig, write_workspace_config};
 use serde_json::{Value, json};
@@ -14,14 +14,15 @@ use super::dispatch_admission::isolated;
 
 const RUN: &str = "jrun-follow";
 
-fn insert(runtime: &OrbitRuntime, event_id: &str, body: Value) {
+fn insert(runtime: &Run, event_id: &str, body: Value) {
     let mut payload = body;
     payload["event_id"] = json!(event_id);
     payload["run_id"] = json!(RUN);
     payload["ts"] = json!(Utc::now().to_rfc3339());
     runtime
+        .stored()
         .insert_v2_audit_event(&V2AuditEventInsertParams {
-            workspace_id: runtime.workspace_id().unwrap(),
+            workspace_id: runtime.base().workspace_id().unwrap(),
             event_id: event_id.into(),
             source: "v2_envelope".into(),
             schema_version: 1,
@@ -36,7 +37,7 @@ fn insert(runtime: &OrbitRuntime, event_id: &str, body: Value) {
         .unwrap();
 }
 
-fn invocation(runtime: &OrbitRuntime, event_id: &str, step: &str, stdout: &str) -> String {
+fn invocation(runtime: &Run, event_id: &str, step: &str, stdout: &str) -> String {
     let blobs =
         BlobStore::new(orbit_core::runtime::data_root(runtime.base()).join("state/audit/blobs"));
     let blob = blobs.write(stdout.as_bytes()).unwrap();
@@ -54,7 +55,7 @@ fn invocation(runtime: &OrbitRuntime, event_id: &str, step: &str, stdout: &str) 
 }
 
 #[cfg(target_os = "linux")]
-fn watch_capture_reads(runtime: &OrbitRuntime, refs: &[&str]) -> (std::fs::File, Vec<i32>) {
+fn watch_capture_reads(runtime: &Run, refs: &[&str]) -> (std::fs::File, Vec<i32>) {
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
     // SAFETY: `inotify_init1` takes only flag bits here (`IN_NONBLOCK | IN_CLOEXEC`,
@@ -134,6 +135,7 @@ fn new_invocations_skip_seen_events_and_other_steps() {
 
     let mut seen = HashSet::new();
     let first = runtime
+        .stored()
         .collect_new_run_cli_invocations(RUN, Some("implement"), &seen)
         .unwrap();
     assert_eq!(
@@ -148,6 +150,7 @@ fn new_invocations_skip_seen_events_and_other_steps() {
 
     assert!(
         runtime
+            .stored()
             .collect_new_run_cli_invocations(RUN, Some("implement"), &seen)
             .unwrap()
             .is_empty(),
@@ -161,6 +164,7 @@ fn new_invocations_skip_seen_events_and_other_steps() {
     #[cfg(not(target_os = "linux"))]
     let _ = (seen_blob, other_blob, selected_blob);
     let next = runtime
+        .stored()
         .collect_new_run_cli_invocations(RUN, Some("implement"), &seen)
         .unwrap();
     #[cfg(target_os = "linux")]
@@ -177,6 +181,7 @@ fn new_invocations_skip_seen_events_and_other_steps() {
     );
 
     let unfiltered = runtime
+        .stored()
         .collect_new_run_cli_invocations(RUN, None, &seen)
         .unwrap();
     assert_eq!(

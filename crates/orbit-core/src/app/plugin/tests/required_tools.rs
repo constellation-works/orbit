@@ -39,7 +39,7 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
             .expect("reload registry");
     assert!(
         task::add_task(
-            unconsented.run(),
+            &unconsented,
             TaskAddParams {
                 title: "Missing consent".into(),
                 required_tools: vec!["demo.propose".into()],
@@ -62,7 +62,7 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
             .expect("reload registry");
     let file = |name: &str| {
         task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: format!("Require {name}"),
                 required_tools: vec![name.into()],
@@ -84,7 +84,6 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
         let task = file(name).expect("agent-callable plugin requirement is accepted");
         assert_eq!(task.required_tools, [name]);
         let admitted = runtime
-            .run()
             .engine_host()
             .resolve_activity_tool_denials(None, &[task.id], "agent_implement", &[])
             .expect("dispatch admits the requirement");

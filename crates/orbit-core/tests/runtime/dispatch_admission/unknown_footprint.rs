@@ -8,7 +8,7 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{TaskComplexity, TaskPilotState, TaskStatus};
@@ -39,7 +39,7 @@ fn write_pilot(repo: &std::path::Path, owner: &str, enabled: bool) {
     std::fs::write(routines.join("fixture-pilot.yaml"), routine.to_string()).unwrap();
 }
 
-fn empty(runtime: &OrbitRuntime, title: &str) -> String {
+fn empty(runtime: &Run, title: &str) -> String {
     seed(
         runtime,
         Seed {
@@ -51,8 +51,8 @@ fn empty(runtime: &OrbitRuntime, title: &str) -> String {
     .id
 }
 
-fn classify_with(runtime: &OrbitRuntime, drain: &str, slots: u32) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+fn classify_with(runtime: &Run, drain: &str, slots: u32) -> Value {
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -71,9 +71,9 @@ fn deferred<'a>(wave: &'a Value, task: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{task} is not deferred: {wave:#}"))
 }
 
-fn set_context(runtime: &OrbitRuntime, task: &str, selectors: &[&str]) {
+fn set_context(runtime: &Run, task: &str, selectors: &[&str]) {
     task::update_task_as_human(
-        runtime.run(),
+        runtime,
         task,
         TaskUpdateParams {
             context_files: Some(selectors.iter().map(ToString::to_string).collect()),
@@ -85,17 +85,17 @@ fn set_context(runtime: &OrbitRuntime, task: &str, selectors: &[&str]) {
 }
 
 /// Append the receipt a task-pilot assessment leaves, as the pilot does.
-fn record_pilot_assessment(runtime: &OrbitRuntime, task: &str) {
+fn record_pilot_assessment(runtime: &Run, task: &str) {
     let feasibility_rules = orbit_core::test_support::pilot_feasibility_rules_digest();
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),
+        &orbit_store::maintenance::task_registry::task_registry_path(&runtime.base().global_root()),
     )
     .unwrap();
     let at = chrono::Utc::now();
     orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
-        runtime.workspace_id().unwrap(),
-        runtime.sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
     )
     .unwrap()
     .task
@@ -140,7 +140,7 @@ fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
     assert!(
         orbit_core::app::routine::pause_routine(
             orbit_core::composition::store_opener(),
-            &runtime.global_root(),
+            &runtime.base().global_root(),
             PILOT,
             "fixture",
         )
@@ -151,7 +151,7 @@ fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
     assert!(
         orbit_core::app::routine::resume_routine(
             orbit_core::composition::store_opener(),
-            &runtime.global_root(),
+            &runtime.base().global_root(),
             PILOT,
         )
         .unwrap()
@@ -173,14 +173,9 @@ fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
             .all(|entry| entry["reason"] == "awaiting_footprint"),
         "{shown:#}"
     );
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(2),
-        50,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(2), 50, &[])
+            .unwrap();
     for task in [&first, &second] {
         let entry = readiness_task(&readiness, task);
         assert_eq!(entry["reason"], "awaiting_footprint", "{entry}");
@@ -294,14 +289,9 @@ fn an_enabled_pilot_owned_elsewhere_keeps_the_whole_tree_rule() {
         assert_eq!(entry["blocking_task_ids"], json!([first]), "{entry}");
         assert_eq!(entry["conflicts"][0]["provenance"], "same_wave", "{entry}");
     }
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(4),
-        50,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(4), 50, &[])
+            .unwrap();
     assert_eq!(readiness_task(&readiness, &first)["reason"], "ready");
     let entry = readiness_task(&readiness, &second);
     assert_eq!(entry["reason"], "conflict_deferred", "{entry}");
@@ -336,14 +326,9 @@ fn an_enabled_pilot_owned_elsewhere_keeps_the_whole_tree_rule() {
         entry["conflicts"][0]["provenance"], "exclusive_reservation",
         "{entry}"
     );
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(4),
-        50,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(4), 50, &[])
+            .unwrap();
     let entry = readiness_task(&readiness, &second);
     assert_eq!(entry["reason"], "awaiting_exclusive_slot", "{entry}");
     let discovery = list_backlog_tasks(&runtime, json!({}));
@@ -363,7 +348,7 @@ fn an_enabled_pilot_owned_elsewhere_keeps_the_whole_tree_rule() {
 /// the instance and disjoint editing work admit together.
 fn comment_hygiene_is_prepared_before_admission() {
     let (_root, runtime, repo) = runtime();
-    let definitions = runtime.paths().local_dir.join("auto_tasks");
+    let definitions = runtime.base().paths().local_dir.join("auto_tasks");
     std::fs::create_dir_all(&definitions).unwrap();
     std::fs::write(
         definitions.join("comment-hygiene.yaml"),
@@ -371,8 +356,7 @@ fn comment_hygiene_is_prepared_before_admission() {
     )
     .unwrap();
     write_files(&repo, &["src/checked.rs", "src/other.rs"]);
-    let minted =
-        orbit_core::app::auto_task::auto_task_mint(runtime.run(), "comment-hygiene").unwrap();
+    let minted = orbit_core::app::auto_task::auto_task_mint(&runtime, "comment-hygiene").unwrap();
     assert_eq!(
         minted.status,
         TaskStatus::Proposed,
@@ -404,7 +388,7 @@ fn comment_hygiene_is_prepared_before_admission() {
     // write), then approve it to backlog.
     set_context(&runtime, &minted.id, &["file:src/checked.rs"]);
     task::update_task_as_human(
-        runtime.run(),
+        &runtime,
         &minted.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -421,9 +405,9 @@ fn comment_hygiene_is_prepared_before_admission() {
     );
 }
 
-fn set_tags(runtime: &OrbitRuntime, task: &str, tags: &[&str]) {
+fn set_tags(runtime: &Run, task: &str, tags: &[&str]) {
     task::update_task_as_human(
-        runtime.run(),
+        runtime,
         task,
         TaskUpdateParams {
             tags: Some(tags.iter().map(ToString::to_string).collect()),
@@ -435,7 +419,7 @@ fn set_tags(runtime: &OrbitRuntime, task: &str, tags: &[&str]) {
 }
 
 /// The newest history entry `event` recorded on `task`, with its note.
-fn last_event(runtime: &OrbitRuntime, task: &str, event: &str) -> (String, Value) {
+fn last_event(runtime: &Run, task: &str, event: &str) -> (String, Value) {
     let entry = task::get_task_history(runtime.stored(), task)
         .unwrap()
         .into_iter()
@@ -457,7 +441,7 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
     let empty_task = empty(&runtime, "restyle cards");
     let editing = seed(&runtime, Seed::default()).id;
     let unassessed = task::add_task(
-        runtime.run(),
+        &runtime,
         orbit_core::app::task::TaskAddParams {
             title: "unsized".into(),
             description: "Fixture task: unsized".into(),
@@ -508,7 +492,7 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
 
     // Neither an agent nor a filing sets the waiver.
     let refused = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({"id": empty_task, "model": "codex", "tags": ["readiness-waived"]}),
     )
@@ -524,7 +508,7 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
             .is_empty()
     );
     let filed = task::add_task(
-        runtime.run(),
+        &runtime,
         orbit_core::app::task::TaskAddParams {
             title: "filed waived".into(),
             tags: vec!["readiness-waived".into()],
@@ -547,14 +531,9 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
     let mut expected = vec![empty_task.clone(), editing.clone(), unassessed.clone()];
     expected.sort();
     assert_eq!(loose, expected, "{waived:#}");
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(4),
-        50,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(4), 50, &[])
+            .unwrap();
     for task in [&empty_task, &unassessed] {
         assert_eq!(readiness_task(&readiness, task)["eligible"], true);
     }
@@ -631,11 +610,11 @@ backend = "cli"
     );
     let runtime =
         orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
-    let repo = &runtime.paths().repo_root;
+    let repo = &runtime.base().paths().repo_root;
     write_pilot(repo, MACHINE, false);
     let add = |title: &str, context_files: Vec<String>, crew: Option<String>| {
         task::add_task(
-            runtime.run(),
+            &runtime,
             orbit_core::app::task::TaskAddParams {
                 title: title.into(),
                 description: "Fixture delivery.".into(),
@@ -691,14 +670,9 @@ backend = "cli"
 
     // The drain's surfaces say so: the readiness read reports the pilot off and
     // the unprepared tasks it admits, and a multi-slot start prints one line.
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(2),
-        50,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(2), 50, &[])
+            .unwrap();
     assert_eq!(readiness["task_pilot"]["state"], "off", "{readiness:#}");
     assert_eq!(
         readiness["task_pilot"]["unprepared"],
@@ -714,7 +688,7 @@ backend = "cli"
     );
     let drain_notices = || {
         orbit_core::app::run::submission_notices(
-            runtime.run(),
+            &runtime,
             orbit_core::app::run::SubmissionKind::Drain,
         )
     };
@@ -725,7 +699,7 @@ backend = "cli"
     notices.note_task_pilot_off(off, 2);
     assert!(notices.notes().contains(&line), "{notices:#?}");
     let mut pull = orbit_core::app::run::submission_notices(
-        runtime.run(),
+        &runtime,
         orbit_core::app::run::SubmissionKind::PullDrain,
     );
     pull.note_task_pilot_off(off, 2);
@@ -788,14 +762,9 @@ backend = "cli"
     );
 
     write_pilot(repo, MACHINE, true);
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(2),
-        50,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(2), 50, &[])
+            .unwrap();
     assert!(readiness.get("task_pilot").is_none(), "{readiness:#}");
     let mut notices = drain_notices();
     notices.note_task_pilot_off(TaskPilotState::Enabled, 2);
@@ -850,7 +819,7 @@ fn reveal_catalog(repo: &std::path::Path) {
 /// definition file for a definition failure, the routines directory for a
 /// non-directory) and `failure` names its failure class.
 fn assert_catalog_keeps_guards(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     drain: &str,
     bare: &str,
     editing: &str,
@@ -895,14 +864,9 @@ fn assert_catalog_keeps_guards(
     );
     assert!(warning.contains(expected_path), "{warning}");
     assert!(warning.contains(failure), "{warning}");
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(4),
-        50,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], Some(4), 50, &[])
+            .unwrap();
     assert!(readiness.get("task_pilot").is_none(), "{readiness:#}");
     assert_eq!(
         readiness["capacity"]["task_pilot_warning"],
@@ -938,10 +902,10 @@ backend = "cli"
     );
     let runtime =
         orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
-    let repo = runtime.paths().repo_root.clone();
+    let repo = runtime.base().paths().repo_root.clone();
     let add = |title: &str, context_files: Vec<String>, complexity: TaskComplexity| {
         task::add_task(
-            runtime.run(),
+            &runtime,
             orbit_core::app::task::TaskAddParams {
                 title: title.into(),
                 description: "Fixture delivery.".into(),
@@ -1010,14 +974,9 @@ backend = "cli"
         "{shown:#}"
     );
     assert_eq!(shown["readiness"]["gaps"][0]["severity"], "advisory");
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(4),
-        50,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(4), 50, &[])
+            .unwrap();
     assert_eq!(readiness["task_pilot"]["state"], "off", "{readiness:#}");
     let pass = as_operator(&runtime, "orbit.workflow.run.show", json!({"id": drain}));
     let warning = pass["drain_last_pass"]["task_pilot_warning"]
@@ -1056,7 +1015,7 @@ backend = "cli"
     );
     let runtime =
         orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
-    let repo = runtime.paths().repo_root.clone();
+    let repo = runtime.base().paths().repo_root.clone();
     let routines = repo.join(".orbit/routines");
     std::fs::create_dir_all(&routines).unwrap();
     for index in 1..=9 {
@@ -1093,14 +1052,9 @@ backend = "cli"
         8,
         "the warning stays bounded at eight named definitions: {warning}"
     );
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(4),
-        50,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(4), 50, &[])
+            .unwrap();
     assert_eq!(
         readiness["capacity"]["task_pilot_warning"],
         json!(warning),

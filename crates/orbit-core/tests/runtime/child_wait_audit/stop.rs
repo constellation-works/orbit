@@ -60,11 +60,12 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
                     _ => {}
                 }
                 runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| {
                         tx.job_run()
-                            .put(&runtime.workspace_id().unwrap(), &run, None)
+                            .put(&runtime.base().workspace_id().unwrap(), &run, None)
                     })
                     .unwrap();
                 fixture
@@ -78,15 +79,17 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
                     })
                     .unwrap();
                 let reserved = runtime
+                    .stored()
                     .stores()
                     .task_reservations()
                     .reserve_task_reservation(TaskReservationReserveParams {
                         workspace_orbit_dir: runtime
+                            .base()
                             .paths()
                             .orbit_dir
                             .to_string_lossy()
                             .into_owned(),
-                        workspace_id: Some(runtime.workspace_id().unwrap()),
+                        workspace_id: Some(runtime.base().workspace_id().unwrap()),
                         task_ids: vec![],
                         requested_files: vec!["file:implementation.txt".into()],
                         stored_files: vec!["file:implementation.txt".into()],
@@ -101,7 +104,7 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
                     // invoke_and_wait already durably linked the blocking
                     // child. Legacy cancellation of this pending parent is
                     // intentional and must keep working.
-                    orbit_core::app::run::cancel_job_run(runtime.run(), &fixture.parent).unwrap();
+                    orbit_core::app::run::cancel_job_run(runtime, &fixture.parent).unwrap();
                     let state =
                         orbit_core::app::run::read_run_state(runtime.stored(), &fixture.parent)
                             .unwrap()
@@ -209,11 +212,12 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
         );
         let reservations = fixture
             .runtime
+            .stored()
             .stores()
             .task_reservations()
             .list_active_task_reservations(
-                &fixture.runtime.paths().orbit_dir.to_string_lossy(),
-                Some(&fixture.runtime.workspace_id().unwrap()),
+                &fixture.runtime.base().paths().orbit_dir.to_string_lossy(),
+                Some(&fixture.runtime.base().workspace_id().unwrap()),
             )
             .unwrap();
         assert_eq!(

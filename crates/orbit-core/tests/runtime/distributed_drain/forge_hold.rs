@@ -191,7 +191,7 @@ fn a_forge_outage_holds_the_claim_and_the_same_head_reaches_pr_open() {
             orbit_core::runtime::with_coordination_write_owner(
                 orbit_core::runtime::with_automation_machine_identity(
                     orbit_core::composition::from_roots(
-                        &pair.follower.global_root(),
+                        &pair.follower.base().global_root(),
                         &follower.join(".orbit"),
                     )
                     .unwrap(),
@@ -291,8 +291,8 @@ fn a_forge_outage_holds_the_claim_and_the_same_head_reaches_pr_open() {
 
     let audit = V2AuditWriter::with_disk_sinks(
         &follower.join(".orbit/tmp/pipeline-audit"),
-        bound.stores().host_store().clone(),
-        bound.workspace_id().unwrap(),
+        bound.stored().stores().host_store().clone(),
+        bound.base().workspace_id().unwrap(),
         &leaf,
         "forge-hold-fixture",
         Some(follower),
@@ -303,7 +303,7 @@ fn a_forge_outage_holds_the_claim_and_the_same_head_reaches_pr_open() {
         input,
         &leaf,
         audit,
-        &orbit_core::test_support::EngineHost::new(bound.run()),
+        &orbit_core::test_support::EngineHost::new(&bound),
         Some(&resume),
     )
     .unwrap();

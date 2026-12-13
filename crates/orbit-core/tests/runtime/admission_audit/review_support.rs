@@ -7,7 +7,7 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_engine::{ReviewReleaseRequest, ReviewerInvocationRequest};
 use orbit_types::task::{Task, TaskArtifact, TaskPriority, TaskStatus, TaskType};
@@ -30,7 +30,7 @@ pub(super) const BEFORE_PR: &str = "[crews.reviewers]\nmodel = \"review-model\"\
 
 pub(super) struct Fixture {
     pub(super) _root: TempDir,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) repo: PathBuf,
 }
 
@@ -49,12 +49,12 @@ impl Gated {
     /// by `retry_source_run_id`, started now and owning the bundle.
     pub(super) fn resume(&self, source: &str) -> String {
         let runtime = &self.fixture.runtime;
-        let input = orbit_core::test_support::EngineHost::new(runtime.run())
+        let input = orbit_core::test_support::EngineHost::new(runtime)
             .get_job_run(source)
             .expect("read source run")
             .and_then(|run| run.input);
         let run = RunLifecycle::insert_job_run(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(runtime),
             "task_pr_pipeline",
             2,
             Utc::now(),
@@ -77,7 +77,7 @@ impl Gated {
     /// Record `run_id` as running since `started_at`.
     pub(super) fn start(&self, run_id: &str, started_at: chrono::DateTime<Utc>) {
         RunLifecycle::mark_job_run_running(
-            &orbit_core::test_support::EngineHost::new(self.fixture.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&self.fixture.runtime),
             run_id,
             started_at,
             std::process::id(),
@@ -189,12 +189,13 @@ impl Gated {
     pub(super) fn ledger(&self, admission: &Value) -> ReviewLedger {
         let runtime = &self.fixture.runtime;
         runtime
+            .stored()
             .sqlite_store()
             .expect("store")
             .read()
             .and_then(|snapshot| {
                 snapshot.review().ledger(
-                    &runtime.workspace_id().expect("workspace"),
+                    &runtime.base().workspace_id().expect("workspace"),
                     admission["lineage_key"].as_str().expect("lineage key"),
                 )
             })
@@ -253,7 +254,7 @@ impl Gated {
 fn fixture(config_toml: &str) -> Fixture {
     let (root, runtime, repo) = runtime_with_workspace_config(Some(config_toml));
     orbit_core::bootstrap::init::init_workspace_at_root(
-        &runtime.global_root(),
+        &runtime.base().global_root(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,
             ..Default::default()
@@ -297,9 +298,9 @@ pub(super) fn git(current_dir: &Path, args: &[&str]) -> String {
 }
 
 /// A task in progress whose scope is the seeded source file.
-fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
+fn seed_task(runtime: &Run, title: &str) -> Task {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
@@ -317,7 +318,7 @@ fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
 
 /// Persist a delivery run for `job` carrying the captured review admission,
 /// and bind the tasks to it as the pipeline would.
-fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRun {
+fn admitted_run(runtime: &Run, job: &str, task_ids: &[String]) -> JobRun {
     let mut input = json!({
         "task_ids": task_ids,
         "base_branch": "main",
@@ -326,7 +327,7 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
     });
     // Persist the same fixture admission DTO, using the exported policy view.
     // Capture itself is covered by the retained private capture test.
-    let policy = runtime.operation_policy();
+    let policy = runtime.base().operation_policy();
     input["review"] = serde_json::to_value(orbit_types::workflow::ReviewAdmission {
         contract_version: REVIEW_CONTRACT_VERSION,
         policy_version: policy.version,
@@ -341,7 +342,10 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
         crew_source: policy.review_crew.source.label().into(),
         budget: policy.review_budget(),
         required_validation_commands: Some(
-            runtime.workflow_required_validation_commands().to_vec(),
+            runtime
+                .base()
+                .workflow_required_validation_commands()
+                .to_vec(),
         ),
         baseline_commands: orbit_core::runtime::review_baseline_commands(runtime.base()).to_vec(),
         host_evidence: policy.review_host_evidence.value.clone(),
@@ -350,7 +354,7 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
     })
     .unwrap();
     let run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(runtime),
         job,
         1,
         Utc::now(),
@@ -363,10 +367,10 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
 }
 
 /// Point the tasks at `run_id`, as admitting them to a delivery run does.
-fn bind_tasks(runtime: &OrbitRuntime, task_ids: &[String], run_id: &str) {
+fn bind_tasks(runtime: &Run, task_ids: &[String], run_id: &str) {
     for task_id in task_ids {
         task::force_update_task_with_identity(
-            runtime.run(),
+            runtime,
             task_id,
             TaskUpdateParams {
                 job_run_id: Some(Some(run_id.to_string())),
@@ -458,7 +462,7 @@ pub(super) fn counterfactual(sources: &[&str], targets: &[&str]) -> ReviewValida
 }
 
 /// Persist the reviewer's report artifact the way the reviewer tool does.
-pub(super) fn write_report(runtime: &OrbitRuntime, task_id: &str, report: &ReviewReport) {
+pub(super) fn write_report(runtime: &Run, task_id: &str, report: &ReviewReport) {
     write_report_bytes(
         runtime,
         task_id,
@@ -467,9 +471,9 @@ pub(super) fn write_report(runtime: &OrbitRuntime, task_id: &str, report: &Revie
 }
 
 /// Persist report bytes exactly as given, drifted or malformed.
-pub(super) fn write_report_bytes(runtime: &OrbitRuntime, task_id: &str, content: Vec<u8>) {
+pub(super) fn write_report_bytes(runtime: &Run, task_id: &str, content: Vec<u8>) {
     task::force_update_task_with_identity(
-        runtime.run(),
+        runtime,
         task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact {
@@ -508,11 +512,11 @@ pub(super) fn gated_bundle_fixture(config: &str, tasks: usize) -> Gated {
 }
 
 pub(super) fn review_gate_admit(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, orbit_engine::DispatchError> {
-    orbit_core::test_support::EngineHost::new(runtime.run()).run_deterministic(
+    orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
         action,
         &serde_json::json!({}),
         input,
@@ -521,11 +525,11 @@ pub(super) fn review_gate_admit(
 }
 
 fn review_gate_settle(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, orbit_engine::DispatchError> {
-    orbit_core::test_support::EngineHost::new(runtime.run()).run_deterministic(
+    orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
         action,
         &serde_json::json!({}),
         input,
@@ -534,31 +538,28 @@ fn review_gate_settle(
 }
 
 pub(super) fn record_reviewer_invocation(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &ReviewerInvocationRequest,
 ) -> Result<Option<u64>, orbit_common::OrbitError> {
     ReviewGate::record_reviewer_invocation(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(runtime),
         request,
     )
 }
 
 fn release_review_attempt(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &ReviewReleaseRequest,
 ) -> Result<(), orbit_common::OrbitError> {
-    ReviewGate::release_review_attempt(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
-        request,
-    )
+    ReviewGate::release_review_attempt(&orbit_core::test_support::EngineHost::new(runtime), request)
 }
 
 pub(super) fn review_report_correction(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &orbit_engine::ReviewReportCorrectionRequest,
 ) -> Result<Option<String>, orbit_common::OrbitError> {
     ReviewGate::review_report_correction(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(runtime),
         request,
     )
 }

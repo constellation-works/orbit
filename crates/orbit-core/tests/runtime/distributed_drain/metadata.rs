@@ -10,7 +10,7 @@ use super::*;
 const CEILING: usize = 6000;
 
 struct MetadataWire {
-    owner: OrbitRuntime,
+    owner: Run,
     requests: Mutex<Vec<Value>>,
     responses: Mutex<Vec<Value>>,
     limits: Mutex<(usize, usize)>,
@@ -30,7 +30,7 @@ impl OwnerCoordinator for MetadataWire {
             && !input["metadata_page"]["cursor"].is_null()
         {
             task::add_task(
-                self.owner.run(),
+                &self.owner,
                 TaskAddParams {
                     title: "Deterministic scan mutation".into(),
                     ..Default::default()
@@ -92,18 +92,13 @@ impl OwnerCoordinator for MetadataWire {
     }
 }
 
-fn metadata_fixture() -> (
-    ReviewedLeaf,
-    Arc<MetadataWire>,
-    OrbitRuntime,
-    BTreeSet<String>,
-) {
+fn metadata_fixture() -> (ReviewedLeaf, Arc<MetadataWire>, Run, BTreeSet<String>) {
     let leaf = ReviewedLeaf::admit();
     let owner = &leaf.pair.wire.owner;
     let mut ids = BTreeSet::new();
     for n in 0..7 {
         let task = task::add_task(
-            owner.run(),
+            owner,
             TaskAddParams {
                 title: format!("metadata {n}"),
                 description: "BODY_SECRET".repeat(100),
@@ -126,7 +121,7 @@ fn metadata_fixture() -> (
     });
     let bound = orbit_core::runtime::with_worker_invocation(
         leaf.bound.clone(),
-        orbit_core::runtime::worker_invocation(leaf.bound.run())
+        orbit_core::runtime::worker_invocation(&leaf.bound)
             .unwrap()
             .clone(),
         wire.clone(),
@@ -258,7 +253,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     );
     assert!(
         orbit_core::adapter::tool_execution::run_tool(
-            leaf.bound.run(),
+            &leaf.bound,
             "orbit.task.show",
             json!({"id": leaf.task, "_worker_read": "task_metadata", "metadata_page": {}})
         )
@@ -315,7 +310,7 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
     *wire.fault.lock().unwrap() = None;
     let owner = &leaf.pair.wire.owner;
     let oversized = task::add_task(
-        owner.run(),
+        owner,
         TaskAddParams {
             title: "oversized metadata row ".repeat(500),
             description: "small body".into(),
@@ -338,7 +333,7 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
         "unrelated oversized rows cannot affect keyed reads"
     );
 
-    let mut binding = orbit_core::runtime::worker_invocation(bound.run())
+    let mut binding = orbit_core::runtime::worker_invocation(&bound)
         .unwrap()
         .clone();
     binding.owner_workspace_id = "ws_wrong".into();
@@ -350,7 +345,7 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
     };
     assert!(matches!(
         orbit_core::adapter::tool_execution::execute_owner_coordination(
-            owner.run(),
+            owner,
             "orbit.task.show",
             json!({"_worker_read": "task_metadata", "metadata_page": {
                 "schema_version": 1, "ids": [ids.first().unwrap()],
@@ -371,7 +366,7 @@ fn worker_metadata_carries_regression_classifications() {
     let owner = &leaf.pair.wire.owner;
     for (index, target) in ids.iter().take(3).enumerate() {
         task::add_task(
-            owner.run(),
+            owner,
             TaskAddParams {
                 title: if index == 2 {
                     format!("{target}: Restore the bounded retry lesson")

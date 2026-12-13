@@ -10,7 +10,7 @@ use orbit_common::security::child_env::{
     ACTIVITY_NAME_ENV, ACTIVITY_TOOL_POLICY_ENV, ACTIVITY_TOOLS_DENY_ENV,
 };
 use orbit_common::{OrbitError, test_env};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -44,7 +44,7 @@ fn run_isolated_test(test_name: &str) -> bool {
     true
 }
 
-fn test_runtime() -> (TempDir, OrbitRuntime, std::path::PathBuf) {
+fn test_runtime() -> (TempDir, Run, std::path::PathBuf) {
     let root =
         TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).expect("create tempdir");
     let global_root = root.path().join("global");
@@ -57,10 +57,10 @@ fn test_runtime() -> (TempDir, OrbitRuntime, std::path::PathBuf) {
     (root, runtime, repo_root)
 }
 
-fn in_progress_task(runtime: &OrbitRuntime, repo_root: &std::path::Path) -> String {
+fn in_progress_task(runtime: &Run, repo_root: &std::path::Path) -> String {
     let workspace = repo_root.to_string_lossy().to_string();
     let task = orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        runtime,
         "orbit.task.add",
         json!({
             "title": "Implementation blocker refusal",
@@ -77,7 +77,7 @@ fn in_progress_task(runtime: &OrbitRuntime, repo_root: &std::path::Path) -> Stri
     .expect("add task");
     let task_id = task["id"].as_str().expect("task id").to_string();
     orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        runtime,
         "orbit.task.update",
         json!({
             "id": task_id,
@@ -89,7 +89,7 @@ fn in_progress_task(runtime: &OrbitRuntime, repo_root: &std::path::Path) -> Stri
     )
     .expect("set plan");
     orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        runtime,
         "orbit.task.update",
         json!({ "id": task_id, "status": "in-progress", "model": "grok" }),
         None,
@@ -99,9 +99,9 @@ fn in_progress_task(runtime: &OrbitRuntime, repo_root: &std::path::Path) -> Stri
     task_id
 }
 
-fn show(runtime: &OrbitRuntime, task_id: &str) -> Value {
+fn show(runtime: &Run, task_id: &str) -> Value {
     orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        runtime,
         "orbit.task.show",
         json!({ "id": task_id, "model": "grok" }),
         None,
@@ -137,13 +137,13 @@ fn assert_blocked_refused(error: OrbitError) {
 }
 
 fn execute_tool_command_with_current_env(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     name: &str,
     input: Value,
 ) -> Result<Value, OrbitError> {
     let env = orbit_common::Env::capture();
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-        runtime.run(),
+        runtime,
         &env,
         orbit_core::adapter::command::ToolCommandCall {
             name,
@@ -244,7 +244,7 @@ fn an_implementation_activity_cannot_set_status_blocked() {
     {
         let _env = quiet_env();
         let blocked = orbit_core::adapter::command::execute_tool_command(
-            runtime.run(),
+            &runtime,
             "orbit.task.update",
             json!({
                 "id": task_id,

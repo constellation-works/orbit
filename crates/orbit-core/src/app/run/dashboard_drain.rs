@@ -28,11 +28,7 @@ impl<'a> Command<'a, AutoDrainSubmissionReceipt> {
                 &DASHBOARD_AUTO_DRAIN_MODE,
             );
         Self::new(operation, move |core| {
-            super::submission::submit_auto(
-                core.runtime(),
-                request,
-                AutoDrainSubmissionProfile::Http,
-            )
+            super::submission::submit_auto(core.run()?, request, AutoDrainSubmissionProfile::Http)
         })
     }
 }
@@ -49,7 +45,7 @@ impl<'a, E: 'a> Command<'a, Result<DrainAdmissionsStopResult, E>> {
                     Err(error) => return Ok(Err(error)),
                 };
                 let result = crate::app::run::stop_workspace_auto_admissions(
-                    core.runtime(),
+                    core.run()?,
                     DrainAdmissionsStopRequest {
                         actor: "dashboard",
                         source: "dashboard",

@@ -38,7 +38,7 @@ fn a_claimed_before_landing_review_reads_the_current_implementers_summary() {
                 // Only an earlier attempt can have written this owner
                 // summary: seed it before the new execution claim exists.
                 task::update_task_with_identity(
-                    pair.wire.owner.run(),
+                    &pair.wire.owner,
                     &pair.tasks[0],
                     orbit_core::app::task::TaskUpdateParams {
                         execution_summary: Some(owner_summary.into()),
@@ -53,7 +53,7 @@ fn a_claimed_before_landing_review_reads_the_current_implementers_summary() {
         );
         // Exercise the real compound-step checkpoint boundary, which puts
         // implement_one in the run state before review admission.
-        orbit_core::test_support::EngineHost::new(leaf.bound.run())
+        orbit_core::test_support::EngineHost::new(&leaf.bound)
             .checkpoint_step(
                 &leaf.leaf,
                 0,
@@ -272,7 +272,7 @@ fn before_landing_hosts_capture_landing_review_only_for_listed_machines() {
     // The owner's own PR delivery never reads the host list. Its run is only
     // submitted: the catalog job stands in for the shipped pipeline, and the
     // admission is captured at submission.
-    let jobs = owner.paths().global_dir.join("resources/jobs");
+    let jobs = owner.base().paths().global_dir.join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     std::fs::write(
         jobs.join("task_pr_pipeline.yaml"),
@@ -289,14 +289,14 @@ fn before_landing_hosts_capture_landing_review_only_for_listed_machines() {
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
     let task = backlog_task(owner, &leaf.pair.owner_repo, "src/own.rs", None);
     let own = orbit_core::app::run::submit_pipeline_run(
-        owner.run(),
+        owner,
         "task_pr_pipeline",
         json!({"task_ids": [task]}),
         None,
         Some("test"),
     )
     .expect("the owner submits its own delivery");
-    let input = orbit_core::test_support::EngineHost::new(owner.run())
+    let input = orbit_core::test_support::EngineHost::new(owner)
         .get_job_run(&own.run_id)
         .unwrap()
         .unwrap()
@@ -356,8 +356,8 @@ fn a_review_pool_owner_captures_one_reviewer_crew_per_claim() {
 }
 
 /// The owner's probe as `machine`'s trusted SSH session asks it.
-fn probe_as(owner: &OrbitRuntime, machine: &str) -> Value {
-    orbit_core::test_support::EngineHost::new(owner.run())
+fn probe_as(owner: &Run, machine: &str) -> Value {
+    orbit_core::test_support::EngineHost::new(owner)
         .run_tool_with_context(
             "orbit.drain.probe",
             json!({

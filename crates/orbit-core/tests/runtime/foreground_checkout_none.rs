@@ -4,7 +4,7 @@
 //! starts in the normal repository checkout.
 
 use chrono::Utc;
-use orbit_core::runtime::{JobRuns, OrbitRuntime};
+use orbit_core::runtime::{JobRuns, Run};
 use orbit_types::workflow::JobRunState;
 use serde_json::json;
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ const JOB: &str = "checkout_none_fixture";
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
     job: PathBuf,
 }
@@ -41,8 +41,8 @@ impl Fixture {
         .unwrap();
         let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let jobs = JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             _root: root,
@@ -53,7 +53,7 @@ impl Fixture {
     }
 
     fn run_count(&self) -> usize {
-        orbit_core::app::run::list_job_runs(self.runtime.run(), Default::default())
+        orbit_core::app::run::list_job_runs(&self.runtime, Default::default())
             .unwrap()
             .len()
     }
@@ -69,7 +69,7 @@ fn assert_refused(error: &orbit_common::OrbitError) {
 fn foreground_run_of_a_checkout_none_job_is_refused_before_any_run_row() {
     let fixture = Fixture::new();
     let error =
-        orbit_core::app::run::run_job_v2_from_yaml(fixture.runtime.run(), &fixture.job, json!({}))
+        orbit_core::app::run::run_job_v2_from_yaml(&fixture.runtime, &fixture.job, json!({}))
             .unwrap_err();
     assert_refused(&error);
     assert_eq!(fixture.run_count(), 0, "a refused run inserts no run row");
@@ -94,8 +94,7 @@ fn foreground_replay_of_a_checkout_none_job_is_refused_before_any_run_row() {
         .unwrap();
     let before = fixture.run_count();
 
-    let error =
-        orbit_core::app::run::replay_job_run(fixture.runtime.run(), &source.run_id).unwrap_err();
+    let error = orbit_core::app::run::replay_job_run(&fixture.runtime, &source.run_id).unwrap_err();
     assert_refused(&error);
     assert_eq!(
         fixture.run_count(),

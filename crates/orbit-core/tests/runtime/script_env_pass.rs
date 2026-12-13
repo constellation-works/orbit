@@ -11,7 +11,7 @@
 //! so no test mutates its own process environment.
 #![cfg(unix)]
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
 use orbit_engine::Dispatch;
 use orbit_engine::{ScriptStepEnd, ScriptStepRequest, ScriptStepRun};
@@ -60,7 +60,7 @@ const PLAIN_CREDENTIAL: &str = "sk-plainkey-9988";
 
 struct Fixture {
     root: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
     /// Written by the entry when it runs; must stay absent after a refusal.
     ran_marker: PathBuf,
@@ -111,6 +111,7 @@ fn fixture(requests: &str, args: &str, grant: ScriptGrantOptions) -> Fixture {
     .unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     runtime
+        .stored()
         .grant_script(
             SCRIPT,
             &ScriptGrantOptions {
@@ -187,7 +188,7 @@ fn a_network_request_beyond_the_grant_refuses_before_spawn() {
         message,
         record,
     } = Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(),
     )
     else {
@@ -267,7 +268,7 @@ fn granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_chi
     );
 
     let ran = match Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(),
     ) {
         ScriptStepRun::Refused {
@@ -315,7 +316,7 @@ fn granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_chi
     // Through a job run: the step output, the audit entry `orbit run show`
     // lists, and every file the run left in the workspace state.
     let result = orbit_core::app::run::run_job_v2_from_yaml(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.repo.join("envcheck-job.yaml"),
         json!({}),
     )
@@ -326,6 +327,7 @@ fn granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_chi
     assert!(!pipeline.contains(SECRET), "{pipeline}");
     let view = fixture
         .runtime
+        .stored()
         .collect_run_audit_view(&result.run_id)
         .expect("run audit view");
     let [execution] = view.script_executions.as_slice() else {
@@ -391,7 +393,7 @@ fn a_passed_value_an_argv_pattern_splits_is_masked_whole_in_child() {
     };
 
     let ran = match Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &step,
     ) {
         ScriptStepRun::Refused { code, message, .. }

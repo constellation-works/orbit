@@ -88,7 +88,7 @@ fn native_provider_usage_events_are_visible_in_readiness_and_weekly_pressure() {
             shared_root: fixture.work.join(".orbit"),
             local_root: fixture.work.join(".orbit"),
         })
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .unwrap();
     for (provider, window, scope) in [
         ("grok", "weekly", None),
@@ -174,9 +174,9 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
             shared_root: fixture.work.join(".orbit"),
             local_root: fixture.work.join(".orbit"),
         })
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .unwrap();
-    let reading_host = runtime.automation_machine_identity().unwrap();
+    let reading_host = runtime.stored().automation_machine_identity().unwrap();
     // Claude past the default 90% threshold, Codex well below it; Gemini
     // reports no usage at all.
     orbit_core::runtime::record_provider_limit(
@@ -190,7 +190,7 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
     )
     .unwrap();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Provider limit fixture".into(),
             description: "A task whose explicit crew's provider is at its limit.".into(),
@@ -412,6 +412,7 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
 
     // A seven-day ledger reading with a live reset still stays neutral.
     runtime
+        .stored()
         .insert_invocation_trace_record(
             &orbit_core::test_support::fixture_store::InvocationInsertParams {
                 agent_execution_id: None,

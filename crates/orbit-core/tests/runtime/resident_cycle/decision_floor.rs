@@ -12,7 +12,7 @@ use super::*;
 /// Raise a `resident_authority` widening request on `mandate` from an
 /// agent session and return its id.
 fn authority_request(fx: &Fixture, mandate: &str) -> String {
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let raised = call(
         &fx.runtime,
         "orbit.resident.grant",
@@ -61,7 +61,7 @@ fn padded_authority_id_still_classifies_on_the_floor() {
     fx.grant(&mandate, &["answer_triage"]);
     let run = fx.cycle_run(&mandate, "resident-cycle-decision-floor");
     fx.begin_cycle(&run, Utc::now());
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
 
     fx.as_brokered_cycle(&mandate, &run, || {
         // A padded `id` with a spoofed `gate` still reads the request's own
@@ -83,7 +83,7 @@ fn padded_authority_id_still_classifies_on_the_floor() {
     // The hold raises its own request on the mandate task, superseding the
     // authority request there; what matters is the held answer applied
     // nothing.
-    let authority = task::get_decision_request(fx.runtime.run(), &request)
+    let authority = task::get_decision_request(&fx.runtime, &request)
         .unwrap()
         .unwrap();
     assert_ne!(
@@ -96,18 +96,13 @@ fn padded_authority_id_still_classifies_on_the_floor() {
         "the held answer records no resolution"
     );
     assert!(
-        task::list_decision_requests(
-            fx.runtime.run(),
-            Some(DecisionGate::ConsensusCall),
-            None,
-            true
-        )
-        .unwrap()
-        .iter()
-        .any(|raised| raised
-            .consensus_call
-            .as_deref()
-            .is_some_and(|held| { held.operation == "orbit.decision.answer" })),
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap()
+            .iter()
+            .any(|raised| raised
+                .consensus_call
+                .as_deref()
+                .is_some_and(|held| { held.operation == "orbit.decision.answer" })),
         "the held call opened its consensus_call request"
     );
 }
@@ -134,7 +129,7 @@ fn caller_supplied_gate_never_spoofs_classification() {
     fx.grant(&mandate, &["answer_triage"]);
     let run = fx.cycle_run(&mandate, "resident-cycle-decision-spoof");
     fx.begin_cycle(&run, Utc::now());
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
 
     fx.as_brokered_cycle(&mandate, &run, || {
         let mut input = answer_input("dr-no-such-request", &workspace);
@@ -150,14 +145,9 @@ fn caller_supplied_gate_never_spoofs_classification() {
     });
 
     assert!(
-        task::list_decision_requests(
-            fx.runtime.run(),
-            Some(DecisionGate::ConsensusCall),
-            None,
-            true
-        )
-        .unwrap()
-        .is_empty(),
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap()
+            .is_empty(),
         "a spoofed gate must not open a consensus_call request"
     );
 }

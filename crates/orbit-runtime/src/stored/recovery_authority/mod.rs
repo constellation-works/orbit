@@ -27,5 +27,13 @@ pub(crate) use worker::current_worker_binding;
 #[cfg(target_os = "linux")]
 pub(crate) use worker::{PROC_ROOT, namespace_key, worker_namespace_leader};
 
+impl crate::Stored {
+    /// Open only for recovery and worker binding. Recheck path and file
+    /// permissions on each call, including after an authority replacement.
+    pub fn recovery_authority(&self) -> Result<RecoveryAuthority, orbit_common::OrbitError> {
+        RecoveryAuthority::open(&self.base().global_root())
+    }
+}
+
 #[cfg(test)]
 mod tests;

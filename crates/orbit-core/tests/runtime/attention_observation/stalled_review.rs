@@ -50,9 +50,7 @@ impl TaskPrForge for ReviewForge {
     }
 }
 
-fn fixture(
-    head: ReviewDeliveryHead,
-) -> (tempfile::TempDir, OrbitRuntime, String, Arc<ReviewForge>) {
+fn fixture(head: ReviewDeliveryHead) -> (tempfile::TempDir, Run, String, Arc<ReviewForge>) {
     crate::scenarios::require_isolated_mutable_fixture("review delivery fixture");
     let (root, runtime) = attention_runtime();
     let repo = git2::Repository::init(root.path().join("repo")).unwrap();
@@ -61,7 +59,7 @@ fn fixture(
     let forge = Arc::new(ReviewForge(Mutex::new(ReviewDelivery::Open(head))));
     let runtime = orbit_core::runtime::with_task_pr_forge(runtime, forge.clone());
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Review delivery fixture".into(),
             description: "Observe the state of a delivered pull request.".into(),
@@ -88,7 +86,7 @@ fn open_head(at: DateTime<Utc>, minutes_idle: i64) -> ReviewDeliveryHead {
     }
 }
 
-fn attention(runtime: &OrbitRuntime, id: &str) -> Value {
+fn attention(runtime: &Run, id: &str) -> Value {
     let response = call(
         runtime,
         json!({"kind": "review_delivery_stalled", "task": id}),
@@ -98,7 +96,7 @@ fn attention(runtime: &OrbitRuntime, id: &str) -> Value {
     response["items"].clone()
 }
 
-fn projection(runtime: &OrbitRuntime, id: &str) -> Option<Value> {
+fn projection(runtime: &Run, id: &str) -> Option<Value> {
     let row = task::observe_task_row(runtime.stored(), id).unwrap();
     let detail = orbit_core::app::run::delivery_attention(runtime.host(), &row).unwrap();
     assert_eq!(
@@ -110,9 +108,9 @@ fn projection(runtime: &OrbitRuntime, id: &str) -> Option<Value> {
     detail
 }
 
-fn record(runtime: &OrbitRuntime, id: &str, event: &str, note: String) {
+fn record(runtime: &Run, id: &str, event: &str, note: String) {
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(runtime),
         id,
         TaskAutomationUpdate {
             append_history: vec![
@@ -161,7 +159,7 @@ fn stop_is_immediate_and_repair_or_a_merge_clears_it() {
     );
     assert_eq!(items[0]["next"]["input"]["action"], "retry_handoff");
 
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let repair = jobs
         .insert_job_run(
             "task_landing_pipeline",
@@ -213,7 +211,7 @@ fn current_head_must_age_before_a_failing_check_or_conflict_is_reported() {
         "conflict"
     );
 
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let repair = jobs
         .insert_job_run(
             "task_pr_pipeline",
@@ -238,7 +236,7 @@ fn current_head_must_age_before_a_failing_check_or_conflict_is_reported() {
     assert_eq!(projection(&runtime, &id), None);
 
     task::force_update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &id,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),

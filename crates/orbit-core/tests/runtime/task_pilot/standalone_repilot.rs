@@ -21,7 +21,7 @@ fn stale_task(workspace: &Workspace, status: TaskStatus) -> Task {
     apply_explicit_pilot_assessment(workspace, &task, false);
     if status == TaskStatus::Backlog {
         task::update_task_as_human(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             TaskUpdateParams {
                 status: Some(status),
@@ -32,7 +32,7 @@ fn stale_task(workspace: &Workspace, status: TaskStatus) -> Task {
         .unwrap();
     }
     orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.update",
         json!({
             "id": task.id, "model": "codex", "description": "Changed requirements."
@@ -98,7 +98,7 @@ fn standalone_task_dependent_failures_hold_proposed_and_backlog_repilots() {
                 "an explicit operator request can retry unchanged requirements"
             );
             orbit_core::adapter::tool_execution::run_tool(
-                workspace.runtime.run(),
+                &workspace.runtime,
                 "orbit.task.update",
                 json!({
                     "id": task.id, "model": "codex", "plan": "Administrative update."
@@ -108,7 +108,7 @@ fn standalone_task_dependent_failures_hold_proposed_and_backlog_repilots() {
             assert_eq!(discover(&workspace)["task_ids"], json!([]));
             // An envelope-only update writes empty typed documents and does not release the hold.
             orbit_core::adapter::tool_execution::run_tool(
-                workspace.runtime.run(),
+                &workspace.runtime,
                 "orbit.task.update",
                 json!({
                     "id": task.id, "model": "codex", "priority": "low"
@@ -125,7 +125,7 @@ fn standalone_task_dependent_failures_hold_proposed_and_backlog_repilots() {
                 TaskDocumentKind::Description
             };
             orbit_core::adapter::tool_execution::run_tool(
-                workspace.runtime.run(),
+                &workspace.runtime,
                 "orbit.task.update",
                 edit,
             )
@@ -212,11 +212,12 @@ fn standalone_partition_failure_holds_only_task_dependent_repilots() {
         assert_eq!(prepared["task_ids"], json!([task.id]));
         workspace
             .runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run().put_step(
-                    &workspace.runtime.workspace_id().unwrap(),
+                    &workspace.runtime.base().workspace_id().unwrap(),
                     &run_id,
                     &orbit_types::workflow::JobRunStep {
                         step_index: 1,

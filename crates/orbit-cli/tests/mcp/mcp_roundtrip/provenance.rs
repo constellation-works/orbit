@@ -241,7 +241,7 @@ spec:
         &workspace.work.join(".orbit"),
     )
     .expect("fixture runtime");
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let now = chrono::Utc::now();
     let managed = jobs
         .insert_job_run(

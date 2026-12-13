@@ -5,7 +5,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::plugin::{
     PluginAddOptions, PluginTestOptions, PluginTestReport, install_plugin, test_plugin_dir,
 };
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::plugin::PLUGIN_DIR_NAME;
 use std::path::{Path, PathBuf};
 
@@ -89,12 +89,12 @@ fn write_tested_plugin(
     root
 }
 
-fn run(runtime: &OrbitRuntime, root: &Path) -> Result<PluginTestReport, OrbitError> {
+fn run(runtime: &Run, root: &Path) -> Result<PluginTestReport, OrbitError> {
     test_plugin_dir(runtime.stored(), root, &PluginTestOptions::default())
 }
 
 fn run_with(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     root: &Path,
     options: PluginTestOptions,
 ) -> Result<PluginTestReport, OrbitError> {

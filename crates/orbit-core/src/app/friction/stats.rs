@@ -144,34 +144,29 @@ pub(super) fn requested(
     use crate::runtime::stored::friction::{current_month, render_stats};
     use orbit_store::contract::{FrictionListFilter, FrictionReadFilter};
 
-    let runtime = core.runtime();
+    let runtime = core.stored()?;
     let options = crate::unit::friction::ReadOptions::parse(input)?;
     let (from, to) = super::list::date_bounds(input)?;
     if !options.uses_hub_query() && from.is_none() && to.is_none() {
-        return stats(runtime.stored());
+        return stats(runtime);
     }
-    let scope = options.resolve(runtime.stored(), hub_granted)?;
+    let scope = options.resolve(runtime, hub_granted)?;
     let partitions = scope.partitions();
     let (month_start, next_month_start) = current_month()?;
-    let counts = runtime
-        .stored()
-        .sqlite_store()?
-        .read()?
-        .friction()
-        .visible_counts(
-            &partitions,
-            &FrictionReadFilter {
-                page: FrictionListFilter {
-                    from,
-                    to,
-                    ..Default::default()
-                },
-                applicable_workspace_id: scope.applies_to.clone(),
+    let counts = runtime.sqlite_store()?.read()?.friction().visible_counts(
+        &partitions,
+        &FrictionReadFilter {
+            page: FrictionListFilter {
+                from,
+                to,
                 ..Default::default()
             },
-            month_start,
-            next_month_start,
-        )?;
+            applicable_workspace_id: scope.applies_to.clone(),
+            ..Default::default()
+        },
+        month_start,
+        next_month_start,
+    )?;
     let mut notes = Vec::new();
     if let Some(note) = scope.coverage_note() {
         // Counts over an unimported partition are not a complete zero.
@@ -183,7 +178,7 @@ pub(super) fn requested(
         let ScopeTaskCounts {
             tasks_done,
             period_pending,
-        } = completed_tasks_by_family_in_scope(runtime.stored(), scope.origins, from, to)?;
+        } = completed_tasks_by_family_in_scope(runtime, scope.origins, from, to)?;
         if !period_pending.is_empty() {
             notes.push(format!(
                 "incomplete period coverage: task history in {} has a pending commit awaiting \
@@ -215,9 +210,7 @@ fn completed_tasks_by_family_in_scope(
             |target| target.name.clone(),
         );
         let owner = origin_runtime(runtime, &own, &id, target.as_ref())?;
-        let owner = owner
-            .as_ref()
-            .map_or(runtime, crate::runtime::RuntimeKernel::stored);
+        let owner = owner.as_ref().unwrap_or(runtime);
         let tasks_access = owner.task();
         let tasks = if tasks_access.held_by_owner() {
             tasks_access.metadata()?
@@ -262,7 +255,7 @@ fn origin_runtime(
     own: &str,
     id: &str,
     target: Option<&crate::runtime::workspace::catalog::FederatedWorkspaceTarget>,
-) -> Result<Option<crate::runtime::RuntimeKernel>, OrbitError> {
+) -> Result<Option<Stored>, OrbitError> {
     if id == own {
         return Ok(None);
     }

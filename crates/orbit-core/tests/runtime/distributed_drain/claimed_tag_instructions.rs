@@ -24,9 +24,9 @@ const OWNER: &str = "[workflow.tag_instructions.no-diff-expected]\nimplement = f
 /// A mapping the replica cannot read: consulting it would refuse the task.
 const REPLICA: &str = "[workflow.tag_instructions.no-diff-expected]\nimplement = \"missing.md\"\n";
 
-fn implement_tags(host: &OrbitRuntime, task: &str) -> Vec<String> {
+fn implement_tags(host: &Run, task: &str) -> Vec<String> {
     Dispatch::tag_instructions_for_activity(
-        &orbit_core::test_support::EngineHost::new(host.run()),
+        &orbit_core::test_support::EngineHost::new(host),
         "jrun-tag-instructions",
         "agent_implement",
         &json!({ "task_id": task }),
@@ -41,7 +41,7 @@ fn a_claimed_leaf_applies_the_owners_captured_tag_instructions() {
     // A claimed task's tags are frozen, so tag it before the leaf claims it.
     let leaf = ReviewedLeaf::admit_launched(OWNER, REPLICA, |pair, drain| {
         task::update_task_as_human(
-            pair.wire.owner.run(),
+            &pair.wire.owner,
             &pair.tasks[0],
             orbit_core::app::task::TaskUpdateParams {
                 tags: Some(vec!["no-diff-expected".into()]),
@@ -83,7 +83,7 @@ crate::scenario_table!(
 );
 
 /// Route either a replica or owner-local worker through the public owner bridge.
-struct CaptureOwner(OrbitRuntime);
+struct CaptureOwner(Run);
 
 impl OwnerCoordinator for CaptureOwner {
     fn call(
@@ -103,10 +103,7 @@ impl OwnerCoordinator for CaptureOwner {
         });
         session.effective_capabilities = BTreeSet::from([McpCapability::Agent]);
         orbit_core::adapter::tool_execution::execute_owner_coordination(
-            self.0.run(),
-            name,
-            input,
-            session,
+            &self.0, name, input, session,
         )
     }
 }
@@ -129,14 +126,14 @@ fn a_pull_captures_the_shipping_modes_authoritative_tag_instructions() {
              [workflow.tag_instructions.added]\nimplement = false\n",
             &[None],
             |owner| {
-                let repo = owner.paths().repo_root.clone();
+                let repo = owner.base().paths().repo_root.clone();
                 calm_host(orbit_core::runtime::with_automation_machine_identity(
                     orbit_core::composition::from_roots_with_binding(
-                        &owner.global_root(),
+                        &owner.base().global_root(),
                         &repo.join(".orbit"),
                         orbit_core::runtime::WorkspaceRuntimeBinding {
-                            logical_workspace_id: owner.workspace_id().unwrap(),
-                            task_partition_id: owner.workspace_id().unwrap(),
+                            logical_workspace_id: owner.base().workspace_id().unwrap(),
+                            task_partition_id: owner.base().workspace_id().unwrap(),
                             owner_machine_id: Some(super::OWNER.into()),
                             checkout_role: None,
                             repo_root: repo,
@@ -182,7 +179,7 @@ fn a_pull_captures_the_shipping_modes_authoritative_tag_instructions() {
         std::fs::write(repo.join("changed.md"), "Unrelated HEAD.\n").unwrap();
         git(repo, &["commit", "-q", "-am", "Unrelated HEAD"]);
         task::update_task_as_human(
-            pair.wire.owner.run(),
+            &pair.wire.owner,
             &pair.tasks[0],
             orbit_core::app::task::TaskUpdateParams {
                 tags: Some(if mode == ShipMode::Local {
@@ -216,7 +213,7 @@ fn a_pull_captures_the_shipping_modes_authoritative_tag_instructions() {
         )
         .unwrap();
         let received = Dispatch::tag_instructions_for_activity(
-            &orbit_core::test_support::EngineHost::new(bound.run()),
+            &orbit_core::test_support::EngineHost::new(&bound),
             &leaf,
             "agent_implement",
             &json!({"task_id": claim.task_id}),
@@ -311,14 +308,14 @@ fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
         "[experiments]\nenabled = false\n",
         &[None, None, None, None],
         |owner| {
-            let repo = owner.paths().repo_root.clone();
+            let repo = owner.base().paths().repo_root.clone();
             calm_host(orbit_core::runtime::with_automation_machine_identity(
                 orbit_core::composition::from_roots_with_binding(
-                    &owner.global_root(),
+                    &owner.base().global_root(),
                     &repo.join(".orbit"),
                     orbit_core::runtime::WorkspaceRuntimeBinding {
-                        logical_workspace_id: owner.workspace_id().unwrap(),
-                        task_partition_id: owner.workspace_id().unwrap(),
+                        logical_workspace_id: owner.base().workspace_id().unwrap(),
+                        task_partition_id: owner.base().workspace_id().unwrap(),
                         owner_machine_id: Some(super::OWNER.into()),
                         checkout_role: None,
                         repo_root: repo,
@@ -375,7 +372,7 @@ fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
     )
     .unwrap();
     experiment::change_experiment(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &created.id,
         ExperimentChange::Start,
         actor,
@@ -393,7 +390,7 @@ fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
     ];
     for (task_id, (arm_name, tags)) in pair.tasks.iter().zip(cases) {
         task::update_task_as_human(
-            pair.wire.owner.run(),
+            &pair.wire.owner,
             task_id,
             orbit_core::app::task::TaskUpdateParams {
                 tags: Some(tags.into_iter().map(str::to_string).collect()),
@@ -404,12 +401,13 @@ fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
         .unwrap();
         pair.wire
             .owner
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 experiment::assign_experiments(
                     tx,
-                    &pair.wire.owner.workspace_id().unwrap(),
+                    &pair.wire.owner.base().workspace_id().unwrap(),
                     task_id,
                     AssignmentMode::AdmitEnabled,
                     &|records, _, _| {
@@ -460,7 +458,7 @@ fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
     // 1. Suppressing arm at the exact 16 KiB limit succeeds.
     let (leaf, bound) = by_task.remove(&pair.tasks[0]).unwrap();
     let received = Dispatch::tag_instructions_for_activity(
-        &orbit_core::test_support::EngineHost::new(bound.run()),
+        &orbit_core::test_support::EngineHost::new(&bound),
         &leaf,
         "agent_implement",
         &json!({"task_id": pair.tasks[0]}),
@@ -476,7 +474,7 @@ fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
     // 2. Unsuppressed control arm fails the 16 KiB prompt budget.
     let (leaf, bound) = by_task.remove(&pair.tasks[1]).unwrap();
     let err = Dispatch::tag_instructions_for_activity(
-        &orbit_core::test_support::EngineHost::new(bound.run()),
+        &orbit_core::test_support::EngineHost::new(&bound),
         &leaf,
         "agent_implement",
         &json!({"task_id": pair.tasks[1]}),
@@ -494,7 +492,7 @@ fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
     // 3. Suppressing arm with one extra byte still fails the 16 KiB prompt budget.
     let (leaf, bound) = by_task.remove(&pair.tasks[2]).unwrap();
     let err = Dispatch::tag_instructions_for_activity(
-        &orbit_core::test_support::EngineHost::new(bound.run()),
+        &orbit_core::test_support::EngineHost::new(&bound),
         &leaf,
         "agent_implement",
         &json!({"task_id": pair.tasks[2]}),
@@ -512,7 +510,7 @@ fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
     // 4. Captured invalid-file refusal still refuses the claimed leaf.
     let (leaf, bound) = by_task.remove(&pair.tasks[3]).unwrap();
     let err = Dispatch::tag_instructions_for_activity(
-        &orbit_core::test_support::EngineHost::new(bound.run()),
+        &orbit_core::test_support::EngineHost::new(&bound),
         &leaf,
         "agent_implement",
         &json!({"task_id": pair.tasks[3]}),

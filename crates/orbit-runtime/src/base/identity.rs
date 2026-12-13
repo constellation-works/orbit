@@ -1,11 +1,10 @@
-//! Actor, workspace ownership, and composition identity on [`Base`] and [`RuntimeKernel`].
+//! Actor, workspace ownership, and composition identity on [`Base`].
 
 use orbit_types::tool::AgentSessionMetadata;
 use std::any::Any;
 use std::sync::Arc;
 
 use super::actor::ActorIdentity;
-use crate::RuntimeKernel;
 use crate::base::Base;
 
 impl Base {
@@ -18,7 +17,7 @@ impl Base {
             .and_then(|binding| binding.owner_machine_id.as_deref())
     }
 
-    /// The `(id, name)` [`RuntimeKernel::with_opened_registered_workspace`] recorded.
+    /// The `(id, name)` [`Base::with_opened_registered_workspace`] recorded.
     /// The outer `None` means this open carried no registry binding; the inner
     /// `None` is a recorded miss.
     pub fn opened_registered_workspace(&self) -> Option<Option<(&str, &str)>> {
@@ -29,7 +28,7 @@ impl Base {
         })
     }
 
-    /// The shared snapshot [`crate::RuntimeKernel::with_composition_snapshot`] stored, if any.
+    /// The shared snapshot [`crate::Base::with_composition_snapshot`] stored, if any.
     pub fn composition_snapshot_arc(&self) -> Option<Arc<dyn Any + Send + Sync>> {
         self.composition_snapshot.clone()
     }
@@ -41,9 +40,9 @@ impl Base {
     }
 }
 
-impl RuntimeKernel {
+impl crate::Base {
     pub fn with_actor(mut self, actor: ActorIdentity) -> Self {
-        self.base_mut().set_actor(actor);
+        self.set_actor(actor);
         self
     }
 
@@ -53,7 +52,7 @@ impl RuntimeKernel {
         session_id: String,
         metadata: AgentSessionMetadata,
     ) -> Self {
-        self.base_mut().native_record_session = Some(Arc::new((session_id, metadata)));
+        self.native_record_session = Some(Arc::new((session_id, metadata)));
         self
     }
 
@@ -62,13 +61,13 @@ impl RuntimeKernel {
     /// The kernel stores the snapshot and never reads it. Callers downcast to
     /// the concrete type they put in.
     pub fn with_composition_snapshot(mut self, snapshot: Arc<dyn Any + Send + Sync>) -> Self {
-        self.base_mut().composition_snapshot = Some(snapshot);
+        self.composition_snapshot = Some(snapshot);
         self
     }
 
     /// Capture the registry's owner hint for a checkout that has no binding.
     pub fn with_unregistered_write_owner(mut self, owner: Option<String>) -> Self {
-        self.base_mut().unregistered_write_owner = owner;
+        self.unregistered_write_owner = owner;
         self
     }
 
@@ -77,40 +76,20 @@ impl RuntimeKernel {
     /// registry-owning composition layer; Core never loads the registry to
     /// refill it.
     pub fn with_opened_registered_workspace(mut self, identity: Option<(String, String)>) -> Self {
-        self.base_mut().opened_registered_workspace = Some(identity);
+        self.opened_registered_workspace = Some(identity);
         self
     }
 
     /// Record the forwarding warning when this runtime was opened from a
     /// retired workspace name.
     pub fn with_workspace_forward_warning(mut self, warning: Option<String>) -> Self {
-        self.base_mut().workspace_forward_warning = warning;
+        self.workspace_forward_warning = warning;
         self
-    }
-
-    pub fn workspace_owner_machine_id(&self) -> Option<&str> {
-        self.base().workspace_owner_machine_id()
     }
 
     /// The snapshot [`Self::with_composition_snapshot`] stored, if any.
     pub fn composition_snapshot(&self) -> Option<&(dyn Any + Send + Sync)> {
-        self.base().composition_snapshot.as_deref()
-    }
-
-    pub fn composition_snapshot_arc(&self) -> Option<Arc<dyn Any + Send + Sync>> {
-        self.base().composition_snapshot_arc()
-    }
-
-    pub fn opened_registered_workspace(&self) -> Option<Option<(&str, &str)>> {
-        self.base().opened_registered_workspace()
-    }
-
-    pub fn ensure_registered_record_workspace(&self) -> Result<(), orbit_common::OrbitError> {
-        self.base().ensure_registered_record_workspace()
-    }
-
-    pub fn workspace_forward_warning(&self) -> Option<&str> {
-        self.base().workspace_forward_warning()
+        self.composition_snapshot.as_deref()
     }
 }
 

@@ -58,11 +58,11 @@ pub(super) fn read(
     since: DateTime<Utc>,
     incident_scan_limit: usize,
 ) -> Result<AuditSummary, OrbitError> {
-    let runtime = core.runtime();
-    let stats = event::audit_event_stats(runtime.stored(), Some(since), None)?;
-    let policy = event::audit_policy_denial_stats(runtime.stored(), Some(&since))?;
+    let runtime = core.stored()?;
+    let stats = event::audit_event_stats(runtime, Some(since), None)?;
+    let policy = event::audit_policy_denial_stats(runtime, Some(&since))?;
     let incidents = event::audit_failure_incidents(
-        runtime.stored(),
+        runtime,
         &FailureIncidentQuery {
             since: Some(since),
             max_events: incident_scan_limit,
@@ -71,12 +71,11 @@ pub(super) fn read(
     )?;
     let failed_runs = count_failed_runs(core, since)?;
     let active_long_runs = count_active_long_runs(core, since)?;
-    let buckets = event::audit_event_hourly_buckets(runtime.stored(), &since)?;
-    let tool_aggs = event::audit_event_aggregates_by_tool(runtime.stored(), &since)?;
-    let tool_model_aggs = event::audit_event_aggregates_by_tool_model(runtime.stored(), &since)?;
-    let actor_aggs = event::audit_event_aggregates_by_actor(runtime.stored(), &since)?;
-    let attribution_aggs =
-        event::audit_tool_call_counts_by_attribution(runtime.stored(), Some(&since))?;
+    let buckets = event::audit_event_hourly_buckets(runtime, &since)?;
+    let tool_aggs = event::audit_event_aggregates_by_tool(runtime, &since)?;
+    let tool_model_aggs = event::audit_event_aggregates_by_tool_model(runtime, &since)?;
+    let actor_aggs = event::audit_event_aggregates_by_actor(runtime, &since)?;
+    let attribution_aggs = event::audit_tool_call_counts_by_attribution(runtime, Some(&since))?;
 
     let mut by_avg: Vec<&AuditToolAggregate> = tool_aggs
         .iter()
@@ -90,10 +89,9 @@ pub(super) fn read(
     });
     let mut duration_by_tool = Vec::with_capacity(8);
     for tool in by_avg.iter().take(8) {
-        let p95 =
-            event::audit_event_stats(runtime.stored(), Some(since), Some(tool.tool_name.clone()))
-                .map(|stats| stats.p95_duration_ms)
-                .unwrap_or(0);
+        let p95 = event::audit_event_stats(runtime, Some(since), Some(tool.tool_name.clone()))
+            .map(|stats| stats.p95_duration_ms)
+            .unwrap_or(0);
         duration_by_tool.push(AuditToolDuration {
             tool: tool.tool_name.clone(),
             count: tool.total,
@@ -118,7 +116,7 @@ pub(super) fn read(
 }
 
 fn count_failed_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let mut total: u64 = 0;
     for state in FAILED_RUN_STATES {
         total = total.saturating_add(crate::app::run::count_job_runs(
@@ -137,7 +135,7 @@ fn count_failed_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, OrbitErro
 }
 
 fn count_active_long_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let mut finished_durations: Vec<i64> = crate::app::run::list_job_run_durations(
         runtime,
         JobRunListParams {

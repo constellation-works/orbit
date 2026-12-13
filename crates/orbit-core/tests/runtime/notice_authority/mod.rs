@@ -8,7 +8,7 @@ mod posting;
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::Recovery;
 use orbit_engine::RunLifecycle;
@@ -45,11 +45,11 @@ const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovide
      [execution.env]\npass = [\"HOME\", \"PATH\", \"CODEX_HOME\", \"TMPDIR\", \"USER\", \
      \"__CF_USER_TEXT_ENCODING\", \"CLAUDE_CODE_OAUTH_TOKEN\"]\n";
 
-fn runtime_at(root: &Path) -> OrbitRuntime {
+fn runtime_at(root: &Path) -> Run {
     runtime_at_config(root, CONFIG)
 }
 
-fn runtime_at_config(root: &Path, config: &str) -> OrbitRuntime {
+fn runtime_at_config(root: &Path, config: &str) -> Run {
     let global = root.join("home/.orbit");
     let orbit = root.join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
@@ -60,10 +60,7 @@ fn runtime_at_config(root: &Path, config: &str) -> OrbitRuntime {
 
 /// The resolved tools of one shipped activity, through its own declared
 /// disallow list.
-fn activity_resolved_tools(
-    runtime: &OrbitRuntime,
-    activity: &str,
-) -> orbit_engine::ResolvedActivityTools {
+fn activity_resolved_tools(runtime: &Run, activity: &str) -> orbit_engine::ResolvedActivityTools {
     let yaml = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("assets/activities/{activity}.yaml")),
@@ -74,7 +71,7 @@ fn activity_resolved_tools(
         panic!("agent activity")
     };
     let denied = spec.tool_disallow_list.unwrap_or_default();
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(runtime)
         .resolve_activity_tool_denials(None, &[], activity, &denied)
         .unwrap()
 }
@@ -84,7 +81,7 @@ fn activity_resolved_tools(
 /// runtime reads its child environment from the snapshot it was built with, so
 /// a variable set in the process environment afterwards never reaches the
 /// macOS guard. The process environment itself is left alone.
-fn runtime_with_worker_credential(runtime: &OrbitRuntime) -> OrbitRuntime {
+fn runtime_with_worker_credential(runtime: &Run) -> Run {
     let caller = orbit_common::Env::capture();
     let env = orbit_common::Env::from_vars(caller.vars().chain([(
         std::ffi::OsStr::new("CLAUDE_CODE_OAUTH_TOKEN"),
@@ -98,7 +95,7 @@ fn runtime_with_worker_credential(runtime: &OrbitRuntime) -> OrbitRuntime {
 /// dispatcher. A fixture provider records the `ORBIT_ACTIVITY_TOOLS_DENY` it
 /// was launched with, so the claimed-mode additions, granted-tool lifts and
 /// host suppressions are exactly what production stamps.
-fn dispatched_deny_list(runtime: &OrbitRuntime, root: &Path, activity: &str) -> Vec<String> {
+fn dispatched_deny_list(runtime: &Run, root: &Path, activity: &str) -> Vec<String> {
     use std::os::unix::fs::PermissionsExt as _;
 
     // The fixture carries its own synthetic worker credential in the runtime's
@@ -125,6 +122,7 @@ fn dispatched_deny_list(runtime: &OrbitRuntime, root: &Path, activity: &str) -> 
     executor.spec.command = Some(bin.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let yaml = std::fs::read_to_string(assets.join(format!("activities/{activity}.yaml"))).unwrap();
@@ -133,20 +131,20 @@ fn dispatched_deny_list(runtime: &OrbitRuntime, root: &Path, activity: &str) -> 
         panic!("agent activity")
     };
     spec.provider = orbit_types::workflow::activity_job::Provider::Claude;
-    let run = orbit_core::test_support::EngineHost::new(runtime.run())
+    let run = orbit_core::test_support::EngineHost::new(runtime)
         .insert_job_run("notice_policy_fixture", 1, chrono::Utc::now(), None, None)
         .unwrap();
     let audit = orbit_engine::V2AuditWriter::with_disk_sinks(
         &root.join("audit"),
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
         &run.run_id,
         "fixture",
         None,
     )
     .unwrap();
     orbit_engine::activity_job::cli_runner::run_cli_backend(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(runtime),
         &spec,
         activity,
         &run.run_id,
@@ -172,12 +170,7 @@ fn dispatched_deny_list(runtime: &OrbitRuntime, root: &Path, activity: &str) -> 
 
 #[cfg(unix)]
 /// Whether the child `run_cli_backend` launches for `activity` may call `tool`.
-fn propagated_policy_allows(
-    runtime: &OrbitRuntime,
-    root: &Path,
-    activity: &str,
-    tool: &str,
-) -> bool {
+fn propagated_policy_allows(runtime: &Run, root: &Path, activity: &str, tool: &str) -> bool {
     let context = orbit_tools::ToolContext {
         tool_deny_policy: Some(orbit_types::workflow::ActivityToolDenyPolicy {
             activity: activity.to_string(),
@@ -195,11 +188,11 @@ fn session(capability: McpCapability) -> ToolSessionContext {
     }
 }
 
-fn agent_session(runtime: &OrbitRuntime, task_id: &str) -> ToolSessionContext {
+fn agent_session(runtime: &Run, task_id: &str) -> ToolSessionContext {
     ToolSessionContext {
         worker_invocation: Some(WorkerInvocation {
             owner_machine_id: "owner-machine".into(),
-            owner_workspace_id: runtime.workspace_id().unwrap(),
+            owner_workspace_id: runtime.base().workspace_id().unwrap(),
             owner_destination: "owner".into(),
             task_id: task_id.into(),
             claim_id: "claim-1".into(),
@@ -214,13 +207,13 @@ fn agent_session(runtime: &OrbitRuntime, task_id: &str) -> ToolSessionContext {
 }
 
 fn call(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     tool: &str,
     input: Value,
     session: &ToolSessionContext,
 ) -> Result<Value, String> {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime.run(),
+        runtime,
         tool,
         input,
         None,
@@ -237,9 +230,9 @@ fn refused(result: Result<Value, String>, code: &str) {
     assert!(error.starts_with(code), "expected {code}, got: {error}");
 }
 
-fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
+fn add_task(runtime: &Run, title: &str) -> String {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.into(),
             ..Default::default()
@@ -250,7 +243,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
     .to_string()
 }
 
-fn notice_audit(runtime: &OrbitRuntime, status: AuditEventStatus) -> usize {
+fn notice_audit(runtime: &Run, status: AuditEventStatus) -> usize {
     orbit_core::app::audit::list_audit_events_with_kind(
         runtime.stored(),
         None,
@@ -534,11 +527,10 @@ fn linked_task_done_closes_the_notice_and_frees_its_key() {
     let operator = session(McpCapability::Operator);
     let workspace = root.path().join("repo").to_string_lossy().into_owned();
     let update = |input: Value| {
-        orbit_core::adapter::tool_execution::run_tool(runtime.run(), "orbit.task.update", input)
-            .unwrap()
+        orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.update", input).unwrap()
     };
     let task = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.add",
         json!({"title": "Fix shard 2", "description": "Fixture fix.",
                    "acceptance_criteria": ["Shard 2 is green."], "complexity": "low",
@@ -569,7 +561,7 @@ fn linked_task_done_closes_the_notice_and_frees_its_key() {
         json!({"id": task, "status": "review", "execution_summary": "Fixed.",
                   "model": "codex"}),
     );
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &task,
             orbit_engine::TaskAutomationUpdate {
@@ -606,7 +598,7 @@ fn updated_task_links_control_notice_closure() {
     let workspace = root.path().join("repo").to_string_lossy().into_owned();
     let add = |title: &str| {
         orbit_core::adapter::tool_execution::run_tool(
-            runtime.run(),
+            &runtime,
             "orbit.task.add",
             json!({"title": title, "description": "Fixture fix.",
             "acceptance_criteria": ["Fixed."], "complexity": "low", "workspace": workspace,
@@ -624,14 +616,10 @@ fn updated_task_links_control_notice_closure() {
             json!({"id": task, "status": "in_progress", "model": "codex"}),
             json!({"id": task, "status": "review", "execution_summary": "Fixed.", "model": "codex"}),
         ] {
-            orbit_core::adapter::tool_execution::run_tool(
-                runtime.run(),
-                "orbit.task.update",
-                input,
-            )
-            .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.update", input)
+                .unwrap();
         }
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 task,
                 orbit_engine::TaskAutomationUpdate {
@@ -747,14 +735,14 @@ fn assert_close_kept_corroboration(closed: &Value, corroborated: &Value, revisio
 /// decided the notice is open. A later tool post would not, once a linked
 /// task is done.
 fn commit_open_corroboration(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     dedupe_key: &str,
     at: chrono::DateTime<chrono::Utc>,
 ) -> Value {
     use orbit_store::contract::NoticeEventRow;
 
-    let store = runtime.sqlite_store().unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
     let written = store
         .write(|tx| {
             let notices = tx.notice();
@@ -861,7 +849,7 @@ fn close_preserves_corroboration_committed_after_close_read() {
 
     let workspace = root.path().join("repo").to_string_lossy().into_owned();
     let task = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.add",
         json!({"title": "Replace the shelf", "description": "Fixture fix.",
                    "acceptance_criteria": ["Shelf replaced."], "complexity": "low",
@@ -888,7 +876,7 @@ fn close_preserves_corroboration_committed_after_close_read() {
         json!({"id": task, "status": "in_progress", "model": "codex"}),
         json!({"id": task, "status": "review", "execution_summary": "Replaced.", "model": "codex"}),
     ] {
-        orbit_core::adapter::tool_execution::run_tool(runtime.run(), "orbit.task.update", input)
+        orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.update", input)
             .unwrap();
     }
     let seen = Rc::new(RefCell::new(None));
@@ -906,7 +894,7 @@ fn close_preserves_corroboration_committed_after_close_read() {
             ));
         },
         || {
-            orbit_core::test_support::EngineHost::new(runtime.run())
+            orbit_core::test_support::EngineHost::new(&runtime)
                 .apply_task_automation_update(
                     &task,
                     orbit_engine::TaskAutomationUpdate {
@@ -980,7 +968,7 @@ fn agent_posting_baseline_governs_managed_runs() {
     assert_eq!(posted["notice"]["author"]["task_id"], task.as_str());
     assert_eq!(posted["notice"]["author"]["run_id"], "jrun-notice-1");
     let id = posted["notice"]["id"].as_str().unwrap().to_string();
-    let brief = orbit_core::test_support::EngineHost::new(runtime.run())
+    let brief = orbit_core::test_support::EngineHost::new(&runtime)
         .notices_for_agent_input("jrun-second", "agent_implement", &json!({"task_id": task}))
         .expect("a second run's brief carries the open notice");
     assert_eq!(brief.block["trust"], "untrusted_data");
@@ -1022,11 +1010,11 @@ fn linked_task_this_owner_does_not_hold_is_refused() {
     );
 }
 
-fn runtime_at_roots(global: &Path, orbit: &Path) -> OrbitRuntime {
+fn runtime_at_roots(global: &Path, orbit: &Path) -> Run {
     runtime_at_roots_config(global, orbit, CONFIG)
 }
 
-fn runtime_at_roots_config(global: &Path, orbit: &Path, config: &str) -> OrbitRuntime {
+fn runtime_at_roots_config(global: &Path, orbit: &Path, config: &str) -> Run {
     std::fs::create_dir_all(global).unwrap();
     std::fs::create_dir_all(orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), config).unwrap();
@@ -1047,8 +1035,8 @@ fn attention_pages_home_notices() {
     let home = runtime_at_roots_config(&global, &home_root, &config);
     let other = runtime_at_roots_config(&global, &other_root, &config);
     let operator = session(McpCapability::Operator);
-    let home_id = home.workspace_id().unwrap().to_string();
-    assert_ne!(home_id, other.workspace_id().unwrap().as_str());
+    let home_id = home.base().workspace_id().unwrap().to_string();
+    assert_ne!(home_id, other.base().workspace_id().unwrap().as_str());
 
     // Within the fixed open-notice limit of 20 per workspace.
     let mut home_notice_ids = Vec::new();
@@ -1063,9 +1051,8 @@ fn attention_pages_home_notices() {
         home_notice_ids.push(posted["notice"]["id"].as_str().unwrap().to_string());
     }
 
-    let query = |runtime: &OrbitRuntime, input: Value| {
-        call(runtime, "orbit.attention", input, &operator).unwrap()
-    };
+    let query =
+        |runtime: &Run, input: Value| call(runtime, "orbit.attention", input, &operator).unwrap();
     let first = query(&home, json!({"kind": "notice_open", "limit": 10}));
     assert_eq!(first["counts"]["matching"], 11);
     assert_eq!(first["counts"]["returned"], 10);
@@ -1142,13 +1129,13 @@ fn attention_lists_notices_under_a_registry_id_that_differs_from_the_store_id() 
     let home = bind("home-ws", "ws_home");
     let other = bind("other-ws", "ws_other");
     let operator = session(McpCapability::Operator);
-    let home_store_id = home.workspace_id().unwrap();
+    let home_store_id = home.base().workspace_id().unwrap();
     assert_ne!(
         home_store_id, "ws_home",
         "the fixture needs a store id that differs from the registry selector"
     );
 
-    let post = |runtime: &OrbitRuntime, input: Value| {
+    let post = |runtime: &Run, input: Value| {
         call(runtime, "orbit.notice.post", input, &operator).unwrap()["notice"]["id"]
             .as_str()
             .unwrap()
@@ -1168,7 +1155,7 @@ fn attention_lists_notices_under_a_registry_id_that_differs_from_the_store_id() 
     )
     .unwrap();
 
-    let ids_of = |runtime: &OrbitRuntime| -> Vec<(String, String, String)> {
+    let ids_of = |runtime: &Run| -> Vec<(String, String, String)> {
         let page = call(
             runtime,
             "orbit.attention",
@@ -1228,8 +1215,8 @@ fn cross_workspace_linked_task_closes_on_read_and_in_the_closure_tick() {
     let home = runtime_at_roots(&global, &root.path().join("home-ws/.orbit"));
     let other = runtime_at_roots(&global, &root.path().join("other-ws/.orbit"));
     assert_ne!(
-        home.workspace_id().unwrap(),
-        other.workspace_id().unwrap(),
+        home.base().workspace_id().unwrap(),
+        other.base().workspace_id().unwrap(),
         "the fixture needs two workspace partitions on one host"
     );
     let operator = session(McpCapability::Operator);
@@ -1238,11 +1225,10 @@ fn cross_workspace_linked_task_closes_on_read_and_in_the_closure_tick() {
     // exists, so no transition writer can materialize the closure.
     let other_root = root.path().join("other-ws").to_string_lossy().into_owned();
     let update = |input: Value| {
-        orbit_core::adapter::tool_execution::run_tool(other.run(), "orbit.task.update", input)
-            .unwrap()
+        orbit_core::adapter::tool_execution::run_tool(&other, "orbit.task.update", input).unwrap()
     };
     let task = orbit_core::adapter::tool_execution::run_tool(
-        other.run(),
+        &other,
         "orbit.task.add",
         json!({"title": "Fix in other workspace", "description": "Fixture fix.",
                    "acceptance_criteria": ["Fixed."], "complexity": "low",
@@ -1258,7 +1244,7 @@ fn cross_workspace_linked_task_closes_on_read_and_in_the_closure_tick() {
     update(
         json!({"id": task, "status": "review", "execution_summary": "Fixed.", "model": "codex"}),
     );
-    orbit_core::test_support::EngineHost::new(other.run())
+    orbit_core::test_support::EngineHost::new(&other)
         .apply_task_automation_update(
             &task,
             orbit_engine::TaskAutomationUpdate {
@@ -1278,7 +1264,7 @@ fn cross_workspace_linked_task_closes_on_read_and_in_the_closure_tick() {
     .expect("a same-owner cross-workspace link is accepted");
     assert_eq!(
         posted["notice"]["linked_task"]["workspace_id"],
-        other.workspace_id().unwrap().as_str()
+        other.base().workspace_id().unwrap().as_str()
     );
     let id = posted["notice"]["id"].as_str().unwrap().to_string();
 

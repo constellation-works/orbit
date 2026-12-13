@@ -174,7 +174,7 @@ projections_test!(
                 state.step_outputs.insert(
                     0,
                     json!({
-                        "workspace_path": rt.paths().repo_root.canonicalize().unwrap(),
+                        "workspace_path": rt.base().paths().repo_root.canonicalize().unwrap(),
                         "mode": "explicit", "task_ids": [id],
                         "tasks": [{"task_id": id, "crew": "triager"}], "partitions": []
                     }),
@@ -252,8 +252,9 @@ projections_test!(
         fixture.save_run(&run);
         let state = PipelineState::new(run_id.into(), job.into(), run.input.clone().unwrap());
         orbit_core::app::run::write_run_state(rt.stored(), run_id, &state).unwrap();
-        let workspace = rt.workspace_id().unwrap();
-        rt.sqlite_store()
+        let workspace = rt.base().workspace_id().unwrap();
+        rt.stored()
+            .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
                 let changed = tx
@@ -295,7 +296,7 @@ projections_test!(
         let unread_run = "jrun-worktree-unreadable";
         let missing_run = "jrun-worktree-missing";
         for (task, run_id) in [(&unread, unread_run), (&missing, missing_run)] {
-            orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+            orbit_core::test_support::EngineHost::new(&fixture.runtime)
                 .apply_task_automation_update(
                     task,
                     TaskAutomationUpdate {
@@ -312,9 +313,10 @@ projections_test!(
         let state = PipelineState::new(unread_run.into(), job.into(), json!({}));
         orbit_core::app::run::write_run_state(fixture.runtime.stored(), unread_run, &state)
             .unwrap();
-        let workspace = fixture.runtime.workspace_id().unwrap();
+        let workspace = fixture.runtime.base().workspace_id().unwrap();
         fixture
             .runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -362,13 +364,12 @@ fn row_of<'a>(page: &'a Value, id: &str) -> &'a Value {
 
 fn show_task(fixture: &Fixture, id: &str) -> Value {
     let rt = &fixture.runtime;
-    orbit_core::adapter::tool_execution::run_tool(rt.run(), "orbit.task.show", json!({"id": id}))
-        .unwrap()
+    orbit_core::adapter::tool_execution::run_tool(rt, "orbit.task.show", json!({"id": id})).unwrap()
 }
 
 fn listed_tasks(fixture: &Fixture) -> Value {
     let rt = &fixture.runtime;
-    orbit_core::adapter::tool_execution::run_tool(rt.run(), "orbit.task.list", json!({})).unwrap()
+    orbit_core::adapter::tool_execution::run_tool(rt, "orbit.task.list", json!({})).unwrap()
 }
 
 fn tool_row<'a>(listed: &'a Value, id: &str) -> &'a Value {
@@ -411,7 +412,7 @@ fn seed_auto_task(
         status: TaskStatus::Backlog,
     };
     orbit_core::app::auto_task::auto_task_add(
-        fixture.runtime.run(),
+        &fixture.runtime,
         AutoTaskAddParams {
             name: name.into(),
             description: description.into(),
@@ -446,7 +447,7 @@ fn record_pilot_receipt(
         json!({"assessment": assessment})
     ));
     task::update_task_as_human(
-        fixture.runtime.run(),
+        &fixture.runtime,
         id,
         TaskUpdateParams {
             comment,
@@ -483,7 +484,7 @@ fn assert_pilot_warnings(fixture: &Fixture, server: &Server, id: &str, expected:
     check_eq!(&row_of(&task_page(server), id)["pilot_warnings"] => expected; "list pilot_warnings for {id}");
     let rt = &fixture.runtime;
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        rt.run(),
+        rt,
         "orbit.task.show",
         json!({"id": id, "fields": ["pilot_warnings"]}),
     )
@@ -531,7 +532,7 @@ fn assert_contains(value: &Value, key: &str, needle: &str) {
 }
 
 fn seed_null_scope(
-    rt: &orbit_core::runtime::OrbitRuntime,
+    rt: &orbit_core::runtime::Run,
     fixture: &Fixture,
     run: &str,
     activity: &str,
@@ -579,7 +580,7 @@ fn add_status_task(fixture: &Fixture, title: &str, status: TaskStatus) -> orbit_
 }
 
 fn add_task(fixture: &Fixture, params: TaskAddParams) -> orbit_types::task::Task {
-    task::add_task(fixture.runtime.run(), params).unwrap()
+    task::add_task(&fixture.runtime, params).unwrap()
 }
 
 fn send_ok(server: &Server, method: &str, path: &str, body: Value) -> Value {
@@ -589,7 +590,7 @@ fn send_ok(server: &Server, method: &str, path: &str, body: Value) -> Value {
 fn seed_cli_failure(fixture: &Fixture, id: &str, ts: DateTime<Utc>, blob_ref: &str) {
     let payload = json!({"event_id": id, "ts": ts.to_rfc3339(), "body_kind": "cli_invocation_finished", "run_id": "jrun-friction-fixture", "step_id": "implement", "provider": id, "exit_code": 1, "stderr_blob_ref": blob_ref});
     let params = V2AuditEventInsertParams {
-        workspace_id: fixture.runtime.workspace_id().unwrap(),
+        workspace_id: fixture.runtime.base().workspace_id().unwrap(),
         event_id: id.into(),
         source: "v2_envelope".into(),
         schema_version: 1,
@@ -601,7 +602,11 @@ fn seed_cli_failure(fixture: &Fixture, id: &str, ts: DateTime<Utc>, blob_ref: &s
         workspace_path: None,
         payload_json: payload.to_string(),
     };
-    fixture.runtime.insert_v2_audit_event(&params).unwrap();
+    fixture
+        .runtime
+        .stored()
+        .insert_v2_audit_event(&params)
+        .unwrap();
 }
 
 projections_test!(
@@ -758,13 +763,10 @@ fn seed_row(
     place_invocation(fixture, run, at, partition);
 }
 
-fn insert_invocation(
-    runtime: &orbit_core::runtime::OrbitRuntime,
-    run: &str,
-    row: InvocationRow<'_>,
-) {
+fn insert_invocation(runtime: &orbit_core::runtime::Run, run: &str, row: InvocationRow<'_>) {
     let (activity, agent, model, task_ids, tool, result_bytes, input, output) = row;
     runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.into(),
@@ -795,7 +797,7 @@ fn insert_invocation(
 
 /// Move the newest invocation for `run` to `at` (and optionally another workspace).
 fn place_invocation(fixture: &Fixture, run: &str, at: DateTime<Utc>, partition: Option<&str>) {
-    fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+    fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
         tx.connection().execute(
             "UPDATE invocations SET ts = ?1, workspace_id = COALESCE(?2, workspace_id)
              WHERE id = (SELECT id FROM invocations WHERE job_run_id = ?3 ORDER BY id DESC LIMIT 1)",
@@ -832,7 +834,9 @@ projections_test!(
     fixture,
     Fixture::new(),
     {
-        check_eq!(fixture.runtime.workspace_id().unwrap() => "ws_http_fixture"; "fixture workspace id");
+        check_eq!(
+            fixture.runtime.base().workspace_id().unwrap() => "ws_http_fixture";
+            "fixture workspace id");
         let now = Utc::now();
         let older = now - Duration::hours(2);
         let newer = now - Duration::hours(1);
@@ -867,6 +871,7 @@ projections_test!(
         check_eq!(runs => ["a-new", "a-old"]; "a newer foreign row must not displace either workspace row");
         let foreign_left = fixture
             .runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -898,7 +903,9 @@ projections_test!(
     fixture,
     Fixture::new(),
     {
-        check_eq!(fixture.runtime.workspace_id().unwrap() => "ws_http_fixture"; "fixture workspace id");
+        check_eq!(
+            fixture.runtime.base().workspace_id().unwrap() => "ws_http_fixture";
+            "fixture workspace id");
         let now = Utc::now();
         let selected_at = now - Duration::minutes(2);
         // Inside `since` but past `until` (now - 30 s): only the until bound excludes it.
@@ -1037,15 +1044,14 @@ projections_test!(
         ] {
             seed_schedule_task(&fixture, name, schedule);
         }
-        orbit_core::app::auto_task::auto_task_toggle(fixture.runtime.run(), "disabled", false)
-            .unwrap();
+        orbit_core::app::auto_task::auto_task_toggle(&fixture.runtime, "disabled", false).unwrap();
         let baseline = Utc::now()
             .with_second(0)
             .unwrap()
             .with_nanosecond(0)
             .unwrap()
             - Duration::minutes(10);
-        let cursor = cursor_state_path(&fixture.runtime.paths().state_dir);
+        let cursor = cursor_state_path(&fixture.runtime.base().paths().state_dir);
         let cursor_json = json!({"definitions":{
             "interval":{"baseline_at":baseline.to_rfc3339()},
             "cron":{"baseline_at":baseline.to_rfc3339()},
@@ -1470,10 +1476,10 @@ projections_test!(
         };
         let body = json!({"title": "Projection parity", "description": "Shared JSON", "acceptance_criteria": ["Match"], "complexity": "low"});
         let id = create(&server, body);
-        let source = fixture.runtime.paths().repo_root.join("parity.txt");
+        let source = fixture.runtime.base().paths().repo_root.join("parity.txt");
         fs::write(&source, "parity artifact\n").unwrap();
         orbit_core::adapter::tool_execution::run_tool(
-            fixture.runtime.run(),
+            &fixture.runtime,
             "orbit.task.artifact",
             json!({
                 "action": "put", "id": id, "source_path": source,
@@ -1537,7 +1543,7 @@ projections_test!(
 
 /// A run-blocked task with an escalation recorded without another status change.
 fn block_with_final_recovery(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     repo: &Path,
     id: &str,
     run_id: &str,
@@ -1552,7 +1558,7 @@ fn block_with_final_recovery(
         job_run_id: Some(run_id.into()),
         ..failure
     };
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(id, update)
         .unwrap();
     let task = task::get_task(runtime.stored(), id).unwrap();
@@ -1567,7 +1573,7 @@ fn block_with_final_recovery(
         requeue_bound: Default::default(),
     };
     let decision = json!({"decision": "escalate", "diagnosis": "the failure needs an operator", "human_action": "move the task back to backlog after fixing the cause"});
-    let outcome = task::apply_final_recovery(runtime.run(), &request, Some(&decision)).unwrap();
+    let outcome = task::apply_final_recovery(runtime, &request, Some(&decision)).unwrap();
     check_eq!(outcome => FinalRecoveryOutcome::Escalated { reason: None }; "final recovery outcome for {id}");
 }
 
@@ -1720,14 +1726,9 @@ projections_test!(
         );
         let rt = &fixture.runtime;
         orbit_core::app::run::write_run_state(rt.stored(), &drain.run_id, &state).unwrap();
-        let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            rt.run(),
-            &[],
-            None,
-            500,
-            &[],
-        )
-        .unwrap();
+        let readiness =
+            orbit_core::unit::workspace_auto::workspace_auto_readiness(rt, &[], None, 500, &[])
+                .unwrap();
         let held_rows = readiness["approvals"]["held"].as_array().unwrap();
         let held = find_row(held_rows, "task_id", &id);
         check_eq!(held["findings"] => expected; "CLI readiness reads the task's latest pilot source");
@@ -1795,11 +1796,7 @@ projections_test!(
     }
 );
 
-fn add_scope_workspace(
-    fixture: &Fixture,
-    id: &str,
-    name: &str,
-) -> orbit_core::runtime::OrbitRuntime {
+fn add_scope_workspace(fixture: &Fixture, id: &str, name: &str) -> orbit_core::runtime::Run {
     let path = orbit_registry::workspace_registry::registry_path_for(&fixture.global);
     let mut registry = orbit_registry::workspace_registry::load_registry_from(&path).unwrap();
     let mut workspace = registry.workspaces[0].clone();
@@ -1818,11 +1815,11 @@ fn add_scope_workspace(
     registry.checkouts.push(checkout.clone());
     orbit_registry::workspace_registry::save_registry_to(&registry, &path).unwrap();
     orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .unwrap()
 }
 
-fn seed_scope(runtime: &orbit_core::runtime::OrbitRuntime, invocation: InvocationFixture<'_>) {
+fn seed_scope(runtime: &orbit_core::runtime::Run, invocation: InvocationFixture<'_>) {
     let InvocationFixture {
         run,
         activity,
@@ -1849,6 +1846,7 @@ fn seed_scope(runtime: &orbit_core::runtime::OrbitRuntime, invocation: Invocatio
 fn null_scope_workspace(fixture: &Fixture, run: &str) {
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -2000,7 +1998,7 @@ projections_test!(
         fs::create_dir_all(&routines).unwrap();
         fs::write(routines.join("pilot.yaml"), format!(
             "schemaVersion: 1\nname: pilot\nenabled: true\ntarget: job:task_pilot_pipeline\ntrigger:\n  state:\n    kind: preparation_eligible\n    owner_machine: {}\n    branch: agent-main\n    debounce_minutes: 2\n    max_wait_minutes: 10\n    max_items: 50\n    retries: 1\n    deadline_minutes: 90\n",
-            fixture.runtime.automation_machine_identity().unwrap()
+            fixture.runtime.stored().automation_machine_identity().unwrap()
         )).unwrap();
         let server = fixture.server(true);
         let toggle = |expected, enabled| {

@@ -9,7 +9,7 @@ impl<'a> Command<'a, Arc<ProfileSet>> {
         Self::new(
             Operation::command("run", "profiles")
                 .target(Some("host"), Some("resource_profiles".into())),
-            move |core| core.runtime().host().resource_profiles(),
+            move |core| core.host()?.resource_profiles(),
         )
     }
 }

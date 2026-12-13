@@ -146,7 +146,7 @@ pub(super) fn operation(origin: &DashboardOrigin, write: &DashboardWrite) -> Ope
 
 /// Run one admitted write.
 pub(super) fn write(core: &Core, write: DashboardWrite) -> Result<DashboardWritten, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     Ok(match write {
         DashboardWrite::Create { fields, enabled } => {
             DashboardWritten::Created(operation::create_from_fields(runtime, fields, enabled))

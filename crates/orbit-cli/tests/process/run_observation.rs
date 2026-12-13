@@ -27,7 +27,7 @@ use assert_cmd::Command;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::host_resource::{DiskSample, HostResourceProbe, HostResourceSample};
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::PipelineState;
@@ -107,7 +107,7 @@ impl HostResourceProbe for CalmHost {
 }
 
 struct ShownPass {
-    rt: OrbitRuntime,
+    rt: Run,
     state: PipelineState,
     pass: Value,
     text: String,
@@ -366,19 +366,19 @@ VALUES (?1, ?2, 'fixture_job', 1, 'failed', '2026-09-20T03:00:00+00:00', \
         self.json(&args)
     }
 
-    fn runtime(&self) -> OrbitRuntime {
+    fn runtime(&self) -> Run {
         orbit_core::composition::from_roots(&self.home.join(".orbit"), &self.work.join(".orbit"))
             .unwrap()
     }
 
-    fn registered_runtime(&self) -> OrbitRuntime {
+    fn registered_runtime(&self) -> Run {
         let roots = orbit_core::runtime::OrbitRuntimeRoots {
             global_root: self.home.join(".orbit"),
             shared_root: self.work.join(".orbit"),
             local_root: self.work.join(".orbit"),
         };
         orbit_cmd::test_support::open_resolved_roots(roots)
-            .map(orbit_core::composition::Opening::into_runtime)
+            .and_then(orbit_core::composition::Opening::into_run)
             .expect("registered fixture runtime")
     }
 
@@ -420,30 +420,30 @@ VALUES (?1, ?2, 'fixture_job', 1, 'failed', '2026-09-20T03:00:00+00:00', \
         self.write_job(&format!("{name}.yaml"), &yaml);
     }
 
-    fn store(&self, rt: &OrbitRuntime, id: &str, state: &PipelineState) {
+    fn store(&self, rt: &Run, id: &str, state: &PipelineState) {
         orbit_core::app::run::write_run_state(rt.stored(), id, state).unwrap();
     }
 
-    fn load_state(&self, rt: &OrbitRuntime, id: &str) -> PipelineState {
+    fn load_state(&self, rt: &Run, id: &str) -> PipelineState {
         orbit_core::app::run::read_run_state(rt.stored(), id)
             .unwrap()
             .unwrap()
     }
 
-    fn write_state(&self, rt: &OrbitRuntime, id: &str, job: &str, input: Value) -> PipelineState {
+    fn write_state(&self, rt: &Run, id: &str, job: &str, input: Value) -> PipelineState {
         let state = PipelineState::new(id.into(), job.into(), input);
         self.store(rt, id, &state);
         state
     }
 
-    fn seed_running(&self, id: &str, job: &str, input: Value) -> (OrbitRuntime, PipelineState) {
+    fn seed_running(&self, id: &str, job: &str, input: Value) -> (Run, PipelineState) {
         let rt = self.runtime();
         self.insert_run(id, job, "running", Some(&input), Some(std::process::id()));
         let state = self.write_state(&rt, id, job, input);
         (rt, state)
     }
 
-    fn seed_pass(&self, id: &str, job: &str, pass: Value) -> (OrbitRuntime, PipelineState) {
+    fn seed_pass(&self, id: &str, job: &str, pass: Value) -> (Run, PipelineState) {
         let (rt, mut state) = self.seed_running(id, job, json!({}));
         state.pull_drain.drain_last_pass = Some(serde_json::from_value(pass).unwrap());
         self.store(&rt, id, &state);
@@ -489,13 +489,13 @@ VALUES (?1, ?2, 'fixture_job', 1, 'failed', '2026-09-20T03:00:00+00:00', \
         self.orbit().args(args).assert().success();
     }
 
-    fn add_backlog(&self, rt: &OrbitRuntime, title: &str) -> String {
+    fn add_backlog(&self, rt: &Run, title: &str) -> String {
         self.add_task(rt, title, TaskStatus::Backlog, TaskPriority::Medium, &[])
     }
 
     fn add_task(
         &self,
-        rt: &OrbitRuntime,
+        rt: &Run,
         title: &str,
         status: TaskStatus,
         priority: TaskPriority,
@@ -519,7 +519,7 @@ VALUES (?1, ?2, 'fixture_job', 1, 'failed', '2026-09-20T03:00:00+00:00', \
             params.plan = "Fixture plan.".into();
             params.context_files = files.iter().map(|file| format!("file:{file}")).collect();
         }
-        task::add_task(rt.run(), params).unwrap().id
+        task::add_task(rt, params).unwrap().id
     }
 }
 
@@ -588,8 +588,8 @@ fn dispatch(
     state.record_child_dispatch(entry);
 }
 
-fn run_det(rt: &OrbitRuntime, name: &str, input: Value) -> Value {
-    let host = orbit_core::test_support::EngineHost::new(rt.run());
+fn run_det(rt: &Run, name: &str, input: Value) -> Value {
+    let host = orbit_core::test_support::EngineHost::new(rt);
     orbit_core::test_support::fixture_engine::Dispatch::run_deterministic(
         &host,
         name,
@@ -600,12 +600,8 @@ fn run_det(rt: &OrbitRuntime, name: &str, input: Value) -> Value {
     .unwrap()
 }
 
-fn submit_run(
-    rt: &OrbitRuntime,
-    job: &str,
-    input: Value,
-) -> orbit_core::app::run::PipelineInvokeResult {
-    orbit_core::app::run::submit_pipeline_run(rt.run(), job, input, None, Some("fixture")).unwrap()
+fn submit_run(rt: &Run, job: &str, input: Value) -> orbit_core::app::run::PipelineInvokeResult {
+    orbit_core::app::run::submit_pipeline_run(rt, job, input, None, Some("fixture")).unwrap()
 }
 
 fn cap(report: &Value) -> &Value {
@@ -738,7 +734,7 @@ fn shipped_security_job_uses_the_fixed_floor_unless_run_input_overrides_it(fx: &
         if src != "built-in" {
             let rt = fx.registered_runtime();
             let ids = [rid.to_string()];
-            let waited = orbit_core::app::run::wait_pipeline_runs(rt.run(), &ids, 30, 1, None)
+            let waited = orbit_core::app::run::wait_pipeline_runs(&rt, &ids, 30, 1, None)
                 .expect("wait for CLI-submitted security sweep");
             let ok = orbit_core::app::run::PipelineWaitStatus::Success;
             assert_eq!((waited.results.len(), &waited.results[0].status), (1, &ok));
@@ -1803,9 +1799,7 @@ fn run_concurrency_updates_persisted_revision_and_refuses_stale_writes(fx: &Fixt
     assert_err(&stale, "revision", "stale concurrency revision");
     assert_eq!(fx.load_state(&rt, id), before);
     assert_eq!(
-        orbit_core::app::run::show_job_run(rt.run(), id)
-            .unwrap()
-            .input,
+        orbit_core::app::run::show_job_run(&rt, id).unwrap().input,
         Some(input)
     );
     assert_eq!(fx.run_state(id), "running");
@@ -1889,9 +1883,7 @@ fn run_concurrency_retunes_a_pull_drain_past_the_former_leaf_ceiling(fx: &Fixtur
     assert_fields(&res, want);
     assert_eq!(fx.load_state(&rt, id).effective_max_active_leaf_runs(5), 24);
     assert_eq!(
-        orbit_core::app::run::show_job_run(rt.run(), id)
-            .unwrap()
-            .input,
+        orbit_core::app::run::show_job_run(&rt, id).unwrap().input,
         Some(input)
     );
     let refused = fx.cmd_fail(&format!("run concurrency {FAILED} --set 24 --json"));
@@ -2216,7 +2208,7 @@ fn run_show_exposes_degraded_pull_pass_health(fx: &Fixture) {
         skew
     ];
     fx.db().execute(INSERT_STEP_SQL, sp).unwrap();
-    let host = orbit_core::test_support::EngineHost::new(rt.run());
+    let host = orbit_core::test_support::EngineHost::new(&rt);
     orbit_core::test_support::fixture_engine::RunLifecycle::finalize_job_run(
         &host,
         id,

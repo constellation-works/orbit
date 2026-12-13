@@ -24,7 +24,7 @@ kind = "human"
     let (_root, runtime, _) = configured_runtime(config, &["src/fixture.rs", "src/other.rs"]);
     let add = |title: &str, crew: Option<&str>, file: &str| {
         task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: title.into(),
                 description: "Human crew admission fixture".into(),
@@ -65,7 +65,7 @@ kind = "human"
     );
 
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
+        &runtime,
         &[],
         None,
         50,
@@ -99,7 +99,7 @@ kind = "human"
 "#;
     let (root, runtime, _) = configured_runtime(config, &["src/fixture.rs"]);
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Reassigned crew".into(),
             description: "Human crew becomes an agent crew".into(),

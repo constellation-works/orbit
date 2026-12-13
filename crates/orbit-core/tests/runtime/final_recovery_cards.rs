@@ -19,7 +19,7 @@ use super::recovery_fixture::{Fixture, fixture};
 /// handle is a runtime without this forge installed, so the forge never
 /// retains the runtime that holds it.
 struct ObservingForge {
-    runtime: orbit_core::runtime::OrbitRuntime,
+    runtime: orbit_core::runtime::Run,
     task: String,
     request: String,
     seen: std::sync::Mutex<Vec<(TaskStatus, DecisionRequestState)>>,
@@ -41,7 +41,7 @@ impl orbit_core::runtime::task_pr_forge::TaskPrForge for ObservingForge {
         let status = task::get_task(self.runtime.stored(), &self.task)
             .unwrap()
             .status;
-        let state = task::get_decision_request(self.runtime.run(), &self.request)
+        let state = task::get_decision_request(&self.runtime, &self.request)
             .unwrap()
             .unwrap()
             .state;
@@ -51,7 +51,7 @@ impl orbit_core::runtime::task_pr_forge::TaskPrForge for ObservingForge {
 }
 
 struct ReconsideringForge {
-    runtime: orbit_core::runtime::OrbitRuntime,
+    runtime: orbit_core::runtime::Run,
     task: String,
     request: String,
     reconsider: bool,
@@ -84,7 +84,7 @@ impl orbit_core::runtime::task_pr_forge::TaskPrForge for ReconsideringForge {
             TaskStatus::Rejected
         );
         assert_eq!(
-            task::get_decision_request(self.runtime.run(), &self.request)
+            task::get_decision_request(&self.runtime, &self.request)
                 .unwrap()
                 .unwrap()
                 .state,
@@ -92,12 +92,12 @@ impl orbit_core::runtime::task_pr_forge::TaskPrForge for ReconsideringForge {
         );
         if self.reconsider {
             orbit_core::adapter::tool_execution::run_tool(
-                self.runtime.run(),
+                &self.runtime,
                 "orbit.task.update",
                 json!({"id": self.task, "status": "backlog", "model": "codex"}),
             )
             .unwrap();
-            orbit_core::test_support::EngineHost::new(self.runtime.run())
+            orbit_core::test_support::EngineHost::new(&self.runtime)
                 .apply_task_automation_update(
                     &self.task,
                     orbit_engine::TaskAutomationUpdate {
@@ -138,7 +138,7 @@ fn deferred_rejection_respects_reconsideration() {
             closed: std::sync::Mutex::new(Vec::new()),
         });
         task::answer_decision_request_as_human(
-            (orbit_core::runtime::with_task_pr_forge(fx.human(), forge.clone())).run(),
+            &orbit_core::runtime::with_task_pr_forge(fx.human(), forge.clone()),
             &request,
             "1",
             None,
@@ -195,7 +195,7 @@ fn blocked_on_decision(fx: &Fixture, decision: Value) -> (String, String) {
     fx.update(json!({"id": task, "status": "in_progress"}));
     fx.final_recovery(&task, decision);
     assert_eq!(fx.status(&task), "blocked");
-    let request = task::list_decision_requests(fx.runtime.run(), None, Some(&task), false)
+    let request = task::list_decision_requests(&fx.runtime, None, Some(&task), false)
         .unwrap()
         .pop()
         .expect("final recovery opened a decision request");
@@ -204,7 +204,7 @@ fn blocked_on_decision(fx: &Fixture, decision: Value) -> (String, String) {
 
 fn answer(fx: &Fixture, request: &str, option: &str, note: &str) {
     task::answer_decision_request_as_human(
-        fx.human().run(),
+        &fx.human(),
         request,
         option,
         Some(note.to_string()),
@@ -217,7 +217,7 @@ fn answer(fx: &Fixture, request: &str, option: &str, note: &str) {
 fn a_decide_decision_opens_one_request_with_summary_options_and_recommendation() {
     let fx = fixture();
     let (task, request_id) = blocked_on_decision(&fx, data_semantics_decision());
-    let request = task::get_decision_request(fx.runtime.run(), &request_id)
+    let request = task::get_decision_request(&fx.runtime, &request_id)
         .unwrap()
         .unwrap();
     assert_eq!(request.gate, DecisionGate::BlockTriage);
@@ -227,7 +227,7 @@ fn a_decide_decision_opens_one_request_with_summary_options_and_recommendation()
     );
     assert_eq!(
         request.category.as_deref(),
-        Some(format!("{}/block_triage", fx.runtime.workspace_id().unwrap()).as_str())
+        Some(format!("{}/block_triage", fx.runtime.base().workspace_id().unwrap()).as_str())
     );
     assert!(
         request
@@ -286,7 +286,7 @@ fn a_terminal_recovery_option_makes_the_request_irreversible() {
         .remove("rewrite");
     decision["options"][0]["action"] = json!({"kind": "reject"});
     let (_, request_id) = blocked_on_decision(&fx, decision);
-    let request = task::get_decision_request(fx.runtime.run(), &request_id)
+    let request = task::get_decision_request(&fx.runtime, &request_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -360,14 +360,14 @@ fn a_requeue_option_rewrites_comments_the_choice_and_closes_the_request() {
         comment.message
     );
     assert_eq!(
-        task::get_decision_request(fx.runtime.run(), &request_id)
+        task::get_decision_request(&fx.runtime, &request_id)
             .unwrap()
             .unwrap()
             .state,
         DecisionRequestState::Answered
     );
     assert!(
-        task::list_decision_requests(fx.runtime.run(), None, Some(&task), false)
+        task::list_decision_requests(&fx.runtime, None, Some(&task), false)
             .unwrap()
             .is_empty()
     );
@@ -451,7 +451,7 @@ fn an_agent_attributed_answer_is_refused_and_changes_nothing() {
     let (task, request_id) = blocked_on_decision(&fx, data_semantics_decision());
     for label in ["claude", "system", "task-pilot"] {
         let error = task::answer_decision_request_as_human(
-            fx.human().run(),
+            &fx.human(),
             &request_id,
             "1",
             None,
@@ -464,7 +464,7 @@ fn an_agent_attributed_answer_is_refused_and_changes_nothing() {
     }
     assert_eq!(fx.status(&task), "blocked");
     assert_eq!(
-        task::get_decision_request(fx.runtime.run(), &request_id)
+        task::get_decision_request(&fx.runtime, &request_id)
             .unwrap()
             .unwrap()
             .state,
@@ -479,11 +479,11 @@ fn an_escalation_without_a_handoff_receipt_offers_no_land_answer() {
     let fx = fixture();
     let task = fx.task(&[]);
     fx.escalate(&task);
-    let listed = task::list_decision_requests(fx.runtime.run(), None, Some(&task), false)
+    let listed = task::list_decision_requests(&fx.runtime, None, Some(&task), false)
         .unwrap()
         .pop()
         .expect("escalation opened a decision request");
-    let fetched = task::get_decision_request(fx.runtime.run(), &listed.id)
+    let fetched = task::get_decision_request(&fx.runtime, &listed.id)
         .unwrap()
         .unwrap();
     for request in [listed, fetched] {
@@ -533,14 +533,14 @@ fn a_reject_option_settles_the_blocked_task_once() {
         "{history:?}"
     );
     assert_eq!(
-        task::get_decision_request(fx.runtime.run(), &request_id)
+        task::get_decision_request(&fx.runtime, &request_id)
             .unwrap()
             .unwrap()
             .state,
         DecisionRequestState::Answered
     );
     let again = task::answer_decision_request_as_human(
-        fx.human().run(),
+        &fx.human(),
         &request_id,
         "1",
         None,
@@ -577,7 +577,7 @@ fn a_reject_option_records_its_resolution_before_pull_request_closure() {
         .remove("rewrite");
     decision["options"][0]["action"] = json!({"kind": "reject"});
     let (task, request_id) = blocked_on_decision(&fx, decision);
-    orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task,
             orbit_engine::TaskAutomationUpdate {
@@ -595,7 +595,7 @@ fn a_reject_option_records_its_resolution_before_pull_request_closure() {
     let human = orbit_core::runtime::with_task_pr_forge(fx.human(), forge.clone());
 
     task::answer_decision_request_as_human(
-        human.run(),
+        &human,
         &request_id,
         "1",
         Some("Superseded by another task.".to_string()),
@@ -642,7 +642,7 @@ fn a_reject_option_is_refused_while_a_live_run_owns_the_blocked_task() {
         .remove("rewrite");
     decision["options"][0]["action"] = json!({"kind": "reject"});
     let (task, request_id) = blocked_on_decision(&fx, decision);
-    let jobs = fx.runtime.stores().jobs();
+    let jobs = fx.runtime.stored().stores().jobs();
     let now = chrono::Utc::now();
     let run = jobs
         .insert_job_run(
@@ -657,7 +657,7 @@ fn a_reject_option_is_refused_while_a_live_run_owns_the_blocked_task() {
         .unwrap();
 
     let refused = task::answer_decision_request_as_human(
-        fx.human().run(),
+        &fx.human(),
         &request_id,
         "1",
         Some("Superseded by another task.".to_string()),
@@ -678,7 +678,7 @@ fn a_reject_option_is_refused_while_a_live_run_owns_the_blocked_task() {
     );
     assert_eq!(fx.status(&task), "blocked");
     assert_eq!(
-        task::get_decision_request(fx.runtime.run(), &request_id)
+        task::get_decision_request(&fx.runtime, &request_id)
             .unwrap()
             .unwrap()
             .state,

@@ -106,7 +106,7 @@ fn status(fx: &Fixture, task_id: &str) -> TaskStatus {
 }
 
 fn holder_request(fx: &Fixture, holder: &str) -> DecisionRequest {
-    task::get_task_decision_requests(fx.runtime.run(), holder)
+    task::get_task_decision_requests(&fx.runtime, holder)
         .unwrap()
         .remove(0)
 }
@@ -181,7 +181,7 @@ fn a_target_edited_after_the_raise_supersedes_the_approval() {
     let request_id = raised["id"].as_str().unwrap();
 
     task::update_task_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &edited,
         TaskUpdateParams {
             description: Some("Reworked after the raise".into()),
@@ -229,7 +229,7 @@ fn a_refused_call_fails_its_row_and_stops_the_acts_after_it() {
     // refuses this call whoever makes it.
     let off_table = json!({"id": refused, "status": "done"});
     let expected = orbit_core::adapter::tool_execution::run_tool(
-        fx.operator().run(),
+        &fx.operator(),
         "orbit.task.update",
         off_table.clone(),
     )
@@ -344,7 +344,7 @@ fn a_raise_refuses_an_act_that_cannot_run_as_written() {
         assert!(message.contains(&named), "{case}: {message}");
         assert!(message.contains(why), "{case}: {message}");
         assert!(
-            task::get_task_decision_requests(fx.runtime.run(), &holder)
+            task::get_task_decision_requests(&fx.runtime, &holder)
                 .unwrap()
                 .is_empty(),
             "{case} raised a request"
@@ -409,7 +409,7 @@ fn a_raise_rejects_hidden_transport_and_invalid_task_inputs() {
         let error = raise_acts(&fx, &holder, json!([act(tool, input)])).unwrap_err();
         assert!(error.to_string().contains("act 1"), "{case}: {error}");
         assert!(
-            task::get_task_decision_requests(fx.runtime.run(), &holder)
+            task::get_task_decision_requests(&fx.runtime, &holder)
                 .unwrap()
                 .is_empty(),
             "{case}"
@@ -454,7 +454,7 @@ fn seed_pending_acts(fx: &Fixture, request: &DecisionRequest, writer_pid: u32) {
     )
     .with_note(serde_json::to_string(&resolution).ok())
     .with_operation_id(Some(request.id.clone()));
-    orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &request.task_id,
             TaskAutomationUpdate {
@@ -488,7 +488,7 @@ fn a_cached_pending_act_reads_unknown_once_its_writer_is_gone() {
     seed_pending_acts(&fx, &request, writer.id());
 
     let row_state = || {
-        let listed = task::list_decision_requests(fx.runtime.run(), None, None, true).unwrap();
+        let listed = task::list_decision_requests(&fx.runtime, None, None, true).unwrap();
         listed
             .into_iter()
             .find(|listed| listed.id == request_id)
@@ -630,7 +630,7 @@ fn unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises() {
             input["model"] = json!(model);
         }
         execute_tool_command_dispatch_with_session_context(
-            fx.runtime.run(),
+            &fx.runtime,
             "orbit.decision",
             input,
             None,
@@ -680,7 +680,7 @@ fn unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises() {
     // and free the session slot.
     let supersede = TaskHistoryEntry::new(chrono::Utc::now(), "system", DECISION_SUPERSEDED_EVENT)
         .with_note(Some(first_request_id));
-    orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &first_holder_id,
             TaskAutomationUpdate {
@@ -696,7 +696,7 @@ fn unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises() {
 
 /// Who releases each act of an open request, as its card reads now.
 fn approvals(fx: &Fixture, request_id: &str) -> Vec<(String, String)> {
-    task::decision_request_shown(fx.runtime.run(), request_id, None).unwrap()["answers"][0]["acts"]
+    task::decision_request_shown(&fx.runtime, request_id, None).unwrap()["answers"][0]["acts"]
         .as_array()
         .unwrap()
         .iter()

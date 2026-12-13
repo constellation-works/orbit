@@ -2,7 +2,7 @@
 
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ fn session() -> ToolSessionContext {
     }
 }
 
-fn call(runtime: &OrbitRuntime, input: Value) -> Value {
+fn call(runtime: &Run, input: Value) -> Value {
     call_with(runtime, input, session())
 }
 
@@ -26,9 +26,9 @@ fn aggregator_session() -> ToolSessionContext {
     session
 }
 
-fn call_with(runtime: &OrbitRuntime, input: Value, session: ToolSessionContext) -> Value {
+fn call_with(runtime: &Run, input: Value, session: ToolSessionContext) -> Value {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime.run(),
+        runtime,
         "orbit.attention",
         input,
         None,
@@ -40,7 +40,7 @@ fn call_with(runtime: &OrbitRuntime, input: Value, session: ToolSessionContext) 
     .unwrap_or_else(|error| panic!("attention call failed: {error}"))
 }
 
-fn add_open_friction(runtime: &OrbitRuntime) -> String {
+fn add_open_friction(runtime: &Run) -> String {
     use orbit_store::contract::FrictionAddParams;
     let store = orbit_core::runtime::stored::friction::store_for(runtime.stored()).unwrap();
     store
@@ -75,7 +75,7 @@ fn git(repo: &Path, args: &[&str]) {
 
 struct Fixture {
     _root: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
     head: String,
     state: PathBuf,
@@ -209,8 +209,9 @@ impl Fixture {
     }
 }
 
-fn journal_state(runtime: &OrbitRuntime, journal_id: &str) -> Option<String> {
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+fn journal_state(runtime: &Run, journal_id: &str) -> Option<String> {
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection
         .query_row(
             "SELECT state FROM task_commit_journal WHERE journal_id = ?1",
@@ -225,7 +226,7 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
     let now = chrono::Utc::now().to_rfc3339();
     fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
     let task = task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         orbit_core::app::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
@@ -251,10 +252,11 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
         },
     )
     .unwrap();
-    let workspace_id = fixture.runtime.workspace_id().unwrap();
+    let workspace_id = fixture.runtime.base().workspace_id().unwrap();
     {
         let connection =
-            rusqlite::Connection::open(fixture.runtime.global_root().join("orbit.db")).unwrap();
+            rusqlite::Connection::open(fixture.runtime.base().global_root().join("orbit.db"))
+                .unwrap();
         connection
             .execute(
                 "INSERT INTO task_commit_journal \
@@ -499,7 +501,7 @@ fn ci_red_folds_into_existing_repair_task() {
     let now = chrono::Utc::now().to_rfc3339();
     fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
     let task = task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         orbit_core::app::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
@@ -551,7 +553,7 @@ fn add_sweep_repair(
     age: chrono::Duration,
 ) -> orbit_types::task::Task {
     let task = task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         orbit_core::app::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
@@ -585,13 +587,13 @@ fn add_sweep_repair(
         },
     )
     .unwrap();
-    let global = fixture.runtime.global_root();
+    let global = fixture.runtime.base().global_root();
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(&global),
     )
     .unwrap();
     let path = registry
-        .canonical_task_bundle_path(&fixture.runtime.workspace_id().unwrap(), &task.id)
+        .canonical_task_bundle_path(&fixture.runtime.base().workspace_id().unwrap(), &task.id)
         .unwrap()
         .join(orbit_types::task::TASK_ENVELOPE_FILE_NAME);
     let mut envelope: orbit_types::task::TaskEnvelopeV2 =
@@ -677,7 +679,7 @@ fn add_proposed_repair(
     age: chrono::Duration,
 ) -> orbit_types::task::Task {
     let task = task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         orbit_core::app::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
@@ -711,13 +713,13 @@ fn add_proposed_repair(
         },
     )
     .unwrap();
-    let global = fixture.runtime.global_root();
+    let global = fixture.runtime.base().global_root();
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(&global),
     )
     .unwrap();
     let path = registry
-        .canonical_task_bundle_path(&fixture.runtime.workspace_id().unwrap(), &task.id)
+        .canonical_task_bundle_path(&fixture.runtime.base().workspace_id().unwrap(), &task.id)
         .unwrap()
         .join(orbit_types::task::TASK_ENVELOPE_FILE_NAME);
     let mut envelope: orbit_types::task::TaskEnvelopeV2 =

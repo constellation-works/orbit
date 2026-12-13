@@ -8,7 +8,7 @@
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use orbit_config::AUTO_CONCURRENCY_HORIZON_CAP_MINUTES;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::host_resource::forecast::{
     AdmissionReservationRequest, ForecastDecision, HostLoadForecast,
 };
@@ -47,7 +47,7 @@ struct Fixture {
     global: PathBuf,
     workspace_root: PathBuf,
     proc_root: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     store: Store,
     workspace: String,
     next: Cell<i64>,
@@ -73,8 +73,8 @@ impl Fixture {
             orbit_core::composition::from_roots(&global, &workspace_root).unwrap(),
             proc_root.clone(),
         );
-        let store = runtime.sqlite_store().unwrap();
-        let workspace = runtime.workspace_id().unwrap();
+        let store = runtime.stored().sqlite_store().unwrap();
+        let workspace = runtime.base().workspace_id().unwrap();
         Self {
             root,
             global,
@@ -266,6 +266,7 @@ impl Fixture {
 
     fn forecast_at(&self, now: DateTime<Utc>) -> HostLoadForecast {
         self.runtime
+            .host()
             .admit_against_forecast_at(now, |forecast| {
                 Ok(ForecastDecision {
                     outcome: forecast.clone(),
@@ -277,6 +278,7 @@ impl Fixture {
 
     fn reserve_at(&self, now: DateTime<Utc>, task: &str, complexity: &str) {
         self.runtime
+            .host()
             .admit_against_forecast_at(now, |_| {
                 Ok(ForecastDecision {
                     outcome: (),
@@ -750,6 +752,7 @@ fn a_task_holds_one_reservation_priced_at_its_age() {
     let pending = "pending:request-1";
     fixture
         .runtime
+        .host()
         .admit_against_forecast_at(later, |_| {
             Ok(ForecastDecision {
                 outcome: (),
@@ -849,7 +852,7 @@ fn every_call_reads_running_reservations_and_baseline_fresh() {
         GIB,
     );
     // Another drain's own connection to the same database.
-    let other = Store::open(&fixture.runtime.global_root().join("orbit.db")).unwrap();
+    let other = Store::open(&fixture.runtime.base().global_root().join("orbit.db")).unwrap();
     other
         .write(|tx| {
             let repo = tx.admission_load();
@@ -966,6 +969,7 @@ fn two_admitter_processes_cannot_fill_one_gap_twice() {
 
     let first = fixture
         .runtime
+        .host()
         .admit_against_forecast(|forecast| {
             std::fs::write(rendezvous.join("holding"), "").unwrap();
             // Explicit bounded coordination: do not commit until the second
@@ -1012,7 +1016,7 @@ fn second_admitter(rendezvous: &Path) {
         orbit_core::composition::from_roots(&path("global"), &path("workspace")).unwrap(),
         path("proc"),
     );
-    let workspace = runtime.workspace_id().unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
     std::fs::write(rendezvous.join("ready"), "").unwrap();
     wait_for(&rendezvous.join("holding"));
     // Signal the request boundary before asking: the holder waits for this
@@ -1020,6 +1024,7 @@ fn second_admitter(rendezvous: &Path) {
     // even if this process is delayed between signalling and asking.
     std::fs::write(rendezvous.join("requesting"), "").unwrap();
     let (admitted, seen) = runtime
+        .host()
         .admit_against_forecast(|forecast| {
             let seen: Vec<String> = forecast
                 .reservations

@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::OwnerRead;
-use crate::RuntimeKernel;
 use crate::stored::Stored;
 
 // Leave ample room for MCP's text/structured result framing under its 64 MiB cap.
@@ -62,12 +61,6 @@ struct MetadataPage {
     complete: bool,
     next: Option<MetadataCursor>,
     items: Vec<TaskEnvelopeV2>,
-}
-
-impl RuntimeKernel {
-    pub fn owner_task_metadata_page(&self, input: &Value) -> Result<Value, OrbitError> {
-        self.stored().owner_task_metadata_page(input)
-    }
 }
 
 impl Stored {

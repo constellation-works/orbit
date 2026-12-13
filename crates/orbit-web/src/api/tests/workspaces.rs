@@ -31,7 +31,7 @@ fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, Path
         ActorIdentity::human("human"),
     );
     task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: format!("{name} task"),
             description: "seed".to_string(),

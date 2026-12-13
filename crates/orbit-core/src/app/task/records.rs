@@ -1,7 +1,7 @@
 //! Coordinated task document, history, artifact, and search-index writes.
 
 use orbit_common::{NotFoundKind, OrbitError};
-use orbit_search::{LexicalIndex, TaskSidecarSearchText};
+use orbit_search::TaskSidecarSearchText;
 use orbit_store::contract::{
     TaskArtifactUpdateParams, TaskCreateParams, TaskDocumentUpdateParams, TaskHistoryUpdateParams,
     TaskRow,
@@ -28,7 +28,7 @@ impl TaskRecords for OrbitStores {
             document: self.task_documents(),
             history: self.task_history(),
             artifact: self.task_artifacts(),
-            lexical_index: self.lexical_index(),
+            stores: self,
         }
     }
 }
@@ -41,7 +41,7 @@ pub(crate) struct TaskRecordService<'a> {
     document: &'a TaskDocumentRepository,
     history: &'a TaskHistoryRepository,
     artifact: &'a TaskArtifactRepository,
-    lexical_index: &'a LexicalIndex,
+    stores: &'a OrbitStores,
 }
 
 impl TaskRecordService<'_> {
@@ -51,7 +51,17 @@ impl TaskRecordService<'_> {
         // saved. Skip without attempting the write: the open already warned
         // once, and the stale entry is repaired by the next
         // `orbit search reindex` from writable storage. [ORB-24077]
-        if self.lexical_index.is_read_only() {
+        let index = match self.stores.lexical_index() {
+            Ok(index) => index,
+            Err(error) => {
+                orbit_common::tracing::warn!(
+                    task_id=%task.id,%error,
+                    "task saved but search indexing failed; run orbit search reindex to repair"
+                );
+                return;
+            }
+        };
+        if index.is_read_only() {
             orbit_common::tracing::debug!(
                 target: "orbit.search.indexer",
                 task_id = %task.id,
@@ -82,13 +92,10 @@ impl TaskRecordService<'_> {
                     .map(|artifact| artifact.path)
                     .collect(),
             });
-        match self
-            .lexical_index
-            .store()
-            .and_then(|index| match &sidecars {
-                Some(sidecars) => index.index_task_with_sidecar_text(task, sidecars),
-                None => index.index_task(task),
-            }) {
+        match index.store().and_then(|index| match &sidecars {
+            Some(sidecars) => index.index_task_with_sidecar_text(task, sidecars),
+            None => index.index_task(task),
+        }) {
             Ok(_) => {}
             // A sandbox can deny the write without the open observing a
             // read-only mount (a provider-native sandbox under bare
@@ -356,8 +363,9 @@ impl TaskRecordService<'_> {
         // either way, and the index reconciles on its next reindex.
         if deleted
             && let Err(error) = self
-                .lexical_index
-                .store()
+                .stores
+                .lexical_index()
+                .and_then(orbit_search::LexicalIndex::store)
                 .and_then(|index| index.delete_source("task", id))
         {
             orbit_common::tracing::debug!(

@@ -91,9 +91,9 @@ fn raise_line(fx: &Fixture, title: &str, command: &str, cwd: &Path) -> (String, 
 /// dispatch behind a Unix socket, as `notice_authority::managed_run` uses it.
 fn raise_line_as_resident(fx: &Fixture, title: &str, command: &str, cwd: &Path) -> (String, Value) {
     let holder = fx.task(title, "dk");
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let mandate = task::add_task(
-        fx.runtime.run(),
+        &fx.runtime,
         TaskAddParams {
             title: format!("[orchestration]: {title} - sol"),
             tags: vec!["resident".into()],
@@ -113,7 +113,7 @@ fn raise_line_as_resident(fx: &Fixture, title: &str, command: &str, cwd: &Path) 
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
     task::update_task_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &mandate,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -126,7 +126,7 @@ fn raise_line_as_resident(fx: &Fixture, title: &str, command: &str, cwd: &Path) 
     )
     .unwrap();
     execute_tool_command_dispatch_with_session_context(
-        fx.runtime.run(),
+        &fx.runtime,
         "orbit.resident.grant",
         json!({"task_id": mandate, "add": ["dispatch"], "workspaces": [workspace]}),
         None,
@@ -138,7 +138,7 @@ fn raise_line_as_resident(fx: &Fixture, title: &str, command: &str, cwd: &Path) 
         },
     )
     .unwrap();
-    let cycle = EngineHost::new(fx.runtime.run())
+    let cycle = EngineHost::new(&fx.runtime)
         .insert_job_run(
             "resident_cycle_pipeline",
             1,
@@ -148,9 +148,9 @@ fn raise_line_as_resident(fx: &Fixture, title: &str, command: &str, cwd: &Path) 
         )
         .unwrap()
         .run_id;
-    resident::begin_resident_cycle(fx.runtime.run(), &cycle, Utc::now()).unwrap();
+    resident::begin_resident_cycle(&fx.runtime, &cycle, Utc::now()).unwrap();
     let broker = start_test_run_broker(
-        fx.runtime.run(),
+        &fx.runtime,
         PluginBrokerRun {
             run_id: cycle.clone(),
             job_run_id: Some(cycle.clone()),
@@ -226,7 +226,7 @@ fn broker_call(socket: &Path, request: Value) -> Value {
 }
 
 fn request(fx: &Fixture, holder: &str) -> DecisionRequest {
-    task::get_task_decision_requests(fx.runtime.run(), holder)
+    task::get_task_decision_requests(&fx.runtime, holder)
         .unwrap()
         .remove(0)
 }
@@ -241,10 +241,10 @@ fn stored_citation(fx: &Fixture, holder: &str) -> ActAllowCitation {
 }
 
 fn events_log(fx: &Fixture, holder: &str) -> PathBuf {
-    let root = fx.runtime.global_root();
+    let root = fx.runtime.base().global_root();
     let registry = TaskRegistryStore::open(&task_registry_path(&root)).unwrap();
     registry
-        .canonical_task_bundle_path(&fx.runtime.workspace_id().unwrap(), holder)
+        .canonical_task_bundle_path(&fx.runtime.base().workspace_id().unwrap(), holder)
         .unwrap()
         .join(TASK_EVENTS_FILE_NAME)
 }
@@ -327,7 +327,7 @@ fn execution(
     fx: &Fixture,
     run_id: &str,
 ) -> orbit_types::workflow::activity_job::ScriptExecutionRecord {
-    let view = fx.runtime.collect_run_audit_view(run_id).unwrap();
+    let view = fx.runtime.stored().collect_run_audit_view(run_id).unwrap();
     let [execution] = view.script_executions.as_slice() else {
         panic!("one script execution: {:?}", view.script_executions);
     };
@@ -340,7 +340,7 @@ fn attention(fx: &Fixture, kind: &str) -> Value {
         ..Default::default()
     };
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        fx.runtime.run(),
+        &fx.runtime,
         "orbit.attention",
         json!({"kind": kind}),
         None,
@@ -421,7 +421,7 @@ fn a_matching_line_settles_at_its_raise_and_runs_its_words_once_with_no_shell() 
 
     // Both list with the other settled decisions, as answered by `act:allow`.
     let listed: Vec<DecisionRequest> =
-        task::list_decision_requests(fx.runtime.run(), Some(DecisionGate::ActRequest), None, true)
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ActRequest), None, true)
             .unwrap();
     let settled_by_allow = listed
         .iter()

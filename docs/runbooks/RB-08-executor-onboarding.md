@@ -37,7 +37,7 @@ Contents:
 
 ## Before changing anything
 
-Start from a disposable checkout and registry. Do not point fixtures at a developer's `~/.orbit`, a live workspace, a logged-in provider directory, a production task store, or a real routing configuration. Fixture tests should construct an in-memory `OrbitRuntime`, use a temporary worktree and audit directory, and substitute a fake CLI through the executor definition (as the Antigravity and Muse integration tests do).
+Start from a disposable checkout and registry. Do not point fixtures at a developer's `~/.orbit`, a live workspace, a logged-in provider directory, a production task store, or a real routing configuration. Fixture tests should construct an in-memory `Run`, use a temporary worktree and audit directory, and substitute a fake CLI through the executor definition (as the Antigravity and Muse integration tests do).
 
 A fake must record argv, stdin, cwd, and any edit so the contract is observable without credentials or network access.
 

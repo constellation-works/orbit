@@ -31,7 +31,6 @@ use std::sync::Arc;
 
 use super::Stored;
 use super::stores::OrbitStores;
-use crate::RuntimeKernel;
 use crate::base::role::{CoordinationAccess, Role};
 
 pub use self::metadata::{list_task_metadata_in, list_task_metadata_matching, metadata_task};
@@ -61,12 +60,6 @@ impl TaskRoute {
             Self::Claimed(route) => Some(route),
             Self::Local | Self::Replica(_) => None,
         }
-    }
-}
-
-impl RuntimeKernel {
-    pub fn ensure_coordination_task_write_permitted(&self) -> Result<(), OrbitError> {
-        self.stored().ensure_coordination_task_write_permitted()
     }
 }
 

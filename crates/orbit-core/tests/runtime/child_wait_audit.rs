@@ -22,7 +22,7 @@ mod stop;
 
 use chrono::Utc;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::telemetry::incident::FailureClass;
@@ -58,7 +58,7 @@ thread_local! {
 struct Fixture {
     global: PathBuf,
     repo: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
     parent: String,
     #[cfg(unix)]
@@ -126,8 +126,8 @@ impl Fixture {
             crate::dispatch_admission::PressureProbe::calm(),
         );
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         let parent = jobs
             .insert_job_run(PARENT, 1, Utc::now(), Some(json!({})), None)
@@ -162,7 +162,7 @@ impl Fixture {
         &self,
         results: Value,
         timeout_seconds: u64,
-        settle: impl FnOnce(&OrbitRuntime, &str) + Send,
+        settle: impl FnOnce(&Run, &str) + Send,
     ) -> (String, AuditEvent, Value) {
         self.observe_configured(results, timeout_seconds, None, settle)
     }
@@ -172,7 +172,7 @@ impl Fixture {
         results: Value,
         timeout_seconds: u64,
         on_timeout: Option<&str>,
-        settle: impl FnOnce(&OrbitRuntime, &str) + Send,
+        settle: impl FnOnce(&Run, &str) + Send,
     ) -> (String, AuditEvent, Value) {
         let before = self.child_runs();
         let (prepared, ready) = std::sync::mpsc::channel();
@@ -194,7 +194,7 @@ impl Fixture {
                 child
             });
             let observe = || {
-                orbit_core::test_support::EngineHost::new(self.runtime.run())
+                orbit_core::test_support::EngineHost::new(&self.runtime)
                     .run_deterministic(
                         "invoke_and_wait",
                         &json!({}),
@@ -257,7 +257,7 @@ impl Fixture {
                 phase.get(), error.kind(), error.raw_os_error(), self.root.path().display()
             );
             if let Ok(log) = std::fs::read_to_string(
-                self.runtime.paths().logs_dir.join(format!("{child}.worker.log")),
+                self.runtime.base().paths().logs_dir.join(format!("{child}.worker.log")),
             ) {
                 let _ = writeln!(io::stderr(), "unacquired worker log: run={child}\n{log}");
             }
@@ -502,6 +502,7 @@ impl Drop for Fixture {
         for worker in workers.iter() {
             if let Ok(log) = std::fs::read_to_string(
                 self.runtime
+                    .base()
                     .paths()
                     .logs_dir
                     .join(format!("{}.worker.log", worker.run)),
@@ -558,10 +559,10 @@ fn reaped(pid: u32) -> bool {
     result == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
-fn execute(runtime: &OrbitRuntime, child: &str) {
+fn execute(runtime: &Run, child: &str) {
     // The worker reports an unsuccessful run as an error; the parent's wait
     // reads the stored outcome.
-    let _ = orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), child);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(runtime, child);
 }
 
 fn payload(row: &AuditEvent) -> Value {
@@ -630,7 +631,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
                 );
             });
             let (_, row, _) = fixture.observe(json!([]), 60, |runtime, child| {
-                orbit_core::app::run::cancel_job_run(runtime.run(), child).unwrap();
+                orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
             });
             assert_eq!(payload(&row)["status"], "cancelled");
             assert_eq!(row.status, AuditEventStatus::Success);
@@ -693,7 +694,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
 
     // An operator cancel ends the parent cancelled, not failed.
     let (child, row, _) = fixture.observe(json!([]), 60, |runtime, child| {
-        orbit_core::app::run::cancel_job_run(runtime.run(), child).unwrap();
+        orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
     });
     let recorded = payload(&row);
     assert_eq!(recorded["status"], "cancelled", "{recorded}");
@@ -767,7 +768,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
                 );
             }
             let _ = fixture.observe(json!([]), 60, |runtime, child| {
-                orbit_core::app::run::cancel_job_run(runtime.run(), child).unwrap();
+                orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
             });
             let root = fixture.root.path().to_path_buf();
             let pids = fixture.worker_pids();

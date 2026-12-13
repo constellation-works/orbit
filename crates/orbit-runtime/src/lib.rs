@@ -1,43 +1,6 @@
-//! Orbit's runtime kernel: [`RuntimeKernel`], the mechanisms it owns, the
-//! actor context, root paths and the cost summaries its engine records.
-//!
-//! # Role
-//! An internal crate split out of `orbit-core` so an edit to application or
-//! adapter code does not recompile the kernel. `orbit-core` owns the public
-//! `OrbitRuntime`, a wrapper that owns a [`RuntimeKernel`] and dereferences to
-//! it; application and adapter methods stay inherent on that wrapper. This
-//! crate never depends on `orbit-core`, so the kernel cannot import use cases
-//! or protocol adapters.
-//!
-//! # Two roots
-//!
-//! [`RuntimeKernel`] is initialized by locating two roots:
-//! 1. **Global root** — `~/.orbit/`: houses global config,
-//!    the audit SQLite database, skills, and globally-scoped resources.
-//! 2. **Workspace root** — the nearest ancestor `.orbit/` directory from cwd:
-//!    houses workspace-local tasks, knowledge, optional skill overrides, and runtime state.
-//!
-//! # Four layers
-//!
-//! The kernel's state is four structs, each holding the one below and reached
-//! by an accessor, never by `Deref`: [`Base`] (what every operation has),
-//! [`Stored`] (the opened stores), [`Host`] (this machine as a place work
-//! runs) and [`Run`] (the run this process carries). [`RuntimeKernel`] holds
-//! the top one.
-//!
-//! The `base::path::resolve` sub-module implements root discovery. The `builder`
-//! sub-module wires together stores, policy, tools, plugins, and event bus into a
-//! complete [`RuntimeKernel`], while the four layers hold the runtime's
-//! mechanisms: `base` (configuration, paths, actor, binding, event log,
-//! authorization policy data, managed-run env parsing, lease policy, declared
-//! context selectors), `stored` (stores, persistence, the task access chosen
-//! for the process's role, audit, workspace catalog and claims, recovery
-//! authority, reservations and locks, friction), `host` (PR forge, host
-//! signals, resource probes and forecasts, admission policy, application
-//! consent, plugins, command/tool/script/Git-sandbox execution, embedded
-//! assets, the activity catalog) and `run` (worker coordination, the owner transport, engine
-//! helpers, step-recovery decisions, run inputs, upgrade handover, cost, the
-//! tasks coupled to a run).
+//! The four runtime layers. Composition opens each from the one below.
+//! Applications borrow the lowest layer that gives them the capabilities
+//! they use. No layer depends on an application or protocol adapter.
 
 #![deny(clippy::print_stderr, clippy::print_stdout)]
 // Legacy runtime command surfaces still need a focused documentation pass.
@@ -50,9 +13,7 @@
 )]
 
 pub mod base;
-pub mod builder;
 pub mod host;
-mod orbit_runtime;
 pub mod run;
 pub mod stored;
 
@@ -65,8 +26,7 @@ pub mod context {
     pub use crate::stored::stores::OrbitStores;
 }
 
-// Compatibility module re-exports so callers outside this crate keep their
-// public paths until the wrapper is deleted.
+// Public module paths used by composition and application code.
 pub use base::event as event_bus;
 pub use base::path::paths;
 pub use base::policy as authorization;
@@ -83,15 +43,13 @@ pub use base::config::{CONFIG_TOML_FILE, existing_config_file_path};
 pub use base::managed_env::managed_workspace_selector_from_env;
 pub use base::path::resolve::{resolve_bootstrap_roots, resolve_initialize_roots};
 pub use base::role::Role;
+pub use base::{OrbitRuntimeRoots, RuntimeConfigLoader};
 pub use host::Host;
+pub use host::admission::AdmissionCrewSettings;
 pub use host::forge as task_pr_forge;
 pub use host::plugin;
 pub use host::resource as host_resource;
 pub use host::signal as host_signal;
-pub use orbit_runtime::{
-    AdmissionCrewSettings, OrbitRuntimeRoots, RuntimeConfigLoader, RuntimeKernel,
-    RuntimeOpenOptions,
-};
 pub use run::Run;
 pub use run::engine;
 pub use run::record_actor;
@@ -101,6 +59,7 @@ pub use run::transport::{
     check_worker_host_input, check_worker_search_scope, is_coordination_tool,
 };
 pub use run::upgrade_handover;
+pub use stored::StateAccess;
 pub use stored::Stored;
 pub use stored::audit;
 pub use stored::job_runs::JobRuns;
@@ -139,6 +98,3 @@ pub use stored::task_access::with_owner_read_retry_wait;
 // A bare `cargo test` from a managed-run shell must match one from a clean shell.
 #[cfg(test)]
 orbit_common::isolate_test_process!();
-
-#[cfg(test)]
-mod tests;

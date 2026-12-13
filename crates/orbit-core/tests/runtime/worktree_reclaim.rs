@@ -47,8 +47,8 @@ fn admission_reclaims_oldest_kept_worktrees_first_and_leaves_active_runs() {
     git(&repo, &["commit", "-qm", "base"]);
     let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let mut kept = Vec::new();
     // Host validation output, keyed by the checkout outside it: the oldest
@@ -89,7 +89,7 @@ fn admission_reclaims_oldest_kept_worktrees_first_and_leaves_active_runs() {
         std::fs::write(worktree.join("cache/output"), vec![0; 37]).unwrap();
         if host_gc && age >= 3 {
             let built = orbit_engine::review_gate::run_required_validation(
-                &orbit_core::test_support::EngineHost::new(runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&runtime),
                 &worktree,
                 "mkdir -p \"$BUILD_OUTPUT_DIR/debug\" && printf output > \"$BUILD_OUTPUT_DIR/debug/output\"",
             )
@@ -120,7 +120,7 @@ fn admission_reclaims_oldest_kept_worktrees_first_and_leaves_active_runs() {
         kept.push((run.run_id, worktree));
     }
     // Inspection and readiness remain observational, even with the threshold on.
-    let inspected = gc::reclaimable_worktrees(runtime.run()).unwrap();
+    let inspected = gc::reclaimable_worktrees(&runtime).unwrap();
     let host_bytes = inspected
         .reports
         .iter()
@@ -135,7 +135,7 @@ fn admission_reclaims_oldest_kept_worktrees_first_and_leaves_active_runs() {
             .all(|(_, path)| path.join("cache/output").exists())
     );
     assert!(host_targets.iter().all(|target| target.exists()));
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(&runtime)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -215,8 +215,8 @@ fn admission_skips_empty_terminal_history_without_git_and_detects_new_output() {
     git(&repo, &["commit", "-qm", "base"]);
     let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let mut worker = std::process::Command::new("true").spawn().unwrap();
     let pid = worker.id();
@@ -281,13 +281,10 @@ fn admission_skips_empty_terminal_history_without_git_and_detects_new_output() {
     unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
     let admit = || {
         assert!(fs2::available_space(repo.join(".orbit")).unwrap() / (1024 * 1024) < threshold);
-        orbit_core::test_support::EngineHost::new(
-            (orbit_core::test_support::with_runtime_env(
-                runtime.clone(),
-                orbit_common::Env::capture(),
-            ))
-            .run(),
-        )
+        orbit_core::test_support::EngineHost::new(&orbit_core::test_support::with_runtime_env(
+            runtime.clone(),
+            orbit_common::Env::capture(),
+        ))
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -325,7 +322,7 @@ fn admission_skips_empty_terminal_history_without_git_and_detects_new_output() {
     assert!(
         !kept[0].join("cache").exists(),
         "new output was retained: {:?}; Git calls: {}",
-        gc::reclaimable_worktrees(runtime.run()).unwrap(),
+        gc::reclaimable_worktrees(&runtime).unwrap(),
         std::fs::read_to_string(&calls).unwrap()
     );
     assert!(!std::fs::read_to_string(&calls).unwrap().is_empty());

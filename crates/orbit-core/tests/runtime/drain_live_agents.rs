@@ -2,7 +2,7 @@
 //! running and retrying runs, by the activity that started them.
 
 use chrono::Utc;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::contract::V2AuditEventInsertParams;
 use orbit_store::maintenance::task_registry::{WorkspaceConfig, write_workspace_config};
 use serde_json::{Value, json};
@@ -23,14 +23,9 @@ fn readiness_counts_live_agents_by_activity() {
     .unwrap();
     let runtime = orbit_core::composition::from_roots(&root, &root).unwrap();
 
-    let idle = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(1),
-        1,
-        &[],
-    )
-    .unwrap();
+    let idle =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(1), 1, &[])
+            .unwrap();
     assert_eq!(
         idle["live_agents"],
         json!({"pilots": 0, "recovery": 0, "reviewers": 0}),
@@ -74,6 +69,7 @@ fn readiness_counts_live_agents_by_activity() {
     // blocked-recovery step id; `final_recovery` is the job-level activity.
     let other = start_run(&runtime, "blocked_task_recovery_pipeline");
     let changed = runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .connection()
@@ -115,14 +111,9 @@ fn readiness_counts_live_agents_by_activity() {
         false,
     );
 
-    let payload = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(1),
-        1,
-        &[],
-    )
-    .unwrap();
+    let payload =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(1), 1, &[])
+            .unwrap();
     assert_eq!(
         payload["live_agents"],
         json!({"pilots": 3, "recovery": 3, "reviewers": 2}),
@@ -245,35 +236,28 @@ fn fixture_exit_command() -> Command {
     command
 }
 
-fn insert_run(runtime: &OrbitRuntime, job_id: &str) -> String {
+fn insert_run(runtime: &Run, job_id: &str) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     jobs.insert_job_run(job_id, 1, Utc::now(), None, None)
         .unwrap()
         .run_id
 }
 
-fn start_run(runtime: &OrbitRuntime, job_id: &str) -> String {
+fn start_run(runtime: &Run, job_id: &str) -> String {
     let run_id = insert_run(runtime, job_id);
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     jobs.mark_job_run_running(&run_id, Utc::now(), std::process::id())
         .unwrap();
     run_id
 }
 
-fn spawn(
-    runtime: &OrbitRuntime,
-    run_id: &str,
-    label: &str,
-    activity_name: &str,
-    pid: u64,
-    finished: bool,
-) {
+fn spawn(runtime: &Run, run_id: &str, label: &str, activity_name: &str, pid: u64, finished: bool) {
     let activity_id = format!("{run_id}-{label}-activity");
     let process_id = format!("{run_id}-{label}-process");
     insert(
@@ -311,14 +295,15 @@ fn spawn(
     }
 }
 
-fn insert(runtime: &OrbitRuntime, run_id: &str, event_id: &str, body: Value) {
+fn insert(runtime: &Run, run_id: &str, event_id: &str, body: Value) {
     let mut payload = body;
     payload["event_id"] = json!(event_id);
     payload["run_id"] = json!(run_id);
     payload["ts"] = json!(Utc::now().to_rfc3339());
     runtime
+        .stored()
         .insert_v2_audit_event(&V2AuditEventInsertParams {
-            workspace_id: runtime.workspace_id().unwrap(),
+            workspace_id: runtime.base().workspace_id().unwrap(),
             event_id: event_id.into(),
             source: "v2_envelope".into(),
             schema_version: 1,

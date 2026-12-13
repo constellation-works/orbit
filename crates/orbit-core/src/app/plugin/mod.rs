@@ -335,17 +335,16 @@ impl<'a> App for PluginApp<'a> {
     }
 
     fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         let outcome = match command {
             Command::Add { source, options } => {
-                Outcome::Added(add_plugin(runtime.host(), &source, &options)?)
+                Outcome::Added(add_plugin(core.host()?, &source, &options)?)
             }
             Command::Upgrade {
                 name,
                 source,
                 options,
             } => Outcome::Upgraded(upgrade_plugin(
-                runtime.host(),
+                core.host()?,
                 &name,
                 source.as_deref(),
                 &options,
@@ -366,14 +365,14 @@ impl<'a> App for PluginApp<'a> {
                         "--follow requires host scope. Use `orbit plugin enable {name} --follow <program>`."
                     )));
                 }
-                enable_plugin_in_workspace(runtime.host(), &name, options.force)?
+                enable_plugin_in_workspace(core.host()?, &name, options.force)?
             } else {
-                enable_plugin(runtime.host(), &name, &options)?
+                enable_plugin(core.host()?, &name, &options)?
             }),
             Command::Disable { name, workspace } => Outcome::Disabled(if workspace {
-                disable_plugin_in_workspace(runtime.stored(), &name)?
+                disable_plugin_in_workspace(core.stored()?, &name)?
             } else {
-                disable_plugin(runtime.host(), &name)?
+                disable_plugin(core.host()?, &name)?
             }),
             Command::Remove {
                 name,
@@ -385,22 +384,18 @@ impl<'a> App for PluginApp<'a> {
                         "removing plugin '{name}' is irreversible; pass --confirm to proceed"
                     )));
                 }
-                let state_dir = runtime
-                    .base()
-                    .global_root()
-                    .join("state/plugins")
-                    .join(&name);
-                remove_plugin(runtime.host(), &name, &options)?;
+                let state_dir = core.base().global_root().join("state/plugins").join(&name);
+                remove_plugin(core.host()?, &name, &options)?;
                 Outcome::Removed(state_dir)
             }
-            Command::List => Outcome::Listed(list_plugins(runtime.host())?),
+            Command::List => Outcome::Listed(list_plugins(core.host()?)?),
             Command::Show(name) => Outcome::Shown {
-                plugin: show_plugin(runtime.host(), &name)?,
-                state_visible: ensure_plugin_state_visible(runtime.base()).is_ok(),
+                plugin: show_plugin(core.host()?, &name)?,
+                state_visible: ensure_plugin_state_visible(core.base()).is_ok(),
             },
             Command::Doctor => {
-                let results = plugin_doctor(runtime.host())?;
-                let stale_callbacks = stale_plugin_callback_session_count(runtime.base())?;
+                let results = plugin_doctor(core.host()?)?;
+                let stale_callbacks = stale_plugin_callback_session_count(core.base())?;
                 let issues = results
                     .iter()
                     .filter(|result| !result.intentional && !result.message.is_empty())
@@ -425,19 +420,14 @@ impl<'a> App for PluginApp<'a> {
                          file`) or run the command in a terminal to be prompted"
                     )));
                 }
-                ensure_plugin_state_visible(runtime.base())?;
-                Outcome::SecretSet(set_plugin_secret(
-                    runtime.stored(),
-                    &plugin,
-                    &name,
-                    &read()?,
-                )?)
+                ensure_plugin_state_visible(core.base())?;
+                Outcome::SecretSet(set_plugin_secret(core.stored()?, &plugin, &name, &read()?)?)
             }
             Command::ListSecrets(plugin) => {
-                Outcome::SecretsListed(list_plugin_secrets(runtime.stored(), &plugin)?)
+                Outcome::SecretsListed(list_plugin_secrets(core.stored()?, &plugin)?)
             }
             Command::RemoveSecret { plugin, name } => {
-                Outcome::SecretRemoved(remove_plugin_secret(runtime.base(), &plugin, &name)?)
+                Outcome::SecretRemoved(remove_plugin_secret(core.base(), &plugin, &name)?)
             }
             Command::Validate {
                 dir,
@@ -445,13 +435,13 @@ impl<'a> App for PluginApp<'a> {
                 render,
             } => Outcome::Validated(if render {
                 validate_plugin_dir_for_workspace(
-                    runtime.base(),
+                    core.base(),
                     &dir,
                     first_party,
-                    Some(&runtime.base().paths().repo_root),
+                    Some(&core.base().paths().repo_root),
                 )
                         .map_err(|error| {
-                            if runtime.base().shared_root() == runtime.base().global_root() {
+                            if core.base().shared_root() == core.base().global_root() {
                                 OrbitError::InvalidInput(format!(
                                     "{error}; use --workspace <SELECTOR> if rendering needs workspace config"
                                 ))
@@ -460,10 +450,10 @@ impl<'a> App for PluginApp<'a> {
                             }
                         })?
             } else {
-                validate_plugin_dir(runtime.base(), &dir, first_party)?
+                validate_plugin_dir(core.base(), &dir, first_party)?
             }),
             Command::Test { dir, options } => {
-                Outcome::Tested(test_plugin_dir(runtime.stored(), &dir, &options)?)
+                Outcome::Tested(test_plugin_dir(core.stored()?, &dir, &options)?)
             }
             Command::Scaffold {
                 namespace,
@@ -471,7 +461,7 @@ impl<'a> App for PluginApp<'a> {
                 force,
             } => Outcome::Scaffolded(scaffold::scaffold(&namespace, dir, force)?),
             Command::Sync { dry_run, grants } => {
-                Outcome::Synced(sync_plugins(runtime.host(), dry_run, &grants)?)
+                Outcome::Synced(sync_plugins(core.host()?, dry_run, &grants)?)
             }
             Command::Migrate(request) => {
                 let (yaml, path) = migrate_plugin_sidecars(&request)?;
@@ -506,7 +496,7 @@ impl<'a> App for PluginApp<'a> {
                         "plugin tools must use the tool entry".into(),
                     ));
                 }
-                Outcome::ToolOutput(runtime.run_tool_with_enforcement(
+                Outcome::ToolOutput(core.run()?.run_tool_with_enforcement(
                     call.name,
                     call.input,
                     call.context,
@@ -515,13 +505,13 @@ impl<'a> App for PluginApp<'a> {
             }
             Command::WorkspaceEnabled(namespace) => Outcome::WorkspaceEnabled(
                 crate::adapter::command::ensure_plugin_enabled_in_workspace(
-                    runtime.host(),
+                    core.host()?,
                     &namespace,
                 )
                 .is_ok(),
             ),
             Command::InstalledChanged => {
-                Outcome::InstalledChanged(runtime::plugin_installed_changed(runtime.host())?)
+                Outcome::InstalledChanged(runtime::plugin_installed_changed(core.host()?)?)
             }
             Command::DashboardToggle(toggle) => {
                 Outcome::DashboardToggled(dashboard::toggle(core, toggle)?)

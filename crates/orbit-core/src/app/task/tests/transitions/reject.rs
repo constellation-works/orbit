@@ -14,9 +14,11 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
 
     // A local run starts owning the task after the operator archive's outer
     // ownership pre-check and before the archive write commits.
-    runtime.set_transition_run_hook_task(Some(&task.id));
-    let result = task::archive_task_as_operator(runtime.run(), &task.id, false);
-    runtime.set_transition_run_hook_task(None);
+    runtime
+        .stored()
+        .set_transition_run_hook_task(Some(&task.id));
+    let result = task::archive_task_as_operator(&runtime, &task.id, false);
+    runtime.stored().set_transition_run_hook_task(None);
 
     let refusal = result
         .expect_err("a run inserted after the guard must refuse the archive")
@@ -40,7 +42,7 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
         "a refused archive writes nothing"
     );
 
-    task::archive_task_as_operator(runtime.run(), &task.id, true)
+    task::archive_task_as_operator(&runtime, &task.id, true)
         .expect("force archives despite the owning run");
     assert_eq!(
         task::get_task(runtime.stored(), &task.id)
@@ -56,7 +58,7 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
         "the forced archive is recorded as forced"
     );
     assert!(
-        !crate::app::run::show_job_run(runtime.run(), &run_id)
+        !crate::app::run::show_job_run(&runtime, &run_id)
             .expect("owning run")
             .state
             .is_terminal(),
@@ -81,9 +83,11 @@ fn delete_rechecks_a_status_changed_after_its_guard_and_preserves_force() {
         }
         // Commit a competing transition after deletion's initial allowed
         // check, before it acquires the task write lock.
-        runtime.set_transition_read_hook_status(Some(&task.id), Some(TaskStatus::InProgress));
+        runtime
+            .stored()
+            .set_transition_read_hook_status(Some(&task.id), Some(TaskStatus::InProgress));
         let result = task::delete_task_guarded(runtime.stored(), &task.id, false);
-        runtime.set_transition_read_hook_status(None, None);
+        runtime.stored().set_transition_read_hook_status(None, None);
 
         assert!(
             matches!(result, Err(orbit_common::OrbitError::ForceOverridable(_))),

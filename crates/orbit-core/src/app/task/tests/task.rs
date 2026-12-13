@@ -1,7 +1,7 @@
 use std::process::Command;
 use tempfile::tempdir;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Names the one test a re-executed child of this test binary runs in-process.
 const ISOLATED_TEST_ENV: &str = "ORBIT_TEST_TASK_FIXTURE_CHILD";
@@ -73,7 +73,7 @@ pub(crate) fn assert_isolated_child() {
     );
 }
 
-pub(crate) fn test_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+pub(crate) fn test_runtime() -> (tempfile::TempDir, Run) {
     assert_isolated_child();
     let root = tempdir().expect("create tempdir");
     let global_root = root.path().join("global");

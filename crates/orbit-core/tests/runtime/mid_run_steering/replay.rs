@@ -53,7 +53,7 @@ fn candidate(fx: &Fixture, run: &str) -> (std::path::PathBuf, String) {
     let base = git(repo, &["rev-parse", "HEAD"]);
     std::fs::write(repo.join("candidate.txt"), INITIAL).unwrap();
     task::update_task_with_identity(
-        fx.runtime.run(),
+        &fx.runtime,
         &fx.task,
         TaskUpdateParams {
             job_run_id: Some(Some(run.into())),
@@ -179,7 +179,7 @@ fn the_seven_minute_correction_reaches_a_safe_point_or_a_round_before_real_commi
             );
             assert_eq!(
                 Dispatch::steering_gate(
-                    &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+                    &orbit_core::test_support::EngineHost::new(&fx.runtime),
                     &run,
                     &fx.task,
                     None
@@ -211,7 +211,7 @@ fn enabling_an_in_flight_run_without_a_watermark_delivers_only_post_dispatch_com
             let config = fx.workspace.join("config.toml");
             std::fs::write(&config, ENABLED).unwrap();
             let SteeringGateReading::Outstanding(pending) = Dispatch::steering_gate(
-                &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&fx.runtime),
                 &run,
                 &fx.task,
                 None,
@@ -227,7 +227,7 @@ fn enabling_an_in_flight_run_without_a_watermark_delivers_only_post_dispatch_com
             std::fs::write(&config, "[workflow\n").unwrap();
             assert_eq!(
                 Dispatch::steering_gate(
-                    &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+                    &orbit_core::test_support::EngineHost::new(&fx.runtime),
                     &run,
                     &fx.task,
                     None
@@ -299,7 +299,7 @@ fn disabling_mid_flight_leaves_watermarks_and_rounds_inert_at_prompt_and_commit(
         fx.prompt(&run, "implement_one");
         fx.operator_comment(CORRECTION);
         let SteeringGateReading::Outstanding(pending) = Dispatch::steering_gate(
-            &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&fx.runtime),
             &run,
             &fx.task,
             None,
@@ -309,7 +309,7 @@ fn disabling_mid_flight_leaves_watermarks_and_rounds_inert_at_prompt_and_commit(
         };
         assert!(matches!(
             Dispatch::admit_steering_round(
-                &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&fx.runtime),
                 &run,
                 &fx.task,
                 &pending,
@@ -332,7 +332,7 @@ fn disabling_mid_flight_leaves_watermarks_and_rounds_inert_at_prompt_and_commit(
         assert!(fx.prompt(&run, "validate_repair").get("steering").is_none());
         assert_eq!(
             Dispatch::steering_gate(
-                &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&fx.runtime),
                 &run,
                 &fx.task,
                 None
@@ -345,7 +345,7 @@ fn disabling_mid_flight_leaves_watermarks_and_rounds_inert_at_prompt_and_commit(
         assert!(fx.prompt(&run, "final_recovery").get("steering").is_none());
         assert_eq!(
             Dispatch::steering_gate(
-                &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&fx.runtime),
                 &run,
                 &fx.task,
                 None

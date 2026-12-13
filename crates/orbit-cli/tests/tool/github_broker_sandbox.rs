@@ -172,7 +172,7 @@ fn sandbox_fixture() {
         activity_name: "github_probe".to_string(),
         agent_name: Some("codex".to_string()),
         model_name: None,
-        workspace: Some(runtime.workspace_id().expect("workspace identity")),
+        workspace: Some(runtime.base().workspace_id().expect("workspace identity")),
         allowed_tools: vec!["github.run.list".to_string()],
         tool_deny_policy: None,
         caller: BrokeredCaller {
@@ -206,12 +206,12 @@ fn sandbox_fixture() {
         Some(&mask),
     )
     .expect("compile the agent sandbox");
-    let broker = orbit_core::test_support::EngineHost::new(runtime.run())
+    let broker = orbit_core::test_support::EngineHost::new(&runtime)
         .start_plugin_broker(&run)
         .expect("start broker")
         .expect("Unix broker");
     let mut env =
-        orbit_core::test_support::EngineHost::new(runtime.run()).agent_subprocess_environment(&[]);
+        orbit_core::test_support::EngineHost::new(&runtime).agent_subprocess_environment(&[]);
     env.push((
         "ORBIT_PLUGIN_BROKER".to_string(),
         broker.socket_path().display().to_string(),

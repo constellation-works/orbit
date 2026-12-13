@@ -20,7 +20,7 @@ fn operator() -> ToolSessionContext {
 }
 
 fn snapshot(f: &Fixture) -> DesktopTaskSnapshot {
-    task::desktop_task_snapshot(f.runtime.run(), &f.task, &operator()).unwrap()
+    task::desktop_task_snapshot(&f.runtime, &f.task, &operator()).unwrap()
 }
 
 fn request(f: &Fixture, observed: &DesktopTaskSnapshot, key: &str) -> DesktopTaskRequest {
@@ -55,7 +55,7 @@ fn write(
     f: &Fixture,
     request: DesktopTaskRequest,
 ) -> Result<orbit_types::desktop::DesktopTaskWriteResult, orbit_common::OrbitError> {
-    task::desktop_task_write(f.runtime.run(), request, None, None, &operator())
+    task::desktop_task_write(&f.runtime, request, None, None, &operator())
 }
 
 /// The normal discard/requeue path retains the old PR, then publishes a new
@@ -74,7 +74,7 @@ fn desktop_reviews_current_native_publication_after_discard() {
     .unwrap();
     let prior_run = f.source.run_id.clone();
     task::update_task_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -175,14 +175,17 @@ fn desktop_reviews_current_native_publication_after_discard() {
     published_owner::save_run(&f, &f.source);
     // The same stored run is not authority for a task bound to another host.
     let other_host = orbit_core::runtime::with_automation_execution_location(
-        orbit_core::composition::from_roots(&f.runtime.global_root(), &f.repo.join(".orbit"))
-            .unwrap(),
+        orbit_core::composition::from_roots(
+            &f.runtime.base().global_root(),
+            &f.repo.join(".orbit"),
+        )
+        .unwrap(),
         Some(orbit_types::task::ExecutionLocation {
             machine_id: "hm_other".into(),
             machine_name: None,
         }),
     );
-    let foreign = task::desktop_task_snapshot(other_host.run(), &f.task, &operator()).unwrap();
+    let foreign = task::desktop_task_snapshot(&other_host, &f.task, &operator()).unwrap();
     assert!(foreign.reviewed_head.is_none(), "{foreign:?}");
     assert!(!foreign.actions.complete.enabled);
 
@@ -278,7 +281,7 @@ fn desktop_reviews_canonical_mixed_case_publication() {
     let accepted = write(&f, request(&f, &single, "mixed-case-first-review")).unwrap();
     assert_eq!(accepted.snapshot.task.status, TaskStatus::Review);
     task::update_task_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -341,14 +344,17 @@ fn same_pr_task_link_uses_authenticated_target() {
     );
     std::fs::write(&config, configured).unwrap();
     f.runtime = orbit_core::runtime::with_automation_execution_location(
-        orbit_core::composition::from_roots(&f.runtime.global_root(), &f.repo.join(".orbit"))
-            .unwrap(),
+        orbit_core::composition::from_roots(
+            &f.runtime.base().global_root(),
+            &f.repo.join(".orbit"),
+        )
+        .unwrap(),
         Some(orbit_types::task::ExecutionLocation {
             machine_id: "hm_fixture".into(),
             machine_name: None,
         }),
     );
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -378,13 +384,13 @@ fn same_pr_task_link_uses_authenticated_target() {
     let refs = task::get_task(f.runtime.stored(), &f.task)
         .unwrap()
         .external_refs;
-    task::update_task_with_identity(f.runtime.run(), &f.task, task::TaskUpdateParams {
+    task::update_task_with_identity(&f.runtime, &f.task, task::TaskUpdateParams {
         description: Some("Bounded current specification: reduce redundant fixture work while preserving critical behavioral coverage.".into()),
         upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text("pr-sections.json", r#"{"sections":{"Rollback":"Revert this bounded change."}}"#)],
         ..Default::default()
     }, None, Some("codex".into())).unwrap();
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         published_owner::rework_request(&f),
     )

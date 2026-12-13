@@ -37,7 +37,7 @@ fn one_unreadable_history_does_not_abort_the_baseline_hold_tick() {
     let mut held = Vec::new();
     for index in 0..2 {
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: format!("Held task {index}"),
                 description: "A task under a baseline hold.".into(),
@@ -47,7 +47,7 @@ fn one_unreadable_history_does_not_abort_the_baseline_hold_tick() {
         )
         .expect("add task");
         RunLifecycle::apply_task_automation_update(
-            &runtime.run().engine_host(),
+            &runtime.engine_host(),
             &task.id,
             baseline_red_hold_update("task_pr_pipeline", &hold(&format!("jrun-hold-{index}"))),
         )
@@ -78,9 +78,8 @@ fn one_unreadable_history_does_not_abort_the_baseline_hold_tick() {
     assert!(held.contains(&unreadable) && held.contains(&readable));
 
     FAIL_BASELINE_HOLD_HISTORY.with(|fail| *fail.borrow_mut() = Some(unreadable.clone()));
-    let refresh =
-        task::run_baseline_hold_tick(runtime.run(), Instant::now() + Duration::from_secs(60))
-            .expect("one unreadable history does not fail the tick");
+    let refresh = task::run_baseline_hold_tick(&runtime, Instant::now() + Duration::from_secs(60))
+        .expect("one unreadable history does not fail the tick");
     assert!(
         refresh.held.contains(&readable),
         "the later hold is still judged: {refresh:?}"

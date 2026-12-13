@@ -11,7 +11,6 @@ use serde_json::json;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::RuntimeKernel;
 use crate::stored::Stored;
 use crate::stored::locks::{
     emit_expired_reservation_events, emit_task_lock_release_event, workspace_orbit_dir,
@@ -37,48 +36,6 @@ pub struct StaleTaskReservation {
     pub task_ids: Vec<String>,
     pub owner_run_id: Option<String>,
     pub reason: String,
-}
-
-impl RuntimeKernel {
-    pub fn list_stale_task_reservations_among(
-        &self,
-        reservations: Vec<ActiveTaskReservation>,
-        orphaned_run_ids: BTreeSet<String>,
-    ) -> Result<Vec<StaleTaskReservation>, OrbitError> {
-        self.stored()
-            .list_stale_task_reservations_among(reservations, orphaned_run_ids)
-    }
-
-    pub fn release_task_reservations_still_stale(
-        &self,
-        candidate_ids: Vec<String>,
-        orphaned_run_ids: BTreeSet<String>,
-    ) -> Result<usize, OrbitError> {
-        self.stored()
-            .release_task_reservations_still_stale(candidate_ids, orphaned_run_ids)
-    }
-
-    pub fn inspect_active_reservations(&self) -> Result<Vec<ActiveTaskReservation>, OrbitError> {
-        self.stored().inspect_active_reservations()
-    }
-
-    pub fn release_task_reservations_for_owner_run_id(
-        &self,
-        owner_run_id: &str,
-        release_reason: TaskReservationReleaseReason,
-    ) -> Result<Vec<ReleasedTaskReservation>, OrbitError> {
-        self.stored()
-            .release_task_reservations_for_owner_run_id(owner_run_id, release_reason)
-    }
-
-    pub fn best_effort_release_task_reservations_for_owner_run_id(
-        &self,
-        owner_run_id: &str,
-        release_reason: TaskReservationReleaseReason,
-    ) {
-        self.stored()
-            .best_effort_release_task_reservations_for_owner_run_id(owner_run_id, release_reason)
-    }
 }
 
 impl Stored {

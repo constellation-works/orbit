@@ -23,7 +23,7 @@ fn ui_claims_go_only_to_a_follower_that_reports_a_verified_kit() {
     );
     for (task, tags) in [(&ui, json!(["UI"])), (&mac_ui, json!(["os:macos", "ui"]))] {
         orbit_core::adapter::tool_execution::run_tool(
-            pair.wire.owner.run(),
+            &pair.wire.owner,
             "orbit.task.update",
             json!({"id": task, "tags": tags, "model": "codex"}),
         )

@@ -1,5 +1,5 @@
 use orbit_common::OrbitError;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::HostEnvironment;
 use orbit_store::contract::TaskCreateParams;
 use orbit_tools::ToolContext;
@@ -14,18 +14,18 @@ use crate::task_params_test_support::task_create_params;
 
 /// Run a tool with an explicit operator session context.
 ///
-/// `OrbitRuntime::run_tool` carries no session context, so the ORB-10453
+/// `Run::run_tool` carries no session context, so the ORB-10453
 /// chokepoint resolves its caller from ambient process state and refuses a
 /// governed operation. A test that exercises a governed tool's *domain*
 /// behaviour rather than its authorization says which caller it is here,
 /// instead of depending on whatever environment the test runner happens to
 /// have.
 pub(crate) fn run_tool_as_operator(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     name: &str,
     input: Value,
 ) -> Result<Value, OrbitError> {
-    orbit_core::test_support::EngineHost::new(runtime.run()).run_tool_with_context(
+    orbit_core::test_support::EngineHost::new(runtime).run_tool_with_context(
         name,
         input,
         ToolContext {
@@ -38,7 +38,7 @@ pub(crate) fn run_tool_as_operator(
     )
 }
 
-pub(crate) fn test_runtime() -> (tempfile::TempDir, OrbitRuntime, PathBuf) {
+pub(crate) fn test_runtime() -> (tempfile::TempDir, Run, PathBuf) {
     let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("create tempdir");
     let global_root = root.path().join("global");
     let repo_root = root.path().join("repo");
@@ -51,7 +51,7 @@ pub(crate) fn test_runtime() -> (tempfile::TempDir, OrbitRuntime, PathBuf) {
 }
 
 pub(crate) fn create_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     workspace_path: &Path,
     title: &str,
     description: &str,
@@ -77,7 +77,7 @@ pub(crate) fn create_task(
 /// host has no entry for, because the task predates a config edit or was
 /// created on another machine (ORB-10968).
 fn create_task_with_crew(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     _workspace_path: &Path,
     title: &str,
     description: &str,
@@ -98,7 +98,7 @@ fn create_task_with_crew(
 }
 
 pub(crate) fn create_context_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     workspace_path: &Path,
     status: TaskStatus,
     context_files: &[&str],

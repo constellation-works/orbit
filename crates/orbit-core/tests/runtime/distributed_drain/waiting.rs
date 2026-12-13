@@ -46,25 +46,25 @@ fn an_idle_pull_drain_records_what_its_owner_kept_off_this_host() {
         pair.tasks.clone().try_into().unwrap();
     let owner = &pair.wire.owner;
     orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.update",
         json!({"id": other_os, "tags": ["os:macos"], "model": "codex"}),
     )
     .expect("tag the macos task");
     orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.update",
         json!({"id": holder, "status": "in-progress", "model": "codex"}),
     )
     .expect("the holder is in progress");
     orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.update",
         json!({"id": dependent, "dependencies": [holder], "model": "codex"}),
     )
     .expect("depend on the unfinished task");
     task::update_task_as_human(
-        owner.run(),
+        owner,
         &footprint,
         orbit_core::app::task::TaskUpdateParams {
             context_files: Some(vec!["file:src/f5.rs".into()]),

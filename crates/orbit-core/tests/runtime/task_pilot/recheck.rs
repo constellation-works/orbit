@@ -32,7 +32,7 @@ fn assessment(task_id: &str) -> Value {
 impl Workspace {
     pub(super) fn recheck_task(&self, title: &str) -> Task {
         task::add_task(
-            self.runtime.run(),
+            &self.runtime,
             TaskAddParams {
                 title: title.into(),
                 description: format!("Update the fixture readme for {title}."),
@@ -90,7 +90,7 @@ impl Workspace {
     }
 
     fn update(&self, task_id: &str, params: TaskUpdateParams) {
-        task::update_task_as_human(self.runtime.run(), task_id, params, "fixture".into()).unwrap();
+        task::update_task_as_human(&self.runtime, task_id, params, "fixture".into()).unwrap();
     }
 }
 
@@ -318,7 +318,7 @@ fn a_recheck_is_held_to_the_same_revision_proof() {
     let prepared = workspace.prepare_with(&task.id, json!({}));
     assert_eq!(prepared["tasks"][0]["pilot_mode"], "recheck");
     let apply = |result: Value| {
-        orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .run_deterministic(
                 "apply_task_pilot_results",
                 &json!({}),
@@ -505,7 +505,7 @@ fn a_recheck_does_not_replay_a_prior_evidence_drop() {
     let workspace = Workspace::new();
     workspace.commit_file("guide.md", "fixture guide\n", "add guide");
     let task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "evidence drop recheck".into(),
             description: "Update the fixture readme.".into(),

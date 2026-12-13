@@ -157,7 +157,6 @@ impl App for CodebaseApp {
     }
 
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::Operation(verb, input) => Outcome::Value(tool_call::run(
                 core,
@@ -165,16 +164,18 @@ impl App for CodebaseApp {
                 input,
                 |runtime, input, _caller| operation::dispatch(runtime, verb, input),
             )?),
-            Command::Scan => Outcome::Facts(codebase_scan(runtime)?),
-            Command::RelatedScan(query) => Outcome::Facts(codebase_related_scan(runtime, &query)?),
+            Command::Scan => Outcome::Facts(codebase_scan(core.run()?)?),
+            Command::RelatedScan(query) => {
+                Outcome::Facts(codebase_related_scan(core.run()?, &query)?)
+            }
             Command::RegressionLayers => {
-                Outcome::RegressionLayers(runtime.base().regression_layers().to_vec())
+                Outcome::RegressionLayers(core.base().regression_layers().to_vec())
             }
             Command::LandedDiffStats(since) => {
-                Outcome::LandedDiffStats(landed_diff_stats(runtime.stored(), since)?)
+                Outcome::LandedDiffStats(landed_diff_stats(core.stored()?, since)?)
             }
             Command::TaskRiskinessModel => {
-                Outcome::TaskRiskinessModel(task_riskiness_model(runtime)?)
+                Outcome::TaskRiskinessModel(task_riskiness_model(core.run()?)?)
             }
         })
     }

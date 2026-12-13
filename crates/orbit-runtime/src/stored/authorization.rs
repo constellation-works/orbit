@@ -28,47 +28,10 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::RESIDENT_CYCLE_JOB;
 
-use crate::RuntimeKernel;
 use crate::base::policy::{
     OperatorAuthorizer, TASK_REQUEUE_OPERATION_ID, TASK_RESUME_DELIVERY_OPERATION_ID,
 };
 use crate::stored::Stored;
-
-impl RuntimeKernel {
-    pub fn env_names_resident_cycle(&self, env: &orbit_common::Env) -> bool {
-        self.stored().env_names_resident_cycle(env)
-    }
-
-    pub fn is_resident_cycle_run(&self, run_id: &str) -> bool {
-        self.stored().is_resident_cycle_run(run_id)
-    }
-
-    pub fn env_names_act_council(&self, env: &orbit_common::Env) -> bool {
-        self.stored().env_names_act_council(env)
-    }
-
-    pub fn is_act_council_run(&self, run_id: &str) -> bool {
-        self.stored().is_act_council_run(run_id)
-    }
-
-    pub fn admit_operator_operation(
-        &self,
-        operation_id: &str,
-        session_context: &ToolSessionContext,
-    ) -> Result<OperatorAuthorizer, OrbitError> {
-        self.stored()
-            .admit_operator_operation(operation_id, session_context)
-    }
-
-    pub fn authorize_command_operation(
-        &self,
-        command: &str,
-        subcommand: &str,
-    ) -> Result<(), OrbitError> {
-        self.stored()
-            .authorize_command_operation(command, subcommand)
-    }
-}
 
 impl Stored {
     /// Admit one governed operator operation against the process envelope as

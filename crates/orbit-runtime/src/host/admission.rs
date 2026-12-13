@@ -12,7 +12,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::RuntimeKernel;
 use crate::base::config::{CONFIG_TOML_FILE, validated_existing_config_root};
 use crate::host::Host;
 
@@ -82,36 +81,6 @@ impl AdmissionPolicy {
 pub(crate) struct CachedPolicy {
     stamps: [Option<(SystemTime, u64)>; 2],
     policy: Arc<AdmissionPolicy>,
-}
-
-impl RuntimeKernel {
-    pub fn current_resident_seats(&self) -> ResidentSeatSettings {
-        self.host().current_resident_seats()
-    }
-
-    pub fn mid_run_steering(&self) -> MidRunSteeringSettings {
-        self.host().mid_run_steering()
-    }
-
-    pub fn current_experiments_enabled(&self) -> bool {
-        self.host().current_experiments_enabled()
-    }
-
-    pub fn current_standing_drain(&self) -> StandingDrainSettings {
-        self.host().current_standing_drain()
-    }
-
-    pub fn provider_limit_policy(&self) -> ProviderLimitPolicy {
-        self.host().provider_limit_policy()
-    }
-
-    pub fn auto_concurrency_settings(&self) -> AutoConcurrencySettings {
-        self.host().auto_concurrency_settings()
-    }
-
-    pub fn admission_crew_settings(&self) -> Arc<AdmissionCrewSettings> {
-        self.host().admission_crew_settings()
-    }
 }
 
 impl Host {

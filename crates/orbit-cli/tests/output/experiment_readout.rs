@@ -87,7 +87,7 @@ impl Fixture {
         )
         .expect("create experiment");
         let started = experiment::change_experiment(
-            runtime.run(),
+            &runtime,
             "caption-check",
             ExperimentChange::Start,
             actor,
@@ -95,7 +95,7 @@ impl Fixture {
         .expect("start experiment");
         assert_eq!(started.status, "running");
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Assigned readout sample".into(),
                 description: "Settled so the intention-to-treat table renders.".into(),
@@ -106,8 +106,8 @@ impl Fixture {
             },
         )
         .expect("add task");
-        task::archive_task_as_operator(runtime.run(), &task.id, false).expect("archive task");
-        let workspace_id = runtime.workspace_id().expect("workspace id");
+        task::archive_task_as_operator(&runtime, &task.id, false).expect("archive task");
+        let workspace_id = runtime.base().workspace_id().expect("workspace id");
         let digest = started
             .arms
             .iter()

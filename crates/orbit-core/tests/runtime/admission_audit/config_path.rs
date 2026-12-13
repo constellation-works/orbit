@@ -1,11 +1,11 @@
 //! Sibling tests for `config_path.rs`: selecting the effective `config.toml`
 //! from a runtime's roots.
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use std::path::PathBuf;
 use tempfile::tempdir_in;
 
-fn test_runtime() -> (tempfile::TempDir, OrbitRuntime, PathBuf, PathBuf) {
+fn test_runtime() -> (tempfile::TempDir, Run, PathBuf, PathBuf) {
     let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("create tempdir");
     let global_root = root.path().join("global");
     let repo_root = root.path().join("repo");
@@ -44,6 +44,7 @@ fn config_path_rejects_a_symlink_without_reading_its_external_target() {
         .expect("symlink workspace config.toml");
 
     let error = runtime
+        .base()
         .config_path()
         .expect_err("symlinked workspace config must fail closed");
 

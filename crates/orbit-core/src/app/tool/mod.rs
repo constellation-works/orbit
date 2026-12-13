@@ -260,15 +260,14 @@ impl App for ToolApp {
     }
 
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         let outcome = match command {
             Command::List { all } => Outcome::Listed(if all {
-                crate::adapter::command::list_all_tools(runtime.host())?
+                crate::adapter::command::list_all_tools(core.host()?)?
             } else {
-                crate::adapter::command::list_tools(runtime.host())?
+                crate::adapter::command::list_tools(core.host()?)?
             }),
             Command::Show(name) => Outcome::Shown(Box::new(crate::adapter::command::show_tool(
-                runtime.host(),
+                core.host()?,
                 &name,
             )?)),
             Command::Add {
@@ -279,7 +278,7 @@ impl App for ToolApp {
                 parameters,
             } => {
                 crate::adapter::command::add_tool(
-                    runtime.host(),
+                    core.host()?,
                     &name,
                     &path,
                     &description,
@@ -288,19 +287,19 @@ impl App for ToolApp {
                 Outcome::Done
             }
             Command::Remove(name) => {
-                crate::adapter::command::remove_tool(runtime.host(), &name)?;
+                crate::adapter::command::remove_tool(core.host()?, &name)?;
                 Outcome::Done
             }
             Command::Enable(name) => {
-                crate::adapter::command::enable_tool(runtime.host(), &name)?;
+                crate::adapter::command::enable_tool(core.host()?, &name)?;
                 Outcome::Done
             }
             Command::Disable(name) => {
-                crate::adapter::command::disable_tool(runtime.host(), &name)?;
+                crate::adapter::command::disable_tool(core.host()?, &name)?;
                 Outcome::Done
             }
             Command::Doctor { .. } => {
-                Outcome::Diagnosed(crate::adapter::command::doctor(runtime.host())?)
+                Outcome::Diagnosed(crate::adapter::command::doctor(core.host()?)?)
             }
             Command::DryRun {
                 name,
@@ -310,7 +309,7 @@ impl App for ToolApp {
                 session,
             } => Outcome::DryRun(
                 crate::adapter::command::run_tool_dry_run_with_session_context(
-                    runtime.host(),
+                    core.host()?,
                     &name,
                     &input,
                     session,
@@ -326,7 +325,7 @@ impl App for ToolApp {
             } => {
                 let output =
                     crate::adapter::command::execute_tool_command_dispatch_with_session_context(
-                        runtime,
+                        core.run()?,
                         &name,
                         input,
                         agent,
@@ -345,7 +344,7 @@ impl App for ToolApp {
                 error,
             } => {
                 let output = crate::adapter::command::execute_in_process_tool_dispatch(
-                    runtime.host(),
+                    core.host()?,
                     &name,
                     input,
                     entry_point,
@@ -356,7 +355,7 @@ impl App for ToolApp {
                 Outcome::Executed(output)
             }
             Command::CliWorkspaceBinding => {
-                Outcome::CliWorkspaceBinding(Box::new(cli_workspace_binding(core)))
+                Outcome::CliWorkspaceBinding(Box::new(cli_workspace_binding(core.run()?)))
             }
         };
         Ok(outcome)
@@ -368,8 +367,7 @@ pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
     exec::run::<ToolApp>(core, command)
 }
 
-fn cli_workspace_binding(core: &Core) -> CliWorkspaceBinding {
-    let runtime = core.runtime();
+fn cli_workspace_binding(runtime: &crate::runtime::Run) -> CliWorkspaceBinding {
     let (machine_id, machine_name) = match runtime.stored().automation_execution_location() {
         Some(location) => (location.machine_id.clone(), location.machine_name.clone()),
         None => (LOCAL_MACHINE_ID_FALLBACK.to_string(), None),

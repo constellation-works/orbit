@@ -5,8 +5,8 @@ use orbit_types::workflow::{ChildDispatch, JobRun, JobRunState, PipelineState, R
 use serde_json::json;
 
 use super::run::test_runtime;
-use crate::OrbitRuntime;
 use crate::app::run::record::state_write::set_run_state_write_hook;
+use crate::runtime::Run;
 use crate::runtime::run_isolated_test;
 
 fn detached_child(id: &str) -> ChildDispatch {
@@ -23,7 +23,7 @@ fn detached_child(id: &str) -> ChildDispatch {
 /// Commit worker progress precisely at the selected cancellation write boundary.
 /// The old read/write pair has already read its snapshot here; a transactional
 /// updater has not yet read its locked snapshot. No sleeps or scheduler races.
-fn commit_worker_at_write(runtime: OrbitRuntime, run: JobRun, remaining: usize) {
+fn commit_worker_at_write(runtime: Run, run: JobRun, remaining: usize) {
     set_run_state_write_hook(move || {
         if remaining > 1 {
             commit_worker_at_write(runtime, run, remaining - 1);
@@ -41,6 +41,7 @@ fn commit_worker_at_write(runtime: OrbitRuntime, run: JobRun, remaining: usize) 
             Ok(())
         };
         match runtime
+            .stored()
             .stores()
             .jobs()
             .update_run_state(&run.run_id, &mut checkpoint)
@@ -56,6 +57,7 @@ fn commit_worker_at_write(runtime: OrbitRuntime, run: JobRun, remaining: usize) 
                 checkpoint(run.state, &mut state).unwrap();
                 assert!(
                     runtime
+                        .stored()
                         .stores()
                         .jobs()
                         .initialize_run_state(&run.run_id, &state)
@@ -84,6 +86,7 @@ fn cancellation_writes_preserve_interleaved_worker_checkpoints_and_lineage() {
     ] {
         let (_root, runtime) = test_runtime();
         let run = runtime
+            .stored()
             .stores()
             .jobs()
             .insert_job_run(
@@ -104,6 +107,7 @@ fn cancellation_writes_preserve_interleaved_worker_checkpoints_and_lineage() {
             crate::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
         }
         runtime
+            .stored()
             .stores()
             .jobs()
             .mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
@@ -114,7 +118,7 @@ fn cancellation_writes_preserve_interleaved_worker_checkpoints_and_lineage() {
 
         let result =
             crate::app::run::record::action::cancel_job_run_with_reason_and_policy_and_signal(
-                runtime.run(),
+                &runtime,
                 &run.run_id,
                 "operator",
                 "test",

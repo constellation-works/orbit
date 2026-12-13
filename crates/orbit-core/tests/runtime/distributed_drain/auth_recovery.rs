@@ -52,7 +52,12 @@ fi
 "#).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     pair.follower_cli("claude", bin.to_str().unwrap());
-    let mut def = pair.follower.get_executor_def("claude").unwrap().unwrap();
+    let mut def = pair
+        .follower
+        .stored()
+        .get_executor_def("claude")
+        .unwrap()
+        .unwrap();
     def.auth_probe = probe.then(|| AuthProbe {
         args: vec!["auth-recovery-probe".into()],
         stdin: "Reply with exactly ORBIT_AUTH_OK.".into(),
@@ -62,7 +67,7 @@ fi
         },
         relogin_hint: "Run `claude login`.".into(),
     });
-    pair.follower.upsert_executor_def(&def).unwrap();
+    pair.follower.stored().upsert_executor_def(&def).unwrap();
     bin
 }
 
@@ -86,7 +91,7 @@ fn run_leaf(pair: &Pair, leaf: &str) -> Result<DispatchOutcome, orbit_engine::Di
         )
     };
     orbit_engine::activity_job::cli_runner::run_cli_backend(
-        &orbit_core::test_support::EngineHost::new(pair.follower.run()),
+        &orbit_core::test_support::EngineHost::new(&pair.follower),
         &spec,
         "auth_fixture_leaf",
         leaf,
@@ -284,7 +289,7 @@ fn auth_probe_backoff_recovery_fixture(binary: &str) {
     assert!(recovery.recovered_at.is_some());
     assert_eq!(recovery.recovery_source.as_deref(), Some("auth_probe"));
     assert!(
-        orbit_core::unit::distributed::pull_drain_crew_window(pair.follower.run(), &drain)
+        orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
             .unwrap()
             .unwrap()
             .auth_exclusions
@@ -378,7 +383,7 @@ fn only_declared_auth_exclusions_probe_and_timeout_keeps_them_excluded() {
         );
         if expect_probe {
             let window =
-                orbit_core::unit::distributed::pull_drain_crew_window(pair.follower.run(), &drain)
+                orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
                     .unwrap()
                     .unwrap();
             assert_eq!(window.auth_exclusions.len(), 1);
@@ -386,7 +391,7 @@ fn only_declared_auth_exclusions_probe_and_timeout_keeps_them_excluded() {
             assert!(window.auth_exclusions[0].next_probe_at.unwrap() > Utc::now());
         } else {
             let window =
-                orbit_core::unit::distributed::pull_drain_crew_window(pair.follower.run(), &drain)
+                orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
                     .unwrap()
                     .unwrap();
             // A non-auth failure never records an exclusion; an undeclared
@@ -448,7 +453,12 @@ fn a_crew_account_auth_failure_excludes_and_recovers_only_that_crew() {
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     pair.follower_cli("claude", bin.to_str().unwrap());
-    let mut def = pair.follower.get_executor_def("claude").unwrap().unwrap();
+    let mut def = pair
+        .follower
+        .stored()
+        .get_executor_def("claude")
+        .unwrap()
+        .unwrap();
     def.auth_probe = Some(AuthProbe {
         args: vec!["auth-recovery-probe".into()],
         stdin: "Reply with exactly ORBIT_AUTH_OK.".into(),
@@ -458,7 +468,7 @@ fn a_crew_account_auth_failure_excludes_and_recovers_only_that_crew() {
         },
         relogin_hint: "Run `claude login`.".into(),
     });
-    pair.follower.upsert_executor_def(&def).unwrap();
+    pair.follower.stored().upsert_executor_def(&def).unwrap();
 
     let drain = pair.run_drain();
     let leaf = pair.running_leaf(&drain, 1);

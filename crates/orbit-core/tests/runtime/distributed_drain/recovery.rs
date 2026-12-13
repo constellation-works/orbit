@@ -45,7 +45,7 @@ fn recovery_uses_machine_bound_run_evidence_and_its_own_crew_draw() {
     assert_eq!(pair.owner_status(&task_id), "blocked");
     assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
 
-    let owner_repo = pair.wire.owner.paths().repo_root.clone();
+    let owner_repo = pair.wire.owner.base().paths().repo_root.clone();
     std::fs::write(owner_repo.join(".gitignore"), ".orbit/\n").unwrap();
     for args in [
         vec!["init", "-q", "-b", "main"],
@@ -87,7 +87,7 @@ model = "fixture-b"
     )
     .unwrap();
     orbit_core::bootstrap::init::init_workspace_at_root(
-        &pair.wire.owner.global_root(),
+        &pair.wire.owner.base().global_root(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,
             refresh_defaults: true,
@@ -97,7 +97,7 @@ model = "fixture-b"
     .expect("seed shipped recovery job and activities");
     let owner = calm_host(orbit_core::runtime::with_automation_machine_identity(
         orbit_core::composition::from_roots(
-            &pair.wire.owner.global_root(),
+            &pair.wire.owner.base().global_root(),
             &owner_repo.join(".orbit"),
         )
         .unwrap(),
@@ -109,15 +109,15 @@ model = "fixture-b"
             .is_none()
     );
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     assert!(jobs.get_job_run(&leaf).unwrap().is_none());
     let unrelated = jobs
         .insert_job_run("owner_unrelated_job", 1, Utc::now(), None, None)
         .unwrap();
-    let workspace_id = owner.workspace_id().unwrap();
-    owner.sqlite_store().unwrap().with_transaction(|tx| {
+    let workspace_id = owner.base().workspace_id().unwrap();
+    owner.stored().sqlite_store().unwrap().with_transaction(|tx| {
         tx.connection().execute(
             "UPDATE job_runs SET run_id = ?1, resolved_crew = 'owner_only_crew', crew_model = 'gpt-6-sol' WHERE workspace_id = ?2 AND run_id = ?3",
             [leaf.as_str(), workspace_id.as_str(), unrelated.run_id.as_str()],
@@ -149,7 +149,7 @@ model = "fixture-b"
         .unwrap();
 
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        &owner,
         "orbit.task.show",
         json!({"id": task_id}),
     )
@@ -165,7 +165,7 @@ model = "fixture-b"
         json!({"task_id": task_id, "run_id": leaf}),
     ] {
         assert_eq!(
-            orbit_core::test_support::EngineHost::new(owner.run())
+            orbit_core::test_support::EngineHost::new(&owner)
                 .activity_implementer_identity(&input)
                 .unwrap(),
             (None, None),
@@ -183,10 +183,10 @@ model = "fixture-b"
     .unwrap();
     std::fs::set_permissions(&provider, std::fs::Permissions::from_mode(0o755)).unwrap();
     follower_cli(&owner, "codex", "sh");
-    let mut executor = owner.get_executor_def("codex").unwrap().unwrap();
+    let mut executor = owner.stored().get_executor_def("codex").unwrap().unwrap();
     executor.command = Some(provider.to_string_lossy().to_string());
     executor.sandbox = Some(ExecutorSandboxKind::Off);
-    owner.upsert_executor_def(&executor).unwrap();
+    owner.stored().upsert_executor_def(&executor).unwrap();
 
     let views = task::blocked_recovery_view(owner.stored(), Utc::now()).unwrap();
     assert_eq!(views.len(), 1);
@@ -207,8 +207,7 @@ model = "fixture-b"
     let job = orbit_core::app::run::show_job_catalog_entry(owner.host(), BLOCKED_TASK_RECOVERY_JOB)
         .unwrap();
     let recovery =
-        orbit_core::app::run::run_job_v2_from_yaml(owner.run(), &job.path, input.to_json())
-            .unwrap();
+        orbit_core::app::run::run_job_v2_from_yaml(&owner, &job.path, input.to_json()).unwrap();
     assert!(recovery.success, "{recovery:#?}");
     let prepared = &recovery.pipeline["prepare"]["recovery"];
     assert_eq!(prepared["run_id"], leaf);
@@ -243,7 +242,7 @@ model = "fixture-b"
             .collect::<Vec<_>>(),
         [("recovery_a", 7), ("recovery_b", 3)]
     );
-    let config = orbit_core::test_support::EngineHost::new(owner.run())
+    let config = orbit_core::test_support::EngineHost::new(&owner)
         .agent_crew_config_for_input(&json!({
             "run_id": leaf,
             "job_run_id": recovery.run_id,
@@ -253,7 +252,7 @@ model = "fixture-b"
         .unwrap();
     assert_eq!(
         config,
-        orbit_core::test_support::EngineHost::new(owner.run())
+        orbit_core::test_support::EngineHost::new(&owner)
             .agent_crew_config_for_input(&json!({"crew": frozen.crew}))
             .unwrap()
             .unwrap()
@@ -302,7 +301,7 @@ model = "fixture-b"
         let run = local_jobs
             .insert_job_run("local_failure_job", 1, Utc::now(), None, None)
             .unwrap();
-        owner.sqlite_store().unwrap().with_transaction(|tx| {
+        owner.stored().sqlite_store().unwrap().with_transaction(|tx| {
             tx.connection().execute(
                 "UPDATE job_runs SET resolved_crew = 'recorded_local_crew', crew_model = 'gpt-6-sol' WHERE workspace_id = ?1 AND run_id = ?2",
                 [workspace_id.as_str(), run.run_id.as_str()],
@@ -335,7 +334,7 @@ model = "fixture-b"
             .finalize_job_run(&run.run_id, JobRunState::Failed, Utc::now(), None)
             .unwrap();
         let task = task::add_task(
-            owner.run(),
+            &owner,
             orbit_core::app::task::TaskAddParams {
                 title: "Local recovery evidence".into(),
                 plan: "Exercise recorded run evidence".into(),
@@ -345,7 +344,7 @@ model = "fixture-b"
             },
         )
         .unwrap();
-        orbit_core::test_support::EngineHost::new(owner.run())
+        orbit_core::test_support::EngineHost::new(&owner)
             .apply_task_automation_update(
                 &task.id,
                 orbit_engine::TaskAutomationUpdate {
@@ -355,7 +354,7 @@ model = "fixture-b"
                 },
             )
             .unwrap();
-        orbit_core::test_support::EngineHost::new(owner.run())
+        orbit_core::test_support::EngineHost::new(&owner)
             .apply_task_automation_update(
                 &task.id,
                 orbit_engine::TaskAutomationUpdate {
@@ -369,7 +368,7 @@ model = "fixture-b"
         let task = task::get_task(owner.stored(), &task.id).unwrap();
         assert_eq!(task.job_run_machine, location);
         let shown = orbit_core::adapter::tool_execution::run_tool(
-            owner.run(),
+            &owner,
             "orbit.task.show",
             json!({"id": task.id}),
         )
@@ -377,7 +376,7 @@ model = "fixture-b"
         assert_eq!(shown["resolved_crew"], "recorded_local_crew");
         assert_eq!(shown["crew_model"], "gpt-6-sol");
         assert_eq!(
-            orbit_core::test_support::EngineHost::new(owner.run())
+            orbit_core::test_support::EngineHost::new(&owner)
                 .activity_implementer_identity(&json!({"task_id": task.id}))
                 .unwrap(),
             (Some("codex".into()), Some("codex".into()))
@@ -395,8 +394,7 @@ model = "fixture-b"
             observed: task::final_recovery_revision(owner.stored(), &task).unwrap(),
         };
         let recovery =
-            orbit_core::app::run::run_job_v2_from_yaml(owner.run(), &job.path, input.to_json())
-                .unwrap();
+            orbit_core::app::run::run_job_v2_from_yaml(&owner, &job.path, input.to_json()).unwrap();
         assert!(recovery.success, "{recovery:#?}");
         let prepared = &recovery.pipeline["prepare"]["recovery"];
         assert_eq!(prepared["failed_step_id"], "local_failure_step");
@@ -426,14 +424,15 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
     pair.pass(&drain);
     let owner = &pair.wire.owner;
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run("unrelated_delivery", 1, Utc::now(), None, None)
         .unwrap();
-    let workspace = owner.workspace_id().unwrap();
+    let workspace = owner.base().workspace_id().unwrap();
     owner
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -452,7 +451,7 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
         .unwrap();
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
         task::update_task_as_human(
-            owner.run(),
+            owner,
             &task,
             TaskUpdateParams {
                 status: Some(status),
@@ -466,7 +465,7 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
     }
     assert!(
         task::update_task_as_human(
-            owner.run(),
+            owner,
             &task,
             TaskUpdateParams {
                 status: Some(TaskStatus::Done),
@@ -484,7 +483,7 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
 
     // Seed the other collision shape with the same verified live process.
     // Re-delivering Start to a terminal run is deliberately a no-op.
-    owner.sqlite_store().unwrap().with_transaction(|tx| {
+    owner.stored().sqlite_store().unwrap().with_transaction(|tx| {
         tx.connection().execute(
             "UPDATE job_runs SET state = 'running', finished_at = NULL, duration_ms = NULL WHERE workspace_id = ?1 AND run_id = ?2",
             [workspace.as_str(), leaf.as_str()],
@@ -496,7 +495,7 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
         JobRunState::Running
     );
     task::update_task_as_human(
-        owner.run(),
+        owner,
         &task,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -570,7 +569,7 @@ fn a_claimed_leaf_final_recovery_decision_is_applied_by_the_owner_through_settle
     let seen = at_settlement.clone();
     *pair.wire.before_settle.lock().unwrap() = Some(Box::new(move || {
         let task = orbit_core::adapter::tool_execution::run_tool(
-            owner.run(),
+            &owner,
             "orbit.task.show",
             json!({"id": task_id}),
         );
@@ -677,7 +676,7 @@ fn a_friction_the_claimed_recovery_records_leaves_its_requeue_standing() {
     .unwrap();
 
     orbit_core::adapter::tool_execution::run_tool(
-        bound.run(),
+        &bound,
         "orbit.friction.add",
         json!({"body": "The golden fixtures timed out.", "model": "codex"}),
     )
@@ -789,7 +788,7 @@ fn an_exhausted_claimed_review_requeues_onto_a_new_claim() {
 
     // The leaf's before-PR review spent its claim's whole budget on the
     // candidate it synchronized.
-    let follower_workspace = pair.follower.workspace_id().unwrap();
+    let follower_workspace = pair.follower.base().workspace_id().unwrap();
     let mut ledger = ReviewLedger::new(
         &format!("{follower_workspace}/{task}/main/{}", first.claim_id),
         vec![task.clone()],
@@ -798,6 +797,7 @@ fn an_exhausted_claimed_review_requeues_onto_a_new_claim() {
     );
     ledger.consumed_seconds = 1_800;
     pair.follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
@@ -879,7 +879,7 @@ fn an_exhausted_claimed_review_requeues_onto_a_new_claim() {
 
     // The operator runs the requeue the action names.
     task::requeue_task_as_operator(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         "requeue after the claimed leaf exhausted its review budget",
         task::OperatorRequeueDisposition::Resume,
@@ -955,7 +955,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     assert_eq!(pair.owner_status(&task), "blocked");
     assert_eq!(kept_records(&task), 0, "no candidate, no record");
     let requeued = task::requeue_task_as_operator(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         "nothing to keep",
         task::OperatorRequeueDisposition::Resume,
@@ -1008,7 +1008,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
 
     // The operator rewrites the task: the candidate implements the old one.
     task::update_task_as_human(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("A rewritten task the candidate does not implement.".into()),
@@ -1018,7 +1018,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     )
     .expect("the operator edits the task");
     let refused = task::requeue_task_as_operator(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         "keep the candidate",
         task::OperatorRequeueDisposition::Resume,
@@ -1035,7 +1035,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     assert_eq!(pair.owner_status(&task), "blocked", "nothing was changed");
     let owner = &pair.wire.owner;
     let freshness = || {
-        orbit_core::test_support::EngineHost::new(owner.run())
+        orbit_core::test_support::EngineHost::new(owner)
             .kept_claim_candidate(&task)
             .unwrap()
             .expect("the claim kept a candidate")
@@ -1048,7 +1048,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     );
     assert!(
         task::task_has_discardable_candidate(
-            owner.run(),
+            owner,
             &task::get_task(owner.stored(), &task).unwrap()
         )
         .unwrap(),
@@ -1056,7 +1056,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     );
 
     let discarded = task::requeue_task_as_operator(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         "start over on the rewritten task",
         task::OperatorRequeueDisposition::DiscardCandidate,
@@ -1072,14 +1072,14 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     );
     assert!(
         !task::task_has_discardable_candidate(
-            owner.run(),
+            owner,
             &task::get_task(owner.stored(), &task).unwrap()
         )
         .unwrap(),
         "a discarded candidate is no longer discardable"
     );
     let repeated = task::requeue_task_as_operator(
-        owner.run(),
+        owner,
         &task,
         "again",
         task::OperatorRequeueDisposition::DiscardCandidate,
@@ -1157,7 +1157,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     assert_eq!(pair.owner_status(&task), "blocked");
 
     let kept = task::requeue_task_as_operator(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         "keep the pushed candidate",
         task::OperatorRequeueDisposition::Resume,
@@ -1189,7 +1189,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     assert_eq!(pair.owner_status(&task), "blocked");
 
     let again = task::requeue_task_as_operator(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         "the later claim kept nothing",
         task::OperatorRequeueDisposition::Resume,
@@ -1231,7 +1231,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
     task::update_task_as_human(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("A rewritten task the candidate does not implement.".into()),
@@ -1241,7 +1241,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     )
     .expect("the operator edits the task");
     let refused = task::requeue_task_as_operator(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         "keep the candidate",
         task::OperatorRequeueDisposition::Resume,
@@ -1258,7 +1258,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     assert_eq!(pair.owner_status(&task), "blocked", "nothing was changed");
 
     let discarded = task::requeue_task_as_operator(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         "start over on the rewritten task",
         task::OperatorRequeueDisposition::DiscardCandidate,
@@ -1347,7 +1347,7 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
             match intervention {
                 "description" | "criteria" => {
                     task::update_task_as_human(
-                        owner.run(),
+                        owner,
                         &claim.task_id,
                         TaskUpdateParams {
                             description: (intervention == "description")
@@ -1367,7 +1367,7 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
                         TaskStatus::Blocked,
                     ] {
                         task::update_task_as_human(
-                            owner.run(),
+                            owner,
                             &claim.task_id,
                             TaskUpdateParams {
                                 status: Some(status),
@@ -1382,7 +1382,7 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
                     // Run bookkeeping may advance updated_at without granting
                     // a new lifecycle episode or invalidating this recovery.
                     task::update_task_as_human(
-                        owner.run(),
+                        owner,
                         &claim.task_id,
                         TaskUpdateParams {
                             execution_summary: Some("settlement transport retried".into()),
@@ -1703,7 +1703,7 @@ fn a_moved_failure_revision_is_refused_without_a_fetch() {
         orbit_types::task::TaskStatus::Blocked
     );
     task::update_task_as_human(
-        owner.run(),
+        owner,
         &claim.task_id,
         task::TaskUpdateParams {
             description: Some("operator revised request".into()),
@@ -1832,14 +1832,14 @@ fn a_sync_base_conflict_without_a_no_diff_decision_still_releases() {
 
 fn bound_owner(mode: ShipMode) -> Pair {
     let pair = Pair::with_owner_host("", "", &[None], |owner| {
-        let repo = owner.paths().repo_root.clone();
+        let repo = owner.base().paths().repo_root.clone();
         calm_host(orbit_core::runtime::with_automation_machine_identity(
             orbit_core::composition::from_roots_with_binding(
-                &owner.global_root(),
+                &owner.base().global_root(),
                 &repo.join(".orbit"),
                 orbit_core::runtime::WorkspaceRuntimeBinding {
-                    logical_workspace_id: owner.workspace_id().unwrap(),
-                    task_partition_id: owner.workspace_id().unwrap(),
+                    logical_workspace_id: owner.base().workspace_id().unwrap(),
+                    task_partition_id: owner.base().workspace_id().unwrap(),
                     owner_machine_id: Some(OWNER.into()),
                     checkout_role: None,
                     repo_root: repo,

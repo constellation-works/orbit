@@ -2723,7 +2723,7 @@ or run the built CLI where it already sets up the state:
   sparse file larger than every limit instead of one byte past each private
   limit, so it does not pin the limit values.
 - `workspace` (`agent_rules`, `layout_version`, `doctor_runtime`) calls
-  `inject_agent_rules`, `OrbitRuntime::from_roots` with `migrate_dry_run_at`,
+  `inject_agent_rules`, `composition::from_roots` with `migrate_dry_run_at`,
   the `task-relations` probe from `doctor_report_probes`, and the graph and
   stale-lock repair functions in the doctor app.
 - `task` (`task_registry_recovery`) calls `inspect_task_store_partitions` and

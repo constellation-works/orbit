@@ -60,7 +60,7 @@ fn combined_findings_remain_readable_with_near_limit_results_and_json_escaping()
             || {},
             || {},
             || {
-                orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+                orbit_core::test_support::EngineHost::new(&fixture.runtime)
                     .run_deterministic(
                         "fulfil_review_evidence",
                         &json!({}),
@@ -90,7 +90,7 @@ fn combined_findings_remain_readable_with_near_limit_results_and_json_escaping()
 
         let read = |path: &str| {
             orbit_core::adapter::command::execute_tool_command(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.task.artifact",
                 json!({"action": "get", "id": fixture.task_id, "path": path}),
                 None,

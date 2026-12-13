@@ -62,6 +62,7 @@ fn admit(f: &Fixture) -> Admitted {
 fn admit_with(f: &Fixture, unset: bool) -> Admitted {
     if unset {
         f.runtime
+            .stored()
             .stores()
             .task_documents()
             .update_task_document(
@@ -76,7 +77,7 @@ fn admit_with(f: &Fixture, unset: bool) -> Admitted {
             .unwrap();
     }
     let submitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         f.submit(f.inspect()),
     )
@@ -145,7 +146,7 @@ fn write_back(f: &Fixture, admitted: &Admitted, tie: Tie) {
     if matches!(tie, Tie::UnknownBeforeCrew) {
         recorded.unknown.push(CrewAssignmentField::BeforeCrew);
     }
-    let stores = f.runtime.stores();
+    let stores = f.runtime.stored().stores();
     stores
         .task_documents()
         .update_task_document(
@@ -183,11 +184,12 @@ fn write_back(f: &Fixture, admitted: &Admitted, tie: Tie) {
         input["crew"] = json!(REPLACEMENT);
         input["crew_selection"]["crew"] = json!(REPLACEMENT);
         f.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&f.runtime.workspace_id().unwrap(), &run, None)
+                    .put(&f.runtime.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
     }
@@ -262,7 +264,7 @@ pub(super) fn non_system_crew_change_after_write_back_refuses_task_meaning() {
     let admitted = admit(&f);
     write_back(&f, &admitted, Tie::ThisRun);
     task::update_task_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         TaskUpdateParams {
             crew: Some(admitted.from),
@@ -280,7 +282,7 @@ pub(super) fn description_change_after_write_back_refuses_task_meaning() {
     let admitted = admit(&f);
     write_back(&f, &admitted, Tie::ThisRun);
     task::update_task_with_identity(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         TaskUpdateParams {
             description: Some("Repair every compiler error".into()),
@@ -299,7 +301,7 @@ pub(super) fn acceptance_criterion_change_after_write_back_refuses_task_meaning(
     let admitted = admit(&f);
     write_back(&f, &admitted, Tie::ThisRun);
     task::update_task_with_identity(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         TaskUpdateParams {
             acceptance_criteria: Some(vec!["Open a new PR".into()]),
@@ -318,7 +320,7 @@ pub(super) fn context_files_change_after_write_back_refuses_task_meaning() {
     let admitted = admit(&f);
     write_back(&f, &admitted, Tie::ThisRun);
     task::update_task_with_identity(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         TaskUpdateParams {
             context_files: Some(vec!["file:source.txt".into()]),
@@ -378,7 +380,7 @@ pub(super) fn unset_crew_write_back_passes_candidate_resume() {
 pub(super) fn provider_limit_draw_from_unset_crew_passes_candidate_resume() {
     let f = Fixture::with_medium_pool();
     task::update_task_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         TaskUpdateParams {
             complexity: Some(TaskComplexity::Medium),

@@ -75,7 +75,7 @@ pub(super) fn raise_block_triage(f: &Fixture) -> DecisionRequest {
         "block_triage".to_string(),
         Utc::now().max(blocked_at),
     );
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             orbit_engine::TaskAutomationUpdate {
@@ -93,7 +93,7 @@ pub(super) fn answer(
     option: &str,
 ) -> Result<(), orbit_common::OrbitError> {
     orbit_core::app::task::answer_decision_request_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &request.id,
         option,
         None,
@@ -142,7 +142,7 @@ fn a_rewrite_answer_discards_the_candidate_it_invalidates() {
         "the discarded candidate's pull request is closed"
     );
     assert_eq!(
-        orbit_core::app::task::get_decision_request(f.runtime.run(), &request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -181,7 +181,7 @@ fn a_remaining_refusal_names_a_route_the_answering_surface_has() {
     let (f, _) = escalated_handoff_fixture(None, None);
     let request = raise_block_triage(&f);
     task::update_task_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         TaskUpdateParams {
             description: Some("Edited by hand after the publication".into()),
@@ -240,7 +240,7 @@ pub(super) fn park_source(f: &mut Fixture, state: JobRunState, decision_hold: bo
     }
     save_run(f, &run);
     if decision_hold {
-        let recorded = orbit_core::test_support::EngineHost::new(f.runtime.run())
+        let recorded = orbit_core::test_support::EngineHost::new(&f.runtime)
             .complete_job_run_step(
                 &run.run_id,
                 &orbit_store::contract::JobRunStepParams {
@@ -309,7 +309,7 @@ fn raise_split(f: &Fixture, rewrite_criteria: bool) -> DecisionRequest {
         "block_triage".to_string(),
         Utc::now().max(blocked_at),
     );
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             orbit_engine::TaskAutomationUpdate {
@@ -351,7 +351,7 @@ fn a_held_review_decision_split_applies_the_rewrite() {
         follow_up.relations
     );
     assert_eq!(
-        orbit_core::app::task::get_decision_request(f.runtime.run(), &request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -436,7 +436,7 @@ fn a_running_delivery_refuses_the_split_without_filing_it() {
         history
     );
     assert_eq!(
-        orbit_core::app::task::get_decision_request(f.runtime.run(), &request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -487,7 +487,7 @@ fn a_held_run_without_a_review_decision_refuses_the_split() {
         ["Continue the same PR"]
     );
     assert_eq!(
-        orbit_core::app::task::get_decision_request(f.runtime.run(), &request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -542,7 +542,7 @@ fn a_conflicting_held_pull_request_is_repaired_through_source_repair() {
     with_rework["source_repair"]["unmet_acceptance"] = json!("the PR conflicts with its base");
     with_rework["source_repair"]["policy_digest"] = json!("policy");
     let refusal = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         with_rework,
     )
@@ -556,7 +556,7 @@ fn a_conflicting_held_pull_request_is_repaired_through_source_repair() {
 
     // The named route: inspect, then submit without rework fields.
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         f.submit(binding),
     )
@@ -564,7 +564,7 @@ fn a_conflicting_held_pull_request_is_repaired_through_source_repair() {
     assert_eq!(admitted["retry_source_run_id"], f.source.run_id);
     assert_eq!(status(&f), TaskStatus::InProgress);
     assert_eq!(
-        orbit_core::app::task::get_decision_request(f.runtime.run(), &request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -590,7 +590,7 @@ pub(super) fn plant_open_low_finding(f: &Fixture) {
             line: "`low-1` [low, open] one low finding remains open".into(),
         }],
     };
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             orbit_engine::TaskAutomationUpdate {
@@ -602,7 +602,7 @@ pub(super) fn plant_open_low_finding(f: &Fixture) {
 }
 
 fn offered(f: &Fixture, request: &DecisionRequest) -> DecisionRequest {
-    orbit_core::app::task::get_task_decision_requests(f.runtime.run(), &f.task)
+    orbit_core::app::task::get_task_decision_requests(&f.runtime, &f.task)
         .unwrap()
         .into_iter()
         .find(|candidate| candidate.id == request.id)
@@ -804,7 +804,7 @@ fn a_running_handoff_rewrite_refuses_because_the_run_is_live() {
         history
     );
     assert_eq!(
-        orbit_core::app::task::get_decision_request(f.runtime.run(), &request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,

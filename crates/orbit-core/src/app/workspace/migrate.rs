@@ -86,9 +86,9 @@ impl MigrateStatus {
 }
 
 pub(super) fn apply(core: &Core) -> Result<MigrateStatus, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.stored()?;
     let orbit_dir = runtime.base().shared_root();
-    let store = runtime.stored().sqlite_store()?;
+    let store = runtime.sqlite_store()?;
     backfill_friction_identities(&store)?;
     let schema_version = store.schema_version()?;
 
@@ -101,12 +101,8 @@ pub(super) fn apply(core: &Core) -> Result<MigrateStatus, OrbitError> {
         binary_version: env!("CARGO_PKG_VERSION"),
         pending_layout: layout::pending_layout_migrations(&orbit_dir)?,
         pending_schema: pending_schema_migrations_after(schema_version),
-        applied_layout: runtime.stored().layout_upgrade_report().applied.clone(),
-        layout_forward_compatible: runtime
-            .stored()
-            .layout_upgrade_report()
-            .forward_compatible
-            .clone(),
+        applied_layout: runtime.layout_upgrade_report().applied.clone(),
+        layout_forward_compatible: runtime.layout_upgrade_report().forward_compatible.clone(),
         schema_forward_compatible: store.forward_compatible_open().cloned(),
     })
 }

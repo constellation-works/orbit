@@ -272,12 +272,7 @@ impl App for RoutineApp {
                 name,
                 enabled,
                 statuses,
-            } => Outcome::EnabledSet(toggle::set_enabled(
-                core.runtime(),
-                &name,
-                enabled,
-                statuses,
-            )?),
+            } => Outcome::EnabledSet(toggle::set_enabled(core.run()?, &name, enabled, statuses)?),
             Command::Dashboard(origin, write) => {
                 Outcome::Dashboard(dashboard::write(core, &origin.machine_name, write)?)
             }

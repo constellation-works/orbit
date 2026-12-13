@@ -8,7 +8,7 @@
 
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task::{self, DecisionSubmitCaller, DecisionSubmitParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::scripts::{self, ScriptGrantOptions, ScriptGrantState};
 use orbit_engine::Dispatch;
 use orbit_engine::{ScriptStepRequest, ScriptStepRun};
@@ -34,7 +34,7 @@ const AUTH_PASS: &str = "mx.example.com; dkim=pass header.d=example.com; spf=pas
 struct Fixture {
     _root: TempDir,
     repo: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl Fixture {
@@ -62,7 +62,7 @@ impl Fixture {
         format!(
             "{:?}",
             orbit_core::app::run::run_job_v2_from_yaml(
-                self.runtime.run(),
+                &self.runtime,
                 &self.repo.join("sweep.yaml"),
                 json!({})
             )
@@ -70,7 +70,7 @@ impl Fixture {
     }
 
     fn open(&self) -> Vec<DecisionRequest> {
-        orbit_core::app::run::open_script_grant_requests(self.runtime.run()).unwrap()
+        orbit_core::app::run::open_script_grant_requests(&self.runtime).unwrap()
     }
 
     fn only_open(&self) -> (DecisionRequest, ScriptGrantRequest) {
@@ -86,7 +86,7 @@ impl Fixture {
     }
 
     fn current_digest(&self) -> String {
-        orbit_core::app::run::script_grant_overview(self.runtime.run())
+        orbit_core::app::run::script_grant_overview(&self.runtime)
             .unwrap()
             .into_iter()
             .find(|script| script.name == SCRIPT)
@@ -96,7 +96,7 @@ impl Fixture {
 
     fn answer(&self, request: &DecisionRequest, answer: &str) -> Result<DecisionRequest, String> {
         task::answer_decision_request_as_human(
-            self.runtime.run(),
+            &self.runtime,
             &request.id,
             answer,
             None,
@@ -108,7 +108,7 @@ impl Fixture {
 
     fn tool(&self, tool: &str, input: serde_json::Value, session: ToolSessionContext) -> String {
         match orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            self.runtime.run(),
+            &self.runtime,
             tool,
             input,
             None,
@@ -178,6 +178,7 @@ fn stored_script_grant_timeout_checks() {
         ));
         let mut grant = fx
             .runtime
+            .stored()
             .grant_script(
                 SCRIPT,
                 &ScriptGrantOptions {
@@ -187,25 +188,31 @@ fn stored_script_grant_timeout_checks() {
                 },
             )
             .unwrap();
-        let bytes = fx.runtime.granted_script_bytes(SCRIPT).unwrap().unwrap();
+        let bytes = fx
+            .runtime
+            .stored()
+            .granted_script_bytes(SCRIPT)
+            .unwrap()
+            .unwrap();
         // Reproduce a legacy grant, including a valid authorization witness:
         // admission now rejects these ceilings, but persisted rows survive.
         grant.limits.timeout_max_seconds = seconds;
         fx.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| tx.script_grant().put(&grant))
             .unwrap();
         scripts::record_script_grant_witness(
-            &fx.runtime.global_root(),
+            &fx.runtime.base().global_root(),
             &grant,
             &bytes.manifest,
             &bytes.entry,
         )
         .unwrap();
-        scripts::verify_script_grant_witness(&fx.runtime.global_root(), &grant).unwrap();
+        scripts::verify_script_grant_witness(&fx.runtime.base().global_root(), &grant).unwrap();
 
-        let status = fx.runtime.script_status(SCRIPT).unwrap().unwrap();
+        let status = fx.runtime.stored().script_status(SCRIPT).unwrap().unwrap();
         if seconds == bound {
             assert_eq!(status.state, ScriptGrantState::Granted, "{}", status.detail);
         } else {
@@ -238,13 +245,14 @@ fn stored_script_grant_timeout_checks() {
 
         let expected_code = if seconds == bound {
             assert_eq!(
-                fx.runtime.verified_script_grant(SCRIPT).unwrap(),
+                fx.runtime.stored().verified_script_grant(SCRIPT).unwrap(),
                 Some(grant.clone())
             );
             script_refusal::GRANT_INSUFFICIENT
         } else {
             let error = fx
                 .runtime
+                .stored()
                 .verified_script_grant(SCRIPT)
                 .expect_err("a witnessed legacy grant must still satisfy the timeout bound")
                 .to_string();
@@ -265,7 +273,7 @@ fn stored_script_grant_timeout_checks() {
             message,
             record,
         } = Dispatch::run_script_step(
-            &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&fx.runtime),
             &ScriptStepRequest {
                 run_id: "stored-grant-timeout".to_string(),
                 step_id: "run".to_string(),
@@ -323,16 +331,23 @@ fn granted_bytes_come_from_the_verified_witness_snapshot() {
     let fx = fixture();
     let grant = fx
         .runtime
+        .stored()
         .grant_script(SCRIPT, &ScriptGrantOptions::default())
         .unwrap();
-    let granted = fx.runtime.granted_script_bytes(SCRIPT).unwrap().unwrap();
+    let granted = fx
+        .runtime
+        .stored()
+        .granted_script_bytes(SCRIPT)
+        .unwrap()
+        .unwrap();
     let snapshot =
-        scripts::read_verified_script_grant_witness(&fx.runtime.global_root(), &grant).unwrap();
+        scripts::read_verified_script_grant_witness(&fx.runtime.base().global_root(), &grant)
+            .unwrap();
 
     // A concurrent re-grant replaces the witness after verification. Its
     // integrity still matches the grant, so only the recorded bytes differ.
     scripts::record_script_grant_witness(
-        &fx.runtime.global_root(),
+        &fx.runtime.base().global_root(),
         &grant,
         b"kind: Other\n",
         b"#!/bin/sh\nexit 9\n",
@@ -342,7 +357,12 @@ fn granted_bytes_come_from_the_verified_witness_snapshot() {
     let bytes = snapshot.granted_bytes().unwrap();
     assert_eq!(bytes.manifest, granted.manifest);
     assert_eq!(bytes.entry, granted.entry);
-    let replaced = fx.runtime.granted_script_bytes(SCRIPT).unwrap().unwrap();
+    let replaced = fx
+        .runtime
+        .stored()
+        .granted_script_bytes(SCRIPT)
+        .unwrap()
+        .unwrap();
     assert_eq!(replaced.manifest, b"kind: Other\n");
 }
 
@@ -351,9 +371,10 @@ fn a_symlinked_witness_is_refused_by_the_verified_read() {
     let fx = fixture();
     let grant = fx
         .runtime
+        .stored()
         .grant_script(SCRIPT, &ScriptGrantOptions::default())
         .unwrap();
-    let global = fx.runtime.global_root();
+    let global = fx.runtime.base().global_root();
     let path = scripts::script_grant_witness_path(&global, &grant.workspace_id, SCRIPT);
     let planted = global.join("planted-witness.json");
     std::fs::rename(&path, &planted).unwrap();
@@ -361,7 +382,10 @@ fn a_symlinked_witness_is_refused_by_the_verified_read() {
 
     let refused = scripts::read_verified_script_grant_witness(&global, &grant).unwrap_err();
     assert!(refused.contains("unreadable"), "{refused}");
-    fx.runtime.granted_script_bytes(SCRIPT).unwrap_err();
+    fx.runtime
+        .stored()
+        .granted_script_bytes(SCRIPT)
+        .unwrap_err();
 }
 
 #[cfg(not(unix))]
@@ -371,9 +395,10 @@ fn a_non_ascii_witness_hex_is_refused_without_panicking() {
     let fx = fixture();
     let grant = fx
         .runtime
+        .stored()
         .grant_script(SCRIPT, &ScriptGrantOptions::default())
         .unwrap();
-    let global = fx.runtime.global_root();
+    let global = fx.runtime.base().global_root();
     let path = scripts::script_grant_witness_path(&global, &grant.workspace_id, SCRIPT);
     let original = std::fs::read_to_string(&path).unwrap();
 
@@ -389,7 +414,10 @@ fn a_non_ascii_witness_hex_is_refused_without_panicking() {
         let snapshot = scripts::read_verified_script_grant_witness(&global, &grant).unwrap();
         let refused = snapshot.granted_bytes().unwrap_err().to_string();
         assert!(refused.contains("not hex"), "{field}: {refused}");
-        fx.runtime.granted_script_bytes(SCRIPT).unwrap_err();
+        fx.runtime
+            .stored()
+            .granted_script_bytes(SCRIPT)
+            .unwrap_err();
     }
 }
 
@@ -416,7 +444,7 @@ fn a_missing_grant_raises_one_request_and_a_repeat_refusal_reuses_it() {
 
     // The decision tool surface filters by the new gate.
     let listed = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        fx.runtime.run(),
+        &fx.runtime,
         "orbit.decision",
         json!({"action": "list", "gate": "script_grant"}),
         None,
@@ -441,6 +469,7 @@ fn a_human_answer_grants_the_reviewed_digest_and_the_step_passes_the_grant_gate(
     fx.answer(&request, "grant").expect("the human grants");
     let grant = fx
         .runtime
+        .stored()
         .verified_script_grant(SCRIPT)
         .unwrap()
         .expect("the answer wrote a verified grant");
@@ -481,6 +510,7 @@ fn a_stale_grant_raises_a_request_with_both_digests_and_the_diff() {
     ]);
     let old = fx
         .runtime
+        .stored()
         .grant_script(SCRIPT, &ScriptGrantOptions::default())
         .unwrap();
     fx.write_entry("echo '{\"changed\": true}'\n");
@@ -493,7 +523,7 @@ fn a_stale_grant_raises_a_request_with_both_digests_and_the_diff() {
         "-qam",
         "Report a change",
     ]);
-    let overview = orbit_core::app::run::script_grant_overview(fx.runtime.run())
+    let overview = orbit_core::app::run::script_grant_overview(&fx.runtime)
         .unwrap()
         .into_iter()
         .find(|script| script.name == SCRIPT)
@@ -541,7 +571,11 @@ fn an_answer_after_the_script_changed_is_refused_and_grants_nothing() {
         "{refused}"
     );
     assert!(
-        fx.runtime.verified_script_grant(SCRIPT).unwrap().is_none(),
+        fx.runtime
+            .stored()
+            .verified_script_grant(SCRIPT)
+            .unwrap()
+            .is_none(),
         "a refused answer writes no grant"
     );
 }
@@ -550,6 +584,7 @@ fn an_insufficient_grant_raises_a_request_naming_requested_and_granted() {
     let fx = fixture();
     fx.write_manifest("  requests:\n    network: https\n");
     fx.runtime
+        .stored()
         .grant_script(
             SCRIPT,
             &ScriptGrantOptions {
@@ -572,7 +607,12 @@ fn an_insufficient_grant_raises_a_request_naming_requested_and_granted() {
         Some(payload.digest.as_str())
     );
     fx.answer(&request, "grant").expect("the human widens");
-    let grant = fx.runtime.verified_script_grant(SCRIPT).unwrap().unwrap();
+    let grant = fx
+        .runtime
+        .stored()
+        .verified_script_grant(SCRIPT)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         grant.network,
         ScriptNetwork::Https,
@@ -586,6 +626,7 @@ fn a_requested_timeout_above_the_default_ceiling_is_granted_by_answer_and_dashbo
     let fx = fixture();
     fx.write_manifest("  requests:\n    timeout_seconds: 7200\n");
     fx.runtime
+        .stored()
         .grant_script(SCRIPT, &ScriptGrantOptions::default())
         .unwrap();
     let refused = fx.run();
@@ -601,7 +642,12 @@ fn a_requested_timeout_above_the_default_ceiling_is_granted_by_answer_and_dashbo
     );
     fx.answer(&request, "grant")
         .expect("the human grants the timeout");
-    let grant = fx.runtime.verified_script_grant(SCRIPT).unwrap().unwrap();
+    let grant = fx
+        .runtime
+        .stored()
+        .verified_script_grant(SCRIPT)
+        .unwrap()
+        .unwrap();
     assert_eq!(grant.limits.timeout_max_seconds, 7200);
     let rerun = fx.run();
     assert!(
@@ -620,7 +666,7 @@ fn a_requested_timeout_above_the_default_ceiling_is_granted_by_answer_and_dashbo
     fx.write_manifest("  requests:\n    timeout_seconds: 7200\n");
     let digest = fx.current_digest();
     let grant = orbit_core::app::run::grant_script_from_dashboard(
-        fx.runtime.run(),
+        &fx.runtime,
         SCRIPT,
         &digest,
         HUMAN.to_string(),
@@ -647,9 +693,15 @@ fn an_unrepresentable_timeout_is_refused_by_answer_and_dashboard_and_grants_noth
     let fx = fixture();
     fx.write_manifest(&manifest);
     fx.runtime
+        .stored()
         .grant_script(SCRIPT, &ScriptGrantOptions::default())
         .unwrap();
-    let before = fx.runtime.verified_script_grant(SCRIPT).unwrap().unwrap();
+    let before = fx
+        .runtime
+        .stored()
+        .verified_script_grant(SCRIPT)
+        .unwrap()
+        .unwrap();
     let refused = fx.run();
     assert!(refused.contains("grant_insufficient"), "{refused}");
     let (request, payload) = fx.only_open();
@@ -658,7 +710,12 @@ fn an_unrepresentable_timeout_is_refused_by_answer_and_dashboard_and_grants_noth
         .answer(&request, "grant")
         .expect_err("an unrepresentable timeout must not be granted by answer");
     assert!(error.contains("nothing was granted"), "{error}");
-    let after = fx.runtime.verified_script_grant(SCRIPT).unwrap().unwrap();
+    let after = fx
+        .runtime
+        .stored()
+        .verified_script_grant(SCRIPT)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         after.grant_id, before.grant_id,
         "the refused answer keeps the existing grant"
@@ -670,7 +727,7 @@ fn an_unrepresentable_timeout_is_refused_by_answer_and_dashboard_and_grants_noth
     fx.write_manifest(&manifest);
     let digest = fx.current_digest();
     let error = orbit_core::app::run::grant_script_from_dashboard(
-        fx.runtime.run(),
+        &fx.runtime,
         SCRIPT,
         &digest,
         HUMAN.to_string(),
@@ -678,7 +735,11 @@ fn an_unrepresentable_timeout_is_refused_by_answer_and_dashboard_and_grants_noth
     .expect_err("the dashboard must refuse an unrepresentable timeout");
     assert!(error.to_string().contains("nothing was granted"), "{error}");
     assert!(
-        fx.runtime.verified_script_grant(SCRIPT).unwrap().is_none(),
+        fx.runtime
+            .stored()
+            .verified_script_grant(SCRIPT)
+            .unwrap()
+            .is_none(),
         "the refused dashboard grant records no grant"
     );
 
@@ -686,19 +747,30 @@ fn an_unrepresentable_timeout_is_refused_by_answer_and_dashboard_and_grants_noth
     let fx = fixture();
     fx.write_manifest(&manifest);
     fx.runtime
+        .stored()
         .grant_script(SCRIPT, &ScriptGrantOptions::default())
         .unwrap();
-    let before = fx.runtime.verified_script_grant(SCRIPT).unwrap().unwrap();
+    let before = fx
+        .runtime
+        .stored()
+        .verified_script_grant(SCRIPT)
+        .unwrap()
+        .unwrap();
     let digest = fx.current_digest();
     let error = orbit_core::app::run::grant_script_from_dashboard(
-        fx.runtime.run(),
+        &fx.runtime,
         SCRIPT,
         &digest,
         HUMAN.to_string(),
     )
     .expect_err("the dashboard must refuse an unrepresentable timeout");
     assert!(error.to_string().contains("nothing was granted"), "{error}");
-    let after = fx.runtime.verified_script_grant(SCRIPT).unwrap().unwrap();
+    let after = fx
+        .runtime
+        .stored()
+        .verified_script_grant(SCRIPT)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         after.grant_id, before.grant_id,
         "the refused dashboard grant keeps the existing grant"
@@ -718,9 +790,9 @@ fn a_registered_channel_answer_writes_the_grant_with_channel_provenance() {
     .unwrap();
     fx.run();
     let (request, payload) = fx.only_open();
-    let token = task::mint_decision_token(fx.runtime.run(), CHANNEL, &request.id).unwrap();
+    let token = task::mint_decision_token(&fx.runtime, CHANNEL, &request.id).unwrap();
     task::submit_decision_via_channel(
-        fx.runtime.run(),
+        &fx.runtime,
         DecisionSubmitParams {
             channel: CHANNEL.to_string(),
             request_id: request.id.clone(),
@@ -736,7 +808,12 @@ fn a_registered_channel_answer_writes_the_grant_with_channel_provenance() {
         },
     )
     .expect("the bound channel relays the human's answer");
-    let grant = fx.runtime.verified_script_grant(SCRIPT).unwrap().unwrap();
+    let grant = fx
+        .runtime
+        .stored()
+        .verified_script_grant(SCRIPT)
+        .unwrap()
+        .unwrap();
     assert_eq!(grant.digest, payload.digest);
     assert_eq!(grant.provenance, format!("decision-channel {CHANNEL}"));
 }
@@ -753,7 +830,7 @@ fn agents_and_unauthorized_callbacks_cannot_answer_or_grant() {
     .unwrap();
     fx.run();
     let (request, _) = fx.only_open();
-    let token = task::mint_decision_token(fx.runtime.run(), CHANNEL, &request.id).unwrap();
+    let token = task::mint_decision_token(&fx.runtime, CHANNEL, &request.id).unwrap();
 
     // An agent session answering through the tool surface.
     let answer = fx.tool(
@@ -775,7 +852,7 @@ fn agents_and_unauthorized_callbacks_cannot_answer_or_grant() {
     );
     // An agent-attributed human answer.
     let attributed = task::answer_decision_request_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &request.id,
         "grant",
         None,
@@ -802,7 +879,7 @@ fn agents_and_unauthorized_callbacks_cannot_answer_or_grant() {
         ),
     ] {
         let error = task::submit_decision_via_channel(
-            fx.runtime.run(),
+            &fx.runtime,
             DecisionSubmitParams {
                 channel: CHANNEL.to_string(),
                 request_id: request.id.clone(),
@@ -819,7 +896,11 @@ fn agents_and_unauthorized_callbacks_cannot_answer_or_grant() {
         assert!(error.to_string().contains(reason), "{error}");
     }
     assert!(
-        fx.runtime.verified_script_grant(SCRIPT).unwrap().is_none(),
+        fx.runtime
+            .stored()
+            .verified_script_grant(SCRIPT)
+            .unwrap()
+            .is_none(),
         "no refused path wrote a grant"
     );
     let (still_open, _) = fx.only_open();

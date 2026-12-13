@@ -10,8 +10,7 @@
 //! step publishes T under a lease on P.
 
 use super::*;
-use crate::runtime::Base;
-use crate::runtime::recovery_authority::RecoveryAuthority;
+use crate::runtime::Stored;
 
 /// The unpublished tip the source run's certified chases carried the
 /// published head to, and the base the last chase landed it on.
@@ -36,7 +35,7 @@ struct ChaseLink {
 /// as current, another run's checkpoint, and an ambiguous fork end the
 /// chain. `None` when no certified chase moved the head.
 pub(super) fn certified_rebase_tip(
-    rt: &Base,
+    rt: &Stored,
     source_id: &str,
     state: &PipelineState,
     published: &str,
@@ -51,7 +50,7 @@ pub(super) fn certified_rebase_tip(
     if shaped.is_empty() {
         return Ok(None);
     }
-    let authority = RecoveryAuthority::open(&rt.global_root())?;
+    let authority = rt.recovery_authority()?;
     let mut links = Vec::new();
     for (step_id, checkpoint, link) in shaped {
         if authority.verify(source_id, step_id, checkpoint)? {

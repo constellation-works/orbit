@@ -19,7 +19,7 @@ impl<'a> Command<'a, (JobRun, Vec<RunAuditEvent>)> {
         Self::new(
             Operation::command("run", "events").target(Some("job_run"), run_id.map(str::to_owned)),
             move |core| {
-                let runtime = core.runtime();
+                let runtime = core.run()?;
                 let run = resolve_run(runtime, run_id, read)?;
                 let audit_steps = runtime.stored().collect_run_audit_steps(&run.run_id)?;
                 let step_filter = resolve_step_filter(&run, &audit_steps, step_id)?;
@@ -43,7 +43,7 @@ impl<'a> Command<'a, (JobRun, Vec<RunAuditEvent>)> {
         Self::new(
             Operation::command("run", "trace").target(Some("job_run"), run_id.map(str::to_owned)),
             move |core| {
-                let rt = core.runtime();
+                let rt = core.run()?;
                 let run = resolve_run(rt, run_id, RunRead::Reconcile)?;
                 let events = rt.stored().collect_run_audit_events(&run.run_id)?;
                 Ok((run, events))
@@ -101,7 +101,7 @@ impl<'a> Command<'a, LogSnapshot> {
         Self::new(
             Operation::command("run", "logs").target(Some("job_run"), id.map(str::to_owned)),
             move |core| {
-                let rt = core.runtime();
+                let rt = core.run()?;
                 let run = resolve_run(rt, id, read)?;
                 let steps = rt.stored().collect_run_audit_steps(&run.run_id)?;
                 let step = resolve_step_filter(&run, &steps, step)?;
@@ -131,7 +131,7 @@ impl<'a> Command<'a, LogFollower> {
         Self::new(
             Operation::command("run", "logs").target(Some("job_run"), id.map(str::to_owned)),
             move |core| {
-                let rt = core.runtime();
+                let rt = core.run()?;
                 let run = resolve_run(rt, id, read)?;
                 let steps = rt.stored().collect_run_audit_steps(&run.run_id)?;
                 let step = resolve_step_filter(&run, &steps, step)?;

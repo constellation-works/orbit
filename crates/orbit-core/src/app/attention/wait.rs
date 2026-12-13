@@ -184,7 +184,7 @@ pub fn wait_with_grant(
     timeout: &str,
     interval: Option<&str>,
 ) -> Result<AttentionWaitOutcome, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     wait_for_attention_delta(input, timeout, interval, &mut |input| {
         let scope = AttentionWaitScope::redeem(&runtime.base().global_root(), token)?;
         scope.check_input(&input)?;

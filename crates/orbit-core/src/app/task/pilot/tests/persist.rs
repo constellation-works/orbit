@@ -11,22 +11,22 @@ use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::pilot::persist::lock_hook::{self, Point};
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::composition::tests::fixture::runtime_with_workspace_config;
+use crate::runtime::Run;
 
 pub(super) struct Workspace {
     _root: TempDir,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) repo: PathBuf,
 }
 
 pub(super) fn workspace(config_toml: Option<&str>) -> Workspace {
     let (root, runtime, _) = runtime_with_workspace_config(config_toml);
-    let repo = runtime.paths().repo_root.clone();
+    let repo = runtime.base().paths().repo_root.clone();
     git(&repo, &["init"]);
     git(&repo, &["checkout", "-b", "main"]);
     git(&repo, &["config", "user.name", "Orbit Test"]);
@@ -81,9 +81,9 @@ pub(super) fn proof(prepared: &Value) -> (String, String) {
     (revision, tree)
 }
 
-fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
+fn add_task(runtime: &Run, title: &str, status: TaskStatus) -> Task {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.to_string(),
             description: format!("{title} description"),
@@ -100,7 +100,6 @@ fn prepare(workspace: &Workspace, task_id: &str) -> Value {
     let path = workspace.repo.canonicalize().expect("canonicalize repo");
     workspace
         .runtime
-        .run()
         .engine_host()
         .run_deterministic(
             "prepare_task_pilot",
@@ -116,7 +115,7 @@ fn prepare(workspace: &Workspace, task_id: &str) -> Value {
 }
 
 fn apply_naming_blockers(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     prepared: &Value,
     blocked_by: &[String],
 ) -> Result<Value, String> {
@@ -143,7 +142,6 @@ fn apply_naming_blockers(
     });
     let (revision, tree) = proof(prepared);
     runtime
-        .run()
         .engine_host()
         .run_deterministic(
             "apply_task_pilot_results",
@@ -181,7 +179,7 @@ fn overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge() {
     let [a, b, c, d] = <[String; 4]>::try_from(ids).expect("four tasks");
     for (task, dependency) in [(&b, &c), (&d, &a)] {
         task::update_task(
-            workspace.runtime.run(),
+            &workspace.runtime,
             task,
             TaskUpdateParams {
                 dependencies: Some(vec![dependency.clone()]),
@@ -193,7 +191,7 @@ fn overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge() {
     let first_prepared = prepare(&workspace, &a);
     let second_prepared = prepare(&workspace, &c);
 
-    let paths = workspace.runtime.paths().clone();
+    let paths = workspace.runtime.base().paths().clone();
     let open =
         || crate::composition::from_roots(&paths.global_dir, &paths.orbit_dir).expect("runtime");
     let discovered = Arc::new(Barrier::new(2));
@@ -282,7 +280,7 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
     git(&workspace.repo, &["add", "SEED.md"]);
     git(&workspace.repo, &["commit", "-m", "seed file"]);
     let task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Seeded sweep task".to_string(),
             description: "Seeded description".to_string(),
@@ -303,7 +301,7 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
     let task_entry = prepared["tasks"][0].clone();
     let (revision, tree) = proof(&prepared);
     let output = workspace
-        .runtime.run().engine_host()
+        .runtime.engine_host()
         .run_deterministic(
             "apply_task_pilot_results",
             &json!({}),
@@ -351,11 +349,10 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
     );
 }
 
-fn apply_finding_invalid(runtime: &OrbitRuntime, prepared: &Value) -> Value {
+fn apply_finding_invalid(runtime: &Run, prepared: &Value) -> Value {
     let task = &prepared["tasks"][0];
     let (revision, tree) = proof(prepared);
     runtime
-        .run()
         .engine_host()
         .run_deterministic(
             "apply_task_pilot_results",
@@ -411,7 +408,7 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
     for change in [Change::Edit, Change::Settle, Change::Untouched] {
         let workspace = workspace(None);
         let task = task::add_task(
-            workspace.runtime.run(),
+            &workspace.runtime,
             TaskAddParams {
                 title: "README is parsed twice".into(),
                 description: "The review claims README.md is parsed twice.".into(),
@@ -426,7 +423,7 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
         )
         .expect("add finding");
         let prepared = prepare(&workspace, &task.id);
-        let paths = workspace.runtime.paths().clone();
+        let paths = workspace.runtime.base().paths().clone();
         let id = task.id.clone();
         let edit = matches!(change, Change::Edit);
         let settle = matches!(change, Change::Settle);
@@ -438,7 +435,7 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
                 .expect("runtime");
             if edit {
                 task::update_task(
-                    runtime.run(),
+                    &runtime,
                     &id,
                     TaskUpdateParams {
                         description: Some("The review now claims something else.".into()),
@@ -449,7 +446,7 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
             }
             if settle {
                 task::update_task(
-                    runtime.run(),
+                    &runtime,
                     &id,
                     TaskUpdateParams {
                         status: Some(TaskStatus::Archived),
@@ -507,7 +504,7 @@ fn a_task_deleted_before_graph_discovery_is_stale() {
     let workspace = workspace(None);
     let task = add_task(&workspace.runtime, "deleted", TaskStatus::Proposed);
     let prepared = prepare(&workspace, &task.id);
-    let paths = workspace.runtime.paths().clone();
+    let paths = workspace.runtime.base().paths().clone();
     let id = task.id.clone();
     lock_hook::set(Some(Box::new(move |point| {
         if point == Point::BeforeDiscovery {

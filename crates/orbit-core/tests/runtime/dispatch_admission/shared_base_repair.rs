@@ -15,7 +15,7 @@ use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::AgentDecisionRaise;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::{
@@ -44,9 +44,9 @@ const BASE: &str = "1ac571c307e5cd70a83573a9260a89970a1bdc37";
 const RECOVERY_RUN: &str = "jrun-20261117-0951-c3";
 
 /// A CI-failure sweep repair whose creation recorded `signature`.
-fn sweep_repair(runtime: &OrbitRuntime, title: &str, signature: &str) -> Task {
+fn sweep_repair(runtime: &Run, title: &str, signature: &str) -> Task {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.into(),
             description: "Repair the red base.".into(),
@@ -89,7 +89,7 @@ enum Proof {
 /// The PR task in review. Auto-fix admitted a check repair of `HEAD` (and
 /// recorded the failure it handed over), and that repair's recovery widened
 /// the task to `Cargo.lock`.
-fn red_pr(runtime: &OrbitRuntime, proof: Proof) -> Task {
+fn red_pr(runtime: &Run, proof: Proof) -> Task {
     let pr = seed(
         runtime,
         Seed::named("red pr")
@@ -142,7 +142,7 @@ fn red_pr(runtime: &OrbitRuntime, proof: Proof) -> Task {
             );
         }
     }
-    let added = orbit_core::test_support::EngineHost::new(runtime.run())
+    let added = orbit_core::test_support::EngineHost::new(runtime)
         .widen_task_context_files(
             &pr.id,
             RECOVERY_RUN,
@@ -156,7 +156,7 @@ fn red_pr(runtime: &OrbitRuntime, proof: Proof) -> Task {
 }
 
 /// A runtime whose configuration names one human crew, `dk`.
-fn runtime_with_human_crew() -> (TempDir, OrbitRuntime, std::path::PathBuf) {
+fn runtime_with_human_crew() -> (TempDir, Run, std::path::PathBuf) {
     crate::scenarios::require_isolated_mutable_fixture("shared_base_repair::runtime");
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
@@ -176,14 +176,8 @@ fn runtime_with_human_crew() -> (TempDir, OrbitRuntime, std::path::PathBuf) {
     (root, runtime, repo)
 }
 
-fn append(
-    runtime: &OrbitRuntime,
-    task: &str,
-    event: &str,
-    note: &str,
-    decision: Option<TaskDecision>,
-) {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+fn append(runtime: &Run, task: &str, event: &str, note: &str, decision: Option<TaskDecision>) {
+    orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             task,
             TaskAutomationUpdate {
@@ -199,7 +193,7 @@ fn append(
 }
 
 /// The `shared_base_repair_wait` entries recorded on `task`.
-fn recorded_waits(runtime: &OrbitRuntime, task: &str) -> usize {
+fn recorded_waits(runtime: &Run, task: &str) -> usize {
     task::get_task_history(runtime.stored(), task)
         .unwrap()
         .iter()
@@ -208,8 +202,8 @@ fn recorded_waits(runtime: &OrbitRuntime, task: &str) -> usize {
 }
 
 /// Every open agent-raised decision request in the workspace.
-fn open_requests(runtime: &OrbitRuntime) -> Vec<DecisionRequest> {
-    task::list_decision_requests(runtime.run(), Some(DecisionGate::AgentRequest), None, false)
+fn open_requests(runtime: &Run) -> Vec<DecisionRequest> {
+    task::list_decision_requests(runtime, Some(DecisionGate::AgentRequest), None, false)
         .unwrap()
         .into_iter()
         .filter(|request| request.state == DecisionRequestState::Open)
@@ -471,7 +465,7 @@ fn the_cycle_ends_with_a_new_head_and_the_repair_admits_once_the_lock_frees() {
     );
     assert!(open_requests(&runtime).is_empty());
     assert_eq!(
-        task::get_task_decision_requests(runtime.run(), &request.task_id).unwrap()[0].state,
+        task::get_task_decision_requests(&runtime, &request.task_id).unwrap()[0].state,
         DecisionRequestState::Superseded,
     );
     assert_eq!(
@@ -493,7 +487,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
     // The owner's filer already holds its cap of five open agent requests.
     for index in 0..5 {
         let held = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: format!("held decision {index}"),
                 crew: Some("dk".into()),
@@ -503,7 +497,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
         )
         .unwrap();
         task::raise_agent_decision_request(
-            runtime.run(),
+            &runtime,
             AgentDecisionRaise {
                 task_id: held.id.clone(),
                 question: format!("Which held slice {index} ships next?"),
@@ -559,7 +553,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
     // added; a replay after that raises nothing more.
     let held = open_requests(&runtime).remove(0);
     task::answer_decision_request_as_human(
-        runtime.run(),
+        &runtime,
         &held.id,
         &held.answers[0].id,
         None,

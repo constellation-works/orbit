@@ -195,7 +195,7 @@ pub(super) fn denied_events(fixture: &Fixture) -> Vec<orbit_types::telemetry::Au
 }
 
 pub(super) fn request_lock(fixture: &Fixture, task: &str) -> Value {
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "reserve_locks",
             &json!({}),
@@ -449,7 +449,13 @@ pub(crate) fn reserve_request(
     let files: Vec<String> = files.iter().map(|file| format!("file:{file}")).collect();
     let row = [
         id.to_string(),
-        fixture.runtime.paths().orbit_dir.display().to_string(),
+        fixture
+            .runtime
+            .base()
+            .paths()
+            .orbit_dir
+            .display()
+            .to_string(),
         json!(tasks).to_string(),
         json!(files).to_string(),
         at.to_rfc3339(),
@@ -457,7 +463,7 @@ pub(crate) fn reserve_request(
     ];
     fixture
         .runtime
-        .sqlite_store()
+        .stored().sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
             tx.connection()
@@ -596,7 +602,7 @@ pub(super) fn seed_task(
     params: TaskAddParams,
 ) -> String {
     task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: title.into(),
             description: "codebase analytics fixture".into(),
@@ -683,9 +689,10 @@ pub(crate) fn pilot_run(
         steps: Vec::new(),
         executed_on: None,
     };
-    let workspace_id = fixture.runtime.workspace_id().unwrap();
+    let workspace_id = fixture.runtime.base().workspace_id().unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| tx.job_run().put(&workspace_id, &run, None))
@@ -717,6 +724,7 @@ pub(crate) fn seed_pilot_run(
     pilot_run(fixture, run_id, crew, model, started, finished);
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(
             &orbit_core::test_support::fixture_store::InvocationInsertParams {
                 agent_execution_id: None,
@@ -794,7 +802,7 @@ pub(crate) fn pilot_receipt_with(
         let content = serde_json::to_vec(&body).unwrap();
         let digest = orbit_common::security::release::sha256_hex(&content);
         task::update_task_as_human(
-            fixture.runtime.run(),
+            &fixture.runtime,
             task_id,
             orbit_core::app::task::TaskUpdateParams {
                 upsert_artifacts: vec![orbit_types::task::TaskArtifact {

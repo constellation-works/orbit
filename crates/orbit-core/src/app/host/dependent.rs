@@ -102,14 +102,16 @@ fn pull_drains_in(
     };
     let mut drains = Vec::new();
     for state in [JobRunState::Running, JobRunState::Pending] {
-        let runs = crate::app::run::list_job_runs_observed(
-            core.runtime().host(),
-            JobRunListParams {
-                job_id: Some(PULL_DRAIN_JOB.to_string()),
-                state: Some(state),
-                ..Default::default()
-            },
-        );
+        let runs = core.host().and_then(|host| {
+            crate::app::run::list_job_runs_observed(
+                host,
+                JobRunListParams {
+                    job_id: Some(PULL_DRAIN_JOB.to_string()),
+                    state: Some(state),
+                    ..Default::default()
+                },
+            )
+        });
         match runs {
             Ok(runs) => drains.extend(runs.into_iter().map(|run| PullDrainDependent {
                 workspace_id: workspace.id.clone(),

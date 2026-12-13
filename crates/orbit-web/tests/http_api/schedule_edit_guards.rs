@@ -18,7 +18,11 @@ fn dashboard_timing_edits_persist_guards_and_refuse_stale_values() {
         || {
             let fixture = Fixture::new();
             fixture.job("task_pilot_pipeline");
-            let owner = fixture.runtime.automation_machine_identity().unwrap();
+            let owner = fixture
+                .runtime
+                .stored()
+                .automation_machine_identity()
+                .unwrap();
             let delivery = json!({
                 "branch":"agent-main", "threshold":2, "max_wait_minutes":10,
                 "max_items":5, "retries":0, "coverage":"landed_code_review_v1",
@@ -170,10 +174,9 @@ fn dashboard_timing_edits_persist_guards_and_refuse_stale_values() {
             let now = chrono::DateTime::parse_from_rfc3339("2026-10-31T12:00:00Z")
                 .unwrap()
                 .with_timezone(&Utc);
-            run_auto_task_scheduler_at(fixture.runtime.run(), now, SchedulerOptions::default())
-                .unwrap();
+            run_auto_task_scheduler_at(&fixture.runtime, now, SchedulerOptions::default()).unwrap();
             let outcome = run_auto_task_scheduler_at(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 now + chrono::Duration::minutes(30),
                 SchedulerOptions::default(),
             )

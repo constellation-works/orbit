@@ -16,7 +16,7 @@
 //! them directly. `drain` builds run commands, which surfaces pass to `run::exec`.
 //! Every other subject is a unit under `unit/`, shared subsystems that apps
 //! call through the exports of their `mod.rs`. Operations take the lowest
-//! runtime layer they reach as `rt`; `OrbitRuntime` has no inherent methods.
+//! runtime layer they reach as `rt`.
 
 pub mod agent;
 pub mod attention;

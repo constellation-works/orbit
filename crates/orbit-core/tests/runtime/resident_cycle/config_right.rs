@@ -24,7 +24,7 @@ fn config_binding_tracks_the_target_workspace() {
         CONFIG.replace("default_crew = \"sol\"", "default_crew = \"other\""),
     )
     .unwrap();
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Config subject");
     let mandate = super::friction_update::multi_workspace_mandate(
         &fx,
@@ -47,13 +47,9 @@ fn config_binding_tracks_the_target_workspace() {
             .unwrap_err();
         assert!(error.contains("consensus_held"), "{error}");
     });
-    let requests = task::list_decision_requests(
-        fx.runtime.run(),
-        Some(DecisionGate::ConsensusCall),
-        None,
-        true,
-    )
-    .unwrap();
+    let requests =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
     let request = &requests[0];
     let setting = request
         .consensus_call
@@ -72,7 +68,7 @@ fn config_binding_tracks_the_target_workspace() {
         CONFIG.replace("default_crew = \"sol\"", "default_crew = \"other\""),
     )
     .unwrap();
-    let current = task::get_decision_request(fx.runtime.run(), &id)
+    let current = task::get_decision_request(&fx.runtime, &id)
         .unwrap()
         .unwrap();
     assert_ne!(
@@ -80,7 +76,7 @@ fn config_binding_tracks_the_target_workspace() {
         ConsensusCallState::Lapsed
     );
     task::answer_decision_request_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &id,
         CONSENSUS_CALL_APPROVE,
         None,
@@ -101,13 +97,9 @@ fn config_binding_tracks_the_target_workspace() {
             .unwrap_err();
         assert!(error.contains("consensus_held"), "{error}");
     });
-    let requests = task::list_decision_requests(
-        fx.runtime.run(),
-        Some(DecisionGate::ConsensusCall),
-        None,
-        true,
-    )
-    .unwrap();
+    let requests =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
     let open_id = requests
         .iter()
         .find(|request| request.id != id)
@@ -115,7 +107,7 @@ fn config_binding_tracks_the_target_workspace() {
         .id
         .clone();
     std::fs::write(&other_config, CONFIG).unwrap();
-    let current = task::get_decision_request(fx.runtime.run(), &id)
+    let current = task::get_decision_request(&fx.runtime, &id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -124,7 +116,7 @@ fn config_binding_tracks_the_target_workspace() {
     );
     assert!(
         task::answer_decision_request_as_human(
-            fx.runtime.run(),
+            &fx.runtime,
             &open_id,
             CONSENSUS_CALL_APPROVE,
             None,
@@ -166,7 +158,7 @@ fn config_binding_lapses_when_the_target_workspace_is_unregistered() {
         fn open(
             &self,
             _target: &FederatedWorkspaceTarget,
-        ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
+        ) -> Result<orbit_runtime::Stored, OrbitError> {
             Err(OrbitError::Execution("no registered workspace".into()))
         }
     }
@@ -178,7 +170,7 @@ fn config_binding_lapses_when_the_target_workspace_is_unregistered() {
     }
     let mut fx = fixture();
     let (other_id, _other, _other_root) = super::friction_update::add_host_workspace(&mut fx);
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Config subject");
     let mandate = super::friction_update::multi_workspace_mandate(
         &fx,
@@ -199,15 +191,11 @@ fn config_binding_lapses_when_the_target_workspace_is_unregistered() {
             .unwrap_err();
         assert!(error.contains("consensus_held"), "{error}");
     });
-    let listed = task::list_decision_requests(
-        fx.runtime.run(),
-        Some(DecisionGate::ConsensusCall),
-        None,
-        true,
-    )
-    .unwrap();
+    let listed =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
     let id = listed[0].id.clone();
-    let before = task::get_decision_request(fx.runtime.run(), &id)
+    let before = task::get_decision_request(&fx.runtime, &id)
         .unwrap()
         .unwrap();
     assert_ne!(
@@ -220,13 +208,9 @@ fn config_binding_lapses_when_the_target_workspace_is_unregistered() {
         orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), Arc::new(Unregistered));
 
     // The listing lapses the request with a reason instead of failing.
-    let listed = task::list_decision_requests(
-        fx.runtime.run(),
-        Some(DecisionGate::ConsensusCall),
-        None,
-        true,
-    )
-    .unwrap();
+    let listed =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
     let call = listed
         .iter()
         .find(|request| request.id == id)
@@ -240,7 +224,7 @@ fn config_binding_lapses_when_the_target_workspace_is_unregistered() {
 
     // An answer to the lapsed request is a refusal, never an execution error.
     let error = match task::answer_decision_request_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &id,
         CONSENSUS_CALL_APPROVE,
         None,
@@ -295,7 +279,7 @@ fn config_binding_lapses_when_the_target_config_is_unreadable() {
     let mut fx = fixture();
     let (other_id, _other, other_root) = super::friction_update::add_host_workspace(&mut fx);
     let other_config = other_root.path().join("other/.orbit/config.toml");
-    let home_id = fx.runtime.workspace_id().unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Config subject");
     let mandate = super::friction_update::multi_workspace_mandate(
         &fx,
@@ -316,13 +300,9 @@ fn config_binding_lapses_when_the_target_config_is_unreadable() {
             .unwrap_err();
         assert!(error.contains("consensus_held"), "{error}");
     });
-    let listed = task::list_decision_requests(
-        fx.runtime.run(),
-        Some(DecisionGate::ConsensusCall),
-        None,
-        true,
-    )
-    .unwrap();
+    let listed =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
     let id = listed[0].id.clone();
 
     // The target workspace still opens (the catalog returns the same runtime),
@@ -330,13 +310,9 @@ fn config_binding_lapses_when_the_target_config_is_unreadable() {
     std::fs::write(&other_config, "[workflow\n").unwrap();
 
     // Listing lapses the request with a reason instead of failing.
-    let listed = task::list_decision_requests(
-        fx.runtime.run(),
-        Some(DecisionGate::ConsensusCall),
-        None,
-        true,
-    )
-    .unwrap();
+    let listed =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
     let call = listed
         .iter()
         .find(|request| request.id == id)
@@ -350,7 +326,7 @@ fn config_binding_lapses_when_the_target_config_is_unreadable() {
 
     // An answer to the lapsed request is a refusal, never an execution error.
     let error = match task::answer_decision_request_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &id,
         CONSENSUS_CALL_APPROVE,
         None,
@@ -380,13 +356,9 @@ fn config_binding_lapses_when_the_target_config_is_unreadable() {
             .unwrap_err();
         assert!(error.contains("consensus_held"), "{error}");
     });
-    let listed = task::list_decision_requests(
-        fx.runtime.run(),
-        Some(DecisionGate::ConsensusCall),
-        None,
-        true,
-    )
-    .unwrap();
+    let listed =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
     let home = listed
         .iter()
         .find(|request| request.id != id)
@@ -406,7 +378,7 @@ fn config_set_refuses_floor_keys_and_a_changed_old_value() {
     let fx = fixture();
     let watched = fx.task("Config subject");
     let mandate = fx.mandate(&watched);
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let set = |key: &str, value: &str, old: &str| {
         fx.agent_call(
             "orbit.config.set",
@@ -418,14 +390,9 @@ fn config_set_refuses_floor_keys_and_a_changed_old_value() {
         )
     };
     let held_requests = || {
-        task::list_decision_requests(
-            fx.runtime.run(),
-            Some(DecisionGate::ConsensusCall),
-            None,
-            true,
-        )
-        .unwrap()
-        .len()
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap()
+            .len()
     };
 
     fx.grant(&mandate, &["config"]);

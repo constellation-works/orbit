@@ -47,7 +47,7 @@ fn commit_on(fx: &Fixture, branch: &str, message: &str) -> String {
 /// A backlog repair task an agent filed, shaped by `params`.
 fn agent_task(fx: &Fixture, params: TaskAddParams) -> String {
     add_task_with_options(
-        fx.runtime.run(),
+        &fx.runtime,
         TaskAddParams {
             title: "Repair the red base build".into(),
             status: Some(TaskStatus::Backlog),
@@ -393,7 +393,7 @@ fn the_grant_recognises_archive_superseded() {
     let granted = fx.operator_call(
         "orbit.resident.grant",
         json!({"task_id": mandate, "add": ["archive_superseded"],
-               "workspaces": [fx.runtime.workspace_id().unwrap()]}),
+               "workspaces": [fx.runtime.base().workspace_id().unwrap()]}),
     );
     assert!(
         granted.to_string().contains("\"archive_superseded\""),

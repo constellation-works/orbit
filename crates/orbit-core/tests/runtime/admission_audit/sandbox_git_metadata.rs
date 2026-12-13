@@ -70,7 +70,7 @@ fn macos_implementer_worktree_denies_registered_and_linked_git_metadata() {
             Some(ExecutorSandboxKind::MacosSandboxExec),
         );
         for checkout in &checkouts {
-            let sandbox = EngineHost::new(runtime.run())
+            let sandbox = EngineHost::new(&runtime)
                 .resolve_executor_sandbox(provider, Some("implementer"), Some(checkout))
                 .expect("resolve implementer sandbox")
                 .expect("sandbox");

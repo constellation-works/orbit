@@ -261,7 +261,7 @@ fn a_post_spawn_error_keeps_launch_intent_and_never_releases_pending_work() {
         }
     }
     let (_temp, runtime, _repo) = runtime_with_workspace_layout();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let (destination, template) = request(jobs);
     let peer = Peer::default();
     let drain = PullDrain {
@@ -329,7 +329,7 @@ fn a_launch_failure_adopts_a_concurrent_settlement_and_retries_queued_cancellati
         }
     }
     let (_temp, runtime, _repo) = runtime_with_workspace_layout();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let (destination, template) = request(jobs);
     let peer = Peer::default();
     let launcher = InterleavedLauncher {
@@ -429,7 +429,7 @@ fn pull_lost_request_and_binding_responses_recover_the_same_leaf() {
         return;
     }
     let (_temp, runtime, _repo) = runtime_with_workspace_layout();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let (destination, template) = request(jobs);
     let peer = Peer::default();
     let launcher = Launcher::default();
@@ -469,7 +469,7 @@ fn pull_admission_stop_mid_pass_ends_it_before_the_next_request() {
         return;
     }
     let (_temp, runtime, _repo) = runtime_with_workspace_layout();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let (destination, template) = request(jobs);
     let peer = Peer::default();
     let launcher = Launcher::default();
@@ -516,7 +516,7 @@ fn pull_claimed_local_leaf_resumes_and_keeps_its_committed_candidate() {
         return;
     }
     let (_temp, runtime, _repo) = runtime_with_workspace_layout();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let (destination, template) = request(jobs);
     let kept = ClaimCandidateRef {
         branch: "orbit/task-earlier".into(),
@@ -628,7 +628,7 @@ fn claimed_leaf_settlement_carries_its_review_ledger() {
     }
     let (_temp, runtime, _repo) = runtime_with_workspace_layout();
     let (claim_id, run_id) = {
-        let jobs = runtime.stores().jobs();
+        let jobs = runtime.stored().stores().jobs();
         let (destination, template) = request(jobs);
         let peer = Peer::default();
         let launcher = Launcher::default();
@@ -652,7 +652,7 @@ fn claimed_leaf_settlement_carries_its_review_ledger() {
         let run_id = record.leaf_run_id.clone().expect("launched leaf");
         (claim_id, run_id)
     };
-    let workspace = runtime.workspace_id().expect("workspace");
+    let workspace = runtime.base().workspace_id().expect("workspace");
     let mut ledger = ReviewLedger::new(
         &format!("{workspace}/task/main/{claim_id}"),
         vec!["task".into()],
@@ -661,13 +661,14 @@ fn claimed_leaf_settlement_carries_its_review_ledger() {
     );
     ledger.consumed_seconds = 1_800;
     runtime
+        .stored()
         .sqlite_store()
         .expect("review store")
         .write(|tx| crate::app::review::ledger::import_claimed_ledger(tx, &workspace, &ledger))
         .expect("seed ledger");
     let now = Utc::now();
     {
-        let jobs = runtime.stores().jobs();
+        let jobs = runtime.stored().stores().jobs();
         jobs.mark_job_run_running(&run_id, now, std::process::id())
             .expect("leaf running");
         jobs.complete_job_run_step(
@@ -696,7 +697,7 @@ fn claimed_leaf_settlement_carries_its_review_ledger() {
         )
         .expect("leaf failed");
     }
-    let settled = record_claimed_leaf_settlement(runtime.run(), &run_id, None)
+    let settled = record_claimed_leaf_settlement(&runtime, &run_id, None)
         .expect("record")
         .expect("the leaf had a pull");
     let ClaimMutation::Fail(evidence) = settled.settlement.as_ref().expect("a failure settlement")
@@ -729,7 +730,7 @@ fn claimed_review_import_keeps_an_operator_decision() {
         return;
     }
     let (_temp, runtime, _repo) = runtime_with_workspace_layout();
-    let workspace = runtime.workspace_id().expect("workspace");
+    let workspace = runtime.base().workspace_id().expect("workspace");
     let now = Utc::now();
     let mut decided = ReviewLedger::new(
         &format!("{workspace}/task/main/claim-kept"),
@@ -746,7 +747,7 @@ fn claimed_review_import_keeps_an_operator_decision() {
         previous_consumption: ReviewConsumption { seconds: 1_800 },
         budget: ReviewBudget { minutes: 30 },
     });
-    let store = runtime.sqlite_store().expect("review store");
+    let store = runtime.stored().sqlite_store().expect("review store");
     store
         .write(|tx| crate::app::review::ledger::import_claimed_ledger(tx, &workspace, &decided))
         .expect("seed decision");

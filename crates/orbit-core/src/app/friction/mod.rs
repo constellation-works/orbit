@@ -293,21 +293,20 @@ impl App for FrictionApp {
     }
 
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         match command {
             Command::TagTaxonomy => Ok(Outcome::TagTaxonomy(
-                runtime.stored().friction_tag_taxonomy()?,
+                core.stored()?.friction_tag_taxonomy()?,
             )),
             Command::DashboardList(Input { fields, .. }) => {
-                if runtime.claim_owner().is_some() {
+                if core.stored()?.task().held_by_owner() {
                     let items = ToolInvocationPort::run_tool_with_context(
-                        runtime,
+                        core.run()?,
                         FrictionVerb::List.tool_name(),
                         fields,
                         ToolContext::default(),
                     )?;
                     let tags = ToolInvocationPort::run_tool_with_context(
-                        runtime,
+                        core.run()?,
                         FrictionVerb::Tags.tool_name(),
                         Value::Object(Map::new()),
                         ToolContext::default(),
@@ -317,12 +316,12 @@ impl App for FrictionApp {
                 let spec = FrictionVerb::List.spec();
                 let parsed = spec.parse_input_fields(fields)?;
                 spec.require_input_fields(&parsed)?;
-                let store = crate::runtime::stored::friction::store_for(runtime.stored())?;
+                let store = crate::runtime::stored::friction::store_for(core.stored()?)?;
                 let items = redact_sensitive_env_json(list::list(
-                    runtime.stored(),
+                    core.stored()?,
                     &store,
                     &parsed,
-                    core.caller().is_dashboard_operator() && scope::can_widen(runtime),
+                    core.caller().is_dashboard_operator() && scope::can_widen(core.stored()?),
                 )?);
                 let tags = redact_sensitive_env_json(json!(store.tags()?));
                 Ok(Outcome::DashboardListed { items, tags })
@@ -332,9 +331,9 @@ impl App for FrictionApp {
                     Command::DashboardFilteredStats(input) => input.fields,
                     _ => Value::Object(Map::new()),
                 };
-                if runtime.claim_owner().is_some() {
+                if core.stored()?.task().held_by_owner() {
                     let value = ToolInvocationPort::run_tool_with_context(
-                        runtime,
+                        core.run()?,
                         FrictionVerb::Stats.tool_name(),
                         fields,
                         ToolContext::default(),
@@ -345,7 +344,7 @@ impl App for FrictionApp {
                 let value = redact_sensitive_env_json(stats::requested(
                     core,
                     &parsed,
-                    core.caller().is_dashboard_operator() && scope::can_widen(runtime),
+                    core.caller().is_dashboard_operator() && scope::can_widen(core.stored()?),
                 )?);
                 Ok(Outcome::Stats(value))
             }
@@ -360,7 +359,7 @@ impl App for FrictionApp {
                 )) = command.into_verb_input()
                 else {
                     return Ok(Outcome::TagTaxonomy(
-                        runtime.stored().friction_tag_taxonomy()?,
+                        core.stored()?.friction_tag_taxonomy()?,
                     ));
                 };
                 let value = match core.caller() {
@@ -374,41 +373,37 @@ impl App for FrictionApp {
                             Reporter::Trusted(label) => Some(label),
                         };
                         if matches!(verb, FrictionVerb::Add | FrictionVerb::Rehome) {
-                            runtime
-                                .stored()
-                                .ensure_coordination_task_write_permitted()?;
+                            core.stored()?.ensure_coordination_task_write_permitted()?;
                         }
                         // Re-wraps the input the tool entry already parsed.
                         let input = verb.spec().parse_input(fields)?;
-                        let hub_granted = scope::tool_hub_granted(runtime, &session);
+                        let hub_granted = scope::tool_hub_granted(core.run()?, &session);
                         // Explicit references retain the native host CLI's existing
                         // reach. A bound server session takes only its own grants.
                         let reference_hub = hub_granted
                             || (session.transport.is_none()
                                 && session.effective_capabilities.is_empty()
                                 && session.worker_invocation.is_none()
-                                && scope::can_widen(runtime));
+                                && scope::can_widen(core.stored()?));
                         match verb {
-                            FrictionVerb::Add => add::add(runtime.stored(), &input, model),
+                            FrictionVerb::Add => add::add(core.stored()?, &input, model),
                             FrictionVerb::List => list::list(
-                                runtime.stored(),
-                                &crate::runtime::stored::friction::store_for(runtime.stored())?,
+                                core.stored()?,
+                                &crate::runtime::stored::friction::store_for(core.stored()?)?,
                                 &input,
                                 hub_granted,
                             ),
-                            FrictionVerb::Show => {
-                                show::show(runtime.stored(), &input, reference_hub)
-                            }
+                            FrictionVerb::Show => show::show(core.stored()?, &input, reference_hub),
                             FrictionVerb::Stats => stats::requested(core, &input, hub_granted),
-                            FrictionVerb::Tags => tags::tags(runtime.stored()),
+                            FrictionVerb::Tags => tags::tags(core.stored()?),
                             FrictionVerb::Update => {
-                                update::update(runtime.stored(), &input, reference_hub)
+                                update::update(core.stored()?, &input, reference_hub)
                             }
                             FrictionVerb::Resolve => {
-                                resolve::resolve(runtime.stored(), &input, reference_hub)
+                                resolve::resolve(core.stored()?, &input, reference_hub)
                             }
                             FrictionVerb::Rehome => {
-                                rehome::rehome(runtime.stored(), &input, reference_hub)
+                                rehome::rehome(core.stored()?, &input, reference_hub)
                             }
                         }?
                     }
@@ -430,7 +425,7 @@ impl App for FrictionApp {
                             ..Default::default()
                         };
                         ToolInvocationPort::run_tool_with_context(
-                            runtime,
+                            core.run()?,
                             verb.tool_name(),
                             fields,
                             tool_context,
@@ -450,10 +445,5 @@ pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
 
 /// Revision used by the dashboard's workspace-local aggregate memo.
 pub fn stats_revision(core: &Core) -> Result<i64, crate::Error> {
-    core.runtime()
-        .stored()
-        .sqlite_store()?
-        .read()?
-        .friction()
-        .revision()
+    core.stored()?.sqlite_store()?.read()?.friction().revision()
 }

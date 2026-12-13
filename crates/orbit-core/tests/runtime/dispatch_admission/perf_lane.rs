@@ -2,8 +2,8 @@ use orbit_engine::Dispatch;
 
 use super::*;
 
-fn classify(runtime: &OrbitRuntime, drain: &str) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+fn classify(runtime: &Run, drain: &str) -> Value {
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -61,14 +61,9 @@ fn a_second_perf_task_waits_for_the_perf_lane_instead_of_taking_a_slot() {
         "{detail}"
     );
 
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(4),
-        50,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(4), 50, &[])
+            .unwrap();
     let entry = readiness_task(&readiness, &waiting);
     assert_eq!(entry["reason"], "perf_lane_busy", "{entry}");
     assert_ne!(entry["eligible"], true, "{entry}");
@@ -132,14 +127,9 @@ fn a_perf_task_waiting_on_the_lane_reports_it_when_no_slot_is_free() {
     )
     .id;
 
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        Some(1),
-        50,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(1), 50, &[])
+            .unwrap();
     let entry = readiness_task(&readiness, &waiting);
     assert_eq!(entry["reason"], "perf_lane_busy", "{entry}");
     assert_ne!(entry["eligible"], true, "{entry}");
@@ -200,8 +190,15 @@ fn perf_claim_only_holds_the_lane_on_its_execution_machine() {
             repair: None,
         };
         let connection =
-            rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
-        connection.execute("INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at) VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)", rusqlite::params![runtime.workspace_id().unwrap(), claim.claim_id, serde_json::to_string(&claim).unwrap(), Utc::now().to_rfc3339()]).unwrap();
+            rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
+        connection.execute(
+            "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at) VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
+            rusqlite::params![
+            runtime.base().workspace_id().unwrap(),
+             claim.claim_id,
+             serde_json::to_string(&claim).unwrap(),
+             Utc::now().to_rfc3339()
+        ]).unwrap();
         let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
         let wave = classify(&runtime, &drain);
         let readiness = default_readiness(&runtime);

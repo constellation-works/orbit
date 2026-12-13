@@ -18,7 +18,6 @@ use std::time::Instant;
 
 use super::exec::{self, DeferredAudit};
 use crate::adapter::command::take_tool_audit_recorded;
-use crate::runtime::Run;
 use crate::{Core, Error};
 
 /// What a command line declares about one invocation: the fields of the
@@ -90,7 +89,7 @@ impl InvocationAuditScope {
         let active = exec::enter_deferral();
         Self {
             active,
-            own_row: Some(OwnRow::start(core.runtime().clone(), meta)),
+            own_row: Some(OwnRow::start(core.clone(), meta)),
         }
     }
 
@@ -152,7 +151,7 @@ impl Drop for InvocationAuditScope {
 /// The row an invocation is owed when no `exec` writes one. Until it is
 /// settled it says the command failed with exit code -1.
 struct OwnRow {
-    runtime: Run,
+    runtime: Core,
     meta: CommandMeta,
     execution_id: String,
     start: Instant,
@@ -162,7 +161,7 @@ struct OwnRow {
 }
 
 impl OwnRow {
-    fn start(runtime: Run, meta: CommandMeta) -> Self {
+    fn start(runtime: Core, meta: CommandMeta) -> Self {
         Self {
             runtime,
             meta,
@@ -261,7 +260,7 @@ impl OwnRow {
         }
         let row = self.row();
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::app::exec::record_audit_event(self.runtime.stored(), &row)
+            crate::app::exec::record_audit_event(self.runtime.stored()?, &row)
         })) {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(AuditWriteFailure::Failed(error)),

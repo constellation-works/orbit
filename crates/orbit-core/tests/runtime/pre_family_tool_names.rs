@@ -6,7 +6,7 @@ use orbit_core::app::auto_task::AutoTaskBody;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::workspace::reconcile_workspace_managed_artifacts;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Recovery;
 use orbit_types::plugin::InstalledPlugin;
 use orbit_types::task::TASK_ENVELOPE_FILE_NAME;
@@ -102,7 +102,7 @@ impl Fixture {
         }
     }
 
-    fn open(&self) -> OrbitRuntime {
+    fn open(&self) -> Run {
         orbit_core::composition::from_roots(&self.global, &self.workspace).unwrap()
     }
 
@@ -203,9 +203,9 @@ fn store_pre_family_task_tools(global: &Path, id: &str, required: &[&str], grant
     std::fs::write(&path, serde_yaml::to_string(&envelope).unwrap()).unwrap();
 }
 
-fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
+fn add_task(runtime: &Run, title: &str) -> String {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.into(),
             ..Default::default()
@@ -215,7 +215,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
     .id
 }
 
-fn history_events(runtime: &OrbitRuntime, id: &str) -> Vec<(String, String)> {
+fn history_events(runtime: &Run, id: &str) -> Vec<(String, String)> {
     task::get_task_history(runtime.stored(), id)
         .unwrap()
         .into_iter()
@@ -297,7 +297,7 @@ fn upgrade_from_a_pre_family_store_rewrites_every_stored_tool_name() {
     std::fs::create_dir_all(&install).unwrap();
     let manifest = "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: callback\n  version: 1.0.0\nspec:\n  permissions:\n    # callbacks it makes\n    orbit_tools: [orbit.task.show, orbit.task.artifact.get]\n  backend:\n    type: exec\n    command: bin/backend.sh\n  tools:\n    - name: hello\n      execution_kind: read_only\n      mcp_scope: workspace\n";
     std::fs::write(install.join("plugin.yaml"), manifest).unwrap();
-    let plugins = runtime.sqlite_store().unwrap();
+    let plugins = runtime.stored().sqlite_store().unwrap();
     plugins
         .write(|tx| {
             tx.plugin().put(&InstalledPlugin {
@@ -447,7 +447,7 @@ fn admission_and_mint_rewrite_pre_family_names_they_meet() {
     let task = add_task(&runtime, "Stored before tool families");
     store_pre_family_task_tools(&fixture.global, &task, &["orbit.task.artifact.put"], &[]);
     let runtime = fixture.open();
-    let admitted = orbit_core::test_support::EngineHost::new(runtime.run())
+    let admitted = orbit_core::test_support::EngineHost::new(&runtime)
         .resolve_activity_tools(std::slice::from_ref(&task), &[])
         .unwrap();
     assert_eq!(admitted.requested_tools, vec!["orbit.task.artifact:put"]);
@@ -466,7 +466,7 @@ fn admission_and_mint_rewrite_pre_family_names_they_meet() {
     // Mint: a definition written with operation names is rewritten, and
     // the task it mints holds family actions.
     std::fs::write(fixture.auto_task("perf-review"), LOCAL_DEFINITION).unwrap();
-    let minted = orbit_core::app::auto_task::auto_task_mint(runtime.run(), "perf-review").unwrap();
+    let minted = orbit_core::app::auto_task::auto_task_mint(&runtime, "perf-review").unwrap();
     assert_eq!(
         minted.required_tools,
         vec!["orbit.task.artifact:put", "orbit.task.show"]
@@ -520,12 +520,12 @@ fn install_callback_tree(install: &Path) {
     std::fs::write(install.join("plugin.yaml"), CALLBACK_MANIFEST).unwrap();
 }
 
-fn record_callback(runtime: &OrbitRuntime, install: &Path, manifest: &str) {
+fn record_callback(runtime: &Run, install: &Path, manifest: &str) {
     record_plugin(runtime, "callback", install, manifest);
 }
 
-fn record_plugin(runtime: &OrbitRuntime, name: &str, install: &Path, manifest: &str) {
-    let plugins = runtime.sqlite_store().unwrap();
+fn record_plugin(runtime: &Run, name: &str, install: &Path, manifest: &str) {
+    let plugins = runtime.stored().sqlite_store().unwrap();
     plugins
         .write(|tx| {
             tx.plugin().put(&InstalledPlugin {
@@ -549,7 +549,7 @@ fn record_plugin(runtime: &OrbitRuntime, name: &str, install: &Path, manifest: &
     // The loader trusts the grant set only when `orbit plugin enable` wrote
     // this witness. It is not keyed on the manifest digest.
     orbit_core::runtime::plugin::grants::record_authorized_grants(
-        &runtime.global_root(),
+        &runtime.base().global_root(),
         name,
         true,
         &["orbit_tools".to_string()],
@@ -557,7 +557,7 @@ fn record_plugin(runtime: &OrbitRuntime, name: &str, install: &Path, manifest: &
     .unwrap();
 }
 
-fn callback_plugin(runtime: &OrbitRuntime) -> orbit_core::app::plugin::PluginSummary {
+fn callback_plugin(runtime: &Run) -> orbit_core::app::plugin::PluginSummary {
     orbit_core::app::plugin::list_plugins(runtime.host())
         .unwrap()
         .into_iter()
@@ -565,7 +565,7 @@ fn callback_plugin(runtime: &OrbitRuntime) -> orbit_core::app::plugin::PluginSum
         .expect("callback is installed")
 }
 
-fn assert_callback_loads(runtime: &OrbitRuntime, manifest: &str) {
+fn assert_callback_loads(runtime: &Run, manifest: &str) {
     let plugin = callback_plugin(runtime);
     let diagnostic = plugin.diagnostic.clone().unwrap_or_default();
     assert_eq!(
@@ -678,7 +678,7 @@ fn a_failed_plugin_digest_record_does_not_refuse_the_plugin() {
 
     // A rewrite that landed on disk without its digest (the restore itself
     // failed) is finished on the next pass, and the pass after that loads it.
-    let plugins = runtime.sqlite_store().unwrap();
+    let plugins = runtime.stored().sqlite_store().unwrap();
     let mut installed = plugins
         .read()
         .and_then(|snapshot| snapshot.plugin().get("callback"))
@@ -701,7 +701,7 @@ fn a_failed_plugin_digest_record_does_not_refuse_the_plugin() {
     // A competing opener can record the new digest before this opener's
     // failed update restores the old manifest bytes. The next pass must
     // recognize the digest of the consented rewrite and finish the file.
-    let plugins = runtime.sqlite_store().unwrap();
+    let plugins = runtime.stored().sqlite_store().unwrap();
     let mut installed = plugins
         .read()
         .and_then(|snapshot| snapshot.plugin().get("callback"))
@@ -1366,7 +1366,7 @@ fn interrupted_managed_auto_task_migration_converges_without_converting_forks() 
     // 2b. Scheduler definition load path (also without retained original).
     plant_torn_pair(false);
     orbit_core::app::auto_task::run_auto_task_scheduler_at(
-        runtime.run(),
+        &runtime,
         chrono::Utc::now(),
         orbit_core::app::auto_task::SchedulerOptions::default(),
     )
@@ -1391,7 +1391,7 @@ fn interrupted_managed_auto_task_migration_converges_without_converting_forks() 
     // 2c. Mint path.
     plant_torn_pair(true);
     let runtime = fixture.open();
-    orbit_core::app::auto_task::auto_task_mint(runtime.run(), "code-review").unwrap();
+    orbit_core::app::auto_task::auto_task_mint(&runtime, "code-review").unwrap();
     assert_eq!(
         manifest_digest_for("code-review"),
         sha256(shipped.as_bytes())

@@ -67,7 +67,7 @@ See
 ## 2. The kernel
 
 `orbit_common::governance::operation` holds the vocabulary and nothing else: no
-clap types, no axum types, no `OrbitRuntime`. That is what lets it sit in the
+clap types, no axum types, no runtime types. That is what lets it sit in the
 leaf crate every surface can already read.
 
 ### 2.1 As built (Implemented)
@@ -294,7 +294,7 @@ it.
 
 **Implemented.**
 
-One literal table is not practical: handlers need `&OrbitRuntime`, which lives
+One literal table is not practical: handlers need runtime layers, which live
 far above `orbit-common`. Co-locating them would either drag the runtime into the
 leaf crate or push the specs above the surfaces that must read them. The shape
 that works is **one table split across two crates, joined by the verb enum**:

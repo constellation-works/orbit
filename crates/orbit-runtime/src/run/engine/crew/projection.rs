@@ -5,7 +5,6 @@ use orbit_types::task::Task;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::host::Host;
 
@@ -164,35 +163,6 @@ impl Base {
     }
 }
 
-impl RuntimeKernel {
-    pub fn crew_discovery(
-        &self,
-        workspace_id: &str,
-        owner_machine_id: Option<String>,
-    ) -> Result<CrewDiscoveryV1, OrbitError> {
-        self.base().crew_discovery(workspace_id, owner_machine_id)
-    }
-
-    pub fn configured_crew_registry_projection(&self) -> ConfiguredCrewRegistryProjection {
-        self.base().configured_crew_registry_projection()
-    }
-
-    pub fn resolved_crew_projection(
-        &self,
-        task: &Task,
-    ) -> Result<Option<ResolvedCrewProjection>, OrbitError> {
-        self.host().resolved_crew_projection(task)
-    }
-
-    pub fn task_crew_read(&self, task: &Task) -> TaskCrewRead {
-        self.host().task_crew_read(task)
-    }
-
-    pub fn task_crew_field_json(&self, task: &Task, field: &str) -> Option<Value> {
-        self.host().task_crew_field_json(task, field)
-    }
-}
-
 impl Host {
     /// Resolve a crew/role-model projection for `orbit.task.show` consumers.
     ///
@@ -232,7 +202,7 @@ impl Host {
             .map(Some)
     }
 
-    /// Tolerant counterpart to [`RuntimeKernel::resolved_crew_projection`] for
+    /// Tolerant counterpart to [`Host::resolved_crew_projection`] for
     /// read surfaces (`orbit task show`, `orbit.task.*` tool responses).
     ///
     /// This is the single owner of the "a task stays readable when its crew is

@@ -131,10 +131,9 @@ impl App for ConfigApp {
     }
 
     fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::Show { scope } => Outcome::Shown(Box::new(read::show(core, scope)?)),
-            Command::Get { key, scope } => Outcome::Got(read::get(core, &key, scope)?),
+            Command::Get { key, scope } => Outcome::Got(read::get(core.base(), &key, scope)?),
             Command::SetLiteral {
                 key,
                 value,
@@ -147,9 +146,9 @@ impl App for ConfigApp {
                 Outcome::SetLiteral(Box::new(outcome))
             }
             Command::Keys => Outcome::Keys(view::key_catalog()),
-            Command::Path { global } => Outcome::Path(read::config_path(core, global)?),
-            Command::EffectiveView => Outcome::View(view::effective_view(runtime)?),
-            Command::FileView { scope } => Outcome::View(view::file_view(runtime.base(), scope)?),
+            Command::Path { global } => Outcome::Path(read::config_path(core.base(), global)?),
+            Command::EffectiveView => Outcome::View(view::effective_view(core.run()?)?),
+            Command::FileView { scope } => Outcome::View(view::file_view(core.base(), scope)?),
             Command::DashboardWrite(write) => {
                 Outcome::DashboardWritten(dashboard::write(core, write)?)
             }

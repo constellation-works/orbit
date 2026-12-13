@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use tempfile::TempDir;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 const ISOLATED_CHILD_ENV: &str = "ORBIT_TEST_PLUGIN_FIXTURE_CHILD";
 
@@ -17,7 +17,7 @@ pub(super) struct PluginFixture {
     pub(super) repo_root: PathBuf,
     /// Somewhere outside the repository to write plugin sources.
     pub(super) sources: PathBuf,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
 }
 
 impl PluginFixture {

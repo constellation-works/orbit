@@ -48,20 +48,20 @@ fn evidence_arriving_after_a_checkpoint_resume_requeues_the_original_owners_task
     }
     let mut fixture = Fixture::new();
     let owner = fixture.input["job_run_id"].as_str().unwrap().to_string();
-    let record = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let record = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .get_job_run(&owner)
         .unwrap()
         .unwrap();
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .mark_job_run_running(&owner, Utc::now(), std::process::id())
         .unwrap();
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .finalize_job_run(&owner, JobRunState::Interrupted, Utc::now(), None)
         .unwrap();
     // Resume admission restores in-progress without changing the reused
     // worktree's checkpoint-owner binding.
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.task_id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -71,7 +71,7 @@ fn evidence_arriving_after_a_checkpoint_resume_requeues_the_original_owners_task
         None,
     )
     .unwrap();
-    let resumed = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let resumed = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run(
             &record.job_id,
             2,
@@ -104,13 +104,13 @@ fn evidence_arriving_after_a_checkpoint_resume_requeues_the_original_owners_task
 
     // A later unrelated delivery cannot be requeued by this hold, even if
     // it uses the same job and the original evidence subsequently arrives.
-    let unrelated = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let unrelated = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run(&record.job_id, 1, Utc::now(), record.input, None)
         .unwrap()
         .run_id;
     let bind = |run: &str| {
         task::update_task_with_identity(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &fixture.task_id,
             TaskUpdateParams {
                 job_run_id: Some(Some(run.into())),
@@ -206,11 +206,11 @@ fn hold_and_receive(fixture: &mut Fixture) -> (ReviewEvidenceHold, Value) {
 
 /// The task's next delivery run, admitted and linked as worktree setup does.
 fn next_run(fixture: &mut Fixture, hold: &ReviewEvidenceHold) -> String {
-    let previous = orbit_core::app::run::show_job_run(fixture.runtime.run(), &hold.run_id).unwrap();
-    let next = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let previous = orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id).unwrap();
+    let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), previous.input, None)
         .unwrap();
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .apply_task_automation_update(
             &fixture.task_id,
             orbit_engine::TaskAutomationUpdate {
@@ -230,7 +230,7 @@ fn resume_onto_main(fixture: &Fixture, hold: &ReviewEvidenceHold) -> Value {
     git(&fixture.repo, &["checkout", "--quiet", "--detach", "main"]);
     let base_sha = git(&fixture.repo, &["rev-parse", "HEAD"]);
     let resumed = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "candidate_resume",
         &json!({}),
         &json!({
@@ -290,7 +290,7 @@ fn an_evidence_receipt_resumes_the_held_candidate_and_its_review_finds_the_evide
     let (hold, mut report) = hold_and_receive(&mut fixture);
     // A task pilot widens the selectors while the task waits in backlog.
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.task_id,
         TaskUpdateParams {
             context_files: Some(vec!["file:candidate.txt".into(), "file:.gitignore".into()]),
@@ -328,7 +328,7 @@ fn an_evidence_receipt_resumes_the_held_candidate_and_its_review_finds_the_evide
 
     review(&fixture, &mut report);
     assert_eq!(
-        orbit_core::app::run::show_job_run(fixture.runtime.run(), &next)
+        orbit_core::app::run::show_job_run(&fixture.runtime, &next)
             .unwrap()
             .state,
         JobRunState::Success
@@ -372,7 +372,7 @@ fn evidence_carries_across_a_rebase_only_while_the_patch_is_unchanged() {
 
     review(&fixture, &mut report);
     assert_eq!(
-        orbit_core::app::run::show_job_run(fixture.runtime.run(), &next)
+        orbit_core::app::run::show_job_run(&fixture.runtime, &next)
             .unwrap()
             .state,
         JobRunState::Success
@@ -404,7 +404,7 @@ fn evidence_carries_across_a_rebase_only_while_the_patch_is_unchanged() {
     let mut rereview = fixture.input.clone();
     rereview["re_review_after"] = json!("complete_pr");
     rereview["completion"] = json!("done");
-    let admitted = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let admitted = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "review_gate_admit",
             &json!({}),
@@ -437,7 +437,7 @@ fn evidence_carries_across_a_rebase_only_while_the_patch_is_unchanged() {
     let resolved = git(&fixture.repo, &["rev-parse", "HEAD"]);
     state.pipeline["complete_pr"]["rebased"]["head_sha"] = json!(resolved);
     orbit_core::app::run::write_run_state(fixture.runtime.stored(), &next, &state).unwrap();
-    let admitted = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let admitted = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "review_gate_admit",
             &json!({}),
@@ -499,7 +499,7 @@ fn a_resumed_candidate_whose_patch_changed_is_held_again_for_its_own_evidence() 
 
     review(&fixture, &mut report);
     assert_eq!(
-        orbit_core::app::run::show_job_run(fixture.runtime.run(), &next)
+        orbit_core::app::run::show_job_run(&fixture.runtime, &next)
             .unwrap()
             .state,
         JobRunState::Held

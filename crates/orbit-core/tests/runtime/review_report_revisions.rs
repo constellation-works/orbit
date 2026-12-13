@@ -107,9 +107,13 @@ fn verdict_comment(fixture: &Fixture) -> String {
 /// isolated task bundle while preserving the legitimate current report blob.
 fn remove_history_sidecar(fixture: &Fixture) {
     let registry =
-        TaskRegistryStore::open(&task_registry_path(&fixture.runtime.global_root())).unwrap();
+        TaskRegistryStore::open(&task_registry_path(&fixture.runtime.base().global_root()))
+            .unwrap();
     let bundle = registry
-        .canonical_task_bundle_path(&fixture.runtime.workspace_id().unwrap(), &fixture.task_id)
+        .canonical_task_bundle_path(
+            &fixture.runtime.base().workspace_id().unwrap(),
+            &fixture.task_id,
+        )
         .unwrap();
     let manifest_path = bundle
         .join("artifacts")
@@ -254,7 +258,7 @@ fn a_replacement_report_cannot_drop_a_required_check_an_earlier_revision_failed(
         "the current report is still the replacement; nothing was rewritten"
     );
     let refused = orbit_core::adapter::tool_execution::run_tool(
-        fixture.runtime.run(),
+        &fixture.runtime,
         "orbit.task.artifact.put",
         json!({
             "id": fixture.task_id, "model": "codex",

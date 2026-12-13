@@ -23,7 +23,7 @@ fn on(workspace: &mut Workspace, os: HostOs) {
 
 fn backlog_task(workspace: &Workspace, criteria: &[&str], tags: &[&str]) -> Task {
     task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Native host validation work".into(),
             description: "Repair the README fixture.".into(),
@@ -139,7 +139,7 @@ fn exclusion(workspace: &Workspace, task: &Task) -> Option<(String, String)> {
         "{wave}"
     );
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &[],
         None,
         50,
@@ -218,7 +218,7 @@ fn a_native_os_finding_tags_an_untagged_task_for_that_os() {
     // Removing the tag restores the pilot's wait rather than admitting the
     // Linux host.
     task::update_task_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             tags: Some(vec!["ci".into(), "macos".into()]),
@@ -248,7 +248,7 @@ fn a_native_os_wait_clears_on_a_decision_a_rescope_or_a_newer_assessment() {
         ]);
         // A decision made before the assessment cannot approve it.
         task::update_task_as_human(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             TaskUpdateParams {
                 comment: Some(decision.clone()),
@@ -263,7 +263,7 @@ fn a_native_os_wait_clears_on_a_decision_a_rescope_or_a_newer_assessment() {
         // Agent provenance cannot mint the decision, and a decision without
         // evidence is refused.
         task::update_task_with_identity(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             TaskUpdateParams {
                 comment: Some(decision.clone()),
@@ -274,7 +274,7 @@ fn a_native_os_wait_clears_on_a_decision_a_rescope_or_a_newer_assessment() {
         )
         .unwrap();
         task::update_task_as_human(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             TaskUpdateParams {
                 comment: Some("task-pilot-admission: clear".into()),
@@ -289,7 +289,7 @@ fn a_native_os_wait_clears_on_a_decision_a_rescope_or_a_newer_assessment() {
         match clearing {
             "rescope" => {
                 task::update_task_as_human(
-                    workspace.runtime.run(),
+                    &workspace.runtime,
                     &task.id,
                     TaskUpdateParams {
                         acceptance_criteria: Some(vec![
@@ -304,7 +304,7 @@ fn a_native_os_wait_clears_on_a_decision_a_rescope_or_a_newer_assessment() {
             "reassessed" => assess(&workspace, &task, Some(json!([]))),
             _ => {
                 task::update_task_as_human(
-                    workspace.runtime.run(),
+                    &workspace.runtime,
                     &task.id,
                     TaskUpdateParams {
                         comment: Some(decision),
@@ -362,7 +362,7 @@ fn a_native_os_decision_is_superseded_by_changed_findings() {
             assess(&workspace, &task, Some(needs_macos(1)));
             assert_native_os_wait(&workspace, &task, 1);
             task::update_task_as_human(
-                workspace.runtime.run(),
+                &workspace.runtime,
                 &task.id,
                 TaskUpdateParams {
                     comment: Some(format!(
@@ -378,7 +378,7 @@ fn a_native_os_decision_is_superseded_by_changed_findings() {
             match change {
                 "criteria" => {
                     task::update_task_as_human(
-                        workspace.runtime.run(),
+                        &workspace.runtime,
                         &task.id,
                         TaskUpdateParams {
                             acceptance_criteria: Some(vec![
@@ -690,8 +690,8 @@ fn a_machine_finding_holds_every_machine_but_the_owner() {
     );
 
     // An evidenced operator decision releases it.
-    task::update_task_as_human((workspace
-        .runtime).run(),
+    task::update_task_as_human(&workspace
+        .runtime,
             &task.id,
             TaskUpdateParams {
                 comment: Some(
@@ -981,11 +981,12 @@ model = "muse-spark-1.3"
     )
     .unwrap();
     workspace.runtime = runtime_at(
-        &workspace.runtime.global_root(),
+        &workspace.runtime.base().global_root(),
         &workspace.repo.join(".orbit"),
     );
     workspace
         .runtime
+        .stored()
         .upsert_executor_def(&ExecutorDef {
             name: "muse".to_string(),
             executor_type: ExecutorType::DirectAgent,
@@ -1011,7 +1012,7 @@ model = "muse-spark-1.3"
 
 fn muse_task(workspace: &Workspace, tags: &[&str]) -> Task {
     task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Native host validation work".into(),
             description: "Repair the README fixture.".into(),
@@ -1106,7 +1107,7 @@ fn a_pilot_complexity_rerate_falls_back_from_an_incompatible_crew() {
     let mut workspace = macos_only_workspace();
     on(&mut workspace, HostOs::Macos);
     let task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Native host validation work".into(),
             description: "Repair the README fixture.".into(),

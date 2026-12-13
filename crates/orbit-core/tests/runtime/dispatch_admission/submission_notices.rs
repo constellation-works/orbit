@@ -7,7 +7,7 @@ use orbit_core::app::run::{
     AutoDrainRequest, AutoDrainSubmissionProfile, AutoDrainSubmissionSource, Command,
     SubmissionKind, SubmissionNotices,
 };
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::HostEnvironment;
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{ChildDispatch, PipelineState};
@@ -22,7 +22,7 @@ const UNSET_PASS: &str = "FIXTURE_NOTICE_TOKEN";
 
 /// A Linux host under sustained memory pressure, whose operator passes a
 /// variable this environment does not hold, configured by `extra`.
-fn throttled_runtime(root: &Path, extra: &str) -> OrbitRuntime {
+fn throttled_runtime(root: &Path, extra: &str) -> Run {
     crate::scenarios::require_isolated_mutable_fixture(
         "dispatch_admission::submission_notices::throttled_runtime",
     );
@@ -75,7 +75,7 @@ fn each_submission_kind_carries_its_notices() {
         .expect("sustained memory pressure throttles")
         .hold_reason();
 
-    let drain = orbit_core::app::run::submission_notices(runtime.run(), SubmissionKind::Drain);
+    let drain = orbit_core::app::run::submission_notices(&runtime, SubmissionKind::Drain);
     let warnings = drain.warnings();
     assert_eq!(warnings.len(), 3, "{warnings:#?}");
     assert_eq!(warnings[0], hold);
@@ -103,7 +103,7 @@ fn each_submission_kind_carries_its_notices() {
     assert!(started.get("validation_env_warning").is_none(), "{started}");
 
     // The owner orders a pull drain's work, so this host's backlog is not named.
-    let pull = orbit_core::app::run::submission_notices(runtime.run(), SubmissionKind::PullDrain);
+    let pull = orbit_core::app::run::submission_notices(&runtime, SubmissionKind::PullDrain);
     assert_eq!(
         pull.warnings(),
         [warnings[0].clone(), warnings[2].clone()],
@@ -114,10 +114,8 @@ fn each_submission_kind_carries_its_notices() {
     // An explicit ship proceeds under the throttle and says so; discovery is
     // refused while throttled, so it has nothing to warn about. Neither runs
     // a drain, so neither notes the required-validation configuration.
-    let explicit = orbit_core::app::run::submission_notices(
-        runtime.run(),
-        SubmissionKind::Ship { explicit: true },
-    );
+    let explicit =
+        orbit_core::app::run::submission_notices(&runtime, SubmissionKind::Ship { explicit: true });
     assert_eq!(
         explicit.warnings(),
         [warnings[0].clone(), warnings[2].clone()]
@@ -129,7 +127,7 @@ fn each_submission_kind_carries_its_notices() {
         "a ship receipt carries the throttle only as a warning: {shipped}"
     );
     let discovery = orbit_core::app::run::submission_notices(
-        runtime.run(),
+        &runtime,
         SubmissionKind::Ship { explicit: false },
     );
     assert_eq!(discovery.warnings(), [warnings[2].clone()]);
@@ -160,6 +158,7 @@ fn a_validation_environment_warning_reaches_every_kind() {
         "[workflow]\nrequired_validation_commands = [\"make ci-fast\"]\n",
     );
     let warning = runtime
+        .base()
         .validation_env_preflight_warning()
         .expect("a failing login-shell probe warns");
     for kind in [
@@ -168,7 +167,7 @@ fn a_validation_environment_warning_reaches_every_kind() {
         SubmissionKind::Ship { explicit: true },
         SubmissionKind::Ship { explicit: false },
     ] {
-        let notices = orbit_core::app::run::submission_notices(runtime.run(), kind);
+        let notices = orbit_core::app::run::submission_notices(&runtime, kind);
         assert!(
             notices.warnings().contains(&warning),
             "{kind:?}: {notices:#?}"
@@ -204,7 +203,7 @@ fn an_mcp_stop_returns_the_shared_projection() {
         Utc::now(),
     ));
     orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
-    let workspace = runtime.workspace_id().unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
 
     let stopped = as_operator(
         &runtime,
@@ -233,15 +232,11 @@ fn an_mcp_stop_returns_the_shared_projection() {
     );
 }
 
-fn local_drain_start(
-    runtime: &OrbitRuntime,
-    slots: u32,
-    profile: AutoDrainSubmissionProfile,
-) -> Value {
+fn local_drain_start(runtime: &Run, slots: u32, profile: AutoDrainSubmissionProfile) -> Value {
     match profile {
         AutoDrainSubmissionProfile::Tool => {
-            let workspace = runtime.workspace_id().unwrap();
-            orbit_core::test_support::EngineHost::new(runtime.run())
+            let workspace = runtime.base().workspace_id().unwrap();
+            orbit_core::test_support::EngineHost::new(runtime)
                 .run_tool_with_context(
                     "orbit.workflow.auto",
                     json!({
@@ -375,11 +370,11 @@ fn a_failed_receipt_assertion_settles_the_worker_before_the_workspace_goes() {
 /// receipt inputs and the catalog path so a test can break the catalog
 /// between admission and the receipt rebuild.
 fn admit_local_drain_for_receipt_rebuild(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     slots: Option<u32>,
 ) -> orbit_core::app::run::PipelineInvokeResult {
     orbit_core::app::run::submit_workspace_auto_run(
-        runtime.run(),
+        runtime,
         AutoDrainRequest {
             for_seconds: Some(60),
             max_active_leaf_runs: slots,
@@ -420,7 +415,7 @@ fn tool_receipt_keeps_run_id_when_catalog_unreadable_after_admission() {
     );
 
     let receipt = orbit_core::test_support::auto_drain_submission_receipt(
-        runtime.run(),
+        &runtime,
         &invoke,
         AutoDrainSubmissionSource::Local,
         AutoDrainSubmissionProfile::Tool,
@@ -475,7 +470,7 @@ fn tool_receipt_reports_notice_only_limit_failure_and_still_succeeds() {
     );
 
     let receipt = orbit_core::test_support::auto_drain_submission_receipt(
-        runtime.run(),
+        &runtime,
         &invoke,
         AutoDrainSubmissionSource::Local,
         AutoDrainSubmissionProfile::Tool,
@@ -530,7 +525,7 @@ fn cli_receipt_reports_recorded_slot_failure_and_still_succeeds() {
     );
 
     let receipt = orbit_core::test_support::auto_drain_submission_receipt(
-        runtime.run(),
+        &runtime,
         &invoke,
         AutoDrainSubmissionSource::Local,
         AutoDrainSubmissionProfile::Cli,
@@ -590,7 +585,7 @@ fn omitted_override_inherits_catalog_ceiling_for_tool_pilot_note() {
         owned.retain_workspace(root.clone());
         let invoke = admit_local_drain_for_receipt_rebuild(&runtime, explicit);
         let receipt = orbit_core::test_support::auto_drain_submission_receipt(
-            runtime.run(),
+            &runtime,
             &invoke,
             AutoDrainSubmissionSource::Local,
             AutoDrainSubmissionProfile::Tool,

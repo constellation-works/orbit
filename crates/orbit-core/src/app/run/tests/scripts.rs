@@ -138,7 +138,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let runtime = crate::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let task = |title: &str| {
         task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: title.to_string(),
                 ..TaskAddParams::default()
@@ -150,6 +150,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let reviewed = task("Review the rendered report");
 
     let row = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("attach_job", 1, chrono::Utc::now(), Some(json!({})), None)
@@ -157,7 +158,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let run_id = row.run_id.clone();
     let grant = ScriptGrant {
         grant_id: "sg-fixture".to_string(),
-        workspace_id: runtime.workspace_id().unwrap(),
+        workspace_id: runtime.base().workspace_id().unwrap(),
         name: "render".to_string(),
         digest: "digest".to_string(),
         manifest_digest: "manifest".to_string(),
@@ -231,7 +232,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     };
     let attach = |input: serde_json::Value| {
         Dispatch::run_deterministic(
-            &runtime.run().engine_host(),
+            &runtime.engine_host(),
             "attach_script_files",
             &json!({}),
             &input,

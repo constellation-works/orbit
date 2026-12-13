@@ -30,7 +30,7 @@ fn warnings(body: &Value) -> Vec<String> {
 
 fn seed(fixture: &Fixture, title: &str, status: TaskStatus) -> String {
     task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}."),
@@ -119,7 +119,7 @@ fn dashboard_task_writes_return_the_core_preflight_warnings() {
 
             let blocker = "Await operator credentials before executing the repair";
             task::update_task_as_human(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 &id,
                 TaskUpdateParams {
                     comment: Some(format!(
@@ -285,7 +285,7 @@ fn dashboard_status_change_on_a_run_owned_task_offers_the_force_override() {
                 "the override is recorded as forced: {forced}"
             );
             assert_eq!(
-                orbit_core::app::run::show_job_run(fixture.runtime.run(), &run.run_id)
+                orbit_core::app::run::show_job_run(&fixture.runtime, &run.run_id)
                     .expect("run")
                     .state,
                 JobRunState::Pending,
@@ -335,7 +335,7 @@ fn dashboard_archive_of_a_run_owned_task_offers_the_force_override() {
                 "the forced archive is recorded as forced: {task}"
             );
             assert_eq!(
-                orbit_core::app::run::show_job_run(fixture.runtime.run(), &run.run_id)
+                orbit_core::app::run::show_job_run(&fixture.runtime, &run.run_id)
                     .expect("run")
                     .state,
                 JobRunState::Pending,
@@ -360,7 +360,7 @@ fn dashboard_update_of_a_run_owned_task_keeps_the_strict_context_check() {
             let fixture = Fixture::new();
             let id = seed(&fixture, "Run-owned task", TaskStatus::Proposed);
             task::update_task_with_identity(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 &id,
                 TaskUpdateParams {
                     job_run_id: Some(Some("jrun-dashboard-owner".to_string())),
@@ -411,7 +411,7 @@ fn dashboard_approval_refuses_while_a_local_run_owns_the_task() {
             );
             let review = seed(&fixture, "Review while a run owns it", TaskStatus::Backlog);
             task::update_task_as_human(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 &review,
                 TaskUpdateParams {
                     status: Some(TaskStatus::InProgress),
@@ -421,7 +421,7 @@ fn dashboard_approval_refuses_while_a_local_run_owns_the_task() {
             )
             .expect("move the review fixture to in-progress");
             task::update_task_as_human(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 &review,
                 TaskUpdateParams {
                     status: Some(TaskStatus::Review),
@@ -485,7 +485,7 @@ fn dashboard_approval_preserves_open_revision_decisions() {
             let review = seed(&fixture, "Decision on review", TaskStatus::Backlog);
             for status in [TaskStatus::InProgress, TaskStatus::Review] {
                 task::update_task_as_human(
-                    fixture.runtime.run(),
+                    &fixture.runtime,
                     &review,
                     TaskUpdateParams {
                         status: Some(status),
@@ -524,7 +524,7 @@ fn dashboard_approval_preserves_open_revision_decisions() {
                     "agent_request".into(),
                     chrono::Utc::now(),
                 );
-                orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+                orbit_core::test_support::EngineHost::new(&fixture.runtime)
                     .apply_task_automation_update(
                         id,
                         TaskAutomationUpdate {
@@ -720,7 +720,7 @@ fn dashboard_answers_a_decision_request_as_human() {
                 chrono::Utc::now(),
             );
             let request_id = request.id.clone();
-            orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+            orbit_core::test_support::EngineHost::new(&fixture.runtime)
                 .apply_task_automation_update(
                     &id,
                     TaskAutomationUpdate {
@@ -731,7 +731,7 @@ fn dashboard_answers_a_decision_request_as_human() {
                 .expect("record the decision request");
             // The proposal comment that raised the request carries the option's
             // target and replacement, which an answer applies.
-            task::force_update_task_with_identity(fixture.runtime.run(),
+            task::force_update_task_with_identity(&fixture.runtime,
                 &id,
                 orbit_core::app::task::TaskUpdateParams {
                     comment: Some(
@@ -835,7 +835,7 @@ fn web_status_updates_record_surface_caller_note_audit_and_preserve_legacy_event
             // directly to `events.jsonl` to prove older history still loads.
             let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
                 &fixture_store::maintenance::task_registry::task_registry_path(
-                    &fixture.runtime.global_root(),
+                    &fixture.runtime.base().global_root(),
                 ),
             )
             .expect("open task registry");

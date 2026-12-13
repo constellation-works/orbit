@@ -1,20 +1,10 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 
-use crate::RuntimeKernel;
 use crate::run::cost::{
     ManagedExecutionCost, MetricsWindow, ORCHESTRATION_SCHEMA_VERSION, OrchestrationSummary,
 };
 use crate::stored::Stored;
-
-impl RuntimeKernel {
-    pub fn managed_execution_cost(
-        &self,
-        window: MetricsWindow,
-    ) -> Result<ManagedExecutionCost, OrbitError> {
-        self.stored().managed_execution_cost(window)
-    }
-}
 
 impl Stored {
     /// Managed-execution cost and token usage for `window`, ending now.

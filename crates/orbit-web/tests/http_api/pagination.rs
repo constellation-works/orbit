@@ -1,6 +1,6 @@
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_store;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{Task, TaskType};
@@ -20,7 +20,7 @@ const OTHER: &str = "ws_http_pagination";
 /// The dashboard Tasks board's default grouped read.
 const BOARD: &str = "group=status&status=in-progress,review,blocked,proposed,backlog&limit=2&status_limit=backlog:3";
 
-fn add_workspace(fixture: &Fixture) -> OrbitRuntime {
+fn add_workspace(fixture: &Fixture) -> Run {
     let path = orbit_registry::workspace_registry::registry_path_for(&fixture.global);
     let mut registry = orbit_registry::workspace_registry::load_registry_from(&path).unwrap();
     let mut workspace = registry.workspaces[0].clone();
@@ -39,7 +39,7 @@ fn add_workspace(fixture: &Fixture) -> OrbitRuntime {
     registry.checkouts.push(checkout.clone());
     orbit_registry::workspace_registry::save_registry_to(&registry, &path).unwrap();
     orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .unwrap()
 }
 
@@ -54,7 +54,7 @@ fn matching_task() -> TaskAddParams {
     }
 }
 
-fn seed(fixture: &Fixture, other: &OrbitRuntime) -> Vec<(String, Task)> {
+fn seed(fixture: &Fixture, other: &Run) -> Vec<(String, Task)> {
     let mut matches = Vec::new();
     // Interleave creation across workspaces so the aggregate must regroup
     // rows by workspace, and a page boundary falls inside a workspace.
@@ -65,10 +65,7 @@ fn seed(fixture: &Fixture, other: &OrbitRuntime) -> Vec<(String, Task)> {
                 params.status = Some(TaskStatus::Proposed);
                 params.title = format!("Pagination NEEDLE match {index}");
             }
-            matches.push((
-                workspace.into(),
-                task::add_task(runtime.run(), params).unwrap(),
-            ));
+            matches.push((workspace.into(), task::add_task(runtime, params).unwrap()));
         }
     }
     // Newer rows matching all but one predicate must not consume the page limit.
@@ -82,7 +79,7 @@ fn seed(fixture: &Fixture, other: &OrbitRuntime) -> Vec<(String, Task)> {
                 3 => params.task_type = Some(TaskType::Chore),
                 _ => params.title = "Unrelated search text".into(),
             }
-            task::add_task(runtime.run(), params).unwrap();
+            task::add_task(runtime, params).unwrap();
         }
     }
     matches.sort_by(|(_, a), (_, b)| {
@@ -330,7 +327,7 @@ fn refused(server: &Server, endpoint: &str, filter: &str, cursor: &str) {
     assert!(body["error"].is_string(), "structured refusal: {body}");
 }
 
-fn snapshot(runtime: &OrbitRuntime) -> Value {
+fn snapshot(runtime: &Run) -> Value {
     json!(
         task::list_tasks(runtime.stored())
             .unwrap()
@@ -456,7 +453,7 @@ fn grouped_task_sections_share_one_index_freshness_validation() {
                 let mut params = matching_task();
                 params.title = title.into();
                 params.status = Some(status);
-                task::add_task(runtime.run(), params).unwrap()
+                task::add_task(runtime, params).unwrap()
             };
             let mut backlog = Vec::new();
             for index in 0..5 {
@@ -550,7 +547,7 @@ fn grouped_task_sections_share_one_index_freshness_validation() {
 
             // A status move between requests shows on the next request.
             task::update_task_as_human(
-                runtime.run(),
+                runtime,
                 &mover.id,
                 orbit_core::app::task::TaskUpdateParams {
                     status: Some(TaskStatus::Backlog),
@@ -618,16 +615,16 @@ fn slow_aggregate_row_keeps_its_place_and_other_rows_finish() {
             let fixture = Fixture::new();
             let other = add_workspace(&fixture);
             let slow = task::add_task(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 TaskAddParams {
                     status: Some(TaskStatus::Blocked),
                     ..matching_task()
                 },
             )
             .unwrap();
-            let other_section = task::add_task(fixture.runtime.run(), matching_task()).unwrap();
+            let other_section = task::add_task(&fixture.runtime, matching_task()).unwrap();
             let other_workspace = task::add_task(
-                other.run(),
+                &other,
                 TaskAddParams {
                     status: Some(TaskStatus::Blocked),
                     ..matching_task()

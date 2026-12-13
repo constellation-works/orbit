@@ -566,7 +566,7 @@ impl ConsensusHold<'_> {
                 "setting binding workspace `{workspace}` could not be resolved uniquely"
             )));
         };
-        Ok(catalog.open(target)?.into_run())
+        Run::open(catalog.open(target)?)
     }
 }
 

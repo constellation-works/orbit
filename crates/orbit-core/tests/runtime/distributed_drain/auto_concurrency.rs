@@ -53,25 +53,19 @@ fn forecasting_using(mode: &str, tasks: usize, bytes: u64) -> (Pair, PathBuf) {
 
 /// One finished 31-minute `change`/`low` delivery using `bytes`, admitted
 /// two days ago.
-fn finished_delivery(follower: &OrbitRuntime, bytes: u64) {
+fn finished_delivery(follower: &Run, bytes: u64) {
     finished_delivery_using(follower, bytes, 1.0);
 }
 
-fn finished_delivery_using(follower: &OrbitRuntime, bytes: u64, cores: f64) {
+fn finished_delivery_using(follower: &Run, bytes: u64, cores: f64) {
     finished_delivery_of(follower, "ORB-profiled", "change", bytes, cores);
 }
 
 /// One finished 31-minute delivery of `work_class` (`low` unless it is a
 /// template) for `task`, using `bytes` and `cores`, admitted two days ago.
-fn finished_delivery_of(
-    follower: &OrbitRuntime,
-    task: &str,
-    work_class: &str,
-    bytes: u64,
-    cores: f64,
-) {
-    let store = follower.sqlite_store().unwrap();
-    let workspace = follower.workspace_id().unwrap();
+fn finished_delivery_of(follower: &Run, task: &str, work_class: &str, bytes: u64, cores: f64) {
+    let store = follower.stored().sqlite_store().unwrap();
+    let workspace = follower.base().workspace_id().unwrap();
     let admitted = Utc::now() - ChronoDuration::days(2);
     let run = JobRun {
         build: None,
@@ -126,9 +120,9 @@ fn finished_delivery_of(
 /// minutes ago and still running: past its borrowed 31-minute profile,
 /// with nothing measured, it adds no load, but the forecast is not idle.
 /// Returns the store that ends it.
-fn neighbour_delivery(follower: &OrbitRuntime) -> (Arc<JobRuns>, String) {
+fn neighbour_delivery(follower: &Run) -> (Arc<JobRuns>, String) {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        follower.sqlite_store().unwrap(),
+        follower.stored().sqlite_store().unwrap(),
         "ws-neighbour".to_string(),
     );
     let run = jobs
@@ -180,9 +174,10 @@ fn admission_fit(pair: &Pair, drain: &str) -> Option<PullAdmissionFit> {
 }
 
 /// Every reservation on the follower's host, superseded or not.
-fn reservations(follower: &OrbitRuntime) -> Vec<AdmissionReservation> {
+fn reservations(follower: &Run) -> Vec<AdmissionReservation> {
     let now = Utc::now();
     follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
@@ -196,6 +191,7 @@ fn reservations(follower: &OrbitRuntime) -> Vec<AdmissionReservation> {
 /// Forecast records on the follower, in request order.
 fn forecasts(pair: &Pair) -> Vec<AdmissionForecastRecord> {
     pair.follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .read()
@@ -282,6 +278,7 @@ fn an_enforcing_follower_requests_only_work_its_forecast_has_room_for() {
     );
     let reserved_in_forecast = pair
         .follower
+        .host()
         .admit_against_forecast(|forecast| {
             Ok(ForecastDecision {
                 outcome: forecast.reservations.len(),
@@ -316,7 +313,7 @@ fn an_enforcing_follower_requests_only_work_its_forecast_has_room_for() {
 /// Tag the owner's copy of `task` with `tags`.
 fn tag_owner_task(pair: &Pair, task: &str, tags: &[&str]) {
     task::update_task_as_human(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         task,
         orbit_core::app::task::TaskUpdateParams {
             tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
@@ -545,7 +542,7 @@ fn another_workspace(pair: &Pair, proc_root: &Path) -> Pair {
                 orbit_core::runtime::with_automation_machine_identity(
                     calm_host(
                         orbit_core::composition::from_roots(
-                            &pair.follower.global_root(),
+                            &pair.follower.base().global_root(),
                             &repo.join(".orbit"),
                         )
                         .unwrap(),
@@ -559,8 +556,8 @@ fn another_workspace(pair: &Pair, proc_root: &Path) -> Pair {
         proc_root.to_path_buf(),
     );
     let jobs = orbit_core::runtime::JobRuns::shared(
-        follower.sqlite_store().unwrap(),
-        follower.workspace_id().unwrap(),
+        follower.stored().sqlite_store().unwrap(),
+        follower.base().workspace_id().unwrap(),
     );
     Pair {
         _root: pair._root.clone(),
@@ -575,9 +572,10 @@ fn another_workspace(pair: &Pair, proc_root: &Path) -> Pair {
 }
 
 /// Try one local admission on another workspace, under the same host lock.
-fn local_admission(follower: &OrbitRuntime, task: &str) -> bool {
+fn local_admission(follower: &Run, task: &str) -> bool {
     let lookup = ProfileLookup::new("ws-local", "change", Some("low".into()), false);
     follower
+        .host()
         .admit_against_forecast(|forecast| {
             let profile = forecast.profiles.lookup(&lookup).profile.unwrap();
             let fits = forecast.gap(75, 75).unwrap().fit(&profile).is_ok();
@@ -620,10 +618,10 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
             neighbour_delivery(&pair.follower);
             host_using(&proc_root, 4 * GIB);
             let second = another_workspace(&pair, &proc_root);
-            let second_workspace = second.follower.workspace_id().unwrap();
+            let second_workspace = second.follower.base().workspace_id().unwrap();
             assert_ne!(
-                second.follower.workspace_id().unwrap(),
-                pair.follower.workspace_id().unwrap()
+                second.follower.base().workspace_id().unwrap(),
+                pair.follower.base().workspace_id().unwrap()
             );
             let second_drain = second.run_drain();
             let second_drain_for_barrier = second_drain.clone();
@@ -639,6 +637,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                     "{held:?}"
                 );
                 let (cpu, memory) = follower
+                    .host()
                     .admit_against_forecast(|forecast| {
                         assert!(
                             forecast.cpu.baseline.is_none(),
@@ -656,6 +655,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                     "local work cannot fill the pending pull's gap"
                 );
                 let accuracy = observer
+                    .host()
                     .admit_against_forecast(|forecast| {
                         let accuracy = forecast.accuracy_points();
                         assert!(
@@ -702,6 +702,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                 // Advance only the admission clock: the normal TTL path deletes
                 // the lost request's reservation, without waiting five minutes.
                 pair.follower
+                    .host()
                     .admit_against_forecast_at(Utc::now() + ChronoDuration::minutes(6), |_| {
                         Ok(ForecastDecision {
                             outcome: (),
@@ -735,7 +736,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                     !counters.held_by_reason.contains_key("admissions_stopped"),
                     "{counters:?}"
                 );
-                let shown = orbit_core::test_support::EngineHost::new(pair.follower.run())
+                let shown = orbit_core::test_support::EngineHost::new(&pair.follower)
                     .run_tool_with_context(
                         "orbit.workflow.run.show",
                         json!({"id": drain}),
@@ -765,7 +766,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                     Utc::now(),
                 )
                 .unwrap();
-                let workspace = pair.follower.workspace_id().unwrap();
+                let workspace = pair.follower.base().workspace_id().unwrap();
                 let limiter = report
                     .limiters
                     .iter()
@@ -775,6 +776,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                 assert_eq!(limiter.shares[&DrainPassOutcome::GapFitHeld], 0.5);
                 let now = Utc::now();
                 pair.follower
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| {
@@ -818,6 +820,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                 "low"
             );
             pair.follower
+                .host()
                 .admit_against_forecast(|forecast| {
                     assert!(
                         forecast.reservations.is_empty(),
@@ -855,7 +858,10 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
             else {
                 panic!("the forecast captured the in-flight pull reservation: {covered:#?}");
             };
-            assert_eq!(pending.workspace_id, pair.follower.workspace_id().unwrap());
+            assert_eq!(
+                pending.workspace_id,
+                pair.follower.base().workspace_id().unwrap()
+            );
             assert!(
                 !covered
                     .iter()
@@ -881,7 +887,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                 fit_skipped: Vec::new(),
                 pull: None,
             };
-            let store = pair.follower.sqlite_store().unwrap();
+            let store = pair.follower.stored().sqlite_store().unwrap();
             store
                 .write(|tx| tx.resource_usage().put_forecast(&record))
                 .unwrap();
@@ -891,10 +897,11 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                 .duration_trunc(ChronoDuration::minutes(1))
                 .unwrap()
                 + ChronoDuration::minutes(5);
-            let workspace = pair.follower.workspace_id().unwrap();
+            let workspace = pair.follower.base().workspace_id().unwrap();
             let admitted = reservations(&pair.follower)[0].reserved_at;
             let later_admitted_at = record.forecast_at + ChronoDuration::minutes(1);
             pair.follower
+                .host()
                 .admit_against_forecast_at(later_admitted_at, |_forecast| {
                     Ok(ForecastDecision {
                         outcome: (),
@@ -1023,7 +1030,7 @@ fn pending_pull_capacity_is_released_when_no_claim_will_execute() {
                 }
                 Ok(())
             }));
-            let result = orbit_core::test_support::EngineHost::new(pair.follower.run())
+            let result = orbit_core::test_support::EngineHost::new(&pair.follower)
                 .run_deterministic("pull_refill", &json!({}), &json!({
             "run_id": drain, "destination": pair.destination, "window_expired": false, "max_active_leaf_runs": 1,
         }), ToolContext::default());
@@ -1040,7 +1047,7 @@ fn pending_pull_capacity_is_released_when_no_claim_will_execute() {
                 *pair.wire.unreachable.lock().unwrap() = false;
                 // Exercise the drain's own graceful cancellation path.
                 orbit_core::app::run::cancel_job_run_with_options(
-                    pair.follower.run(),
+                    &pair.follower,
                     &drain,
                     "fixture",
                     "fixture",
@@ -1065,7 +1072,7 @@ fn a_live_pull_drain_reloads_host_policy() {
         let drain = pair.run_drain();
         pair.pass(&drain);
         assert!(admission_fit(&pair, &drain).is_none());
-        let path = pair.follower.global_root().join("config.toml");
+        let path = pair.follower.base().global_root().join("config.toml");
         let config = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, config.replace("mode = \"off\"", "mode = \"shadow\"")).unwrap();
         pair.pass(&drain);
@@ -1114,7 +1121,7 @@ fn an_operator_stop_during_pull_reconciliation_is_counted_as_stopped() {
         *pair.wire.before_settle.lock().unwrap() = Some(Box::new(move || {
             if cancel {
                 orbit_core::app::run::cancel_job_run_with_options(
-                    operator.run(),
+                    &operator,
                     &operator_drain,
                     "operator",
                     "cli",
@@ -1124,7 +1131,7 @@ fn an_operator_stop_during_pull_reconciliation_is_counted_as_stopped() {
                 .unwrap();
             } else {
                 orbit_core::app::run::stop_workspace_auto_admissions(
-                    operator.run(),
+                    &operator,
                     orbit_core::app::run::DrainAdmissionsStopRequest {
                         actor: "operator",
                         source: "run_auto_stop",

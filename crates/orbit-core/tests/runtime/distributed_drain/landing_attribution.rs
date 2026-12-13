@@ -17,10 +17,10 @@ const REPOSITORY: &str = "owner/repository";
 
 const CONSUMER: &str = "landed-review";
 
-fn frictions(owner: &OrbitRuntime) -> FrictionStore {
+fn frictions(owner: &Run) -> FrictionStore {
     FrictionStore::open(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
         orbit_core::runtime::data_root(owner.base()).join("frictions"),
     )
     .unwrap()
@@ -37,8 +37,7 @@ fn complete_landing(pair: &Pair) -> String {
     let settled = pair.pass(&drain);
     assert!(settled["error"].is_null(), "{settled}");
     let owner = &pair.wire.owner;
-    let claim =
-        &orbit_core::app::review::distributed_claim_console(owner.run()).unwrap()["claims"][0];
+    let claim = &orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"][0];
     let handoff_id = claim["handoff"]["handoff_id"].as_str().unwrap().to_string();
     let context = ClaimInvocation::trusted_operator(
         delivered.task_id.clone(),
@@ -75,7 +74,7 @@ fn complete_landing(pair: &Pair) -> String {
     )
     .unwrap();
     ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(owner.run()),
+        &orbit_core::test_support::EngineHost::new(owner),
         &HandoffLandingUpdate {
             handoff_id,
             step: HandoffLandingStep::Complete,
@@ -117,7 +116,7 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
         })
         .collect::<Vec<_>>();
         if named {
-            orbit_core::adapter::tool_execution::run_tool(owner.run(), "orbit.task.update", json!({
+            orbit_core::adapter::tool_execution::run_tool(owner, "orbit.task.update", json!({
                 "id": pair.tasks[0], "model": "codex",
                 "description": format!("Fix `{}`; also cites {}.", records[0].id, records[1].id),
                 "acceptance_criteria": [format!("Friction {} is resolved with the merge sha; duplicate {}.", records[2].id, records[0].id)],
@@ -129,7 +128,7 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
             complete_landing(&pair)
         } else {
             let task = pair.tasks[0].clone();
-            orbit_core::test_support::EngineHost::new(owner.run())
+            orbit_core::test_support::EngineHost::new(owner)
                 .apply_task_automation_update(
                     &task,
                     TaskAutomationUpdate {
@@ -138,7 +137,7 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
                     },
                 )
                 .unwrap();
-            orbit_core::test_support::EngineHost::new(owner.run())
+            orbit_core::test_support::EngineHost::new(owner)
                 .apply_task_automation_update(&task, TaskAutomationUpdate {
                 status: Some(TaskStatus::Done),
                 expected_status: Some(TaskStatus::Review),
@@ -204,14 +203,14 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
         .unwrap()
         .record;
     orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.update",
         json!({
             "id": pair.tasks[0], "model": "codex", "description": format!("Fix {}.", friction.id),
         }),
     )
     .unwrap();
-    let database = rusqlite::Connection::open(owner.global_root().join("orbit.db")).unwrap();
+    let database = rusqlite::Connection::open(owner.base().global_root().join("orbit.db")).unwrap();
     database.execute_batch("CREATE TRIGGER fail_landing_resolution BEFORE UPDATE ON friction_records WHEN NEW.status = 'resolved' BEGIN SELECT RAISE(ABORT, 'injected landing write failure'); END;").unwrap();
     let task = complete_landing(&pair);
     assert_eq!(
@@ -245,7 +244,7 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
         .execute_batch("DROP TRIGGER fail_landing_resolution;")
         .unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.update",
         json!({"id": task, "comment": "Store recovered.", "model": "codex"}),
     )
@@ -260,13 +259,13 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
             .any(|entry| entry.event == "resolves_side_effect_recovered")
     );
     orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.friction.update",
         json!({"id": friction.id, "status": "open"}),
     )
     .unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.update",
         json!({"id": task, "comment": "Reopened by an operator.", "model": "codex"}),
     )
@@ -314,7 +313,7 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
 
     // Promotion stamps an owner-run PR on the task it delivers.
     let owner_run = task::add_task(
-        owner.run(),
+        owner,
         TaskAddParams {
             title: "Owner-run delivery".into(),
             acceptance_criteria: vec!["Lands through a pull request.".into()],
@@ -327,7 +326,7 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
     .id
     .to_string();
     let owner_local = task::add_task(
-        owner.run(),
+        owner,
         TaskAddParams {
             title: "Owner-local claimed delivery".into(),
             acceptance_criteria: vec!["Lands by fast-forward.".into()],
@@ -354,7 +353,7 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
         ],
     );
     orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.auto_task.add",
         json!({
             "name": CONSUMER,
@@ -371,7 +370,7 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
         }),
     )
     .expect("consumer");
-    orbit_core::app::auto_task::auto_task_toggle(owner.run(), CONSUMER, true).unwrap();
+    orbit_core::app::auto_task::auto_task_toggle(owner, CONSUMER, true).unwrap();
     let definition = orbit_core::app::auto_task::auto_task_show(owner.base(), CONSUMER)
         .unwrap()
         .unwrap();
@@ -413,7 +412,7 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
     let after = git(repo, &["rev-parse", "HEAD"]).trim().to_string();
     git(repo, &["checkout", "-q", "main"]);
     for run_id in ["jrun-landing", "jrun-landing-retry"] {
-        orbit_core::test_support::EngineHost::new(owner.run())
+        orbit_core::test_support::EngineHost::new(owner)
             .record_direct_landing_intent(&DirectLandingRequest {
                 run_id: run_id.into(),
                 branch: "main".into(),

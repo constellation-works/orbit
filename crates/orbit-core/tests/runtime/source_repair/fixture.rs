@@ -5,7 +5,7 @@ use orbit_core::app::run::PipelineWaitStatus;
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -194,7 +194,7 @@ impl SourceCheckout {
 pub(super) struct Fixture {
     pub(super) _root: TempDir,
     pub(super) repo: PathBuf,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) task: String,
     pub(super) source: JobRun,
     pub(super) state: PipelineState,
@@ -397,7 +397,7 @@ impl Fixture {
             }),
         );
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 external_refs: refs,
                 title: "Published repair".into(),
@@ -446,7 +446,7 @@ impl Fixture {
             head,
             ..
         } = (*checkout).clone();
-        let mut source = orbit_core::test_support::EngineHost::new(runtime.run())
+        let mut source = orbit_core::test_support::EngineHost::new(&runtime)
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
@@ -497,7 +497,7 @@ impl Fixture {
         ] {
             state.record_step(index, JobRunState::Success, Some(output.clone()), None);
             state.record_pipeline_output(id, output);
-            orbit_core::test_support::EngineHost::new(runtime.run())
+            orbit_core::test_support::EngineHost::new(&runtime)
                 .complete_job_run_step(
                     &source.run_id,
                     &JobRunStepParams {
@@ -519,15 +519,16 @@ impl Fixture {
         }
         state.compact_for_terminal(JobRunState::Cancelled);
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&runtime.workspace_id().unwrap(), &source, None)
+                    .put(&runtime.base().workspace_id().unwrap(), &source, None)
             })
             .unwrap();
         orbit_core::app::run::write_run_state(runtime.stored(), &source.run_id, &state).unwrap();
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -589,7 +590,7 @@ impl Fixture {
     /// The refusal a deterministic action returns instead of a result.
     pub(super) fn action_error(&self, name: &str, input: Value) -> String {
         execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
             name,
             &json!({}),
             &input,
@@ -655,11 +656,12 @@ impl Fixture {
     pub(super) fn replace_refs(&self, refs: Vec<ExternalRef>) {
         use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
         let registry =
-            TaskRegistryStore::open(&task_registry_path(&self.runtime.global_root())).unwrap();
+            TaskRegistryStore::open(&task_registry_path(&self.runtime.base().global_root()))
+                .unwrap();
         orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
             registry,
-            self.runtime.workspace_id().unwrap(),
-            self.runtime.sqlite_store().unwrap().clone(),
+            self.runtime.base().workspace_id().unwrap(),
+            self.runtime.stored().sqlite_store().unwrap().clone(),
         )
         .unwrap()
         .task
@@ -703,6 +705,7 @@ impl Fixture {
         // the reviewer revalidation observes and attributes, but runs nothing.
         self.state.pipeline[validate] = if self
             .runtime
+            .base()
             .workflow_required_validation_commands()
             .is_empty()
         {
@@ -760,7 +763,7 @@ impl Fixture {
             if let Some(output) = self.state.pipeline.get(id).cloned() {
                 self.state
                     .record_step(index as u32, JobRunState::Success, Some(output), None);
-                orbit_core::test_support::EngineHost::new(self.runtime.run())
+                orbit_core::test_support::EngineHost::new(&self.runtime)
                     .complete_job_run_step(
                         &self.source.run_id,
                         &JobRunStepParams {
@@ -797,7 +800,7 @@ impl Fixture {
 
     pub(super) fn inspect(&self) -> Value {
         orbit_core::adapter::tool_execution::run_tool_as_human(
-            self.runtime.run(),
+            &self.runtime,
             "orbit.workflow.run.resume",
             self.request("inspect"),
         )
@@ -817,7 +820,7 @@ impl Fixture {
 
     pub(super) fn wait(&self, id: &str) {
         let waited = orbit_core::app::run::wait_pipeline_runs(
-            self.runtime.run(),
+            &self.runtime,
             &[id.into()],
             10,
             1,
@@ -853,23 +856,24 @@ impl Fixture {
         run.finished_at = None;
         run.pid = Some(std::process::id());
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&self.runtime.workspace_id().unwrap(), &run, None)
+                    .put(&self.runtime.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
     }
 
     pub(super) fn action(&self, name: &str, input: Value) -> Value {
         if name.starts_with("review_gate_") {
-            orbit_core::test_support::EngineHost::new(self.runtime.run())
+            orbit_core::test_support::EngineHost::new(&self.runtime)
                 .run_deterministic(name, &json!({}), &input, Default::default())
                 .unwrap()
         } else {
             execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(self.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&self.runtime),
                 name,
                 &json!({}),
                 &input,

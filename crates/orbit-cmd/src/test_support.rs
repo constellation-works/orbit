@@ -1,6 +1,6 @@
 //! Registered opens for downstream crates' tests, which seed and inspect a
 //! workspace through what composition opened. A test turns the opening into
-//! the runtime with `orbit_core`'s test-only `Opening::into_runtime`.
+//! a run with `Opening::into_run`.
 
 use orbit_common::OrbitError;
 use orbit_core::app::workspace::Opening;

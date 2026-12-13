@@ -6,7 +6,7 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{TaskComplexity, TaskStatus};
@@ -62,7 +62,7 @@ impl<S: tracing::Subscriber> Layer<S> for ReadinessCommitAcquisitions {
 }
 
 fn add(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     title: &str,
     status: TaskStatus,
     parent: Option<&str>,
@@ -70,7 +70,7 @@ fn add(
     context_files: &[&str],
 ) -> String {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.into(),
             description: format!("Fixture task: {title}"),
@@ -93,17 +93,8 @@ fn add(
     .to_string()
 }
 
-fn readiness(
-    runtime: &OrbitRuntime,
-    task_ids: &[String],
-) -> Result<Value, orbit_common::OrbitError> {
-    orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        task_ids,
-        None,
-        50,
-        &[],
-    )
+fn readiness(runtime: &Run, task_ids: &[String]) -> Result<Value, orbit_common::OrbitError> {
+    orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, task_ids, None, 50, &[])
 }
 
 fn entry<'a>(readiness: &'a Value, task: &str) -> &'a Value {
@@ -135,12 +126,12 @@ fn fleet_readiness_batches_backlog_commit_lock_acquisitions() {
         );
     }
     let facts = orbit_core::unit::workspace_auto::fleet_readiness_facts(runtime.stored());
-    orbit_core::unit::workspace_auto::workspace_fleet_readiness(runtime.run(), &facts).unwrap();
+    orbit_core::unit::workspace_auto::workspace_fleet_readiness(&runtime, &facts).unwrap();
     let acquisitions = Arc::new(AtomicU64::new(0));
     let subscriber =
         tracing_subscriber::registry().with(ReadinessCommitAcquisitions(Arc::clone(&acquisitions)));
     let payload = tracing::subscriber::with_default(subscriber, || {
-        orbit_core::unit::workspace_auto::workspace_fleet_readiness(runtime.run(), &facts).unwrap()
+        orbit_core::unit::workspace_auto::workspace_fleet_readiness(&runtime, &facts).unwrap()
     });
     assert_eq!(payload["tasks"].as_array().unwrap().len(), 8);
     let taken = acquisitions.load(Ordering::Relaxed);
@@ -267,7 +258,7 @@ fn readiness_reads_open_work_and_the_closed_tasks_its_rules_reach() {
     assert_eq!(withheld["eligible"], false, "{report}");
     assert_eq!(withheld["reason"], "inherited_only_epic_root", "{report}");
 
-    let backlog = orbit_core::test_support::EngineHost::new(runtime.run())
+    let backlog = orbit_core::test_support::EngineHost::new(&runtime)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -329,7 +320,7 @@ fn restored_closed_child_retains_inherited_epic_footprint() {
     )
     .unwrap();
     let path = registry
-        .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), &child)
+        .canonical_task_bundle_path(&runtime.base().workspace_id().unwrap(), &child)
         .unwrap()
         .join(orbit_types::task::TASK_ENVELOPE_FILE_NAME);
     let mut envelope: orbit_types::task::TaskEnvelopeV2 =
@@ -355,7 +346,7 @@ fn restored_closed_child_retains_inherited_epic_footprint() {
         "inherited_only_epic_root",
         "{report}"
     );
-    let backlog = orbit_core::test_support::EngineHost::new(runtime.run())
+    let backlog = orbit_core::test_support::EngineHost::new(&runtime)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -410,7 +401,7 @@ fn a_retained_forecast_reports_the_current_status_of_a_done_task() {
         &["file:src/held.rs"],
     );
     let now = Utc::now();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let run = jobs
         .insert_job_run("workspace_auto_pipeline", 1, now, Some(json!({})), None)
         .unwrap();
@@ -499,7 +490,7 @@ fn a_terminal_built_forecast_is_projected_as_current_history() {
         &["file:README.md"],
     );
     let now = Utc::now();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let run = jobs
         .insert_job_run("workspace_auto_pipeline", 1, now, Some(json!({})), None)
         .unwrap();

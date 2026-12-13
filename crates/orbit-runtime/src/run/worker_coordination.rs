@@ -1,4 +1,4 @@
-//! Managed-worker binding and test wait seams on `RuntimeKernel`: how a runtime
+//! Managed-worker binding and test wait seams on `Run`: how a runtime
 //! becomes a claimed worker and how a worker process is recorded. What a worker
 //! sends its owner is in `run/transport.rs`.
 
@@ -8,8 +8,6 @@ use orbit_types::tool::WorkerInvocation;
 use std::sync::Arc;
 
 use super::Run;
-use crate::RuntimeKernel;
-use crate::base::Base;
 
 #[cfg(feature = "test-support")]
 thread_local! {
@@ -21,7 +19,7 @@ thread_local! {
 #[cfg(feature = "test-support")]
 type TestWait = fn(std::time::Duration);
 
-impl RuntimeKernel {
+impl crate::Run {
     pub fn current_worker_invocation(
         env: &orbit_common::Env,
         global_root: &std::path::Path,
@@ -52,29 +50,25 @@ impl RuntimeKernel {
             self.base().workspace_binding.as_deref(),
             Some(Arc::new(invocation)),
         );
-        self.stored_mut().set_role(role);
-        self.stored_mut().set_owner_coordinator(coordinator);
+        self.host_mut().stored_mut().set_role(role);
+        self.host_mut()
+            .stored_mut()
+            .set_owner_coordinator(coordinator);
         Ok(self)
-    }
-
-    pub fn with_owner_coordinator(mut self, coordinator: Arc<dyn OwnerCoordinator>) -> Self {
-        self.stored_mut().set_owner_coordinator(coordinator);
-        self
-    }
-
-    pub fn without_worker_routing(&self) -> Self {
-        Self::from(self.run().without_worker_routing())
-    }
-
-    pub fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError> {
-        self.base().register_worker_process(pid)
     }
 }
 
-impl Base {
+impl crate::Stored {
+    pub fn with_owner_coordinator(mut self, coordinator: Arc<dyn OwnerCoordinator>) -> Self {
+        self.set_owner_coordinator(coordinator);
+        self
+    }
+}
+
+impl crate::Stored {
     pub fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError> {
-        if let Some(binding) = self.role().invocation() {
-            crate::stored::recovery_authority::RecoveryAuthority::open(&self.global_root())?
+        if let Some(binding) = self.base().role().invocation() {
+            self.recovery_authority()?
                 .bind_worker_process(pid, binding)?;
         }
         Ok(())

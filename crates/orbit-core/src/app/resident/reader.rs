@@ -544,10 +544,10 @@ impl ConsensusReader<'_> {
             if home_ids.contains(&target.workspace_id) {
                 continue;
             }
-            match catalog.open_observational(&target) {
-                Ok(kernel) if !kernel.role().is_replica() => {
+            match catalog.open_observational(&target).and_then(Run::open) {
+                Ok(reader) if !reader.base().role().is_replica() => {
                     workspaces.push(OwnerWorkspace {
-                        reader: kernel.into_run(),
+                        reader,
                         target: Some(target),
                     });
                 }
@@ -575,7 +575,7 @@ impl ConsensusReader<'_> {
                 .workspace_catalog()
                 .ok_or_else(|| OrbitError::Execution("missing workspace catalog".into()))?
                 .open(&target)
-                .map(crate::runtime::RuntimeKernel::into_run)?,
+                .and_then(Run::open)?,
             None => reader,
         };
         Ok((owner, task_id))

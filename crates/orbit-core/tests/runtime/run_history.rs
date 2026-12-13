@@ -24,7 +24,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Run history fixture".into(),
             description: "Task identity and SQL predicates.".into(),
@@ -34,8 +34,8 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     .unwrap();
     let task_id = task.id.to_string();
     let now = Utc::now();
-    let store = runtime.sqlite_store().unwrap();
-    let partition = runtime.workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
+    let partition = runtime.base().workspace_id().unwrap();
     let cases = [
         (
             "old",
@@ -83,7 +83,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         .enumerate()
     {
         let at = now - Duration::hours(hours) + Duration::milliseconds(index as i64);
-        let mut run = orbit_core::test_support::EngineHost::new(runtime.run())
+        let mut run = orbit_core::test_support::EngineHost::new(&runtime)
             .insert_job_run("task_pr_pipeline", 1, at, Some(input), None)
             .unwrap();
         run.state = state;
@@ -253,7 +253,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         .unwrap();
         assert_eq!(runs.len(), limit);
         let output = orbit_core::adapter::command::execute_tool_command_with_session_context(
-            runtime.run(),
+            &runtime,
             "orbit.run",
             json!({"action": "list", "limit": limit}),
             None,

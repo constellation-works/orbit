@@ -311,9 +311,9 @@ impl LeafPullLauncher<'_> {
             bound_run_id,
         };
         let coordinator = self.coordinator(&admission.destination)?;
-        let shell = crate::runtime::from_run(self.runtime.clone());
-        crate::runtime::with_worker_invocation(shell, invocation, coordinator)
-            .map(crate::runtime::into_run)
+        self.runtime
+            .clone()
+            .with_worker_invocation(invocation, coordinator)
     }
 
     /// Where the bound worker's coordination goes: this process when it is

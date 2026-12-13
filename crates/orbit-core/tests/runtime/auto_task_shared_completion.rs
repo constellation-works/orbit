@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
 use orbit_engine::Recovery;
 use orbit_engine::{
@@ -28,7 +28,7 @@ pub(super) const QA_STEP: &str = "    - id: qa\n      target: auto-task:full-qa-
 /// A repository at one integration revision, and `full-qa-sweep` declaring
 /// `release-readiness/v1` with a granted adapter script.
 pub(super) struct ContractFixture {
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) revision: String,
     pub(super) definition: AutoTaskDefinition,
     pub(super) definition_path: std::path::PathBuf,
@@ -40,7 +40,7 @@ impl ContractFixture {
     pub(super) fn new() -> Self {
         let runtime = orbit_core::composition::in_memory().unwrap();
         git(&runtime, &["init", "-q"]);
-        let branch = format!("refs/heads/{}", runtime.workflow_base_branch());
+        let branch = format!("refs/heads/{}", runtime.base().workflow_base_branch());
         git(&runtime, &["symbolic-ref", "HEAD", &branch]);
         let revision = commit(&runtime, "Fixture revision");
 
@@ -58,12 +58,12 @@ impl ContractFixture {
             evidence_instructions: None,
         });
         let definition_path = orbit_automation::auto_tasks::loader::definition_path(
-            &runtime.paths().local_dir,
+            &runtime.base().paths().local_dir,
             TARGET,
         );
         let definition_yaml = serde_yaml::to_string(&definition).unwrap();
         std::fs::write(&definition_path, &definition_yaml).unwrap();
-        let repo = &runtime.paths().repo_root;
+        let repo = &runtime.base().paths().repo_root;
         let scripts = repo.join(".orbit/resources/scripts");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(
@@ -77,9 +77,11 @@ impl ContractFixture {
         )
         .unwrap();
         runtime
+            .stored()
             .grant_script("accept-evidence", &ScriptGrantOptions::default())
             .unwrap();
         let adapter_digest = runtime
+            .stored()
             .script_status("accept-evidence")
             .unwrap()
             .unwrap()
@@ -130,13 +132,13 @@ impl ContractFixture {
     }
 }
 
-pub(super) fn git(runtime: &OrbitRuntime, args: &[&str]) -> String {
-    let output = crate::git_test_support::run(&runtime.paths().repo_root, args).unwrap();
+pub(super) fn git(runtime: &Run, args: &[&str]) -> String {
+    let output = crate::git_test_support::run(&runtime.base().paths().repo_root, args).unwrap();
     assert!(output.success, "git {args:?}: {}", output.stderr);
     output.stdout.trim().to_string()
 }
 
-pub(super) fn commit(runtime: &OrbitRuntime, message: &str) -> String {
+pub(super) fn commit(runtime: &Run, message: &str) -> String {
     git(
         runtime,
         &[
@@ -154,14 +156,14 @@ pub(super) fn commit(runtime: &OrbitRuntime, message: &str) -> String {
 }
 
 /// Admit a running execution of a job with `steps`, pinned to `revision`.
-pub(super) fn admit_run(runtime: &OrbitRuntime, name: &str, revision: &str, steps: &str) -> String {
+pub(super) fn admit_run(runtime: &Run, name: &str, revision: &str, steps: &str) -> String {
     let now = Utc::now();
     let yaml = format!(
         "schemaVersion: 3\nkind: Job\nmetadata: {{ name: {name} }}\nspec:\n  state: enabled\n  expire_when: \"now >= job.started_at + duration('24h')\"\n  steps:\n{steps}"
     );
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(name, 1, now, Some(json!({})), None)
@@ -186,7 +188,7 @@ pub(super) fn admit_run(runtime: &OrbitRuntime, name: &str, revision: &str, step
 
 /// Activate and reserve `step` as the engine does before admission.
 pub(super) fn reserve_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &str,
     step: &str,
     auto_task: &str,
@@ -208,7 +210,7 @@ pub(super) fn reserve_step(
         diagnostic: None,
     };
     Recovery::checkpoint_auto_task_step(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(runtime),
         run,
         step,
         &record,
@@ -217,20 +219,20 @@ pub(super) fn reserve_step(
     record
 }
 
-fn reserve(runtime: &OrbitRuntime, name: &str, revision: &str) -> (String, AutoTaskStepRecord) {
+fn reserve(runtime: &Run, name: &str, revision: &str) -> (String, AutoTaskStepRecord) {
     let run = admit_run(runtime, name, revision, QA_STEP);
     let record = reserve_step(runtime, &run, "qa", TARGET);
     (run, record)
 }
 
 pub(super) fn observe_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &str,
     step: &str,
     auto_task: &str,
 ) -> orbit_engine::AutoTaskObservation {
     Recovery::observe_auto_task_step(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(runtime),
         run,
         &AutoTaskStepRequest {
             step_id: step.into(),
@@ -240,21 +242,21 @@ pub(super) fn observe_step(
     .unwrap()
 }
 
-fn observe(runtime: &OrbitRuntime, run: &str) -> orbit_engine::AutoTaskObservation {
+fn observe(runtime: &Run, run: &str) -> orbit_engine::AutoTaskObservation {
     observe_step(runtime, run, "qa", TARGET)
 }
 
 /// Complete `child` the way a worker does: a run that carried it, its
 /// evidence bound to `run`'s frozen definition and pinned revision, then done.
 pub(super) fn complete_with_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     child: &str,
     run: &str,
     revision: &str,
 ) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let execution = jobs
         .insert_job_run(
@@ -278,7 +280,7 @@ pub(super) fn complete_with_evidence(
         "schema_version": 1,
         "contract": "release-readiness/v1",
         "binding": {
-            "workspace_id": runtime.workspace_id().unwrap(),
+            "workspace_id": runtime.base().workspace_id().unwrap(),
             "definition": TARGET,
             "definition_digest": digest,
             "task_id": child,
@@ -288,7 +290,7 @@ pub(super) fn complete_with_evidence(
         "artifacts": [{"path": "report.json", "sha256": orbit_common::security::release::sha256_hex(report.as_bytes())}],
     });
     task::force_update_task_with_identity(
-        runtime.run(),
+        runtime,
         child,
         TaskUpdateParams {
             job_run_id: Some(Some(execution.run_id.clone())),
@@ -303,7 +305,7 @@ pub(super) fn complete_with_evidence(
     )
     .unwrap();
     task::force_update_task_with_identity(
-        runtime.run(),
+        runtime,
         child,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -331,7 +333,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
     for (name, expected_minted) in [("first-readiness", true), ("second-readiness", false)] {
         let (run, mut record) = reserve(&runtime, name, &revision);
         let AutoTaskAdmission::Bound { task_id, minted } = Recovery::admit_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&runtime),
             &run,
             "qa",
         )
@@ -343,7 +345,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
         record.minted = minted;
         record.status = AutoTaskStepStatus::Queued;
         Recovery::checkpoint_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&runtime),
             &run,
             "qa",
             &record,
@@ -366,7 +368,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
     let (different_definition, _) = reserve(&runtime, "different-definition", &revision);
     assert!(matches!(
         Recovery::admit_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&runtime),
             &different_definition,
             "qa"
         )
@@ -378,14 +380,14 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
     let (different_source, _) = reserve(&runtime, "different-source", &next_revision);
     assert!(matches!(
         Recovery::admit_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&runtime),
             &different_source,
             "qa"
         )
         .unwrap(),
         AutoTaskAdmission::Held(_)
     ));
-    let branch = format!("refs/heads/{}", runtime.workflow_base_branch());
+    let branch = format!("refs/heads/{}", runtime.base().workflow_base_branch());
     git(&runtime, &["update-ref", &branch, &revision]);
     assert_eq!(task::list_tasks(runtime.stored()).unwrap().len(), 1);
 
@@ -398,7 +400,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
             record.task_id = Some(child.clone());
             record.input_digest = consumers[0].1.input_digest.clone();
             Recovery::checkpoint_auto_task_step(
-                &orbit_core::test_support::EngineHost::new(runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&runtime),
                 run,
                 "qa",
                 &record,
@@ -428,7 +430,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
             record.status = AutoTaskStepStatus::Done;
             record.settled_at = Some(Utc::now());
             Recovery::checkpoint_auto_task_step(
-                &orbit_core::test_support::EngineHost::new(runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&runtime),
                 &run,
                 "qa",
                 &record,

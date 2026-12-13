@@ -5,8 +5,8 @@
 #![cfg(unix)]
 
 use orbit_common::test_env;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::OrbitRuntimeRoots;
+use orbit_core::runtime::Run;
 use orbit_mcp::federated::{Destination, FederatedMcpHost, SshDestinationProbe};
 use orbit_types::tool::ToolSessionContext;
 use rusqlite::Connection;
@@ -84,12 +84,14 @@ impl Host {
         let global = host.home.join(".orbit");
         let runtime = open_runtime(&global, &host.repo.join(".orbit"));
         let logical_id = runtime
+            .base()
             .workspace_runtime_binding()
             .expect("registered workspace")
             .logical_workspace_id
             .clone();
-        let partition_id = runtime.workspace_id().unwrap();
+        let partition_id = runtime.base().workspace_id().unwrap();
         let machine_id = runtime
+            .stored()
             .automation_machine_identity()
             .expect("machine identity")
             .to_string();
@@ -360,13 +362,13 @@ fn hydration_through_operator_route_leaves_an_orphaned_leaf_unchanged() {
     );
 }
 
-fn open_runtime(global: &Path, workspace: &Path) -> OrbitRuntime {
+fn open_runtime(global: &Path, workspace: &Path) -> Run {
     orbit_cmd::test_support::open_resolved_roots(OrbitRuntimeRoots {
         global_root: global.to_path_buf(),
         shared_root: workspace.to_path_buf(),
         local_root: workspace.to_path_buf(),
     })
-    .map(orbit_core::composition::Opening::into_runtime)
+    .and_then(orbit_core::composition::Opening::into_run)
     .unwrap_or_else(|error| panic!("open runtime: {error}"))
 }
 

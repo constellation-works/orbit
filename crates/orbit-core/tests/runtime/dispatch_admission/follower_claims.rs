@@ -43,11 +43,11 @@ fn assert_follower_claim_holds_admission_until_released(queued_tags: &[&str]) {
             .files(&["shared.rs"]),
     );
     let mut claim = seed_follower_claim(&runtime, &holder.id);
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
-    let runs_before =
-        orbit_core::app::run::list_job_runs(runtime.run(), Default::default()).unwrap();
+    let runs_before = orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap();
 
     for _ in 0..2 {
         let explicit = list_backlog_tasks(&runtime, json!({"task_ids": [queued.id]}));
@@ -88,7 +88,7 @@ fn assert_follower_claim_holds_admission_until_released(queued_tags: &[&str]) {
         );
     }
     assert_eq!(
-        orbit_core::app::run::list_job_runs(runtime.run(), Default::default()).unwrap(),
+        orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap(),
         runs_before,
         "held admission passes must create no run, including failed runs"
     );
@@ -164,11 +164,11 @@ fn follower_claim_over_unlocked_context_defers_admission_until_settled() {
     );
     let mut claim =
         seed_follower_claim_over(&runtime, &holder.id, &["file:other.rs", "file:design.md"]);
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
-    let runs_before =
-        orbit_core::app::run::list_job_runs(runtime.run(), Default::default()).unwrap();
+    let runs_before = orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap();
 
     for _ in 0..2 {
         let discovery = list_backlog_tasks(&runtime, json!({}));
@@ -204,7 +204,7 @@ fn follower_claim_over_unlocked_context_defers_admission_until_settled() {
         );
     }
     assert_eq!(
-        orbit_core::app::run::list_job_runs(runtime.run(), Default::default()).unwrap(),
+        orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap(),
         runs_before,
         "a task the work-start guard refuses must create no run"
     );
@@ -331,7 +331,7 @@ fn admission_and_worktree_start_agree_on_claim_holder_tags() {
             );
         }
         let start = RunLifecycle::admit_task_for_workflow(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&runtime),
             &queued.id,
             "worktree_setup",
         );
@@ -352,15 +352,11 @@ fn admission_and_worktree_start_agree_on_claim_holder_tags() {
 
 /// A running follower claim with an expired reservation and a frozen surface
 /// independent of its task's current declaration.
-fn seed_follower_claim(runtime: &OrbitRuntime, task_id: &str) -> ExecutionClaim {
+fn seed_follower_claim(runtime: &Run, task_id: &str) -> ExecutionClaim {
     seed_follower_claim_over(runtime, task_id, &["file:shared.rs"])
 }
 
-fn seed_follower_claim_over(
-    runtime: &OrbitRuntime,
-    task_id: &str,
-    footprint: &[&str],
-) -> ExecutionClaim {
+fn seed_follower_claim_over(runtime: &Run, task_id: &str, footprint: &[&str]) -> ExecutionClaim {
     let claim = ExecutionClaim {
         claim_id: "fixture-follower-claim".into(),
         task_id: task_id.to_string(),
@@ -383,8 +379,9 @@ fn seed_follower_claim_over(
         phase: ExecutionClaimPhase::Running,
         repair: None,
     };
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection.execute(
         "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
          VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",

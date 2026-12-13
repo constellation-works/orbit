@@ -76,7 +76,7 @@ fn minted_review(
         .unwrap();
     }
     let implemented = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Implemented work".into(),
             description: "The delivery a pooled reviewer reviews.".into(),

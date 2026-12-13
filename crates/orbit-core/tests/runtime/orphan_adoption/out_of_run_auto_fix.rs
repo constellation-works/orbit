@@ -205,7 +205,7 @@ fn one_tasks_repair_starts_without_a_drain_and_refusals_are_typed() {
     fx.blocked(&clean, "fff6", BOT, false, &[]);
     let closed = fx.stopped_leaf(127, "review", Shelf::Review);
     let undelivered = task::add_task(
-        fx.runtime.run(),
+        &fx.runtime,
         TaskAddParams {
             title: "Never delivered".into(),
             description: "No delivery run of its own.".into(),
@@ -470,7 +470,13 @@ fn record_audited_refresh(
             status: orbit_types::telemetry::AuditEventStatus::Success,
             exit_code: 0,
             duration_ms: 0,
-            working_directory: fx.runtime.paths().repo_root.to_string_lossy().into_owned(),
+            working_directory: fx
+                .runtime
+                .base()
+                .paths()
+                .repo_root
+                .to_string_lossy()
+                .into_owned(),
             arguments_json: Some(
                 json!({
                     "step": step,
@@ -490,7 +496,7 @@ fn record_audited_refresh(
             host: None,
             pid: std::process::id(),
             session_id: None,
-            workspace_id: Some(fx.runtime.workspace_id().unwrap()),
+            workspace_id: Some(fx.runtime.base().workspace_id().unwrap()),
             caller_machine_id: None,
             caller_machine_name: None,
             process_machine_id: None,
@@ -657,7 +663,7 @@ fn full_capacity_still_reports_the_pull_requests_left_alone() {
     fx.blocked(&leaf, "capacity-head", BOT, true, &[]);
     let drain = fx.drain();
     let pass_with_slots = |slots: u64| {
-        orbit_core::test_support::EngineHost::new(fx.runtime.run())
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
             .run_deterministic(
                 "adopt_orphaned_deliveries",
                 &json!({}),
@@ -844,11 +850,15 @@ fn holds_opt_outs_missing_grants_and_foreign_pull_requests_are_never_repaired() 
     let mut claimed_run = fx.jobs.get_job_run(&claimed.run).unwrap().unwrap();
     claimed_run.input.as_mut().unwrap()["claimed"] = json!(true);
     fx.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
-            tx.job_run()
-                .put(&fx.runtime.workspace_id().unwrap(), &claimed_run, None)
+            tx.job_run().put(
+                &fx.runtime.base().workspace_id().unwrap(),
+                &claimed_run,
+                None,
+            )
         })
         .unwrap();
     let clean = fx.stopped_leaf(95, "review", Shelf::Review);
@@ -1387,7 +1397,7 @@ fn early_job_store_failures_preserve_errors_and_report_available_or_unavailable_
         "UPDATE job_run_steps SET agent_response_json = '{not json' WHERE run_id = ?1";
 
     let fx = fixture();
-    let store = fx.runtime.sqlite_store().unwrap();
+    let store = fx.runtime.stored().sqlite_store().unwrap();
     // Runs one corrupting statement against the job store for `run`.
     let corrupt = |sql: &str, run: &str| {
         store
@@ -1556,7 +1566,7 @@ fn idle_pass_reads_only_stopped_leaf_tasks_and_sees_new_candidates() {
     let fx = fixture();
     for index in 0..64 {
         task::add_task(
-            fx.runtime.run(),
+            &fx.runtime,
             TaskAddParams {
                 title: format!("Closed history {index}"),
                 status: Some(TaskStatus::Done),

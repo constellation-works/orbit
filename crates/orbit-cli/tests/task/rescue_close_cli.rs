@@ -30,7 +30,7 @@ fn operator_closes_rescued_blocked_task_without_force_while_another_run_claims_i
     );
     let add = |title: &str, status| {
         task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: title.to_string(),
                 description: format!("Fixture task: {title}"),
@@ -57,13 +57,13 @@ fn operator_closes_rescued_blocked_task_without_force_while_another_run_claims_i
         "reservation_expires_at": (Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
         "phase": "running",
     });
-    rusqlite::Connection::open(runtime.global_root().join("orbit.db"))
+    rusqlite::Connection::open(runtime.base().global_root().join("orbit.db"))
         .unwrap()
         .execute(
             "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
              VALUES (?1, 'distributed-execution-claim-v1', 'claim-active', ?2, 'fixture', ?3)",
             rusqlite::params![
-                runtime.workspace_id().unwrap(),
+                runtime.base().workspace_id().unwrap(),
                 claim.to_string(),
                 Utc::now().to_rfc3339()
             ],

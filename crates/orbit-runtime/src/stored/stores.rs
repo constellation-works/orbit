@@ -17,7 +17,7 @@ pub struct OrbitStores {
     pub(crate) task_document: TaskDocumentRepository,
     pub(crate) task_history: TaskHistoryRepository,
     pub(crate) task_artifact: TaskArtifactRepository,
-    pub(crate) lexical_index: LexicalIndex,
+    lexical_index: SearchIndex,
     pub(crate) task_reservation: TaskReservationRepository,
     pub job_run: Arc<JobRuns>,
     pub(crate) executor_def: FileStore<ExecutorDefDir>,
@@ -27,9 +27,9 @@ pub struct OrbitStores {
 }
 
 impl OrbitStores {
-    pub(crate) fn new(
+    pub(super) fn new(
         tasks: WorkspaceTaskBackends,
-        lexical_index: LexicalIndex,
+        lexical_index: SearchIndex,
         task_reservation: TaskReservationRepository,
         job_run: Arc<JobRuns>,
         executor_def: FileStore<ExecutorDefDir>,
@@ -74,8 +74,8 @@ impl OrbitStores {
 
     /// The optional lexical index. Callers reach its store through
     /// [`LexicalIndex::store`], which names the absence when there is none.
-    pub fn lexical_index(&self) -> &LexicalIndex {
-        &self.lexical_index
+    pub fn lexical_index(&self) -> Result<&LexicalIndex, orbit_common::OrbitError> {
+        self.lexical_index.open()
     }
 
     pub fn task_reservations(&self) -> &TaskReservationRepository {
@@ -101,5 +101,34 @@ impl OrbitStores {
     /// The workspace policy definitions layered over the global ones.
     pub(crate) fn policies(&self) -> &FileStore<PolicyDefDirs> {
         &self.policy_def
+    }
+}
+
+/// Share one successful open across readers and task writers. An open error
+/// stays typed and a subsequent request may retry it.
+#[derive(Clone)]
+pub(super) struct SearchIndex {
+    path: std::path::PathBuf,
+    read_only: bool,
+    index: Arc<once_cell::sync::OnceCell<LexicalIndex>>,
+}
+
+impl SearchIndex {
+    pub(super) fn new(path: std::path::PathBuf, read_only: bool) -> Self {
+        Self {
+            path,
+            read_only,
+            index: Arc::default(),
+        }
+    }
+
+    fn open(&self) -> Result<&LexicalIndex, orbit_common::OrbitError> {
+        self.index.get_or_try_init(|| {
+            if self.read_only {
+                LexicalIndex::open_read_only(&self.path)
+            } else {
+                LexicalIndex::open(&self.path)
+            }
+        })
     }
 }

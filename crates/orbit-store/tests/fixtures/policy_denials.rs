@@ -1,6 +1,6 @@
 //! Shared behavioral fixture for the real dashboard and CLI audit surfaces.
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::V2AuditEventInsertParams;
 use orbit_core::test_support::fixture_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
@@ -12,7 +12,7 @@ pub const V2_POLICY_COUNT: i64 = 1;
 
 pub const RAW_DENIED_COUNT: i64 = 12;
 
-pub fn seed(runtime: &OrbitRuntime) {
+pub fn seed(runtime: &Run) {
     let capability = "operation 'orbit.workflow.run.show' requires the `operator` capability (inspect runs); this caller was resolved as `agent` holding [agent].";
     let rows = [
         (
@@ -135,8 +135,9 @@ pub fn seed(runtime: &OrbitRuntime) {
         .unwrap();
     }
     runtime
+        .stored()
         .insert_v2_audit_event(&V2AuditEventInsertParams {
-            workspace_id: runtime.workspace_id().unwrap(),
+            workspace_id: runtime.base().workspace_id().unwrap(),
             event_id: "policy-fixture-v2".to_string(),
             source: "loop".to_string(),
             schema_version: 1,

@@ -114,13 +114,14 @@ provider = "muse"
 fn age_claim_evidence(pair: &Pair) {
     let owner = &pair.wire.owner;
     let old = (Utc::now() - chrono::Duration::days(8)).to_rfc3339();
-    let connection = rusqlite::Connection::open(owner.global_root().join("orbit.db")).unwrap();
+    let connection =
+        rusqlite::Connection::open(owner.base().global_root().join("orbit.db")).unwrap();
     let moved = connection
         .execute(
             "UPDATE task_coordination_rows
              SET payload_json = json_set(payload_json, '$.created_at', ?1, '$.updated_at', ?1)
              WHERE workspace_id = ?2 AND kind = 'distributed-claim-lifecycle-v1'",
-            rusqlite::params![old, owner.workspace_id().unwrap()],
+            rusqlite::params![old, owner.base().workspace_id().unwrap()],
         )
         .unwrap();
     assert!(moved >= 1, "the follower's claim lifecycle record aged");
@@ -144,7 +145,7 @@ fn a_recent_follower_claim_lets_a_linux_owner_draw_the_macos_only_crew() {
             ("hm_unrelated".to_string(), HostOs::Macos),
         ],
     );
-    let medium = |pair: &Pair, owner: &OrbitRuntime, file: &str| {
+    let medium = |pair: &Pair, owner: &Run, file: &str| {
         backlog_task_with_input(
             owner,
             &pair.owner_repo,
@@ -194,8 +195,9 @@ fn a_recent_follower_claim_lets_a_linux_owner_draw_the_macos_only_crew() {
 
 /// An explicitly constrained muse executor, macOS only, installed by this
 /// fixture to exercise the general `host_os` contract.
-fn declare_muse_macos(runtime: &OrbitRuntime) {
+fn declare_muse_macos(runtime: &Run) {
     runtime
+        .stored()
         .upsert_executor_def(&ExecutorDef {
             name: "muse".to_string(),
             executor_type: ExecutorType::DirectAgent,

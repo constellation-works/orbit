@@ -121,15 +121,13 @@ pub(super) fn auto_task_mint_command(
 ) -> Result<AutoTaskMintReport, AutoTaskMintError> {
     // Keep the checkout-role refusal ahead of acknowledgement on replicas so
     // the caller gets the owner-machine guidance before any mint-specific prompt.
-    if core.runtime().base().role().is_replica() {
-        core.runtime()
-            .stored()
-            .ensure_coordination_task_write_permitted()?;
+    if core.base().role().is_replica() {
+        core.stored()?.ensure_coordination_task_write_permitted()?;
     }
     if let AutoTaskMintAdmission::Acknowledged(acknowledged) = admission {
         validate_mint_acknowledgement(acknowledged)?;
     }
-    let task = super::crud::auto_task_mint(core.runtime(), name)?;
+    let task = super::crud::auto_task_mint(core.run()?, name)?;
     Ok(AutoTaskMintReport {
         name: name.to_string(),
         task,
@@ -143,7 +141,7 @@ pub fn project_auto_task_mint_receipt(
     profile: AutoTaskMintProfile<'_>,
 ) -> Result<Value, OrbitError> {
     match profile {
-        AutoTaskMintProfile::Tool => crate::app::task::serialize_task(core.runtime(), &report.task),
+        AutoTaskMintProfile::Tool => crate::app::task::serialize_task(core.run()?, &report.task),
         AutoTaskMintProfile::Acknowledged { workspace } => Ok(json!({
             "task_id": report.task.id,
             "schema_version": 1,

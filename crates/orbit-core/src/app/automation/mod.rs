@@ -208,11 +208,9 @@ impl App for AutomationApp {
                 input,
                 |runtime, input, _caller| operation::dispatch(runtime, verb, input),
             )?),
-            Command::State(consumer) => {
-                Outcome::State(read::state(core.runtime().stored(), &consumer)?)
-            }
+            Command::State(consumer) => Outcome::State(read::state(core.stored()?, &consumer)?),
             Command::Evidence { consumer, batch } => {
-                Outcome::Evidence(read::evidence(core.runtime().stored(), &consumer, &batch)?)
+                Outcome::Evidence(read::evidence(core.stored()?, &consumer, &batch)?)
             }
         })
     }

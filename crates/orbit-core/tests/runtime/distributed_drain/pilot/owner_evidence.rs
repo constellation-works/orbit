@@ -23,7 +23,7 @@ fn finding() -> Value {
 fn scan() -> (Pair, String) {
     let mut pair = Pair::new(0);
     let predecessor = task::add_task(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         TaskAddParams {
             title: "Completed audit scan".into(),
             description: "Historical cursor fixture.".into(),
@@ -33,7 +33,7 @@ fn scan() -> (Pair, String) {
     )
     .unwrap();
     task::update_task_as_human(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &predecessor.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -86,7 +86,7 @@ fn assert_owner_eligible(pair: &Pair, predecessor: &str) {
         "{selected}"
     );
     let summary = orbit_core::adapter::tool_execution::run_tool(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         "orbit.task.show",
         json!({"id": predecessor, "field": "execution_summary"}),
     )
@@ -167,7 +167,7 @@ fn owner_evidence_applied_after_selection_is_rechecked_before_claim() {
     let drain = pair.start_drain();
     let pass = orbit_core::test_support::with_pull_admission_checkpoint(
         move || {
-            let output = orbit_core::test_support::EngineHost::new(owner.run())
+            let output = orbit_core::test_support::EngineHost::new(&owner)
                 .run_deterministic(
                     "apply_task_pilot_results",
                     &json!({}),

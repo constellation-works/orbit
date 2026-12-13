@@ -38,7 +38,7 @@ pub(super) fn before_pr_owner(crew: &str) -> String {
 
 /// Hands a bound leaf's coordination calls to the owner in process, under
 /// the follower's SSH session, as the owner's MCP server receives them.
-pub(super) struct ToOwner(pub(super) OrbitRuntime);
+pub(super) struct ToOwner(pub(super) Run);
 
 impl OwnerCoordinator for ToOwner {
     fn call(
@@ -54,10 +54,7 @@ impl OwnerCoordinator for ToOwner {
         session.transport = Some(McpTransport::SshMcp);
         session.effective_capabilities = BTreeSet::from([McpCapability::Agent]);
         orbit_core::adapter::tool_execution::execute_owner_coordination(
-            self.0.run(),
-            name,
-            input,
-            session,
+            &self.0, name, input, session,
         )
     }
 }
@@ -70,7 +67,7 @@ pub(super) struct ReviewedLeaf {
     pub(super) leaf: String,
     pub(super) task: String,
     /// The follower runtime bound to the leaf's claim, as its worker runs.
-    pub(super) bound: OrbitRuntime,
+    pub(super) bound: Run,
     pub(super) base: SourceRevision,
     pub(super) gate_input: Value,
 }
@@ -198,7 +195,7 @@ impl ReviewedLeaf {
     }
 
     pub(super) fn admit_review(&mut self) -> Value {
-        let admission = orbit_core::test_support::EngineHost::new(self.bound.run())
+        let admission = orbit_core::test_support::EngineHost::new(&self.bound)
             .run_deterministic(
                 "review_gate_admit",
                 &json!({}),
@@ -271,7 +268,7 @@ impl ReviewedLeaf {
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, serde_json::to_vec(report).unwrap()).unwrap();
         orbit_core::adapter::tool_execution::run_tool(
-            self.bound.run(),
+            &self.bound,
             "orbit.task.artifact.put",
             json!({
                 "id": self.task,
@@ -336,7 +333,7 @@ impl ReviewedLeaf {
             light_delivery,
         };
         orbit_core::app::review::accept_task_handoff(
-            self.pair.wire.owner.run(),
+            &self.pair.wire.owner,
             &worker,
             "handoff",
             handoff,
@@ -432,7 +429,7 @@ impl ReviewedLeaf {
     }
 
     pub(super) fn settle(&self) -> Result<Value, String> {
-        orbit_core::test_support::EngineHost::new(self.bound.run())
+        orbit_core::test_support::EngineHost::new(&self.bound)
             .run_deterministic(
                 "review_gate_settle",
                 &json!({}),
@@ -467,7 +464,7 @@ impl ReviewedLeaf {
     /// call is.
     pub(super) fn read_manifest(&self) -> Result<Value, String> {
         orbit_core::adapter::tool_execution::run_tool(
-            self.bound.run(),
+            &self.bound,
             "orbit.task.artifact.get",
             json!({"id": self.task, "path": REVIEW_MANIFEST_ARTIFACT}),
         )
@@ -478,12 +475,13 @@ impl ReviewedLeaf {
     /// follower's review ledger records it.
     fn reviewer_running(&self, attempt_id: &str, lineage_key: &str) {
         self.bound
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 orbit_core::test_support::review_ledger::record_invocation(
                     tx,
-                    &self.pair.follower.workspace_id().unwrap(),
+                    &self.pair.follower.base().workspace_id().unwrap(),
                     &ReviewInvocationRecord {
                         lineage_key,
                         attempt_id,
@@ -503,8 +501,8 @@ impl ReviewedLeaf {
     fn elapse_reservation(&self) -> Value {
         let owner = &self.pair.wire.owner;
         let (claim_id, _) = self.claim();
-        let console = |owner: &OrbitRuntime| {
-            orbit_core::app::review::distributed_claim_console(owner.run()).unwrap()["claims"]
+        let console = |owner: &Run| {
+            orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -520,8 +518,9 @@ impl ReviewedLeaf {
             .unwrap()
             .signed_duration_since(expires_at);
         let expired = expires_at.to_rfc3339();
-        let workspace_id = owner.workspace_id().unwrap();
-        let connection = rusqlite::Connection::open(owner.global_root().join("orbit.db")).unwrap();
+        let workspace_id = owner.base().workspace_id().unwrap();
+        let connection =
+            rusqlite::Connection::open(owner.base().global_root().join("orbit.db")).unwrap();
         let created: String = connection
             .query_row(
                 "SELECT created_at FROM task_reservations WHERE reservation_id=?1",
@@ -563,13 +562,14 @@ impl ReviewedLeaf {
             .map(|artifact| (artifact.path, artifact.content))
             .collect();
         let certificate = owner
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
             .and_then(|snapshot| {
                 snapshot
                     .review()
-                    .certificate(&owner.workspace_id().unwrap(), attempt_id)
+                    .certificate(&owner.base().workspace_id().unwrap(), attempt_id)
             })
             .unwrap()
             .is_some();
@@ -699,12 +699,13 @@ fn a_claimed_leaf_reviews_before_pr_and_the_owner_accepts_its_evidence() {
     );
     let ledger = leaf
         .bound
+        .stored()
         .sqlite_store()
         .unwrap()
         .read()
         .and_then(|snapshot| {
             snapshot.review().ledger(
-                &leaf.pair.follower.workspace_id().unwrap(),
+                &leaf.pair.follower.base().workspace_id().unwrap(),
                 admitted["lineage_key"].as_str().unwrap(),
             )
         })
@@ -729,12 +730,13 @@ fn a_claimed_leaf_reviews_before_pr_and_the_owner_accepts_its_evidence() {
     assert_eq!(leaf.pair.owner_status(&leaf.task), "review");
     assert!(
         owner
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
             .and_then(|snapshot| snapshot
                 .review()
-                .certificate(&owner.workspace_id().unwrap(), &attempt_id))
+                .certificate(&owner.base().workspace_id().unwrap(), &attempt_id))
             .unwrap()
             .is_some(),
         "the owner records the follower's certificate"
@@ -1068,7 +1070,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
         &owner_repo,
         &["remote", "add", "origin", origin.to_str().unwrap()],
     );
-    let resources = owner.paths().global_dir.join("resources");
+    let resources = owner.base().paths().global_dir.join("resources");
     std::fs::create_dir_all(resources.join("activities")).unwrap();
     std::fs::create_dir_all(resources.join("jobs")).unwrap();
     std::fs::write(
@@ -1087,8 +1089,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
     let released = root.join("released");
     crate::worker_fixture::install(&released, "created");
     let tick =
-        orbit_core::app::review::run_review_evidence_fulfilment_tick(owner.run(), Utc::now())
-            .unwrap();
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(owner, Utc::now()).unwrap();
     let probe = orbit_exec::probe_bwrap();
     if !probe.available {
         orbit_exec::report_bwrap_deferral(
@@ -1117,8 +1118,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
         return;
     }
     assert_eq!(tick.dispatched.len(), 1, "{tick:?}");
-    let executed =
-        orbit_core::app::run::execute_pipeline_run_worker(owner.run(), &tick.dispatched[0].1);
+    let executed = orbit_core::app::run::execute_pipeline_run_worker(owner, &tick.dispatched[0].1);
     std::fs::write(&released, "").unwrap();
     executed.unwrap();
 
@@ -1218,7 +1218,7 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
     let revoke: Settle = |leaf| {
         let (claim_id, _) = leaf.claim();
         orbit_core::app::review::recover_claim_as_operator(
-            leaf.pair.wire.owner.run(),
+            &leaf.pair.wire.owner,
             &claim_id,
             "running",
             TaskStatus::Backlog,
@@ -1231,7 +1231,7 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
     let recover_expired: Settle = |leaf| {
         let (claim_id, _) = leaf.claim();
         orbit_core::app::review::recover_claim_as_operator(
-            leaf.pair.wire.owner.run(),
+            &leaf.pair.wire.owner,
             &claim_id,
             "running",
             TaskStatus::Backlog,
@@ -1276,13 +1276,13 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
             "id": leaf.task, "path": REVIEW_REPORT_ARTIFACT, "source_path": source,
         });
         orbit_core::adapter::tool_execution::run_tool(
-            leaf.bound.run(),
+            &leaf.bound,
             "orbit.task.artifact.put",
             put.clone(),
         )
         .expect("the active claim writes its report");
         orbit_core::adapter::tool_execution::run_tool(
-            leaf.bound.run(),
+            &leaf.bound,
             "orbit.task.artifact.put",
             put.clone(),
         )
@@ -1305,7 +1305,7 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
                 "{read}"
             );
             orbit_core::adapter::tool_execution::run_tool(
-                leaf.bound.run(),
+                &leaf.bound,
                 "orbit.task.artifact.put",
                 put.clone(),
             )
@@ -1319,7 +1319,7 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
             .expect_err("a settled claim reads nothing");
         assert!(refused.contains("stale_claim"), "{case}: {refused}");
         let put = orbit_core::adapter::tool_execution::run_tool(
-            leaf.bound.run(),
+            &leaf.bound,
             "orbit.task.artifact.put",
             put,
         )
@@ -1334,13 +1334,15 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
         assert!(!before.1, "{case}: no certificate");
         let ledger = leaf
             .bound
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
             .and_then(|snapshot| {
-                snapshot
-                    .review()
-                    .ledger(&leaf.pair.follower.workspace_id().unwrap(), &lineage_key)
+                snapshot.review().ledger(
+                    &leaf.pair.follower.base().workspace_id().unwrap(),
+                    &lineage_key,
+                )
             })
             .unwrap()
             .unwrap();
@@ -1374,7 +1376,7 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
             )
             .unwrap();
             orbit_core::adapter::tool_execution::run_tool(
-                current.run(),
+                &current,
                 "orbit.task.artifact.get",
                 json!({"id": leaf.task, "path": REVIEW_MANIFEST_ARTIFACT}),
             )
@@ -1402,7 +1404,7 @@ fn a_recovered_claim_replays_the_same_recovery_request() {
                    request_id: &str|
      -> Result<Value, OrbitError> {
         orbit_core::app::review::recover_claim_as_operator(
-            owner.run(),
+            owner,
             &claim_id,
             expected_phase,
             status,
@@ -1466,8 +1468,9 @@ fn a_recovered_claim_replays_the_same_recovery_request() {
     // A receipt recorded before the phase joined the recovery input still
     // replays: rewrite the stored recovery receipt to that shape and the
     // identical request returns the original recovery again.
-    let workspace_id = owner.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(owner.global_root().join("orbit.db")).unwrap();
+    let workspace_id = owner.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(owner.base().global_root().join("orbit.db")).unwrap();
     let mut statement = connection
         .prepare(
             "SELECT row_id, payload_json FROM task_coordination_rows \

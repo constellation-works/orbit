@@ -1,55 +1,15 @@
-//! Base-layer accessors: [`Base`] methods and the [`RuntimeKernel`] forwarders to them.
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::record::{Audit, OrbitEvent};
 use orbit_types::workflow::ShipMode;
-use orbit_types::workspace::WorkspacePaths;
 use serde_json::Value;
 use std::path::Path;
 use std::path::PathBuf;
 
-use super::actor::ActorIdentity;
-use super::config::OrbitRuntimeSettings;
 use super::event::EventLog;
-use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::base::binding::WorkspaceRuntimeBinding;
 use crate::base::config::validated_runtime_config_path;
-
-/// Compatibility accessors for what callers outside this crate used to read
-/// as public kernel fields. Each returns the same value with the same borrow.
-impl RuntimeKernel {
-    /// The admitted settings, formerly read as `context.settings()`.
-    pub fn settings(&self) -> &OrbitRuntimeSettings {
-        self.base().settings()
-    }
-
-    /// Where this workspace's state is persisted, formerly read as
-    /// `context.persistence()`.
-    pub fn persistence(&self) -> &orbit_config::PersistenceConfig {
-        self.base().persistence()
-    }
-
-    pub fn event_log(&self) -> &EventLog {
-        self.base().event_log()
-    }
-
-    pub fn ci_failure_time(&self) -> Option<chrono::DateTime<chrono::Utc>> {
-        self.base().ci_failure_time()
-    }
-
-    /// Layer `defaults` under the child environment policy, formerly called
-    /// as `context.apply_child_env_defaults(..)`.
-    pub fn apply_child_env_defaults(&mut self, defaults: &[(String, String)]) {
-        self.base_mut().apply_child_env_defaults(defaults);
-    }
-
-    /// Install a child-environment policy. The process environment is unchanged.
-    pub fn install_execution_env_policy(&mut self, policy: orbit_config::ExecutionEnvPolicy) {
-        self.base_mut().install_execution_env_policy(policy);
-    }
-}
 
 impl Base {
     pub fn actor_label(&self) -> &str {
@@ -86,50 +46,12 @@ impl Base {
     }
 }
 
-impl RuntimeKernel {
+impl crate::Base {
     /// Record that this runtime's workspace was explicitly selected. Only
     /// the composition layer that resolved a selector may set this.
     pub fn with_workspace_explicitly_selected(mut self, selected: bool) -> Self {
-        self.base_mut().workspace_explicitly_selected = selected;
+        self.workspace_explicitly_selected = selected;
         self
-    }
-
-    pub fn actor(&self) -> &ActorIdentity {
-        self.base().actor()
-    }
-
-    pub fn actor_label(&self) -> &str {
-        self.base().actor_label()
-    }
-
-    pub fn policy_engine(&self) -> &orbit_policy::PolicyEngine {
-        self.base().policy_engine()
-    }
-
-    pub fn env(&self) -> &orbit_common::Env {
-        self.base().env()
-    }
-
-    /// Resolved workspace paths. `pub` for the command surfaces extracted to
-    /// `orbit-cmd` [ORB-10016].
-    pub fn paths(&self) -> &WorkspacePaths {
-        self.base().paths()
-    }
-
-    pub fn data_root_path(&self) -> &Path {
-        self.base().data_root_path()
-    }
-
-    pub fn workspace_explicitly_selected(&self) -> bool {
-        self.base().workspace_explicitly_selected()
-    }
-
-    pub fn execution_env_policy(&self) -> &orbit_config::ExecutionEnvPolicy {
-        self.base().execution_env_policy()
-    }
-
-    pub fn codex_execution_policy(&self) -> &orbit_config::CodexExecutionPolicy {
-        self.base().codex_execution_policy()
     }
 }
 
@@ -186,62 +108,21 @@ impl Base {
     }
 }
 
-impl RuntimeKernel {
+impl crate::Base {
     /// Returns at most `limit` recent in-process session events, newest first.
     /// The log retains only the newest
     /// [`event::SESSION_EVENT_CAPACITY`](crate::base::event::SESSION_EVENT_CAPACITY) events;
     /// session IDs remain stable when older events are discarded. Only returned events are cloned.
     /// The log is empty at startup and discarded on exit. For the persistent CLI audit log,
-    /// see `OrbitRuntime::list_audit_events`.
+    /// see `app::audit::list_audit_events`.
     pub fn list_session_events(&self, limit: usize) -> Result<Vec<Audit>, OrbitError> {
         let audits = self
-            .base()
             .event_log
             .recent(limit)
             .into_iter()
             .map(|(id, event)| orbit_event_to_audit(id, event))
             .collect();
         Ok(audits)
-    }
-
-    pub fn shared_root(&self) -> PathBuf {
-        self.base().shared_root()
-    }
-
-    pub fn local_root(&self) -> PathBuf {
-        self.base().local_root()
-    }
-
-    pub fn data_root(&self) -> PathBuf {
-        self.base().data_root()
-    }
-
-    pub fn global_root(&self) -> PathBuf {
-        self.base().global_root()
-    }
-
-    pub fn workspace_runtime_binding(&self) -> Option<&WorkspaceRuntimeBinding> {
-        self.base().workspace_runtime_binding()
-    }
-
-    pub fn automatic_delivery_ship_mode(&self) -> ShipMode {
-        self.base().automatic_delivery_ship_mode()
-    }
-
-    pub fn workspace_label(&self) -> String {
-        self.base().workspace_label()
-    }
-
-    pub fn config_path(&self) -> Result<PathBuf, OrbitError> {
-        self.base().config_path()
-    }
-
-    pub fn persistence_config_json(&self) -> Value {
-        self.base().persistence_config_json()
-    }
-
-    pub fn search_index_file_exists(&self) -> Result<bool, OrbitError> {
-        self.base().search_index_file_exists()
     }
 }
 

@@ -32,7 +32,7 @@ impl Command<'static, JobCatalog> {
         Self::new(
             Operation::command("job", "catalog-with-streaks"),
             move |core| {
-                let runtime = core.runtime();
+                let runtime = core.run()?;
                 let rows = crate::app::run::list_job_catalog_with_last_run(
                     runtime.host(),
                     true,
@@ -51,7 +51,7 @@ impl<'a> Command<'a, (u32, Vec<JobFailureStreak>)> {
     /// Read failure streaks for manually runnable jobs.
     pub fn failure_streaks() -> Self {
         Self::new(Operation::command("job", "failure-streaks"), move |core| {
-            let runtime = core.runtime();
+            let runtime = core.run()?;
             let threshold = JOB_FAILURE_STREAK_WARN;
             let job_ids: Vec<String> = crate::app::run::list_job_catalog_with_last_run(
                 runtime.host(),
@@ -75,7 +75,7 @@ impl<'a> Command<'a, JobRunsPage> {
     /// Read a bounded run page and its optional running companion after one reconciliation.
     pub fn job_page(params: JobRunListParams, running: Option<JobRunListParams>) -> Self {
         Self::new(Operation::command("job", "job-page"), move |core| {
-            let rt = core.runtime();
+            let rt = core.run()?;
             let runs = crate::app::run::list_job_runs(rt, params.clone())?;
             let total = crate::app::run::count_job_runs_observed(rt.stored(), params)?;
             let items = run_list_rows(rt.stored(), &runs, &task_titles(rt.stored(), &runs)?);
@@ -152,7 +152,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, OrbitError>> {
     /// it once it has read the run. The inner result is the submission's.
     pub fn resume_dashboard(id: &'a str, claim: Option<&'a str>) -> Self {
         Self::new(Operation::command("job", "resume-dashboard"), move |core| {
-            let rt = core.runtime();
+            let rt = core.run()?;
             let source = crate::app::run::show_job_run(rt, id)?;
             if source
                 .input
@@ -185,7 +185,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, String>> {
                     Err(message) => return Ok(Err(message)),
                 };
                 Ok(Ok(crate::app::run::submit_no_input_catalog_job_run(
-                    core.runtime(),
+                    core.run()?,
                     id,
                     Some("dashboard"),
                     orbit_types::workflow::JobRunTrigger::dashboard(),

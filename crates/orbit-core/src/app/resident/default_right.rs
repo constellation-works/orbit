@@ -387,23 +387,24 @@ pub(crate) fn save_default_rights_record(commit: &DefaultRightsCommit) -> Result
 /// and `resident-default-rights.json` have been committed and the config lock
 /// released, superseding stale open requests.
 pub(crate) fn sync_default_rights_holder_after_commit(core: &Core, commit: &DefaultRightsCommit) {
-    let rt = core.runtime();
-    if rt
-        .stored()
-        .ensure_coordination_task_write_permitted()
-        .is_err()
-    {
+    let rt = match core.stored() {
+        Ok(stored) => stored,
+        Err(error) => {
+            tracing::warn!(%error,"failed to open default rights holder store");
+            return;
+        }
+    };
+    if rt.ensure_coordination_task_write_permitted().is_err() {
         return;
     }
     let Ok(Some(holder)) = default_rights_holder(core, false) else {
         return;
     };
     if let Err(error) = rt
-        .stored()
         .stores()
         .tasks()
         .with_task_write_lock(&holder.id, &mut || {
-            let history = task::get_task_history(rt.stored(), &holder.id)?;
+            let history = task::get_task_history(rt, &holder.id)?;
             let holder_authority = read_authority(&history)?;
             let entry = ResidentAuthorityEntry {
                 revision: holder_authority.revision + 1,
@@ -420,7 +421,7 @@ pub(crate) fn sync_default_rights_holder_after_commit(core: &Core, commit: &Defa
                 rights: commit.record.rights.clone(),
                 workspaces: Vec::new(),
             };
-            rt.stored().stores().task_records().update(
+            rt.stores().task_records().update(
                 &holder.id,
                 TaskRecordUpdateParams {
                     actor: commit.record.by.clone(),
@@ -447,7 +448,7 @@ pub(crate) fn raise_default_rights_grant_request(
     caller: &ResidentGrantCaller,
     plan: DefaultRightsWritePlan,
 ) -> Result<(DecisionRequest, bool), OrbitError> {
-    let rt = core.runtime();
+    let rt = core.run()?;
     let DefaultRightsWritePlan::RaiseRequest {
         scope,
         init_mode,
@@ -770,7 +771,7 @@ pub fn grant_resident_authority_from_default_rights(
     core: &Core,
     task_id: &str,
 ) -> Result<ResidentGrantOutcome, OrbitError> {
-    DefaultRightsGrant(core.runtime()).grant(task_id)
+    DefaultRightsGrant(core.run()?).grant(task_id)
 }
 
 fn record_path_for_scope(roots: &ConfigRoots, scope: ConfigScope) -> PathBuf {
@@ -839,7 +840,7 @@ fn resolve_writer(
 }
 
 fn default_rights_holder(core: &Core, create: bool) -> Result<Option<Task>, OrbitError> {
-    let rt = core.runtime();
+    let rt = core.run()?;
     let found = task::list_task_metadata(rt.stored())?
         .into_iter()
         .find(|task| {

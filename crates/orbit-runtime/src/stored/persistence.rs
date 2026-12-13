@@ -6,7 +6,6 @@ use orbit_store::contract::{
 };
 use orbit_store::{Store, workspace_id_for_orbit_dir};
 
-use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::base::binding::selected_explicit_root_workspace_id;
 use crate::stored::Stored;
@@ -34,47 +33,6 @@ impl Base {
     /// migrating the database, independently of cached runtime connections.
     pub fn check_sqlite_store_writable(&self) -> Result<(), OrbitError> {
         Store::check_path_writable(&self.persistence().audit_db)
-    }
-}
-
-impl RuntimeKernel {
-    pub fn sqlite_store(&self) -> Result<Store, OrbitError> {
-        self.stored().sqlite_store()
-    }
-
-    pub fn record_audit_event_with_invocation(
-        &self,
-        params: &AuditEventInsertParams,
-        invocation: AuditInvocationFields<'_>,
-    ) -> Result<(), OrbitError> {
-        self.stored()
-            .record_audit_event_with_invocation(params, invocation)
-    }
-
-    pub fn check_sqlite_store_writable(&self) -> Result<(), OrbitError> {
-        self.base().check_sqlite_store_writable()
-    }
-
-    pub fn ensure_persistence_ready(&self) -> Result<(), OrbitError> {
-        self.base().ensure_persistence_ready()
-    }
-
-    pub fn workspace_id(&self) -> Result<String, OrbitError> {
-        self.base().workspace_id()
-    }
-
-    pub fn list_v2_audit_events(
-        &self,
-        filter: V2AuditEventFilter,
-    ) -> Result<Vec<V2AuditEventRow>, OrbitError> {
-        self.stored().list_v2_audit_events(filter)
-    }
-
-    pub fn insert_v2_audit_event(
-        &self,
-        params: &orbit_store::contract::V2AuditEventInsertParams,
-    ) -> Result<(), OrbitError> {
-        self.stored().insert_v2_audit_event(params)
     }
 }
 

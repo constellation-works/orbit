@@ -49,7 +49,7 @@ fn a_cycle_with_recover_reads_the_claim_inspection_and_no_other_caller_does() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
 
     let recoverer = fx.mandate(&watched);
@@ -62,7 +62,7 @@ fn a_cycle_with_recover_reads_the_claim_inspection_and_no_other_caller_does() {
         let error = claims(&fx, "ws_not_granted").expect_err("an uncovered workspace");
         assert!(error.contains("resident_scope_refused"), "{error}");
     });
-    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     // A finished cycle is no resident: the operator row holds it.
     fx.as_cycle_agent(&run, || {
         let error = claims(&fx, &workspace).expect_err("a finished cycle");
@@ -97,7 +97,7 @@ fn a_brokered_cycle_with_recover_reaches_claim_recovery_on_its_ledger() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     fx.grant(&mandate, &["recover"]);
@@ -165,13 +165,13 @@ fn record_abandoned_claim(fx: &Fixture, task_id: &str, claim_id: &str) {
         "reservation_expires_at": (Utc::now() - chrono::Duration::hours(1)).to_rfc3339(),
         "phase": "claimed",
     });
-    rusqlite::Connection::open(fx.runtime.global_root().join("orbit.db"))
+    rusqlite::Connection::open(fx.runtime.base().global_root().join("orbit.db"))
         .unwrap()
         .execute(
             "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
              VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
             rusqlite::params![
-                fx.runtime.workspace_id().unwrap(),
+                fx.runtime.base().workspace_id().unwrap(),
                 claim_id,
                 claim.to_string(),
                 Utc::now().to_rfc3339(),
@@ -213,12 +213,12 @@ fn a_real_recovery_repeated_in_its_cycle_replays_its_receipt() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Watched");
     let abandoned = fx.task("Abandoned");
     // A claimed attempt belongs to a task the owner has in progress.
     task::update_task_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &abandoned,
         TaskUpdateParams {
             plan: Some("Run the attempt until it is abandoned.".into()),

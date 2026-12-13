@@ -172,7 +172,7 @@ pub(crate) struct CleanLeaf {
     pub(crate) drain: String,
     pub(crate) leaf: String,
     pub(crate) task: String,
-    pub(crate) bound: OrbitRuntime,
+    pub(crate) bound: Run,
     pub(crate) base: String,
     pub(crate) input: Value,
     pub(crate) evidence_reads: Arc<Mutex<Vec<(String, Value)>>>,
@@ -459,7 +459,7 @@ impl CleanLeaf {
         let base = prepare_clean_owner(&pair, &task);
         if !tags.is_empty() {
             orbit_core::app::task::update_task_as_human(
-                pair.wire.owner.run(),
+                &pair.wire.owner,
                 &task,
                 orbit_core::app::task::TaskUpdateParams {
                     tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
@@ -471,7 +471,7 @@ impl CleanLeaf {
         }
         if !evidence.artifacts.is_empty() {
             orbit_core::app::task::update_task_as_human(
-                pair.wire.owner.run(),
+                &pair.wire.owner,
                 &task,
                 orbit_core::app::task::TaskUpdateParams {
                     upsert_artifacts: evidence.artifacts.to_vec(),
@@ -497,7 +497,7 @@ impl CleanLeaf {
                 orbit_core::runtime::with_coordination_write_owner(
                     orbit_core::runtime::with_automation_machine_identity(
                         orbit_core::composition::from_roots(
-                            &pair.follower.global_root(),
+                            &pair.follower.base().global_root(),
                             &follower.join(".orbit"),
                         )
                         .unwrap(),
@@ -555,12 +555,12 @@ impl CleanLeaf {
         );
         let report = if already_landed {
             let task = RunLifecycle::get_task(
-                &orbit_core::test_support::EngineHost::new(fixture.bound.run()),
+                &orbit_core::test_support::EngineHost::new(&fixture.bound),
                 &fixture.task,
             )
             .unwrap();
             let comments = RunLifecycle::get_task_comments(
-                &orbit_core::test_support::EngineHost::new(fixture.bound.run()),
+                &orbit_core::test_support::EngineHost::new(&fixture.bound),
                 &fixture.task,
             )
             .unwrap();
@@ -619,7 +619,7 @@ impl CleanLeaf {
 
     pub(crate) fn assert_bulk_evidence_exceeds_ceiling(&self) {
         let error = RunLifecycle::get_task_artifacts(
-            &orbit_core::test_support::EngineHost::new(self.bound.run()),
+            &orbit_core::test_support::EngineHost::new(&self.bound),
             &self.task,
         )
         .expect_err("ORB-16120: former bulk evidence read must overflow the unchanged MCP ceiling");
@@ -667,14 +667,14 @@ impl CleanLeaf {
     }
 
     pub(crate) fn attach(&self, path: &str, value: Value) {
-        orbit_core::test_support::EngineHost::new(self.bound.run())
+        orbit_core::test_support::EngineHost::new(&self.bound)
             .attach_claim_validation_log(path, serde_json::to_vec(&value).unwrap())
             .unwrap();
     }
 
     pub(crate) fn action(&self, action: &str, input: &Value) -> Value {
         if action == "review_gate_admit" {
-            orbit_core::test_support::EngineHost::new(self.bound.run())
+            orbit_core::test_support::EngineHost::new(&self.bound)
                 .run_deterministic(action, &json!({}), input, ToolContext::default())
                 .unwrap()
         } else {
@@ -795,8 +795,8 @@ impl CleanLeaf {
         resume.record_step(2, JobRunState::Success, Some(committed), None);
         let audit = V2AuditWriter::with_disk_sinks(
             &self.pair.follower_repo.join(".orbit/tmp/pipeline-audit"),
-            self.bound.stores().host_store().clone(),
-            self.bound.workspace_id().unwrap(),
+            self.bound.stored().stores().host_store().clone(),
+            self.bound.base().workspace_id().unwrap(),
             &self.leaf,
             "clean-leaf-fixture",
             Some(&self.pair.follower_repo),
@@ -807,7 +807,7 @@ impl CleanLeaf {
             input,
             &self.leaf,
             audit,
-            &orbit_core::test_support::EngineHost::new(self.bound.run()),
+            &orbit_core::test_support::EngineHost::new(&self.bound),
             Some(&resume),
         )
     }
@@ -893,7 +893,7 @@ impl CleanLeaf {
     /// The commands the owner holds a passing log for.
     pub(crate) fn owner_validated_commands(&self, handoff: &TaskHandoff) -> Vec<String> {
         let artifacts = RunLifecycle::get_task_artifacts(
-            &orbit_core::test_support::EngineHost::new(self.pair.wire.owner.run()),
+            &orbit_core::test_support::EngineHost::new(&self.pair.wire.owner),
             &self.task,
         )
         .unwrap();
@@ -920,7 +920,7 @@ impl CleanLeaf {
             "a refused leaf records no handoff"
         );
         let artifacts = RunLifecycle::get_task_artifacts(
-            &orbit_core::test_support::EngineHost::new(self.pair.wire.owner.run()),
+            &orbit_core::test_support::EngineHost::new(&self.pair.wire.owner),
             &self.task,
         )
         .unwrap();
@@ -1004,20 +1004,16 @@ impl CleanLeaf {
     /// Every artifact the owner holds for this leaf's task.
     pub(crate) fn owner_artifacts(&self) -> Vec<TaskArtifact> {
         RunLifecycle::get_task_artifacts(
-            &orbit_core::test_support::EngineHost::new(self.pair.wire.owner.run()),
+            &orbit_core::test_support::EngineHost::new(&self.pair.wire.owner),
             &self.task,
         )
         .unwrap()
     }
 }
 
-pub(crate) fn engine_action(
-    host: &OrbitRuntime,
-    action: &str,
-    input: &Value,
-) -> Result<Value, OrbitError> {
+pub(crate) fn engine_action(host: &Run, action: &str, input: &Value) -> Result<Value, OrbitError> {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(host.run()),
+        &orbit_core::test_support::EngineHost::new(host),
         action,
         &json!({}),
         input,
@@ -1223,7 +1219,7 @@ pub(crate) fn reviewed_batch(
     let owner = &fixture.pair.wire.owner;
     let consumer = format!(
         "{OWNER}/{}/auto-task/landed-review",
-        owner.workspace_id().unwrap()
+        owner.base().workspace_id().unwrap()
     );
     BatchAttempt {
         batch: CoverageBatch {
@@ -1267,10 +1263,7 @@ pub(crate) fn reviewed_batch(
 }
 
 /// Record `attempt` as its consumer's admitted action on the owner.
-pub(crate) fn admit(
-    owner: &OrbitRuntime,
-    attempt: &orbit_types::workflow::automation::BatchAttempt,
-) {
+pub(crate) fn admit(owner: &Run, attempt: &orbit_types::workflow::automation::BatchAttempt) {
     use orbit_types::workflow::automation::AutomationState;
     let from = attempt.batch.from_exclusive.clone();
     let baseline = AutomationState {
@@ -1294,7 +1287,7 @@ pub(crate) fn admit(
         active: None,
         stall: None,
     };
-    let store = owner.sqlite_store().unwrap();
+    let store = owner.stored().sqlite_store().unwrap();
     assert!(
         store
             .write(|tx| orbit_automation::checkpoint::initialize(tx, &baseline))

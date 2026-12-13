@@ -546,7 +546,7 @@ fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes
     let mut trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let original = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -710,7 +710,7 @@ fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let original = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -772,7 +772,7 @@ fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
     // Recreate the origin branch to establish a fresh consumer, then remove
     // it again so forced deletion exercises teardown under the same failure.
     publish_origin_if_configured(&fixture);
-    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
     move_origin_head_off_branch(&fixture);
     git(
         &fixture,
@@ -823,7 +823,7 @@ fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let name = definition.name.as_str();
     let consumer = consumer_key(runtime.stored(), "auto-task", name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     assert!(
         store
             .read()
@@ -845,7 +845,7 @@ fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
     ));
     fs::write(&ref_lock, "").unwrap();
 
-    let cursor_path = cursor_state_path(&runtime.paths().state_dir);
+    let cursor_path = cursor_state_path(&runtime.base().paths().state_dir);
     let mut cursors = cursor_store(&cursor_path).read().auto_task().get().unwrap();
     cursors.definitions.insert(
         name.to_string(),
@@ -944,7 +944,7 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let name = definition.name.as_str();
     let consumer = consumer_key(runtime.stored(), "auto-task", name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
 
     // Name a tool the registry does not hold. The definition write is refused
     // by the edit path, so the file is changed directly, as an operator would
@@ -995,6 +995,7 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
         });
         let raw = serde_json::to_string(&state).unwrap();
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -1181,7 +1182,7 @@ pub(crate) fn baselined_delivery_consumer(
     fixture: &Fixture,
     trigger: &serde_json::Value,
 ) -> (
-    orbit_core::runtime::OrbitRuntime,
+    orbit_core::runtime::Run,
     orbit_types::workflow::AutoTaskDefinition,
 ) {
     use chrono::Utc;
@@ -1217,7 +1218,7 @@ pub(crate) fn baselined_delivery_consumer(
     assert!(roots.shared_root.starts_with(fixture._temp.path()));
     let runtime = orbit_core::runtime::with_actor(
         orbit_cmd::test_support::open_resolved_roots(roots)
-            .map(orbit_core::composition::Opening::into_runtime)
+            .and_then(orbit_core::composition::Opening::into_run)
             .unwrap(),
         ActorIdentity::human("fixture"),
     );
@@ -1228,7 +1229,7 @@ pub(crate) fn baselined_delivery_consumer(
     // A configured origin is observed by fetching it. Publish the branch first
     // so the baseline is that remote head rather than a fetch failure.
     publish_origin_if_configured(fixture);
-    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
     (runtime, definition)
 }
 
@@ -1322,7 +1323,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let baseline = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -1385,7 +1386,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
 
     // A malformed later page must fail the scan rather than return the
     // healthy prefix or a partial list of stalls.
-    let conn = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let conn = rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     assert_eq!(
         conn.execute(
             "UPDATE automation_consumers SET state_json='invalid JSON' WHERE consumer=?1",
@@ -1414,7 +1415,7 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":1});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let baselined = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -1619,7 +1620,7 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
         },
         || {
             orbit_core::app::automation::reset_auto_task(
-                runtime.run(),
+                &runtime,
                 &definition,
                 &request,
                 Utc::now(),

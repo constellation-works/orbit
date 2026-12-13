@@ -3,14 +3,14 @@ use orbit_core::app::doctor::{
     ArtifactCondition, ArtifactHealth, ArtifactKind, inspect_definition_artifacts,
     remove_stale_definition_artifacts,
 };
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir_in;
 
 const MANAGED_ASSET_MANIFEST_FILE: &str = ".orbit-managed-assets.json";
 
-fn workspace_runtime(root: &Path) -> (OrbitRuntime, PathBuf, PathBuf) {
+fn workspace_runtime(root: &Path) -> (Run, PathBuf, PathBuf) {
     let global_root = root.join("global");
     let workspace_root = root.join("repo/.orbit");
     std::fs::create_dir_all(&global_root).expect("create global root");
@@ -84,6 +84,7 @@ fn activity_catalog_health_reports_unreadable_directories() {
             std::io::ErrorKind::PermissionDenied
         );
         let source_error = match runtime
+            .host()
             .v2_activity_catalog()
             .expect_err("dispatch must fail")
         {
@@ -116,7 +117,10 @@ fn activity_catalog_health_reports_unreadable_directories() {
                 .mode(),
             permissions.mode()
         );
-        runtime.v2_activity_catalog().expect("loading recovers");
+        runtime
+            .host()
+            .v2_activity_catalog()
+            .expect("loading recovers");
         let report = inspect_definition_artifacts(runtime.host()).expect("doctor recovers");
         assert!(
             health_of(&report, ArtifactKind::Activity)
@@ -130,6 +134,7 @@ fn activity_catalog_health_reports_unreadable_directories() {
     std::fs::remove_dir(&activities).expect("remove empty optional catalog directory");
     assert!(!activities.exists());
     runtime
+        .host()
         .v2_activity_catalog()
         .expect("absent catalogs are permitted");
     let report = inspect_definition_artifacts(runtime.host()).expect("doctor scan");
@@ -174,7 +179,7 @@ fn activity_catalog_health_matches_runtime_duplicate_admission() {
             std::fs::write(&second, yaml).expect("second activity");
         }
 
-        let catalog = runtime.v2_activity_catalog();
+        let catalog = runtime.host().v2_activity_catalog();
         let report = inspect_definition_artifacts(runtime.host()).expect("doctor scan");
         let findings = &health_of(&report, ArtifactKind::Activity).findings;
         if case == "same-root" {
@@ -248,6 +253,7 @@ fn stale_workspace_activity_is_isolated_and_reported() {
 
     // The stale file must not fail catalog construction for unrelated jobs.
     let catalog = runtime
+        .host()
         .v2_activity_catalog()
         .expect("catalog builds despite the stale workspace-local activity");
     assert!(catalog.get("good_activity").is_some());
@@ -336,6 +342,7 @@ fn stale_activity_with_mismatched_filename_is_reported_by_declared_name() {
     std::fs::write(&unreadable, "schemaVersion: [unclosed\n").expect("unreadable activity");
 
     let catalog = runtime
+        .host()
         .v2_activity_catalog()
         .expect("catalog builds despite the stale workspace-local activities");
     assert!(catalog.get("good_activity").is_some());

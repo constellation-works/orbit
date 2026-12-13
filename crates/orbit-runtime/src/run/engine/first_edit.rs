@@ -19,7 +19,6 @@ use orbit_common::OrbitError;
 use orbit_store::contract::InvocationQuery;
 use std::collections::{HashMap, HashSet};
 
-use crate::RuntimeKernel;
 use crate::run::cost::IMPLEMENT_INVOCATION_IDS;
 use crate::stored::Stored;
 
@@ -87,15 +86,6 @@ pub struct FirstImplementEdits {
     /// An implement activity reached `MAX_RECORDS`, so an older task's
     /// first invocation may be missing from `by_task`.
     pub truncated: bool,
-}
-
-impl RuntimeKernel {
-    pub fn first_implement_edits(
-        &self,
-        since: Option<DateTime<Utc>>,
-    ) -> Result<FirstImplementEdits, OrbitError> {
-        self.stored().first_implement_edits(since)
-    }
 }
 
 impl Stored {

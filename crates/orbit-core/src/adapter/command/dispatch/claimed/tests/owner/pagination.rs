@@ -46,7 +46,7 @@ fn claimed_task_detail_pages_preserve_broker_scope_and_owner_validation() {
     }
     fixture.binding.task_id = id.into();
     fixture.runtime = crate::runtime::with_worker_invocation(
-        crate::runtime::without_worker_routing(fixture.runtime.run()),
+        crate::runtime::without_worker_routing(&fixture.runtime),
         fixture.binding.clone(),
         owner.clone(),
     )
@@ -55,7 +55,7 @@ fn claimed_task_detail_pages_preserve_broker_scope_and_owner_validation() {
     run.task_id = Some(id.into());
     let dispatch = Arc::new(
         crate::adapter::command::dispatch::brokered::RunDispatch::new(
-            fixture.runtime.run().clone(),
+            fixture.runtime.clone(),
             run.clone(),
         ),
     );

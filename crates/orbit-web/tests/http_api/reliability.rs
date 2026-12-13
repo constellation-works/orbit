@@ -1,5 +1,5 @@
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::workflow::{JobRun, JobRunState};
 use orbit_types::workflow::{PipelineState, RunRootCause};
 use orbit_types::workspace::WorkspaceCheckout;
@@ -10,7 +10,7 @@ use super::support::{Fixture, isolated, json_ok};
 
 const OTHER: &str = "ws_http_reliability";
 
-fn add_workspace(fixture: &Fixture) -> OrbitRuntime {
+fn add_workspace(fixture: &Fixture) -> Run {
     let path = orbit_registry::workspace_registry::registry_path_for(&fixture.global);
     let mut registry = orbit_registry::workspace_registry::load_registry_from(&path).unwrap();
     let mut workspace = registry.workspaces[0].clone();
@@ -29,15 +29,15 @@ fn add_workspace(fixture: &Fixture) -> OrbitRuntime {
     registry.checkouts.push(checkout.clone());
     orbit_registry::workspace_registry::save_registry_to(&registry, &path).unwrap();
     orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .unwrap()
 }
 
-fn seed_run(runtime: &OrbitRuntime, id: &str, state: JobRunState) {
+fn seed_run(runtime: &Run, id: &str, state: JobRunState) {
     seed_job_run(runtime, id, "reliability_fixture", state);
 }
 
-fn seed_job_run(runtime: &OrbitRuntime, id: &str, job_id: &str, state: JobRunState) {
+fn seed_job_run(runtime: &Run, id: &str, job_id: &str, state: JobRunState) {
     let now = Utc::now();
     let run = JobRun {
         build: None,
@@ -60,17 +60,19 @@ fn seed_job_run(runtime: &OrbitRuntime, id: &str, job_id: &str, state: JobRunSta
         steps: Vec::new(),
         executed_on: None,
     };
-    let workspace_id = runtime.workspace_id().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| tx.job_run().put(&workspace_id, &run, None))
         .unwrap();
 }
 
-fn set_created_at(runtime: &OrbitRuntime, id: &str, at: DateTime<Utc>) {
-    let workspace_id = runtime.workspace_id().unwrap();
+fn set_created_at(runtime: &Run, id: &str, at: DateTime<Utc>) {
+    let workspace_id = runtime.base().workspace_id().unwrap();
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -86,7 +88,7 @@ fn set_created_at(runtime: &OrbitRuntime, id: &str, at: DateTime<Utc>) {
 
 /// Records the leaf a wrapper failed because of, the same `root_cause` a
 /// `pipeline_success_guard` parent stores.
-fn record_echo(runtime: &OrbitRuntime, id: &str, job_id: &str, leaf_run_id: &str) {
+fn record_echo(runtime: &Run, id: &str, job_id: &str, leaf_run_id: &str) {
     let mut state = PipelineState::new(id.to_string(), job_id.to_string(), json!({}));
     state.root_cause = Some(RunRootCause {
         leaf_run_id: leaf_run_id.to_string(),
@@ -97,9 +99,10 @@ fn record_echo(runtime: &OrbitRuntime, id: &str, job_id: &str, leaf_run_id: &str
     orbit_core::app::run::write_run_state(runtime.stored(), id, &state).unwrap();
 }
 
-fn set_unknown_state(runtime: &OrbitRuntime, id: &str) {
-    let workspace_id = runtime.workspace_id().unwrap();
+fn set_unknown_state(runtime: &Run, id: &str) {
+    let workspace_id = runtime.base().workspace_id().unwrap();
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {

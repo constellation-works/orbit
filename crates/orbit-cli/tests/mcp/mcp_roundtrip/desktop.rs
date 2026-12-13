@@ -1034,7 +1034,7 @@ fn bounded_run_detail_reads_a_fixed_audit_budget_beyond_a_long_history() {
         &workspace.work.join(".orbit"),
     )
     .expect("fixture runtime");
-    let workspace_id = runtime.workspace_id().expect("workspace identity");
+    let workspace_id = runtime.base().workspace_id().expect("workspace identity");
     let blobs = orbit_common::storage::blob_store::BlobStore::new(
         orbit_core::runtime::data_root(runtime.base()).join("state/audit/blobs"),
     );
@@ -1263,7 +1263,7 @@ fn full_run_show_signals_incomplete_progress_past_the_lifecycle_window() {
         &workspace.work.join(".orbit"),
     )
     .expect("fixture runtime");
-    let workspace_id = runtime.workspace_id().expect("workspace identity");
+    let workspace_id = runtime.base().workspace_id().expect("workspace identity");
 
     let mut rows = vec![
         json!({"event_id":"start-prepare","body_kind":"step_started","step_id":"prepare"}),

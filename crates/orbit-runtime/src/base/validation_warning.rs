@@ -6,19 +6,12 @@ use std::io::Read;
 use std::path::Path;
 use std::time::SystemTime;
 
-use super::RuntimeKernel;
 use crate::base::Base;
 
 #[derive(Deserialize, Serialize)]
 struct CachedWarning {
     key: String,
     warning: Option<String>,
-}
-
-impl RuntimeKernel {
-    pub fn readiness_validation_env_warning(&self) -> Option<String> {
-        self.base().readiness_validation_env_warning()
-    }
 }
 
 impl Base {

@@ -117,7 +117,7 @@ fn launch_cycle_step(fx: &Fixture, run: &str, brief: &Value) {
     let audit = V2AuditWriter::with_disk_sinks(
         &fx._root.path().join("audit"),
         orbit_store::Store::open_in_memory().unwrap(),
-        fx.runtime.workspace_id().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
         run,
         "codex:test",
         None,
@@ -128,7 +128,7 @@ fn launch_cycle_step(fx: &Fixture, run: &str, brief: &Value) {
         input,
         run,
         audit,
-        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
         Some(&resume),
     );
     assert!(
@@ -167,7 +167,7 @@ fn codex_resident_discovers_granted_delivery_tools_and_reads_status_through_its_
     ] {
         let fx = fixture();
         let (watched, mandate) = fx.watched_mandate("Ship the next slice");
-        let workspace = fx.runtime.workspace_id().unwrap();
+        let workspace = fx.runtime.base().workspace_id().unwrap();
         fx.grant(&mandate, rights);
         if observe_only {
             fx.operator_call(
@@ -298,7 +298,7 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
                 );
             }
         }
-        resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+        resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     }
 }
 
@@ -322,7 +322,7 @@ fn delivery_broker(
     // Use the production broker and dispatch, with the isolated test process
     // as its peer anchor so the fixture can also run inside a host sandbox.
     orbit_core::test_support::start_test_run_broker(
-        fx.runtime.run(),
+        &fx.runtime,
         PluginBrokerRun {
             run_id: run.into(),
             job_run_id: Some(run.into()),
@@ -330,7 +330,7 @@ fn delivery_broker(
             activity_name: activity.name.clone(),
             agent_name: Some("codex".into()),
             model_name: Some("test".into()),
-            workspace: Some(fx.runtime.workspace_id().unwrap()),
+            workspace: Some(fx.runtime.base().workspace_id().unwrap()),
             allowed_tools: vec![],
             tool_deny_policy: Some(ActivityToolDenyPolicy {
                 activity: activity.name,

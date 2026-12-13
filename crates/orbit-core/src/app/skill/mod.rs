@@ -76,14 +76,13 @@ impl App for SkillApp {
     }
 
     fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
-            Command::List => Outcome::Listed(doctor::list_file_skills(runtime.host())?),
+            Command::List => Outcome::Listed(doctor::list_file_skills(core.host()?)?),
             Command::Show(name) => {
-                Outcome::Shown(Box::new(doctor::show_file_skill(runtime.host(), &name)?))
+                Outcome::Shown(Box::new(doctor::show_file_skill(core.host()?, &name)?))
             }
             Command::Doctor { name } => {
-                let rows = doctor::doctor_file_skills(runtime.host())?;
+                let rows = doctor::doctor_file_skills(core.host()?)?;
                 if let Some(name) = name {
                     let selected = rows
                         .into_iter()
@@ -99,11 +98,11 @@ impl App for SkillApp {
                 Outcome::Diagnosed(rows)
             }
             Command::Link => {
-                Outcome::Linked(discovery_link::link_skills(&runtime.base().global_root())?)
+                Outcome::Linked(discovery_link::link_skills(&core.base().global_root())?)
             }
-            Command::Unlink => Outcome::Unlinked(discovery_link::unlink_skills(
-                &runtime.base().global_root(),
-            )?),
+            Command::Unlink => {
+                Outcome::Unlinked(discovery_link::unlink_skills(&core.base().global_root())?)
+            }
         })
     }
 }

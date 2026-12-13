@@ -10,7 +10,7 @@ use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 use orbit_common::OrbitError;
 use orbit_common::test_env;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -407,7 +407,7 @@ fn refusal_message(global: &Path) -> String {
             &selected.workspace,
             &selected.checkout,
         )
-        .map(orbit_core::composition::Opening::into_runtime),
+        .and_then(orbit_core::composition::Opening::into_run),
         "observational open",
     );
     let registered = expect_refused(
@@ -416,7 +416,7 @@ fn refusal_message(global: &Path) -> String {
             &selected.workspace,
             &selected.checkout,
         )
-        .map(orbit_core::composition::Opening::into_runtime),
+        .and_then(orbit_core::composition::Opening::into_run),
         "writable factory open",
     );
     assert_eq!(
@@ -426,7 +426,7 @@ fn refusal_message(global: &Path) -> String {
     observational
 }
 
-fn expect_refused(result: Result<OrbitRuntime, OrbitError>, label: &str) -> String {
+fn expect_refused(result: Result<Run, OrbitError>, label: &str) -> String {
     match result {
         Ok(_) => panic!("{label} opened a runtime while a checkout rebind is pending"),
         Err(error) => error.to_string(),
@@ -442,7 +442,7 @@ fn open_normally(global: &Path) {
             &selected.workspace,
             &selected.checkout,
         )
-        .map(orbit_core::composition::Opening::into_runtime),
+        .and_then(orbit_core::composition::Opening::into_run),
         "observational open after recovery",
     );
     expect_opened(
@@ -451,12 +451,12 @@ fn open_normally(global: &Path) {
             &selected.workspace,
             &selected.checkout,
         )
-        .map(orbit_core::composition::Opening::into_runtime),
+        .and_then(orbit_core::composition::Opening::into_run),
         "writable factory open after recovery",
     );
 }
 
-fn expect_opened(result: Result<OrbitRuntime, OrbitError>, label: &str) {
+fn expect_opened(result: Result<Run, OrbitError>, label: &str) {
     if let Err(error) = result {
         panic!("{label}: {error}");
     }

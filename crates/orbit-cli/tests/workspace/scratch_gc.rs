@@ -87,7 +87,7 @@ mod held {
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_engine::HostEnvironment;
 use orbit_types::workflow::PipelineState;
 use rusqlite::{Connection, params};
@@ -148,7 +148,7 @@ impl Fixture {
         self.work.join(".orbit/tmp")
     }
 
-    fn runtime(&self) -> OrbitRuntime {
+    fn runtime(&self) -> Run {
         orbit_core::composition::from_roots(&self.home.join(".orbit"), &self.work.join(".orbit"))
             .unwrap()
     }
@@ -228,10 +228,10 @@ impl Fixture {
                 shared_root: self.work.join(".orbit"),
                 local_root: self.work.join(".orbit"),
             })
-            .map(orbit_core::composition::Opening::into_runtime)
+            .and_then(orbit_core::composition::Opening::into_run)
             .expect("registered scratch GC runtime");
         let waited = orbit_core::app::run::wait_pipeline_runs(
-            runtime.run(),
+            &runtime,
             &[run["run_id"]
                 .as_str()
                 .expect("submitted GC run")
@@ -463,11 +463,9 @@ fn unreadable_retrying_inventory_or_state_prevents_all_scratch_deletion() {
         assert_eq!(fixture.db().execute(sql, []).unwrap(), 1);
         // Use the public GC host boundary so corrupt inventory cannot be
         // rejected earlier by the CLI's own run submission or observation.
-        let error = HostEnvironment::gc_scratch(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
-            0,
-        )
-        .unwrap_err();
+        let error =
+            HostEnvironment::gc_scratch(&orbit_core::test_support::EngineHost::new(&runtime), 0)
+                .unwrap_err();
         assert!(
             matches!(error, orbit_common::OrbitError::Store(_)),
             "{error}"

@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use super::*;
 
-struct SingleWorkspace(OrbitRuntime);
+struct SingleWorkspace(Run);
 
 impl RoutineWorkspaceProvider for SingleWorkspace {
     fn discover_workspaces(
@@ -21,7 +21,7 @@ impl RoutineWorkspaceProvider for SingleWorkspace {
         Ok(DiscoveredWorkspaces {
             entries: vec![(
                 WorkspaceRecord {
-                    id: self.0.workspace_id()?,
+                    id: self.0.base().workspace_id()?,
                     name: "inspection-fixture".into(),
                     retired_names: Vec::new(),
                     owner_machine_id: None,
@@ -32,7 +32,7 @@ impl RoutineWorkspaceProvider for SingleWorkspace {
                     created_at: Utc::now(),
                     updated_at: Utc::now(),
                 },
-                self.0.run().clone(),
+                self.0.clone(),
             )],
             ..DiscoveredWorkspaces::default()
         })
@@ -49,7 +49,7 @@ fn machine() -> RoutineMachineIdentity {
 fn automation(workspace: &Workspace, now: chrono::DateTime<Utc>) -> Value {
     let report = routine_statuses_with_providers(
         orbit_core::composition::store_opener(),
-        &workspace.runtime.global_root(),
+        &workspace.runtime.base().global_root(),
         machine(),
         &SingleWorkspace(workspace.runtime.clone()),
         now,
@@ -73,7 +73,7 @@ fn routine_status_reads_cached_refs_while_clock_sweep_fetches() {
     let workspace = Workspace::new();
     workspace.install_pilot_job();
     let task = workspace.task("inspection candidate");
-    let routines = workspace.runtime.shared_root().join("routines");
+    let routines = workspace.runtime.base().shared_root().join("routines");
     std::fs::create_dir_all(&routines).unwrap();
     std::fs::write(
         routines.join("fixture-pilot.yaml"),
@@ -141,7 +141,7 @@ fn routine_status_reads_cached_refs_while_clock_sweep_fetches() {
 
     let before_tick = fetches(&trace);
     orbit_core::test_support::run_sweep_at(
-        &workspace.runtime.global_root(),
+        &workspace.runtime.base().global_root(),
         SweepOptions::default(),
         machine(),
         &SingleWorkspace(workspace.runtime.clone()),
@@ -187,8 +187,7 @@ fn inspection_uses_cached_origin_and_preserves_unfetched_source_reasons() {
     workspace.git(&["update-ref", "refs/remotes/origin/main", &origin]);
     let now = Utc::now();
     let inspect = |definition: &RoutineDefinition| {
-        orbit_core::app::automation::inspect_routine(workspace.runtime.run(), definition, now)
-            .unwrap()
+        orbit_core::app::automation::inspect_routine(&workspace.runtime, definition, now).unwrap()
     };
     let source = |diagnostic: orbit_types::workflow::automation::AutomationDiagnostic| {
         diagnostic.state.unwrap().members.unwrap().pending[&task.id]
@@ -238,8 +237,7 @@ fn inspection_of_a_repository_libgit2_cannot_open_matches_the_in_process_read() 
     workspace.git(&["update-ref", "refs/remotes/origin/main", &origin]);
     let now = Utc::now();
     let inspect = |definition: &RoutineDefinition| {
-        orbit_core::app::automation::inspect_routine(workspace.runtime.run(), definition, now)
-            .unwrap()
+        orbit_core::app::automation::inspect_routine(&workspace.runtime, definition, now).unwrap()
     };
     let delivery = |branch: &str| -> RoutineDefinition {
         serde_json::from_value(json!({
@@ -328,7 +326,7 @@ fn routine_status_does_not_wait_behind_a_queued_task_commit_writer() {
     let workspace = Workspace::new();
     workspace.install_pilot_job();
     let task = workspace.task("queued writer candidate");
-    let routines = workspace.runtime.shared_root().join("routines");
+    let routines = workspace.runtime.base().shared_root().join("routines");
     std::fs::create_dir_all(&routines).unwrap();
     std::fs::write(
         routines.join("fixture-pilot.yaml"),
@@ -340,7 +338,7 @@ fn routine_status_does_not_wait_behind_a_queued_task_commit_writer() {
     assert_eq!(unqueued["reason"], "debouncing");
     assert!(unqueued["state"]["members"]["pending"][&task.id].is_object());
 
-    let locks = task_commit_locks(&workspace.runtime.global_root());
+    let locks = task_commit_locks(&workspace.runtime.base().global_root());
     assert_eq!(locks.len(), 2, "host and partition locks: {locks:?}");
     let turnstiles: Vec<_> = locks
         .iter()
@@ -424,7 +422,7 @@ fn status_reports_the_duplicate_skip_the_sweep_records_for_a_state_routine() {
 
     let report = routine_statuses_with_providers(
         orbit_core::composition::store_opener(),
-        &workspace.runtime.global_root(),
+        &workspace.runtime.base().global_root(),
         machine(),
         &SingleWorkspace(workspace.runtime.clone()),
         Utc::now(),

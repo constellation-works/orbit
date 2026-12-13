@@ -120,7 +120,7 @@ fn fixture_with_timing(
 
 fn admit(f: &Fixture) {
     assert!(matches!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .admit_final_recovery(
                 &f.source.run_id,
                 &FinalRecoveryAdmissionRequest {
@@ -221,7 +221,7 @@ fn run_tail_expect(
         .spec;
     orbit_engine::resolve_job_catalog_refs_for_execution(
         &mut job,
-        &f.runtime.v2_activity_catalog().unwrap(),
+        &f.runtime.host().v2_activity_catalog().unwrap(),
     )
     .unwrap();
     // The recovery activity must never run: the host authenticates the prefix.
@@ -257,7 +257,7 @@ fn run_tail_expect(
                 f.source.input.clone().unwrap(),
                 &f.source.run_id,
                 audit.clone(),
-                &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&f.runtime),
                 Some(&state),
             )
         },
@@ -327,7 +327,7 @@ fn insert_managed_sync_recovery(f: &Fixture) {
         .unwrap();
     let before = sync["head_sha_before"].as_str().unwrap();
     let base = sync["base_sha"].as_str().unwrap();
-    let authority = RecoveryAuthority::open(&f.runtime.global_root()).unwrap();
+    let authority = RecoveryAuthority::open(&f.runtime.base().global_root()).unwrap();
     let attempt = authority
         .begin_attempt(
             &f.source.run_id,
@@ -374,7 +374,7 @@ pub(super) fn recovered_prepared_base_requires_certified_sync() {
     let workspace = state.pipeline["worktree"]["workspace_path"]
         .as_str()
         .unwrap();
-    let authority = RecoveryAuthority::open(&f.runtime.global_root()).unwrap();
+    let authority = RecoveryAuthority::open(&f.runtime.base().global_root()).unwrap();
     let attempt = authority
         .begin_attempt(
             &f.source.run_id,
@@ -397,7 +397,7 @@ pub(super) fn recovered_prepared_base_requires_certified_sync() {
         .unwrap();
     let check = |state: &orbit_types::workflow::PipelineState| {
         orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, state).unwrap();
-        orbit_core::test_support::EngineHost::new(f.runtime.run()).authenticate_completion_tail(
+        orbit_core::test_support::EngineHost::new(&f.runtime).authenticate_completion_tail(
             &f.source.run_id,
             &f.task,
             "complete_pr",
@@ -456,7 +456,7 @@ pub(super) fn managed_sync_recovery_refuses_unproven_or_changed_evidence() {
     insert_managed_sync_recovery(&f);
     admit(&f);
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap()
     );
@@ -485,7 +485,7 @@ pub(super) fn managed_sync_recovery_refuses_unproven_or_changed_evidence() {
         orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &changed)
             .unwrap();
         assert!(
-            orbit_core::test_support::EngineHost::new(f.runtime.run())
+            orbit_core::test_support::EngineHost::new(&f.runtime)
                 .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
                 .is_err(),
             "{key}"
@@ -501,7 +501,7 @@ pub(super) fn managed_sync_recovery_refuses_unproven_or_changed_evidence() {
         .insert("complete_pr".into(), checkpoint);
     orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &changed).unwrap();
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .is_err()
     );
@@ -541,14 +541,14 @@ pub(super) fn refreshed_preparation_retry_admits_unchanged_and_refuses_drift() {
     insert_refreshed_preparation(&f);
     admit(&f);
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap(),
         "control: refreshed preparation alone does not refuse reuse"
     );
     std::fs::write(checkout.join("source.txt"), "changed").unwrap();
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .is_err(),
         "a changed candidate is still refused"
@@ -560,7 +560,7 @@ pub(super) fn refreshed_preparation_retry_admits_unchanged_and_refuses_drift() {
     insert_refreshed_preparation(&f);
     admit(&f);
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap(),
         "control"
@@ -579,7 +579,7 @@ pub(super) fn refreshed_preparation_retry_admits_unchanged_and_refuses_drift() {
             machine_name: None,
         }),
     );
-    let refusal = orbit_core::test_support::EngineHost::new(f.runtime.run())
+    let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
         .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
         .unwrap_err();
     assert!(
@@ -755,7 +755,7 @@ pub(super) fn empty_requirements_still_bind_completion_policy() {
     let (mut f, _) = fixture_with(true, false, false);
     admit(&f);
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap(),
         "control"
@@ -775,7 +775,7 @@ pub(super) fn empty_requirements_still_bind_completion_policy() {
             machine_name: None,
         }),
     );
-    let refusal = orbit_core::test_support::EngineHost::new(f.runtime.run())
+    let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
         .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
         .unwrap_err();
     assert!(
@@ -858,7 +858,7 @@ pub(super) fn completion_reuse_refuses_drift() {
         let (mut f, checkout) = fixture();
         admit(&f);
         assert!(
-            orbit_core::test_support::EngineHost::new(f.runtime.run())
+            orbit_core::test_support::EngineHost::new(&f.runtime)
                 .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
                 .unwrap(),
             "control"
@@ -869,7 +869,7 @@ pub(super) fn completion_reuse_refuses_drift() {
         match case {
             "meaning" => {
                 task::update_task_with_identity(
-                    f.runtime.run(),
+                    &f.runtime,
                     &f.task,
                     orbit_core::app::task::TaskUpdateParams {
                         description: Some("changed mandate".into()),
@@ -922,7 +922,7 @@ pub(super) fn completion_reuse_refuses_drift() {
             "missing_log" | "failed_log" => {
                 let reference = &before.pipeline["validate"]["validation"][0];
                 let path = reference["path"].as_str().unwrap();
-                orbit_core::test_support::EngineHost::new(f.runtime.run())
+                orbit_core::test_support::EngineHost::new(&f.runtime)
                     .attach_task_validation_log(
                         &f.task,
                         &f.source.run_id,
@@ -980,6 +980,7 @@ pub(super) fn completion_reuse_refuses_drift() {
             }
             "foreign" => {
                 f.runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .with_transaction(|tx| {
@@ -997,7 +998,7 @@ pub(super) fn completion_reuse_refuses_drift() {
                     .unwrap();
             }
             "rebound" => {
-                orbit_core::test_support::EngineHost::new(f.runtime.run())
+                orbit_core::test_support::EngineHost::new(&f.runtime)
                     .apply_task_automation_update(
                         &f.task,
                         TaskAutomationUpdate {
@@ -1022,7 +1023,7 @@ pub(super) fn completion_reuse_refuses_drift() {
         let expected = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
             .unwrap()
             .unwrap();
-        let refusal = orbit_core::test_support::EngineHost::new(f.runtime.run())
+        let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap_err();
         let condition = match case {
@@ -1057,7 +1058,7 @@ pub(super) fn completion_observation_requires_a_stopped_owner() {
     super::published_owner::save_run(&f, &f.source);
 
     assert!(matches!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .completion_observation_admission(&f.source.run_id, &f.task, "complete_pr")
             .unwrap(),
         orbit_engine::CompletionObservationAdmission::Stopped { .. }
@@ -1071,7 +1072,7 @@ pub(super) fn completion_observation_requires_a_stopped_owner() {
     f.source.pid = Some(std::process::id());
     super::published_owner::save_run(&f, &f.source);
 
-    let refusal = orbit_core::test_support::EngineHost::new(f.runtime.run())
+    let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
         .completion_observation_admission(&f.source.run_id, &f.task, "complete_pr")
         .unwrap_err();
     assert!(
@@ -1090,7 +1091,7 @@ pub(super) fn changed_base_gets_fresh_native_validation() {
     git(&f.repo, &["commit", "-qm", "new base"]);
     git(&f.repo, &["push", "origin", "HEAD:main"]);
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap(),
         "a moved base alone leaves the published candidate unchanged"
@@ -1100,7 +1101,7 @@ pub(super) fn changed_base_gets_fresh_native_validation() {
     let head = git(&checkout, &["rev-parse", "HEAD"]);
     assert_ne!(head, old);
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .is_err(),
         "a rebased candidate is not the published head"
@@ -1128,7 +1129,7 @@ pub(super) fn concurrent_and_lost_admission_keep_one_completion_budget() {
     let results = std::thread::scope(|scope| {
         let apply = || {
             barrier.wait();
-            orbit_core::test_support::EngineHost::new(f.runtime.run())
+            orbit_core::test_support::EngineHost::new(&f.runtime)
                 .admit_final_recovery(&f.source.run_id, &request)
                 .unwrap()
         };
@@ -1150,11 +1151,11 @@ pub(super) fn concurrent_and_lost_admission_keep_one_completion_budget() {
             .count(),
         1
     );
-    let deadline = orbit_core::test_support::EngineHost::new(f.runtime.run())
+    let deadline = orbit_core::test_support::EngineHost::new(&f.runtime)
         .completion_deadline(&f.source.run_id, "17", 1000)
         .unwrap();
     assert_eq!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .completion_deadline(&f.source.run_id, "17", 2000)
             .unwrap(),
         deadline,
@@ -1164,7 +1165,7 @@ pub(super) fn concurrent_and_lost_admission_keep_one_completion_budget() {
         .unwrap()
         .unwrap();
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap()
     );
@@ -1188,7 +1189,7 @@ pub(super) fn concurrent_and_lost_admission_keep_one_completion_budget() {
     for _ in 0..2 {
         assert!(matches!(
             Recovery::apply_final_recovery(
-                &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&f.runtime),
                 &f.source.run_id,
                 &application
             )
@@ -1206,7 +1207,7 @@ pub(super) fn concurrent_and_lost_admission_keep_one_completion_budget() {
     );
     assert!(
         matches!(
-            orbit_core::test_support::EngineHost::new(f.runtime.run())
+            orbit_core::test_support::EngineHost::new(&f.runtime)
                 .admit_final_recovery(&f.source.run_id, &request)
                 .unwrap(),
             orbit_engine::FinalRecoveryAdmission::Skipped { .. }
@@ -1223,7 +1224,7 @@ pub(super) fn unknown_merge_reply_is_reconciled_without_republication() {
         "completion":"done","auto_fix":true,"head":f.branch,"published_head_sha":f.head,
         "base":"main","max_wait_seconds":60});
     let failed = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
         "pr_complete",
         &json!({}),
         &input,
@@ -1256,7 +1257,7 @@ pub(super) fn unknown_merge_reply_is_reconciled_without_republication() {
     )
     .unwrap();
     let retry = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
         "pr_complete",
         &json!({}),
         &input,
@@ -1273,7 +1274,7 @@ pub(super) fn unknown_merge_reply_is_reconciled_without_republication() {
     );
     admit(&f);
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .is_err()
     );
@@ -1308,14 +1309,14 @@ pub(super) fn configured_review_requires_unchanged_host_certificate() {
     let source = configure_review(&mut f, &checkout);
     admit(&f);
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap()
     );
     // A caller's replacement artifact cannot stand in for the host certificate.
     std::fs::write(&source, "{}").unwrap();
     let refused = orbit_core::adapter::tool_execution::run_tool(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.task.artifact.put",
         json!({"id":f.task,"model":"codex","path":REVIEW_GATE_ARTIFACT,"source_path":source}),
     )
@@ -1329,7 +1330,7 @@ pub(super) fn configured_review_requires_unchanged_host_certificate() {
     changed["reviewed_head_sha"] = json!(f.base);
     published_owner::checkpoint(&f, &f.source.run_id, 5, "review_gate_settle", changed);
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .is_err()
     );
@@ -1338,7 +1339,7 @@ pub(super) fn configured_review_requires_unchanged_host_certificate() {
 pub(super) fn refused_receipts_stop_before_agent_or_republication() {
     let (f, _) = fixture();
     tail_forge(&f, "lost_read");
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .attach_task_validation_log(
             &f.task,
             &f.source.run_id,
@@ -1390,7 +1391,7 @@ fn configure_review(f: &mut Fixture, checkout: &std::path::Path) -> PathBuf {
             machine_name: None,
         }),
     );
-    let policy = f.runtime.operation_policy();
+    let policy = f.runtime.base().operation_policy();
     let admission = ReviewAdmission {
         contract_version: REVIEW_CONTRACT_VERSION,
         policy_version: policy.version,
@@ -1401,7 +1402,10 @@ fn configure_review(f: &mut Fixture, checkout: &std::path::Path) -> PathBuf {
         crew_source: policy.review_crew.source.label().into(),
         budget: policy.review_budget(),
         required_validation_commands: Some(
-            f.runtime.workflow_required_validation_commands().to_vec(),
+            f.runtime
+                .base()
+                .workflow_required_validation_commands()
+                .to_vec(),
         ),
         baseline_commands: orbit_core::runtime::review_baseline_commands(f.runtime.base()).to_vec(),
         host_evidence: policy.review_host_evidence.value.clone(),
@@ -1420,7 +1424,7 @@ fn configure_review(f: &mut Fixture, checkout: &std::path::Path) -> PathBuf {
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, report.to_string()).unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.task.artifact.put",
         json!({"id":f.task,"model":"codex","path":REVIEW_REPORT_ARTIFACT,"source_path":source}),
     )
@@ -1439,7 +1443,7 @@ fn configure_review(f: &mut Fixture, checkout: &std::path::Path) -> PathBuf {
 pub(super) fn timing_alias_rewrites_preserve_published_completion_authentication() {
     let (mut f, _) = fixture_with_timing(true, true, false, Some("none"));
     admit(&f);
-    let original = f.runtime.operation_policy().clone();
+    let original = f.runtime.base().operation_policy().clone();
     let config = f.repo.join(".orbit/config.toml");
     for spelling in ["after_landing", "after-landing", "none", "off"] {
         let mut document: toml::Value =
@@ -1470,12 +1474,12 @@ pub(super) fn timing_alias_rewrites_preserve_published_completion_authentication
                 }),
             );
             assert_eq!(
-                f.runtime.operation_policy(),
+                f.runtime.base().operation_policy(),
                 &original,
                 "{spelling}, saved={save}"
             );
             assert!(
-                orbit_core::test_support::EngineHost::new(f.runtime.run())
+                orbit_core::test_support::EngineHost::new(&f.runtime)
                     .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
                     .unwrap(),
                 "published receipt survives {spelling}, saved={save}"

@@ -11,14 +11,14 @@ fn assess(fx: &Fixture, task: &str, warnings: Value) -> String {
     assess_with(fx, &fx.runtime, task, json!({"utility_warnings": warnings}))
 }
 
-fn assess_with(fx: &Fixture, runtime: &OrbitRuntime, task: &str, overrides: Value) -> String {
+fn assess_with(fx: &Fixture, runtime: &Run, task: &str, overrides: Value) -> String {
     let run_id = fx
         .jobs
         .insert_job_run("task_pilot_pipeline", 1, Utc::now(), None, None)
         .unwrap()
         .run_id;
     let action = |name, input| {
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(runtime)
             .run_deterministic(name, &json!({}), &input, ToolContext::default())
             .unwrap()
     };

@@ -35,7 +35,6 @@ use orbit_store::contract::{
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 
-use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::stored::Stored;
 use crate::stored::audit::coordination::{CoordinationAuditEvent, record_coordination_audit_event};
@@ -51,17 +50,6 @@ const DEFAULT_CLAIM_TTL_SECONDS: u32 = 3600;
 const MAX_CLAIM_TTL_SECONDS: u32 = 43_200;
 
 const CLAIM_TARGET_TYPE: &str = "workspace_claim";
-
-impl RuntimeKernel {
-    pub fn require_workspace_claim(
-        &self,
-        operation: &str,
-        claim_token: Option<&str>,
-    ) -> Result<(), OrbitError> {
-        self.stored()
-            .require_workspace_claim(operation, claim_token)
-    }
-}
 
 impl Stored {
     /// Refuse `operation` unless the caller may dispatch in this workspace.

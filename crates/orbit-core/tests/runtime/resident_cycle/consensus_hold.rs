@@ -35,7 +35,7 @@ fn blind_seats_project_reads_and_refuse_identity_in_consensus_text() {
         return;
     }
     let mut fx = fixture();
-    let seat = fx.runtime.workspace_label();
+    let seat = fx.runtime.base().workspace_label();
     let config = format!(
         "{CONFIG}\n[consensus.tools]\nleader_approval = [\"orbit.task.update\"]\n\
          [resident.seats]\n{seat:?} = \"sol\"\nreview-desk = \"other\"\n"
@@ -44,7 +44,7 @@ fn blind_seats_project_reads_and_refuse_identity_in_consensus_text() {
     fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (watched, requester) = fx.watched_mandate("Review the delivery");
     let mut mandate =
-        resident::show_resident_mandate(fx.runtime.run(), &requester).unwrap()["mandate"].clone();
+        resident::show_resident_mandate(&fx.runtime, &requester).unwrap()["mandate"].clone();
     mandate["seat"] = json!(seat);
     mandate["workspaces"] = json!([seat]);
     fx.update_task(
@@ -103,7 +103,7 @@ fn blind_seats_project_reads_and_refuse_identity_in_consensus_text() {
     fx.jobs.write_run_state(&requester_run, &run_state).unwrap();
     fx.stop_run(&requester_run, JobRunState::Success);
 
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let reader = fx.mandate(&requester);
     fx.grant(&reader, &["answer_triage"]);
     let reader_run = fx.cycle_run(&reader, "blind-reader");
@@ -134,7 +134,7 @@ fn blind_seats_project_reads_and_refuse_identity_in_consensus_text() {
         assert!(error.contains("seat_identity_in_text"), "{error}");
     });
     task::answer_decision_request_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &request_id,
         CONSENSUS_CALL_APPROVE,
         Some("Approved.".into()),
@@ -214,13 +214,13 @@ fn blind_seats_project_reads_and_refuse_identity_in_consensus_text() {
     assert_eq!(decision["resolution"]["answered_by"], "human:daniel");
     assert!(decision["resolution"].get("consensus_source").is_none());
     assert_eq!(
-        task::decision_request_shown(fx.runtime.run(), &request_id, None).unwrap(),
+        task::decision_request_shown(&fx.runtime, &request_id, None).unwrap(),
         decision
     );
     let shown = fx.operator_call("orbit.resident.show", mandate_input);
     assert_eq!(shown["latest_checkpoint"]["crew"], "sol");
     assert_eq!(
-        resident::show_resident_mandate(fx.runtime.run(), &requester).unwrap()["mandate"]["crew"],
+        resident::show_resident_mandate(&fx.runtime, &requester).unwrap()["mandate"]["crew"],
         "sol"
     );
     let shown = fx.operator_call("orbit.workflow.run.show", run_input);
@@ -270,14 +270,9 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         "expected rights refusal before hold: {no_right}"
     );
     assert!(
-        task::list_decision_requests(
-            fx.runtime.run(),
-            Some(DecisionGate::ConsensusCall),
-            None,
-            true
-        )
-        .unwrap()
-        .is_empty(),
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap()
+            .is_empty(),
         "rights refusal must not raise a consensus_call request"
     );
 
@@ -300,14 +295,9 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         );
     }
     assert!(
-        task::list_decision_requests(
-            fx.runtime.run(),
-            Some(DecisionGate::ConsensusCall),
-            None,
-            true
-        )
-        .unwrap()
-        .is_empty(),
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap()
+            .is_empty(),
         "missing undo must write no decision request"
     );
 
@@ -334,7 +324,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
     let req1_id = extract_request_id(&held_err);
 
     // Other unheld work still succeeds in the same cycle.
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let other_work = fx
         .as_cycle_agent(&run, || {
             fx.agent_call(
@@ -351,7 +341,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         .unwrap();
     assert!(other_work.get("id").is_some(), "{other_work}");
 
-    let req1 = task::get_decision_request(fx.runtime.run(), &req1_id)
+    let req1 = task::get_decision_request(&fx.runtime, &req1_id)
         .unwrap()
         .expect("consensus_call request exists");
     assert_eq!(req1.gate, DecisionGate::ConsensusCall);
@@ -376,13 +366,9 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
     assert_eq!(call1.state, ConsensusCallState::ToOperator);
 
     // 4. Request appears in operator's decision queue and `orbit attention`.
-    let queue = task::list_decision_requests(
-        fx.runtime.run(),
-        Some(DecisionGate::ConsensusCall),
-        None,
-        false,
-    )
-    .unwrap();
+    let queue =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, false)
+            .unwrap();
     assert!(queue.iter().any(|request| request.id == req1_id));
 
     let attention = fx.operator_call("orbit.attention", json!({}));
@@ -402,7 +388,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
 
     // Operator approves `req1_id`.
     let approved = task::answer_decision_request_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &req1_id,
         CONSENSUS_CALL_APPROVE,
         Some("Approved for one run".into()),
@@ -461,7 +447,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
             .len(),
         comments_before + 1
     );
-    let executed = task::get_decision_request(fx.runtime.run(), &req1_id)
+    let executed = task::get_decision_request(&fx.runtime, &req1_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -533,6 +519,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         allowed: None,
     };
     fx.runtime
+        .stored()
         .stores()
         .task_history()
         .update_task_history(
@@ -548,7 +535,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
             },
         )
         .unwrap();
-    let timeout_req = task::get_decision_request(fx.runtime.run(), &req_timeout_id)
+    let timeout_req = task::get_decision_request(&fx.runtime, &req_timeout_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -570,7 +557,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
 
     // 8. Lapse when a binding changed (authority revision incremented).
     task::answer_decision_request_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &req2_id,
         CONSENSUS_CALL_APPROVE,
         None,
@@ -579,7 +566,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
     )
     .unwrap();
     fx.grant(&mandate, &["promote"]);
-    let binding_req = task::get_decision_request(fx.runtime.run(), &req2_id)
+    let binding_req = task::get_decision_request(&fx.runtime, &req2_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -616,7 +603,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         .unwrap_err();
     let req_doubt_id = extract_request_id(&doubt_err);
     task::answer_decision_request_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &req_doubt_id,
         CONSENSUS_CALL_APPROVE,
         None,
@@ -636,21 +623,17 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         },
     )
     .unwrap_err();
-    let doubt_req = task::get_decision_request(fx.runtime.run(), &req_doubt_id)
+    let doubt_req = task::get_decision_request(&fx.runtime, &req_doubt_id)
         .unwrap()
         .unwrap();
     assert_eq!(
         doubt_req.consensus_call.as_deref().unwrap().state,
         ConsensusCallState::InDoubt
     );
-    let count_before_retry = task::list_decision_requests(
-        fx.runtime.run(),
-        Some(DecisionGate::ConsensusCall),
-        None,
-        true,
-    )
-    .unwrap()
-    .len();
+    let count_before_retry =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap()
+            .len();
     let retry_err = fx
         .as_cycle_agent(&run, || {
             fx.agent_call(
@@ -669,14 +652,9 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         "in_doubt retry must be refused: {retry_err}"
     );
     assert_eq!(
-        task::list_decision_requests(
-            fx.runtime.run(),
-            Some(DecisionGate::ConsensusCall),
-            None,
-            true
-        )
-        .unwrap()
-        .len(),
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap()
+            .len(),
         count_before_retry,
         "in_doubt retry must not open a new request"
     );
@@ -697,7 +675,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         .unwrap_err();
     let req_end_id = extract_request_id(&end_err);
     task::answer_decision_request_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &req_end_id,
         CONSENSUS_CALL_APPROVE,
         None,
@@ -709,7 +687,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         "orbit.resident.control",
         json!({"task_id": mandate, "action": "stop", "reason": "Mandate finished"}),
     );
-    let ended_req = task::get_decision_request(fx.runtime.run(), &req_end_id)
+    let ended_req = task::get_decision_request(&fx.runtime, &req_end_id)
         .unwrap()
         .unwrap();
     assert_eq!(

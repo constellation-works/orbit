@@ -9,6 +9,7 @@ pub mod friction;
 mod identity;
 pub mod job_runs;
 pub mod locks;
+mod open;
 mod persistence;
 pub mod recovery_authority;
 mod reservation_history;
@@ -23,6 +24,8 @@ use self::task_access::{OwnerRoute, TaskAccess, TaskRoute};
 use self::workspace::catalog;
 use crate::base::Base;
 use crate::base::role::Role;
+
+pub use open::StateAccess;
 
 /// The layer an operation that reads or writes a record runs against.
 #[derive(Clone)]
@@ -58,11 +61,9 @@ pub struct Stored {
     /// observe the lost race. Instance-scoped like the read hook above.
     #[cfg(any(test, feature = "test-support"))]
     transition_run_hook: Arc<std::sync::Mutex<Option<String>>>,
-    /// The friction rates' completed-task snapshot, kept between reads by a
-    /// long-lived server. `None` in a process that answers once and exits.
-    friction_task_cache: Option<friction::TaskSnapshotCache>,
+    friction_reads: friction::TaskReads,
     // Declared last so the stores close before the base's roots are dropped.
-    base: Base,
+    base: Arc<Base>,
 }
 
 impl Stored {
@@ -84,8 +85,8 @@ impl Stored {
             transition_read_hook: Arc::new(std::sync::Mutex::new(None)),
             #[cfg(any(test, feature = "test-support"))]
             transition_run_hook: Arc::new(std::sync::Mutex::new(None)),
-            friction_task_cache: None,
-            base,
+            friction_reads: friction::TaskReads::Fresh,
+            base: Arc::new(base),
         }
     }
 
@@ -149,7 +150,10 @@ impl Stored {
     /// The snapshot a long-lived server keeps between friction-rate reads,
     /// or `None` when this process keeps none.
     pub fn friction_task_cache(&self) -> Option<&friction::TaskSnapshotCache> {
-        self.friction_task_cache.as_ref()
+        match &self.friction_reads {
+            friction::TaskReads::Fresh => None,
+            friction::TaskReads::Cached(cache) => Some(cache),
+        }
     }
 
     /// The opened stores.
@@ -168,21 +172,21 @@ impl Stored {
     }
 
     pub(crate) fn keep_friction_task_cache(&mut self) {
-        if self.friction_task_cache.is_none() {
-            self.friction_task_cache = Some(friction::TaskSnapshotCache::default());
+        if matches!(self.friction_reads, friction::TaskReads::Fresh) {
+            self.friction_reads = friction::TaskReads::Cached(Default::default());
         }
     }
 
     pub(crate) fn base_mut(&mut self) -> &mut Base {
-        &mut self.base
+        Arc::make_mut(&mut self.base)
     }
 
-    /// Replace the role a kernel builder re-resolved, and choose the task
+    /// Replace the role a builder re-resolved, and choose the task
     /// route again for it. A worker keeps the coordinator it already has.
     pub(crate) fn set_role(&mut self, role: Role) {
         let coordinator = self.owner_route().and_then(OwnerRoute::coordinator);
         self.task_route = TaskRoute::for_role(&role, coordinator);
-        self.base.set_role(role);
+        self.base_mut().set_role(role);
     }
 
     /// Attach the coordinator a worker's owner route calls. A process that is
@@ -206,9 +210,16 @@ impl Stored {
             .with_execution_location(location.clone());
         self.automation_execution_location = location.map(Arc::new);
     }
+
+    pub fn map_base(mut self, update: impl FnOnce(Base) -> Base) -> Self {
+        let coordinator = self.owner_route().and_then(OwnerRoute::coordinator);
+        self.base = Arc::new(update(Arc::unwrap_or_clone(self.base)));
+        self.task_route = TaskRoute::for_role(self.base.role(), coordinator);
+        self
+    }
 }
 
-impl crate::RuntimeKernel {
+impl Stored {
     /// Attach or clear the declared remote owner for a replica checkout.
     /// Supplied by the registry-owning composition layer or fixtures; never
     /// inferred by Core.
@@ -217,13 +228,7 @@ impl crate::RuntimeKernel {
             self.base().workspace_binding.as_deref(),
             owner_machine_id,
         );
-        self.stored_mut().set_role(role);
+        self.set_role(role);
         self
-    }
-}
-
-impl crate::RuntimeKernel {
-    pub fn is_write_free(&self) -> bool {
-        self.stored().is_write_free()
     }
 }

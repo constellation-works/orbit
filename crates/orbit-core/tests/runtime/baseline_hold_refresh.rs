@@ -65,7 +65,7 @@ fn runs(fixture: &Fixture) -> Vec<Value> {
 
 fn refresh(fixture: &Fixture, hold: &BaselineRedHold, lifted: bool) {
     let status = baseline_hold_status(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &fixture.repo,
         hold,
     );
@@ -76,7 +76,7 @@ fn refresh(fixture: &Fixture, hold: &BaselineRedHold, lifted: bool) {
     );
     assert_eq!(
         recorded_baseline_hold_status(
-            &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
             &fixture.repo,
             hold
         ),
@@ -90,7 +90,7 @@ fn recorded_failures_keep_the_hold_without_a_full_run_and_reuse_the_cache() {
     move_base(&fixture, "red");
     assert_eq!(
         recorded_baseline_hold_status(
-            &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
             &fixture.repo,
             &hold
         ),
@@ -131,7 +131,7 @@ fn recorded_failures_keep_the_hold_without_a_full_run_and_reuse_the_cache() {
     .unwrap();
     assert_eq!(
         recorded_baseline_hold_status(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&runtime),
             &fixture.repo,
             &hold
         ),
@@ -139,7 +139,7 @@ fn recorded_failures_keep_the_hold_without_a_full_run_and_reuse_the_cache() {
     );
     assert!(matches!(
         baseline_hold_status(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&runtime),
             &fixture.repo,
             &hold
         ),
@@ -152,7 +152,7 @@ fn recorded_failures_keep_the_hold_without_a_full_run_and_reuse_the_cache() {
     );
     assert!(
         recorded_baseline_hold_status(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&runtime),
             &fixture.repo,
             &hold
         )

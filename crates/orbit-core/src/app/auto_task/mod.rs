@@ -358,7 +358,7 @@ impl App for AutoTaskApp {
             Command::Listing {
                 include_inactive_plugins,
             } => Outcome::Listing(Box::new(dashboard::listing(
-                core.runtime(),
+                core.run()?,
                 include_inactive_plugins,
             )?)),
             Command::Dashboard(_, write) => {

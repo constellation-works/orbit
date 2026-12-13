@@ -10,7 +10,7 @@ use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task;
 use orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::EngineHost;
 use orbit_engine::Dispatch as _;
 use orbit_engine::DispatchError;
@@ -56,7 +56,7 @@ enum GroupShape {
     TypedDecision,
 }
 
-fn fixture() -> (tempfile::TempDir, OrbitRuntime) {
+fn fixture() -> (tempfile::TempDir, Run) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global_root = root.path().join("home/.orbit");
     let workspace_root = root.path().join("repo/.orbit");
@@ -127,20 +127,20 @@ fn snapshot() -> Value {
     ])
 }
 
-fn file(runtime: &OrbitRuntime, snapshot: Value) -> Value {
+fn file(runtime: &Run, snapshot: Value) -> Value {
     try_file(runtime, snapshot, None).unwrap()
 }
 
-fn file_with_severity(runtime: &OrbitRuntime, snapshot: Value, severity: &str) -> Value {
+fn file_with_severity(runtime: &Run, snapshot: Value, severity: &str) -> Value {
     try_file(runtime, snapshot, Some(severity)).unwrap()
 }
 
-fn file_orbit(runtime: &OrbitRuntime, alerts: Vec<Value>) -> Value {
+fn file_orbit(runtime: &Run, alerts: Vec<Value>) -> Value {
     file(runtime, orbit_snapshot(alerts))
 }
 
 fn try_file(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     snapshot: Value,
     severity: Option<&str>,
 ) -> Result<Value, DispatchError> {
@@ -148,7 +148,7 @@ fn try_file(
     if let Some(severity) = severity {
         input["min_severity"] = json!(severity);
     }
-    EngineHost::new(runtime.run()).run_deterministic(
+    EngineHost::new(runtime).run_deterministic(
         "file_dependabot_alert_tasks",
         &json!({}),
         &input,
@@ -156,8 +156,8 @@ fn try_file(
     )
 }
 
-fn consolidate(runtime: &OrbitRuntime, apply: bool) -> Value {
-    EngineHost::new(runtime.run())
+fn consolidate(runtime: &Run, apply: bool) -> Value {
+    EngineHost::new(runtime)
         .run_deterministic(
             "consolidate_code_scanning_tasks",
             &json!({}),
@@ -171,13 +171,13 @@ fn filed_id(report: &Value) -> &str {
     report["filed"][0]["task_id"].as_str().unwrap()
 }
 
-fn apply_update(runtime: &OrbitRuntime, task_id: &str, update: TaskAutomationUpdate) {
-    EngineHost::new(runtime.run())
+fn apply_update(runtime: &Run, task_id: &str, update: TaskAutomationUpdate) {
+    EngineHost::new(runtime)
         .apply_task_automation_update(task_id, update)
         .unwrap();
 }
 
-fn mark_done(runtime: &OrbitRuntime, task_id: &str, summary: &str, note: &str) {
+fn mark_done(runtime: &Run, task_id: &str, summary: &str, note: &str) {
     apply_update(
         runtime,
         task_id,
@@ -191,7 +191,7 @@ fn mark_done(runtime: &OrbitRuntime, task_id: &str, summary: &str, note: &str) {
 }
 
 fn settle_done_with_event(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     summary: &str,
     event: &str,
@@ -212,7 +212,7 @@ fn settle_done_with_event(
     );
 }
 
-fn reject_with(runtime: &OrbitRuntime, task_id: &str, reason: &str, comment: Option<&str>) {
+fn reject_with(runtime: &Run, task_id: &str, reason: &str, comment: Option<&str>) {
     task::reject_task(
         runtime.host(),
         task_id,
@@ -244,14 +244,14 @@ fn legacy_alert_description(
 }
 
 fn add_code_scanning_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     title: impl Into<String>,
     description: impl Into<String>,
     number: u64,
     creation_decision: Option<TaskDecision>,
 ) -> Task {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.into(),
             description: description.into(),
@@ -268,12 +268,12 @@ fn add_code_scanning_task(
     .unwrap()
 }
 
-fn reopen_runtime(root: &Path) -> OrbitRuntime {
+fn reopen_runtime(root: &Path) -> Run {
     orbit_core::composition::from_roots(&root.join("home/.orbit"), &root.join("repo/.orbit"))
         .unwrap()
 }
 
-fn created_decision(runtime: &OrbitRuntime, task_id: &str) -> Option<TaskDecision> {
+fn created_decision(runtime: &Run, task_id: &str) -> Option<TaskDecision> {
     let hist = task::get_task_history(runtime.stored(), task_id).unwrap();
     hist.into_iter()
         .find(|entry| entry.event == "created")
@@ -295,9 +295,9 @@ fn item_ids(items: &Value) -> Vec<String> {
         .collect()
 }
 
-fn add_backlog_task(runtime: &OrbitRuntime, title: &str, tags: Vec<String>) -> Task {
+fn add_backlog_task(runtime: &Run, title: &str, tags: Vec<String>) -> Task {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.to_string(),
             tags,
@@ -309,7 +309,7 @@ fn add_backlog_task(runtime: &OrbitRuntime, title: &str, tags: Vec<String>) -> T
     .unwrap()
 }
 
-fn assert_task_statuses(runtime: &OrbitRuntime, ids: &[&str], expected: TaskStatus) {
+fn assert_task_statuses(runtime: &Run, ids: &[&str], expected: TaskStatus) {
     for id in ids {
         assert_eq!(
             task::get_task(runtime.stored(), id).unwrap().status,
@@ -327,7 +327,7 @@ fn assert_single_group(report: &Value, outcome: &str, ids: &[String], alerts: Va
     group
 }
 
-fn file_one_task(runtime: &OrbitRuntime, snap: Value) -> Task {
+fn file_one_task(runtime: &Run, snap: Value) -> Task {
     let filed = file(runtime, snap);
     assert_eq!(filed["filed_count"], 1, "{filed}");
     task::get_task(runtime.stored(), filed_id(&filed)).unwrap()
@@ -363,7 +363,7 @@ fn consolidation_retires_every_duplicate_alert_owner_once() {
             // Only the earlier duplicate carries this external dependency;
             // dependencies on replaced owners disappear.
             let source = task::add_task(
-                runtime.run(),
+                &runtime,
                 TaskAddParams {
                     title: format!("Historical alert {number}, owner {index}"),
                     description: default_legacy_desc(*number, "rust"),
@@ -622,7 +622,7 @@ fn assert_rejected_alert_refiles(initial: &Value, changed_cases: &[Value]) {
     }
 }
 
-fn code_tasks(runtime: &OrbitRuntime) -> usize {
+fn code_tasks(runtime: &Run) -> usize {
     task::list_tasks(runtime.stored())
         .unwrap()
         .iter()
@@ -633,7 +633,7 @@ fn code_tasks(runtime: &OrbitRuntime) -> usize {
 /// A rejected implementer verdict on an unchanged alert must stick: the sweep
 /// re-filed alert #484 thirteen minutes after its owner was rejected as a false
 /// positive (on-call ORB-15178, failure class B10).
-fn reject_and_check_suppressed(runtime: &OrbitRuntime, snap: &Value, owner: &str, reason: &str) {
+fn reject_and_check_suppressed(runtime: &Run, snap: &Value, owner: &str, reason: &str) {
     reject_with(runtime, owner, reason, None);
     let suppressed = file(runtime, snap.clone());
     assert_eq!(suppressed["filed_count"], 0, "{suppressed}");
@@ -765,7 +765,7 @@ fn rejected_source_uses_supersedes_before_legacy_consolidation_comments() {
         // No copied exact tag or matching prose: only the inbound relation
         // (or the old consolidation comment) can identify this owner.
         let owner = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Replacement repair".into(),
                 relations: if typed { vec![rel] } else { Vec::new() },
@@ -1015,10 +1015,10 @@ fn held_code_alert(number: u64, rule: &str, path: &str, message: &str) -> Value 
     alert
 }
 
-fn drift_frictions(runtime: &OrbitRuntime) -> Vec<Value> {
+fn drift_frictions(runtime: &Run) -> Vec<Value> {
     let response =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            runtime.run(),
+            runtime,
             "orbit.attention",
             json!({"kind": "friction_untriaged"}),
             None,
@@ -1044,7 +1044,7 @@ fn drift_frictions(runtime: &OrbitRuntime) -> Vec<Value> {
         .collect()
 }
 
-fn task_ids_tagged(runtime: &OrbitRuntime, tag: &str) -> Vec<String> {
+fn task_ids_tagged(runtime: &Run, tag: &str) -> Vec<String> {
     let mut ids = task::list_tasks(runtime.stored())
         .unwrap()
         .into_iter()
@@ -1055,7 +1055,7 @@ fn task_ids_tagged(runtime: &OrbitRuntime, tag: &str) -> Vec<String> {
     ids
 }
 
-fn assert_single_drift(runtime: &OrbitRuntime, expected: &[&str]) {
+fn assert_single_drift(runtime: &Run, expected: &[&str]) {
     let drift = drift_frictions(runtime);
     assert_eq!(drift.len(), 1, "{drift:?}");
     let reason = drift[0]["reason"].as_str().unwrap();
@@ -1322,8 +1322,9 @@ fn disposition_report(dispositions: Vec<CodeScanningDispositionEntry>) -> Vec<u8
     .unwrap()
 }
 
-fn put_disposition_artifact(runtime: &OrbitRuntime, id: &str, content: Vec<u8>) {
+fn put_disposition_artifact(runtime: &Run, id: &str, content: Vec<u8>) {
     runtime
+        .stored()
         .stores()
         .task_artifacts()
         .upsert_task_artifacts(
@@ -1340,10 +1341,11 @@ fn put_disposition_artifact(runtime: &OrbitRuntime, id: &str, content: Vec<u8>) 
         .unwrap();
 }
 
-fn remove_disposition_blob(runtime: &OrbitRuntime, id: &str) {
-    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
+fn remove_disposition_blob(runtime: &Run, id: &str) {
+    let registry =
+        TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root())).unwrap();
     let bundle = registry
-        .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), id)
+        .canonical_task_bundle_path(&runtime.base().workspace_id().unwrap(), id)
         .unwrap();
     let file = task::get_task_artifact_manifest(runtime.stored(), id)
         .unwrap()
@@ -1379,7 +1381,7 @@ fn external_merge_decision(pr_number: u64, merge_commit: &str) -> TaskDecision {
     })
 }
 
-fn settle_main(rt: &OrbitRuntime, id: &str, pr_num: u64, sha: &str, summary: &str) {
+fn settle_main(rt: &Run, id: &str, pr_num: u64, sha: &str, summary: &str) {
     settle_task_external_merge(rt, id, pr_num, "agent-main", sha, summary);
 }
 
@@ -1390,12 +1392,12 @@ fn awaiting_after_replay<'a>(report: &'a Value, expected: usize, ctx: &str) -> &
     awaiting
 }
 
-fn pr_delivery(runtime: &OrbitRuntime, task_id: &str, landed_commit: &str, no_change: bool) {
+fn pr_delivery(runtime: &Run, task_id: &str, landed_commit: &str, no_change: bool) {
     install_pr_delivery_run(runtime, task_id, "agent-main", landed_commit, no_change);
 }
 
 fn settle_task_external_merge(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     pr_number: u64,
     branch: &str,
@@ -1412,7 +1414,7 @@ fn settle_task_external_merge(
     );
 }
 
-fn pre_fix_fixture() -> (tempfile::TempDir, OrbitRuntime, CodeScanningHistory) {
+fn pre_fix_fixture() -> (tempfile::TempDir, Run, CodeScanningHistory) {
     let (root, runtime) = fixture();
     let history = init_code_scanning_git_history(root.path());
     (root, runtime, history)
@@ -1426,7 +1428,7 @@ fn pre_fix_alert_507(commit_sha: &str) -> Value {
     pre_fix_alert_507_on(AGENT_MAIN_REF, commit_sha)
 }
 
-fn put_fixed_507_disposition(runtime: &OrbitRuntime, task_id: &str) {
+fn put_fixed_507_disposition(runtime: &Run, task_id: &str) {
     put_disposition_artifact(
         runtime,
         task_id,
@@ -1435,7 +1437,7 @@ fn put_fixed_507_disposition(runtime: &OrbitRuntime, task_id: &str) {
 }
 
 fn replay_after_completion(
-    setup: impl FnOnce(&Path, &OrbitRuntime, &str, &CodeScanningHistory),
+    setup: impl FnOnce(&Path, &Run, &str, &CodeScanningHistory),
     replay_alert: impl FnOnce(&CodeScanningHistory) -> Value,
 ) -> Result<Value, DispatchError> {
     let (root, runtime, history) = pre_fix_fixture();
@@ -1447,7 +1449,7 @@ fn replay_after_completion(
 
 fn assert_replay_eligible(
     label: &str,
-    setup: impl FnOnce(&Path, &OrbitRuntime, &str, &CodeScanningHistory),
+    setup: impl FnOnce(&Path, &Run, &str, &CodeScanningHistory),
     replay_alert: impl FnOnce(&CodeScanningHistory) -> Value,
 ) {
     let replay = replay_after_completion(setup, replay_alert).unwrap();
@@ -1464,7 +1466,7 @@ fn assert_replay_eligible(
 
 fn assert_pre_fix_replay_eligible(
     label: &str,
-    setup: impl FnOnce(&OrbitRuntime, &str, &CodeScanningHistory),
+    setup: impl FnOnce(&Run, &str, &CodeScanningHistory),
 ) {
     assert_replay_eligible(
         label,
@@ -1474,7 +1476,7 @@ fn assert_pre_fix_replay_eligible(
 }
 
 fn install_pr_delivery_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     base_branch: &str,
     landed_commit: &str,
@@ -1495,14 +1497,14 @@ fn install_pr_delivery_run(
 /// `merge.delivery_evidence`. `evidence_merge_commit` is the commit the evidence
 /// records; it differs from `landed_commit` only in the mismatch case.
 fn install_pr_delivery_run_with_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     base_branch: &str,
     landed_commit: &str,
     evidence_merge_commit: &str,
     no_change: bool,
 ) {
-    let resources = runtime.paths().global_dir.join("resources");
+    let resources = runtime.base().paths().global_dir.join("resources");
     for sub in ["activities", "jobs"] {
         std::fs::create_dir_all(resources.join(sub)).unwrap();
     }
@@ -1519,12 +1521,13 @@ fn install_pr_delivery_run_with_evidence(
     )
     .unwrap();
     let args = Some(json!({"task_ids": [task_id]}));
-    let mut run = EngineHost::new(runtime.run())
+    let mut run = EngineHost::new(runtime)
         .insert_job_run("fixture_delivery", 1, chrono::Utc::now(), args, None)
         .unwrap();
     run.state = JobRunState::Success;
-    let ws = runtime.workspace_id().unwrap();
+    let ws = runtime.base().workspace_id().unwrap();
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| tx.job_run().put(&ws, &run, None))
@@ -1560,12 +1563,12 @@ fn install_pr_delivery_run_with_evidence(
     orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
 }
 
-fn settle_507(rt: &OrbitRuntime, id: &str, ev: &str, note: &str, dec: Option<TaskDecision>) {
+fn settle_507(rt: &Run, id: &str, ev: &str, note: &str, dec: Option<TaskDecision>) {
     settle_done_with_event(rt, id, FIXED_507_SUMMARY, ev, note, dec);
 }
 
 fn replay_branch_or_sha(label: &str, pr: u64, branch: &str, rref: &str, mode: usize) {
-    let settle = |_repo: &Path, rt: &OrbitRuntime, id: &str, his: &CodeScanningHistory| {
+    let settle = |_repo: &Path, rt: &Run, id: &str, his: &CodeScanningHistory| {
         settle_task_external_merge(rt, id, pr, branch, &his.landed_shas[0], FIXED_507_SUMMARY);
     };
     assert_replay_eligible(label, settle, |his| {
@@ -1591,7 +1594,7 @@ fn assert_awaiting_fixed(entry: &Value, number: u64, pre: &str, covering: &str, 
     assert_eq!(entry["status"], "awaiting_post_fix_scan");
 }
 
-fn complete_with_landing_history(runtime: &OrbitRuntime, task_id: &str, candidate: &str) {
+fn complete_with_landing_history(runtime: &Run, task_id: &str, candidate: &str) {
     let note = json!({
         "reconciled": "local_target_contains_candidate",
         "landing_ref": AGENT_MAIN_REF,
@@ -1920,7 +1923,7 @@ fn unmatched_branch_or_missing_and_contradictory_evidence_remain_eligible() {
         b"truncated JSON".to_vec(),
         vec![0xff],
     ];
-    let land = |rt: &OrbitRuntime, id: &str, his: &CodeScanningHistory| {
+    let land = |rt: &Run, id: &str, his: &CodeScanningHistory| {
         settle_main(rt, id, 9, &his.landed_shas[0], FIXED_507_SUMMARY);
     };
     for (idx, report) in reports.into_iter().enumerate() {
@@ -1981,7 +1984,7 @@ fn unmatched_branch_or_missing_and_contradictory_evidence_remain_eligible() {
 /// File `snapshot` as one group in a scratch workspace and copy that task
 /// into `runtime` in `shape`: the same rendered fields, with or without the
 /// typed creation decision.
-fn group_task_in_shape(runtime: &OrbitRuntime, snapshot: Value, shape: GroupShape) -> String {
+fn group_task_in_shape(runtime: &Run, snapshot: Value, shape: GroupShape) -> String {
     let (_scratch_root, scratch) = fixture();
     let task = file_one_task(&scratch, snapshot);
     let decision = created_decision(&scratch, &task.id);
@@ -1993,7 +1996,7 @@ fn group_task_in_shape(runtime: &OrbitRuntime, snapshot: Value, shape: GroupShap
         .then_some(decision)
         .flatten();
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: task.title,
             description: task.description,

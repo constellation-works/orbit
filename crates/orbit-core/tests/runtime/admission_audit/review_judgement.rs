@@ -25,7 +25,12 @@ fn the_minutes_limit_refuses_new_starts_but_not_an_admitted_reviewer() {
     let digest = task_meaning_digest(&task).expect("digest");
     let combined =
         combined_task_meaning_digest(&[(task.id.to_string(), digest)]).expect("combined");
-    let workspace_id = gated.fixture.runtime.workspace_id().expect("workspace");
+    let workspace_id = gated
+        .fixture
+        .runtime
+        .base()
+        .workspace_id()
+        .expect("workspace");
     let lineage = lineage_key(
         &workspace_id,
         std::slice::from_ref(&gated.task_id),
@@ -37,7 +42,12 @@ fn the_minutes_limit_refuses_new_starts_but_not_an_admitted_reviewer() {
         commit: gated.implementation_sha.clone(),
         tree: git(&gated.fixture.repo, &["rev-parse", "HEAD^{tree}"]),
     };
-    let store = gated.fixture.runtime.sqlite_store().expect("store");
+    let store = gated
+        .fixture
+        .runtime
+        .stored()
+        .sqlite_store()
+        .expect("store");
     let ReviewReservation::Reserved { attempt } = store
         .write(|tx| {
             orbit_core::test_support::review_ledger::reserve(

@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::V2AuditEventInsertParams;
 use orbit_store::contract::JobRunStepParams;
 use orbit_types::workflow::{ChildDispatch, JobRunState, JobTargetType, PipelineState};
@@ -15,10 +15,10 @@ use super::{
 
 const LOAD_ERROR: &str = "invalid input: script manifest .orbit/resources/scripts/fixture.yaml: entry 'scripts/missing.mjs' does not resolve to a regular file inside the workspace";
 
-fn jobs(runtime: &OrbitRuntime) -> std::sync::Arc<JobRuns> {
+fn jobs(runtime: &Run) -> std::sync::Arc<JobRuns> {
     orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     )
 }
 
@@ -29,7 +29,7 @@ fn jobs(runtime: &OrbitRuntime) -> std::sync::Arc<JobRuns> {
 /// leaf also records the `step_started` event a real activity emits before
 /// it runs, and the diagnostic covers a long run, which is the shape of a
 /// post-step failure.
-fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool) -> String {
+fn failed_leaf(runtime: &Run, drain: &str, task_id: &str, at_load: bool) -> String {
     let jobs = jobs(runtime);
     let run = jobs
         .insert_job_run(
@@ -97,7 +97,7 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
 }
 
 /// The audit event the executor emits before an activity runs.
-fn record_started_step(runtime: &OrbitRuntime, run_id: &str, step_id: &str) {
+fn record_started_step(runtime: &Run, run_id: &str, step_id: &str) {
     let event_id = format!("step-started-{run_id}");
     let payload = json!({
         "event_id": event_id,
@@ -107,8 +107,9 @@ fn record_started_step(runtime: &OrbitRuntime, run_id: &str, step_id: &str) {
         "body_kind": "step_started",
     });
     runtime
+        .stored()
         .insert_v2_audit_event(&V2AuditEventInsertParams {
-            workspace_id: runtime.workspace_id().unwrap(),
+            workspace_id: runtime.base().workspace_id().unwrap(),
             event_id,
             source: "v2_envelope".into(),
             schema_version: 1,
@@ -186,7 +187,7 @@ fn a_load_failed_leaf_is_not_readmitted_by_the_same_drain() {
 
     // A task that changes after its leaf failed is admitted again.
     task::update_task_as_human(
-        runtime.run(),
+        &runtime,
         &first.id,
         orbit_core::app::task::TaskUpdateParams {
             title: Some("load fails a (retried)".to_string()),
@@ -275,14 +276,9 @@ fn readiness_reports_a_load_failed_leaf_as_held_not_ready() {
     );
     let leaf = failed_leaf(&runtime, &drain, &held.id, true);
 
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        None,
-        50,
-        &[],
-    )
-    .expect("readiness");
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], None, 50, &[])
+            .expect("readiness");
     let held_entry = readiness_task(&readiness, &held.id);
     assert_eq!(held_entry["eligible"], false, "{readiness}");
     assert_eq!(held_entry["reason"], "leaf_load_failed", "{readiness}");

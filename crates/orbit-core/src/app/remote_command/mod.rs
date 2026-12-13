@@ -61,7 +61,7 @@ impl App for RemoteCommandApp {
                 input,
                 agent,
                 model,
-            } => flow::exec(core.runtime().stored(), input, agent, model).map(Outcome::Value),
+            } => flow::exec(core.stored()?, input, agent, model).map(Outcome::Value),
         }
     }
 }

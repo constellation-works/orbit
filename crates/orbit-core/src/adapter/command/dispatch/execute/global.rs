@@ -206,7 +206,7 @@ where
 
 /// Execute one host-global plugin tool inside the audited dispatch boundary.
 ///
-/// The workspace-scoped path goes through `OrbitRuntime`; a `mcp_scope:
+/// The workspace-scoped path goes through `Run`; a `mcp_scope:
 /// global` plugin tool has no workspace to open, so its execution context is
 /// this process's cwd and the registry the caller composed from the host's
 /// installed plugins.

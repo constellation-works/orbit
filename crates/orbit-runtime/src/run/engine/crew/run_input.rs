@@ -10,7 +10,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
 
-use crate::RuntimeKernel;
 use crate::host::Host;
 use crate::run::run_input::{non_empty, singular_task_id_from_input};
 use crate::stored::Stored;
@@ -23,19 +22,6 @@ pub const TASK_PILOT_JOB: &str = "task_pilot_pipeline";
 /// snapshot of its task. Written when the follower creates the leaf
 /// (`orbit-store` `LocalPullMutation::CreateLeaf`) from the claim receipt.
 const CLAIMED_TASK_INPUT_KEY: &str = "claimed_task";
-
-impl RuntimeKernel {
-    pub fn job_definition_dispatches_agent(&self, yaml_path: &Path) -> bool {
-        self.host().job_definition_dispatches_agent(yaml_path)
-    }
-
-    pub fn implementer_identity_for_activity_input(
-        &self,
-        input: &Value,
-    ) -> Result<(Option<String>, Option<String>), OrbitError> {
-        self.stored().implementer_identity_for_activity_input(input)
-    }
-}
 
 impl Host {
     /// Whether the job at `yaml_path` can dispatch an agent. A definition that
@@ -170,7 +156,7 @@ pub enum BundleCrews {
 }
 
 /// Collect `task_id` / `task.id` / `task_ids` entries. Generic `id` is left to
-/// `RuntimeKernel::task_id_from_run_input` so a non-task `id` cannot pollute
+/// `Run::task_id_from_run_input` so a non-task `id` cannot pollute
 /// mixed-crew detection.
 pub fn task_ids_for_crew_resolution(input: &Value) -> Vec<String> {
     let mut ids = Vec::new();

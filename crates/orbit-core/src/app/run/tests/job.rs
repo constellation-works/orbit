@@ -4,7 +4,7 @@
 #[cfg(unix)]
 pub(crate) struct SubmissionAuditFault {
     _root: tempfile::TempDir,
-    pub(crate) runtime: crate::OrbitRuntime,
+    pub(crate) runtime: crate::runtime::Run,
     pub(crate) job_path: std::path::PathBuf,
     log_path: std::path::PathBuf,
 }
@@ -34,7 +34,7 @@ impl SubmissionAuditFault {
             ),
         )
         .unwrap();
-        runtime.sqlite_store().unwrap();
+        runtime.stored().sqlite_store().unwrap();
         let db = orbit_config::resolved_audit_db_path(
             &orbit_common::Env::capture(),
             &orbit_config::ConfigRoots::new(&global, &workspace),

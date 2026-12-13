@@ -462,7 +462,6 @@ impl<'a> App for WorkspaceApp<'a> {
     }
 
     fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::List { include_replicas } => {
                 Outcome::Listed(registry::list(core, include_replicas)?)
@@ -520,7 +519,7 @@ impl<'a> App for WorkspaceApp<'a> {
                 Outcome::PublicationRemoved(Box::new(registry::unbind_publication(core)?))
             }
             Command::Remove(flow) | Command::Teardown { teardown: flow, .. } => {
-                flow(&runtime.base().global_root())?;
+                flow(&core.base().global_root())?;
                 Outcome::Done
             }
             Command::Rename {
@@ -539,34 +538,34 @@ impl<'a> App for WorkspaceApp<'a> {
                 let input = verb.spec().parse_input(input)?.into_value();
                 Outcome::Answer(match verb {
                     WorkspaceClaimVerb::Acquire => crate::runtime::workspace::claim::acquire(
-                        runtime.stored(),
+                        core.stored()?,
                         input,
                         agent,
                         model,
                     )?,
                     WorkspaceClaimVerb::Release => crate::runtime::workspace::claim::release(
-                        runtime.stored(),
+                        core.stored()?,
                         input,
                         agent,
                         model,
                     )?,
                     WorkspaceClaimVerb::Show => {
-                        crate::runtime::workspace::claim::show(runtime.stored())?
+                        crate::runtime::workspace::claim::show(core.stored()?)?
                     }
                 })
             }
             Command::ApplyMigrations => Outcome::MigrateStatus(Box::new(migrate::apply(core)?)),
-            Command::BackfillDiffStats(limit) => {
-                Outcome::DiffStatsBackfill(codebase::backfill_landed_diff_stats(runtime, limit)?)
-            }
-            Command::BackfillTaskCrews => Outcome::TaskCrewBackfill(
-                crew_pool::backfill_admitted_task_crews(runtime.stored())?,
+            Command::BackfillDiffStats(limit) => Outcome::DiffStatsBackfill(
+                codebase::backfill_landed_diff_stats(core.run()?, limit)?,
             ),
+            Command::BackfillTaskCrews => {
+                Outcome::TaskCrewBackfill(crew_pool::backfill_admitted_task_crews(core.stored()?)?)
+            }
             Command::BackfillDispatchEffort => {
-                Outcome::DispatchEffortBackfill(backfill_dispatch_effort(runtime.stored())?)
+                Outcome::DispatchEffortBackfill(backfill_dispatch_effort(core.stored()?)?)
             }
             Command::BackfillClaimedEffort => {
-                Outcome::ClaimedEffortBackfill(backfill_claimed_leaf_effort(runtime)?)
+                Outcome::ClaimedEffortBackfill(backfill_claimed_leaf_effort(core.run()?)?)
             }
         })
     }
@@ -580,13 +579,13 @@ pub fn enable_preset_definitions(
     core: &Core,
     preset: &WorkspacePreset,
 ) -> Result<Vec<String>, OrbitError> {
-    preset::enable_preset_definitions(core.runtime(), preset)
+    preset::enable_preset_definitions(core.run()?, preset)
 }
 
 /// The retired-name forwarding warning carried by the workspace `core` opened,
 /// when an explicit selector resolved through a retired name.
 pub fn workspace_forward_warning(core: &Core) -> Option<&str> {
-    core.runtime().base().workspace_forward_warning()
+    core.base().workspace_forward_warning()
 }
 
 /// Authorize, audit and run one workspace command.

@@ -10,7 +10,7 @@ use orbit_core::app::doctor::{
     WorkspaceDoctorStatus, attention_workspace_doctor, doctor_report_probes,
 };
 use orbit_core::app::routine::RoutineStatusReport;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
@@ -91,7 +91,7 @@ impl Host for NoHost {
 /// as the registry catalog serves it.
 pub(super) struct DoctoredWorkspace {
     pub(super) target: FederatedWorkspaceTarget,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) doctor_reads: AtomicUsize,
     pub(super) host: Box<dyn Host>,
 }
@@ -99,11 +99,11 @@ pub(super) struct DoctoredWorkspace {
 impl WorkspaceCatalog for DoctoredWorkspace {
     fn attention_doctor_checks(
         &self,
-        runtime: &orbit_runtime::RuntimeKernel,
+        runtime: &orbit_runtime::Stored,
     ) -> Result<Option<Vec<AttentionHealthCheck>>, OrbitError> {
         self.doctor_reads.fetch_add(1, Ordering::Relaxed);
         let rows = attention_workspace_doctor(
-            runtime.run(),
+            &orbit_runtime::Run::open(runtime.clone())?,
             &Env::from_vars(Vec::<(String, String)>::new()),
             self.host.as_ref(),
         )?;
@@ -135,15 +135,15 @@ impl WorkspaceCatalog for DoctoredWorkspace {
     fn open(
         &self,
         _target: &FederatedWorkspaceTarget,
-    ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
-        Ok(orbit_core::runtime::into_kernel(self.runtime.clone()))
+    ) -> Result<orbit_runtime::Stored, OrbitError> {
+        Ok(self.runtime.stored().clone())
     }
 }
 
 /// Job runs filed under `count` other workspace partitions of the host
 /// store, as a long-lived host accumulates them.
-fn seed_partitions(runtime: &OrbitRuntime, from: usize, count: usize) {
-    let db = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+fn seed_partitions(runtime: &Run, from: usize, count: usize) {
+    let db = rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     let at = "2026-01-01T00:00:00+00:00";
     for index in from..from + count {
         db.execute(
@@ -158,18 +158,18 @@ fn seed_partitions(runtime: &OrbitRuntime, from: usize, count: usize) {
 
 /// Payload scans one store-retention probe makes, the probe `orbit doctor`
 /// runs and the attention read leaves out.
-fn store_retention_scans(runtime: &OrbitRuntime) -> u64 {
+fn store_retention_scans(runtime: &Run) -> u64 {
     let probe = doctor_report_probes()
         .find(|probe| probe.name == "store-retention")
         .expect("the doctor reports store retention");
     let before = orbit_core::test_support::retention_payload_scans();
     let env = Env::from_vars(Vec::<(String, String)>::new());
-    let rows = probe.run(runtime.run(), &env, false, &NoHost);
+    let rows = probe.run(runtime, &env, false, &NoHost);
     assert_eq!(rows.len(), 1, "{}", rows[0].message);
     orbit_core::test_support::retention_payload_scans() - before
 }
 
-pub(super) fn attention_host_health(runtime: &OrbitRuntime) -> (Value, u64) {
+pub(super) fn attention_host_health(runtime: &Run) -> (Value, u64) {
     let session = ToolSessionContext {
         effective_capabilities: [McpCapability::Operator].into(),
         ..Default::default()
@@ -177,7 +177,7 @@ pub(super) fn attention_host_health(runtime: &OrbitRuntime) -> (Value, u64) {
     let before = orbit_core::test_support::retention_payload_scans();
     let response =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            runtime.run(),
+            runtime,
             "orbit.attention",
             json!({"kind": "host_unhealthy", "all": true}),
             None,
@@ -204,8 +204,8 @@ fn attention_host_health_scans_no_store_history_however_many_partitions() {
     let home = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     let catalog = Arc::new(DoctoredWorkspace {
         target: FederatedWorkspaceTarget {
-            workspace_id: home.workspace_id().unwrap(),
-            name: home.workspace_label(),
+            workspace_id: home.base().workspace_id().unwrap(),
+            name: home.base().workspace_label(),
             repo_root: root.path().join("repo"),
         },
         runtime: home.clone(),

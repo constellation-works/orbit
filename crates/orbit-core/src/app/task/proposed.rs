@@ -80,10 +80,9 @@ pub fn create_proposed_task(rt: &Run, mut input: ProposedTaskInput) -> Result<St
     {
         return Ok(id);
     }
-    let human = crate::runtime::from_run(rt.clone());
-    let human = crate::runtime::with_actor(human, ActorIdentity::human("human"));
+    let human = crate::runtime::with_actor(rt.clone(), ActorIdentity::human("human"));
     match task::add_task_screened_guarded(
-        human.run(),
+        &human,
         TaskAddParams {
             title: input.title,
             description: input.description,

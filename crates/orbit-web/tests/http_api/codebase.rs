@@ -79,7 +79,7 @@ const NEAR_ELEVEN: [&str; 11] = [
 /// Empty source files in the fixture checkout, so lock reservations and the
 /// `absent_at_head` marker see them as live.
 fn touch(fixture: &Fixture, files: &[&str]) {
-    let root = fixture.runtime.paths().repo_root.clone();
+    let root = fixture.runtime.base().paths().repo_root.clone();
     for file in files {
         fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
         fs::write(root.join(file), "").unwrap();
@@ -94,7 +94,7 @@ fn shared_file_tasks<const N: usize>(fixture: &Fixture, titles: [&str; N]) -> [S
 
 /// Run the `orbit.codebase` tool with `input` and unwrap its payload.
 fn codebase_tool(fixture: &Fixture, input: Value) -> Value {
-    orbit_core::adapter::tool_execution::run_tool(fixture.runtime.run(), "orbit.codebase", input)
+    orbit_core::adapter::tool_execution::run_tool(&fixture.runtime, "orbit.codebase", input)
         .unwrap()
 }
 
@@ -295,12 +295,12 @@ analytics_test!(
         }
         assert_eq!(request(&leaver)["reserved"], false);
         orbit_core::adapter::tool_execution::run_tool(
-            fixture.runtime.run(),
+            &fixture.runtime,
             "orbit.task.update",
             json!({"id": leaver, "status": "archived"}),
         )
         .unwrap();
-        orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+        orbit_core::test_support::EngineHost::new(&fixture.runtime)
             .run_deterministic(
                 "release_locks",
                 &json!({}),
@@ -323,7 +323,7 @@ analytics_test!(
         let waiter_denials = denied_at(&waiter);
         assert_eq!(waiter_denials.len(), 3);
         let locks = orbit_core::adapter::tool_execution::run_tool(
-            fixture.runtime.run(),
+            &fixture.runtime,
             "orbit.task.locks",
             json!({}),
         )
@@ -1138,7 +1138,7 @@ analytics_test!(
             TaskStatus::Blocked,
         );
         task::update_task_as_human(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &rejected,
             TaskUpdateParams {
                 status: Some(TaskStatus::Backlog),
@@ -1159,7 +1159,7 @@ analytics_test!(
             "{changed}"
         );
 
-        let store = fixture.runtime.sqlite_store().unwrap();
+        let store = fixture.runtime.stored().sqlite_store().unwrap();
         let connection = store.connection();
         connection
             .lock()
@@ -1338,7 +1338,7 @@ analytics_test!(
         );
         assert_eq!(by_dir["path"], "src/");
         let unknown = orbit_core::adapter::tool_execution::run_tool(
-            fixture.runtime.run(),
+            &fixture.runtime,
             "orbit.codebase",
             json!({"action": "show", "path": "src/absent.rs", "min_support": 1 }),
         );
@@ -1361,7 +1361,7 @@ analytics_test!(
             ],
         );
         let screened = task::add_task_screened(
-            fixture.runtime.run(),
+            &fixture.runtime,
             TaskAddParams {
                 title: "Fix the root directory culprit".into(),
                 description: "codebase analytics fixture".into(),
@@ -1706,7 +1706,7 @@ prefixes = ["crates/orbit-store/"]
                 query["layer"] = json!(layer);
             }
             let detail = orbit_core::adapter::tool_execution::run_tool(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.codebase.show",
                 query.clone(),
             )
@@ -1738,7 +1738,7 @@ prefixes = ["crates/orbit-store/"]
             );
             query.as_object_mut().unwrap().remove("path");
             let analytics = orbit_core::adapter::tool_execution::run_tool(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.codebase.analytics",
                 query,
             )
@@ -1908,7 +1908,7 @@ prefixes = ["crates/orbit-store/"]
             assert_eq!(bad.status(), 400, "an unknown layer is refused");
         }
         let bad = orbit_core::adapter::tool_execution::run_tool(
-            fixture.runtime.run(),
+            &fixture.runtime,
             "orbit.codebase",
             json!({"action": "analytics", "escape": "missed" }),
         );
@@ -2309,7 +2309,7 @@ analytics_test!(
 
         // A row stored by the previous format, which read only owner
         // landings, is recomputed rather than reused.
-        let store = fixture.runtime.sqlite_store().unwrap();
+        let store = fixture.runtime.stored().sqlite_store().unwrap();
         let stale = store
         .connection()
         .lock()
@@ -2352,6 +2352,7 @@ analytics_test!(
         }
         fixture
             .runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -2569,6 +2570,7 @@ fn landed_row(fixture: &Fixture, task_id: &str, seq: usize, lines: u64) {
     };
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {

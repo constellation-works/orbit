@@ -6,7 +6,7 @@
 // exit behaviour is covered once on the Muse lane.
 #![allow(clippy::expect_used)]
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::{DispatchOutcome, V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
 use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, Provider};
@@ -24,7 +24,7 @@ struct Harness {
     argv_path: PathBuf,
     stdin_path: PathBuf,
     edit_path: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl Harness {
@@ -95,7 +95,7 @@ cat > '{stdin}'
 /// program. Everything else — the static argv, `stdout_format`, the model flag
 /// — is the asset Orbit actually ships, so these tests fail if that asset
 /// drifts.
-fn seed_copilot_executor(runtime: &OrbitRuntime, program: &Path) {
+fn seed_copilot_executor(runtime: &Run, program: &Path) {
     let resource: ExecutorResource =
         serde_yaml::from_str(include_str!("../../assets/executors/copilot.yaml"))
             .expect("parse embedded copilot executor");
@@ -111,6 +111,7 @@ fn seed_copilot_executor(runtime: &OrbitRuntime, program: &Path) {
     // on the host having bwrap/sandbox-exec available.
     def.sandbox = None;
     runtime
+        .stored()
         .upsert_executor_def(&def)
         .expect("seed copilot executor");
 }
@@ -151,9 +152,7 @@ fn dispatch(harness: &Harness, spec: AgentLoopSpec) -> DispatchOutcome {
         }),
         audit,
         run_id: "copilot-fake",
-        host: Some(&orbit_core::test_support::EngineHost::new(
-            harness.runtime.run(),
-        )),
+        host: Some(&orbit_core::test_support::EngineHost::new(&harness.runtime)),
     })
     .expect("dispatch copilot cli backend")
 }

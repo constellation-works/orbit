@@ -21,7 +21,7 @@ const EVIDENCE: &str =
 impl Workspace {
     fn finding(&self, tags: &[&str]) -> Task {
         task::add_task(
-            self.runtime.run(),
+            &self.runtime,
             TaskAddParams {
                 title: "README is parsed twice".into(),
                 description: "The review claims README.md is parsed twice.".into(),
@@ -204,7 +204,7 @@ impl Workspace {
     /// The report an implementer writes after judging the prompt it was given.
     fn implementer_report(&self, task: &Task) -> FindingInvalidReport {
         let prompt = Dispatch::task_context_for_agent_input(
-            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
             "jrun-fixture",
             "implement",
             &json!({ "task_id": task.id }),
@@ -230,7 +230,7 @@ impl Workspace {
 
     fn set_status(&self, task_id: &str, status: TaskStatus) {
         task::force_update_task_with_identity(
-            self.runtime.run(),
+            &self.runtime,
             task_id,
             TaskUpdateParams {
                 status: Some(status),
@@ -255,7 +255,7 @@ fn implementer_rejection_binds_the_material_its_prompt_carried() {
 
     // An edit after the prompt: the report judged a different claim.
     task::update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             description: Some("The review now claims README.md is empty.".into()),
@@ -267,7 +267,7 @@ fn implementer_rejection_binds_the_material_its_prompt_carried() {
     .unwrap();
     let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
     let error = RunLifecycle::reject_invalid_finding(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &report,
         "main",
     )
@@ -288,7 +288,7 @@ fn implementer_rejection_binds_the_material_its_prompt_carried() {
     let report = workspace
         .implementer_report(&task::get_task(workspace.runtime.stored(), &task.id).unwrap());
     RunLifecycle::reject_invalid_finding(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &report,
         "main",
     )
@@ -309,7 +309,7 @@ fn implementer_rejection_binds_the_material_its_prompt_carried() {
     );
     let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
     RunLifecycle::reject_invalid_finding(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &report,
         "main",
     )
@@ -329,7 +329,7 @@ fn implementer_rejection_never_reaches_a_task_outside_its_run() {
         workspace.set_status(&task.id, status);
         let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
         let error = RunLifecycle::reject_invalid_finding(
-            &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&workspace.runtime),
             &report,
             "main",
         )

@@ -62,7 +62,7 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
         write,
     } = action;
     let (_, _, _, prepared) = prepare(write);
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let outcome = with_task_write_provenance(
         TaskWriteProvenance::new(Some(TaskWriteSurface::Web), write_caller),
         || match prepared {

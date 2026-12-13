@@ -61,7 +61,7 @@ impl Drop for Bystander {
 /// command-line pattern, so it cannot signal another run's worker. Dropping the
 /// guard (including on unwind) terminates and reaps that worker.
 struct AutoTaskWorkerGuard<'a> {
-    runtime: &'a orbit_core::runtime::OrbitRuntime,
+    runtime: &'a orbit_core::runtime::Run,
     run_id: String,
     pid_file: PathBuf,
 }
@@ -92,7 +92,7 @@ impl AutoTaskWorkerGuard<'_> {
         let Some(pid) = self.worker_pid(Duration::from_secs(10)) else {
             return false;
         };
-        let workspace = &self.runtime.paths().repo_root;
+        let workspace = &self.runtime.base().paths().repo_root;
         let reaped = || {
             orbit_core::test_support::pipeline_worker_observer_completed(
                 workspace,
@@ -1147,14 +1147,14 @@ fn assert_contract_present(fixture: &Fixture, task: &Value) {
     );
 }
 
-fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
+fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::Run {
     use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 
     let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&fixture.repo, Some(&fixture.root))
         .unwrap_or_else(|error| panic!("resolve roots: {error}"));
     orbit_core::runtime::with_actor(
         orbit_cmd::test_support::open_resolved_roots(roots)
-            .map(orbit_core::composition::Opening::into_runtime)
+            .and_then(orbit_core::composition::Opening::into_run)
             .unwrap_or_else(|error| panic!("runtime: {error}")),
         orbit_core::runtime::context::ActorIdentity::human("fixture"),
     )
@@ -1179,14 +1179,10 @@ fn stalled_worker_pid(guard: &AutoTaskWorkerGuard<'_>) -> u32 {
         .unwrap_or_else(|| panic!("no worker pid for {}", guard.run_id))
 }
 
-fn assert_worker_terminated_and_reaped(
-    runtime: &orbit_core::runtime::OrbitRuntime,
-    run_id: &str,
-    pid: u32,
-) {
+fn assert_worker_terminated_and_reaped(runtime: &orbit_core::runtime::Run, run_id: &str, pid: u32) {
     assert!(
         orbit_core::test_support::pipeline_worker_observer_completed(
-            &runtime.paths().repo_root,
+            &runtime.base().paths().repo_root,
             run_id,
             pid
         ),
@@ -1328,7 +1324,7 @@ fn execute_submitted_auto_task_job() {
     let run = std::env::var("ORBIT_TEST_AUTO_TASK_RUN").expect("worker run id");
     let runtime = orbit_core::composition::from_roots(Path::new(&global), Path::new(&workspace))
         .unwrap_or_else(|error| panic!("worker runtime: {error}"));
-    orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), &run)
+    orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run)
         .unwrap_or_else(|error| panic!("worker {run}: {error}"));
 }
 
@@ -1357,14 +1353,14 @@ fn run_auto_task_step(fixture: &Fixture, job: &str, auto_task: &str) -> String {
 /// Submit the job and own its worker from the moment the run exists, so an
 /// unwind anywhere after submission still terminates and reaps it.
 fn submit_auto_task_job<'a>(
-    runtime: &'a orbit_core::runtime::OrbitRuntime,
+    runtime: &'a orbit_core::runtime::Run,
     global: &Path,
     path: &Path,
     job: &str,
     auto_task: &str,
 ) -> AutoTaskWorkerGuard<'a> {
     let submitted = orbit_core::app::run::submit_job_run(
-        runtime.run(),
+        runtime,
         path.to_str().unwrap_or_else(|| panic!("{job} path")),
         json!({}),
         Some("test"),
@@ -1379,7 +1375,7 @@ fn submit_auto_task_job<'a>(
 }
 
 fn await_auto_task_park(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     job: &str,
     guard: &AutoTaskWorkerGuard<'_>,
     timeout: Duration,
@@ -1401,7 +1397,7 @@ fn await_auto_task_park(
     if let Some(reason) = parked_after_worker_exit(runtime, job, run_id) {
         return reason;
     }
-    let run = orbit_core::app::run::show_job_run(runtime.run(), run_id)
+    let run = orbit_core::app::run::show_job_run(runtime, run_id)
         .unwrap_or_else(|error| panic!("{job} show {run_id}: {error}"));
     panic!(
         "{job} run {run_id} did not park within {timeout:?} ({:?}); worker terminated and reaped: {reaped}; worker log:\n{}",
@@ -1413,15 +1409,15 @@ fn await_auto_task_park(
 /// The park text, once this process has reaped the substitute worker.
 /// A worker that exits without parking fails the test.
 fn parked_after_worker_exit(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     job: &str,
     run_id: &str,
 ) -> Option<String> {
-    let run = orbit_core::app::run::show_job_run(runtime.run(), run_id)
+    let run = orbit_core::app::run::show_job_run(runtime, run_id)
         .unwrap_or_else(|error| panic!("{job} show {run_id}: {error}"));
     let pid = run.pid?;
     if !orbit_core::test_support::pipeline_worker_observer_completed(
-        &runtime.paths().repo_root,
+        &runtime.base().paths().repo_root,
         run_id,
         pid,
     ) {
@@ -1439,7 +1435,7 @@ fn parked_after_worker_exit(
     }))
 }
 
-fn worker_log(runtime: &orbit_core::runtime::OrbitRuntime, run_id: &str) -> String {
+fn worker_log(runtime: &orbit_core::runtime::Run, run_id: &str) -> String {
     match orbit_core::app::run::read_pipeline_worker_log(runtime.base(), run_id) {
         Ok(Some(snapshot)) => snapshot
             .content
@@ -1450,13 +1446,13 @@ fn worker_log(runtime: &orbit_core::runtime::OrbitRuntime, run_id: &str) -> Stri
 }
 
 fn evaluate_named(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     name: &str,
 ) -> orbit_types::workflow::automation::AutomationDiagnostic {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
         .unwrap()
         .expect(name);
-    evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
+    evaluate_auto_task(runtime, &definition, false, Utc::now())
         .unwrap_or_else(|error| panic!("{name}: {error}"))
 }
 
@@ -1473,13 +1469,13 @@ fn commit_file(fixture: &Fixture, name: &str, content: &str) -> SourceRevision {
 
 fn land_delivery(
     fixture: &Fixture,
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     name: &str,
     branch: &str,
     file: &str,
 ) {
     let consumer = consumer_key(runtime.stored(), "auto-task", name).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let state = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))

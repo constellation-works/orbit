@@ -13,7 +13,7 @@ use super::support::{Fixture, error_code, isolated, run_step, save_record_step};
 
 fn task(fixture: &Fixture, status: TaskStatus, title: &str) -> String {
     task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: title.into(),
             description: "candidate fixture".into(),
@@ -82,7 +82,7 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 fixture.seed_run("jrun-resume-held", "task_pr_pipeline", JobRunState::Held);
             held.input = Some(json!({"task_id": ids[0], "task_ids": [ids[0]]}));
             fixture.save_run(&held);
-            orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+            orbit_core::test_support::EngineHost::new(&fixture.runtime)
                 .apply_task_automation_update(
                     &ids[0],
                     TaskAutomationUpdate {
@@ -110,7 +110,7 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
             );
             let archived_with_candidate =
                 task(&fixture, TaskStatus::Backlog, "archived with candidate");
-            task::archive_task_as_operator(fixture.runtime.run(), &archived_with_candidate, false)
+            task::archive_task_as_operator(&fixture.runtime, &archived_with_candidate, false)
                 .unwrap();
             seed_candidate(
                 &fixture,
@@ -340,7 +340,7 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 assert_eq!(after["published_candidate"], false, "{after}");
             }
             assert_eq!(
-                orbit_core::app::run::show_job_run(fixture.runtime.run(), "jrun-resume-held")
+                orbit_core::app::run::show_job_run(&fixture.runtime, "jrun-resume-held")
                     .unwrap()
                     .state,
                 JobRunState::Held
@@ -388,7 +388,7 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 history.len()
             );
             assert_eq!(
-                orbit_core::app::run::show_job_run(fixture.runtime.run(), "jrun-live")
+                orbit_core::app::run::show_job_run(&fixture.runtime, "jrun-live")
                     .unwrap()
                     .state,
                 JobRunState::Running
@@ -409,7 +409,7 @@ fn running_run_without_owner_after_grace_reconciles_to_interrupted() {
             run.started_at = Some(Utc::now() - chrono::Duration::seconds(60));
             fixture.save_run(&run);
             assert_eq!(
-                orbit_core::app::run::show_job_run(fixture.runtime.run(), "jrun-unowned")
+                orbit_core::app::run::show_job_run(&fixture.runtime, "jrun-unowned")
                     .unwrap()
                     .state,
                 JobRunState::Interrupted
@@ -433,7 +433,7 @@ fn discard_closes_held_tasks_undelivered_pull_request() {
             let mut held = fixture.seed_run("jrun-held", "task_pr_pipeline", JobRunState::Held);
             held.input = Some(json!({"task_id": id, "task_ids": [id]}));
             fixture.save_run(&held);
-            orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+            orbit_core::test_support::EngineHost::new(&fixture.runtime)
                 .apply_task_automation_update(
                     &id,
                     TaskAutomationUpdate {

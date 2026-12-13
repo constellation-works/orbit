@@ -36,7 +36,7 @@ fn configure_claude_crew_and_pass_list(fixture: &Fixture) {
 
 fn insert_drain(
     fixture: &Fixture,
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     state: &str,
     input: &Value,

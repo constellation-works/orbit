@@ -5,7 +5,7 @@
 //! naming it, and nothing runs.
 #![cfg(unix)]
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::ScriptStepEnd;
 use orbit_engine::ScriptStepRequest;
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 struct Fixture {
     _root: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
     library: PathBuf,
     /// Written by the entry when it runs; must stay absent after a refusal.
@@ -85,6 +85,7 @@ printf '{{"brief":"%s","page":"%s","nested":"%s","ref":"%s","file_write":"%s","d
     .unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     runtime
+        .stored()
         .grant_script(
             "check",
             &orbit_core::runtime::scripts::ScriptGrantOptions {
@@ -161,7 +162,7 @@ fn declared_inputs_are_read_only_at_in_and_recorded_with_their_digests() {
         "library": fixture.library.display().to_string(),
     });
     let run = Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(input.clone()),
     );
     let ran = match run {
@@ -217,7 +218,7 @@ fn declared_inputs_are_read_only_at_in_and_recorded_with_their_digests() {
     let first = ran.record.input_files[1].sha256.clone();
     std::fs::write(fixture.repo.join("site/dist/sub/a.txt"), "b\n").unwrap();
     let ScriptStepRun::Ran(again) = Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(input),
     ) else {
         panic!("second attempt refused");
@@ -247,7 +248,7 @@ fn a_missing_or_out_of_bounds_input_refuses_before_spawn_naming_it() {
         (".", "overlaps protected state"),
     ] {
         let run = Dispatch::run_script_step(
-            &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
             &request(json!({"brief": brief, "library": library})),
         );
         let ScriptStepRun::Refused {
@@ -285,7 +286,7 @@ fn an_input_from_an_ungranted_root_refuses_naming_it() {
     let fixture = fixture("      - {from: \"{{ input.path }}\", as: elsewhere}\n");
     let elsewhere = fixture._root.path().join("home");
     let run = Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(json!({"path": elsewhere.display().to_string()})),
     );
     let ScriptStepRun::Refused { code, message, .. } = run else {

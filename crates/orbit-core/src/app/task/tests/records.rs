@@ -19,7 +19,7 @@ fn cas_failure_leaves_no_companion_edits_behind() {
     }
     let (_root, runtime) = test_runtime();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Original title".into(),
             description: "A task whose status moved first.".into(),
@@ -34,7 +34,7 @@ fn cas_failure_leaves_no_companion_edits_behind() {
 
     // Document, artifact and history changes in one write whose status CAS
     // cannot hold: the task is in the backlog, not done.
-    let refused = runtime.stores().task_records().update(
+    let refused = runtime.stored().stores().task_records().update(
         &task.id,
         TaskRecordUpdateParams {
             actor: "test".into(),
@@ -66,7 +66,7 @@ fn cas_failure_leaves_no_companion_edits_behind() {
 
     // An artifact-only write never reaches a history commit, but the CAS
     // still guards it.
-    let refused = runtime.stores().task_records().update(
+    let refused = runtime.stored().stores().task_records().update(
         &task.id,
         TaskRecordUpdateParams {
             actor: "test".into(),
@@ -97,7 +97,7 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
 
     let (_root, runtime) = test_runtime();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Original title".into(),
             description: "A task whose status a concurrent writer moves.".into(),
@@ -134,7 +134,7 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
         let racer = scope.spawn(move || {
             go_rx.recv().expect("racer signal");
             let moved = task::update_task_from_activity(
-                runtime.run(),
+                runtime,
                 task_id,
                 orbit_engine::TaskActivityUpdate {
                     status: TaskStatus::Blocked,
@@ -151,7 +151,7 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
             moved
         });
         let result = task::update_task_from_activity(
-            runtime.run(),
+            runtime,
             &task.id,
             orbit_engine::TaskActivityUpdate {
                 status: TaskStatus::Review,

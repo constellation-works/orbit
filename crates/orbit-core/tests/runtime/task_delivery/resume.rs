@@ -32,17 +32,18 @@ impl Fixture {
 
     pub(super) fn save_run(&self, run: &JobRun) {
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&self.runtime.workspace_id().unwrap(), run, None)
+                    .put(&self.runtime.base().workspace_id().unwrap(), run, None)
             })
             .unwrap();
     }
 
     pub(super) fn step(&self, run: &JobRun, index: u32, id: &str) {
-        orbit_core::test_support::EngineHost::new(self.runtime.run())
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .complete_job_run_step(
                 &run.run_id,
                 &JobRunStepParams {
@@ -94,8 +95,9 @@ impl Fixture {
                 kind,
             };
             self.runtime
+                .stored()
                 .insert_v2_audit_event(&orbit_core::test_support::V2AuditEventInsertParams {
-                    workspace_id: self.runtime.workspace_id().unwrap(),
+                    workspace_id: self.runtime.base().workspace_id().unwrap(),
                     event_id: event.envelope.event_id.clone(),
                     source: "v2_envelope".into(),
                     schema_version: 1,
@@ -113,13 +115,14 @@ impl Fixture {
 
     fn use_audit_records(&self, run: &JobRun, id: &str) {
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
                 tx.connection()
                     .execute(
                         "DELETE FROM job_run_steps WHERE workspace_id = ?1 AND run_id = ?2",
-                        [&self.runtime.workspace_id().unwrap(), &run.run_id],
+                        [&self.runtime.base().workspace_id().unwrap(), &run.run_id],
                     )
                     .unwrap();
                 Ok(())
@@ -156,14 +159,14 @@ impl Fixture {
     fn resume(&self, source: &JobRun) -> JobRun {
         orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
         let result = orbit_core::app::run::submit_resume_run(
-            self.runtime.run(),
+            &self.runtime,
             &source.run_id,
             Some("test"),
             None,
         )
         .unwrap();
         orbit_core::app::run::wait_pipeline_runs(
-            self.runtime.run(),
+            &self.runtime,
             std::slice::from_ref(&result.run_id),
             10,
             1,
@@ -201,7 +204,7 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
     let (source, original_state) = fixture.committed_source();
     fixture.use_audit_records(&source, "commit");
     let original = orbit_core::app::run::observe_task_delivery(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.task,
         Some(&source.run_id),
     )
@@ -256,7 +259,7 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
         orbit_core::app::run::write_run_state(fixture.runtime.stored(), &source.run_id, &replayed)
             .unwrap();
         let observed = orbit_core::app::run::observe_task_delivery(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &fixture.task,
             Some(&source.run_id),
         )
@@ -286,7 +289,7 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
     fixture.land(&mut resumed);
     fixture.use_audit_records(&resumed, "complete_pr");
     let explicit = orbit_core::app::run::observe_task_delivery(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.task,
         Some(&resumed.run_id),
     )
@@ -298,8 +301,7 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
     );
     assert_eq!(
         explicit,
-        orbit_core::app::run::observe_task_delivery(fixture.runtime.run(), &fixture.task, None)
-            .unwrap()
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, None).unwrap()
     );
     assert_eq!(explicit.commit.head_sha, Some("b".repeat(40)));
     assert_eq!(
@@ -326,7 +328,7 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
     );
     assert_eq!(
         orbit_core::app::run::observe_task_delivery(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &fixture.task,
             Some(&source.run_id)
         )
@@ -384,11 +386,13 @@ pub(super) fn inherited_commit_refuses_invalid_parent_evidence() {
                 fixture.save_run(&source);
             }
             "foreign_workspace" => {
-                let store = fixture.runtime.sqlite_store().unwrap();
+                let store = fixture.runtime.stored().sqlite_store().unwrap();
                 store
                     .write(|tx| {
-                        tx.job_run()
-                            .delete(&fixture.runtime.workspace_id().unwrap(), &source.run_id)
+                        tx.job_run().delete(
+                            &fixture.runtime.base().workspace_id().unwrap(),
+                            &source.run_id,
+                        )
                     })
                     .unwrap();
                 store
@@ -448,7 +452,7 @@ pub(super) fn inherited_commit_refuses_invalid_parent_evidence() {
             "audit_actor" | "audit_kind" | "audit_schema" | "audit_run" | "audit_incomplete"
             | "audit_bound" => {
                 fixture.use_audit_records(&source, "commit");
-                fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+                fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
                     match case {
                         "audit_kind" => { tx.connection().execute("UPDATE v2_audit_events SET payload_json = json_set(payload_json, '$.body_kind', 'step_started') WHERE run_id = ?1 AND event_type = 'step.finished'", [&source.run_id]).unwrap(); }
                         "audit_schema" => { tx.connection().execute("UPDATE v2_audit_events SET schema_version = 2, payload_json = json_set(payload_json, '$.schemaVersion', 2) WHERE run_id = ?1", [&source.run_id]).unwrap(); }
@@ -468,9 +472,9 @@ pub(super) fn inherited_commit_refuses_invalid_parent_evidence() {
                 }
             }
             "missing_state" => {
-                fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+                fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
                     tx.connection().execute("DELETE FROM job_run_states WHERE workspace_id = ?1 AND run_id = ?2",
-                        [&fixture.runtime.workspace_id().unwrap(), &source.run_id]).unwrap();
+                        [&fixture.runtime.base().workspace_id().unwrap(), &source.run_id]).unwrap();
                     Ok(())
                 }).unwrap();
             }
@@ -505,9 +509,14 @@ pub(super) fn inherited_commit_refuses_invalid_parent_evidence() {
                         "",
                     )
                 };
-                std::fs::create_dir_all(&fixture.runtime.paths().job_runs_dir).unwrap();
+                std::fs::create_dir_all(&fixture.runtime.base().paths().job_runs_dir).unwrap();
                 std::fs::write(
-                    fixture.runtime.paths().job_runs_dir.join("source.job.yaml"),
+                    fixture
+                        .runtime
+                        .base()
+                        .paths()
+                        .job_runs_dir
+                        .join("source.job.yaml"),
                     modified,
                 )
                 .unwrap();
@@ -553,7 +562,7 @@ pub(super) fn inherited_commit_refuses_invalid_parent_evidence() {
             .unwrap();
         fixture.save_run(&resumed);
         let observed = orbit_core::app::run::observe_task_delivery(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &fixture.task,
             Some(&resumed.run_id),
         )
@@ -587,12 +596,9 @@ pub(super) fn repeated_resume_authenticates_each_parent_and_requires_current_lan
     fixture.save_run(&first);
     let mut second = fixture.resume(&first);
     fixture.land(&mut second);
-    let observed = orbit_core::app::run::observe_run_delivery(
-        fixture.runtime.run(),
-        &second.run_id,
-        &fixture.task,
-    )
-    .unwrap();
+    let observed =
+        orbit_core::app::run::observe_run_delivery(&fixture.runtime, &second.run_id, &fixture.task)
+            .unwrap();
     assert_eq!(
         observed.delivery_status,
         orbit_types::workflow::RunDeliveryStatus::Landed
@@ -608,12 +614,9 @@ pub(super) fn repeated_resume_authenticates_each_parent_and_requires_current_lan
     // A landing checkpoint alone, even with a successful run, cannot stand in
     // for a current successful deterministic execution record.
     fixture.step(&second, 0, "unrelated");
-    let observed = orbit_core::app::run::observe_run_delivery(
-        fixture.runtime.run(),
-        &second.run_id,
-        &fixture.task,
-    )
-    .unwrap();
+    let observed =
+        orbit_core::app::run::observe_run_delivery(&fixture.runtime, &second.run_id, &fixture.task)
+            .unwrap();
     assert_eq!(observed.commit.status, CommitObservationStatus::Committed);
     assert_eq!(
         observed.landing.status,
@@ -639,7 +642,7 @@ pub(super) fn legacy_checkpoint_and_wire_shape_remain_readable_after_resume() {
     let mut resumed = fixture.resume(&source);
     fixture.land(&mut resumed);
     let observed = orbit_core::app::run::observe_run_delivery(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &resumed.run_id,
         &fixture.task,
     )
@@ -721,7 +724,7 @@ pub(super) fn already_resolved_checkpoint_is_observed_as_no_change() {
             .unwrap();
 
         let observed = orbit_core::app::run::observe_task_delivery(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &fixture.task,
             Some(&run.run_id),
         )

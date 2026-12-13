@@ -13,12 +13,12 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::reconcile::{mark_running, spawn_process};
 use super::run::{insert_pending_run, test_runtime};
-use crate::OrbitRuntime;
 use crate::app::run::record::worker_exit::{StopDisposition, judge_stop_evidence};
 use crate::app::run::{
     SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, ScopeEvidence, StopEvidenceHeader,
     stop_evidence_path,
 };
+use crate::runtime::Run;
 use crate::runtime::run_isolated_test;
 
 /// Stop evidence as a worker writes it: the binding header, then the
@@ -58,15 +58,15 @@ pub(super) fn systemd_sigterm(run: &JobRun) -> String {
 }
 
 /// Write `text` as `run`'s stop evidence, private as the worker creates it.
-pub(super) fn write_stop_evidence(runtime: &OrbitRuntime, run: &JobRun, text: &str) {
-    let path = stop_evidence_path(&runtime.paths().logs_dir, &run.run_id).expect("path");
+pub(super) fn write_stop_evidence(runtime: &Run, run: &JobRun, text: &str) {
+    let path = stop_evidence_path(&runtime.base().paths().logs_dir, &run.run_id).expect("path");
     std::fs::create_dir_all(path.parent().expect("logs dir")).expect("logs dir");
     std::fs::write(&path, text).expect("write evidence");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
 }
 
 /// A running run whose worker is dead, with no exit row.
-fn dead_worker_run(runtime: &OrbitRuntime) -> JobRun {
+fn dead_worker_run(runtime: &Run) -> JobRun {
     let run = insert_pending_run(runtime, "task_pr_pipeline");
     let mut owner = spawn_process();
     let running = mark_running(runtime, &run, &owner);

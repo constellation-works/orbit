@@ -69,7 +69,7 @@ serialization boundary. Pre-checking outside the transaction is insufficient.
 task transition, its history, a reservation and dependent coordination rows as one durable
 decision ([task_commit_boundary.md](../../design-patterns/task_commit_boundary.md)). Normal runtime
 construction uses `CoordinatedWorkspaceBackends::workspace_coordinated_backends`. Write-free opens
-(`RuntimeKernel::build_from_resolved_config_write_free`), read-only opens whose partition is
+(`Stored::open` with `StateAccess::WriteFree`), read-only opens whose partition is
 absent, and the supported storage-access fallback (`is_readonly_or_access_failure`) use
 `CoordinatedWorkspaceBackends::workspace_observational_backends` instead. Both compose the same
 task and reservation backends over the shared boundary; the observational route opens it with
@@ -748,7 +748,7 @@ recovery. TTL is not settlement.
 **Settlement ownership** ([ORB-13663]). The admission record is the outbox, and no single process
 owns delivery:
 
-- *Recording.* Run finalization (`OrbitRuntime::finalize_job_run_with_reservation_cleanup_and_diagnostic`), in whichever
+- *Recording.* Run finalization (`finalize_job_run_with_reservation_cleanup_and_diagnostic`), in whichever
   process terminalizes a claimed leaf — its worker, a cancel, orphan reconciliation — records the
   settlement a terminal leaf implies: a `Launching` or `Launched` leaf ran and failed; a `Bound`
   leaf never launched, so its claim is released (below). Success already recorded its handoff. A
@@ -1791,7 +1791,7 @@ replica and named-task claim checks, it also records any active resource throttl
 
 [ORB-12968] A host with a shutdown or reboot scheduled kills every run started before it, so
 unattended admission holds new work while one is pending. The signal comes from a host-signal
-probe on `OrbitRuntime` (`runtime::host_signal`). On Linux it reads logind's
+probe on `Host` (`runtime::host_signal`). On Linux it reads logind's
 `/run/systemd/shutdown/scheduled` (`USEC=`, `MODE=`), which is unprivileged and is the state behind
 the `org.freedesktop.login1.Manager.ScheduledShutdown` D-Bus property. `shutdown -c` removes the
 file, and `/run` is a tmpfs, so the hold lifts on its own either way. A `dry-*` mode
@@ -1812,7 +1812,7 @@ reboot.
   `sweep.host_shutdown_hold`. Cursors do not advance, so each routine's `missed_run` policy decides
   what happens to the held slots once the hold lifts, as after any other downtime. Beyond the
   horizon the tick fires normally. The sweep reads the global setting itself; it does not go
-  through `OrbitRuntime`.
+  through `Run`.
 - **Drain waves.** While holding, `classify_workspace_auto_tasks` sets `free_slots` to 0, reports
   `host_shutdown` and `host_shutdown_holding`, and admits no leaf. Beyond the horizon it admits
   and still reports `host_shutdown` with `host_shutdown_holding` false. It does not signal or

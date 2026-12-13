@@ -23,7 +23,7 @@ const WS: &str = "workspace=ws_http_fixture";
 fn complete_at(fixture: &Fixture, at: DateTime<Utc>) -> String {
     let task = add_task(fixture, TaskComplexity::Low, TaskStatus::Review);
     task::update_task_as_human(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &task,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -54,7 +54,7 @@ fn done_without_transition(fixture: &Fixture, last_write: DateTime<Utc>) -> Stri
 /// a comment and an artifact, through the real writers.
 fn write_metadata_later(fixture: &Fixture, task: &str) {
     task::update_task_as_human(
-        fixture.runtime.run(),
+        &fixture.runtime,
         task,
         TaskUpdateParams {
             crew: Some(Some("sol".into())),
@@ -66,6 +66,7 @@ fn write_metadata_later(fixture: &Fixture, task: &str) {
     comment_on_task(fixture, task);
     fixture
         .runtime
+        .stored()
         .stores()
         .task_artifacts()
         .upsert_task_artifacts(
@@ -96,6 +97,7 @@ fn record_delivery(fixture: &Fixture, task: &str, at: DateTime<Utc>) {
     let run = format!("delivery-{task}");
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.clone(),
@@ -122,6 +124,7 @@ fn record_delivery(fixture: &Fixture, task: &str, at: DateTime<Utc>) {
         .unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -346,7 +349,7 @@ fn completion_trend_rereads_only_tasks_written_since_the_last_request() {
             // now; a comment on the other task moves its log stamp, not its date.
             for status in [TaskStatus::Backlog, TaskStatus::Rejected] {
                 task::update_task_as_human(
-                    fixture.runtime.run(),
+                    &fixture.runtime,
                     &reconsidered,
                     TaskUpdateParams {
                         status: Some(status),

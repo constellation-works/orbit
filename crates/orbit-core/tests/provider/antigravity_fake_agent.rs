@@ -7,7 +7,7 @@
 // Verified CLI contract: Antigravity CLI (agy) 1.1.27. These tests are
 // fixture-driven and are not an authenticated live `agy` run.
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::{DispatchOutcome, V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
 use orbit_types::workflow::activity_job::{
@@ -31,7 +31,7 @@ struct Harness {
     argv_path: PathBuf,
     stdin_path: PathBuf,
     edit_path: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl Harness {
@@ -102,7 +102,7 @@ fn antigravity_resource() -> ExecutorResource {
         .expect("parse embedded Antigravity executor")
 }
 
-fn seed_antigravity_executor(runtime: &OrbitRuntime, program: &Path, keep_sandbox: bool) {
+fn seed_antigravity_executor(runtime: &Run, program: &Path, keep_sandbox: bool) {
     let resource = antigravity_resource();
     assert_eq!(resource.schema_version, EXECUTOR_RESOURCE_SCHEMA_VERSION);
     assert_eq!(resource.metadata.name, "antigravity");
@@ -115,6 +115,7 @@ fn seed_antigravity_executor(runtime: &OrbitRuntime, program: &Path, keep_sandbo
         def.sandbox = None;
     }
     runtime
+        .stored()
         .upsert_executor_def(&def)
         .expect("seed Antigravity executor");
 }
@@ -160,9 +161,7 @@ fn try_dispatch_with_audit(
         }),
         audit,
         run_id: "agy-fake",
-        host: Some(&orbit_core::test_support::EngineHost::new(
-            harness.runtime.run(),
-        )),
+        host: Some(&orbit_core::test_support::EngineHost::new(&harness.runtime)),
     })
     .map(|outcome| (outcome, store))
     .map_err(|error| error.to_string())

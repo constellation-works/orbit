@@ -19,7 +19,7 @@ use chrono::{Duration, Utc};
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
@@ -29,12 +29,7 @@ use tempfile::TempDir;
 
 /// A provider reading at the public telemetry boundary. Used by the other
 /// pool-draw regression scenarios as well as task admission.
-pub(crate) fn record_week(
-    runtime: &OrbitRuntime,
-    provider: &str,
-    used_percent: f64,
-    resets_in: Duration,
-) {
+pub(crate) fn record_week(runtime: &Run, provider: &str, used_percent: f64, resets_in: Duration) {
     orbit_core::runtime::record_provider_limit(
         runtime.stored(),
         &ProviderLimitObservation {
@@ -125,7 +120,7 @@ impl Fixture {
         std::fs::write(self.root.path().join("repo/.orbit/config.toml"), config).unwrap();
     }
 
-    fn runtime(&self) -> OrbitRuntime {
+    fn runtime(&self) -> Run {
         let repo = self.root.path().join("repo");
         orbit_core::runtime::with_host_resource_probe(
             orbit_core::composition::from_roots_with_binding(
@@ -157,7 +152,7 @@ impl Fixture {
     ) -> Task {
         std::fs::write(self.root.path().join("repo").join(name), "fixture\n").unwrap();
         orbit_core::app::task::add_task(
-            self.runtime().run(),
+            &self.runtime(),
             TaskAddParams {
                 title: format!("Usage pressure fixture {name}"),
                 description: "A task whose crew draw weighs usage pressure.".into(),
@@ -194,8 +189,8 @@ impl Fixture {
         .unwrap();
         let runtime = self.runtime();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         let source = jobs
             .insert_job_run("task_auto_pipeline", 1, Utc::now(), Some(input), None)
@@ -205,7 +200,7 @@ impl Fixture {
         jobs.finalize_job_run(&source.run_id, JobRunState::Failed, Utc::now(), Some(1))
             .unwrap();
         let replay = orbit_core::app::run::submit_replay_run(
-            runtime.run(),
+            &runtime,
             &source.run_id,
             None,
             None,
@@ -562,7 +557,7 @@ fn a_complexity_rerate_of_a_pool_task_draws_with_usage_pressure() {
         let task = fx.task("rerated.txt", TaskComplexity::Medium, None, &[]);
         assert_eq!(task.crew.as_deref(), Some("sol"));
         orbit_core::adapter::tool_execution::run_tool(
-            fx.runtime().run(),
+            &fx.runtime(),
             "orbit.task.update",
             json!({"id": task.id, "complexity": "hard", "model": "codex"}),
         )

@@ -9,21 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::command::{workspace_orbit_dir, workspace_task_reservation_id};
 use super::index::{canonical_lock_surface, holds_context_lock, task_lock_status_rank};
-use crate::RuntimeKernel;
 use crate::base::path::declared_context::declared_context_files;
 use crate::stored::Stored;
-
-impl RuntimeKernel {
-    pub fn task_locks_snapshot(&self) -> Result<Value, OrbitError> {
-        self.stored().task_locks_snapshot()
-    }
-}
-
-impl RuntimeKernel {
-    pub fn active_task_reservation_keys(&self) -> Result<Vec<String>, OrbitError> {
-        self.stored().active_task_reservation_keys()
-    }
-}
 
 impl Stored {
     /// One sorted key per active task reservation in this workspace, naming

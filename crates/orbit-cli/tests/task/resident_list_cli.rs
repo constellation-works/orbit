@@ -31,7 +31,7 @@ fn fixture_after(tick: Tick) -> Fixture {
 fn fixture_after_at(tick: Tick, now: DateTime<Utc>) -> Fixture {
     let fixture = Fixture::new();
     let runtime = orbit_core::composition::from_roots(&fixture.root, &fixture.root).unwrap();
-    let seat = runtime.workspace_id().unwrap();
+    let seat = runtime.base().workspace_id().unwrap();
 
     let day_start = now.with_hour(0).unwrap().with_minute(0).unwrap();
     let start = (now - Duration::minutes(2))

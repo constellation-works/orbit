@@ -104,7 +104,7 @@ fn run_audited_task_mutation<T>(
     settle: impl FnOnce(&T) -> MutationOutcome,
     run: impl FnOnce() -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let surface = session_write_surface(session_context);
     let provenance = session_write_provenance(session_context, surface);
     let caller = provenance.caller.clone();
@@ -189,7 +189,7 @@ pub(super) fn execute(
     action: OrbitBuiltinAction,
     input: Value,
 ) -> Result<Value, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let requested_field = matches!(action, OrbitBuiltinAction::Task(TaskVerb::Show))
         .then(|| task::singular_field(&input))
         .flatten();
@@ -283,7 +283,7 @@ fn execute_admitted(
     resident_call: Option<(&ResidentActionTicket, bool)>,
     redaction_report: &mut super::artifact_redaction::ArtifactRedactionReport,
 ) -> Result<Value, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     // Only the authenticated broker can substitute the resident ledger
     // for checks on operator-only operations.
     let resident_action_key = resident_call

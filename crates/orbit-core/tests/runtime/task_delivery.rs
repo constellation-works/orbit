@@ -10,7 +10,7 @@ use chrono::{Duration, TimeZone, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{CommitObservationStatus, JobRun, JobRunState};
@@ -29,7 +29,7 @@ use resume::{
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     task: String,
     other_task: String,
 }
@@ -62,7 +62,7 @@ impl Fixture {
         let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         let task = |title: &str| {
             task::add_task(
-                runtime.run(),
+                &runtime,
                 TaskAddParams {
                     title: title.into(),
                     description: "Delivery lookup fixture.".into(),
@@ -88,15 +88,15 @@ impl Fixture {
 
     fn run(&self, name: &str, job: &str, time: i64, input: Option<Value>) -> JobRun {
         let at = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap() + Duration::seconds(time);
-        let mut run = orbit_core::test_support::EngineHost::new(self.runtime.run())
+        let mut run = orbit_core::test_support::EngineHost::new(&self.runtime)
             .insert_job_run(job, 1, at, input, None)
             .unwrap();
         let original_id = run.run_id.clone();
         // Explicit creation times make ordering deterministic without sleeps.
         run.run_id = name.into();
         run.created_at = at;
-        let store = self.runtime.sqlite_store().unwrap();
-        let workspace = self.runtime.workspace_id().unwrap();
+        let store = self.runtime.stored().sqlite_store().unwrap();
+        let workspace = self.runtime.base().workspace_id().unwrap();
         // The inserted template is not part of the fixture's history.
         store
             .write(|tx| tx.job_run().delete(&workspace, &original_id))
@@ -108,7 +108,7 @@ impl Fixture {
     }
 
     fn selected(&self) -> String {
-        orbit_core::app::run::observe_task_delivery(self.runtime.run(), &self.task, None)
+        orbit_core::app::run::observe_task_delivery(&self.runtime, &self.task, None)
             .unwrap()
             .run_id
     }
@@ -117,7 +117,7 @@ impl Fixture {
 fn newest_delivery_uses_submitted_task_bindings() {
     let fixture = Fixture::new();
     assert!(matches!(
-        orbit_core::app::run::observe_task_delivery(fixture.runtime.run(), &fixture.task, None),
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, None),
         Err(OrbitError::TaskDeliveryUnavailable(_))
     ));
     fixture.run(
@@ -160,11 +160,11 @@ fn newest_delivery_uses_submitted_task_bindings() {
         Some(json!({"task_ids": [fixture.task]})),
     );
     tie.finished_at = Some(tie.created_at + Duration::days(1));
-    let store = fixture.runtime.sqlite_store().unwrap();
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
     store
         .write(|tx| {
             tx.job_run()
-                .put(&fixture.runtime.workspace_id().unwrap(), &tie, None)
+                .put(&fixture.runtime.base().workspace_id().unwrap(), &tie, None)
         })
         .unwrap();
     tie.run_id = "foreign".into();
@@ -193,37 +193,25 @@ fn newest_delivery_uses_submitted_task_bindings() {
     }
     assert_eq!(fixture.selected(), "newest");
     assert_eq!(
-        orbit_core::app::run::observe_task_delivery(
-            fixture.runtime.run(),
-            &fixture.other_task,
-            None
-        )
-        .unwrap()
-        .run_id,
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.other_task, None)
+            .unwrap()
+            .run_id,
         "other"
     );
     assert_eq!(
-        orbit_core::app::run::observe_task_delivery(
-            fixture.runtime.run(),
-            &fixture.task,
-            Some("older")
-        )
-        .unwrap()
-        .run_id,
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, Some("older"))
+            .unwrap()
+            .run_id,
         "older"
     );
     assert!(
-        orbit_core::app::run::observe_task_delivery(
-            fixture.runtime.run(),
-            &fixture.task,
-            Some("other")
-        )
-        .is_err()
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, Some("other"))
+            .is_err()
     );
 
     // An unrelated row that cannot be hydrated proves selection does not
     // deserialize every workspace run before applying task membership.
-    let store = fixture.runtime.sqlite_store().unwrap();
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
     store
         .with_transaction(|tx| {
             tx.connection()
@@ -242,7 +230,7 @@ fn newest_delivery_uses_submitted_task_bindings() {
 fn task_show_delivery_refuses_mixed_fields_and_returns_the_delivery_observation() {
     let fixture = Fixture::new();
     let refusal = orbit_core::adapter::tool_execution::run_tool(
-        fixture.runtime.run(),
+        &fixture.runtime,
         "orbit.task.show",
         json!({
             "id": fixture.task,
@@ -267,7 +255,7 @@ fn task_show_delivery_refuses_mixed_fields_and_returns_the_delivery_observation(
         Some(json!({"task_ids": [fixture.task]})),
     );
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        fixture.runtime.run(),
+        &fixture.runtime,
         "orbit.task.show",
         json!({"id": fixture.task, "field": "delivery", "model": "codex"}),
     )
@@ -319,7 +307,7 @@ fn direct_path_run_is_observed_through_its_pinned_definition() {
     std::fs::write(&direct, job(["locks", "commit"])).unwrap();
 
     let submitted = orbit_core::app::run::submit_job_run(
-        fixture.runtime.run(),
+        &fixture.runtime,
         direct.to_str().unwrap(),
         json!({"task_ids": [fixture.task]}),
         Some("test"),
@@ -348,7 +336,7 @@ fn direct_path_run_is_observed_through_its_pinned_definition() {
 
     for run in [Some(run_id.as_str()), None] {
         let observed =
-            orbit_core::app::run::observe_task_delivery(fixture.runtime.run(), &fixture.task, run)
+            orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, run)
                 .unwrap();
         assert_eq!(observed.run_id, run_id);
         assert_eq!(
@@ -392,7 +380,7 @@ fn repository_identity_failure_and_single_read_cache() {
     );
     let before = orbit_core::test_support::delivery_repository_reads();
     let default_obs =
-        orbit_core::app::run::observe_task_delivery(no_origin.runtime.run(), &no_origin.task, None)
+        orbit_core::app::run::observe_task_delivery(&no_origin.runtime, &no_origin.task, None)
             .unwrap();
     assert_eq!(
         orbit_core::test_support::delivery_repository_reads() - before,
@@ -414,7 +402,7 @@ fn repository_identity_failure_and_single_read_cache() {
     let repo = no_origin._root.path().join("repo");
     let _backup = break_git_checkout(&repo);
     let explicit_obs = orbit_core::app::run::observe_task_delivery(
-        no_origin.runtime.run(),
+        &no_origin.runtime,
         &no_origin.task,
         Some("delivered"),
     )
@@ -448,8 +436,7 @@ fn repository_identity_failure_and_single_read_cache() {
         Some(json!({"task_ids": [github.task]})),
     );
     let github_obs =
-        orbit_core::app::run::observe_task_delivery(github.runtime.run(), &github.task, None)
-            .unwrap();
+        orbit_core::app::run::observe_task_delivery(&github.runtime, &github.task, None).unwrap();
     assert_eq!(github_obs.repository.as_deref(), Some("acme/orbit"));
     assert_eq!(github_obs.repository_unavailable, None);
 
@@ -467,7 +454,7 @@ fn repository_identity_failure_and_single_read_cache() {
     let backup = break_git_checkout(&broken_repo);
     let before = orbit_core::test_support::delivery_repository_reads();
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        broken.runtime.run(),
+        &broken.runtime,
         "orbit.task.show",
         json!({"id": broken.task, "field": "delivery", "model": "codex"}),
     )
@@ -484,7 +471,7 @@ fn repository_identity_failure_and_single_read_cache() {
 
     restore_git_checkout(&broken_repo, &backup);
     let explicit_after_restore = orbit_core::app::run::observe_task_delivery(
-        broken.runtime.run(),
+        &broken.runtime,
         &broken.task,
         Some("delivered"),
     )
@@ -512,9 +499,9 @@ fn measure_delivery_lookup() {
     const RUNS: usize = 4096;
     const SAMPLES: usize = 31;
     let payload = "x".repeat(384);
-    let store = fixture.runtime.sqlite_store().unwrap();
-    let workspace = fixture.runtime.workspace_id().unwrap();
-    let mut template = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
+    let workspace = fixture.runtime.base().workspace_id().unwrap();
+    let mut template = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run("fixture_delivery", 1, Utc::now(), None, None)
         .unwrap();
     store

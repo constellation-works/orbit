@@ -197,9 +197,9 @@ pub(super) fn resolve_page(
     namespace: &str,
     page_id: &str,
 ) -> Result<PageSource, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.host()?;
     let not_found = |message: String| OrbitError::not_found(NotFoundKind::Tool, message);
-    let load = runtime.host().plugin_load();
+    let load = runtime.plugin_load();
     if load.is_disabled_in_workspace(namespace) {
         return Err(not_found(format!(
             "plugin '{namespace}' is disabled in this workspace, so its pages are not served"
@@ -256,7 +256,7 @@ pub(super) fn check_page_call(
     }
     check_input(namespace, verb, resolved, &input)?;
     Ok(PageCall {
-        runtime: core.runtime().clone(),
+        runtime: core.run()?.clone(),
         tool: source.plugin.tool_name(verb, source.first_party()),
         input,
     })
@@ -292,9 +292,8 @@ pub(super) fn check_page_action(
              under the page's `actions`"
         )));
     }
-    let runtime = core.runtime();
+    let runtime = core.stored()?;
     let installed = runtime
-        .stored()
         .stores()
         .host_store()
         .read()
@@ -344,7 +343,7 @@ pub(super) fn run_page_action(core: &Core, run: PageActionRun) -> Result<Value, 
         ));
     };
     let action = check_page_action(core, &namespace, &page, &tool, input)?;
-    core.runtime().run_tool_command_with_session(
+    core.run()?.run_tool_command_with_session(
         &action.tool,
         action.input,
         None,

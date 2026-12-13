@@ -1,4 +1,4 @@
-//! Tool-surface authorization and activity-policy denial recording on [`RuntimeKernel`].
+//! Tool-surface authorization and activity-policy denial recording on [`Host`].
 
 use orbit_common::governance::authorization::{
     CallerCapabilities, CallerEnvelope, OperationSurface, governed_plugin_tool, governed_tool,
@@ -9,22 +9,11 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 
 use super::exec::tool_exec::CapabilityEnforcement;
-use crate::RuntimeKernel;
 use crate::base::policy::{DECISION_DIGEST_OPERATION_ID, DECISION_SUBMIT_OPERATION_ID};
 use crate::host::Host;
 use crate::stored::Stored;
 
-impl RuntimeKernel {
-    pub fn authorize_tool_operation(
-        &self,
-        tool_name: &str,
-        session_context: &ToolSessionContext,
-        capability_enforcement: CapabilityEnforcement,
-    ) -> Result<(), OrbitError> {
-        self.host()
-            .authorize_tool_operation(tool_name, session_context, capability_enforcement)
-    }
-
+impl crate::Host {
     /// Refuse a caller without the operation, leaving the success row to the
     /// handler that records its own decision. A denial is still recorded.
     pub fn refuse_tool_operation(
@@ -39,34 +28,6 @@ impl RuntimeKernel {
             capability_enforcement,
             false,
             None,
-        )
-    }
-
-    pub fn record_activity_tool_policy_denial(
-        &self,
-        name: &str,
-        reason: &str,
-        session: &ToolSessionContext,
-        enforcement: CapabilityEnforcement,
-    ) {
-        self.stored()
-            .record_activity_tool_policy_denial(name, reason, session, enforcement)
-    }
-
-    pub(crate) fn authorize_tool_operation_recording(
-        &self,
-        tool_name: &str,
-        session_context: &ToolSessionContext,
-        capability_enforcement: CapabilityEnforcement,
-        record_success: bool,
-        act_target: Option<&str>,
-    ) -> Result<(), OrbitError> {
-        self.host().authorize_tool_operation_recording(
-            tool_name,
-            session_context,
-            capability_enforcement,
-            record_success,
-            act_target,
         )
     }
 }

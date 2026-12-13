@@ -20,7 +20,6 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
@@ -29,6 +28,7 @@ use crate::adapter::command::dispatch::claimed::tests::review::{
     FOLLOWER, Fixture, GET, PUT, TASK,
 };
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::runtime::Run;
 use crate::runtime::plugin::broker::{BrokerDispatch, BrokerRequest, EntryPoint};
 
 pub(super) const SHOW: &str = "orbit.task.show";
@@ -41,14 +41,14 @@ const FRICTION: &str = "orbit.friction.add";
 /// public task tools on this fixture's disposable store, under the binding's
 /// workspace as the owner's routing pins it.
 pub(super) struct TaskOwner {
-    runtime: OrbitRuntime,
+    runtime: Run,
     pub(super) calls: AtomicUsize,
 }
 
 impl TaskOwner {
-    pub(super) fn over(runtime: &OrbitRuntime) -> Self {
+    pub(super) fn over(runtime: &Run) -> Self {
         Self {
-            runtime: crate::runtime::without_worker_routing(runtime.run()),
+            runtime: crate::runtime::without_worker_routing(runtime),
             calls: AtomicUsize::new(0),
         }
     }
@@ -57,9 +57,9 @@ impl TaskOwner {
         // Stand in for the owner's workspace routing, with the real tool
         // dispatch and stored task on this fixture's disposable owner store.
         // Like the owner's MCP route, a family action re-enters as its family.
-        input["workspace"] = json!(self.runtime.workspace_id()?);
+        input["workspace"] = json!(self.runtime.base().workspace_id()?);
         let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-        crate::adapter::command::execute_tool_command(self.runtime.run(), &tool, input, None, None)
+        crate::adapter::command::execute_tool_command(&self.runtime, &tool, input, None, None)
     }
 
     pub(super) fn calls(&self) -> usize {
@@ -333,10 +333,7 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
     }
 
     // What no nested `orbit` sends: a coordination tool outside the list.
-    let serving = RunDispatch::new(
-        fixture.runtime.run().clone(),
-        fixture.run("agent_implement"),
-    );
+    let serving = RunDispatch::new(fixture.runtime.clone(), fixture.run("agent_implement"));
     for (tool, input) in [
         ("orbit.task.update", json!({"id": TASK, "status": "done"})),
         ("orbit.task.requeue", json!({"id": TASK})),
@@ -371,7 +368,7 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
     // A run whose task is not the claimed task carries nothing.
     let mut other = fixture.run("agent_implement");
     other.task_id = Some("TSO-2".into());
-    let refused = RunDispatch::new(fixture.runtime.run().clone(), other).call(
+    let refused = RunDispatch::new(fixture.runtime.clone(), other).call(
         BrokerRequest {
             tool: SHOW.into(),
             input: json!({"id": TASK}),
@@ -396,19 +393,18 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
         fixture.runtime.clone(),
         Some("other-machine".into()),
     );
-    let denied = RunDispatch::new(foreign.run().clone(), fixture.run("step_failure_recovery"))
-        .call(
-            BrokerRequest {
-                tool: FRICTION.into(),
-                input: json!({"body": "b", "during_task": TASK}),
-                cwd: fixture.worktree.clone(),
-                workspace: None,
-                entry_point: EntryPoint::Cli,
-                dry_run: false,
-            },
-            std::process::id(),
-            Arc::new(AtomicBool::new(false)),
-        );
+    let denied = RunDispatch::new(foreign.clone(), fixture.run("step_failure_recovery")).call(
+        BrokerRequest {
+            tool: FRICTION.into(),
+            input: json!({"body": "b", "during_task": TASK}),
+            cwd: fixture.worktree.clone(),
+            workspace: None,
+            entry_point: EntryPoint::Cli,
+            dry_run: false,
+        },
+        std::process::id(),
+        Arc::new(AtomicBool::new(false)),
+    );
     assert!(denied.is_err(), "foreign machine must be refused");
     assert!(fixture.owner.calls.lock().unwrap().is_empty());
 }

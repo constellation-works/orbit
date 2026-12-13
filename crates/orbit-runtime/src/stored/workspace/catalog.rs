@@ -5,14 +5,14 @@
 //! covers and open a runtime for each one. Core keeps ownership of fan-out,
 //! fusion, attribution, and degradation notes [ORB-11027].
 //!
-//! The seam mirrors [`RuntimeKernel::with_coordination_write_owner`]: a
+//! The seam mirrors [`Stored::with_coordination_write_owner`]: a
 //! standalone runtime constructed without a catalog still works, and simply
 //! refuses any scope wider than its own workspace.
 
 use orbit_common::OrbitError;
 use std::path::PathBuf;
 
-use crate::RuntimeKernel;
+use crate::Stored;
 
 /// Which workspaces one search covers.
 ///
@@ -89,6 +89,15 @@ pub struct PartialWorkspaceScope {
 /// worktree — degrades to a note on that workspace instead of failing the
 /// whole query.
 pub trait WorkspaceCatalog: Send + Sync {
+    /// A registered machine can reach owners outside this checkout. Request
+    /// its route only when a run is built, including for a peer checkout.
+    fn drain_owner_transport(
+        &self,
+        _machine_id: &str,
+    ) -> Option<std::sync::Arc<dyn orbit_tools::DrainOwnerTransport>> {
+        None
+    }
+
     /// Registered remote identities used to validate a local attention host filter.
     /// The local host is supplied by the runtime; no network probe is performed.
     fn attention_registered_hosts(&self) -> Result<Vec<RegisteredAttentionHost>, OrbitError> {
@@ -100,7 +109,7 @@ pub trait WorkspaceCatalog: Send + Sync {
     /// (an in-memory catalog), not that every check passed.
     fn attention_doctor_checks(
         &self,
-        _runtime: &RuntimeKernel,
+        _runtime: &Stored,
     ) -> Result<Option<Vec<orbit_types::tool::AttentionHealthCheck>>, OrbitError> {
         Ok(None)
     }
@@ -139,13 +148,10 @@ pub trait WorkspaceCatalog: Send + Sync {
 
     /// Open for a derived read, without stale-run reconciliation or task repair.
     /// In-memory catalogs may retain their ordinary no-maintenance open.
-    fn open_observational(
-        &self,
-        target: &FederatedWorkspaceTarget,
-    ) -> Result<RuntimeKernel, OrbitError> {
+    fn open_observational(&self, target: &FederatedWorkspaceTarget) -> Result<Stored, OrbitError> {
         self.open(target)
     }
 
     /// Open a runtime bound to one resolved target.
-    fn open(&self, target: &FederatedWorkspaceTarget) -> Result<RuntimeKernel, OrbitError>;
+    fn open(&self, target: &FederatedWorkspaceTarget) -> Result<Stored, OrbitError>;
 }

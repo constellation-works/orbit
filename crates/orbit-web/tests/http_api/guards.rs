@@ -593,7 +593,7 @@ fn config_key_admission_refuses_invalid_writes_and_preserves_types() {
                 }
                 if key == "workflow.base_brunch" {
                     let expected = orbit_core::app::config::set_key(
-                        fixture.runtime.run(),
+                        &fixture.runtime,
                         key,
                         &json!("main"),
                         orbit_core::app::config::ConfigScope::Workspace,
@@ -748,7 +748,7 @@ fn config_key_global_admission_and_dashboard_audit_stay_intact() {
             let url = "/api/config/keys/workflow.resource_throttle.cpu_resume_percent?workspace=ws_http_fixture";
             let server = fixture.server(true);
             let expected = config::set_key(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "workflow.resource_throttle.cpu_resume_percent",
                 &json!(85),
                 ConfigScope::Global,

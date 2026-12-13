@@ -1,5 +1,5 @@
 //! Registered tool authorization, capability enforcement, filesystem policy
-//! context, and redaction helpers on [`RuntimeKernel`].
+//! context, and redaction helpers on [`Host`].
 
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{git_common_dir, run_git};
@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::host::Host;
 use crate::stored::Stored;
@@ -29,49 +28,6 @@ static ACTIVE_CHECKOUT_ROOT_CACHE: OnceLock<Mutex<ActiveCheckoutRootCache>> = On
 pub enum CapabilityEnforcement {
     Enforce,
     McpSessionOnly,
-}
-
-impl RuntimeKernel {
-    pub fn admit_registered_tool(
-        &self,
-        name: &str,
-        input: &Value,
-        tool_context: &ToolContext,
-    ) -> Result<Option<String>, OrbitError> {
-        self.host().admit_registered_tool(name, input, tool_context)
-    }
-
-    pub fn authorize_admitted_tool(
-        &self,
-        name: &str,
-        input: &Value,
-        tool_context: &ToolContext,
-        capability_enforcement: CapabilityEnforcement,
-        resident_drain_status: bool,
-    ) -> Result<(), OrbitError> {
-        self.host().authorize_admitted_tool(
-            name,
-            input,
-            tool_context,
-            capability_enforcement,
-            resident_drain_status,
-        )
-    }
-
-    pub fn authorize_input_floors(
-        &self,
-        name: &str,
-        input: &Value,
-        session_context: &ToolSessionContext,
-        capability_enforcement: CapabilityEnforcement,
-    ) -> Result<(), OrbitError> {
-        self.host()
-            .authorize_input_floors(name, input, session_context, capability_enforcement)
-    }
-
-    pub fn check_tool_enabled(&self, name: &str) -> Result<(), OrbitError> {
-        self.stored().check_tool_enabled(name)
-    }
 }
 
 impl Stored {

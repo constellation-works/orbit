@@ -14,14 +14,16 @@ use orbit_store::contract::ClaimWorkerUpdate;
 use super::*;
 
 fn evidence(
-    owner: &OrbitRuntime,
+    owner: &Run,
     claim_id: &str,
     now: chrono::DateTime<Utc>,
 ) -> Result<&'static str, OrbitError> {
     let claim = current_claim(task::resolve_execution_claims(owner.stored())?, claim_id)?;
-    let host = ClaimingHostRun::of(&claim, owner.automation_machine_identity(), |run_id| {
-        owner.stores().jobs().get_job_run(run_id)
-    })?;
+    let host = ClaimingHostRun::of(
+        &claim,
+        owner.stored().automation_machine_identity(),
+        |run_id| owner.stored().stores().jobs().get_job_run(run_id),
+    )?;
     abandoned_claim_evidence(&claim, host, now)
 }
 
@@ -83,12 +85,12 @@ fn a_local_claim_whose_bound_run_is_gone_is_abandoned_after_expiry() {
 }
 
 fn recover_inspected(
-    owner: &OrbitRuntime,
+    owner: &Run,
     inspected: &orbit_store::contract::ClaimInspection,
     key: &str,
 ) -> Result<Value, OrbitError> {
     recover_claim_as_operator(
-        owner.run(),
+        owner,
         &inspected.claim.claim_id,
         ObservedClaim::inspected("running", inspected),
         orbit_types::task::TaskStatus::Blocked,

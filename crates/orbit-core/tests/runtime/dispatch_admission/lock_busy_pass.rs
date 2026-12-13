@@ -16,7 +16,7 @@
 use orbit_common::fs::io::{
     FileLockOptions, with_exclusive_file_lock_options, with_shared_file_lock_options,
 };
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::host_resource::forecast::{ForecastDecision, HostLoadForecast};
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
@@ -50,7 +50,7 @@ const HOLD_CEILING: Duration = Duration::from_secs(300);
 const LOCK_DEADLINE: Duration = Duration::from_millis(500);
 
 /// One admission pass of `drain`, with `enforce` gap fit.
-fn classify(runtime: &OrbitRuntime, drain: &str, extra: Value) -> Result<Value, String> {
+fn classify(runtime: &Run, drain: &str, extra: Value) -> Result<Value, String> {
     let mut input = json!({
         "run_id": drain,
         "max_active_leaf_runs": 2,
@@ -61,7 +61,7 @@ fn classify(runtime: &OrbitRuntime, drain: &str, extra: Value) -> Result<Value, 
         input.extend(extra);
     }
     crate::scenarios::with_immutable_host_load(|| {
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(runtime)
             .run_deterministic(
                 "classify_workspace_auto_tasks",
                 &json!({}),
@@ -73,9 +73,10 @@ fn classify(runtime: &OrbitRuntime, drain: &str, extra: Value) -> Result<Value, 
 }
 
 /// The tasks reserved on the host's load forecast, one entry per reservation.
-fn reserved(runtime: &OrbitRuntime) -> Vec<String> {
+fn reserved(runtime: &Run) -> Vec<String> {
     crate::scenarios::with_immutable_host_load(|| {
         runtime
+            .host()
             .admit_against_forecast(|forecast: &HostLoadForecast| {
                 Ok(ForecastDecision {
                     outcome: forecast
@@ -90,7 +91,7 @@ fn reserved(runtime: &OrbitRuntime) -> Vec<String> {
     })
 }
 
-fn last_pass(runtime: &OrbitRuntime, drain: &str) -> Value {
+fn last_pass(runtime: &Run, drain: &str) -> Value {
     as_operator(runtime, "orbit.workflow.run.show", json!({"id": drain}))["drain_last_pass"].clone()
 }
 

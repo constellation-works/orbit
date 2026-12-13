@@ -97,7 +97,7 @@ impl OwnerLocal {
         // The real supervisor owns/reaps a child held behind a handshake.
         // `land` runs the shipped step in process while that child stays alive.
         let workers = LandingWorkers::new();
-        let jobs = unbound.global_root().join("resources/jobs");
+        let jobs = unbound.base().global_root().join("resources/jobs");
         std::fs::create_dir_all(&jobs).unwrap();
         std::fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_landing_pipeline.yaml"),
@@ -105,10 +105,10 @@ impl OwnerLocal {
         )
         .unwrap();
 
-        let workspace_id = unbound.workspace_id().unwrap();
+        let workspace_id = unbound.base().workspace_id().unwrap();
         let owner = orbit_core::runtime::with_automation_machine_identity(
             orbit_core::composition::from_roots_with_binding(
-                &unbound.global_root(),
+                &unbound.base().global_root(),
                 &repo.join(".orbit"),
                 orbit_core::runtime::WorkspaceRuntimeBinding {
                     logical_workspace_id: workspace_id.clone(),
@@ -129,7 +129,7 @@ impl OwnerLocal {
         launchable_providers(&owner);
         let wire = to_itself(&owner);
         let jobs = orbit_core::runtime::JobRuns::shared(
-            owner.sqlite_store().unwrap(),
+            owner.stored().sqlite_store().unwrap(),
             workspace_id.clone(),
         );
         let follower = orbit_core::runtime::with_drain_owner_transport(owner.clone(), wire.clone());
@@ -265,8 +265,8 @@ impl OwnerLocal {
         );
         let audit = V2AuditWriter::with_disk_sinks(
             &pair.owner_repo.join(".orbit/tmp/pipeline-audit").join(leaf),
-            bound.stores().host_store().clone(),
-            bound.workspace_id().unwrap(),
+            bound.stored().stores().host_store().clone(),
+            bound.base().workspace_id().unwrap(),
             leaf,
             "landing-repair-fixture",
             Some(&pair.owner_repo),
@@ -277,7 +277,7 @@ impl OwnerLocal {
             input,
             leaf,
             audit,
-            &orbit_core::test_support::EngineHost::new(bound.run()),
+            &orbit_core::test_support::EngineHost::new(&bound),
             Some(&resume),
         )
         .unwrap();
@@ -289,7 +289,7 @@ impl OwnerLocal {
 
     /// The owner bound as `leaf`'s worker, exactly as the drain's launcher
     /// binds it: the claim, task, hosts and run its durable admission records.
-    fn bound(&self, leaf: &str) -> OrbitRuntime {
+    fn bound(&self, leaf: &str) -> Run {
         let record = self.pair.admission(leaf);
         let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
         self.bound_as(WorkerInvocation {
@@ -305,7 +305,7 @@ impl OwnerLocal {
 
     /// The drain's runtime bound to `invocation`, whatever claim it names,
     /// coordinating with its own owner as the launcher's bound clone does.
-    fn bound_as(&self, invocation: WorkerInvocation) -> OrbitRuntime {
+    fn bound_as(&self, invocation: WorkerInvocation) -> Run {
         orbit_core::runtime::with_worker_invocation(
             self.pair.follower.clone(),
             invocation,
@@ -332,7 +332,7 @@ impl OwnerLocal {
         let job_run_id = job_run_id.expect("acceptance submitted the landing job");
         self.own_landing_worker(&job_run_id);
         orbit_engine::execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(owner.run()),
+            &orbit_core::test_support::EngineHost::new(owner),
             "handoff_land",
             &json!({}),
             &json!({"handoff_id": handoff_id, "task_id": task, "run_id": job_run_id}),
@@ -357,7 +357,7 @@ impl OwnerLocal {
         match terminal {
             JobRunState::Cancelled => {
                 let result = orbit_core::app::run::cancel_job_run_with_options_and_policy(
-                    runtime.run(),
+                    runtime,
                     run,
                     "operator",
                     "fixture",
@@ -397,14 +397,9 @@ impl OwnerLocal {
             );
             std::thread::park_timeout(Duration::from_millis(10));
         }
-        let observed = orbit_core::app::run::wait_pipeline_runs(
-            runtime.run(),
-            &[run.to_string()],
-            30,
-            1,
-            None,
-        )
-        .unwrap();
+        let observed =
+            orbit_core::app::run::wait_pipeline_runs(runtime, &[run.to_string()], 30, 1, None)
+                .unwrap();
         assert_eq!(
             observed.results[0].status,
             orbit_core::app::run::PipelineWaitStatus::from(terminal),
@@ -502,7 +497,7 @@ impl OwnerLocal {
         let handoff_id = attempt.handoff_id.clone();
         self.own_landing_worker(attempt.job_run_id.as_deref().expect("landing job"));
         ReviewGate::record_handoff_landing(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(runtime),
             &orbit_engine::HandoffLandingUpdate {
                 handoff_id: handoff_id.clone(),
                 step,
@@ -553,7 +548,7 @@ impl Drop for OwnerLocal {
                         .is_some_and(|r| !r.state.is_terminal())
                     {
                         orbit_core::app::run::cancel_job_run_with_options_and_policy(
-                            runtime.run(),
+                            runtime,
                             &run,
                             "operator",
                             "fixture",
@@ -867,7 +862,7 @@ fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_b
     };
     let spent = |owner: &OwnerLocal, task: &str| {
         ReviewGate::handoff_landing_context(
-            &orbit_core::test_support::EngineHost::new(owner.pair.wire.owner.run()),
+            &orbit_core::test_support::EngineHost::new(&owner.pair.wire.owner),
             &owner.dispatched_handoff(task),
         )
         .expect("landing context")
@@ -986,7 +981,7 @@ fn a_ui_repair_waits_for_a_verified_browser_kit() {
     let mut owner = OwnerLocal::new();
     let task = owner.pair.tasks[0].clone();
     orbit_core::adapter::tool_execution::run_tool(
-        owner.pair.wire.owner.run(),
+        &owner.pair.wire.owner,
         "orbit.task.update",
         json!({"id": task, "tags": ["ui"], "model": "codex"}),
     )
@@ -1074,7 +1069,7 @@ fn a_ui_repair_waits_for_a_verified_browser_kit() {
 /// The owner's route to its own tools, as `federated_membership` gives a
 /// host for its own machine: a local session, so the owner admits under its
 /// trusted local identity.
-fn to_itself(owner: &OrbitRuntime) -> Arc<Wire> {
+fn to_itself(owner: &Run) -> Arc<Wire> {
     Arc::new(Wire {
         owner: owner.clone(),
         caller: OWNER.to_string(),
@@ -1146,9 +1141,9 @@ fn landing_stopped_notes(task: &Value) -> Vec<String> {
         .collect()
 }
 
-fn engine_action(host: &OrbitRuntime, action: &str, input: &Value) -> Value {
+fn engine_action(host: &Run, action: &str, input: &Value) -> Value {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(host.run()),
+        &orbit_core::test_support::EngineHost::new(host),
         action,
         &json!({}),
         input,
@@ -1161,7 +1156,7 @@ fn engine_action(host: &OrbitRuntime, action: &str, input: &Value) -> Value {
 
 /// Hands an owner-local leaf's coordination calls to its own owner, as the
 /// owner's local session.
-struct ToSelf(OrbitRuntime);
+struct ToSelf(Run);
 
 impl OwnerCoordinator for ToSelf {
     fn call(
@@ -1177,10 +1172,7 @@ impl OwnerCoordinator for ToSelf {
         session.transport = Some(McpTransport::Local);
         session.effective_capabilities = BTreeSet::from([McpCapability::Agent]);
         orbit_core::adapter::tool_execution::execute_owner_coordination(
-            self.0.run(),
-            name,
-            input,
-            session,
+            &self.0, name, input, session,
         )
     }
 }

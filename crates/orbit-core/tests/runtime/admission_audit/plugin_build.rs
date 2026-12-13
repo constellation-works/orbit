@@ -1000,7 +1000,7 @@ fn a_fresh_install_that_does_not_satisfy_its_pin_is_not_enabled() {
     assert_eq!(again[0].status, PluginStatus::Inactive, "{again:?}");
 }
 
-fn build_findings(runtime: &orbit_core::runtime::OrbitRuntime) -> usize {
+fn build_findings(runtime: &orbit_core::runtime::Run) -> usize {
     plugin_doctor(runtime.host())
         .expect("doctor")
         .iter()
@@ -1010,7 +1010,7 @@ fn build_findings(runtime: &orbit_core::runtime::OrbitRuntime) -> usize {
 
 fn write_pins(fixture: &PluginFixture, entries: &str) {
     std::fs::write(
-        fixture.runtime.shared_root().join("plugins.yaml"),
+        fixture.runtime.base().shared_root().join("plugins.yaml"),
         format!("schemaVersion: 1\nplugins:\n{entries}"),
     )
     .expect("write the pin file");
@@ -1087,11 +1087,11 @@ pub(super) fn attach_build(fixture: &PluginFixture, build: &PluginBuildRecord) {
 }
 
 fn workspace_plugin_toggles(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
 ) -> Result<std::collections::BTreeMap<String, bool>, OrbitError> {
     orbit_config::load_workspace_plugin_enablement(&orbit_config::ConfigRoots::new(
-        runtime.global_root(),
-        runtime.shared_root(),
+        runtime.base().global_root(),
+        runtime.base().shared_root(),
     ))
 }
 

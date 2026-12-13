@@ -85,6 +85,7 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
     );
     let reservation_path = workspace
         .runtime
+        .base()
         .paths()
         .state_dir
         .join("task-pilot-reservations.json");
@@ -111,6 +112,7 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
@@ -118,7 +120,7 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
     let input = json!({"task_ids": [held.id, free.id], "workspace_path": workspace.repo, "base_branch": "main", "run_id": waiter});
     let prepared =
         orbit_core::test_support::with_task_commit_lock_timeout(Duration::from_millis(250), || {
-            orbit_core::test_support::EngineHost::new(workspace.runtime.run()).run_deterministic(
+            orbit_core::test_support::EngineHost::new(&workspace.runtime).run_deterministic(
                 "prepare_task_pilot",
                 &json!({}),
                 &input,
@@ -144,7 +146,7 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
     let run =
         orbit_core::test_support::with_task_commit_lock_timeout(Duration::from_millis(250), || {
             orbit_core::app::run::run_job_v2_from_yaml(
-                workspace.runtime.run(),
+                &workspace.runtime,
                 &assets.join("jobs/task_pilot_pipeline.yaml"),
                 input,
             )
@@ -175,7 +177,7 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
     let sweep = orbit_core::test_support::with_task_commit_lock_timeout(
         Duration::from_millis(250),
         || orbit_core::app::run::run_job_v2_from_yaml(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &assets.join("jobs/task_pilot_pipeline.yaml"),
             json!({"task_ids": [free.id], "workspace_path": workspace.repo,
                 "base_branch": "main", "promotion_authorized": true,
@@ -209,10 +211,10 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
 
     // A genuine reservation write error still fails. Read access remains
     // available, so this reaches reserve rather than failing discovery.
-    let state_dir = workspace.runtime.paths().state_dir.clone();
+    let state_dir = workspace.runtime.base().paths().state_dir.clone();
     let permissions = std::fs::metadata(&state_dir).unwrap().permissions();
     std::fs::set_permissions(&state_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let failed = orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+    let failed = orbit_core::test_support::EngineHost::new(&workspace.runtime)
         .run_deterministic(
         "prepare_task_pilot", &json!({}),
         &json!({"task_ids": [free.id], "workspace_path": workspace.repo, "base_branch": "main", "run_id": waiter}),
@@ -245,7 +247,7 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
     workspace.install_pilot_job();
     let now = Utc::now();
     let routine = pilot_routine();
-    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
+    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let attempt = workspace.admitted(&free, 1);
     let claim_run = attempt.action_id.as_deref().unwrap();
     let holder = BoundaryHolder::acquire(workspace.root.path());
@@ -270,7 +272,7 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
         .finalize_job_run(claim_run, JobRunState::Success, Utc::now(), None)
         .unwrap();
     let observed = evaluate_routine(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &routine,
         false,
         now + chrono::Duration::minutes(3),

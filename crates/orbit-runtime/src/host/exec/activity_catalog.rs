@@ -3,7 +3,6 @@
 use orbit_engine::activity_job::{CatalogDirectory, CatalogDirectoryList};
 use std::path::{Path, PathBuf};
 
-use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::host::Host;
 use crate::host::exec::assets::DEFAULT_ACTIVITY_FILES;
@@ -44,25 +43,6 @@ impl Base {
             V2ActivityCatalogDirKind::WorkspaceLocal,
         );
         dirs.into_vec()
-    }
-}
-
-impl RuntimeKernel {
-    pub fn v2_activity_catalog(
-        &self,
-    ) -> Result<
-        orbit_engine::activity_job::V2ActivityCatalog,
-        orbit_engine::activity_job::CatalogError,
-    > {
-        self.host().v2_activity_catalog()
-    }
-
-    pub fn allowlist_known_tool_names(&self) -> Vec<String> {
-        self.host().allowlist_known_tool_names()
-    }
-
-    pub fn v2_activity_catalog_paths(&self) -> Vec<PathBuf> {
-        self.base().v2_activity_catalog_paths()
     }
 }
 

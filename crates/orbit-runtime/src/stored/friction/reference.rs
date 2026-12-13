@@ -21,7 +21,6 @@ use orbit_store::{FrictionRepository, Snapshot};
 use orbit_types::identity::is_valid_friction_id;
 
 use super::{WorkspaceFrictions, files_root, store_for};
-use crate::RuntimeKernel;
 use crate::stored::Stored;
 use crate::workspace::catalog::WorkspaceScope;
 
@@ -64,7 +63,7 @@ pub struct FrictionPartition {
     pub frictions: WorkspaceFrictions,
     /// The owning workspace's runtime. `None` for the caller's own partition
     /// and for a partition whose workspace is no longer registered here.
-    pub owner: Option<RuntimeKernel>,
+    pub owner: Option<Stored>,
 }
 
 enum Reference<'a> {
@@ -77,23 +76,6 @@ enum Reference<'a> {
         friction_id: &'a str,
     },
     Bare(&'a str),
-}
-
-impl RuntimeKernel {
-    pub fn resolve_friction_reference(
-        &self,
-        reference: &str,
-        reach: FrictionReach,
-    ) -> Result<ResolvedFriction, OrbitError> {
-        self.stored().resolve_friction_reference(reference, reach)
-    }
-
-    pub fn friction_partition(
-        &self,
-        resolved: &ResolvedFriction,
-    ) -> Result<FrictionPartition, OrbitError> {
-        self.stored().friction_partition(resolved)
-    }
 }
 
 impl Stored {
@@ -226,14 +208,11 @@ impl Stored {
         if reach == FrictionReach::Workspace {
             return Ok(None);
         }
-        Ok(Some(catalog.open(&target)?.workspace_id()?))
+        Ok(Some(catalog.open(&target)?.base().workspace_id()?))
     }
 
     /// The registered runtime whose workspace stores `workspace_id`.
-    fn registered_friction_owner(
-        &self,
-        workspace_id: &str,
-    ) -> Result<Option<RuntimeKernel>, OrbitError> {
+    fn registered_friction_owner(&self, workspace_id: &str) -> Result<Option<Stored>, OrbitError> {
         let Some(catalog) = self.workspace_catalog() else {
             return Ok(None);
         };
@@ -242,7 +221,7 @@ impl Stored {
                 continue;
             }
             let owner = catalog.open(&target)?;
-            if owner.workspace_id()? == workspace_id {
+            if owner.base().workspace_id()? == workspace_id {
                 return Ok(Some(owner));
             }
         }

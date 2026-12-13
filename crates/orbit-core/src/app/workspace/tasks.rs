@@ -68,17 +68,13 @@ pub(super) fn aggregate(
     let runtimes: Vec<_> = request
         .workspaces
         .iter()
-        .map(|workspace| {
-            workspace_core(bound, &workspace.source)
-                .ok()
-                .map(|core| core.runtime().clone())
-        })
+        .map(|workspace| workspace_core(bound, &workspace.source).ok().cloned())
         .collect();
     let mut results = fan_out_until(
         reads,
         Instant::now() + ROW_HYDRATION_BUDGET,
         move |(id, workspace_index)| match &runtimes[workspace_index] {
-            Some(runtime) => task::observe_listed_task_row(runtime.stored(), &id),
+            Some(core) => task::observe_listed_task_row(core.stored()?, &id),
             None => Ok(None),
         },
     )
@@ -181,7 +177,9 @@ fn workspace_candidates(
         .map(|section| section_filter(section, workspace_index, resume_index))
         .collect();
     let pages = if batch_indexed {
-        let indexed = task::observe_task_candidate_key_pages(core.runtime().stored(), &filters)
+        let indexed = core
+            .stored()
+            .and_then(|stored| task::observe_task_candidate_key_pages(stored, &filters))
             .map_err(|error| {
                 tracing::warn!(
                     workspace = %workspace_id,
@@ -246,10 +244,9 @@ fn section_keys(
     limit: usize,
     pilot_warnings: bool,
 ) -> Result<TaskCandidateKeys, OrbitError> {
-    let runtime = core.runtime();
     if pilot_warnings {
         let page = task::query_task_rows(
-            runtime.host(),
+            core.host()?,
             &TaskListQuery {
                 filter: filter.clone(),
                 pilot_warnings: true,
@@ -271,7 +268,7 @@ fn section_keys(
             total_without_cursor: page.total_without_cursor,
         });
     }
-    if let Some(keys) = task::observe_task_candidate_keys(runtime.stored(), filter, limit)? {
+    if let Some(keys) = task::observe_task_candidate_keys(core.stored()?, filter, limit)? {
         return Ok(keys);
     }
     observed_keys(core, filter, limit)
@@ -282,7 +279,7 @@ fn observed_keys(
     filter: &TaskListFilter,
     limit: usize,
 ) -> Result<TaskCandidateKeys, OrbitError> {
-    let page = task::observe_task_candidates(core.runtime().stored(), filter, limit)?;
+    let page = task::observe_task_candidates(core.stored()?, filter, limit)?;
     Ok(TaskCandidateKeys {
         items: page
             .items

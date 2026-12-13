@@ -6,7 +6,7 @@
 
 use orbit_core::app::workspace::reconcile_workspace_managed_artifacts;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::V2AuditWriter;
 use orbit_engine::V2DispatchInput;
@@ -19,7 +19,7 @@ use orbit_types::workflow::activity_job::{
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-fn open_runtime(global: &Path, workspace: &Path) -> OrbitRuntime {
+fn open_runtime(global: &Path, workspace: &Path) -> Run {
     crate::scenarios::require_isolated_mutable_fixture("sandbox_off::open_runtime");
     orbit_core::composition::from_roots(global, workspace).expect("runtime open")
 }
@@ -74,6 +74,7 @@ fn explicit_off_survives_opens_and_sync_then_spawns_bare_without_inner_sandbox()
         let runtime = open_runtime(&global, &workspace);
         assert_eq!(
             runtime
+                .stored()
                 .get_executor_def("codex")
                 .expect("load")
                 .expect("codex")
@@ -90,7 +91,7 @@ fn explicit_off_survives_opens_and_sync_then_spawns_bare_without_inner_sandbox()
     }
 
     let runtime = open_runtime(&global, &workspace);
-    let resolved = orbit_core::test_support::EngineHost::new(runtime.run())
+    let resolved = orbit_core::test_support::EngineHost::new(&runtime)
         .resolve_executor_sandbox("codex", Some("implementer"), None)
         .expect("resolve off")
         .expect("explicit descriptor");
@@ -118,10 +119,14 @@ fn explicit_off_survives_opens_and_sync_then_spawns_bare_without_inner_sandbox()
 
     // The file store's normal serializer preserves the explicit choice too.
     let def = runtime
+        .stored()
         .get_executor_def("codex")
         .expect("load")
         .expect("codex");
-    runtime.upsert_executor_def(&def).expect("store round trip");
+    runtime
+        .stored()
+        .upsert_executor_def(&def)
+        .expect("store round trip");
     let persisted: ExecutorResource =
         serde_yaml::from_str(&std::fs::read_to_string(executor_path).expect("serialized resource"))
             .expect("resource round trip");
@@ -156,7 +161,7 @@ printf '%s\n' '{{"schemaVersion":1,"status":"success","result":{{"bare":true}},"
 }
 
 fn dispatch_codex(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     dir: &Path,
 ) -> Vec<orbit_types::workflow::activity_job::V2AuditEvent> {
     let store = orbit_store::Store::open_in_memory().expect("audit store");
@@ -184,7 +189,7 @@ fn dispatch_codex(
         input: serde_json::json!({"prompt": "Return success."}),
         audit: audit.clone(),
         run_id: "sandbox-off",
-        host: Some(&orbit_core::test_support::EngineHost::new(runtime.run())),
+        host: Some(&orbit_core::test_support::EngineHost::new(runtime)),
     })
     .expect("dispatch explicit off without a wrapper probe");
     assert!(outcome.success, "{:?}", outcome.message);

@@ -29,8 +29,8 @@ Daniel approved all eleven as proposed: "let's take it easy and go with your cur
 
 | # | Decision | Decided |
 |---|---|---|
-| 1 | What a surface holds | An opaque `Core` handle. It calls `app::<subject>::exec` and nothing else; `orbit-core` stops exporting `OrbitRuntime`, `orbit_runtime::*` and store items. |
-| 2 | Where operations live | Functions in `orbit-core/src/app/<subject>/`, not methods on `OrbitRuntime`. The `OrbitRuntime` wrapper and its `unsafe` cast are deleted at the end; the runtime stays in `orbit-runtime`. |
+| 1 | What a surface holds | An opaque `Core` handle. It calls `app::<subject>::exec` and nothing else; the runtime and stores are private. |
+| 2 | Where operations live | Functions in `orbit-core/src/app/<subject>/` take a layer from `orbit-runtime`. |
 | 3 | What an operation runs against | A runtime in four layers, each a struct holding the one below: `Base` (every operation), `Stored` (the workspace and the store), `Host` (this machine as a place work runs), `Run` (the run this process carries). An operation takes the lowest layer it needs. `orbit-runtime/src` is laid out as those four. |
 | 4 | The engine's `RuntimeHost` | Split along its five existing groups into five traits; configuration getters become one value passed in at run start. |
 | 5 | Store API | Concrete repositories, one per record, reached through `Snapshot` and `Tx`. The 32 `*Backend` traits go; rules move out of the store into the calling operation. |

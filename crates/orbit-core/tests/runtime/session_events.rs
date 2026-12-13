@@ -12,7 +12,13 @@ fn session_events_retain_newest_at_capacity_and_limit_reads() {
     }
     let runtime = orbit_core::composition::in_memory().expect("build runtime");
     let reader = runtime.clone();
-    assert!(reader.list_session_events(usize::MAX).unwrap().is_empty());
+    assert!(
+        reader
+            .base()
+            .list_session_events(usize::MAX)
+            .unwrap()
+            .is_empty()
+    );
 
     let total = SESSION_EVENT_CAPACITY * 3 + 17;
     for id in 1..=total {
@@ -31,7 +37,7 @@ fn session_events_retain_newest_at_capacity_and_limit_reads() {
         ]
         .contains(&id)
         {
-            let events = reader.list_session_events(usize::MAX).unwrap();
+            let events = reader.base().list_session_events(usize::MAX).unwrap();
             assert_eq!(events.len(), id.min(SESSION_EVENT_CAPACITY));
             for (offset, event) in events.iter().enumerate() {
                 let expected_id = id - offset;
@@ -46,7 +52,7 @@ fn session_events_retain_newest_at_capacity_and_limit_reads() {
     }
 
     for limit in [0, 1, 7, SESSION_EVENT_CAPACITY, SESSION_EVENT_CAPACITY + 1] {
-        let events = reader.list_session_events(limit).unwrap();
+        let events = reader.base().list_session_events(limit).unwrap();
         assert_eq!(events.len(), limit.min(SESSION_EVENT_CAPACITY));
         for (offset, event) in events.iter().enumerate() {
             assert_eq!(event.id, (total - offset) as i64);
@@ -54,7 +60,7 @@ fn session_events_retain_newest_at_capacity_and_limit_reads() {
     }
 
     // Direct EventLog callers retain the chronological snapshot contract.
-    let snapshot = reader.event_log().snapshot();
+    let snapshot = reader.base().event_log().snapshot();
     assert_eq!(snapshot.len(), SESSION_EVENT_CAPACITY);
     assert_eq!(
         snapshot.first(),

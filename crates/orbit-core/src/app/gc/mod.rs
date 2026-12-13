@@ -160,7 +160,6 @@ impl App for GcApp {
     }
 
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::Worktrees {
                 confirm,
@@ -169,29 +168,29 @@ impl App for GcApp {
                 estimate_bytes,
                 reclaim,
             } => Outcome::Worktrees(gc_worktrees(
-                runtime,
+                core.run()?,
                 confirm,
                 run,
                 older_than_hours,
                 estimate_bytes,
                 reclaim,
             )?),
-            Command::Tmp { confirm } => Outcome::Tmp(gc_tmp(runtime.stored(), confirm)?),
+            Command::Tmp { confirm } => Outcome::Tmp(gc_tmp(core.stored()?, confirm)?),
             Command::Deployments { confirm, keep } => {
-                Outcome::Deployments(gc_deployments(runtime.base(), confirm, keep)?)
+                Outcome::Deployments(gc_deployments(core.base(), confirm, keep)?)
             }
             Command::Audit {
                 confirm,
                 older_than_days,
-            } => Outcome::Audit(gc_audit(runtime.stored(), confirm, older_than_days)?),
+            } => Outcome::Audit(gc_audit(core.stored()?, confirm, older_than_days)?),
             Command::Runs {
                 confirm,
                 older_than_days,
-            } => Outcome::Runs(gc_runs(runtime.stored(), confirm, older_than_days)?),
+            } => Outcome::Runs(gc_runs(core.stored()?, confirm, older_than_days)?),
             Command::Journal {
                 confirm,
                 older_than_days,
-            } => Outcome::Journal(gc_journal(runtime.stored(), confirm, older_than_days)?),
+            } => Outcome::Journal(gc_journal(core.stored()?, confirm, older_than_days)?),
         })
     }
 }

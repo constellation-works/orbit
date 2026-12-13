@@ -37,7 +37,7 @@ pub fn search_reindex(rt: &Stored) -> Result<orbit_search::SearchIndexStats, Orb
         records.push((task, sidecars));
     }
     rt.stores()
-        .lexical_index()
+        .lexical_index()?
         .store()?
         .reindex_tasks_with_sidecar_text(&records)
 }
@@ -45,7 +45,7 @@ pub fn search_reindex(rt: &Stored) -> Result<orbit_search::SearchIndexStats, Orb
 pub(super) fn search_index_stats(
     rt: &Stored,
 ) -> Result<orbit_search::SearchIndexStats, OrbitError> {
-    rt.stores().lexical_index().store()?.stats()
+    rt.stores().lexical_index()?.store()?.stats()
 }
 
 /// Report lexical index stats and the local task count for coverage checks.

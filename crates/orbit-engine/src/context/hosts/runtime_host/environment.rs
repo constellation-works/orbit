@@ -90,7 +90,7 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
     /// `required_env_vars` are the names the provider runtime declares it
     /// needs. A host with no configuration answers the built-in baseline
     /// plus those extras, so it still starts a provider but never forwards
-    /// ambient credentials. `OrbitRuntime` answers with the operator's
+    /// ambient credentials. The runtime answers with the operator's
     /// `[execution.env]` policy, with `workflow.validation_env.path` ahead of
     /// PATH and the rest of the resolved validation PATH after it, the same
     /// for every agent lane. [ORB-10917] [ORB-15204] [ORB-15293]
@@ -115,7 +115,7 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
     /// It starts from the agent subprocess environment, so the allowlist still
     /// decides every variable, but PATH and toolchain locators must not depend
     /// on whatever launched the worker. A host without that configuration
-    /// keeps the launcher's PATH (`launcher_fallback`); `OrbitRuntime` resolves the owner user's
+    /// keeps the launcher's PATH (`launcher_fallback`); the runtime resolves the owner user's
     /// login shell under `[workflow.validation_env]`, including workspace-selected
     /// build output bindings applied by host validation runners.
     fn validation_subprocess_environment(&self) -> orbit_exec::ValidationEnvironment;
@@ -202,7 +202,7 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
     ///
     /// Unlike `run_tool_with_context`, this boundary never consults
     /// the public Tool registry, public authorization, or an activity
-    /// allowlist. `OrbitRuntime` answers with
+    /// allowlist. The runtime answers with
     /// [`crate::run_private_vcs_operation`]; tests may substitute an
     /// in-memory fake.
     fn run_private_vcs_operation(&self, operation: &str, input: Value)

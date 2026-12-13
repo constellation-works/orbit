@@ -177,8 +177,7 @@ impl App for AttentionApp {
                 timeout,
                 interval,
             } => {
-                let runtime = core.runtime();
-                let token = runtime
+                let token = core
                     .base()
                     .env()
                     .orbit_attention_wait_token()
@@ -222,8 +221,9 @@ impl App for AttentionApp {
 
 /// Annotate every item's `next` and `also` entries in an attention envelope
 /// with `writes: true | false` according to `core`'s tool registry.
-pub fn annotate_next_writes(core: &Core, envelope: &mut Value) {
-    next_run::annotate_envelope_writes(core.runtime().host(), envelope);
+pub fn annotate_next_writes(core: &Core, envelope: &mut Value) -> Result<(), crate::Error> {
+    next_run::annotate_envelope_writes(core.host()?, envelope);
+    Ok(())
 }
 
 /// Run one attention command: authorize it, audit it and return its outcome.

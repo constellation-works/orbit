@@ -10,7 +10,7 @@ use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::bootstrap::browser_kit::{KitLayout, PLAYWRIGHT_VERSION};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{HostOs, browser_kit_wait};
@@ -82,7 +82,7 @@ fn set_mode(_: &Path, _: u32) {}
 
 /// A workspace runtime admitting tasks as a host running `os` would, reading
 /// its browser kit from `<root>/kit-home`, which starts empty.
-fn runtime_on(os: HostOs, config: &str) -> (TempDir, OrbitRuntime) {
+fn runtime_on(os: HostOs, config: &str) -> (TempDir, Run) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");
@@ -104,11 +104,11 @@ fn runtime_on(os: HostOs, config: &str) -> (TempDir, OrbitRuntime) {
     (root, runtime)
 }
 
-fn task(runtime: &OrbitRuntime, title: &str, crew: Option<&str>, tags: &[&str]) -> Task {
+fn task(runtime: &Run, title: &str, crew: Option<&str>, tags: &[&str]) -> Task {
     let file = format!("fixture-{title}.txt");
-    std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
+    std::fs::write(runtime.base().paths().repo_root.join(&file), "fixture\n").unwrap();
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
@@ -125,8 +125,8 @@ fn task(runtime: &OrbitRuntime, title: &str, crew: Option<&str>, tags: &[&str]) 
     .expect("seed task")
 }
 
-fn backlog(runtime: &OrbitRuntime) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+fn backlog(runtime: &Run) -> Value {
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -160,10 +160,10 @@ fn exclusion(output: &Value, task: &str) -> Option<(String, String)> {
         })
 }
 
-fn running_drain(runtime: &OrbitRuntime) -> String {
+fn running_drain(runtime: &Run) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -185,9 +185,9 @@ fn running_drain(runtime: &OrbitRuntime) -> String {
     run.run_id
 }
 
-fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
+fn ship(runtime: &Run, task: &str) -> OrbitError {
     orbit_core::app::run::submit_ship_run(
-        runtime.run(),
+        runtime,
         orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
@@ -232,7 +232,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
     );
 
     let drain = running_drain(&linux);
-    let wave = orbit_core::test_support::EngineHost::new(linux.run())
+    let wave = orbit_core::test_support::EngineHost::new(&linux)
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -257,7 +257,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
     assert_eq!(waiting.detail.as_deref(), Some(wait.as_str()));
 
     let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(linux.run(), &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&linux, &[], None, 50, &[])
             .unwrap();
     let entry = readiness["tasks"]
         .as_array()
@@ -279,7 +279,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
         "a topical tag ships as before"
     );
     assert_eq!(
-        task::browser_kit_backlog_waits(linux.run()).unwrap(),
+        task::browser_kit_backlog_waits(&linux).unwrap(),
         vec![ui.id.clone()]
     );
 
@@ -328,11 +328,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
     }
     let next = backlog(&linux);
     assert_eq!(admitted(&next), vec![ui.id.clone(), topical.id], "{next}");
-    assert!(
-        task::browser_kit_backlog_waits(linux.run())
-            .unwrap()
-            .is_empty()
-    );
+    assert!(task::browser_kit_backlog_waits(&linux).unwrap().is_empty());
     assert!(
         !matches!(ship(&linux, &ui.id), OrbitError::PolicyDenied(_)),
         "a verified kit lets the ui task ship"
@@ -364,7 +360,7 @@ fn ui_combines_with_os_tags_and_the_crew_os_requirement() {
     let mac_ui = task(&linux, "mac-ui", None, &["os:macos", "ui"]);
     let linux_ui = task(&linux, "linux-ui", None, &["os:linux", "ui"]);
     let muse_ui = task(&linux, "muse-ui", Some("muse-wonder"), &["ui"]);
-    let reason = |runtime: &OrbitRuntime, task: &Task| {
+    let reason = |runtime: &Run, task: &Task| {
         exclusion(&backlog(runtime), &task.id).map(|(reason, detail)| {
             assert!(!detail.is_empty(), "{reason} names its wait");
             reason
@@ -382,7 +378,7 @@ fn ui_combines_with_os_tags_and_the_crew_os_requirement() {
         Some("browser_kit_missing")
     );
     assert_eq!(
-        task::browser_kit_backlog_waits(linux.run()).unwrap(),
+        task::browser_kit_backlog_waits(&linux).unwrap(),
         vec![linux_ui.id.clone()]
     );
 

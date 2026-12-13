@@ -39,6 +39,7 @@ pub(super) fn build_record(outputs: Vec<PluginBuildOutputRecord>) -> PluginBuild
 pub(super) fn attach_build(fixture: &PluginFixture, build: &PluginBuildRecord) {
     let mut installed = fixture
         .runtime
+        .stored()
         .stores()
         .host_store()
         .read()
@@ -49,6 +50,7 @@ pub(super) fn attach_build(fixture: &PluginFixture, build: &PluginBuildRecord) {
     record_build_witness(&fixture.global_root, "demo", Some(build)).expect("write the witness");
     fixture
         .runtime
+        .stored()
         .stores()
         .host_store()
         .write(|tx| tx.plugin().put(&installed))

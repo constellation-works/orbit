@@ -26,11 +26,9 @@ use crate::{Core, Error};
 /// A tool call was decided by the generic tool entry, so only its declared
 /// governed requirements are decided here.
 pub(super) fn decide(core: &Core, operation: &Operation) -> Result<(), Error> {
-    let runtime = core.runtime();
     let caller = core.caller();
     if caller == Caller::CommandLine && operation.command_row {
-        runtime
-            .stored()
+        core.stored()?
             .authorize_command_operation(operation.command, &operation.subcommand)?;
     }
     for requirement in &operation.requirements {
@@ -39,7 +37,7 @@ pub(super) fn decide(core: &Core, operation: &Operation) -> Result<(), Error> {
             Requirement::NativeOperator(_) if caller == Caller::Tool => {}
             Requirement::NativeOperator(refusal) => {
                 let process = CallerEnvelope::from_process_env(
-                    runtime.base().env(),
+                    core.base().env(),
                     &ToolSessionContext::default(),
                 );
                 if process.agent_declared
@@ -57,9 +55,8 @@ pub(super) fn decide(core: &Core, operation: &Operation) -> Result<(), Error> {
     };
     // The session the tool entry decides the same call under.
     let mut session = ToolSessionContext::default();
-    runtime.stored().bind_worker_session(&mut session)?;
-    runtime
-        .host()
+    core.stored()?.bind_worker_session(&mut session)?;
+    core.host()?
         .authorize_tool_operation(tool_name, &session, CapabilityEnforcement::Enforce)
 }
 

@@ -9,7 +9,7 @@ use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_core::app::task::{self, Command, DashboardAction, DashboardWrite, Input};
 use orbit_core::app::{DashboardOrigin, Session};
 use orbit_core::composition::{core_for_command, core_for_session};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
 use orbit_types::task::{
     DecisionActRow, DecisionActState, DecisionRequest, DecisionRequestState, TaskStatus,
@@ -49,6 +49,7 @@ fn write_script(fx: &Fixture, greeting: &str) {
 
 fn grant(fx: &Fixture) {
     fx.runtime
+        .stored()
         .grant_script(SCRIPT, &ScriptGrantOptions::default())
         .expect("grant the fixture script");
 }
@@ -56,16 +57,19 @@ fn grant(fx: &Fixture) {
 fn expire_grant(fx: &Fixture) {
     let mut grant = fx
         .runtime
+        .stored()
         .verified_script_grant(SCRIPT)
         .unwrap()
         .expect("the fixture script is granted");
     let bytes = fx
         .runtime
+        .stored()
         .granted_script_bytes(SCRIPT)
         .unwrap()
         .expect("the grant has witnessed bytes");
     grant.expires_at = Some((chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339());
     fx.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| tx.script_grant().put(&grant))
@@ -135,7 +139,7 @@ fn script_act_worker() {
     )
     .unwrap();
     // A refused step fails the run; the row records why.
-    let _ = orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), &run);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run);
 }
 
 fn script_act(input: Value) -> Value {
@@ -209,7 +213,7 @@ fn store_script_act_request(fx: &Fixture, holder: &str, script_digest: &str) -> 
     )
     .with_summary("Greet the new member?".into(), Some("1".into()))
     .with_topic_and_filer(None, "codex".into());
-    EngineHost::new(fx.runtime.run())
+    EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             holder,
             TaskAutomationUpdate {
@@ -223,6 +227,7 @@ fn store_script_act_request(fx: &Fixture, holder: &str, script_digest: &str) -> 
 
 fn current_script_digest(fx: &Fixture) -> String {
     fx.runtime
+        .stored()
         .script_status(SCRIPT)
         .unwrap()
         .unwrap()
@@ -288,15 +293,16 @@ pub(super) fn only_row(request: &DecisionRequest) -> DecisionActRow {
 
 /// Wait for the run the press started, then the request as it reads after.
 pub(super) fn settled(fx: &Fixture, holder: &str, run_id: &str) -> DecisionRequest {
-    orbit_core::app::run::wait_pipeline_runs(fx.runtime.run(), &[run_id.to_string()], 120, 1, None)
+    orbit_core::app::run::wait_pipeline_runs(&fx.runtime, &[run_id.to_string()], 120, 1, None)
         .unwrap();
-    task::get_task_decision_requests(fx.runtime.run(), holder)
+    task::get_task_decision_requests(&fx.runtime, holder)
         .unwrap()
         .remove(0)
 }
 
-fn executions(runtime: &OrbitRuntime) -> usize {
+fn executions(runtime: &Run) -> usize {
     runtime
+        .stored()
         .script_execution_history(SCRIPT, 20)
         .unwrap()
         .into_iter()
@@ -323,7 +329,7 @@ fn a_granted_script_act_runs_once_and_records_its_output() {
         return;
     };
 
-    let shown = task::decision_request_shown(fx.runtime.run(), &request_id, None).unwrap();
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
     let card = &shown["answers"][0]["acts"][0]["card"];
     assert_eq!(card["kind"], "script", "{card}");
     assert_eq!(card["description"], "Greets someone by name.", "{card}");
@@ -375,7 +381,7 @@ fn a_script_changed_after_the_raise_fails_as_grant_stale() {
     };
     write_script(&fx, "changed");
 
-    let shown = task::decision_request_shown(fx.runtime.run(), &request_id, None).unwrap();
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
     let card = &shown["answers"][0]["acts"][0]["card"];
     assert_eq!(card["bytes_changed"], true, "{card}");
     assert_eq!(card["grant_and_run"], false, "{card}");
@@ -410,23 +416,26 @@ fn a_granted_card_cannot_renew_a_revoked_or_expired_grant() {
         ) else {
             return;
         };
-        let shown = task::decision_request_shown(fx.runtime.run(), &id, None).unwrap();
+        let shown = task::decision_request_shown(&fx.runtime, &id, None).unwrap();
         assert_eq!(
             shown["answers"][0]["acts"][0]["card"]["grant_and_run"],
             false
         );
         if revoke {
-            assert!(fx.runtime.revoke_script(SCRIPT).unwrap());
+            assert!(fx.runtime.stored().revoke_script(SCRIPT).unwrap());
         } else {
             expire_grant(&fx);
         }
-        let before = fx.runtime.verified_script_grant(SCRIPT).unwrap();
-        let refreshed = task::decision_request_shown(fx.runtime.run(), &id, None).unwrap();
+        let before = fx.runtime.stored().verified_script_grant(SCRIPT).unwrap();
+        let refreshed = task::decision_request_shown(&fx.runtime, &id, None).unwrap();
         let card = &refreshed["answers"][0]["acts"][0]["card"];
         assert_eq!(card["unavailable"]["code"], "grant_changed", "{card}");
         let answered = press(&fx, &id, true).unwrap();
         let row = only_row(&answered);
-        assert_eq!(fx.runtime.verified_script_grant(SCRIPT).unwrap(), before);
+        assert_eq!(
+            fx.runtime.stored().verified_script_grant(SCRIPT).unwrap(),
+            before
+        );
         assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
         assert_eq!(row.code.as_deref(), Some("grant_changed"));
         assert!(row.run_id.is_none());
@@ -447,7 +456,7 @@ fn grant_and_run_grants_as_the_operator_then_runs_once() {
         return;
     };
 
-    let shown = task::decision_request_shown(fx.runtime.run(), &request_id, None).unwrap();
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
     let card = &shown["answers"][0]["acts"][0]["card"];
     assert_eq!(card["grant"]["state"], "missing", "{card}");
     assert_eq!(card["bytes_changed"], false, "{card}");
@@ -467,11 +476,18 @@ fn grant_and_run_grants_as_the_operator_then_runs_once() {
         panic!("{error:?}");
     };
     assert_eq!(*code, DecisionRefusalCode::CallerNotAllowed);
-    assert!(fx.runtime.verified_script_grant(SCRIPT).unwrap().is_none());
+    assert!(
+        fx.runtime
+            .stored()
+            .verified_script_grant(SCRIPT)
+            .unwrap()
+            .is_none()
+    );
 
     let answered = press(&fx, &request_id, true).unwrap();
     let grant = fx
         .runtime
+        .stored()
         .verified_script_grant(SCRIPT)
         .unwrap()
         .expect("Grant and run writes the grant");
@@ -498,7 +514,7 @@ fn script_act_card_offers_grant_and_run_only_for_matching_bytes() {
     let request_id = store_script_act_request(&fx, &holder, &digest);
     write_script(&fx, "changed");
 
-    let shown = task::decision_request_shown(fx.runtime.run(), &request_id, None).unwrap();
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
     let card = &shown["answers"][0]["acts"][0]["card"];
     assert_eq!(card["bytes_changed"], true, "{card}");
     assert_eq!(card["grant_and_run"], false, "{card}");
@@ -510,7 +526,7 @@ fn script_act_card_offers_grant_and_run_only_for_matching_bytes() {
     let holder = fx.task("Welcome the new member", "dk");
     let digest = current_script_digest(&fx);
     let request_id = store_script_act_request(&fx, &holder, &digest);
-    let shown = task::decision_request_shown(fx.runtime.run(), &request_id, None).unwrap();
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
     let card = &shown["answers"][0]["acts"][0]["card"];
     assert_eq!(card["bytes_changed"], false, "{card}");
     assert_eq!(card["grant"]["state"], "missing", "{card}");
@@ -526,7 +542,7 @@ fn script_act_card_offers_grant_and_run_only_for_matching_bytes() {
     let holder = fx.task("Welcome the new member", "dk");
     let digest = current_script_digest(&fx);
     let request_id = store_script_act_request(&fx, &holder, &digest);
-    let shown = task::decision_request_shown(fx.runtime.run(), &request_id, None).unwrap();
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
     let card = &shown["answers"][0]["acts"][0]["card"];
     assert_eq!(card["bytes_changed"], false, "{card}");
     assert_eq!(card["grant"]["state"], "stale", "{card}");
@@ -541,7 +557,7 @@ fn script_act_card_offers_grant_and_run_only_for_matching_bytes() {
     let holder = fx.task("Welcome the new member", "dk");
     let digest = current_script_digest(&fx);
     let request_id = store_script_act_request(&fx, &holder, &digest);
-    let shown = task::decision_request_shown(fx.runtime.run(), &request_id, None).unwrap();
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
     let card = &shown["answers"][0]["acts"][0]["card"];
     assert_eq!(card["bytes_changed"], false, "{card}");
     assert_eq!(card["grant"]["state"], "expired", "{card}");
@@ -561,6 +577,7 @@ fn script_act_card_offers_grant_and_run_only_for_matching_bytes() {
     )
     .unwrap();
     fx.runtime
+        .stored()
         .grant_script(
             SCRIPT,
             &ScriptGrantOptions {
@@ -573,7 +590,7 @@ fn script_act_card_offers_grant_and_run_only_for_matching_bytes() {
     let digest = current_script_digest(&fx);
     let request_id = store_script_act_request(&fx, &holder, &digest);
 
-    let shown = task::decision_request_shown(fx.runtime.run(), &request_id, None).unwrap();
+    let shown = task::decision_request_shown(&fx.runtime, &request_id, None).unwrap();
     let card = &shown["answers"][0]["acts"][0]["card"];
     assert_eq!(card["bytes_changed"], false, "{card}");
     assert_eq!(card["grant"]["state"], "short", "{card}");
@@ -623,7 +640,7 @@ fn a_raise_refuses_a_script_act_that_cannot_run_as_written() {
         }
         assert!(message.contains(why), "{case}: {message}");
         assert!(
-            task::get_task_decision_requests(fx.runtime.run(), &holder)
+            task::get_task_decision_requests(&fx.runtime, &holder)
                 .unwrap()
                 .is_empty(),
             "{case} raised a request"
@@ -639,7 +656,7 @@ fn a_hand_submitted_act_run_runs_nothing() {
     grant(&fx);
     install_worker(&fx);
     let submitted = orbit_core::app::run::submit_job_run(
-        fx.operator().run(),
+        &fx.operator(),
         // The shipped asset, as a hand-written submission would name it.
         concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -650,7 +667,7 @@ fn a_hand_submitted_act_run_runs_nothing() {
     )
     .unwrap();
     orbit_core::app::run::wait_pipeline_runs(
-        fx.runtime.run(),
+        &fx.runtime,
         std::slice::from_ref(&submitted.run_id),
         120,
         1,
@@ -659,6 +676,7 @@ fn a_hand_submitted_act_run_runs_nothing() {
     .unwrap();
     let run = fx
         .runtime
+        .stored()
         .stores()
         .jobs()
         .get_job_run(&submitted.run_id)

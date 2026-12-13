@@ -10,12 +10,12 @@ use orbit_store::maintenance::task_registry::{
 use tempfile::tempdir;
 
 use super::task::{assert_isolated_child, enter_isolated_child};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Run one selector through the operator-surface guard and return the
 /// `InvalidInput` message it must produce.
-fn expect_selector_rejection(runtime: &OrbitRuntime, selector: &str) -> String {
+fn expect_selector_rejection(runtime: &Run, selector: &str) -> String {
     match task::ensure_context_selectors_exist(runtime.base(), &[selector.to_string()]) {
         Err(OrbitError::InvalidInput(message)) => message,
         other => panic!("expected InvalidInput for `{selector}`, got {other:?}"),
@@ -25,7 +25,7 @@ fn expect_selector_rejection(runtime: &OrbitRuntime, selector: &str) -> String {
 /// Shared-root / `--root` layout: tasks are stored for a registered checkout
 /// even when this runtime open has no cwd binding. The guard must use that
 /// checkout, not `parent(orbit-root)`.
-fn explicit_root_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn explicit_root_runtime() -> (tempfile::TempDir, Run) {
     assert_isolated_child();
     let root = tempdir().expect("create tempdir");
     let data_dir = root.path().join("orbit-root");
@@ -104,7 +104,7 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     let context_creation =
         task::authorize_missing_context(runtime.base(), &declared).expect("declare");
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         crate::app::task::TaskAddParams {
             title: "Declared target".to_string(),
             description: "Creates src/new.rs.".to_string(),
@@ -132,7 +132,7 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     .expect("screen revocation")
     .1;
     task::update_task(
-        runtime.run(),
+        &runtime,
         &task.id,
         crate::app::task::TaskUpdateParams {
             context_files: Some(revoke.clone()),
@@ -142,7 +142,7 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     )
     .expect("revoke");
     let stale = task::update_task(
-        runtime.run(),
+        &runtime,
         &task.id,
         crate::app::task::TaskUpdateParams {
             context_files: Some(declared),

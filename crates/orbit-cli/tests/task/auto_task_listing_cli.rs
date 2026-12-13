@@ -58,7 +58,7 @@ fn listing_reports_last_fire_outcomes_from_scheduler_cursors() {
     let runtime = open_runtime(&fixture);
     for name in ["fired", "skipped", "never"] {
         orbit_core::app::auto_task::auto_task_add(
-            runtime.run(),
+            &runtime,
             AutoTaskAddParams {
                 name: name.into(),
                 description: "last fire listing fixture".into(),
@@ -81,9 +81,10 @@ fn listing_reports_last_fire_outcomes_from_scheduler_cursors() {
         )
         .unwrap();
     }
-    let task = orbit_core::app::auto_task::auto_task_mint(runtime.run(), "fired").unwrap();
+    let task = orbit_core::app::auto_task::auto_task_mint(&runtime, "fired").unwrap();
     let task_id = task.id.to_string();
-    let cursor_path = orbit_core::app::auto_task::cursor_state_path(&runtime.paths().state_dir);
+    let cursor_path =
+        orbit_core::app::auto_task::cursor_state_path(&runtime.base().paths().state_dir);
     let baseline_at = (Utc::now() - Duration::hours(2)).to_rfc3339();
     let fired_at = (Utc::now() - Duration::hours(1)).to_rfc3339();
     let skipped_at = Utc::now().to_rfc3339();
@@ -112,7 +113,7 @@ fn listing_reports_last_fire_outcomes_from_scheduler_cursors() {
     .unwrap();
 
     let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
-        runtime.run(),
+        &runtime,
         "orbit.auto_task",
         json!({"action": "list"}),
     )
@@ -166,7 +167,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
 
     // A stale interval-era cursor naming another definition's task.
     orbit_core::app::auto_task::auto_task_add(
-        runtime.run(),
+        &runtime,
         AutoTaskAddParams {
             name: "stale-source".into(),
             description: "stale cursor fixture".into(),
@@ -188,9 +189,9 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
         },
     )
     .unwrap();
-    let stale_task =
-        orbit_core::app::auto_task::auto_task_mint(runtime.run(), "stale-source").unwrap();
-    let cursor_path = orbit_core::app::auto_task::cursor_state_path(&runtime.paths().state_dir);
+    let stale_task = orbit_core::app::auto_task::auto_task_mint(&runtime, "stale-source").unwrap();
+    let cursor_path =
+        orbit_core::app::auto_task::cursor_state_path(&runtime.base().paths().state_dir);
     let baseline_at = (Utc::now() - Duration::hours(3)).to_rfc3339();
     let stale_at = (Utc::now() - Duration::hours(2)).to_rfc3339();
     fs::create_dir_all(cursor_path.parent().unwrap()).unwrap();
@@ -208,7 +209,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
     .unwrap();
 
     let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
-        runtime.run(),
+        &runtime,
         "orbit.auto_task",
         json!({"action": "list"}),
     )
@@ -224,7 +225,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
         .unwrap()
         .unwrap();
     let key = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let state = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&key))
@@ -287,7 +288,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
     let minted = task::get_task(runtime.stored(), &minted_id).unwrap();
 
     let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
-        runtime.run(),
+        &runtime,
         "orbit.auto_task",
         json!({"action": "list"}),
     )
@@ -307,7 +308,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
         "task", "update", &minted_id, "--status", "rejected", "--force", "--json",
     ]);
     let now = Utc::now();
-    evaluate_auto_task(runtime.run(), &definition, false, now).unwrap();
+    evaluate_auto_task(&runtime, &definition, false, now).unwrap();
     let active = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&key))
@@ -322,7 +323,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
     assert!(retry_at > now);
     let closed = task::get_task(runtime.stored(), &minted_id).unwrap();
     let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
-        runtime.run(),
+        &runtime,
         "orbit.auto_task",
         json!({"action": "list"}),
     )
@@ -336,7 +337,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
         "the closed task remains visible during backoff despite an older receipt"
     );
     evaluate_auto_task(
-        runtime.run(),
+        &runtime,
         &definition,
         false,
         retry_at + Duration::seconds(1),
@@ -354,7 +355,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
     assert_ne!(retry_id, minted_id);
     let retry = task::get_task(runtime.stored(), &retry_id).unwrap();
     let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
-        runtime.run(),
+        &runtime,
         "orbit.auto_task",
         json!({"action": "list"}),
     )
@@ -421,7 +422,7 @@ fn every_listing_reports_a_delivery_definition_owned_elsewhere_as_skipped() {
 
     let runtime = open_runtime(&fixture);
     let plain = orbit_core::adapter::tool_execution::run_tool_as_human(
-        runtime.run(),
+        &runtime,
         "orbit.auto_task",
         json!({"action": "list"}),
     )
@@ -461,7 +462,7 @@ fn bounded_listing_marks_unprojectable_rows_unavailable_without_failing() {
         ),
     ] {
         orbit_core::app::auto_task::auto_task_add(
-            runtime.run(),
+            &runtime,
             AutoTaskAddParams {
                 name: name.into(),
                 description: "listing fixture".into(),
@@ -484,7 +485,7 @@ fn bounded_listing_marks_unprojectable_rows_unavailable_without_failing() {
         )
         .unwrap();
     }
-    let cursor = orbit_core::app::auto_task::cursor_state_path(&runtime.paths().state_dir);
+    let cursor = orbit_core::app::auto_task::cursor_state_path(&runtime.base().paths().state_dir);
     let baseline = (Utc::now() - Duration::minutes(10)).to_rfc3339();
     fs::create_dir_all(cursor.parent().unwrap()).unwrap();
     fs::write(
@@ -515,7 +516,7 @@ fn bounded_listing_marks_unprojectable_rows_unavailable_without_failing() {
     assert!(delivery["skip_reason"].is_null(), "{delivery}");
     // Plain MCP and CLI records read the same effective state and skip decision.
     let plain = orbit_core::adapter::tool_execution::run_tool_as_human(
-        runtime.run(),
+        &runtime,
         "orbit.auto_task",
         json!({"action": "list"}),
     )
@@ -556,7 +557,7 @@ fn bounded_listing_reports_malformed_definition() {
     }
     let fixture = Fixture::new();
     let runtime = open_runtime(&fixture);
-    let dir = runtime.paths().orbit_dir.join("auto_tasks");
+    let dir = runtime.base().paths().orbit_dir.join("auto_tasks");
     fs::write(dir.join("malformed.yaml"), "name: [broken\n").unwrap();
     let page = bounded(&fixture);
     assert!(page["total"].as_u64().unwrap() > 0, "{page}");
@@ -579,7 +580,7 @@ fn bounded_listing_reports_malformed_definition() {
     assert_eq!(page["load_errors_truncated"], false);
     assert!(
         orbit_core::adapter::tool_execution::run_tool_as_human(
-            runtime.run(),
+            &runtime,
             "orbit.auto_task",
             json!({"action": "list"})
         )
@@ -597,7 +598,7 @@ fn bounded_listing_reports_malformed_definition() {
         )
         .unwrap();
     }
-    let cursor = orbit_core::app::auto_task::cursor_state_path(&runtime.paths().state_dir);
+    let cursor = orbit_core::app::auto_task::cursor_state_path(&runtime.base().paths().state_dir);
     fs::create_dir_all(cursor.parent().unwrap()).unwrap();
     fs::write(cursor, "{broken").unwrap();
     let input =
@@ -688,7 +689,7 @@ fn listing_profiles_preserve_documents_and_bounded_text() {
     ] {
         definitions.push(
             orbit_core::app::auto_task::auto_task_add(
-                runtime.run(),
+                &runtime,
                 AutoTaskAddParams {
                     name: name.into(),
                     description: text.into(),
@@ -713,7 +714,7 @@ fn listing_profiles_preserve_documents_and_bounded_text() {
         );
     }
     let plain = orbit_core::adapter::tool_execution::run_tool_as_human(
-        runtime.run(),
+        &runtime,
         "orbit.auto_task",
         json!({"action": "list"}),
     )

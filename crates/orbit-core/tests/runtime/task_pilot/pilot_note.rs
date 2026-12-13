@@ -37,7 +37,7 @@ impl Workspace {
 
     fn show(&self, task: &Task) -> Value {
         orbit_core::adapter::tool_execution::run_tool(
-            self.runtime.run(),
+            &self.runtime,
             "orbit.task.show",
             json!({"id": task.id}),
         )
@@ -92,7 +92,7 @@ fn a_note_under_a_mapped_label_is_stored_and_read_without_a_comment() {
     assert!(workspace.show(&task).get("pilot_notes").is_none());
     assert!(
         orbit_core::adapter::tool_execution::run_tool(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "orbit.task.show",
             json!({"id": task.id, "fields": ["pilot_notes"]})
         )
@@ -144,7 +144,7 @@ fn a_note_under_a_mapped_label_is_stored_and_read_without_a_comment() {
 
     // The list returns the field only when `fields` asks for it.
     let listed = orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.list",
         json!({"fields": ["id", "pilot_notes"]}),
     )
@@ -154,14 +154,14 @@ fn a_note_under_a_mapped_label_is_stored_and_read_without_a_comment() {
         "{listed}"
     );
     let listed = orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.list",
         json!({"fields": ["id", "status"]}),
     )
     .unwrap();
     assert!(listed["tasks"][0].get("pilot_notes").is_none(), "{listed}");
     let listed = orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.list",
         json!({}),
     )
@@ -361,7 +361,7 @@ fn the_latest_assessment_is_the_truth_for_a_tasks_notes() {
     workspace.pilot_with_notes(&task, None);
     assert_eq!(workspace.show(&task)["pilot_notes"], json!([]));
     let listed = orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.list",
         json!({"fields": ["id", "pilot_notes"]}),
     )
@@ -378,7 +378,7 @@ fn an_unreadable_assessment_shows_no_notes_and_leaves_other_tasks_readable() {
     let comments = task::get_task_comments(workspace.runtime.stored(), &broken.id).unwrap();
     let body: Value = serde_json::from_str(comments[0].receipt().unwrap().body).unwrap();
     crate::artifact_tools::drop_artifact_manifest_entry(
-        &workspace.runtime.global_root(),
+        &workspace.runtime.base().global_root(),
         &broken.id,
         body["assessment_artifact"].as_str().unwrap(),
     );
@@ -389,7 +389,7 @@ fn an_unreadable_assessment_shows_no_notes_and_leaves_other_tasks_readable() {
         "{shown}"
     );
     let listed = orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.list",
         json!({"fields": ["id", "pilot_notes"]}),
     )
@@ -426,7 +426,7 @@ fn decisions(notes: Option<Value>) -> Value {
             .collect::<Vec<_>>(),
     });
     task::update_task_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -437,7 +437,7 @@ fn decisions(notes: Option<Value>) -> Value {
     .unwrap();
     let attention =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "orbit.attention",
             json!({"kind": ["pilot_warning", "pilot_hold"]}),
             None,
@@ -460,7 +460,7 @@ fn decisions(notes: Option<Value>) -> Value {
         .map(|item| item["kind"].clone())
         .collect::<Vec<_>>();
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &[],
         None,
         50,
@@ -487,7 +487,7 @@ fn decisions(notes: Option<Value>) -> Value {
     let after_edit = discover();
     // A real edit to the task still makes the pilot stale, noted or not.
     task::update_task_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             description: Some("Changed requirements.".into()),
@@ -531,7 +531,7 @@ fn no_prompt_carries_a_stored_note() {
 
     // The implement, review and recovery prompts embed this context.
     let context = Dispatch::task_context_for_agent_input(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         "jrun-notes-fixture",
         "implement",
         &json!({"task_id": task.id}),

@@ -9,21 +9,8 @@ use orbit_types::task::{ExecutorOsLimit, HostOs};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::RuntimeKernel;
 use crate::host::Host;
 use crate::host::{CachedExecutorHostOs, DeclaredExecutorHostOs};
-
-impl RuntimeKernel {
-    pub fn declared_executor_host_os(
-        &self,
-    ) -> Result<BTreeMap<String, BTreeSet<HostOs>>, OrbitError> {
-        self.host().declared_executor_host_os()
-    }
-
-    pub fn executor_host_os_limits(&self) -> Result<BTreeMap<String, ExecutorOsLimit>, OrbitError> {
-        self.host().executor_host_os_limits()
-    }
-}
 
 impl Host {
     /// Executors that declare `host_os`, keyed by executor name.

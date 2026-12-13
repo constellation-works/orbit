@@ -7,10 +7,10 @@ use orbit_types::workflow::{JobRun, PipelineState};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::OrbitRuntime;
 use crate::app::run::pipeline::worker::class_capture::work_class;
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
+use crate::runtime::Run;
 use crate::runtime::host_resource::delivery::RESOURCE_CLASS_KEY;
 
 fn tags(values: &[&str]) -> Vec<String> {
@@ -54,7 +54,7 @@ fn work_class_prefers_template_then_no_diff_then_change() {
     }
 }
 
-fn runtime() -> (TempDir, OrbitRuntime) {
+fn runtime() -> (TempDir, Run) {
     let root = tempfile::tempdir().expect("tempdir");
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
@@ -64,8 +64,9 @@ fn runtime() -> (TempDir, OrbitRuntime) {
     (root, runtime)
 }
 
-fn persisted_run(runtime: &OrbitRuntime, job: &str, input: Value) -> JobRun {
+fn persisted_run(runtime: &Run, job: &str, input: Value) -> JobRun {
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run(job, 1, Utc::now(), Some(input.clone()), None)
@@ -79,13 +80,7 @@ fn persisted_run(runtime: &OrbitRuntime, job: &str, input: Value) -> JobRun {
     run
 }
 
-fn admitted(
-    runtime: &OrbitRuntime,
-    job: &str,
-    task_id: &str,
-    parent: Option<&str>,
-    retried: bool,
-) -> Value {
+fn admitted(runtime: &Run, job: &str, task_id: &str, parent: Option<&str>, retried: bool) -> Value {
     let mut input = json!({ "task_ids": [task_id] });
     crate::app::run::pipeline::worker::class_capture::install_resource_class_admission(
         runtime.stored(),
@@ -108,7 +103,7 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
     }
     let (_root, runtime) = runtime();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Docs audit fixture".into(),
             tags: tags(&["auto-task:docs-audit", "no-diff-expected"]),
@@ -129,7 +124,7 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
     let parent = persisted_run(&runtime, "task_auto_pipeline", parent_input.clone());
 
     task::update_task(
-        runtime.run(),
+        &runtime,
         &task.id,
         TaskUpdateParams {
             tags: Some(Vec::new()),
@@ -201,6 +196,7 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
 
     // Retried runs are told apart at the worker too.
     let retried = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run(
@@ -262,7 +258,7 @@ fn worker_without_a_scope_records_nothing_and_logs_nothing() {
 
     let (root, runtime) = runtime();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Scope fixture".into(),
             complexity: TaskComplexity::Low,
@@ -273,8 +269,8 @@ fn worker_without_a_scope_records_nothing_and_logs_nothing() {
     .expect("add task");
     let input = admitted(&runtime, "task_pr_pipeline", &task.id, None, false);
     let run = persisted_run(&runtime, "task_pr_pipeline", input);
-    let store = runtime.sqlite_store().unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
 
     let log = root.path().join("warnings.log");
     let writer = std::fs::File::create(&log).unwrap();

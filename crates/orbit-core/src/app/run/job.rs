@@ -182,7 +182,7 @@ impl<'a> Command<'a, SubmittedJob> {
                 if binding.is_some() {
                     crate::app::run::require_operator_dispatch(core)?;
                 }
-                let runtime = core.runtime();
+                let runtime = core.run()?;
                 let invoke = crate::app::run::submit_job_run_with_binding(
                     runtime, id, input, None, binding,
                 )?;
@@ -204,7 +204,7 @@ impl<'a> Command<'a, SubmittedJob> {
         Self {
             operation: job_run_operation("resume", id),
             flow: Box::new(move |core| {
-                let rt = core.runtime();
+                let rt = core.run()?;
                 SubmittedJob::finish(
                     rt,
                     crate::app::run::submit_resume_run(rt, id, None, None)?,
@@ -220,7 +220,7 @@ impl<'a> Command<'a, V2JobRunResult> {
         Self {
             operation: job_run_operation("replay", id),
             flow: Box::new(move |core| {
-                let value = super::replay_job_run_with_claim(core.runtime(), id, claim_token)?;
+                let value = super::replay_job_run_with_claim(core.run()?, id, claim_token)?;
                 let exit_code = i32::from(!value.success);
                 Ok(Outcome {
                     value,
@@ -235,7 +235,7 @@ impl<'a> Command<'a, V2JobRunResult> {
 impl<'a> Command<'a, ()> {
     pub fn pipeline_worker(id: &'a str) -> Self {
         Self::new(job_run_operation("run-pipeline-worker", id), move |core| {
-            crate::app::run::execute_pipeline_run_worker(core.runtime(), id)
+            crate::app::run::execute_pipeline_run_worker(core.run()?, id)
         })
     }
 }
@@ -246,7 +246,7 @@ impl Command<'static, Vec<WorkflowDispatchResult>> {
             operation: Operation::command("run", "task-pilot")
                 .target(Some("workflow"), Some("task-pilot".into())),
             flow: Box::new(move |core| {
-                let runs = request.submit(core.runtime(), timeout)?;
+                let runs = request.submit(core.run()?, timeout)?;
                 let exit_code = i32::from(runs.iter().any(WorkflowDispatchResult::failed));
                 Ok(Outcome {
                     value: runs,

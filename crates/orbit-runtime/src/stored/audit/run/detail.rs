@@ -2,7 +2,7 @@
 //! invocation logs read from a fixed metadata budget, however long the run's
 //! audit trail has grown.
 //!
-//! [`RuntimeKernel::collect_run_execution_progress`] is served from this
+//! [`Stored::collect_run_execution_progress`] is served from this
 //! reader; the full CLI-invocation collectors still replay the complete
 //! trail, so their cost grows with every provider event a run has written.
 //! This reader selects metadata by kind store-side instead: a prefix of
@@ -29,7 +29,6 @@ use super::trail::{
     MAX_PROVIDER_PROCESSES, RunAuditEvent, RunAuditStep, RunCliInvocationRecord,
     RunExecutionProgress, STEP_LIFECYCLE_KINDS,
 };
-use crate::RuntimeKernel;
 use crate::stored::Stored;
 
 const SOURCE: &str = "v2_envelope";
@@ -140,27 +139,6 @@ pub struct BoundedRunDetail {
     /// The most rows this read could load: every class budget, one probe row
     /// per windowed class, and the log page.
     pub row_budget: usize,
-}
-
-impl RuntimeKernel {
-    pub fn live_agent_activity_names(&self, run_id: &str) -> Result<Vec<String>, OrbitError> {
-        self.stored().live_agent_activity_names(run_id)
-    }
-
-    pub fn collect_bounded_run_detail(
-        &self,
-        run_id: &str,
-        log_offset: usize,
-        log_limit: usize,
-        blob_preview_max_bytes: usize,
-    ) -> Result<BoundedRunDetail, OrbitError> {
-        self.stored().collect_bounded_run_detail(
-            run_id,
-            log_offset,
-            log_limit,
-            blob_preview_max_bytes,
-        )
-    }
 }
 
 impl Stored {

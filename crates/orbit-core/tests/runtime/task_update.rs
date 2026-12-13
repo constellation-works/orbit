@@ -16,7 +16,7 @@ fn activity_updates_refuse_replica_writes_and_preserve_owner_updates() {
     std::fs::create_dir_all(&workspace).unwrap();
     let owner = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        owner.run(),
+        &owner,
         TaskAddParams {
             title: "Activity coordination fence".into(),
             status: Some(TaskStatus::InProgress),
@@ -32,7 +32,7 @@ fn activity_updates_refuse_replica_writes_and_preserve_owner_updates() {
         Some("owner-machine".into()),
     );
     let ordinary_refusal = task::update_task_with_identity(
-        replica.run(),
+        &replica,
         &task.id,
         TaskUpdateParams::default(),
         None,
@@ -50,9 +50,9 @@ fn activity_updates_refuse_replica_writes_and_preserve_owner_updates() {
         calling_run_id: None,
     };
     for result in [
-        task::update_task_from_activity(replica.run(), &task.id, update.clone()),
+        task::update_task_from_activity(&replica, &task.id, update.clone()),
         orbit_engine::RunLifecycle::update_task_from_activity(
-            &orbit_core::test_support::EngineHost::new(replica.run()),
+            &orbit_core::test_support::EngineHost::new(&replica),
             &task.id,
             update.clone(),
         ),
@@ -82,7 +82,7 @@ fn activity_updates_refuse_replica_writes_and_preserve_owner_updates() {
     );
 
     orbit_engine::RunLifecycle::update_task_from_activity(
-        &orbit_core::test_support::EngineHost::new(owner.run()),
+        &orbit_core::test_support::EngineHost::new(&owner),
         &task.id,
         update,
     )
@@ -114,7 +114,7 @@ fn guarded_start_and_activity_notes_redact_before_persistence() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Guarded start redaction".into(),
             complexity: TaskComplexity::Low,
@@ -126,7 +126,7 @@ fn guarded_start_and_activity_notes_redact_before_persistence() {
     let text = format!("diagnostic {token}");
     let safe = "diagnostic [REDACTED_SECRET]";
     task::start_task_with_identity_and_crew(
-        runtime.run(),
+        &runtime,
         &task.id,
         TaskStartRequest {
             note: Some(text.clone()),
@@ -147,7 +147,7 @@ fn guarded_start_and_activity_notes_redact_before_persistence() {
     )
     .unwrap();
     task::update_task_from_activity(
-        runtime.run(),
+        &runtime,
         &task.id,
         orbit_engine::TaskActivityUpdate {
             status: TaskStatus::Review,
@@ -187,7 +187,7 @@ fn rejected_artifacts_leave_status_document_and_history_unchanged() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Artifact rejection fixture".into(),
             description: "Original document".into(),
@@ -223,7 +223,7 @@ fn rejected_artifacts_leave_status_document_and_history_unchanged() {
             TaskArtifact::from_text(path, "not json"),
         ];
         let error = task::update_task_with_identity(
-            runtime.run(),
+            &runtime,
             &task.id,
             rejected,
             None,
@@ -268,14 +268,8 @@ fn rejected_artifacts_leave_status_document_and_history_unchanged() {
         "notes/valid.txt",
         "accepted artifact",
     )];
-    task::update_task_with_identity(
-        runtime.run(),
-        &task.id,
-        accepted,
-        None,
-        Some("codex".into()),
-    )
-    .expect("valid artifacts permit the combined update");
+    task::update_task_with_identity(&runtime, &task.id, accepted, None, Some("codex".into()))
+        .expect("valid artifacts permit the combined update");
     let persisted = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let updated = task::get_task(persisted.stored(), &task.id).unwrap();
     assert_eq!(updated.status, TaskStatus::Done);
@@ -310,7 +304,7 @@ fn automation_persists_returned_summary_crew_and_run_history_without_status_chan
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Returned summary persistence".into(),
             plan: "Validate the unchanged tree.".into(),
@@ -320,7 +314,7 @@ fn automation_persists_returned_summary_crew_and_run_history_without_status_chan
     )
     .unwrap();
     orbit_engine::RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&runtime),
         &task.id,
         orbit_engine::TaskAutomationUpdate {
             expected_status: Some(TaskStatus::Backlog),
@@ -360,7 +354,7 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Review decision admission".into(),
             ..Default::default()
@@ -371,7 +365,7 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
     let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
     let comments = task::get_task_comments(runtime.stored(), &task.id).unwrap();
     let error = orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({
             "id": task.id, "pr_status": "aproved", "title": "must not persist",
@@ -416,7 +410,7 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
         );
         if value.trim().is_empty() {
             task::update_task_with_identity(
-                runtime.run(),
+                &runtime,
                 &task.id,
                 TaskUpdateParams {
                     pr_status: Some(Some("approve".into())),
@@ -428,7 +422,7 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
             .unwrap();
         }
         orbit_core::adapter::command::execute_tool_command(
-            runtime.run(),
+            &runtime,
             "orbit.task.update",
             json!({
                 "id": task.id, "pr_status": value, "model": "codex"
@@ -448,7 +442,7 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
         // The direct runtime boundary must not depend on adapter parsing.
         if value.trim().is_empty() {
             task::update_task_with_identity(
-                runtime.run(),
+                &runtime,
                 &task.id,
                 TaskUpdateParams {
                     pr_status: Some(Some("approve".into())),
@@ -460,7 +454,7 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
             .unwrap();
         }
         task::update_task_with_identity(
-            runtime.run(),
+            &runtime,
             &task.id,
             TaskUpdateParams {
                 pr_status: Some(Some(value.into())),
@@ -479,7 +473,7 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
         );
     }
     orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({
             "id": task.id, "pr_status": "approve", "model": "codex"
@@ -489,7 +483,7 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
     )
     .unwrap();
     task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &task.id,
         TaskUpdateParams {
             pr_status: Some(None),
@@ -517,7 +511,7 @@ fn muse_identity_is_accepted_and_mismatches_refused() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Muse provenance fixture".into(),
             ..Default::default()
@@ -536,7 +530,7 @@ fn muse_identity_is_accepted_and_mismatches_refused() {
         ),
     ] {
         orbit_core::adapter::command::execute_tool_command(
-            runtime.run(),
+            &runtime,
             "orbit.task.update",
             input,
             None,
@@ -566,7 +560,7 @@ fn muse_identity_is_accepted_and_mismatches_refused() {
     // The matching agent/model pair reaches the same validator through the
     // direct runtime identity API (the tool surface carries only `model`).
     task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &task.id,
         TaskUpdateParams {
             comment: Some("matching pair".into()),
@@ -586,7 +580,7 @@ fn muse_identity_is_accepted_and_mismatches_refused() {
 
     let before = task::get_task_comments(runtime.stored(), &task.id).unwrap();
     let mismatch = task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &task.id,
         TaskUpdateParams {
             comment: Some("must not persist".into()),
@@ -601,7 +595,7 @@ fn muse_identity_is_accepted_and_mismatches_refused() {
         "{mismatch}"
     );
     let unknown = orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({"id": task.id, "comment": "must not persist", "model": "llama"}),
         None,
@@ -630,7 +624,7 @@ fn tag_changes_record_previous_and_new_tags_in_history() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Tag history fixture".into(),
             tags: vec!["audit-work".into()],
@@ -640,7 +634,7 @@ fn tag_changes_record_previous_and_new_tags_in_history() {
     .unwrap();
     // A write that leaves the tags alone records no tag change.
     task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &task.id,
         TaskUpdateParams {
             comment: Some("no retag".into()),
@@ -651,7 +645,7 @@ fn tag_changes_record_previous_and_new_tags_in_history() {
     )
     .unwrap();
     task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &task.id,
         TaskUpdateParams {
             tags: Some(vec!["no-diff-expected".into()]),
@@ -711,7 +705,7 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
 
     let holder = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "claim holder".into(),
             plan: "Hold the shared footprint.".into(),
@@ -741,8 +735,9 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
         phase: ExecutionClaimPhase::Running,
         repair: None,
     };
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection
         .execute(
             "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
@@ -758,7 +753,7 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
     drop(connection);
 
     let target = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Original title".into(),
             description: "Original document".into(),
@@ -777,7 +772,7 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
     // The reported path: `orbit.task.update` into in-progress (the screened
     // start) carrying title and plan edits.
     let refusal = orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({
             "id": target.id, "status": "in-progress",
@@ -799,7 +794,7 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
     // The same refusal through the direct start API must also keep a
     // companion artifact from landing.
     let artifact_refusal = task::start_task_with_identity_and_crew(
-        runtime.run(),
+        &runtime,
         &target.id,
         TaskStartRequest {
             note: None,
@@ -855,7 +850,7 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
 
     // A combined start on an unclaimed footprint still persists every edit.
     let free = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Free original".into(),
             plan: "Free original plan.".into(),
@@ -867,7 +862,7 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
     )
     .unwrap();
     orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({
             "id": free.id, "status": "in-progress",
@@ -895,7 +890,7 @@ fn delete_outside_proposed_or_rejected_carries_the_force_overridable_code() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Delete guard".into(),
             status: Some(TaskStatus::Backlog),
@@ -940,7 +935,7 @@ fn show_and_title_update_bound_bundle_reads() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Read once".into(),
             description: "No pilot receipt.".into(),
@@ -953,7 +948,7 @@ fn show_and_title_update_bound_bundle_reads() {
     let canonical = orbit_core::test_support::canonical_bundle_reads();
     let listing = orbit_core::test_support::listing_bundle_reads();
     let shown = orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        &runtime,
         "orbit.task.show",
         json!({"id": task.id}),
         None,
@@ -976,7 +971,7 @@ fn show_and_title_update_bound_bundle_reads() {
     let canonical = orbit_core::test_support::canonical_bundle_reads();
     let listing = orbit_core::test_support::listing_bundle_reads();
     let missing = orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        &runtime,
         "orbit.task.show",
         json!({"id": "ORB-99999"}),
         None,
@@ -1000,7 +995,7 @@ fn show_and_title_update_bound_bundle_reads() {
 
     let canonical = orbit_core::test_support::canonical_bundle_reads();
     let updated = orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({"id": task.id, "title": "Renamed once"}),
         None,
@@ -1029,7 +1024,7 @@ fn tool_status_notes_use_shared_validation() {
     )
     .unwrap();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Note validation".into(),
             ..Default::default()
@@ -1038,7 +1033,7 @@ fn tool_status_notes_use_shared_validation() {
     .unwrap();
     let token = format!("ghp_{}", "a".repeat(36));
     orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({"id":task.id,"status":"blocked","note":format!("GITHUB_TOKEN={token}")}),
         None,
@@ -1056,7 +1051,7 @@ fn tool_status_notes_use_shared_validation() {
         json!({"id":task.id,"status":"blocked","note":"orphan"}),
     ] {
         let error = orbit_core::adapter::command::execute_tool_command(
-            runtime.run(),
+            &runtime,
             "orbit.task.update",
             input,
             None,
@@ -1094,7 +1089,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     );
 
     let proposed = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Run-owned proposed task".into(),
             plan: "Wait for owning run.".into(),
@@ -1105,7 +1100,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     )
     .unwrap();
     let backlog = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Run-owned backlog task".into(),
             plan: "Wait for owning run.".into(),
@@ -1117,7 +1112,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     .unwrap();
 
     let run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&runtime),
         "local-run-ownership-fixture",
         1,
         Utc::now(),
@@ -1126,7 +1121,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     )
     .unwrap();
     RunLifecycle::mark_job_run_running(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&runtime),
         &run.run_id,
         Utc::now(),
         std::process::id(),
@@ -1169,7 +1164,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
 
     // 1. Agent and MCP callers through the public runtime API never see `--force`.
     let agent_tool_error = orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({ "id": backlog.id, "status": "someday", "model": "claude" }),
         None,
@@ -1187,7 +1182,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     };
     let mcp_proposed_to_backlog =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            runtime.run(),
+            &runtime,
             "orbit.task.update",
             json!({ "id": proposed.id, "status": "backlog" }),
             None,
@@ -1200,7 +1195,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
 
     let mcp_start =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            runtime.run(),
+            &runtime,
             "orbit.task.update",
             json!({ "id": backlog.id, "status": "in-progress" }),
             None,
@@ -1213,7 +1208,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
 
     let mcp_someday =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            runtime.run(),
+            &runtime,
             "orbit.task.update",
             json!({ "id": backlog.id, "status": "someday" }),
             None,
@@ -1225,7 +1220,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     assert_refusal(mcp_someday, false, "mcp ->someday");
 
     let agent_identity_error = task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &backlog.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Someday),
@@ -1242,7 +1237,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     );
 
     let agent_actor_error = task::update_task_with_identity(
-        (orbit_core::runtime::with_actor(runtime.clone(), ActorIdentity::agent("codex"))).run(),
+        &orbit_core::runtime::with_actor(runtime.clone(), ActorIdentity::agent("codex")),
         &backlog.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Someday),
@@ -1260,7 +1255,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
 
     // 2. Human operator surface keeps naming `--force`.
     let human_update_error = task::update_task_screened(
-        runtime.run(),
+        &runtime,
         &backlog.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Someday),
@@ -1275,7 +1270,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     assert_refusal(human_update_error, true, "human update_task_screened");
 
     let human_approve_error =
-        task::approve_task_screened(runtime.run(), &proposed.id, None, None, None, None)
+        task::approve_task_screened(&runtime, &proposed.id, None, None, None, None)
             .expect_err("human approve_task_screened must be refused");
     assert_refusal(human_approve_error, true, "human approve_task_screened");
 
@@ -1293,7 +1288,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
         TaskStatus::Backlog
     );
     assert_eq!(
-        orbit_core::app::run::show_job_run(runtime.run(), &run.run_id)
+        orbit_core::app::run::show_job_run(&runtime, &run.run_id)
             .unwrap()
             .state,
         JobRunState::Running
@@ -1338,7 +1333,7 @@ fn guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found() 
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
     let bundle_dir = |task_id: &str| {
         global
             .join("tasks/workspaces")
@@ -1372,7 +1367,7 @@ fn guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found() 
                         .expect("release pending.finish()");
                 });
                 orbit_core::adapter::command::execute_tool_command(
-                    runtime_ref.run(),
+                    runtime_ref,
                     "orbit.task.update",
                     writer_input,
                     None,
@@ -1393,7 +1388,7 @@ fn guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found() 
             let updater = scope.spawn(move || {
                 let result = tracing::subscriber::with_default(updater_dispatch, || {
                     orbit_core::adapter::command::execute_tool_command(
-                        runtime_ref.run(),
+                        runtime_ref,
                         "orbit.task.update",
                         updater_input,
                         None,
@@ -1419,7 +1414,7 @@ fn guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found() 
     };
 
     let proposed_comment = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Comment while approving".into(),
             plan: "Approve after comment writer settles.".into(),
@@ -1430,7 +1425,7 @@ fn guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found() 
     )
     .unwrap();
     let proposed_transition = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Transition while updating".into(),
             plan: "Start after writer settles.".into(),
@@ -1441,7 +1436,7 @@ fn guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found() 
     )
     .unwrap();
     let timeout_task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Contention timeout".into(),
             plan: "Timeout reports typed contention.".into(),
@@ -1527,7 +1522,7 @@ fn guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found() 
                         .expect("release pending.finish()");
                 });
                 orbit_core::adapter::command::execute_tool_command(
-                    runtime_ref.run(),
+                    runtime_ref,
                     "orbit.task.update",
                     json!({"id": task_id, "comment": "Held writer"}),
                     None,
@@ -1545,7 +1540,7 @@ fn guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found() 
                     Duration::from_millis(120),
                     || {
                         orbit_core::adapter::command::execute_tool_command(
-                            runtime_ref.run(),
+                            runtime_ref,
                             "orbit.task.update",
                             json!({"id": task_id, "status": target}),
                             None,
@@ -1568,7 +1563,7 @@ fn guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found() 
     // 4. A genuinely absent task keeps its not-found outcome.
     for target in ["backlog", "in-progress"] {
         let error = orbit_core::adapter::command::execute_tool_command(
-            runtime.run(),
+            &runtime,
             "orbit.task.update",
             json!({"id": "ORB-99999", "status": target}),
             None,

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 use tempfile::{TempDir, tempdir};
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::unit::crew_pool;
 
 /// Sorted canonically, the pool below is `opus:20, sol:100`: tickets 0..20
@@ -18,7 +18,7 @@ const OPUS_TICKET: u64 = 120;
 
 const SOL_TICKET: u64 = 120 + 50;
 
-fn runtime_with_pool(pool: &str) -> (TempDir, OrbitRuntime) {
+fn runtime_with_pool(pool: &str) -> (TempDir, Run) {
     let root = tempdir().expect("create tempdir");
     let global_root = root.path().join("global");
     let workspace_root = root.path().join("repo/.orbit");
@@ -54,13 +54,15 @@ model = "grok-model"
 }
 
 /// A run seeded the way execution seeds one before its first step.
-fn persisted_run(runtime: &OrbitRuntime) -> String {
+fn persisted_run(runtime: &Run) -> String {
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(json!({})), None)
         .expect("insert run");
     runtime
+        .stored()
         .stores()
         .jobs()
         .write_run_state(
@@ -71,8 +73,8 @@ fn persisted_run(runtime: &OrbitRuntime) -> String {
     run.run_id
 }
 
-fn draw(runtime: &OrbitRuntime, input: &Value, ticket: u64) -> Result<String, OrbitError> {
-    crew_pool::final_recovery_crew(runtime.run(), input, &mut || Ok(ticket)).map(|crew| crew.name)
+fn draw(runtime: &Run, input: &Value, ticket: u64) -> Result<String, OrbitError> {
+    crew_pool::final_recovery_crew(runtime, input, &mut || Ok(ticket)).map(|crew| crew.name)
 }
 
 #[test]
@@ -92,7 +94,7 @@ fn final_recovery_crew_is_drawn_once_and_frozen_for_the_run() {
         "opus"
     );
     let calls = Cell::new(0);
-    let again = crew_pool::final_recovery_crew(runtime.run(), &input, &mut || {
+    let again = crew_pool::final_recovery_crew(&runtime, &input, &mut || {
         calls.set(calls.get() + 1);
         Ok(SOL_TICKET)
     })

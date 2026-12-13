@@ -51,7 +51,7 @@ impl<'a> Command<'a, Value> {
         trigger: JobRunTrigger,
     ) -> Self {
         Self::new(Operation::of(verb, &input), move |core| {
-            dispatch(core.runtime(), session, verb, input, agent, model, trigger)
+            dispatch(core.run()?, session, verb, input, agent, model, trigger)
         })
     }
 }

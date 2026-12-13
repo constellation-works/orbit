@@ -99,6 +99,7 @@ fn git_protection_tolerates_object_store_leftovers_and_refuses_outside_aliases()
             _ => unreachable!(),
         }
         runtime
+            .stored()
             .upsert_executor_def(&ExecutorDef {
                 name: "claude".to_string(),
                 executor_type: ExecutorType::DirectAgent,
@@ -119,7 +120,7 @@ fn git_protection_tolerates_object_store_leftovers_and_refuses_outside_aliases()
                 updated_at: None,
             })
             .expect("sandboxed executor");
-        let resolved = orbit_core::test_support::EngineHost::new(runtime.run())
+        let resolved = orbit_core::test_support::EngineHost::new(&runtime)
             .resolve_executor_sandbox("claude", None, Some(&repo_root));
         match (resolved, refusal) {
             (Ok(Some(_)), false) => {}
