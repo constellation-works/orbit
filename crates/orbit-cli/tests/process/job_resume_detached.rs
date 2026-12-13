@@ -5,6 +5,8 @@
 
 #[cfg(unix)]
 mod lifecycle;
+#[cfg(unix)]
+mod worker;
 
 #[cfg(unix)]
 mod unix {
@@ -20,15 +22,34 @@ mod unix {
     use tempfile::{TempDir, tempdir};
 
     use super::fixture_crew;
+    use super::worker::DetachedWorkers;
 
+    /// Declared fields drop after [`Drop::drop`], so `temp` outlives the
+    /// worker settling below and is removed only once every worker has stopped.
     pub(super) struct Fixture {
-        _temp: TempDir,
+        temp: Option<TempDir>,
         pub(super) gate: WorkflowGate,
         pub(super) home: PathBuf,
         pub(super) repo: PathBuf,
+        pub(super) workers: DetachedWorkers,
+        /// Test observation point between worker settling and root removal.
+        pub(super) teardown_probe: Option<Box<dyn FnOnce(bool)>>,
     }
 
     impl Fixture {
+        /// A fixture over `temp` whose store and workers belong to `home`.
+        pub(super) fn assemble(temp: TempDir, home: PathBuf, repo: PathBuf) -> Self {
+            let workers = DetachedWorkers::new(home.join(".orbit/orbit.db"));
+            Self {
+                temp: Some(temp),
+                gate: WorkflowGate::new(),
+                home,
+                repo,
+                workers,
+                teardown_probe: None,
+            }
+        }
+
         pub(super) fn new() -> Self {
             if crate::workflow_gate::wait_if_requested() {
                 std::process::exit(0);
@@ -39,12 +60,7 @@ mod unix {
             fs::create_dir_all(&home).expect("home");
             fs::create_dir_all(&repo).expect("repo");
             crate::git_repo::init(&repo);
-            let fixture = Self {
-                _temp: temp,
-                gate: WorkflowGate::new(),
-                home,
-                repo,
-            };
+            let fixture = Self::assemble(temp, home, repo);
             // Workspace init materializes the global catalog and registers the
             // fresh owner. Prepare its explicit inputs without seeding twice.
             let root = fixture.home.join(".orbit");
@@ -72,6 +88,21 @@ mod unix {
                 "spec": {"state": "enabled", "kind": "workflow", "steps": [fixture.gate.step("nap")]}});
             fs::write(jobs.join("resume_cli_fixture.yaml"), job.to_string()).expect("fixture job");
             fixture
+        }
+
+        /// Own the detached worker of `run_id` until this fixture is dropped.
+        pub(super) fn own_run(&self, run_id: &str) {
+            self.workers.own(run_id);
+        }
+
+        /// `orbit job resume`, owning the detached worker before any caller
+        /// assertion can unwind past it.
+        pub(super) fn submit_resume(&self, source: &str) -> Value {
+            let submitted = self.json(&["job", "resume", source, "--json"]);
+            if let Some(run_id) = submitted["run_id"].as_str() {
+                self.own_run(run_id);
+            }
+            submitted
         }
 
         pub(super) fn command(&self) -> assert_cmd::Command {
@@ -127,6 +158,7 @@ mod unix {
                 "--json",
             ]);
             let run_id = source["run_id"].as_str().expect("source run id").to_owned();
+            self.own_run(&run_id);
             self.gate.wait_ready();
             let running = self.poll_run(&run_id, "running", Duration::from_secs(10));
             let pid = running["run"]["pid"].as_u64().expect("worker pid") as i32;
@@ -218,6 +250,32 @@ mod unix {
         }
     }
 
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            // Every detached worker runs in its own session, so nothing else
+            // reaches it when this fixture unwinds. Stop and observe each one
+            // before the temporary root goes away; if that cannot be
+            // confirmed, keep the root for diagnosis instead of deleting
+            // stores a live worker may still use.
+            let settled = self.workers.settle();
+            if let Some(probe) = self.teardown_probe.take() {
+                probe(settled.is_ok());
+            }
+            let Err(error) = settled else { return };
+            let retained = self.temp.take().map(TempDir::keep);
+            let message = format!(
+                "detached worker cleanup failed: {error}; workspace retained at {retained:?}"
+            );
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                format!("{message}\n").as_bytes(),
+            );
+            if !std::thread::panicking() {
+                panic!("{message}");
+            }
+        }
+    }
+
     /// Run a freshly copied test binary, absorbing the parallel-fork `ETXTBSY`
     /// race described in [`orbit_common::test_process`]. Other errors return
     /// immediately. Non-Linux launches stay direct, matching `update::output_of`.
@@ -249,12 +307,7 @@ mod unix {
         let repo = temp.path().join("second-repo");
         fs::create_dir_all(&repo).unwrap();
         crate::git_repo::init(&repo);
-        let second = Fixture {
-            _temp: temp,
-            gate: WorkflowGate::new(),
-            home: first.home.clone(),
-            repo,
-        };
+        let second = Fixture::assemble(temp, first.home.clone(), repo);
         second
             .command()
             .args(["workspace", "init", "--name", "second-workspace"])
@@ -275,10 +328,12 @@ mod unix {
         for _ in 0..3 {
             let a = first.json(&["run", "job", "resume_cli_fixture", "--json"]);
             let a = a["run_id"].as_str().unwrap();
+            first.own_run(a);
             first.gate.wait_ready();
             let a_running = first.json(&["run", "show", a, "--json"]);
             let b = second.json(&["run", "job", "second_workspace_fixture", "--json"]);
             let b = b["run_id"].as_str().unwrap();
+            second.own_run(b);
             second.gate.wait_ready();
             let b_running = second.json(&["run", "show", b, "--json"]);
             second.gate.fail();
@@ -670,7 +725,7 @@ spec:
     fn resume_returns_while_detached_worker_continues_after_cli_exit() {
         let fixture = Fixture::new();
         let source = fixture.interrupted_source();
-        let submitted = fixture.json(&["job", "resume", &source, "--json"]);
+        let submitted = fixture.submit_resume(&source);
         // The CLI has returned while execution is held at an explicit gate.
         // This proves detachment without a five-second timing proxy.
         fixture.gate.wait_ready();
@@ -768,6 +823,80 @@ spec:
         let run_id = waited["run_id"].as_str().expect("resumed run id");
         let shown = fixture.json(&["run", "show", run_id, "--json"]);
         assert_eq!(shown["run"]["state"], "failed");
+    }
+
+    /// Fixture failure while a detached worker is held must stop and observe
+    /// that worker before the workspace root is removed, and must keep the root
+    /// when a worker cannot be confirmed stopped (STD-03 §R18).
+    #[test]
+    fn failed_fixture_settles_its_detached_workers_before_removing_the_workspace() {
+        if crate::workflow_gate::wait_if_requested() {
+            std::process::exit(0);
+        }
+        if crate::isolated_test::run_in_child(
+            "job_resume_detached::unix::failed_fixture_settles_its_detached_workers_before_removing_the_workspace",
+        ) {
+            return;
+        }
+        use orbit_common::process::signal::BoundProcess;
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        use std::sync::{Arc, Mutex};
+
+        // Held worker: the resumed run waits at the gate when a later fixture
+        // step fails, and nothing ever releases it.
+        let mut fixture = Fixture::new();
+        let source = fixture.interrupted_source();
+        let submitted = fixture.submit_resume(&source);
+        fixture.gate.wait_ready();
+        let run_id = submitted["run_id"].as_str().expect("resumed run id");
+        let running = fixture.poll_run(run_id, "running", Duration::from_secs(10));
+        let pid = running["run"]["pid"].as_u64().expect("worker pid") as u32;
+        let worker = BoundProcess::bind(pid, None)
+            .expect("bind worker")
+            .expect("worker is held at the gate");
+        assert!(worker.is_alive().unwrap(), "worker is held, not finished");
+        let root = fixture.repo.parent().expect("fixture root").to_owned();
+        let seen = Arc::new(Mutex::new(None));
+        let probe = {
+            let (seen, root) = (Arc::clone(&seen), root.clone());
+            move |settled: bool| {
+                // Runs after settling and before the root is removed.
+                *seen.lock().unwrap() = Some((settled, !worker.is_alive().unwrap(), root.exists()));
+            }
+        };
+        fixture.teardown_probe = Some(Box::new(probe));
+        let unwound = catch_unwind(AssertUnwindSafe(move || {
+            let _fixture = fixture;
+            panic!("injected early fixture failure");
+        }));
+        assert!(unwound.is_err(), "the injected failure unwinds");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            Some((true, true, true)),
+            "the worker has stopped while the root still exists"
+        );
+        assert!(
+            !root.exists(),
+            "the root goes only after the worker stopped"
+        );
+        assert_eq!(
+            orbit_common::process::identity::probe_process_liveness(pid, None),
+            orbit_common::process::identity::ProcessLiveness::Exited
+        );
+
+        // Unconfirmed worker: a run with no durable record cannot be shown
+        // stopped, so the workspace is retained instead of deleted.
+        let mut fixture = Fixture::new();
+        fixture.workers.timeout = Duration::from_millis(300);
+        fixture.own_run("jrun-never-recorded");
+        let root = fixture.repo.parent().expect("fixture root").to_owned();
+        let unwound = catch_unwind(AssertUnwindSafe(move || {
+            let _fixture = fixture;
+            panic!("injected early fixture failure");
+        }));
+        assert!(unwound.is_err(), "the injected failure unwinds");
+        assert!(root.exists(), "an unconfirmed worker keeps the workspace");
+        fs::remove_dir_all(&root).expect("remove retained workspace");
     }
 
     #[test]
