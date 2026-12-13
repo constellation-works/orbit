@@ -30,9 +30,11 @@ stays within its assigned task.
 - Creation, promotion and completion are distinct. `--complete` authorizes
   delivery only for work admitted in that invocation's window, not promotion,
   future windows or releases. `run auto --approve-proposed` separately opts a
-  drain into approving qualifying proposed tasks; `run auto --auto-fix`
-  separately opts it into repairing its own PRs' failed required checks and
-  conflicts, and never merges.
+  drain into approving qualifying proposed tasks.
+- `run auto --auto-fix` separately opts a drain into repairing failed required
+  checks and conflicts on its PRs and eligible earlier Orbit deliveries; it never merges. An enabled standing
+  drain keeper can submit drains with separate default-off settings; enabling it
+  does not itself authorize an operator action.
 - Existing continuous-delivery authorization may cover these; apply the user's
   actual instructions.
 - Verify persisted preparation, actual diffs, required checks and merge state.
