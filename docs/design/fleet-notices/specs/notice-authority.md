@@ -99,8 +99,9 @@ input. A resident differs from other managed agents in these ways only:
   `resume` or `release`, cycle posts replace and refresh the line normally again.
 - **Warn.** A resident may post `warn`, one per blocker. Without a `dedupe_key` the key is
   `resident:<mandate>:` followed by the usual derived key (`task:<linked task>` or the slugged
-  title). It lasts 72 hours from each post, at most 7 days, and the cycle closes it when the
-  blocker clears. A choice between options is raised as a decision request and cited as
+  title). It lasts 72 hours from each post that renews it, at most 7 days; a restatement within
+  24 hours of the warning's last update renews nothing ([notice-record](./notice-record.md#expiry)).
+  The cycle closes it when the blocker clears. A choice between options is raised as a decision request and cited as
   `decision` evidence.
 - **Reserved keys.** Keys under `resident:` may be written only by the mandate they name; any
   other poster is refused with `notice_invalid_field`.

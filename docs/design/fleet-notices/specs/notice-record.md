@@ -9,7 +9,7 @@ feature: fleet-notices
 tags: [fleet-notices, spec]
 related_features: [fleet-notices, human-decision-channel]
 related_artifacts: [ORB-21207]
-last_updated: 2026-12-09
+last_updated: 2026-12-13
 ---
 
 # Spec: Notice record and lifecycle
@@ -118,7 +118,12 @@ Every notice has an `expires_at`; there is no "never". Defaults and caps, all fi
 | Cap, `agent` (default = cap) | — (refused) | 24 h | — (refused) | 24 h |
 | Resident cycle | 72 h default, 7 d cap | 24 h | — (refused) | 24 h; the status line is set to twice the heartbeat |
 
-Every post of a resident's notice renews its expiry from the time of that post
+A resident's post renews its expiry from the time of that post, except one that writes nothing: a
+[repeat](#retries), and a `warn` that restates the open warning of the same mandate within 24 hours
+of that warning's `updated_at`. The restatement keeps the same title and evidence, keeps the scope
+and linked task where the post names them, and keeps the body unless the post cites evidence. It
+returns `updated` and leaves `expires_at`, `updated_at` and `reports` as they were. Once 24 hours
+have passed, the same warn is an ordinary update and renews the expiry
 ([notice-authority](./notice-authority.md#resident-mandates)).
 
 A requested expiry beyond the poster's cap is refused (`notice_expiry_exceeds_cap`), never
