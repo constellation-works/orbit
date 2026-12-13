@@ -13,11 +13,39 @@ use orbit_tools::{DrainOwnerTransport, OwnerCoordinator};
 use orbit_types::tool::{McpToolDefinition, ToolSessionContext, tool_operation_name};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-struct WorkerOwner {
+pub(crate) struct WorkerOwner {
     runtime: Opening,
+    opened: Mutex<Option<orbit_runtime::Run>>,
+}
+
+impl WorkerOwner {
+    pub(crate) fn new(runtime: Opening) -> Self {
+        Self {
+            runtime,
+            opened: Mutex::new(None),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn opened_run(&self) -> Option<orbit_runtime::Run> {
+        self.opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn owner_run(&self) -> Result<orbit_runtime::Run, OrbitError> {
+        let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(run) = opened.as_ref() {
+            return Ok(run.clone());
+        }
+        let run = self.runtime.clone().into_run()?;
+        *opened = Some(run.clone());
+        Ok(run)
+    }
 }
 
 impl OwnerCoordinator for WorkerOwner {
@@ -47,9 +75,12 @@ impl OwnerCoordinator for WorkerOwner {
                 );
             }
             session.workspace = Some(binding.owner_workspace_id);
-            return self
-                .runtime
-                .execute_owner_coordination(name, input, session);
+            return Opening::execute_owner_coordination_with_run(
+                &self.owner_run()?,
+                name,
+                input,
+                session,
+            );
         }
         // [ORB-14260] Inside a masked agent sandbox the SSH route can only
         // fail on the masked `~/.ssh`. The nested `orbit` hands the calls
@@ -367,9 +398,7 @@ pub(crate) fn attach(runtime: Opening) -> Opening {
     if !runtime.is_worker() {
         return runtime;
     }
-    let transport = Arc::new(WorkerOwner {
-        runtime: runtime.clone(),
-    });
+    let transport = Arc::new(WorkerOwner::new(runtime.clone()));
     runtime.with_owner_coordinator(transport)
 }
 
