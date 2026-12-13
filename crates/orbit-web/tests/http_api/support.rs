@@ -29,7 +29,7 @@ pub(super) const PRESS_TOKEN_HEADER: &str = "x-orbit-press-token";
 /// Asks the server child to open its workspace with path leases enabled.
 const LEASES_ENABLED: &str = "ORBIT_HTTP_LEASES_ENABLED";
 
-/// Holds the aggregate row projection budget open (`"1"`), so a loaded runner
+/// Holds the aggregate row hydration and projection budgets open (`"1"`), so a loaded runner
 /// cannot degrade a row a test reads full-row fields from.
 pub(super) const HOLD_PROJECTION: &str = "ORBIT_HTTP_TEST_HOLD_PROJECTION";
 

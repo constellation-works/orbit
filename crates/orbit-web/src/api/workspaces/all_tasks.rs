@@ -131,7 +131,7 @@ fn aggregate_tasks_json(
             .iter()
             .map(|(_, section_query)| section_spec(section_query))
             .collect();
-        let pages = fetch_aggregate_pages(entries, &opened, sections, resume_index)?;
+        let pages = fetch_aggregate_pages(state, entries, &opened, sections, resume_index)?;
         let context = RenderContext {
             state,
             scope,
@@ -142,8 +142,13 @@ fn aggregate_tasks_json(
         return render_grouped_pages(&context, query, section_queries, pages);
     }
     let opened = open_workspaces(pinned, entries);
-    let mut pages =
-        fetch_aggregate_pages(entries, &opened, vec![section_spec(query)], resume_index)?;
+    let mut pages = fetch_aggregate_pages(
+        state,
+        entries,
+        &opened,
+        vec![section_spec(query)],
+        resume_index,
+    )?;
     let context = RenderContext {
         state,
         scope,
@@ -237,6 +242,7 @@ fn section_spec(query: &TaskPageQuery) -> AggregateTaskSection {
 /// Run the one aggregate workspace app operation for this request, or return
 /// empty pages naming every unavailable workspace when no workspace opened.
 fn fetch_aggregate_pages(
+    state: &DashboardState,
     entries: &[&WsEntry],
     opened: &[Result<Source, String>],
     sections: Vec<AggregateTaskSection>,
@@ -262,12 +268,16 @@ fn fetch_aggregate_pages(
             },
         })
         .collect();
+    let _ = state;
     workspace::exec(
         bound_core,
         Command::AggregateTasks(AggregateTaskRequest {
             workspaces,
             sections,
             resume_index,
+            hold_row_hydration: cfg!(feature = "test-support")
+                && projection_budget(state) > ROW_PROJECTION_BUDGET,
+            row_hydration_delay: test_row_delay(state, "hydration"),
         }),
     )
     .and_then(Outcome::into_aggregate_tasks)
@@ -445,7 +455,11 @@ fn project_rows(context: &RenderContext<'_>, pages: &mut [AggregateTaskPage]) ->
     let state = context.state.clone();
     let handle = tokio::runtime::Handle::current();
     let deadline = Instant::now() + projection_budget(context.state);
+    #[cfg(feature = "test-support")]
+    let projection_delay = test_row_delay(context.state, "projection");
     let results = fan_out_until(batches, deadline, move |(source, rows)| {
+        #[cfg(feature = "test-support")]
+        std::thread::sleep(projection_delay);
         let riskiness = handle.block_on(cached_riskiness_model(&state, &source.runtime));
         task::exec(
             &source.core,
@@ -501,8 +515,8 @@ fn projection_budget(state: &DashboardState) -> Duration {
     {
         return Duration::ZERO;
     }
-    // Held open, a loaded runner cannot degrade a row a test reads full-row
-    // fields from. The expiry seam above wins when both are set.
+    // Hold both hydration and projection deadlines open for full-row readers.
+    // The expiry seam above wins when both are set.
     #[cfg(feature = "test-support")]
     if state
         .env()
@@ -513,4 +527,18 @@ fn projection_budget(state: &DashboardState) -> Duration {
     }
     let _ = state;
     ROW_PROJECTION_BUDGET
+}
+
+fn test_row_delay(state: &DashboardState, stage: &str) -> Duration {
+    #[cfg(feature = "test-support")]
+    let selected = state
+        .env()
+        .var("ORBIT_HTTP_TEST_DELAY_ROW_STAGE")
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    #[cfg(feature = "test-support")]
+    if selected.as_deref() == Some(stage) {
+        return Duration::from_millis(550);
+    }
+    let _ = (state, stage);
+    Duration::ZERO
 }

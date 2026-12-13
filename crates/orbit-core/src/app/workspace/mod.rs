@@ -207,6 +207,10 @@ pub struct AggregateTaskRequest<'a> {
     /// Index in `workspaces` where a continuation cursor resumes; earlier
     /// workspaces contribute only to `total`.
     pub resume_index: usize,
+    /// Test-only control for the row hydration deadline.
+    pub hold_row_hydration: bool,
+    /// Test-only delay inside row hydration workers.
+    pub row_hydration_delay: std::time::Duration,
 }
 
 /// One workspace slot in an aggregate task read, in response order.

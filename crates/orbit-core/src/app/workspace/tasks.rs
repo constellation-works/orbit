@@ -70,12 +70,26 @@ pub(super) fn aggregate(
         .iter()
         .map(|workspace| workspace_core(bound, &workspace.source).ok().cloned())
         .collect();
+    #[cfg(feature = "test-support")]
+    let hydration_budget = if request.hold_row_hydration {
+        Duration::from_secs(3600)
+    } else {
+        ROW_HYDRATION_BUDGET
+    };
+    #[cfg(not(feature = "test-support"))]
+    let hydration_budget = ROW_HYDRATION_BUDGET;
+    #[cfg(feature = "test-support")]
+    let hydration_delay = request.row_hydration_delay;
     let mut results = fan_out_until(
         reads,
-        Instant::now() + ROW_HYDRATION_BUDGET,
-        move |(id, workspace_index)| match &runtimes[workspace_index] {
-            Some(core) => task::observe_listed_task_row(core.stored()?, &id),
-            None => Ok(None),
+        Instant::now() + hydration_budget,
+        move |(id, workspace_index)| {
+            #[cfg(feature = "test-support")]
+            std::thread::sleep(hydration_delay);
+            match &runtimes[workspace_index] {
+                Some(core) => task::observe_listed_task_row(core.stored()?, &id),
+                None => Ok(None),
+            }
         },
     )
     .into_iter();

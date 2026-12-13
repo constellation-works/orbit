@@ -1109,8 +1109,7 @@ fn aggregate_rows_classify_human_crews_per_owning_workspace() {
 
 /// The two test seams on a row's projection budget: forced expiry returns the
 /// degraded summary row with no `crew`, and holding the budget open returns the
-/// full row for the same task, so a test reading full-row fields never depends
-/// on the wall clock.
+/// full row after each stage exceeds its production deadline.
 #[test]
 fn held_projection_budget_returns_full_rows_and_forced_expiry_degrades_them() {
     isolated(
@@ -1142,6 +1141,7 @@ fn held_projection_budget_returns_full_rows_and_forced_expiry_degrades_them() {
             .expect("add ops task");
             write_registry(&global, &[("alpha", &alpha_repo)]);
             let expire_projection = tmp.path().join("expire-projection");
+            let delay_stage = tmp.path().join("delay-stage");
             let server = spawn_server(
                 tmp.path(),
                 true,
@@ -1151,6 +1151,7 @@ fn held_projection_budget_returns_full_rows_and_forced_expiry_degrades_them() {
                 None,
                 &[
                     (HOLD_PROJECTION, std::ffi::OsStr::new("1")),
+                    ("ORBIT_HTTP_TEST_DELAY_ROW_STAGE", delay_stage.as_os_str()),
                     (
                         "ORBIT_HTTP_TEST_EXPIRE_PROJECTION",
                         expire_projection.as_os_str(),
@@ -1167,9 +1168,17 @@ fn held_projection_budget_returns_full_rows_and_forced_expiry_degrades_them() {
                     .unwrap_or_else(|| panic!("ops row in {all}"))
                     .clone()
             };
-            let full = row();
-            assert_eq!(full["crew"], "ops", "held open: {full}");
-            assert!(full.get("degraded").is_none(), "held open: {full}");
+            for stage in ["hydration", "projection"] {
+                std::fs::write(&delay_stage, stage).unwrap();
+                let started = std::time::Instant::now();
+                let full = row();
+                assert!(
+                    started.elapsed() >= std::time::Duration::from_millis(550),
+                    "delay reached {stage}"
+                );
+                assert_eq!(full["crew"], "ops", "held {stage}: {full}");
+                assert!(full.get("degraded").is_none(), "held {stage}: {full}");
+            }
 
             std::fs::write(&expire_projection, "expire").unwrap();
             let degraded = row();
