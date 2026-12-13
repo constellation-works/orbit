@@ -658,3 +658,20 @@ Retire the two resolved deviations (`STD-02@5 §R42` and `STD-02@10 §R51`) from
 - [ORB-36487] — follow-up: make `app/exec/` the sole caller of authorization and audit functions.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
+
+
+## Canon format-2 profile and documentation decline
+
+**Recorded:** 2026-12-13 · delegated owner decision dr-6644258690fd0222
+
+Orbit adopts the `cli`, `rust`, `service`, `stateful` and `ui` profiles and
+retains its eleven adopted standards. It declines STD-09@8 pending a separate
+documentation migration: Orbit already maintains its own generated index,
+release guards and doc-duty checks. No applicable subgroup is declined.
+The approved Canon revision is `99e9bcaf1ad46cc3b8ae7a1620766b1ebfc5c7cc`.
+
+The standing STD-02@5 R6 and R43 deviations refer to the historical rules
+and the narrowed residual boundaries and five catch-all module names in
+[Post-restructure standing](#post-restructure-standing-against-std-02).
+They do not waive the current R6 shared-kit requirement or the completed
+R43 unit-map gate.

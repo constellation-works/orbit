@@ -153,7 +153,10 @@ Most of about 88 tables are plural, and a rename is a schema step per table acro
 
 ### Decision
 
-Existing tables keep their names. New tables are singular (decision 7).
+Existing tables keep their names. New tables are singular (decision 7). The
+STD-12@7 R1 waiver covers these existing plural database tables; the separate
+STD-12@4 R1 waiver covers pre-existing plural source names under the
+differential source-style gate.
 
 ### Consequences
 
