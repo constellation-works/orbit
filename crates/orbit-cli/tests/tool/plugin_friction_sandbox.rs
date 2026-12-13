@@ -243,7 +243,10 @@ fn assert_friction_write(call: &Callback, title: &str) {
 fn a_confined_plugin_callback_writes_a_friction_record_under_landlock() {
     let probe = orbit_exec::probe_landlock();
     if !probe.available {
-        #[allow(clippy::print_stdout)]
+        #[expect(
+            clippy::print_stdout,
+            reason = "the skip notice is the only record of a skipped native Landlock run"
+        )]
         {
             println!("skipping the native Landlock run: {}", probe.detail);
         }
