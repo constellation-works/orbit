@@ -84,7 +84,7 @@ A ledger budget reading is recomputed on each read and gates until its calculate
 
 An exhausted reading gates until the provider reset, or its backoff/window lifetime when no reset exists. A newer gating reading below 100% for the same account and covering the limited model removes the older `error` row and releases older usage-limit task holds for covered crews on that host.
 
-The sweep clock reads Antigravity's `/usage` endpoint and Grok's billing API directly at most once every five minutes while the host has an enabled crew on either provider. Claude, Codex, and Muse refresh after runs.
+The sweep clock reads Antigravity (`agy usage --json`) and Grok's billing API directly at most once every five minutes while the host has an enabled crew on either provider. Claude, Codex, and Muse refresh after runs.
 
 | Reading | Gate deadline |
 |---|---|

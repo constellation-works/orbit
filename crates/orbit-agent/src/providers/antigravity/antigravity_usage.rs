@@ -1,5 +1,5 @@
-//! Structured quota buckets from agy's `--print /usage --output-format json`
-//! (shape verified with agy 1.4.6 and 1.5.13).
+//! Structured quota buckets from agy's `usage --json`
+//! (shape verified with agy 1.5.30).
 
 use chrono::{DateTime, Utc};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
