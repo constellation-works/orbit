@@ -86,6 +86,11 @@ fn approve_and_settle(fixture: &Fixture, request_id: &str) -> Value {
         .env("ORBIT_OPERATOR", "1")
         .assert()
         .success();
+    wait_for_row(fixture, request_id)
+}
+
+/// The act's row once its run has recorded it.
+fn wait_for_row(fixture: &Fixture, request_id: &str) -> Value {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     loop {
         let request = fixture.json(&["decision", "show", request_id, "--json"]);
@@ -99,6 +104,32 @@ fn approve_and_settle(fixture: &Fixture, request_id: &str) -> Value {
         );
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
+}
+
+/// Write a `[[acts.allow]]` entry releasing `line` in `dir` to any caller,
+/// in the host's global config, which the raise reads.
+fn release_line(fixture: &Fixture, line: &str, dir: &Path) {
+    let config = fixture.root.join("config.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap_or_default();
+    text.push_str(&format!(
+        "\n[[acts.allow]]\nline = {line:?}\ncwd = {:?}\nby = \"any\"\n",
+        dir.display().to_string()
+    ));
+    std::fs::write(config, text).unwrap();
+}
+
+/// The plain `orbit decision show` card for `request_id`.
+fn card_of(fixture: &Fixture, request_id: &str) -> String {
+    String::from_utf8(
+        fixture
+            .command(&["decision", "show", request_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap()
 }
 
 fn evidence(fixture: &Fixture, name: &str) -> PathBuf {
@@ -235,4 +266,77 @@ fn an_orbit_command_started_by_an_approved_line_is_not_the_operators() {
     let (output, code) = read("override");
     assert_eq!(code, "0", "{output}");
     assert_eq!(status_of(&target), "rejected");
+}
+
+#[test]
+fn a_pre_approved_line_that_ran_says_so_and_keeps_its_citation() {
+    if crate::isolated_test::run_in_child(
+        "free_form_act_cli::a_pre_approved_line_that_ran_says_so_and_keeps_its_citation",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let (holders, _) = tasks(&fixture, 1);
+    let cwd = fixture.repo.canonicalize().unwrap();
+    release_line(&fixture, "mkdir *", &cwd);
+    let request_id = raise(&fixture, &holders[0], line("mkdir released", &cwd));
+
+    let row = wait_for_row(&fixture, &request_id);
+    assert_eq!(row["state"], "applied", "{row}");
+    assert!(cwd.join("released").is_dir(), "the approved words ran");
+    let card = card_of(&fixture, &request_id);
+    assert!(
+        card.contains(
+            "pre-approved: acts.allow[1] (`mkdir *`), ran with no shell: `mkdir` `released`"
+        ),
+        "{card}"
+    );
+    let shown = fixture.json(&["decision", "show", &request_id, "--json"]);
+    assert_eq!(
+        shown["resolution"]["allowed"]["entry"], "acts.allow[1]",
+        "{shown}"
+    );
+    assert_eq!(
+        shown["resolution"]["allowed"]["words"],
+        json!(["mkdir", "released"]),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_pre_approved_line_refused_before_it_starts_claims_no_run() {
+    if crate::isolated_test::run_in_child(
+        "free_form_act_cli::a_pre_approved_line_refused_before_it_starts_claims_no_run",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let (holders, _) = tasks(&fixture, 1);
+    let cwd = fixture.repo.canonicalize().unwrap();
+    // The entry releases the words, but the program does not exist, so the
+    // line never starts: its row is a refusal with no output.
+    release_line(&fixture, "orbit-no-such-program-for-acts *", &cwd);
+    let request_id = raise(
+        &fixture,
+        &holders[0],
+        line("orbit-no-such-program-for-acts made", &cwd),
+    );
+
+    let row = wait_for_row(&fixture, &request_id);
+    assert_eq!(row["state"], "failed", "{row}");
+    assert_eq!(row["code"], "script_line_start_failed", "{row}");
+    assert!(row["output"].is_null(), "{row}");
+    let card = card_of(&fixture, &request_id);
+    assert!(
+        card.contains(
+            "pre-approved: acts.allow[1] (`orbit-no-such-program-for-acts *`), approved words: `orbit-no-such-program-for-acts` `made`"
+        ),
+        "{card}"
+    );
+    assert!(!card.contains("ran with no shell"), "{card}");
+    assert!(
+        card.contains("call 1 `free_form`: failed (script_line_start_failed)"),
+        "{card}"
+    );
+    assert!(!cwd.join("made").exists(), "nothing was created");
 }
