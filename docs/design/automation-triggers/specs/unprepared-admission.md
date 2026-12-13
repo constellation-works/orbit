@@ -88,8 +88,14 @@ drain could admit selector-free editing work beside other editing work with neit
 lock nor an exclusive tree hold. Automatic admission now keeps both readiness guards. A
 selector-free backlog task runs only alone and holds the tree while it runs. Unassessed
 complexity stays blocking. The drain reports the configuration problem on the task-pilot
-warning — drain start, the admission pass, run show and readiness — naming each definition
-that could not be loaded. It does not report the pilot as off, it does not mark the gaps
+warning — drain start, the admission pass, run show and readiness (readiness copies the
+last pass, so it carries the same names) — naming up to eight problems as
+`<workspace-relative path>: <message>`, joined with `; `. Problems sort by path, then
+message, so the warning names the first eight in that order and appends `and N more`
+for the rest instead of growing with the catalog. A file that cannot be read or parsed
+is named by its definition path with `read failed: …` or `parse failed: …`; a routines
+directory that cannot be listed is named by the directory path (`.orbit/routines` or
+`.orbit/routines/local`) with `failed to list routines: …`. It does not report the pilot as off, it does not mark the gaps
 waived, and it does not record `admitted_unprepared`. Fixing the definition applies the
 ordinary rule on the next pass: a parsed `enabled: false` pilot waives, and an enabled one
 waits for preparation.

@@ -1038,6 +1038,76 @@ backend = "cli"
     );
 }
 
+/// Nine invalid preparation definitions keep the readiness guards and keep the
+/// drain warning bounded: the warning names the first eight problems in path
+/// order and counts the ninth as `and 1 more`, on the admission pass and on
+/// the readiness copy of it.
+fn a_catalog_with_nine_bad_definitions_names_eight_and_counts_the_rest() {
+    let (_root, runtime, _) = configured_runtime(
+        r#"
+[workflow]
+default_crew = "default-coders"
+[crews.default-coders]
+model = "code-model"
+provider = "codex"
+backend = "cli"
+"#,
+        &["first.rs", "second.rs"],
+    );
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
+    let repo = runtime.paths().repo_root.clone();
+    let routines = repo.join(".orbit/routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    for index in 1..=9 {
+        std::fs::write(
+            routines.join(format!("bad-{index:02}.yaml")),
+            b"schemaVersion: [\n",
+        )
+        .unwrap();
+    }
+    let bare = empty(&runtime, "selector-free");
+    let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+
+    let wave = classify_with(&runtime, &drain, 4);
+    assert_eq!(wave["loose_task_ids"], json!([bare]), "{wave:#}");
+
+    let pass = as_operator(&runtime, "orbit.workflow.run.show", json!({"id": drain}));
+    let warning = pass["drain_last_pass"]["task_pilot_warning"]
+        .as_str()
+        .unwrap_or_else(|| panic!("admission reports no configuration problem: {pass:#}"));
+    assert!(
+        warning.contains("does not treat the task pilot as off"),
+        "{warning}"
+    );
+    for index in 1..=8 {
+        assert!(
+            warning.contains(&format!("bad-{index:02}.yaml")),
+            "{warning}"
+        );
+    }
+    assert!(warning.contains("and 1 more"), "{warning}");
+    assert!(!warning.contains("bad-09.yaml"), "{warning}");
+    assert_eq!(
+        warning.matches(".yaml").count(),
+        8,
+        "the warning stays bounded at eight named definitions: {warning}"
+    );
+    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        runtime.run(),
+        &[],
+        Some(4),
+        50,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        readiness["capacity"]["task_pilot_warning"],
+        json!(warning),
+        "{readiness:#}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work_scenarios,
@@ -1045,6 +1115,7 @@ crate::scenario_table!(
     an_enabled_pilot_owned_elsewhere_keeps_the_whole_tree_rule,
     disabling_the_pilot_waives_backlog_readiness,
     a_bad_preparation_catalog_keeps_the_readiness_guards,
+    a_catalog_with_nine_bad_definitions_names_eight_and_counts_the_rest,
     comment_hygiene_is_prepared_before_admission,
     an_operator_waiver_admits_unprepared_work_like_ready_work
 );
