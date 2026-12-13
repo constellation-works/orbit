@@ -239,6 +239,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     // Managed workers can ask the owning host to edit its live definitions.
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
@@ -290,6 +291,7 @@ const LIST: AutoTaskOperation = AutoTaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -315,6 +317,7 @@ const SHOW: AutoTaskOperation = AutoTaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     // `list` already returns full definitions to agents.
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
@@ -510,6 +513,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -542,6 +546,7 @@ const TOGGLE: AutoTaskOperation = AutoTaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     // Agents enable or disable through `orbit.auto_task.update`'s `enabled`.
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
@@ -580,6 +585,7 @@ const DELETE: AutoTaskOperation = AutoTaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     // Destructive administration stays off MCP.
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
@@ -603,6 +609,7 @@ const RESTORE: AutoTaskOperation = AutoTaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -631,6 +638,7 @@ const MINT: AutoTaskOperation = AutoTaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -677,6 +685,7 @@ const RECOVER: AutoTaskOperation = AutoTaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -709,6 +718,7 @@ const RESET: AutoTaskOperation = AutoTaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };

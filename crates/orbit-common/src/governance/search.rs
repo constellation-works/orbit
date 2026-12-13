@@ -205,6 +205,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
         ),
     ],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };

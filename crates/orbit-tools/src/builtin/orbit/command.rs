@@ -64,6 +64,7 @@ impl Tool for OrbitCommandExecTool {
                     .to_string(),
             parameters,
             builtin: true,
+            additional_properties: None,
         }
     }
 

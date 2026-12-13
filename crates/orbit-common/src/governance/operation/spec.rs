@@ -49,6 +49,8 @@ pub struct OperationSpec<V: 'static> {
     pub retired_fields: &'static [RetiredField],
     /// What a call that carries an undeclared field gets.
     pub unknown_fields: UnknownFields,
+    /// Extra-key policy advertised in the input schema, independent of runtime validation.
+    pub additional_properties: bool,
     /// MCP scope when advertised. `None` keeps the operation off MCP while it
     /// remains reachable through its other registered surfaces.
     ///

@@ -109,6 +109,7 @@ impl OrbitToolServer {
             None => super::schema::build_input_schema(
                 &definition.schema.name,
                 &definition.schema.parameters,
+                definition.schema.additional_properties.unwrap_or(true),
             ),
         };
         super::schema::apply_input_decoration(

@@ -59,6 +59,7 @@ const ACQUIRE: OperationSpec<WorkspaceClaimVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -86,6 +87,7 @@ const RELEASE: OperationSpec<WorkspaceClaimVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -103,6 +105,7 @@ const SHOW: OperationSpec<WorkspaceClaimVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };

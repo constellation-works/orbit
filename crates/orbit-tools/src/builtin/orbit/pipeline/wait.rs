@@ -41,6 +41,7 @@ impl Tool for OrbitPipelineWaitTool {
                 .to_string(),
             parameters,
             builtin: true,
+            additional_properties: None,
         }
     }
 

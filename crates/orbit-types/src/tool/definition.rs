@@ -260,6 +260,9 @@ pub struct ToolParam {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ToolSchema {
+    /// Advertised extra-key policy; absent metadata retains the permissive default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additional_properties: Option<bool>,
     pub name: String,
     pub description: String,
     pub parameters: Vec<ToolParam>,

@@ -27,11 +27,19 @@ const AGENT_MODEL_PATTERN: &str = concat!(
 
 /// Build the canonical JSON input schema for an Orbit tool.
 pub fn tool_input_schema(schema: &ToolSchema) -> Map<String, Value> {
-    tool_input_schema_for(&schema.name, &schema.parameters)
+    tool_input_schema_for(
+        &schema.name,
+        &schema.parameters,
+        schema.additional_properties.unwrap_or(true),
+    )
 }
 
 /// Build the canonical JSON input schema from a tool name and parameters.
-pub fn tool_input_schema_for(tool_name: &str, params: &[ToolParam]) -> Map<String, Value> {
+pub fn tool_input_schema_for(
+    tool_name: &str,
+    params: &[ToolParam],
+    additional_properties: bool,
+) -> Map<String, Value> {
     let mut properties = Map::new();
     let mut required = Vec::new();
 
@@ -55,7 +63,7 @@ pub fn tool_input_schema_for(tool_name: &str, params: &[ToolParam]) -> Map<Strin
         {
             property = scalar_or_list_schema(&param.name, property);
         }
-        if let Some(pattern) = tool_parameter_pattern(tool_name, &param.name) {
+        if let Some(pattern) = tool_parameter_pattern(&param.name) {
             property.insert("pattern".to_string(), json!(pattern));
         }
         if !param.description.is_empty() {
@@ -78,19 +86,9 @@ pub fn tool_input_schema_for(tool_name: &str, params: &[ToolParam]) -> Map<Strin
     }
     schema.insert(
         "additionalProperties".to_string(),
-        Value::Bool(tool_arguments_allow_additional_properties(tool_name)),
+        Value::Bool(additional_properties),
     );
     schema
-}
-
-/// Whether the advertised argument object accepts undeclared keys.
-///
-/// Registered task tools and `orbit.search` refuse extras at runtime; their
-/// schemas match that contract. Other tools keep `additionalProperties: true`
-/// until they grow the same check. Transport wrappers (`_meta`, `workspace`)
-/// are not modeled as additional argument properties.
-pub fn tool_arguments_allow_additional_properties(tool_name: &str) -> bool {
-    !tool_name.starts_with("orbit.task.") && tool_name != "orbit.search"
 }
 
 /// Build the canonical JSON-Schema fragment for one tool parameter.
@@ -178,8 +176,7 @@ fn scalar_or_list_schema(param_name: &str, list: Map<String, Value>) -> Map<Stri
 
 /// JSON Schema `pattern` for a tool parameter, when its accepted set is
 /// a recognizable prefix family rather than a finite enum.
-pub fn tool_parameter_pattern(tool_name: &str, param_name: &str) -> Option<&'static str> {
-    let _ = tool_name;
+pub fn tool_parameter_pattern(param_name: &str) -> Option<&'static str> {
     match param_name {
         "model" => Some(AGENT_MODEL_PATTERN),
         _ => None,

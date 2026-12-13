@@ -380,6 +380,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: ADD_RETIRED_FIELDS,
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -747,6 +748,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: UPDATE_RETIRED_FIELDS,
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };
