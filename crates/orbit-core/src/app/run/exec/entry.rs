@@ -197,7 +197,8 @@ fn run_job_v2_from_yaml_with_retry_source(
         return Err(OrbitError::run_binding_refused(
             orbit_common::RunBindingRefusalCode::DispatchUnauthorized,
             format!(
-                "job '{job_name}' runs in the foreground, which cannot issue a run binding;                  submit it with `orbit run job --binding`"
+                "job '{job_name}' runs in the foreground, which cannot issue a run binding; \
+                 submit it with `orbit run job --binding`"
             ),
         ));
     }
