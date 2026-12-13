@@ -89,7 +89,7 @@ first-party source: no other source can claim the `orbit.*` namespace.
 | definitions | Glob lists: `activities`, `jobs`, `routines`, `auto_tasks`. Activities and jobs join the plugin's catalog layer; routines and auto-tasks are seeded disabled on enable. |
 | skills | Plugin-relative skill directories. |
 | config | `schema`, a plugin-relative JSON Schema file, and `defaults`, a settings object. Operators set declared keys under `[plugins.demo]`; the result is validated before loading. |
-| web | See [Dashboard panels and links](#dashboard-panels-and-links). |
+| web | See [Dashboard panels, links and pages](#dashboard-panels-links-and-pages). |
 | tests | Plugin-relative globs of [conformance](#conformance-cases) files. |
 | secrets | Credential names: `name`, optional `description`, `rotatable` (default `false`). Operators set the values on the host. |
 | build | Install-time build: `programs`, optional networked `fetch` argv, offline `command` argv, `outputs` mapping `from` to `to`, optional per-phase `timeout_ms`. Only declared outputs are installed. |
@@ -327,7 +327,7 @@ orbit plugin test ./demo --update-goldens
 | `--fixture-config <file>` | Supplies fixture plugin settings, a JSON file, over the manifest defaults. Settings in the host's `[plugins.<ns>]` section are always excluded. |
 | `--grant <grants>`, `--accept-requested` | Consent for this run only, never a host grant. One is required when the manifest asks for an unconfined backend, a write root outside the run's temporary directory, `network: any` or `env_pass`. |
 
-## Dashboard panels and links
+## Dashboard panels, links and pages
 
 Add this under `spec` to show the example's status in the dashboard:
 
@@ -360,6 +360,104 @@ default 30000. Panels run no plugin JavaScript; `render` picks a renderer:
 A link is a plain tile to a separately hosted UI. Its `url` is HTTP or HTTPS
 and may use templates such as `{{config.port}}`. Panels and links grant no
 backend access and start no service.
+
+### Dashboard pages
+
+A page is a plugin-authored dashboard tab. Build its files as part of the
+plugin; Orbit does not run a page build. Declare the page under
+`spec.web.pages[]`. This example follows the page bridge contract: `status` is
+a read-only plugin tool and `settle` is a mutating one.
+
+```yaml
+spec:
+  tools:
+    - name: status
+      description: Read the current status.
+      execution_kind: read_only
+      mcp_scope: workspace
+    - name: settle
+      description: Settle a request.
+      execution_kind: mutating
+      mcp_scope: workspace
+  web:
+    pages:
+      - id: overview
+        title: Overview
+        root: web/overview
+        scripts: [app.js]
+        styles: [app.css]
+        kit: 1
+        tools: [status]
+        actions: [settle]
+```
+
+The page root contains `index.html` plus the listed bundle files:
+
+```text
+.orbit-plugin/
+├── plugin.yaml
+└── web/overview/
+    ├── index.html
+    ├── app.js
+    └── app.css
+```
+
+With `kit: 1`, Orbit inserts its bridge and stylesheet. The page can call only
+the read-only verbs listed in `tools`; mutating verbs belong in `actions`:
+
+```js
+const context = await window.orbit.ready;
+const status = await window.orbit.call("status", {});
+// The dashboard asks the operator to confirm this action before it runs.
+const result = await window.orbit.act("settle", { request_id: "req-123" });
+```
+
+`window.orbit.call()` and `window.orbit.act()` return promises; a declined or
+refused request rejects with an error. `window.orbit.ready` resolves to the
+dashboard context (`theme`, `host`, `workspace`, `operator` and `query`). The
+kit version is optional when a page does not use the bridge.
+
+`tools` may name only this plugin's `read_only` tools. `actions` may name only
+this plugin's `mutating` tools. These lists are the page bridge allowlist;
+`permissions.orbit_tools` is a separate permission for a plugin backend to
+call Orbit tools and does not grant a page additional access. The page runs in
+a script-only sandbox with no network access, so bundle assets must be
+self-contained (for example, embed images and fonts as data URLs).
+
+Before enabling, inspect the page and action list with `orbit plugin add
+<source>` and `orbit plugin show <name>`. The add preview installs the plugin
+disabled and records no action consent. After reviewing it, `orbit plugin
+enable <name>` records consent for the declared page actions; this is separate
+from backend permission grants such as `--grant fs,network`. Consent is tied to
+the page manifest, bundle and resolved tool schema. If one changes, update the
+installed plugin with `orbit plugin add <source> --force`, review the new
+listing, then run `orbit plugin enable <name>` to record consent for the new
+actions.
+
+Each action also needs an operator dashboard session. The dashboard checks the
+plugin, page, declared mutating tool, input schema and recorded consent, then
+draws its own confirmation dialog outside the sandboxed frame with the plugin,
+page, tool and exact input. The tool runs once with the operator's authority
+only after the operator presses **Run**; canceling does not run it.
+
+Page files follow these rules:
+
+- `root` is a plugin-relative directory containing `index.html`. `scripts`
+  and `styles` list files relative to that root; scripts end in `.js` or
+  `.mjs`, and styles end in `.css`.
+- Every listed file must exist as a regular, non-symlink file inside the
+  plugin root. A page root cannot be a symlink or escape the plugin root.
+  Duplicate paths are refused. Files in the root that are not listed are
+  never loaded, hashed or served.
+- Do not put `<script>` or `<link>` elements in `index.html`: Orbit writes the
+  listed scripts and styles into the document. Scripts cannot contain
+  `</script` or `<!--`, and styles cannot contain `</style`.
+- A page may contain at most 2 MiB across `index.html` and its listed files,
+  2,048 listed script and style files, and 512 KiB total in their names.
+
+The dashboard serves an active page in its Plugins area. Its JavaScript is
+loaded only while the page is open; panels remain the generic tool-data views
+described above.
 
 ## Legacy external tools
 
