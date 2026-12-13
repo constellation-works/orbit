@@ -496,6 +496,8 @@ fn test_subject_criteria_do_not_hold_the_allowlist_check() {
 /// names the MCP transport for a registered CLI-only tool, even when the
 /// lane grants the tool. A crate path alone (`crates/orbit-mcp/...`) names
 /// the crate, never the transport [ORB-36026].
+/// ORB-36328: a relative path rooted at `mcp/` (`mcp/mod.rs`) names the
+/// crate module, never the transport.
 #[test]
 fn slash_delimited_mcp_transport_warns_for_cli_only_tool_even_when_granted() {
     let workspace = workspace(None);
@@ -535,6 +537,18 @@ fn slash_delimited_mcp_transport_warns_for_cli_only_tool_even_when_granted() {
         // provenance prose name no transport.
         (
             "The `crates/orbit-mcp/src/internal_drain.rs` module documents `orbit.drain.claim.effort` for operators.",
+            Vec::<String>::new(),
+            false,
+        ),
+        // ORB-36328: a relative path rooted at `mcp/` is a module path,
+        // not a transport, even though it starts with `mcp/`.
+        (
+            "The `mcp/mod.rs` module under orbit-tools/src shows why `orbit.drain.claim.effort` is absent from the public tool catalog.",
+            Vec::<String>::new(),
+            false,
+        ),
+        (
+            "The `mcp/server/mod.rs` module documents `orbit.drain.claim.effort` for operators.",
             Vec::<String>::new(),
             false,
         ),
