@@ -302,3 +302,74 @@ fn all_zero_token_invocation_is_unmeasured_not_free() {
         .expect("all-zero record hydrates");
     assert_eq!(zero.derived_cost_usd, None);
 }
+
+#[test]
+fn antigravity_usage_reaches_cost_task_and_forecast_inputs_without_price() {
+    if !isolated(
+        "invocation_metrics::antigravity_usage_reaches_cost_task_and_forecast_inputs_without_price",
+    ) {
+        return;
+    }
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let workspace = root.path().join("a").join(".orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let git = crate::git_test_support::command()
+        .args(["init", "--quiet"])
+        .arg(workspace.parent().unwrap())
+        .output()
+        .unwrap();
+    assert!(git.status.success());
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Antigravity accounting".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    runtime
+        .stored()
+        .insert_invocation_trace_record(&InvocationInsertParams {
+            agent_execution_id: None,
+            job_run_id: "fixture-run".into(),
+            account: None,
+            activity_id: "agent_implement".into(),
+            agent: "antigravity".into(),
+            provider: Some("antigravity".into()),
+            model: Some("gemini-4-neon-high".into()),
+            task_ids: vec![task.clone()],
+            trace: InvocationTrace {
+                usage: TokenUsage {
+                    input: 10,
+                    cache_read: 100,
+                    output: 5,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let metrics = runtime
+        .stored()
+        .orchestrator_invocation_metrics(None, None)
+        .unwrap();
+    assert_eq!(metrics.normalized_tokens.covered_invocation_count, 1);
+    assert_eq!(
+        metrics.normalized_tokens.unknown_input_basis_or_model_count,
+        0
+    );
+    assert_eq!(metrics.normalized_tokens.normalized_token_total, 115);
+    let bucket = &metrics.buckets[0];
+    assert_eq!(bucket.models[0].model, "gemini-4-neon-high");
+    assert_eq!(bucket.unpriced_derived_count, 1);
+    let totals = runtime.stored().task_token_totals(None).unwrap();
+    assert_eq!(totals[&task].all.normalized_token_total, 115);
+    assert_eq!(totals[&task].all.uncovered_invocation_count, 0);
+    let spend = runtime.stored().invocation_spend(None).unwrap();
+    assert_eq!(spend[0].normalized_tokens, Some(115));
+    assert_eq!(spend[0].derived_cost_usd, None);
+}

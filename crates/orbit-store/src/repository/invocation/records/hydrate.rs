@@ -153,6 +153,7 @@ pub(super) fn map_invocation_accounting_fact(
         job_run_id: row.get(11)?,
         ts,
         model,
+        provider: row.get(14)?,
         input_tokens,
         cache_read_tokens,
         cache_create_tokens,
