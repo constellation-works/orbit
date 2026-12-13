@@ -91,12 +91,20 @@ Over MCP the same call is `orbit.decision` action `raise`.
 
 | Input | Rules |
 |---|---|
-| `--task` | An open task assigned to a human crew. Omit it only when raising acts with no task; Orbit creates a human-crew holder for that request. A done, rejected or archived task refuses the raise, as does one holding a different open request. Re-raising an identical open question returns the existing request. |
+| `--task` | An open task assigned to a human crew. Omit it only when raising acts with no task; Orbit creates a human-crew holder for that request. A done, rejected or archived task refuses the raise. |
 | `--host` (optional) | Registered host name or machine ID where the request lives and its acts run. |
 | `--question` | One or two sentences, at most 600 characters. |
 | `--options` | A JSON array of two to four objects, or one object when it carries acts. Each has a one-line `label`, a one-line `consequence` and a `recommended` boolean; exactly one option is recommended. An option may carry one to eight acts. |
 | `risk_tier` (per option, optional) | `routine`, `reversible`, `irreversible`, `authority` or `spend`. Omitted means `unknown`. Any other value refuses the raise. The request takes the highest tier among its options, and `unknown` ranks above `spend`. |
-| `--topic` (optional) | A structured topic or corpus rule ID. See [Precedent for repeated decisions](#precedent-for-repeated-decisions) for the auto-answer conditions. An identical open question reuses the existing request unchanged. |
+| `--topic` (optional) | A structured topic or corpus rule ID. See [Precedent for repeated decisions](#precedent-for-repeated-decisions) for the auto-answer conditions. |
+
+Open requests have different reuse keys. Plain requests reuse by holder,
+normalized question (case- and whitespace-insensitive) and topic. Act requests
+reuse by act digests and filer; question wording is ignored. Supplying `--task`
+limits an act-request match to that holder. The same filer can retry the same
+acts with a revised question and get the existing request. If that holder
+already has a different open request — for example, the same question with
+changed acts — the raise is refused until it is answered.
 
 A workspace holds at most 20 open agent-raised requests, and one filer at most
 5. Past either cap the raise is refused.
@@ -134,8 +142,8 @@ A corpus rule lets the operator answer a kind of decision once. A precedent
 answers an eligible newly raised request only when its topic matches the exact
 qualified rule (`topic/rule`) or a unique bare rule ID, the rule is current and
 operator-approved for auto-answer (`auto`), and its answer chooses one of the
-request's offered options. Re-raising an identical open question returns the
-existing request unchanged. These commands are CLI only:
+request's offered options. Precedent matching does not change the reuse rules
+above. These commands are CLI only:
 
 | Command | Effect |
 |---|---|
