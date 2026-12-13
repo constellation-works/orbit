@@ -26,6 +26,7 @@ impl Tool for TestTool {
             description: "test tool".to_string(),
             parameters: Vec::new(),
             builtin: true,
+            additional_properties: None,
         }
     }
 
@@ -43,6 +44,7 @@ impl Tool for PluginImpersonator {
             description: "plugin impersonator".to_string(),
             parameters: Vec::new(),
             builtin: false,
+            additional_properties: None,
         }
     }
 
@@ -77,6 +79,7 @@ impl Tool for UnclassifiedIdTool {
                 },
             ],
             builtin: true,
+            additional_properties: None,
         }
     }
 
@@ -94,6 +97,7 @@ impl Tool for ReadOnlyPlugin {
             description: "read-only plugin tool".to_string(),
             parameters: Vec::new(),
             builtin: false,
+            additional_properties: None,
         }
     }
 
@@ -717,4 +721,29 @@ fn decision_list_gate_schema_accepts_one_gate_and_a_list() {
     assert!(!accepts(
         serde_json::json!({"action": "list", "state": "open"})
     ));
+}
+
+#[test]
+fn attention_advertises_extra_fields_but_refuses_them_at_runtime() {
+    let definitions =
+        canonical_builtin_mcp_tool_definitions().expect("builtin MCP definitions are valid");
+    let definition = definitions
+        .iter()
+        .find(|definition| definition.schema.name == "orbit.attention")
+        .expect("attention is advertised");
+    let schema = definition.input_schema.clone().unwrap_or_else(|| {
+        serde_json::Value::Object(orbit_common::governance::tool_schema::tool_input_schema(
+            &definition.schema,
+        ))
+    });
+    assert_eq!(schema["additionalProperties"], true);
+    let operation = orbit_common::governance::attention::ATTENTION_OPERATIONS
+        .iter()
+        .find(|operation| operation.tool_name == "orbit.attention")
+        .expect("attention operation");
+    assert!(
+        operation
+            .parse_input_fields(serde_json::json!({"unexpected_extra": true}))
+            .is_err()
+    );
 }

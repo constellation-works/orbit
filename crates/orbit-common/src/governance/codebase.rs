@@ -151,6 +151,7 @@ const ANALYTICS: OperationSpec<CodebaseVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -175,6 +176,7 @@ const SHOW: OperationSpec<CodebaseVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -224,6 +226,7 @@ const RELATED: OperationSpec<CodebaseVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };

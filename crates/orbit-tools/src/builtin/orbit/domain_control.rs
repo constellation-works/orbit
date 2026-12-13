@@ -15,7 +15,17 @@ impl Tool for RoutineControlTool {
     }
 
     fn schema(&self) -> ToolSchema {
-        ToolSchema { name: "orbit.routine.control".into(), description: "List workspace routine status, toggle one definition using its observed enabled state and target, or replace its trigger using its observed trigger and target. Requires trusted operator authority and explicit workspace. Never replay a change after a lost reply; observe authoritative state first.".into(), builtin: true, parameters: vec![
+        ToolSchema {
+            name: "orbit.routine.control".into(),
+            description: concat!(
+                "List workspace routine status, toggle one definition using its observed enabled ",
+                "state and target, or replace its trigger using its observed trigger and target. ",
+                "Requires trusted operator authority and explicit workspace. Never replay a change ",
+                "after a lost reply; observe authoritative state first."
+            ).into(),
+            builtin: true,
+            additional_properties: None,
+            parameters: vec![
             crate::tool::tool_param("workspace", orbit_common::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION, "string", true),
             crate::tool::tool_param("action", "list, toggle, or set_trigger.", "string", true),
             crate::tool::tool_param("name", "Routine name (toggle, set_trigger).", "string", false),

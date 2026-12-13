@@ -57,6 +57,7 @@ impl Tool for ProcSpawnTool {
                 },
             ],
             builtin: true,
+            additional_properties: None,
         }
     }
 

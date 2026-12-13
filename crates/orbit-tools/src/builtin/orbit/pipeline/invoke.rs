@@ -58,6 +58,7 @@ impl Tool for OrbitPipelineInvokeTool {
                     .to_string(),
             parameters,
             builtin: true,
+            additional_properties: None,
         }
     }
 

@@ -50,6 +50,7 @@ impl McpHost for AbbreviationHost {
                     ),
                 ],
                 builtin: false,
+                additional_properties: None,
             },
             McpToolScope::Global,
         )])

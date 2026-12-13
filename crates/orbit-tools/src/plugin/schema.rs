@@ -202,7 +202,7 @@ fn param_type_for(property: &Value) -> String {
 /// The canonical object schema for a parameter list, as a manifest
 /// `input_schema` value.
 pub fn input_schema_from_params(tool_name: &str, params: &[ToolParam]) -> Value {
-    let mut schema: Map<String, Value> = tool_input_schema_for(tool_name, params);
+    let mut schema: Map<String, Value> = tool_input_schema_for(tool_name, params, true);
     // A manifest schema describes the plugin's contract, not the transport's
     // extra-key policy; the adapter re-applies that when it advertises.
     schema.remove("additionalProperties");

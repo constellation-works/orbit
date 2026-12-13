@@ -55,6 +55,7 @@ pub(super) fn gh_schema(name: &str, description: &str, parameters: Vec<ToolParam
         description: description.to_string(),
         parameters,
         builtin: true,
+        additional_properties: None,
     }
 }
 

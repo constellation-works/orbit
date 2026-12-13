@@ -180,6 +180,7 @@ impl Tool for PluginTool {
             description: self.description.clone(),
             parameters: self.parameters.clone(),
             builtin: false,
+            additional_properties: None,
         }
     }
 

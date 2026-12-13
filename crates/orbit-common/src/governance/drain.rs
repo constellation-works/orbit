@@ -73,6 +73,7 @@ const PROBE: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -109,6 +110,7 @@ const RECEIPT_LOOKUP: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -195,6 +197,7 @@ const PULL: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: false,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -231,6 +234,7 @@ const CLAIM_BIND: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -298,6 +302,7 @@ const CLAIM_SETTLE: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -318,6 +323,7 @@ const CLAIMS: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -364,6 +370,7 @@ const CLAIM_EFFORT: OperationSpec<DrainVerb> = OperationSpec {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };

@@ -151,6 +151,7 @@ fn workspace_list_definition() -> McpToolDefinition {
                 .to_string(),
             parameters: vec![workspace_list_include_param()],
             builtin: true,
+            additional_properties: None,
         },
         McpToolScope::Global,
     )

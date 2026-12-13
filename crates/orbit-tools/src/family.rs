@@ -9,7 +9,7 @@
 //! action's fields rather than a handler's first failure.
 
 use orbit_common::OrbitError;
-use orbit_common::governance::tool_schema::tool_input_schema_for;
+use orbit_common::governance::tool_schema::tool_input_schema;
 use orbit_types::tool::{
     McpIdRouteDeclaration, TOOL_ACTION_FIELD, TOOL_MODE_FIELD, ToolFamily, ToolFamilyAction,
     ToolParam, ToolSchema, tool_family, tool_family_action,
@@ -58,10 +58,7 @@ impl Tool for FamilyTool {
 
     fn input_schema(&self) -> Option<Value> {
         let schema = self.schema();
-        Some(Value::Object(tool_input_schema_for(
-            &schema.name,
-            &schema.parameters,
-        )))
+        Some(Value::Object(tool_input_schema(&schema)))
     }
 
     /// The route its id-addressed actions declare. Every action that
@@ -240,6 +237,11 @@ fn family_schema(family: &ToolFamily, members: &[FamilyMember]) -> ToolSchema {
         description: family_description(family).to_string(),
         parameters,
         builtin: true,
+        additional_properties: Some(
+            members
+                .iter()
+                .any(|member| member.schema.additional_properties.unwrap_or(true)),
+        ),
     }
 }
 

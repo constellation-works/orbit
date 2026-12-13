@@ -19,6 +19,7 @@ impl McpHost for AccessDeniedHost {
                 description: "Read workspace state".into(),
                 parameters: vec![],
                 builtin: false,
+                additional_properties: None,
             },
             McpToolScope::WorkspaceRequired,
         )])

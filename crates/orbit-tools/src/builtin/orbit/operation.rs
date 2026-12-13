@@ -268,5 +268,6 @@ pub(super) fn operation_tool_schema<V: 'static>(spec: &OperationSpec<V>) -> Tool
             })
             .collect(),
         builtin: true,
+        additional_properties: Some(spec.additional_properties),
     }
 }

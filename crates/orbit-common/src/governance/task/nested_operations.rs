@@ -71,6 +71,7 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };
@@ -146,6 +147,7 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
         RetiredField::unknown_field("target_path", ARTIFACT_FILE_ROUTE),
     ],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };
@@ -168,6 +170,7 @@ pub(super) const LOCKS_LIST: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -254,6 +257,7 @@ pub(super) const LOCKS_RESERVE: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -292,6 +296,7 @@ pub(super) const LOCKS_RELEASE: TaskOperation = TaskOperation {
     at_least_one_of: &[],
     retired_fields: &[RETIRED_AGENT_FIELD],
     unknown_fields: UnknownFields::Refuse,
+    additional_properties: false,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };

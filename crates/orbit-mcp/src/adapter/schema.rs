@@ -242,8 +242,12 @@ fn unrequire_property(schema: &mut JsonObject, property: &str) {
     }
 }
 
-pub(super) fn build_input_schema(tool_name: &str, params: &[ToolParam]) -> JsonObject {
-    tool_input_schema_for(tool_name, params)
+pub(super) fn build_input_schema(
+    tool_name: &str,
+    params: &[ToolParam],
+    additional_properties: bool,
+) -> JsonObject {
+    tool_input_schema_for(tool_name, params, additional_properties)
 }
 
 pub(super) fn apply_input_decoration(

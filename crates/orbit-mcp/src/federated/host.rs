@@ -883,6 +883,7 @@ fn federated_workspace_list_definition() -> McpToolDefinition {
                 .to_string(),
             parameters: vec![crate::remote::workspace_list_include_param()],
             builtin: true,
+            additional_properties: None,
         },
         McpToolScope::Global,
     )
