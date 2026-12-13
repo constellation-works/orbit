@@ -18,6 +18,26 @@ dispatchers = ["operator", "routine:policy-cycle"]
 may = ["convene", "vote"]
 "#;
 
+// The issuing owner can have a group-writable default umask.
+fn protect(root: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for path in [
+            root.to_owned(),
+            root.join("protected"),
+            root.join("protected/policy"),
+            root.join("protected/policy/roles.toml"),
+        ] {
+            if path.exists() {
+                let mode = if path.is_dir() { 0o700 } else { 0o600 };
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+                    .expect("protect fixture");
+            }
+        }
+    }
+}
+
 fn resolve(raw: &str) -> Result<RunBindings, OrbitError> {
     let dir = tempfile::tempdir().expect("fixture root");
     let roles = dir.path().join("protected/policy");
@@ -27,6 +47,7 @@ fn resolve(raw: &str) -> Result<RunBindings, OrbitError> {
         raw.replace("plugins.policy.roles.", "roles."),
     )
     .expect("write role definition");
+    protect(dir.path());
     RunBindings::from_global_document(&document(raw), &dir.path().join("config.toml"))
 }
 
@@ -40,6 +61,7 @@ fn protected_role_paths_reject_symlinks_and_write_sharing() {
         std::fs::create_dir_all(&dir).expect("protected directory");
         let role = dir.join("roles.toml");
         std::fs::write(&role, "[roles.governor]\nmay = []").expect("write role");
+        protect(root.path());
         let load = || {
             RunBindings::from_global_document(&document(GLOBAL), &root.path().join("config.toml"))
         };
@@ -130,6 +152,7 @@ fn malformed_entries_fail_the_load() {
 #[test]
 fn workspace_cannot_supply_bindings_or_shadow_bound_roles() {
     let global = tempfile::tempdir().expect("global root");
+    protect(global.path());
     let workspace = tempfile::tempdir().expect("workspace root");
     std::fs::write(global.path().join("config.toml"), GLOBAL).expect("write owner config");
     let roots = ConfigRoots::new(global.path(), workspace.path());

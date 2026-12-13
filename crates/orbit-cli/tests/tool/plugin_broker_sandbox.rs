@@ -601,6 +601,11 @@ printf '{"ok":true,"output":{}}\n'
         std::fs::create_dir_all(&roles).unwrap();
         let role = roles.join("roles.toml");
         std::fs::write(&role, "[roles.reader]\nmay = ['read']\n").unwrap();
+        // Even when the host umask is 0002 these fixtures must be owner-controlled.
+        for dir in [global.clone(), global.join("protected"), roles] {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        std::fs::set_permissions(&role, std::fs::Permissions::from_mode(0o600)).unwrap();
         let config = global.join("config.toml");
         let mut owner = std::fs::OpenOptions::new()
             .create(true)
