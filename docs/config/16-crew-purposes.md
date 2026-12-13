@@ -72,13 +72,17 @@ Within the purpose pool, some crews are passed over:
 
 On the earlier route, only the tasks the red-base re-check and the sweeps file
 (`baseline_red_repair`, `sweep_tasks`) consult a matching [type pool](06-crews.md#pools-for-a-kind-of-task),
-before their complexity pool. The activity purposes `task_pilot`, `failure_recovery` and
-`auto_fix` go straight to their complexity pool.
+before their complexity pool. The activity purposes `task_pilot`, `failure_recovery`, `auto_fix` and
+`pilot_warning_triage` go straight to their complexity pool (`hard` for
+`pilot_warning_triage`).
 
 ### How a task gets a purpose
 
 A task's purpose comes from its tags. A `crew-purpose:<purpose>` tag names one of the
-`workflow.purpose_crews` purposes. Without one, the purpose comes from the tag the system
+`task_pilot`, `failure_recovery`, `auto_fix`, `baseline_red_repair`, `sweep_tasks` and
+`pilot_warning_triage` purposes. `final_recovery`, `review` and `pre_landing_review` keep
+their own routes, so the tag is silently ignored for them. The former sweep names
+(`ci_failure_sweep`, `merged_head_repair`, `dependabot`) still read as `sweep_tasks`. Without one, the purpose comes from the tag the system
 filed the task with. An auto-task template names a purpose for the tasks it mints by
 adding a `crew-purpose:<purpose>` tag.
 
@@ -97,8 +101,9 @@ runs back to the task; see [The write-back after admission](21-crew-details.md#t
 ### See which pool a purpose used
 
 `orbit config show --all` lists **Crew purposes**: each purpose's resolved pool, the key
-it came from and that key's layer. The default text view leaves that block out, because
-each purpose key is already a row. `--json` always includes `crew_purposes`.
+it came from and that key's layer. It leaves out `pre_landing_review`, which is only a
+plain key row. The default text view leaves that block out, because
+each purpose key is already a row. `--json` always includes `crew_purposes`, except with `--scope global` or `--scope workspace`.
 
 `orbit run show` prints one `Activity Crew:` line per pool a run drew from. It names the
 crew, the key and the draw's source. `--json` adds `activity_crew_draws`, with a `rule`
@@ -121,6 +126,7 @@ while its purpose pool is unset.
 |---|---|---|
 | Shipped auto-task templates, such as code review, QA sweeps and doc duties | The template's `complexity` | The minted task carries no crew, so it draws like any crew-less task |
 | Task pilot (`task_pilot_pipeline`) | `low` | Piloting reads tasks and writes a bounded proposal |
+| Pilot-warning triage (`escalation_triage_pipeline`) | `hard` | Triage judges a held pilot assessment, which needs the strongest tier |
 | Step-failure recovery and PR conflict recovery | `medium` | Recovery diagnoses failures in work of any tier, so it is not low work. Medium is also the tier an unassessed task is verified on |
 | [`orbit run auto --auto-fix`](27-pr-repair.md#pr-auto-fix-repairs) repairs of failed required checks and merge conflicts on the drain's PRs | `low` | The repair is bounded to one named blocker, on a candidate that already passed its gates |
 

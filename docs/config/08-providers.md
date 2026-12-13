@@ -250,7 +250,7 @@ The account-window allowance was also observed on Muse Code 1.4.12, in an authen
 | Install | `~/.local/bin/muse`, a launcher that execs `~/.local/bin/muse-bin-<version>`. Check with `muse --version`. Init detects `muse` on `PATH` and enables the `muse-spark`, `muse-wonder` and `muse-wonder-full` crews. |
 | Auth | `muse login` (Meta account, browser device code) once, outside Orbit. Or `pass = ["META_API_KEY"]`, which Muse prefers. `muse auth set --api-key-stdin` also works. |
 | Model | A catalog id (`muse-spark-1.3`). `muse model-profile show <model> [--effort <tier>]` resolves one. |
-| Effort | Rendered as `--reasoning-effort`. Muse accepts `none` … `ultra`, which covers every Orbit effort. Any other value is refused at config load. |
+| Effort | Rendered as `--reasoning-effort`. Muse's CLI accepts `none` … `ultra`, which covers every Orbit effort. Orbit itself accepts only `low`, `medium`, `high`, `xhigh` and `max`. An invalid `[crews.<name>].effort` is warned about and ignored at config load (`orbit doctor` lists it); only `orbit config set` and `<crew>@<effort>` pool entries refuse it. |
 | Prompt | A mode-0600 file, passed as `--prompt-file <path>` (below). |
 | MCP | Orbit tools go through `orbit tool run` on `PATH`. `orbit mcp init` has no Muse target. |
 

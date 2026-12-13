@@ -172,7 +172,7 @@ The chain is the last three tiers of the
 | Case | What Orbit does |
 |---|---|
 | The task's complexity is unset or `unassessed` | Uses the default chain |
-| The pool is empty (`[]`, which `orbit init` writes) | Uses `default_crew` |
+| The pool is empty (`[]`, which `orbit init` writes only for a tier with no detected provider crew) | Uses `default_crew` |
 | Every member is [disabled](#switch-a-crew-off) | Uses `default_crew` |
 | An entry is blank or names an unknown crew | Fails before dispatch |
 | No crews are configured at all | Leaves the task's crew unset |

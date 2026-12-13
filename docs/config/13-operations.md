@@ -299,7 +299,7 @@ timeout_seconds = 1800
 | `cwd` | required | An absolute path with no `.` or `..` | The directory the line runs in, compared with the act's directory exactly |
 | `branch` | unset | A branch name | The branch the checkout must be on, clean |
 | `by` | `resident` | `resident`, `any` | `resident`: a caller holding a resident mandate in the checkout's workspace. `any`: any caller that may raise an act there |
-| `approval` | `none` | `none`, `single`, `quorum`, `all` | `none`: the entry is your standing consent. Otherwise a council reads each use at that threshold |
+| `approval` | `none` | `none`, `single`, `quorum`, `all` | `none`: the entry is your standing consent. Otherwise the raise waits for your press; no council approves a pre-approved line yet |
 | `timeout_seconds` | unset | 1 to 3600 | Seconds a matched line may run |
 
 **A line is read into words, never matched as text.** Spaces separate words, single and double quotes group them, and a backslash escapes the next character. Nothing is expanded. A line is *plain* when, outside quotes, it has none of ``; & | < > ( ) { } $ ` * ? [ ] ~ # !``, it has no `$` or backtick inside double quotes, it carries no control character, and its first word is not a `NAME=value` assignment. Only a plain line can match, so `git tag v1 && rm -rf x` never does. A quoted `&&` reaches the program as an argument.
@@ -530,7 +530,7 @@ If `<seat>` has a stopped, paused, taken-over or expired shift, `orbit consensus
 
 ## Check fixed housekeeping bounds and log rotation
 
-These housekeeping bounds are fixed [ORB-22808]. Their former keys warn as unknown settings and have no effect; see [Unknown keys and tables](15-validation.md#unknown-keys-and-tables).
+These housekeeping bounds are fixed. Their former keys warn as unknown settings and have no effect; see [Unknown keys and tables](15-validation.md#unknown-keys-and-tables).
 
 | Area | Fixed bound | Former key |
 |---|---|---|
@@ -586,7 +586,7 @@ See [parked tasks](../runbooks/RB-24-worktree-reclaim.md#worktrees-of-parked-tas
 
 ## Read failing-job warnings
 
-A job's failure streak is its newest finished runs in a row with state `failed` or `interrupted`, counted back to the first `success`. The warning threshold is fixed at 5 [ORB-22808]; `jobs.failure_streak_warn` is now an ordinary unknown setting.
+A job's failure streak is its newest finished runs in a row with state `failed` or `interrupted`, counted back to the first `success`. The warning threshold is fixed at 5; `jobs.failure_streak_warn` is now an ordinary unknown setting.
 
 The warning is display only. It never pauses, disables or changes a job, and it sends no notification outside the dashboard.
 
@@ -617,7 +617,7 @@ Errors are compared across the newest 25 runs of the streak only. Payloads repor
 
 ## Check fleet notice limits
 
-Fleet notices have no configuration keys [ORB-22808]. Former `notice.*` keys or a `[notice]` table warn as unknown settings and have no effect; see [Unknown keys and tables](15-validation.md#unknown-keys-and-tables).
+Fleet notices have no configuration keys. Former `notice.*` keys or a `[notice]` table warn as unknown settings and have no effect; see [Unknown keys and tables](15-validation.md#unknown-keys-and-tables).
 
 ### Expiry limits
 
@@ -718,7 +718,7 @@ A failed status request or cache file falls back to the plain read; the cache ne
 
 ## Configure and understand the security alert sweep
 
-`dependabot_alert_sweep_pipeline` files Dependabot and Code scanning findings at `moderate` severity and above, and always files Secret scanning findings. The floor is fixed [ORB-22808]; `security_alert_sweep.min_severity` is now an ordinary unknown setting ([Unknown keys and tables](15-validation.md#unknown-keys-and-tables)).
+`dependabot_alert_sweep_pipeline` files Dependabot and Code scanning findings at `moderate` severity and above, and always files Secret scanning findings. The floor is fixed; `security_alert_sweep.min_severity` is now an ordinary unknown setting ([Unknown keys and tables](15-validation.md#unknown-keys-and-tables)).
 
 ### Override severity for one run
 

@@ -184,9 +184,9 @@ Drain, ship and readiness behavior is in the [host resource pressure runbook](..
 
 A local drain may still admit eligible CPU-light auto-tasks while CPU alone is held and reserved slots remain. Memory, disk and I/O pressure also hold CPU-light work. Pull drains do not use the budget.
 
-A local drain still starts up to 2 `no-diff-expected` auto-tasks, such as reviews and curation, while CPU is the only held resource.
+A local drain still starts up to 2 `no-diff-expected` auto-tasks, such as reviews and curation, while CPU is the only held resource. Auto-tasks that build or run the product by design, such as `qa-sweep` and `qa-full-sweep`, are excluded: while CPU is held, they are not admitted from this budget.
 
-The 2-task limit and the I/O marks below were the keys `cpu_light_leaves`, `io_full_high_percent` and `io_full_resume_percent` until [ORB-22808]. Those keys are now ordinary unknown settings.
+The 2-task limit and the I/O marks below were the keys `cpu_light_leaves`, `io_full_high_percent` and `io_full_resume_percent` until they were removed. Those keys are now ordinary unknown settings.
 
 ### Disk I/O pressure
 

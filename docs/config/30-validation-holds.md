@@ -60,6 +60,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `delivery_completion_conflict` | [Details](#delivery_completion_conflict) |
 | `delivery_merge_in_progress` | [Details](#delivery_merge_in_progress) |
 | `delivery_merge_quota_unsent` | [Details](#delivery_merge_quota_unsent) |
+| `base_chase_exhausted` | [Details](#base_chase_exhausted) |
 | `delivery_landing_repair_requeue` | [Details](#delivery_landing_repair_requeue) |
 | `delivery_requirements_unsatisfied` | Required reviews or checks are unsatisfied, without a failed check. |
 | `delivery_base_checks_pending` | Failed checks are inherited from, or suspected to affect, the base; wait for the base's own result before candidate recovery. |
@@ -72,6 +73,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `delivery_check_runs_absent` | [Details](#delivery_check_runs_absent) |
 | `delivery_source_repair_decision` | [Details](#delivery_source_repair_decision) |
 | `delivery_stale_branch` | [Details](#delivery_stale_branch) |
+| `review_budget_exhausted` | [Details](#review_budget_exhausted) |
 
 ### `delivery_repair_dispatched`
 
@@ -104,6 +106,10 @@ Check the pull request on the forge. If it has merged, retry landing so that mer
 The local GitHub quota guard refused a completion merge or auto-merge before dispatch. The task stays in review on the same candidate. An owner drain started with `--complete` can resume the held run automatically after the recorded reset. It checks the shared quota record before each attempt and spaces recoveries in the workspace at least 60 seconds apart, with up to 15 seconds of additional jitter. The oldest eligible hold goes first.
 
 Automatic recovery requires proof that the merge was unsent and that the run still owns the task's recorded publication. A live owner of the task or pull request, a task hold, a completion hold, `no-drain`, `no-auto-approve`, or a merge that may have been sent prevents automatic recovery. Each attempt records its reset and attempt number in task history. An operator can also resume with `orbit job resume <run_id>`. Every resume rechecks the pull request, head, base, required checks, review and merge policy. A resident can also resume a host-authenticated core-quota hold.
+
+### `base_chase_exhausted`
+
+The base branch advanced past a recovered head again after the step had already followed its base the per-run limit of times. The certified recovery and pull request are kept. The next authorized owner drain pass can resume the run with a fresh per-run chase budget, or an operator can run `orbit job resume <run_id>`. The hold is not handed back to completion by `--auto-fix`.
 
 ### `delivery_landing_repair_requeue`
 
@@ -179,6 +185,10 @@ The held reasons are: no unique requeue binding, a publication that predates the
 
 Nothing requeues, discards, or resumes the run. Untrusted publication preservation, a missing operator reservation, a changed remote or pull-request identity, a missing local identity, and other authority refusals stay failures.
 
+### `review_budget_exhausted`
+
+A candidate's review budget in its lineage is spent, and each candidate gets one review. For a local run, record an operator review-reset, then resume the run with `orbit job resume <run_id>`; admission still enforces the ledger on the retry. For a claimed task, requeue it on its owner for a fresh claim, because a claimed run cannot use generic resume. The hold is not handed back to completion by `--auto-fix`.
+
 ### `delivery_stale_branch`
 
 `worktree_setup` found an existing branch or registered checkout whose tip does not match the freshly resolved base. Setup leaves the retained branch and worktree untouched for operator inspection and does not reset or discard unexplained history.
@@ -219,7 +229,7 @@ Only fresh `MERGED` evidence matching the published and reviewed candidate, PR, 
 
 The auto-fix base-tip comparison and repair-admission recheck of required checks hold as that code on a read that persists through the provider's bounded retries, with or without that provenance; they get no in-run observation retry, and the next auto-fix pass hands the task back to completion. In particular, `delivery_evidence_stale` text alone does not establish a hold. Completion's ordinary conflict-recovery path also retains its existing failure and repair semantics.
 
-Resolve the named refusal before starting a new delivery attempt; apart from `delivery_forge_observation_unavailable` (when the task stays in review), these holds do not enable generic `orbit job resume`.
+Resolve the named refusal before starting a new delivery attempt; generic `orbit job resume` is admitted only for `delivery_forge_observation_unavailable` (when the task stays in review, or is parked in `blocked`), `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`, `base_chase_exhausted` and a local `review_budget_exhausted` (after a review-reset). The other holds do not enable it.
 
 ## A red base is held, not blocked
 
