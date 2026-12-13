@@ -74,7 +74,7 @@ Only readable, effective-open `warn` notices in this workspace or globally
 qualify, excluding operator-authored and resident status-line notices, once open
 for `notice_after` (60 minutes by default). Standing notices are listed whether or
 not the transport already notified the human. The field is omitted when none
-qualify, when `notice_after` is `off`, or when the channel is disabled.
+qualify or when `notice_after` is `off`.
 
 `orbit.decision` action `list` (`orbit.decision.list`) lists open human decision
 requests on held work (or all with `include_closed`), filtered by `gate`,
@@ -97,9 +97,9 @@ action `show`. An earlier answer is evidence, never a rule.
 Channel administration (`orbit decision channel register|list|revoke|rotate-key`)
 is operator CLI only (refused from agent envelopes and plugin callbacks).
 `register` generates the channel key and mirrors it to the bound plugin's
-`channel_key` secret; a new name starts at key epoch 1, and a revoked name
-re-registers at the previous epoch + 1. An active name must be revoked first (or
-use `rotate-key`).
+`channel_key` secret; a new channel name starts at key epoch 1. An active name
+cannot be registered again; revoke it first (or use `rotate-key`). Re-registering
+a revoked name uses the previous epoch + 1.
 
 Registration also takes `require_dkim_verification`. `revoke` stops verifying
 outstanding tokens (`channel_revoked`); `rotate-key` mirrors a fresh key and
