@@ -165,17 +165,18 @@ resident grant alone cannot settle either option.
 To requeue once the base is green:
 
 1. Rerun the pull request's failed required checks.
-2. Have the operator answer `done`, or run `orbit task requeue <id>`.
+2. Have the operator answer `done`, or run
+   `orbit task requeue <id> --reason '<why the candidate can continue>'`.
 
 To start over instead, discard the candidate with
-`orbit task requeue <id> --discard-candidate`.
+`orbit task requeue <id> --discard-candidate --reason '<why the candidate should be discarded>'`.
 
 ### A run that pushed without a pull request
 
 A run that pushed without an authenticated pull request, for example when `pr_open`
 failed, gets a different review. It also needs an operator. It offers only **Keep
 blocked**. Once the run stops, the operator discards the candidate with
-`orbit task requeue <id> --discard-candidate`.
+`orbit task requeue <id> --discard-candidate --reason '<why the candidate should be discarded>'`.
 
 ### An interrupted run
 
