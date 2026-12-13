@@ -166,7 +166,8 @@ pub(super) fn apply_option_answer(
                  run's publication. Resume it with `orbit job resume {run_id}`: it reads the \
                  pull request again at its published head and readmits the task on the same \
                  candidate. To start over instead, discard explicitly with \
-                 `orbit task requeue {task_id} --discard-candidate`"
+                 `orbit task requeue {task_id} --discard-candidate --reason \
+                 '<why the candidate should be discarded>'`"
             )));
         }
         let mut preview = task.clone();

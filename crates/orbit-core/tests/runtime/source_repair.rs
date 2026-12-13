@@ -59,6 +59,8 @@ mod reconciliation;
 mod repair_reservations;
 #[path = "source_repair/replay.rs"]
 mod replay;
+#[path = "source_repair/requeue_command.rs"]
+mod requeue_command;
 #[path = "source_repair/resumed_in_place.rs"]
 mod resumed_in_place;
 #[path = "source_repair/resumed_recovery.rs"]

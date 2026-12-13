@@ -254,6 +254,7 @@ fn a_requeue_of_a_held_forge_observation_names_the_resume() {
         error.contains(&format!("orbit job resume {run}")) && error.contains("--discard-candidate"),
         "the refusal names the resume and the explicit discard: {error}"
     );
+    super::requeue_command::assert_displayed_requeue_commands(&error, &f.task);
     assert_eq!(held_snapshot(&f), before);
     assert_eq!(
         task::get_decision_request(f.runtime.run(), &request.id)
@@ -280,6 +281,7 @@ fn a_requeue_of_a_held_forge_observation_names_the_resume() {
         error.contains(&format!("orbit job resume {run}")),
         "{error}"
     );
+    super::requeue_command::assert_displayed_requeue_commands(&error, &f.task);
     assert_eq!(held_snapshot(&f), before);
     // Discarding stays the operator's explicit selection.
     task::update_task_as_human(

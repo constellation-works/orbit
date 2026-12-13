@@ -20,6 +20,7 @@ use super::*;
 use crate::task_delivery::source_repair::escalated_publication::green_forge;
 use crate::task_delivery::source_repair::handoff_requeue;
 use crate::task_delivery::source_repair::published_owner;
+use crate::task_delivery::source_repair::requeue_command::assert_displayed_requeue_commands;
 
 /// Discovers only the fixture's workspace for a sweep at a chosen time.
 struct FixtureWorkspace(OrbitRuntime);
@@ -191,6 +192,7 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
     let action = request.human_action.as_deref().unwrap_or_default();
     assert!(action.contains("required check"), "{action}");
     assert!(action.contains("--discard-candidate"), "{action}");
+    assert_displayed_requeue_commands(action, &f.task);
 
     let human =
         orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:operator"));
@@ -289,6 +291,7 @@ pub(crate) fn published_base_wait_past_the_requeue_bound_offers_a_settleable_ans
             && action.contains("required check"),
         "{action}"
     );
+    assert_displayed_requeue_commands(action, &f.task);
 
     let human =
         orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:operator"));
@@ -389,6 +392,7 @@ pub(crate) fn push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidanc
             && action.contains("--discard-candidate"),
         "{action}"
     );
+    assert_displayed_requeue_commands(action, &f.task);
     assert!(
         !action.contains("published this task's pull request")
             && !action.contains("rerun the pull request's failed required checks"),
