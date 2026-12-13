@@ -243,7 +243,9 @@ impl Delivery {
     }
 
     fn resume(&self, source: &str, expected: &str) -> String {
-        let submitted = self.cli.json(&["job", "resume", source, "--json"]);
+        // The fixture owns the detached worker from submission, so an assertion
+        // below cannot unwind into removing the workspace while it still runs.
+        let submitted = self.cli.submit_resume(source);
         let run = submitted["run_id"].as_str().unwrap().to_string();
         // These workers write their own terminal state. Keep killed-worker
         // reconciliation on the shared CLI poll path used by the other cases.
