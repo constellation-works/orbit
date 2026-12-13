@@ -190,6 +190,7 @@ fn bind_act(
 
     // A backlog return the task's held delivery refuses can never apply.
     if let Some(refusal) = super::backlog_return::backlog_return_refusal(rt_run, &operation, &call)
+        .map_err(plain_reason)?
     {
         return Err(refusal);
     }

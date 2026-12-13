@@ -8,8 +8,8 @@
 //! keeps the candidate, and the approval reads the same judgment again, on
 //! the task as it stands then, before any act is called.
 
-use orbit_common::OrbitError;
 use orbit_common::governance::task::task_id_alias_str;
+use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{DecisionAct, Task, TaskStatus};
 use serde_json::Value;
 
@@ -23,21 +23,39 @@ const TASK_UPDATE_TOOL: &str = "orbit.task.update";
 /// Why the call `operation` with `call` (as resolved by the registry) would be
 /// refused as a backlog return, and the route that keeps the candidate;
 /// `None` when it is not a backlog return or nothing holds it back.
-pub(super) fn backlog_return_refusal(rt: &Run, operation: &str, call: &Value) -> Option<String> {
+///
+/// The judgment reads the forge and the remote, so no task lock may be held
+/// across it. It is observational: it never resolves a claim. A refusal is
+/// the delivery's verdict; an error (a store or forge that could not be
+/// read) is not a verdict and is returned as itself.
+pub(super) fn backlog_return_refusal(
+    rt: &Run,
+    operation: &str,
+    call: &Value,
+) -> Result<Option<String>, OrbitError> {
     if operation != TASK_UPDATE_TOOL
         || call.get("status").and_then(Value::as_str).map(str::trim) != Some("backlog")
     {
-        return None;
+        return Ok(None);
     }
-    let id = task_id_alias_str(call)?;
-    // An unreadable target is the raise's and the approval's own check.
-    let target = task::get_task(rt.stored(), id).ok()?;
+    let Some(id) = task_id_alias_str(call) else {
+        return Ok(None);
+    };
+    // A missing target is the raise's and the approval's own check.
+    let target = match task::get_task(rt.stored(), id) {
+        Ok(target) => target,
+        Err(OrbitError::NotFound {
+            kind: NotFoundKind::Task,
+            ..
+        }) => return Ok(None),
+        Err(error) => return Err(error),
+    };
     if !matches!(target.status, TaskStatus::Blocked | TaskStatus::Review) {
-        return None;
+        return Ok(None);
     }
     let params = match task::write::task_update_params_from_input(call, Some(TaskStatus::Backlog)) {
         Ok(params) => params,
-        Err(error) => return Some(error.to_string()),
+        Err(error) => return Ok(Some(error.to_string())),
     };
     let edits = match task::update::validate_and_normalize_task_field_edits(
         rt,
@@ -47,37 +65,28 @@ pub(super) fn backlog_return_refusal(rt: &Run, operation: &str, call: &Value) ->
         task::update::TaskFieldWriter::Operator,
     ) {
         Ok(edits) => edits,
-        Err(error) => return Some(error.to_string()),
+        Err(error) => return Ok(Some(error.to_string())),
     };
     let preview = task::update::publication_preview(&target, &edits.params, &edits.crew_source);
     // A run held on a read-only forge observation is not a requeue source:
     // the update refuses it whatever it records, and its resume is the route.
-    let held = crate::app::port::TaskJob(rt)
-        .held_forge_observation_resume(&target)
-        .ok()
-        .flatten();
-    let refusal = match (
-        &held,
-        task::authenticate_published_backlog_return(rt, &preview),
-    ) {
-        (Some(run_id), _) => format!(
+    // It is read first, so a held run never authenticates a candidate.
+    if let Some(run_id) = crate::app::port::TaskJob(rt).held_forge_observation_resume(&target)? {
+        return Ok(Some(format!(
             "run `{run_id}` is held because completion could not read the forge \
              (delivery_forge_observation_unavailable), and a backlog return cannot adopt a held \
-             run's publication"
-        ),
-        (None, Ok(_)) => return None,
-        (None, Err(OrbitError::InvalidInput(reason))) => reason,
-        (None, Err(error)) => format!("its candidate cannot be checked: {error}"),
-    };
-    Some(match held {
-        Some(run_id) => format!(
-            "{refusal}. Propose `orbit.run` action `resume` with id `{run_id}` instead: it reads \
-             the pull request again at its published head and readmits `{id}` on the same \
+             run's publication. Propose `orbit.run` action `resume` with id `{run_id}` instead: it \
+             reads the pull request again at its published head and readmits `{id}` on the same \
              candidate.{}",
             dependency_constraints(rt, &target)
-        ),
-        None => refusal,
-    })
+        )));
+    }
+    let history = task::get_task_history(rt.stored(), id)?;
+    match task::authenticate_published_backlog_return_with(rt, &preview, Some(&history), true) {
+        Ok(_) => Ok(None),
+        Err(OrbitError::InvalidInput(reason)) => Ok(Some(reason)),
+        Err(error) => Err(error),
+    }
 }
 
 /// What the resume of `task`'s delivery still waits on: each dependency that
@@ -116,20 +125,24 @@ fn dependency_constraints(rt: &Run, task: &Task) -> String {
 }
 
 /// One sentence for each act of `acts` whose backlog return the task's
-/// delivery now refuses. Empty while every act can still apply.
-pub(super) fn refused_backlog_returns(rt: &Run, acts: &[DecisionAct]) -> Vec<String> {
+/// delivery now refuses. Empty while every act can still apply. Reads the
+/// forge (see [`backlog_return_refusal`]), so it runs with no task lock held.
+pub(super) fn refused_backlog_returns(
+    rt: &Run,
+    acts: &[DecisionAct],
+) -> Result<Vec<String>, OrbitError> {
     let registry = rt.host().tool_registry();
-    acts.iter()
-        .filter_map(|act| match act {
-            DecisionAct::Orbit(act) => Some(act),
-            _ => None,
-        })
-        .filter_map(|act| {
-            let (operation, call) = registry
-                .resolve_tool_call(&act.tool, act.input.clone())
-                .ok()?;
-            backlog_return_refusal(rt, &operation, &call)
-                .map(|refusal| format!("`{}` can no longer apply: {refusal}", act.tool))
-        })
-        .collect()
+    let mut refused = Vec::new();
+    for act in acts {
+        let DecisionAct::Orbit(act) = act else {
+            continue;
+        };
+        let Ok((operation, call)) = registry.resolve_tool_call(&act.tool, act.input.clone()) else {
+            continue;
+        };
+        if let Some(refusal) = backlog_return_refusal(rt, &operation, &call)? {
+            refused.push(format!("`{}` can no longer apply: {refusal}", act.tool));
+        }
+    }
+    Ok(refused)
 }

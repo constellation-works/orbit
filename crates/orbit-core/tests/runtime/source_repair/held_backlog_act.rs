@@ -215,6 +215,102 @@ fn a_hold_that_arrives_after_the_raise_supersedes_the_approval() {
     assert!(request.resolution.is_none());
 }
 
+/// Replace the fixture's `gh` with a script that appends each call's
+/// arguments to the returned log and then runs `body`.
+fn forge_script(f: &Fixture, body: &str) -> std::path::PathBuf {
+    let log = f._root.path().join("gh-calls.log");
+    std::fs::write(
+        f._root.path().join("bin/gh"),
+        format!("#!/bin/sh\necho \"$@\" >> '{}'\n{body}\n", log.display()),
+    )
+    .unwrap();
+    log
+}
+
+fn forge_calls(log: &std::path::Path) -> usize {
+    std::fs::read_to_string(log).map_or(0, |calls| calls.lines().count())
+}
+
+/// A store that cannot be read while the approval is admitted is not a
+/// change to what the acts read: the answer returns that error, not a
+/// superseded request, and nothing is applied or recorded.
+fn a_transient_store_error_at_the_approval_is_not_a_superseded_request() {
+    let (mut f, _) = escalated_handoff_fixture(None, None);
+    f.add_human_crew();
+    let other = unrelated_task(&f, "Unrelated");
+    let raised = raise(&f, vec![reject_other(&other), backlog_return(&f)]).unwrap();
+    let request_id = raised["id"].as_str().unwrap().to_string();
+
+    let set_state = |state: &str| {
+        f.runtime
+            .stored()
+            .sqlite_store()
+            .unwrap()
+            .connection()
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE job_run_states SET pipeline_state_json = ?1 WHERE run_id = ?2",
+                rusqlite::params![state, f.source.run_id],
+            )
+            .unwrap();
+    };
+    let intact: String = f
+        .runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .connection()
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT pipeline_state_json FROM job_run_states WHERE run_id = ?1",
+            rusqlite::params![f.source.run_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    set_state("{not json");
+    let error = approve(&f, &request_id).unwrap_err();
+    set_state(&intact);
+
+    assert!(
+        !matches!(error, OrbitError::DecisionRefused { .. }),
+        "a store error is returned as itself, not as a refusal: {error:?}"
+    );
+    assert_eq!(status_of(&f, &other), TaskStatus::Backlog);
+    assert_eq!(status(&f), TaskStatus::Blocked);
+    let request = act_requests(&f).remove(0);
+    assert_eq!(request.state, DecisionRequestState::Open);
+    assert!(request.resolution.is_none());
+}
+
+/// A run held on a forge observation is judged from the run alone: the
+/// answer refuses with the resume and never authenticates the candidate, so
+/// neither the forge nor the remote is asked.
+fn a_held_target_short_circuits_the_approval_without_reading_the_forge() {
+    let (mut f, _) = escalated_handoff_fixture(None, None);
+    f.add_human_crew();
+    let raised = raise(&f, vec![backlog_return(&f)]).unwrap();
+    let request_id = raised["id"].as_str().unwrap().to_string();
+
+    hold_on_forge_observation(&mut f);
+    let log = forge_script(&f, "exit 1");
+    let error = approve(&f, &request_id).unwrap_err();
+
+    let OrbitError::DecisionRefused { code, message } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(*code, DecisionRefusalCode::RequestSuperseded, "{message}");
+    assert!(
+        message.contains(&format!(
+            "`orbit.run` action `resume` with id `{}`",
+            f.source.run_id
+        )),
+        "{message}"
+    );
+    assert_eq!(forge_calls(&log), 0, "the candidate was not authenticated");
+}
+
 /// A refusal at the call itself, after the backlog return applied on its
 /// kept candidate, ends the answer as before: the failed row carries the
 /// refusal, later acts are not run, and nothing is substituted for the
@@ -291,5 +387,7 @@ crate::scenario_table!(
     a_changed_backlog_return_with_a_preservation_is_refused_at_raise,
     a_backlog_return_the_held_delivery_refuses_is_not_raised,
     a_hold_that_arrives_after_the_raise_supersedes_the_approval,
+    a_transient_store_error_at_the_approval_is_not_a_superseded_request,
+    a_held_target_short_circuits_the_approval_without_reading_the_forge,
     a_refusal_at_the_call_keeps_the_unresolved_state_and_substitutes_nothing
 );

@@ -17,8 +17,8 @@ use orbit_common::security::redaction::redact_sensitive_env_text;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
     ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, DECISION_APPLIED_EVENT, DecisionAct, DecisionActApply,
-    DecisionActRow, DecisionActState, DecisionApplied, DecisionRequest, TaskHistoryEntry,
-    TaskStatus, TaskWriteSurface,
+    DecisionActRow, DecisionActState, DecisionApplied, DecisionGate, DecisionRequest,
+    TaskHistoryEntry, TaskStatus, TaskWriteSurface,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use std::cell::Cell;
@@ -74,9 +74,40 @@ impl Drop for OperatorPressGuard {
     }
 }
 
+/// What an act answer's admission reads before the holder's write lock is
+/// taken, because it asks the remote and the forge: each backlog return the
+/// task's delivery now refuses. `None` when the answer is not one an act
+/// request can take or its approver is refused (the admission under the lock
+/// reports that first), so no caller reaches the forge for it.
+///
+/// A task that changes between this read and the lock moves the act's task
+/// binding, which the admission re-reads; the call itself re-checks the
+/// delivery under its own lock.
+pub(super) fn preflight_backlog_returns(
+    rt: &Run,
+    request: &DecisionRequest,
+    answer_id: &str,
+    actor_label: &str,
+) -> Result<Vec<String>, OrbitError> {
+    if request.gate != DecisionGate::ActRequest {
+        return Ok(Vec::new());
+    }
+    if !matches!(actor_label, ACT_COUNCIL_ACTOR | ACT_ALLOW_ACTOR)
+        && ensure_operator_approver(rt.base(), request).is_err()
+    {
+        return Ok(Vec::new());
+    }
+    let Some(answer) = request.answer(answer_id) else {
+        return Ok(Vec::new());
+    };
+    refused_backlog_returns(rt, &answer.acts)
+}
+
 /// Phase 1, under the holder's write lock. Refuses an approver who is not
 /// the operator, and refuses `request_superseded` when anything an act binds
-/// has moved since the raise; either refusal writes nothing. Returns the
+/// has moved since the raise or `backlog_refusals` (from
+/// [`preflight_backlog_returns`]) names a backlog return the delivery
+/// refuses; either refusal writes nothing. Reads local records only. Returns the
 /// holder's update for the caller to write, and what phase 2 will call. An
 /// option with no acts completes the holder at once, as an agent request's
 /// does.
@@ -87,6 +118,7 @@ pub(super) fn admit_act_answer(
     note: Option<&str>,
     actor_label: &str,
     via: &str,
+    backlog_refusals: Vec<String>,
 ) -> Result<(TaskUpdateParams, DecisionAnswerEffects), OrbitError> {
     // A council's approval was admitted against the host's table, and a
     // pre-approved line against its entry, by their own entries, the only
@@ -105,9 +137,9 @@ pub(super) fn admit_act_answer(
         ));
     };
     let mut moved = moved_bindings(rt.stored(), &answer.acts)?;
-    // A backlog return the task's delivery refuses now is read again on the
-    // task as it stands, since no binding records what held it at the raise.
-    moved.extend(refused_backlog_returns(rt, &answer.acts));
+    // A backlog return the task's delivery refuses now was read again, ahead
+    // of this lock, since no binding records what held it at the raise.
+    moved.extend(backlog_refusals);
     if !moved.is_empty() {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::RequestSuperseded,
