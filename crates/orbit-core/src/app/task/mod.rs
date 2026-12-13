@@ -242,7 +242,8 @@ pub(crate) use decision_channel::{
 };
 pub(crate) use desktop::{
     HandoffPullRequest, bounded_text, criteria, desktop_foreign_execution,
-    desktop_task_snapshot_page, observe_handoff_pull_request, read_pull_request_status,
+    desktop_task_snapshot_page, observe_handoff_pull_request, observe_pull_request_status,
+    pull_request_unreadable, read_pull_request_status,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use desktop::{desktop_task_snapshot, desktop_task_write};

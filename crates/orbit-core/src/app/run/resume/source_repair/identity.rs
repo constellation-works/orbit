@@ -84,19 +84,12 @@ pub(super) fn bind_source_publication_with(
                 .unwrap_or(false)
             });
     let read_remote_head = || -> Result<Option<String>, OrbitError> {
-        Ok(observation::read_git_observation(
-            repo,
-            &[
-                "ls-remote",
-                "--exit-code",
-                "origin",
-                &format!("refs/heads/{branch}"),
-            ],
-            false,
-        )?
-        .split_whitespace()
-        .next()
-        .map(str::to_string))
+        Ok(
+            observation::read_remote_branch_head(repo, branch, observational)?
+                .split_whitespace()
+                .next()
+                .map(str::to_string),
+        )
     };
     // [ORB-24993] A footprint-held resume recommits the published patch on
     // its adopted branch: the retained tip may be a different commit with
@@ -233,7 +226,22 @@ pub(super) fn bind_source_publication_with(
         .to_string();
     let url = format!("https://github.com/{repository}/pull/{number}");
     task_pr_association(&task, number, &url)?;
-    let status = crate::app::task::read_pull_request_status(rt, number)?;
+    let status = if observational {
+        // A verdict-bound read: a provider that could not answer is not an
+        // answer about the candidate.
+        crate::app::task::observe_pull_request_status(rt, number).map_err(|error| {
+            if error
+                .private_vcs_failure()
+                .is_some_and(|failure| failure.class == orbit_common::PrivateVcsFailureClass::Other)
+            {
+                crate::app::task::pull_request_unreadable(number, &error)
+            } else {
+                error
+            }
+        })?
+    } else {
+        crate::app::task::read_pull_request_status(rt, number)?
+    };
     if status.url.as_deref() != Some(&url)
         || status.number.map(|n| n.to_string()).as_deref() != Some(number)
         || status.state.as_deref() != Some("OPEN")

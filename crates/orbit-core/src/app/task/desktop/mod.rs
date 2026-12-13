@@ -9,7 +9,7 @@ mod write;
 
 pub(crate) use execution::{
     HandoffPullRequest, desktop_foreign_execution, observe_handoff_pull_request,
-    read_pull_request_status,
+    observe_pull_request_status, pull_request_unreadable, read_pull_request_status,
 };
 pub use snapshot::desktop_task_snapshot;
 pub(crate) use snapshot::desktop_task_snapshot_page;

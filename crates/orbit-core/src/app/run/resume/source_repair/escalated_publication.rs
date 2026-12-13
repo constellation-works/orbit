@@ -320,7 +320,7 @@ pub(crate) fn escalated_publication_requeue_record_with(
         history,
         observational,
     )?;
-    require_green_required_checks(rt.host(), &binding)?;
+    require_green_required_checks(rt.host(), &binding, observational)?;
     let entry = published_owner_requeue_record_with(rt.host(), task, &source_id, observational)?
         .ok_or_else(|| refuse("the run's publication cannot be preserved"))?;
     Ok((entry, binding))
@@ -361,9 +361,14 @@ fn with_held_source_repair_route(
 /// candidate, an empty rollup in a configured or unreadable repository
 /// proves nothing, and a configured check the head never reported is not
 /// green just because the reported ones are.
+///
+/// A forge that cannot report the checks at all gives no verdict on the
+/// candidate: a verdict-bound `observational` read returns that failure as
+/// itself rather than as a refusal.
 fn require_green_required_checks(
     rt: &Host,
     binding: &SourceRepairBinding,
+    observational: bool,
 ) -> Result<(), OrbitError> {
     let number = binding
         .pull_request
@@ -372,7 +377,13 @@ fn require_green_required_checks(
     let blockers = rt
         .task_pr_forge()
         .pull_request_blockers(&rt.base().paths().repo_root, number)
-        .map_err(|error| refuse(format!("required checks unreadable: {error}")))?
+        .map_err(|error| {
+            if observational {
+                error
+            } else {
+                refuse(format!("required checks unreadable: {error}"))
+            }
+        })?
         .ok_or_else(|| {
             refuse(format!(
                 "pull request #{number} is not open, or the forge cannot report its required \
