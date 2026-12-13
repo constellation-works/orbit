@@ -394,6 +394,20 @@ fn publish_and_grant_resident_cycle(
     } else {
         None
     };
+    if let Some(items) = due.wake_observation.condition_baseline() {
+        let snapshot = super::wake::ConditionBaseline {
+            cycle: cycle.clone(),
+            items: items.clone(),
+        };
+        append_resident_history(
+            rt.stored(),
+            task_id,
+            super::wake::CONDITION_BASELINE_EVENT,
+            serde_json::to_string(&snapshot).map_err(|error| {
+                OrbitError::Execution(format!("serialize condition baseline: {error}"))
+            })?,
+        )?;
+    }
     let grant = ResidentCycleGrant {
         cycle,
         run_id: run_id.to_string(),

@@ -6,6 +6,8 @@ use orbit_types::task::{DecisionRequest, DecisionRequestState, TaskStatus};
 use orbit_types::workflow::ResidentWakeItems;
 use std::collections::BTreeMap;
 
+pub(super) const CONDITION_BASELINE_EVENT: &str = "resident_condition_baseline";
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ResidentWakeItemKey {
     Mandate,
@@ -194,9 +196,19 @@ enum ResidentWakeItem {
     Opaque(String),
 }
 
+/// Full held-condition snapshot, stored separately from the capped grant.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct ConditionBaseline {
+    pub(super) cycle: String,
+    pub(super) items: BTreeMap<String, String>,
+}
+
 /// What a cycle reacts to, including the retained baseline of earlier cycles.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct ResidentWakeObservation(BTreeMap<ResidentWakeItemKey, ResidentWakeItem>);
+pub(super) struct ResidentWakeObservation(
+    BTreeMap<ResidentWakeItemKey, ResidentWakeItem>,
+    Option<BTreeMap<String, String>>,
+);
 
 impl ResidentWakeObservation {
     pub(super) fn from_legacy(items: ResidentWakeItems) -> Self {
@@ -213,6 +225,7 @@ impl ResidentWakeObservation {
                     (key, item)
                 })
                 .collect(),
+            None,
         )
     }
 
@@ -252,14 +265,20 @@ impl ResidentWakeObservation {
         self.0
             .iter()
             .filter(|(key, _)| wake_key(key))
-            .any(|(key, item)| match baseline.0.get(key) {
-                Some(before) => before != item,
-                None => match item {
-                    ResidentWakeItem::Task(task) => matches!(
-                        task.class,
-                        ResidentTaskWakeClass::Blocked | ResidentTaskWakeClass::Review
-                    ),
-                    ResidentWakeItem::Opaque(_) => true,
+            .any(|(key, item)| match (key, item) {
+                (
+                    ResidentWakeItemKey::AttentionCondition { .. },
+                    ResidentWakeItem::Opaque(fingerprint),
+                ) => baseline.condition_fingerprint(key) != Some(fingerprint.as_str()),
+                _ => match baseline.0.get(key) {
+                    Some(before) => before != item,
+                    None => match item {
+                        ResidentWakeItem::Task(task) => matches!(
+                            task.class,
+                            ResidentTaskWakeClass::Blocked | ResidentTaskWakeClass::Review
+                        ),
+                        ResidentWakeItem::Opaque(_) => true,
+                    },
                 },
             })
             || baseline.0.keys().filter(wake_key).any(|key| {
@@ -297,15 +316,27 @@ impl ResidentWakeObservation {
             .0
             .iter()
             .filter(|(key, _)| matches!(key, ResidentWakeItemKey::AttentionCondition { .. }))
-            .all(|(key, item)| self.0.get(key) == Some(item))
+            .all(|(key, item)| match item {
+                ResidentWakeItem::Opaque(fingerprint) => {
+                    self.condition_fingerprint(key) == Some(fingerprint)
+                }
+                _ => self.0.get(key) == Some(item),
+            })
     }
 
     /// The recorded fingerprint of one condition wake item, when present.
     pub(super) fn condition_fingerprint(&self, key: &ResidentWakeItemKey) -> Option<&str> {
+        if let Some(items) = &self.1 {
+            return items.get(&key.to_legacy()).map(String::as_str);
+        }
         match self.0.get(key)? {
             ResidentWakeItem::Opaque(fingerprint) => Some(fingerprint.as_str()),
             ResidentWakeItem::Task(_) => None,
         }
+    }
+
+    pub(super) fn condition_baseline(&self) -> Option<&BTreeMap<String, String>> {
+        self.1.as_ref()
     }
 
     /// The digest of the qualifying attention the last sweep read saw, when
@@ -315,6 +346,10 @@ impl ResidentWakeObservation {
             ResidentWakeItem::Opaque(digest) => Some(digest),
             ResidentWakeItem::Task(_) => None,
         }
+    }
+
+    pub(super) fn set_condition_baseline(&mut self, items: BTreeMap<String, String>) {
+        self.1 = Some(items);
     }
 
     /// Record the attention digest a sweep read saw, as the next sweep's baseline.

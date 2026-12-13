@@ -405,8 +405,10 @@ pub(super) fn apply_condition_wakes(
     orbit_common::governance::attention::page::attention_order(&mut held);
 
     let mut changed = Vec::new();
+    let mut condition_baseline = std::collections::BTreeMap::new();
     for (index, item) in held.iter().enumerate() {
         let key = condition_wake_key(item);
+        condition_baseline.insert(key.to_legacy(), item.fingerprint.clone());
         if index < MAX_CONDITION_WAKE_ITEMS {
             observation.insert(key.clone(), item.fingerprint.clone());
         }
@@ -420,6 +422,7 @@ pub(super) fn apply_condition_wakes(
             changed.push((key, item));
         }
     }
+    observation.set_condition_baseline(condition_baseline);
 
     let total = changed.len();
     let brief_items: Vec<Value> = changed
