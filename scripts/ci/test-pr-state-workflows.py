@@ -1393,12 +1393,86 @@ class NextestShardWorkflowTests(unittest.TestCase):
                                    jobs["test-partition-8"]["name"], *[jobs[f"test-partition-{k}"]["name"] for k in range(9, 14)]]))
         [wait] = self.run_step(jobs["ci"], "Await the test build and nextest shards")
         self.assertEqual(wait[0], "scripts/ci-await-jobs.py")
-        awaited = wait[2::2]
-        self.assertEqual(wait[1::2], ["--job"] * len(awaited))
+        self.assertEqual(wait[1], "--timeout-seconds")
+        awaited = wait[4::2]
+        self.assertEqual(wait[3::2], ["--job"] * len(awaited))
         required = {*partitions.values(), jobs["test-build"]["name"],
                     *[job["name"] for name, job in jobs.items() if name.startswith("guardrails")]}
         self.assertEqual(sorted(awaited), sorted(required),
                          "the Check job's elapsed time must cover the test build, every shard and the guardrails")
+
+    # Modeled hosted timings, in minutes, for the build-plus-shard recovery path.
+    CHECK_WAITER_ENTRY = 7
+    MODELED_BUILD = 24
+    MODELED_SHARD_WORK = 2
+    MODELED_SUCCESSFUL_RETRY = 1
+    WORST_CASE_WAITER_ENTRY = 10
+
+    def check_deadline_budget(self, jobs, wait_seconds, build_minutes=None):
+        """Assert a successful stalled-then-retried archive download reports inside the Check deadline.
+
+        Replays the pinned YAML: the parallel attempt stalls to its timeout, each part's second
+        attempt stalls to its timeout, each part's third attempt succeeds, and the shard then does
+        its other work. Returns the shard's finish minute and the Check cutoff."""
+        shard = jobs["test-1"]
+        downloads = [step for step in shard["steps"]
+                     if str(step.get("uses", "")).startswith("actions/download-artifact@")]
+        first, retries = downloads[0], downloads[1:]
+        second = [step for step in retries if step["name"].endswith("attempt 2")]
+        self.assertEqual(len(second), self.ARCHIVE_PARTS)
+        recovery = (first["timeout-minutes"] + sum(step["timeout-minutes"] for step in second)
+                    + self.ARCHIVE_PARTS * self.MODELED_SUCCESSFUL_RETRY)
+        finish = ((self.MODELED_BUILD if build_minutes is None else build_minutes)
+                  + recovery + self.MODELED_SHARD_WORK)
+        cutoff = min(jobs["ci"]["timeout-minutes"], self.CHECK_WAITER_ENTRY + wait_seconds / 60)
+        self.assertLessEqual(
+            finish, cutoff,
+            f"a shard whose archive download recovers on third attempts finishes at minute {finish:g} "
+            f"but the required Check gives up at minute {cutoff:g} (its job cap or its wait)")
+        return finish, cutoff
+
+    def wait_timeout_seconds(self, jobs):
+        [wait] = self.run_step(jobs["ci"], "Await the test build and nextest shards")
+        self.assertEqual(wait[1], "--timeout-seconds")
+        return float(wait[2])
+
+    def test_check_deadline_covers_the_build_and_the_shard_archive_recovery(self):
+        jobs = self.document["jobs"]
+        wait_seconds = self.wait_timeout_seconds(jobs)
+        finish, cutoff = self.check_deadline_budget(jobs, wait_seconds)
+        self.assertGreater(finish, 40, "the modeled recovery must exercise the retry path")
+        # Stalled transfers stay bounded: the whole chain at its caps (the build's, then a
+        # shard's) fits the wait and the job that runs it, which starts waiting after its checks.
+        chain = jobs["test-build"]["timeout-minutes"] + jobs["test-1"]["timeout-minutes"]
+        self.assertLessEqual(chain, self.WORST_CASE_WAITER_ENTRY + wait_seconds / 60,
+                             "the Check wait must outlast the build and a shard at their caps")
+        self.assertLess(self.WORST_CASE_WAITER_ENTRY + wait_seconds / 60, jobs["ci"]["timeout-minutes"],
+                        "the wait must end before the Check job cap, so it reports rather than is cancelled")
+        for job_id, job in jobs.items():
+            if job_id.startswith("test-") and job_id != "test-build":
+                self.assertLessEqual(job["timeout-minutes"], jobs["test-1"]["timeout-minutes"],
+                                     f"{job_id} must fit the chain bounded above")
+
+    def test_check_deadline_rejects_the_captured_regression(self):
+        jobs = self.document["jobs"]
+        wait_seconds = self.wait_timeout_seconds(jobs)
+
+        def variant(attempt_minutes, check_minutes, wait=wait_seconds):
+            copied = copy.deepcopy(jobs)
+            copied["ci"]["timeout-minutes"] = check_minutes
+            for step in copied["test-1"]["steps"]:
+                if str(step.get("uses", "")).startswith("actions/download-artifact@"):
+                    step["timeout-minutes"] = attempt_minutes
+            return self.check_deadline_budget(copied, wait)
+
+        # Before ORB-36066: two-minute attempts, the shard finishes at minute 40 inside 45.
+        self.assertEqual(variant(2, 45), (40, 45))
+        # After it, with the Check job and its wait unchanged: minute 50 against a minute-45 cutoff.
+        with self.assertRaises(AssertionError):
+            variant(4, 45)
+        # A wait that is too short ends the Check earlier even when its job cap is large.
+        with self.assertRaises(AssertionError):
+            variant(4, 85, wait=2400)
 
     def test_shard_toolchain_installs_beside_the_checkout_and_download(self):
         # [ORB-28514] The pinned toolchain install runs in the background from
