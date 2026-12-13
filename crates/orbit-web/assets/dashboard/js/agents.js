@@ -1321,7 +1321,7 @@ function radarNode(row) {
     // No SVG <title>: the vertex is a button, and a native tooltip is refused
     // (STD-07 §R41). The accessible name is aria-label; the status line below
     // the plot shows the same evidence on hover and focus.
-    const disclose = () => { tooltip.textContent = info; };
+    const disclose = () => { tooltip.textContent = info; tooltip.classList.add("is-evidence"); };
     for (const event of ["mouseenter", "focus", "click"]) vertex.addEventListener(event, disclose);
     plot.append(vertex);
     labels.append(el("li", { class: axis.unscored ? "is-unscored" : "", text: label }));
