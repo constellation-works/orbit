@@ -58,6 +58,37 @@ requeued this way at most twice; after that, use `orbit task requeue`. A host
 or environment failure that keeps recurring needs the host fixed, not another
 attempt.
 
+## If a provider refused the task
+
+A run whose provider refused the request is held, not failed: the provider's
+content policy refused the task, so the work was not judged. There is no
+failure to fix and nothing to resume — the task is already back in `backlog`
+under a `provider_failure_hold` note. The held run does not appear as a failed
+run; Incidents reads its deferral row as `deferred`.
+
+Identify it by the held run's diagnostic (`provider_refusal`, with a
+`[provider_refusal] provider=<name>` marker naming the refusing provider) and
+the task's hold note, which names the excluded crews and the `not_before` time
+until which they may not run the task again.
+
+On a local run, the hold excludes every crew of the refusing provider on every
+machine for a day, since the same content would be refused again on any of
+them. Admission draws the task's next crew from what is left — another
+provider's crew may take it at once — and defers the task until `not_before`
+when every crew it could run as is excluded.
+
+On a claimed run, the leaf does not end held: it releases its claim, and the
+owner records the same hold with that release, built from the owner's own crews
+and the task's history rather than from the leaf's payload. Read the owner's
+task hold, not the leaf: the leaf's release reason names the refusing provider,
+while the owner's hold names the excluded crews and `not_before`, and the task
+is re-admitted away from that provider's crews the same way as a local hold.
+
+Respond by letting another provider's crew take the task, or — when the
+refusal is about the task's content — editing the content and letting admission
+retry. Sending the same content to the same provider before the hold lapses is
+refused again.
+
 ## If the blocked task offers Approve and land
 
 A blocked task whose failed run handed off a pull request can offer **Approve
